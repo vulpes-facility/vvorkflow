@@ -1,0 +1,131 @@
+import type { DockviewPanelApi } from 'dockview-react'
+import { FileX } from 'lucide-react'
+import { useEffect, useRef, useState } from 'react'
+import type { Platform } from '@/shared/lib'
+import { Button, EmptyState } from '@/shared/ui'
+import type { CloseGuard } from '../../model/close-guard'
+import { useOpenFile, type FileSource } from '../../model/files'
+import { CodeEditor, type EditorHandle } from '../editor/code-editor'
+import { ConflictDialog } from './conflict-dialog'
+
+interface FileViewProps {
+  source: FileSource
+  /** The path of the worktree, as the engine opened it. */
+  worktree: string
+  /** The path of the file, relative to the worktree. */
+  path: string
+  platform: Platform
+  /** The panel of the file in the editor area. */
+  panel: DockviewPanelApi
+  guard: CloseGuard
+}
+
+/**
+ * An open text file in a panel of the editor area: the code editor on the
+ * text of the disk, the saves with mod+S, and the question after a save that
+ * found another version. The file reads again when the window gets the focus
+ * and when its tab shows (`docs/architecture.md`, "Files", "Changes",
+ * rule 8).
+ */
+export function FileView({
+  source,
+  worktree,
+  path,
+  platform,
+  panel,
+  guard,
+}: FileViewProps) {
+  const file = useOpenFile(source, worktree, path)
+  const { reread, save } = file
+  const editor = useRef<EditorHandle>(null)
+  const name = path.split('/').at(-1) ?? path
+  const [changed, setChanged] = useState(false)
+
+  useEffect(() => {
+    const visibility = panel.onDidVisibilityChange(({ isVisible }) => {
+      if (isVisible) void reread()
+    })
+    return () => visibility.dispose()
+  }, [panel, reread])
+
+  useEffect(() => () => guard.mark(panel.id, undefined), [guard, panel.id])
+
+  // The user drops the edits: the editor takes the text of a new read.
+  const takeDisk = () => {
+    void file.takeDisk().then((disk) => {
+      if (disk) editor.current?.revert(disk)
+    })
+  }
+
+  if (file.failure !== undefined)
+    return (
+      <div className="flex h-full items-center justify-center bg-editor">
+        <EmptyState icon={FileX} title={file.failure}>
+          <Button variant="outline" onClick={() => void reread()}>
+            Try again
+          </Button>
+        </EmptyState>
+      </div>
+    )
+  if (!file.disk) return <div className="h-full bg-editor" />
+
+  return (
+    <div className="flex h-full min-h-0 flex-col bg-editor">
+      {changed && (
+        <div
+          role="status"
+          className="flex items-center gap-3 border-b border-hairline px-3 py-1.5 text-xs text-muted-foreground"
+        >
+          <span className="min-w-0 flex-1">
+            {name} changed on the disk. A save asks before it overwrites it.
+          </span>
+          <Button size="xs" variant="outline" onClick={takeDisk}>
+            Use disk version
+          </Button>
+        </div>
+      )}
+      {file.problem && (
+        <p
+          role="alert"
+          className="border-b border-hairline px-3 py-1.5 text-xs text-destructive"
+        >
+          {file.problem}
+        </p>
+      )}
+      <div className="min-h-0 flex-1">
+        <CodeEditor
+          ref={editor}
+          path={path}
+          text={file.disk.text}
+          version={file.disk.version}
+          platform={platform}
+          onDirtyChange={(dirty) =>
+            guard.mark(
+              panel.id,
+              dirty
+                ? {
+                    title: name,
+                    save: () => {
+                      const content = editor.current?.take()
+                      return content
+                        ? save(content.text, content.expected)
+                        : Promise.resolve(false)
+                    },
+                  }
+                : undefined,
+            )
+          }
+          onConflictChange={setChanged}
+          onSave={(text, expected) => void save(text, expected)}
+        />
+      </div>
+      <ConflictDialog
+        open={file.conflict !== undefined}
+        name={name}
+        onOverwrite={() => void file.overwrite()}
+        onUseDisk={takeDisk}
+        onCancel={file.cancelConflict}
+      />
+    </div>
+  )
+}

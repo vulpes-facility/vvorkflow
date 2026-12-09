@@ -53,7 +53,8 @@ function makeEditor(text: string) {
     onDirtyChange: (dirty) => events.push(`dirty:${dirty}`),
     onConflictChange: (conflict) => events.push(`conflict:${conflict}`),
   }
-  session.init(text)
+  // A text is its own version here: it changes when the bytes change.
+  session.init(text, text)
   session.resetHistory = (target) => {
     target.dispatch({ effects: historyKit.reconfigure([]) })
     target.dispatch({ effects: historyKit.reconfigure(newHistory()) })
@@ -104,6 +105,8 @@ function makeEditor(text: string) {
     events,
     /** What `onSave` gives. */
     saved: () => view.state.sliceDoc(),
+    /** A new text from the disk, with the text as its version. */
+    disk: (text: string) => session.applyDisk(editor, text, text),
     /** Types text at a position, as the user does. */
     type(at: number | 'end', insert: string) {
       const from = at === 'end' ? view.state.doc.length : at
@@ -148,7 +151,7 @@ describe('the content and the disk text', () => {
       changes: { from: 0, to: 1, insert: 'b' },
     })
     expect(editor.saved()).toBe('b\n')
-    editor.session.applyDisk(editor.editor, 'b\r\n')
+    editor.disk('b\r\n')
     // The bytes that the user has did not change, and they differ from the disk.
     expect(editor.saved()).toBe('b\n')
     expect(editor.view.state.lineBreak).toBe('\n')
@@ -164,7 +167,7 @@ describe('the content and the disk text', () => {
       changes: { from: 4, to: 5, insert: '\r\n' },
     })
     // The document has a `\r` at the end of a line, with the LF separator.
-    editor.session.applyDisk(editor.editor, editor.saved())
+    editor.disk(editor.saved())
     expect(editor.heard().dirty).toBe('dirty:false')
     expect(editor.heard().conflict ?? 'conflict:false').toBe('conflict:false')
   })
@@ -172,19 +175,60 @@ describe('the content and the disk text', () => {
   it('ends the conflict when a save makes the content equal to the text', () => {
     const editor = makeEditor('a\n')
     editor.type('end', 'x')
-    editor.session.applyDisk(editor.editor, 'other\n')
+    editor.disk('other\n')
     expect(editor.heard().conflict).toBe('conflict:true')
-    editor.session.applyDisk(editor.editor, editor.saved())
+    editor.disk(editor.saved())
     expect(editor.heard()).toEqual({
       dirty: 'dirty:false',
       conflict: 'conflict:false',
     })
   })
 
+  it('keeps the edits after a save unsaved, with no conflict, when the save comes back', () => {
+    const editor = makeEditor('a\n')
+    editor.type('end', 'x')
+    const handed = editor.session.take(editor.editor)!.text
+    editor.type('end', 'y')
+    editor.disk(handed)
+    expect(editor.saved()).toBe('a\nxy')
+    expect(editor.heard().dirty).toBe('dirty:true')
+    expect(editor.events).not.toContain('conflict:true')
+    // A change of another program after the save is a conflict again.
+    editor.disk('other\n')
+    expect(editor.heard().conflict).toBe('conflict:true')
+  })
+
+  it('saves from the version that the content started from', () => {
+    const editor = makeEditor('a\n')
+    const expected = () => editor.session.take(editor.editor)?.expected
+    expect(expected()).toBe('a\n')
+    // A text that replaces the clean content is the new start.
+    editor.disk('b\n')
+    expect(expected()).toBe('b\n')
+    // A text that comes during edits does not change the start.
+    editor.type('end', 'x')
+    editor.disk('c\n')
+    expect(expected()).toBe('b\n')
+    // Content that is equal to the disk again starts from it.
+    editor.view.dispatch({
+      changes: { from: 0, to: editor.view.state.doc.length, insert: 'c\n' },
+    })
+    expect(expected()).toBe('c\n')
+    // The answer to a save is the start of the edits after it.
+    editor.type('end', 'y')
+    const saved = editor.session.take(editor.editor)!.text
+    editor.type('end', 'z')
+    editor.disk(saved)
+    expect(expected()).toBe(saved)
+    // An open composition has no content to save.
+    editor.view.compositionStarted = true
+    expect(editor.session.take(editor.editor)).toBeUndefined()
+  })
+
   it('does not replace the content during a composition, and does not apply the text later', () => {
     const editor = makeEditor('a\n')
     editor.view.compositionStarted = true
-    editor.session.applyDisk(editor.editor, 'disk\n')
+    editor.disk('disk\n')
     expect(editor.saved()).toBe('a\n')
     expect(editor.heard().conflict).toBe('conflict:true')
     editor.view.compositionStarted = false
@@ -207,7 +251,7 @@ describe('revert and the undo history', () => {
       editor.type(0, 'mine ')
       const before = editor.saved()
       expect(before).toBe(`mine ${mine}`)
-      editor.session.applyDisk(editor.editor, disk)
+      editor.disk(disk)
       // The unsaved bytes are kept.
       expect(editor.saved()).toBe(before)
       expect(editor.heard().conflict).toBe('conflict:true')
@@ -233,11 +277,11 @@ describe('revert and the undo history', () => {
   it('redoes the revert with its line breaks after a disk update replaced the clean content', () => {
     // The first text is replaced by a disk update that has another separator.
     const editor = makeEditor('start\n')
-    editor.session.applyDisk(editor.editor, 'a\r\nb\r\nc\r\n')
+    editor.disk('a\r\nb\r\nc\r\n')
     expect(editor.view.state.lineBreak).toBe('\r\n')
     editor.type(0, 'mine ')
     const before = editor.saved()
-    editor.session.applyDisk(editor.editor, 'a\nb\nc\n')
+    editor.disk('a\nb\nc\n')
     editor.session.revert(editor.editor)
     expect(editor.saved()).toBe('a\nb\nc\n')
     editor.undo()
@@ -256,7 +300,7 @@ describe('revert and the undo history', () => {
 
   it('updates the dirty state when an undo changes only the separator', () => {
     const editor = makeEditor('a\r\nb')
-    editor.session.applyDisk(editor.editor, 'a\nb')
+    editor.disk('a\nb')
     // No edits, so the new text replaced the content, with its separator.
     expect(editor.saved()).toBe('a\nb')
     expect(editor.view.state.lineBreak).toBe('\n')
@@ -354,7 +398,7 @@ describe('a search replacement', () => {
 
   it('does not change the text that comes from the disk', () => {
     const editor = makeEditor('x')
-    editor.session.applyDisk(editor.editor, 'a\r\nb\nc')
+    editor.disk('a\r\nb\nc')
     expect(editor.saved()).toBe('a\r\nb\nc')
   })
 })
@@ -365,10 +409,10 @@ describe('the history and a disk text that equals the content', () => {
     editor.type(0, 'x')
     const saved = editor.saved()
     // The save comes back as a new version: the content is equal to it.
-    editor.session.applyDisk(editor.editor, saved)
+    editor.disk(saved)
     expect(editor.heard().dirty).toBe('dirty:false')
     // The same text comes once more: no change, so the history stays.
-    editor.session.applyDisk(editor.editor, saved)
+    editor.disk(saved)
     expect(editor.saved()).toBe(saved)
     expect(editor.undo()).toBe(true)
     expect(editor.saved()).toBe('a\nb\n')
@@ -381,8 +425,8 @@ describe('the history and a disk text that equals the content', () => {
   it('clears the history when a different text replaces the clean content', () => {
     const editor = makeEditor('a\n')
     editor.type(0, 'x')
-    editor.session.applyDisk(editor.editor, editor.saved())
-    editor.session.applyDisk(editor.editor, 'other\n')
+    editor.disk(editor.saved())
+    editor.disk('other\n')
     expect(editor.saved()).toBe('other\n')
     expect(editor.undo()).toBe(false)
     expect(editor.redo()).toBe(false)
@@ -403,8 +447,8 @@ describe('a disk text that equals the content', () => {
     const editor = makeEditor('a\r\nb')
     editor.view.dispatch({ changes: { from: 1, to: 2 } })
     expect(editor.saved()).toBe('ab')
-    editor.session.applyDisk(editor.editor, 'ab')
-    editor.session.applyDisk(editor.editor, 'ab')
+    editor.disk('ab')
+    editor.disk('ab')
     expect(editor.view.state.lineBreak).toBe('\r\n')
     expect(editor.heard().dirty).toBe('dirty:false')
     // The undo brings the line break back, with its CRLF.
@@ -423,8 +467,8 @@ describe('a disk text that equals the content', () => {
     editor.view.dispatch({ changes: { from: 4, to: 6 } })
     const saved = editor.saved()
     expect(saved).toBe('a\r\nb')
-    editor.session.applyDisk(editor.editor, saved)
-    editor.session.applyDisk(editor.editor, saved)
+    editor.disk(saved)
+    editor.disk(saved)
     expect(editor.view.state.lineBreak).toBe('\n')
     expect(editor.heard().dirty).toBe('dirty:false')
     expect(editor.undo()).toBe(true)
@@ -444,7 +488,7 @@ describe('the separator of the document', () => {
 
   it('is kept when a clean text with no line break replaces the content', () => {
     const editor = makeEditor('a\r\nb')
-    editor.session.applyDisk(editor.editor, 'xyz')
+    editor.disk('xyz')
     expect(editor.saved()).toBe('xyz')
     expect(editor.view.state.lineBreak).toBe('\r\n')
     editor.type(1, editor.view.state.lineBreak)
@@ -453,22 +497,22 @@ describe('the separator of the document', () => {
 
   it('is set by a clean text that has line breaks', () => {
     const editor = makeEditor('a\r\nb')
-    editor.session.applyDisk(editor.editor, 'x\ny')
+    editor.disk('x\ny')
     expect(editor.view.state.lineBreak).toBe('\n')
-    editor.session.applyDisk(editor.editor, 'x\r\ny')
+    editor.disk('x\r\ny')
     expect(editor.view.state.lineBreak).toBe('\r\n')
   })
 
   it('is kept by a revert to a text with no line break, and set by a revert to one with breaks', () => {
     const editor = makeEditor('a\r\nb')
     editor.type('end', 'x')
-    editor.session.applyDisk(editor.editor, 'q')
+    editor.disk('q')
     editor.session.revert(editor.editor)
     expect(editor.saved()).toBe('q')
     expect(editor.view.state.lineBreak).toBe('\r\n')
 
     editor.type('end', 'z')
-    editor.session.applyDisk(editor.editor, 'p\nr')
+    editor.disk('p\nr')
     editor.session.revert(editor.editor)
     expect(editor.saved()).toBe('p\nr')
     expect(editor.view.state.lineBreak).toBe('\n')
@@ -481,7 +525,7 @@ describe('the separator of the document', () => {
   it('is not changed by a text that is only compared with the content', () => {
     const editor = makeEditor('a\r\nb')
     editor.type('end', '!')
-    editor.session.applyDisk(editor.editor, editor.saved())
+    editor.disk(editor.saved())
     expect(editor.view.state.lineBreak).toBe('\r\n')
   })
 })
@@ -728,12 +772,12 @@ describe('the invariants against a model, in a long random sequence', () => {
         } else if (operation === 'save-twice') {
           // The answer of a save, and the same text once more.
           for (const text of [model.content, model.content]) {
-            editor.session.applyDisk(editor.editor, text)
+            editor.disk(text)
             model.version(text, composing)
           }
         } else if (operation === 'version' || operation === 'save-version') {
           const text = operation === 'version' ? pick(diskTexts) : model.content
-          editor.session.applyDisk(editor.editor, text)
+          editor.disk(text)
           model.version(text, composing)
         } else if (operation === 'revert') {
           editor.session.revert(editor.editor)

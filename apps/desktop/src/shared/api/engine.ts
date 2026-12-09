@@ -43,6 +43,7 @@ export type Project = z.infer<typeof types.project>
 export type Repository = z.infer<typeof types.repository>
 export type DirectoryEntry = z.infer<typeof types.directory_entry>
 export type ChangedPath = z.infer<typeof types.changed_path>
+export type FileText = z.infer<typeof types.file_text>
 export type EngineErrorCode = z.infer<typeof types.engine_error>['code']
 
 /** A request that the engine refused or could not do. */
@@ -133,6 +134,52 @@ export function listDirectory(
   path: string,
 ): Promise<DirectoryEntry[]> {
   return request('directory.list', { worktree, path })
+}
+
+/**
+ * Reads the text of a file of an open worktree, byte for byte, and its
+ * version.
+ *
+ * @returns The text and the version. Throws `notText` for a file that is not
+ *   text, `tooLarge` for a file of more than 4 MiB, and `notFound` for a path
+ *   that does not exist.
+ */
+export function readFile(worktree: string, path: string): Promise<FileText> {
+  return request('file.read', { worktree, path })
+}
+
+/**
+ * Writes the text of a file of an open worktree. With `expected`, the version
+ * of the read that the edits started from, it writes only when the file has
+ * that version; with none, it makes a new file.
+ *
+ * @returns The new version. Throws `conflict` when the file changed or is
+ *   gone since that read, or when a new file has a name that is there.
+ */
+export async function writeFile(
+  worktree: string,
+  path: string,
+  text: string,
+  expected?: string,
+): Promise<string> {
+  const written = await request('file.write', {
+    worktree,
+    path,
+    text,
+    ...(expected === undefined ? {} : { expected }),
+  })
+  return written.version
+}
+
+/**
+ * Reads the text of a file in the commit `HEAD` of an open worktree, for the
+ * diff.
+ *
+ * @returns The text and the version. Throws `notFound` for a file that is
+ *   not in that commit, and the errors of {@link readFile}.
+ */
+export function showFile(worktree: string, path: string): Promise<FileText> {
+  return request('git.show', { worktree, path })
 }
 
 /**

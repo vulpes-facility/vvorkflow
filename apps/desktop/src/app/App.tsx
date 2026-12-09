@@ -1,12 +1,13 @@
 import { useEffect, useMemo } from 'react'
 import { WorkbenchPage } from '@/pages/workbench'
-import { currentWindowControls } from '@/shared/api'
+import { currentWindowControls, isTauri } from '@/shared/api'
 import {
   applyColorScheme,
   detectPlatform,
   useSystemColorScheme,
 } from '@/shared/lib'
 import { useEngineExplorer } from './engine-explorer'
+import { engineFiles } from './engine-files'
 import { useEngineProjects } from './engine-projects'
 
 export function App() {
@@ -39,6 +40,7 @@ export function App() {
       }
       repositories={repositories}
       explorer={explorer}
+      files={isTauri() ? engineFiles : undefined}
       onOpenFolder={onOpenFolder}
     />
   )

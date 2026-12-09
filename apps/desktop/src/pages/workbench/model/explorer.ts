@@ -160,6 +160,16 @@ export function entryNodeId(worktree: string, relative: string): string {
   return `entry\0${worktree}\0${relative}`
 }
 
+/** The worktree and the relative path of the row of an entry, or none for another row. */
+export function entryOfNodeId(
+  id: string,
+): { worktree: string; path: string } | undefined {
+  const [kind, worktree, path] = id.split('\0')
+  return kind === 'entry' && worktree !== undefined && path
+    ? { worktree, path }
+    : undefined
+}
+
 /** A folder that the tree shows open, and that it has to read. */
 export interface FolderToRead {
   worktree: string

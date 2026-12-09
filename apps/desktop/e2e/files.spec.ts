@@ -1,0 +1,166 @@
+import AxeBuilder from '@axe-core/playwright'
+import { expect, test, type Page } from '@playwright/test'
+
+// A text file of the Explorer in a tab of the editor area: the edits, the
+// saves, the conflicts, and the close with unsaved edits
+// (docs/architecture.md, "Files", "Text").
+declare global {
+  interface Window {
+    /** The sample files of the story (`fixtures/files.ts`). */
+    sampleFiles?: {
+      read: (worktree: string, path: string) => Promise<{ text: string }>
+      change: (path: string, text: string) => void
+    }
+  }
+}
+
+const story =
+  '/iframe.html?id=screens-workbench--files&viewMode=story&globals=a11y.manual:!true'
+const worktree = '~/code/vvorkflow.terminal-tabs'
+
+/** Opens `scratch.md` of the current worktree from the Explorer. */
+async function openScratch(page: Page) {
+  await page.goto(story)
+  const row = page.getByRole('treeitem', { name: /^scratch\.md/ })
+  await row.focus()
+  await page.keyboard.press('Enter')
+  const editor = page.getByRole('textbox', { name: 'scratch.md' })
+  await expect(editor).toContainText('# Job queue')
+  return editor
+}
+
+const tab = (page: Page) => page.getByRole('tab', { name: /^scratch\.md/ })
+const disk = (page: Page) =>
+  page.evaluate(
+    async (worktree) =>
+      (await window.sampleFiles!.read(worktree, 'scratch.md')).text,
+    worktree,
+  )
+
+test('a file opens from the Explorer, and mod+S saves its edits', async ({
+  page,
+}) => {
+  const editor = await openScratch(page)
+  await expect(tab(page)).toHaveAccessibleName('scratch.md')
+
+  await editor.press('Control+Home')
+  await page.keyboard.type('Draft. ')
+  await expect(tab(page)).toHaveAccessibleDescription('Unsaved changes')
+  await page.keyboard.press('Meta+S')
+  await expect(tab(page)).toHaveAccessibleDescription('')
+  expect(await disk(page)).toMatch(/^Draft\. # Job queue/)
+
+  // The same file opens in the same tab.
+  await page.getByRole('treeitem', { name: /^scratch\.md/ }).focus()
+  await page.keyboard.press('Enter')
+  await expect(page.getByRole('tab', { name: /^scratch\.md/ })).toHaveCount(1)
+})
+
+test('a close with unsaved edits asks first, and keeps or drops them', async ({
+  page,
+}, testInfo) => {
+  const editor = await openScratch(page)
+  await editor.press('Control+Home')
+  await page.keyboard.type('Lost? ')
+
+  await page.keyboard.press('Meta+W')
+  const dialog = page.getByRole('dialog', {
+    name: 'Save the changes to scratch.md?',
+  })
+  await expect(dialog).toBeVisible()
+  const results = await new AxeBuilder({ page })
+    .include('[role="dialog"]')
+    .withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa'])
+    .analyze()
+  expect(results.violations.map(({ id }) => id)).toEqual([])
+  await page.screenshot({
+    path: `screens/${testInfo.project.name}/unsaved-dialog.png`,
+  })
+
+  // Cancel keeps the tab and its edits, and the focus goes back.
+  await dialog.getByRole('button', { name: 'Cancel' }).click()
+  await expect(dialog).toBeHidden()
+  await expect(editor).toBeFocused()
+  await expect(tab(page)).toHaveAccessibleDescription('Unsaved changes')
+
+  // Do not save drops them.
+  await page.keyboard.press('Meta+W')
+  await dialog.getByRole('button', { name: 'Do not save' }).click()
+  await expect(tab(page)).toHaveCount(0)
+  expect(await disk(page)).toMatch(/^# Job queue/)
+
+  // Save writes them, then closes the tab.
+  await openScratchAgain(page)
+  await page.keyboard.type('Kept. ')
+  await page.keyboard.press('Meta+W')
+  await dialog.getByRole('button', { name: 'Save', exact: true }).click()
+  await expect(tab(page)).toHaveCount(0)
+  expect(await disk(page)).toMatch(/^Kept\. # Job queue/)
+})
+
+async function openScratchAgain(page: Page) {
+  await page.getByRole('treeitem', { name: /^scratch\.md/ }).focus()
+  await page.keyboard.press('Enter')
+  const editor = page.getByRole('textbox', { name: 'scratch.md' })
+  await editor.press('Control+Home')
+}
+
+test('a save over a file that another program changed asks first', async ({
+  page,
+}) => {
+  const editor = await openScratch(page)
+  await editor.press('Control+Home')
+  await page.keyboard.type('Mine. ')
+  await page.evaluate(() =>
+    window.sampleFiles!.change('scratch.md', 'Other.\n'),
+  )
+
+  await page.keyboard.press('Meta+S')
+  const dialog = page.getByRole('dialog', {
+    name: 'scratch.md changed on the disk',
+  })
+  await expect(dialog).toBeVisible()
+  await dialog.getByRole('button', { name: 'Overwrite' }).click()
+  await expect(dialog).toBeHidden()
+  await expect(editor).toBeFocused()
+  await expect(tab(page)).toHaveAccessibleDescription('')
+  expect(await disk(page)).toMatch(/^Mine\. # Job queue/)
+
+  // The other answer drops the edits, and takes the file of the disk.
+  await page.keyboard.type('Again. ')
+  await page.evaluate(() =>
+    window.sampleFiles!.change('scratch.md', 'Theirs.\n'),
+  )
+  await page.keyboard.press('Meta+S')
+  await dialog.getByRole('button', { name: 'Use disk version' }).click()
+  await expect(editor).toHaveText('Theirs.')
+  await expect(tab(page)).toHaveAccessibleDescription('')
+})
+
+test('a file reads again when its tab shows: a clean one takes the change, an edited one tells it', async ({
+  page,
+}) => {
+  const editor = await openScratch(page)
+  const welcome = page.getByRole('tab', { name: 'Welcome' })
+
+  await page.evaluate(() => window.sampleFiles!.change('scratch.md', 'New.\n'))
+  await welcome.click()
+  await tab(page).click()
+  await expect(editor).toHaveText('New.')
+
+  await editor.press('Control+End')
+  await page.keyboard.type('Edit.')
+  await page.evaluate(() =>
+    window.sampleFiles!.change('scratch.md', 'Newer.\n'),
+  )
+  await welcome.click()
+  await tab(page).click()
+  const changed = page
+    .getByRole('status')
+    .filter({ hasText: 'scratch.md changed on the disk' })
+  await expect(changed).toBeVisible()
+  await expect(editor).toContainText('Edit.')
+  await page.getByRole('button', { name: 'Use disk version' }).click()
+  await expect(editor).toHaveText('Newer.')
+  await expect(changed).toHaveCount(0)
+})

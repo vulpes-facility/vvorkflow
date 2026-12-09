@@ -22,12 +22,21 @@ import {
   type Kit,
 } from './editor-kit'
 import { keepScroll } from './keep-scroll'
-import { TextSession } from './text-session'
+import { TextSession, type SaveText } from './text-session'
 
 /** What the owner of an editor can ask of it. */
 export interface EditorHandle {
-  /** Replaces the content with the last `text` of the props, and ends the conflict. The change is in the undo history. */
-  revert(): void
+  /**
+   * Replaces the content with the last `text` of the props, or with a new
+   * text of the disk and its version, which the props then give, and ends the
+   * conflict. The change is in the undo history.
+   */
+  revert(disk?: { text: string; version: string }): void
+  /**
+   * Gives the content for a save, as mod+S gives it to `onSave`, without a
+   * call of `onSave`. Returns undefined while an IME composition is open.
+   */
+  take(): SaveText | undefined
 }
 
 /** The props of the code editor. */
@@ -55,8 +64,12 @@ export interface CodeEditorProps {
    * Called with false when the content is equal to the text again, or after `revert()`.
    */
   onConflictChange?: (conflict: boolean) => void
-  /** Called on mod+S with the content, byte for byte with the line breaks of `text`. It is not called while an IME composition is open. */
-  onSave?: (text: string) => void
+  /**
+   * Called on mod+S with the content, byte for byte with the line breaks of
+   * `text`, and the `version` of the disk text that the content started
+   * from. It is not called while an IME composition is open.
+   */
+  onSave?: (text: string, expected: string) => void
   /** The handle of the editor. */
   ref?: Ref<EditorHandle>
 }
@@ -110,8 +123,14 @@ export function CodeEditor({
   })
 
   useImperativeHandle(ref, () => ({
-    revert() {
-      if (view.current) session.current.revert(view.current)
+    revert(disk) {
+      if (!view.current) return
+      // The props bring this version later: it is applied already.
+      if (disk) applied.current = disk.version
+      session.current.revert(view.current, disk)
+    },
+    take() {
+      return view.current ? session.current.take(view.current) : undefined
     },
   }))
 
@@ -122,7 +141,7 @@ export function CodeEditor({
     const first = latest.current
     const current = session.current
     const parts = kit.current
-    current.init(first.text)
+    current.init(first.text, first.version)
     applied.current = first.version
     const created = new EditorView({
       parent: element,
@@ -186,7 +205,7 @@ export function CodeEditor({
     if (!current || applied.current === version) return
     applied.current = version
     const next = latest.current.text
-    session.current.applyDisk(current, next)
+    session.current.applyDisk(current, next, version)
     current.dispatch({
       effects: kit.current.indent.reconfigure(
         indentExtension(detectIndent(next)),
