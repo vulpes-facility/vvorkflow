@@ -410,7 +410,7 @@ M5 adds three error codes: `conflict`, the state is not the state that the clien
 1. `directory.create` makes a folder, and `file.write` with no `expected` makes a file.\
    Each one refuses a name that is there (`conflict`).
 2. `entry.rename` gives a file, a folder, or a symbolic link a new path in the same worktree.\
-   It uses an operation of the system that cannot write over an entry, and refuses a new path that is another entry (`conflict`).\
+   It uses an operation of the system that cannot write over an entry, and refuses a new path that is another entry (`conflict`), and a folder that moves into itself (`invalidArgument`).\
    A change of only the letter case of a name works.\
    A new path on another file system is refused (`failedPrecondition`); the engine does not copy and delete.
 3. `entry.delete` moves a file, a folder, or a symbolic link to the trash of the machine of the engine: the freedesktop trash on Linux, also with no desktop, the Trash on macOS, and the Recycle Bin on Windows.\
