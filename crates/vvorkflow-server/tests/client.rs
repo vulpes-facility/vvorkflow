@@ -84,6 +84,33 @@ fn engine(place: &Place, limits: Limits) -> JoinHandle<Result<(), String>> {
     tokio::spawn(async move { serve(&endpoint, engine, limits).await })
 }
 
+/// Starts an engine in the test process as an app does after it stopped
+/// another one, and waits until it listens. The lock of the stopped engine
+/// can stay for a moment: a process that another test starts at that moment
+/// gets a copy of each file of this process until it runs its program. Then
+/// the new engine stops at once, and starts again, as the client does.
+async fn engine_when_free(place: &Place) -> JoinHandle<Result<(), String>> {
+    for _ in 0..20 {
+        let engine = engine(place, Limits::default());
+        loop {
+            if endpoint(place).connect().await.is_ok() {
+                return engine;
+            }
+            if engine.is_finished() {
+                let stopped = engine.await.unwrap().unwrap_err();
+                assert!(
+                    stopped.starts_with("Another engine already listens"),
+                    "{stopped}"
+                );
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    panic!("the lock of the stopped engine stays");
+}
+
 /// An engine that knows no protocol of this client, but knows `shutdown`.
 /// It tells each `hello` that it refused.
 fn older_engine(place: &Place) -> (JoinHandle<()>, mpsc::UnboundedReceiver<()>) {
@@ -412,10 +439,7 @@ async fn the_client_keeps_the_engine_that_another_app_started_in_its_turn() {
     let stop = json!({"id": 0, "method": "shutdown", "params": {}});
     socket.send(Message::text(stop.to_string())).await.unwrap();
     older.await.unwrap();
-    let newer = engine(&place, Limits::default());
-    while endpoint(&place).connect().await.is_err() {
-        tokio::time::sleep(Duration::from_millis(20)).await;
-    }
+    let newer = engine_when_free(&place).await;
     drop(turn);
 
     let (client, welcome) = waits.await.unwrap();
