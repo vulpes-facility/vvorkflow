@@ -4,7 +4,8 @@ vvorkflow is a light IDE on a Rust engine and Tauri 2.\
 The user opens folders to see and edit them, and opens terminals to run commands and agents, such as Claude Code and Codex.\
 The engine runs on the user's computer or headless on a remote machine.\
 Its owner uses it alone, for now.\
-The desktop app has its design tokens, its window shell, the Welcome tab, the terminal tabs on sample data, and an Explorer that reads real folders and their git status from the local Rust engine.
+The desktop app has its design tokens, its window shell, the Welcome tab, and an Explorer that reads real folders and their git status from the local Rust engine.\
+The terminal tabs, the code editor with its diff, the Markdown preview, and the media viewer work only on sample data, until the engine has the terminal sessions (M4) and the files (M5).
 
 ## Index
 
@@ -16,7 +17,7 @@ The desktop app has its design tokens, its window shell, the Welcome tab, the te
 - `docs/conventions/git.md` - GitHub flow: branch names, Conventional Commits, signed commits, and the squash merge.
 - `docs/conventions/design.md` - The design rules: the tokens, WCAG 2.2 AA, the window shell, and the stories and screen captures.
 - `docs/conventions/engine.md` - The rules that keep each request of the engine in the opened folders, and their known limit.
-- `docs/conventions/tooling.md` - The tool rules that differ from the `vulpes-conventions` plugin: oxlint, the shadcn folder, the Node.js and Rust versions, and the Turborepo settings.
+- `docs/conventions/tooling.md` - The tool rules that differ from the `vulpes-conventions` plugin: oxlint, the shadcn folder, the Node.js and Rust versions, the Turborepo settings, and the `crates/` folder.
 - `apps/desktop/` - The desktop app: the React web UI in `src/`, and the Tauri 2 shell in `src-tauri/`.
 - `apps/desktop/scripts/build-server.mjs` - Builds the engine process `vvorkflow-server` before `tauri dev` and `tauri build`, and copies it as the sidecar of the bundle.
 - `apps/desktop/src/app/styles/tokens.css` - The design tokens, the only source of design values, for the light and the dark theme.

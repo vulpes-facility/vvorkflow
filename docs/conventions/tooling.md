@@ -46,3 +46,6 @@ This file gives only the rules that are different from that plugin, or that it d
     The build also makes `target/debug/vvorkflow-server`, and the app starts it as the engine process, which continues after the app closes.\
     Stop it with `pkill -x vvorkflow-serve` (the name of a Linux process has at most 15 characters) to start the next check with a new engine.\
     On a machine with no display, run it under `Xvfb` and `dbus-run-session`, with `WEBKIT_DISABLE_DMABUF_RENDERER=1`.
+16. Keep the Rust crates in `crates/`, the usual folder of a Cargo workspace, and not in `apps/` or `packages/`.\
+    They are not pnpm packages, so they have no `package.json`: the `lint` and `test` scripts of `apps/desktop` check them (rule 14).\
+    The program `vvorkflow-server` is also there, because the desktop app builds it and puts it in the bundle (rule 13).

@@ -5,7 +5,8 @@ Its front end and its Rust engine are separate, so the app works with the engine
 
 ## Status
 
-The desktop app has its design tokens, its window shell, the Welcome tab, the terminal tabs on sample data, and an Explorer that reads real folders and their git status from the local Rust engine.\
+The desktop app has its design tokens, its window shell, the Welcome tab, and an Explorer that reads real folders and their git status from the local Rust engine.\
+The terminal tabs, the code editor with its diff, the Markdown preview, and the media viewer work only on sample data, until the engine has the terminal sessions (M4) and the files (M5).\
 The design follows the [core values](docs/core-values.md), [`docs/architecture.md`](docs/architecture.md), and [`docs/conventions/design.md`](docs/conventions/design.md).
 
 ## Requirements
@@ -59,7 +60,7 @@ Each task MUST pass with no errors and no warnings before a pull request.
 │   └── desktop/            The desktop app
 │       ├── src/            The web UI, in Feature-Sliced Design layers
 │       │   ├── app/        The entry point, the design tokens, and the global styles
-│       │   ├── pages/      The workbench: the shell, the Welcome tab, the Explorer, and the terminal
+│       │   ├── pages/      The workbench: the shell, the Welcome tab, the Explorer, the terminal, the editor, and the viewers
 │       │   └── shared/     The UI kit (shadcn), the Tauri window API, and the shared code
 │       ├── src-tauri/      The Tauri 2 shell, in Rust
 │       ├── stories/        The Storybook stories of the screens and the tokens
@@ -90,6 +91,7 @@ Use the same generators to add files.
 | FSD layers and slices | `pnpm dlx @feature-sliced/cli@1.0.0 <layer> <slice> -r src`, in `apps/desktop` |
 | shadcn components | `pnpm dlx shadcn@4.23.0 init -t vite -b base -p nova`, then `pnpm dlx shadcn@4.23.0 add <component>`, in `apps/desktop` |
 | `apps/desktop/src-tauri` | `pnpm tauri init --ci -A vvorkflow -W vvorkflow -D ../dist -P http://localhost:5173`, in `apps/desktop` |
+| `crates/<crate>` | `cargo new --lib crates/<crate>` for a library, or `cargo new crates/<crate>` for a program, at the root |
 | `Cargo.lock` | `cargo generate-lockfile` |
 | `lefthook.yml` | The postinstall script of `lefthook`, after `pnpm approve-builds lefthook` |
 | `apps/desktop/.storybook` | `pnpm dlx create-storybook@10.6.6 --type react --builder vite --features docs a11y`, in `apps/desktop` |
