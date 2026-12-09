@@ -19,12 +19,14 @@ This file gives the decisions of the owner, which the owner made on 2026-12-09, 
    It builds in the same workflow, because a release that the token of a workflow makes starts no other workflow.
 3. The updater key has two parts, which the owner made on 2026-12-09.\
    The private key and its password are the secrets `TAURI_SIGNING_PRIVATE_KEY` and `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` of the repository.\
-   Their files `~/.tauri/vvorkflow.key` and `~/.tauri/vvorkflow.key.password` on the computer of the owner MUST have a backup outside GitHub and outside that computer: when the key is lost, the installed apps cannot get updates.\
+   The owner keeps a backup of the private key file and of its password in two different places outside GitHub, and no computer keeps a copy: when the key is lost, the installed apps cannot get updates.\
+   To sign on a computer, restore the two files from the backup to `~/.tauri/vvorkflow.key` and `~/.tauri/vvorkflow.key.password`, and delete them after the use.\
    The public key is `plugins.updater.pubkey` in `apps/desktop/src-tauri/tauri.bundle.json`.\
    An installed app accepts only an update that its own public key verifies, so a new key comes to the apps only through a package that the user installs.
 4. An app without the public key, such as `tauri dev`, does not check for updates.
 5. The app checks for an update when it starts.\
-   When one is there, the status bar tells its version; the user installs it after the question for unsaved edits, and the app starts again.
+   When one is there, the status bar tells its version; the user installs it after the question for unsaved edits, and the app starts again.\
+   On Linux, the updater installs the `.deb` with `dpkg`, so the system asks for the password of an administrator.
 6. A local `pnpm bundle` makes the packages of the computer, with no updater signature.
 7. Known limits: there is no package for an Intel Mac.\
    With no code signature, macOS tells that the app comes from an unknown developer at its first open, and Windows SmartScreen warns at the install.
