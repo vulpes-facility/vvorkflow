@@ -53,6 +53,13 @@ ssh -N -L 7878:127.0.0.1:7878 user@remote-machine
 In the app, select the engine in the status bar, and add a remote engine with the address `127.0.0.1:7878` and the token.\
 The app keeps the token in the credential store of your computer.
 
+## Release
+
+release-please keeps a release pull request on `main`.\
+Its merge makes the tag `v<version>` and the release, and the release workflow puts the packages of each system in it: `.dmg`, NSIS, and `.deb` ([`docs/conventions/release.md`](docs/conventions/release.md)).\
+Before the first release, make the updater key, and put its parts in the secrets and in `tauri.bundle.json`, as rule 3 of that file tells.\
+`pnpm --filter @vvorkflow/desktop bundle` makes the packages of your computer, with no updater signature.
+
 ## Tasks
 
 Run each task from the root.\

@@ -1,0 +1,29 @@
+# Release
+
+The project releases the desktop app by the procedure of `desktop-release.md` of the `vulpes-conventions` plugin.\
+This file gives the decisions of the owner, which the owner made on 2026-12-09, and the rules that come from them.
+
+| Item                         | Decision                                                                               |
+| ---------------------------- | -------------------------------------------------------------------------------------- |
+| Target operating systems     | macOS on Apple silicon, Windows on x64, and Linux on x64                               |
+| Distribution                 | Only to the owner                                                                      |
+| App identifier               | `io.github.vulpes-facility.vvorkflow`, which MUST NOT change                           |
+| Packaging formats            | `.dmg` for macOS, NSIS for Windows, and `.deb` for Linux                               |
+| Signing on macOS and Windows | None, because the distribution does not go past the owner                              |
+| Update channel               | GitHub Releases, with the updater of Tauri, which verifies the signature of the update |
+
+1. release-please makes the version, the tag `v<version>`, `CHANGELOG.md`, and the release, from the Conventional Commits on `main`.\
+   It writes the version in `apps/desktop/src-tauri/tauri.conf.json`, which is the version of the app and of its updates.\
+   The crates keep their own versions, because they are not published.
+2. When release-please makes a release, `.github/workflows/release.yml` builds the packages on a runner of each system, and puts them, their updater signatures, and `latest.json` in that release.\
+   It builds in the same workflow, because a release that the token of a workflow makes starts no other workflow.
+3. The updater key has two parts.\
+   The private key and its password are the secrets `TAURI_SIGNING_PRIVATE_KEY` and `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` of the repository, with a backup outside GitHub: when the key is lost, the installed apps cannot get updates.\
+   The public key is `plugins.updater.pubkey` in `apps/desktop/src-tauri/tauri.bundle.json`.\
+   The owner makes them once with `pnpm --filter @vvorkflow/desktop tauri signer generate -w ~/.tauri/vvorkflow.key`.
+4. Without a public key, the app does not check for updates, and a release has no updates.
+5. The app checks for an update when it starts.\
+   When one is there, the status bar tells its version; the user installs it after the question for unsaved edits, and the app starts again.
+6. A local `pnpm bundle` makes the packages of the computer, with no updater signature.
+7. Known limits: there is no package for an Intel Mac.\
+   With no code signature, macOS tells that the app comes from an unknown developer at its first open, and Windows SmartScreen warns at the install.

@@ -7,6 +7,7 @@ import { fileRepositories, sampleFiles } from '../../fixtures/files'
 import { sampleEngines } from '../../fixtures/engines'
 import { sampleSettings } from '../../fixtures/settings'
 import { sampleBrowser } from '../../fixtures/browser'
+import { sampleUpdates } from '../../fixtures/updates'
 import { terminals } from '../../fixtures/terminals'
 import {
   createProject,
@@ -269,6 +270,14 @@ export const TerminalScreenReader: Story = {
       sampleSettings({ colorTheme: 'system', terminalScreenReader: true }),
     )
     return <SampleWorkbench {...args} settings={settings} />
+  },
+}
+
+/** An update of the app, at the end of the status bar. */
+export const UpdateReady: Story = {
+  render: function Render(args) {
+    const [updates] = useState(() => sampleUpdates())
+    return <SampleWorkbench {...args} updates={updates} />
   },
 }
 

@@ -5,6 +5,7 @@ import type {
 } from 'dockview-react'
 import { useQuery } from '@tanstack/react-query'
 import {
+  Download,
   FolderOpen,
   Keyboard,
   Laptop,
@@ -44,6 +45,7 @@ import { SearchView } from './search/search-view'
 import { SettingsView } from './settings/settings-view'
 import { BrowserView } from './browser/browser-view'
 import type { BrowserSource } from '../model/browser'
+import type { UpdateSource } from '../model/updates'
 import type { SettingsSource } from '../model/settings'
 import { CommandPalette } from './command-palette/command-palette'
 import { COMMAND_PALETTE_SHORTCUT, type Command } from '../model/commands'
@@ -129,6 +131,11 @@ interface WorkbenchPageProps {
   settings?: SettingsSource
   /** The pages of the browser tabs. With it, the command New browser tab opens one. */
   browser?: BrowserSource
+  /**
+   * The updates of the app. With it, the page checks for one at start, and
+   * the status bar ends with its version, which installs it.
+   */
+  updates?: UpdateSource
   /**
    * Opens a link of a Markdown preview outside the app, such as in the
    * browser. Without it, such a link does nothing.
@@ -232,6 +239,16 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
   const toggleSideBar = useLayout((state) => state.toggleSideBar)
   useViewShortcuts(platform, showView, toggleSideBar)
   const narrow = useNarrowWindow(setSideBarOpen)
+  // An update shows at the end of the status bar; its install asks first
+  // about unsaved edits, because the app starts again.
+  const { updates } = props
+  const update = useQuery({
+    queryKey: ['update'],
+    queryFn: () => updates!.check(),
+    enabled: updates !== undefined,
+    staleTime: Infinity,
+  })
+  const [updateProblem, setUpdateProblem] = useState<string>()
   const [paletteOpen, setPaletteOpen] = useState(false)
   useActionShortcuts(platform, {
     onNewProject,
@@ -277,6 +294,11 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
       props.browser && (() => setBrowserAsked((count) => count + 1)),
     ),
     ...command('settings', 'Settings', onOpenSettings, 'mod+,'),
+    ...command(
+      'check-for-updates',
+      'Check for updates',
+      updates && (() => void update.refetch()),
+    ),
   ]
 
   // In a wide window the side bar is a panel next to the editor area. In a
@@ -319,6 +341,27 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
   // Each close of a panel asks first when the panel has unsaved edits.
   const [closeRequest, setCloseRequest] = useState<CloseRequest>()
   const [guard] = useState(() => new CloseGuard(setCloseRequest))
+  const updateItem: StatusItem[] = update.data
+    ? [
+        {
+          id: 'update',
+          label: updateProblem ? 'Update failed' : `Update to ${update.data}`,
+          icon: Download,
+          description: updateProblem ?? 'Install it, and start the app again',
+          onClick: () => {
+            setUpdateProblem(undefined)
+            void guard
+              .confirmAll()
+              .then((confirmed) => (confirmed ? updates?.install() : undefined))
+              .catch((thrown: unknown) =>
+                setUpdateProblem(
+                  thrown instanceof Error ? thrown.message : String(thrown),
+                ),
+              )
+          },
+        },
+      ]
+    : []
   useEditorShortcuts(platform, getEditor, guard)
   useReadAfterChanges(props.changes)
   const canDiff = props.files?.head !== undefined
@@ -567,11 +610,11 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
                         </div>
                         <StatusBar
                           start={[...engineItem, ...(status?.start ?? [])]}
-                          end={
-                            terminalFocused
-                              ? [terminalKeysHint, ...(status?.end ?? [])]
-                              : status?.end
-                          }
+                          end={[
+                            ...(terminalFocused ? [terminalKeysHint] : []),
+                            ...(status?.end ?? []),
+                            ...updateItem,
+                          ]}
                         />
                       </div>
                     </ResizablePanel>

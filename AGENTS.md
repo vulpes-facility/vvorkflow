@@ -17,6 +17,7 @@ The desktop app has its design tokens, its window shell, the Welcome tab, the te
 - `docs/conventions/design.md` - The design rules: the tokens, WCAG 2.2 AA, the window shell, and the stories and screen captures.
 - `docs/conventions/engine.md` - The rules that keep each request of the engine in the opened folders, and their known limit.
 - `docs/conventions/tooling.md` - The tool rules that differ from the `vulpes-conventions` plugin: oxlint, the shadcn folder, the Node.js and Rust versions, and the Turborepo settings.
+- `docs/conventions/release.md` - The release decisions of the owner: the systems, the packages, no code signature, release-please, and the updates through GitHub Releases with their key.
 - `apps/desktop/` - The desktop app: the React web UI in `src/`, and the Tauri 2 shell in `src-tauri/`.
 - `apps/desktop/scripts/build-server.mjs` - Builds the engine process `vvorkflow-server` before `tauri dev` and `tauri build`, and copies it as the sidecar of the bundle.
 - `apps/desktop/src/app/styles/tokens.css` - The design tokens, the only source of design values, for the light and the dark theme.
@@ -39,4 +40,6 @@ The desktop app has its design tokens, its window shell, the Welcome tab, the te
 - `commitlint.config.js` - The commit message rules: Conventional Commits, with the pnpm package names as scopes.
 - `lefthook.yml` - The git hook that checks each commit message with commitlint.
 - `.github/workflows/ci.yml` - The CI checks that run on each pull request and on `main`.
+- `.github/workflows/release.yml` - release-please, and the packages of each system that go to its release.
+- `release-please-config.json` - The release-please settings: one version for the repository, with the tag `v<version>`, written in the configuration of Tauri.
 - `LICENSE` - The MIT License of the repository.

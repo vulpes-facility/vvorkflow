@@ -185,6 +185,24 @@ const appSettings = z.object({
 /** The settings of the app, which the app core keeps. */
 export type AppSettings = z.infer<typeof appSettings>
 
+/**
+ * The version of an update of the app, or `null`: also for an app with no
+ * public key of its updates.
+ */
+export function checkUpdate(): Promise<string | null> {
+  return command('check_update', {}, z.string().nullable())
+}
+
+/**
+ * Downloads and installs the update of the app, which then starts again.
+ *
+ * @throws {EngineRequestError} `failedPrecondition` when no update is
+ *   there, or when a step fails; the app then stays as it is.
+ */
+export async function installUpdate(): Promise<void> {
+  await command('install_update', {}, z.null())
+}
+
 /** The settings of the app, or their defaults. */
 export function readSettings(): Promise<AppSettings> {
   return command('read_settings', {}, appSettings)

@@ -4,6 +4,22 @@
     "beforeBuildCommand": "node scripts/build-server.mjs --sidecar && pnpm build"
   },
   "bundle": {
-    "externalBin": ["binaries/vvorkflow-server"]
+    "externalBin": [
+      "binaries/vvorkflow-server"
+    ],
+    "targets": [
+      "app",
+      "dmg",
+      "nsis",
+      "deb"
+    ]
+  },
+  "plugins": {
+    "updater": {
+      "pubkey": "",
+      "endpoints": [
+        "https://github.com/vulpes-facility/vvorkflow/releases/latest/download/latest.json"
+      ]
+    }
   }
 }

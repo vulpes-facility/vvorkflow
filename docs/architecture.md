@@ -570,16 +570,17 @@ A setting changes each one.
 | Previews      | The Markdown preview removes HTML and scripts from the document. It blocks remote images by default, and the user can allow them for each document. A link opens outside the app only with `http`, `https`, or `mailto`, and the app core checks it again.                                                                           | Done                     |
 | Files         | A request reads and writes only in the open worktrees, through their handles, and never in a `.git` folder; a write also refuses a file with a second name. A write needs the version that the client read. A delete goes to the trash. A file from the file scheme of the app core is only an image or media, and never a document. | Done                     |
 | Sessions      | A session runs as the user that runs the engine. Each client of the engine is the same owner and can use each session. So the token of a remote engine gives a shell as that user: the roots limit the requests for files and the folder where a session starts, not the commands in a shell.                                        | Done (M4)                |
+| Updates       | The app installs only an update that comes over HTTPS from GitHub Releases, and whose signature the public key in the app verifies. Without that key, the app does not check for updates ([`release.md`](conventions/release.md)).                                                                                                   | Done (M8)                |
 
 ## Roadmap
 
-| Step                  | Scope                                                                                                                               | Status  |
-| --------------------- | ----------------------------------------------------------------------------------------------------------------------------------- | ------- |
-| M1 Shell              | The design tokens, the window shell, accessibility, the tabs and the menus, and the icon.                                           | Done    |
-| M2 Engine base        | The protocol, the roots, the folders, git, and the Explorer on real folders.                                                        | Done    |
-| M3 Engine process     | The protocol envelope with the version check, the projects root and the project list, the engine as a daemon, and the local socket. | Done    |
-| M4 Terminals          | The sessions of the engine: the pseudo-terminal, the screen state, attach and detach, and the terminal tabs on real sessions.       | Done    |
-| M5 Editor and viewers | Open, edit, and save files, the diff, the Markdown preview, the media viewer, the file watch, and the Explorer menus.               | Next    |
-| M6 Remote             | The headless install of `vvorkflow-server`, WebSocket, the token, and the connection manager.                                       | Next    |
-| M7 Tools              | Search, the command palette, the settings, and the browser panel.                                                                   | Next    |
-| M8 Release            | Signing, updates, the packages of each platform, and the checks on macOS and Windows.                                               | Planned |
+| Step                  | Scope                                                                                                                               | Status |
+| --------------------- | ----------------------------------------------------------------------------------------------------------------------------------- | ------ |
+| M1 Shell              | The design tokens, the window shell, accessibility, the tabs and the menus, and the icon.                                           | Done   |
+| M2 Engine base        | The protocol, the roots, the folders, git, and the Explorer on real folders.                                                        | Done   |
+| M3 Engine process     | The protocol envelope with the version check, the projects root and the project list, the engine as a daemon, and the local socket. | Done   |
+| M4 Terminals          | The sessions of the engine: the pseudo-terminal, the screen state, attach and detach, and the terminal tabs on real sessions.       | Done   |
+| M5 Editor and viewers | Open, edit, and save files, the diff, the Markdown preview, the media viewer, the file watch, and the Explorer menus.               | Next   |
+| M6 Remote             | The headless install of `vvorkflow-server`, WebSocket, the token, and the connection manager.                                       | Next   |
+| M7 Tools              | Search, the command palette, the settings, and the browser panel.                                                                   | Next   |
+| M8 Release            | Signing, updates, the packages of each platform, and the checks on macOS and Windows.                                               | Next   |
