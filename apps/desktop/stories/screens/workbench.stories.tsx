@@ -43,7 +43,6 @@ const meta = {
     onAddWorktree: fn(),
     onOpenProject: fn(),
     onOpenSettings: fn(),
-    commandPaletteShortcut: 'mod+shift+p',
   },
 } satisfies Meta<typeof SampleWorkbench>
 
@@ -120,8 +119,8 @@ export const StopOtherEngineError: Story = {
 }
 
 /**
- * The window as the app opens it today: no handlers, so no start actions, no
- * settings, and no command hint.
+ * The window with no handlers: no start actions and no settings, and the
+ * command palette with the commands of the views only.
  */
 export const AppStart: Story = {
   args: {
@@ -133,7 +132,6 @@ export const AppStart: Story = {
     onAddWorktree: undefined,
     onOpenProject: undefined,
     onOpenSettings: undefined,
-    commandPaletteShortcut: undefined,
   },
 }
 
@@ -240,6 +238,18 @@ export const Search: Story = { ...Files }
 /** The same view in the light theme. */
 export const SearchLight: Story = {
   ...Files,
+  globals: { colorScheme: 'light' },
+}
+
+/**
+ * The command palette, which the screen capture opens with F1, with a text
+ * that filters the commands.
+ */
+export const CommandPalette: Story = { args: { repositories, expandedPaths } }
+
+/** The same palette in the light theme. */
+export const CommandPaletteLight: Story = {
+  args: { repositories, expandedPaths },
   globals: { colorScheme: 'light' },
 }
 

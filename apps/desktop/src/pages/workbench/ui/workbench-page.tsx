@@ -41,6 +41,8 @@ import { NameDialog } from './name-dialog/name-dialog'
 import { StopEngineDialog } from './stop-engine/stop-engine-dialog'
 import { EnginesDialog } from './engines/engines-dialog'
 import { SearchView } from './search/search-view'
+import { CommandPalette } from './command-palette/command-palette'
+import { COMMAND_PALETTE_SHORTCUT, type Command } from '../model/commands'
 import { currentEngineName, type EngineSource } from '../model/engines'
 import { TerminalView } from './terminal/terminal-view'
 import { FileView } from './file/file-view'
@@ -143,8 +145,6 @@ interface WorkbenchPageProps {
   onStopOtherEngine?: () => Promise<void>
   onOpenProject?: (project: WelcomeProject) => void
   onOpenSettings?: () => void
-  /** The shortcut of the command palette, for the hint on the Welcome tab. */
-  commandPaletteShortcut?: string
 }
 
 /**
@@ -208,12 +208,47 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
   const toggleSideBar = useLayout((state) => state.toggleSideBar)
   useViewShortcuts(platform, showView, toggleSideBar)
   const narrow = useNarrowWindow(setSideBarOpen)
+  const [paletteOpen, setPaletteOpen] = useState(false)
   useActionShortcuts(platform, {
     onNewProject,
     onOpenFolder: props.onOpenFolder,
     onNewTerminal: props.onNewTerminal,
     onOpenSettings,
+    onCommandPalette: () => setPaletteOpen(true),
   })
+  // The commands of the palette: the actions of the window that have a
+  // handler, with the names and the shortcuts that the window shows.
+  const command = (
+    id: string,
+    name: string,
+    run: (() => void) | undefined,
+    shortcut?: string,
+  ): Command[] => (run ? [{ id, name, run, shortcut }] : [])
+  const commands = [
+    ...command('new-project', 'New project…', onNewProject, 'mod+n'),
+    ...command('open-folder', 'Open folder…', props.onOpenFolder, 'mod+o'),
+    ...command(
+      'new-terminal',
+      'New terminal',
+      props.onNewTerminal,
+      'mod+shift+t',
+    ),
+    ...views.flatMap(({ id, label, shortcut }) =>
+      command(`show-${id}`, `Show ${label}`, () => showView(id), shortcut),
+    ),
+    ...command('toggle-side-bar', 'Toggle side bar', toggleSideBar, 'mod+b'),
+    ...command(
+      'engines',
+      'Engines…',
+      props.engines && (() => setEnginesOpen(true)),
+    ),
+    ...command(
+      'stop-other-engine',
+      'Stop other engine…',
+      props.engineError ? askStopOtherEngine : undefined,
+    ),
+    ...command('settings', 'Settings', onOpenSettings, 'mod+,'),
+  ]
 
   // In a wide window the side bar is a panel next to the editor area. In a
   // narrow window it is a drawer over the editor area, which is then inert.
@@ -510,6 +545,12 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
                   onSubmit={onCreateProject}
                 />
               )}
+              <CommandPalette
+                open={paletteOpen}
+                onOpenChange={setPaletteOpen}
+                commands={commands}
+                platform={platform}
+              />
               {engines && (
                 <EnginesDialog
                   open={enginesOpen}
@@ -551,7 +592,7 @@ function WelcomePanel() {
       onStopOtherEngine={props.askStopOtherEngine}
       onAddWorktree={props.onAddWorktree}
       onOpenProject={props.onOpenProject}
-      commandPaletteShortcut={props.commandPaletteShortcut}
+      commandPaletteShortcut={COMMAND_PALETTE_SHORTCUT}
     />
   )
 }

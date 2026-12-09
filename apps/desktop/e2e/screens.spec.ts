@@ -22,6 +22,8 @@ const screens = [
   'screens-workbench--new-project-error',
   'screens-workbench--new-project-error-reflow-320',
   'screens-workbench--other-engine',
+  'screens-workbench--command-palette',
+  'screens-workbench--command-palette-light',
   'screens-workbench--search',
   'screens-workbench--search-light',
   'screens-workbench--engines',
@@ -181,6 +183,15 @@ for (const id of screens) {
 
     // The Stop other engine screens show the question, and the error screen
     // the error after the stop.
+    if (id.startsWith('screens-workbench--command-palette')) {
+      await page.locator('body').press('F1')
+      await page.getByRole('combobox', { name: 'Command' }).fill('show')
+      await page.evaluate(() =>
+        Promise.allSettled(
+          document.getAnimations().map((animation) => animation.finished),
+        ),
+      )
+    }
     if (id.startsWith('screens-workbench--search')) {
       await page.getByRole('tab', { name: 'Search' }).click()
       const field = page.getByRole('searchbox', { name: 'Search text' })
