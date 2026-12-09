@@ -10,7 +10,7 @@ The desktop app has its design tokens, its window shell, the Welcome tab, the te
 
 - `README.md` - The requirements, the start steps, the tasks, the folder layout, the generator commands, and the branch strategy.
 - `docs/core-values.md` - The quality bar, the purpose, the core values in priority order, and the decisions that the owner confirmed.
-- `docs/architecture.md` - The parts, the transports, the protocol envelope, the projects root, the terminal sessions, the files, the remote access, the memory limits, the security rules, and the roadmap.
+- `docs/architecture.md` - The parts, the transports, the protocol envelope, the projects root, the terminal sessions, the files, the remote access, the tools, the memory limits, the security rules, and the roadmap.
 - `docs/conventions/agent-instructions.md` - The rules for `CLAUDE.md`, `AGENTS.md`, `docs/conventions/`, and the format of each index.
 - `docs/conventions/writing.md` - How to write the documents: English, ASD-STE100, BCP 14 keywords, and Semantic Line Breaks.
 - `docs/conventions/git.md` - GitHub flow: branch names, Conventional Commits, signed commits, and the squash merge.
