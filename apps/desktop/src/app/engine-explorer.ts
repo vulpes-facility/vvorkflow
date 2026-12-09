@@ -3,18 +3,32 @@ import { open } from '@tauri-apps/plugin-dialog'
 import { useState } from 'react'
 import { uniqueRepositories, type ExplorerSource } from '@/pages/workbench'
 import {
+  createDirectory,
+  deleteEntry,
   isTauri,
   listDirectory,
   openFolder,
   readStatus,
+  renameEntry,
   startupFolders,
+  writeFile,
 } from '@/shared/api'
 
-/** The Explorer reads the folders and the git status from the engine. */
+/**
+ * The Explorer reads the folders and the git status from the engine, and
+ * changes the entries through it. A new file is a write with no version,
+ * which refuses a name that is there.
+ */
 const engineSource: ExplorerSource = {
   id: 'engine',
   listDirectory,
   readStatus,
+  createFile: async (worktree, path) => {
+    await writeFile(worktree, path, '')
+  },
+  createDirectory,
+  renameEntry,
+  deleteEntry,
 }
 
 /**

@@ -43,6 +43,51 @@ export interface ExplorerSource {
   id: string
   listDirectory: (worktree: string, path: string) => Promise<DirectoryItem[]>
   readStatus: (worktree: string) => Promise<ChangedItem[]>
+  /**
+   * The changes of the entries, which the menu of the Explorer shows when
+   * they are there. Each one rejects with an error whose message tells why,
+   * such as a name that is there.
+   */
+  createFile?: (worktree: string, path: string) => Promise<void>
+  createDirectory?: (worktree: string, path: string) => Promise<void>
+  renameEntry?: (worktree: string, from: string, to: string) => Promise<void>
+  /** Moves an entry to the trash of the machine of the engine. */
+  deleteEntry?: (worktree: string, path: string) => Promise<void>
+}
+
+/** Where a row of the Explorer is: its worktree, and its path in it. */
+export interface RowPlace {
+  kind: 'worktree' | 'folder' | 'file'
+  worktree: string
+  /** The path relative to the worktree; empty for the worktree itself. */
+  path: string
+}
+
+/** The place of a row, or none for the row of a repository. */
+export function placeOf(
+  node: Pick<TreeNode, 'id' | 'kind'>,
+): RowPlace | undefined {
+  if (node.kind === 'worktree') {
+    const worktree = node.id.split('\0')[1]
+    return worktree === undefined
+      ? undefined
+      : { kind: 'worktree', worktree, path: '' }
+  }
+  if (node.kind === 'repository') return undefined
+  const entry = entryOfNodeId(node.id)
+  return entry && { kind: node.kind, ...entry }
+}
+
+/** The folder of a place where a new entry goes: a folder or a worktree itself, or the folder of a file. */
+export function folderOf(place: RowPlace): string {
+  if (place.kind !== 'file') return place.path
+  const slash = place.path.lastIndexOf('/')
+  return slash < 0 ? '' : place.path.slice(0, slash)
+}
+
+/** A path in a folder of a worktree. */
+export function joinPath(folder: string, name: string): string {
+  return folder ? `${folder}/${name}` : name
 }
 
 /** One row of the Explorer tree. */

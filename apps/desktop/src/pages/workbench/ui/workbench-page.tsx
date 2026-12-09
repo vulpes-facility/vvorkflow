@@ -29,7 +29,7 @@ import { EditorArea } from './editor-area/editor-area'
 import { ExplorerView } from './explorer/explorer-view'
 import type { EditorTabParams } from './editor-area/editor-tab'
 import { SideBar } from './side-bar/side-bar'
-import { NewProjectDialog } from './new-project/new-project-dialog'
+import { NameDialog } from './name-dialog/name-dialog'
 import { TerminalView } from './terminal/terminal-view'
 import { FileView } from './file/file-view'
 import { MarkdownFile } from './file/markdown-file'
@@ -404,10 +404,12 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
               </div>
             </div>
             {onCreateProject && (
-              <NewProjectDialog
+              <NameDialog
                 open={newProjectOpen}
                 onOpenChange={setNewProjectOpen}
-                onCreate={onCreateProject}
+                title="New project"
+                action="Create"
+                onSubmit={onCreateProject}
               />
             )}
           </TooltipProvider>

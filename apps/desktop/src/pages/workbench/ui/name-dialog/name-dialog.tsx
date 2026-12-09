@@ -1,4 +1,4 @@
-import { useEffect, useId, useState } from 'react'
+import { useEffect, useId, useRef, useState } from 'react'
 import {
   Button,
   Dialog,
@@ -11,30 +11,49 @@ import {
   Input,
 } from '@/shared/ui'
 
-interface NewProjectDialogProps {
+interface NameDialogProps {
   open: boolean
   onOpenChange: (open: boolean) => void
+  /** The title, such as `New project`. */
+  title: string
+  /** The label of the button that does the action, such as `Create`. */
+  action: string
   /**
-   * Makes the project with this name. When it rejects, the dialog stays open
+   * The name when the dialog opens, such as the name to change. The part
+   * before its last dot is selected.
+   */
+  initialName?: string
+  /**
+   * Does the action with this name. When it rejects, the dialog stays open
    * and shows the message of the error. The signal aborts when the dialog
-   * closes before the answer: the project is then made, but nothing else
+   * closes before the answer: the action is then done, but nothing else
    * follows from it.
    */
-  onCreate: (name: string, signal: AbortSignal) => Promise<void>
+  onSubmit: (name: string, signal: AbortSignal) => Promise<void>
+  /**
+   * The element that gets the focus when the dialog closes; by default, the
+   * element that had it before.
+   */
+  finalFocus?: () => HTMLElement | null | undefined
 }
 
 /**
- * The dialog that asks for the name of a new project. It starts empty each
- * time it opens, and closes after the project is made. The engine checks the
- * name; its refusal shows as an error icon next to the name. While the
- * engine works, the name cannot change, so that an answer is always about
- * the name on the screen.
+ * The dialog that asks for a name: of a new project, of a new file or
+ * folder, or the new name of an entry. It starts with the initial name each
+ * time it opens, and closes after the action. The engine checks the name;
+ * its refusal shows as an error icon next to the name. While the engine
+ * works, the name cannot change, so that an answer is always about the name
+ * on the screen.
  */
-export function NewProjectDialog({
+export function NameDialog({
   open,
   onOpenChange,
-  onCreate,
-}: NewProjectDialogProps) {
+  title,
+  action,
+  initialName = '',
+  onSubmit,
+  finalFocus,
+}: NameDialogProps) {
   // Each opening has its own form and its own signal, also when the dialog
   // opens again while the last one still fades out.
   const [opening, setOpening] = useState(() => ({
@@ -62,11 +81,17 @@ export function NewProjectDialog({
       open={open}
       onOpenChange={(next) => (next ? onOpenChange(true) : close())}
     >
-      <DialogContent showCloseButton={false}>
-        <NewProjectForm
+      <DialogContent
+        showCloseButton={false}
+        finalFocus={finalFocus && (() => finalFocus() ?? true)}
+      >
+        <NameForm
           key={opening.id}
+          title={title}
+          action={action}
+          initialName={initialName}
           signal={opening.closed.signal}
-          onCreate={onCreate}
+          onSubmit={onSubmit}
           onDone={close}
         />
       </DialogContent>
@@ -74,17 +99,25 @@ export function NewProjectDialog({
   )
 }
 
-function NewProjectForm({
+function NameForm({
+  title,
+  action,
+  initialName,
   signal,
-  onCreate,
+  onSubmit,
   onDone,
 }: {
+  title: string
+  action: string
+  initialName: string
   /** Aborts when this opening of the dialog closes. */
   signal: AbortSignal
-  onCreate: (name: string, signal: AbortSignal) => Promise<void>
+  onSubmit: (name: string, signal: AbortSignal) => Promise<void>
   onDone: () => void
 }) {
-  const [name, setName] = useState('')
+  const [name, setName] = useState(initialName)
+  // The first focus selects the part of the name before its extension.
+  const selected = useRef(false)
   const [error, setError] = useState<string>()
   const [pending, setPending] = useState(false)
   const field = useId()
@@ -96,7 +129,7 @@ function NewProjectForm({
     setPending(true)
     setError(undefined)
     try {
-      await onCreate(name.trim(), signal)
+      await onSubmit(name.trim(), signal)
       if (!signal.aborted) onDone()
     } catch (thrown) {
       if (signal.aborted) return
@@ -115,7 +148,7 @@ function NewProjectForm({
       }}
     >
       <DialogHeader>
-        <DialogTitle>New project</DialogTitle>
+        <DialogTitle>{title}</DialogTitle>
       </DialogHeader>
       <div className="grid gap-1.5">
         <label
@@ -133,6 +166,15 @@ function NewProjectForm({
               setError(undefined)
             }}
             readOnly={pending}
+            onFocus={(event) => {
+              if (selected.current || !initialName) return
+              selected.current = true
+              const dot = initialName.lastIndexOf('.')
+              event.currentTarget.setSelectionRange(
+                0,
+                dot > 0 ? dot : initialName.length,
+              )
+            }}
             autoComplete="off"
             autoCapitalize="off"
             spellCheck={false}
@@ -155,7 +197,7 @@ function NewProjectForm({
           Cancel
         </DialogClose>
         <Button type="submit" disabled={!name.trim() || pending}>
-          Create
+          {action}
         </Button>
       </DialogFooter>
     </form>
