@@ -1,6 +1,7 @@
 //! The watch of the open worktrees (`docs/architecture.md`, "Files",
 //! "Changes"), with real changes of real folders and repositories.
 
+use std::cell::{Cell, RefCell};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::Arc;
@@ -8,7 +9,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
 use vvorkflow_engine::Engine;
-use vvorkflow_engine::watch::{Change, MAX_PATHS};
+use vvorkflow_engine::watch::MAX_PATHS;
 use vvorkflow_protocol::OpenFolder;
 
 fn git(directory: &Path, arguments: &[&str]) {
@@ -37,6 +38,10 @@ struct Place {
     root: PathBuf,
     worktree: String,
     engine: Engine,
+    /// The clients that watch the worktree.
+    clients: RefCell<Vec<u64>>,
+    /// The number of the next marker file of [`Place::settle`].
+    markers: Cell<u32>,
 }
 
 impl Place {
@@ -62,10 +67,13 @@ impl Place {
             root,
             worktree,
             engine,
+            clients: RefCell::new(Vec::new()),
+            markers: Cell::new(0),
         }
     }
 
-    /// Watches the worktree for a client, and counts the calls of its waker.
+    /// Watches the worktree for a client, and counts the calls of its waker
+    /// after the watch is ready ([`Place::settle`]).
     fn watch(&self, client: u64) -> Arc<AtomicUsize> {
         let woken = Arc::new(AtomicUsize::new(0));
         let count = Arc::clone(&woken);
@@ -78,38 +86,92 @@ impl Place {
                 }),
             )
             .unwrap();
-        // The system takes the watch at once, but its first events can come
-        // from before it: wait for a quiet moment, and drop them.
-        std::thread::sleep(Duration::from_millis(500));
-        self.engine.take_changes(client);
+        self.clients.borrow_mut().push(client);
+        self.settle(client);
+        woken.store(0, Ordering::SeqCst);
         woken
     }
 
-    /// The changes of a client, after the first one comes, and a quiet
-    /// moment after it, within five seconds.
-    fn changes(&self, client: u64) -> Vec<Change> {
-        let deadline = Instant::now() + Duration::from_secs(5);
-        let mut all = Vec::new();
-        while all.is_empty() && Instant::now() < deadline {
-            std::thread::sleep(Duration::from_millis(50));
-            all.extend(self.engine.take_changes(client));
+    /// Waits until each event of the system from before has come, and drops
+    /// the changes of each client.
+    ///
+    /// The system can send events late: FSEvents on macOS can send the events
+    /// of the commit of the setup after the watch starts. So this writes a new
+    /// marker file until a change of `client` has only that file. The events
+    /// come in their order, so each event from before has come by then.
+    fn settle(&self, client: u64) {
+        for _ in 0..20 {
+            let marker = format!("{MARKER}{}.txt", self.markers.get());
+            self.markers.set(self.markers.get() + 1);
+            std::fs::write(self.root.join(&marker), "").unwrap();
+            let deadline = Instant::now() + Duration::from_secs(10);
+            let mut only = true;
+            loop {
+                assert!(Instant::now() < deadline, "no change has {marker}");
+                let changes = self.engine.take_changes(client);
+                let seen = changes.iter().any(|change| {
+                    change
+                        .paths
+                        .as_ref()
+                        .is_none_or(|paths| paths.contains(&marker))
+                });
+                only &= changes
+                    .iter()
+                    .all(|change| change.paths.as_deref() == Some(std::slice::from_ref(&marker)));
+                if seen {
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(50));
+            }
+            if only {
+                for other in self.clients.borrow().iter() {
+                    self.engine.take_changes(*other);
+                }
+                return;
+            }
         }
-        std::thread::sleep(Duration::from_millis(300));
-        all.extend(self.engine.take_changes(client));
-        all
+        panic!("the watch never got quiet");
     }
 
-    /// The changed paths of a client, or none when a change has each path.
-    fn paths(&self, client: u64) -> Option<Vec<String>> {
+    /// The changed paths of a client, without the markers of
+    /// [`Place::settle`], once they have each path of `expected`, or none
+    /// once a change has each path. It waits ten seconds at most.
+    fn paths(&self, client: u64, expected: &[&str]) -> Option<Vec<String>> {
+        let deadline = Instant::now() + Duration::from_secs(10);
         let mut paths = Vec::new();
-        for change in self.changes(client) {
-            assert_eq!(change.worktree, self.worktree);
-            paths.extend(change.paths?);
+        loop {
+            for change in self.engine.take_changes(client) {
+                assert_eq!(change.worktree, self.worktree);
+                paths.extend(without_markers(change.paths)?);
+            }
+            paths.sort();
+            paths.dedup();
+            let complete = !expected.is_empty()
+                && expected
+                    .iter()
+                    .all(|path| paths.iter().any(|seen| seen == path));
+            if complete || Instant::now() >= deadline {
+                return Some(paths);
+            }
+            std::thread::sleep(Duration::from_millis(50));
         }
-        paths.sort();
-        paths.dedup();
-        Some(paths)
     }
+}
+
+/// The start of the name of each marker file of [`Place::settle`].
+const MARKER: &str = "ready-";
+
+fn without_markers(paths: Option<Vec<String>>) -> Option<Vec<String>> {
+    paths.map(|paths| {
+        paths
+            .into_iter()
+            .filter(|path| !path.starts_with(MARKER))
+            .collect()
+    })
+}
+
+fn owned(paths: &[&str]) -> Option<Vec<String>> {
+    Some(paths.iter().map(|path| (*path).to_owned()).collect())
 }
 
 #[test]
@@ -119,21 +181,22 @@ fn a_change_of_a_file_tells_its_path() {
     std::fs::write(place.root.join("a.txt"), "changed\n").unwrap();
     std::fs::write(place.root.join("b.txt"), "new\n").unwrap();
     assert_eq!(
-        place.paths(1),
-        Some(vec!["a.txt".to_owned(), "b.txt".to_owned()])
+        place.paths(1, &["a.txt", "b.txt"]),
+        owned(&["a.txt", "b.txt"])
     );
     assert!(woken.load(Ordering::SeqCst) > 0);
 }
 
-/// An ignored folder sends nothing, and the `.git` entry is no path.
+/// An ignored folder sends nothing, and the `.git` entry is no path. The
+/// events come in their order, so a change of the ignored folder would come
+/// before the change of `a.txt`.
 #[test]
 fn an_ignored_folder_sends_no_change() {
     let place = Place::new();
     place.watch(1);
     std::fs::write(place.root.join("node_modules/lib/index.js"), "x\n").unwrap();
-    std::thread::sleep(Duration::from_millis(500));
     std::fs::write(place.root.join("a.txt"), "changed\n").unwrap();
-    assert_eq!(place.paths(1), Some(vec!["a.txt".to_owned()]));
+    assert_eq!(place.paths(1, &["a.txt"]), owned(&["a.txt"]));
 }
 
 /// A new folder, a change of the git data, and a change of an ignore rule
@@ -143,38 +206,51 @@ fn a_folder_the_git_data_and_an_ignore_rule_tell_each_path() {
     let place = Place::new();
     place.watch(1);
     std::fs::create_dir(place.root.join("docs")).unwrap();
-    assert_eq!(place.paths(1), None);
+    assert_eq!(place.paths(1, &[]), None);
 
     // A file in the new folder has a watch too.
-    std::thread::sleep(Duration::from_millis(300));
-    place.engine.take_changes(1);
+    place.settle(1);
     std::fs::write(place.root.join("docs/guide.md"), "g\n").unwrap();
-    assert_eq!(place.paths(1), Some(vec!["docs/guide.md".to_owned()]));
+    assert_eq!(
+        place.paths(1, &["docs/guide.md"]),
+        owned(&["docs/guide.md"])
+    );
 
+    place.settle(1);
     git(&place.root, &["add", "docs"]);
-    assert_eq!(place.paths(1), None);
+    assert_eq!(place.paths(1, &[]), None);
 
+    place.settle(1);
     std::fs::write(place.root.join(".gitignore"), "node_modules/\ndist/\n").unwrap();
-    assert_eq!(place.paths(1), None);
+    assert_eq!(place.paths(1, &[]), None);
 }
 
 /// The changes that wait for a client join until it takes them: more than
-/// 256 paths tell each path.
+/// 256 paths tell each path. Client 2 takes each change as it comes, and
+/// the engine gives each change to each client at once: when client 2 has
+/// each path, the change that waits for client 1 has each of them too.
 #[test]
 fn more_than_256_paths_tell_each_path() {
     let place = Place::new();
     place.watch(1);
-    for index in 0..=MAX_PATHS {
-        std::fs::write(place.root.join(format!("f{index}.txt")), "x\n").unwrap();
+    place.watch(2);
+    let names: Vec<String> = (0..=MAX_PATHS)
+        .map(|index| format!("f{index}.txt"))
+        .collect();
+    for name in &names {
+        std::fs::write(place.root.join(name), "x\n").unwrap();
     }
-    std::thread::sleep(Duration::from_secs(1));
+    let names: Vec<&str> = names.iter().map(String::as_str).collect();
+    // More than 256 paths in one change of client 2 is each of them.
+    place.paths(2, &names);
     let changes = place.engine.take_changes(1);
     assert_eq!(changes.len(), 1);
     assert_eq!(changes[0].paths, None);
 }
 
 /// Each client that watches gets the change; a client that stopped does
-/// not, and the changes that wait join in one.
+/// not, and the changes that wait join in one. Client 3 shows when the
+/// engine has the changes, as in the test of more than 256 paths.
 #[test]
 fn each_client_that_watches_gets_the_change() {
     let place = Place::new();
@@ -182,21 +258,23 @@ fn each_client_that_watches_gets_the_change() {
     place.watch(2);
     place.engine.unwatch_worktree(&place.worktree, 2);
     place.engine.unwatch_worktree(&place.worktree, 2);
+    place.watch(3);
 
     std::fs::write(place.root.join("a.txt"), "one\n").unwrap();
+    // Most likely two changes of the engine, which join for client 1.
     std::thread::sleep(Duration::from_millis(400));
     std::fs::write(place.root.join("b.txt"), "two\n").unwrap();
-    std::thread::sleep(Duration::from_millis(400));
-    let changes = place.changes(1);
+    place.paths(3, &["a.txt", "b.txt"]);
+    let changes = place.engine.take_changes(1);
     assert_eq!(changes.len(), 1);
     assert_eq!(
-        changes[0].paths,
-        Some(vec!["a.txt".to_owned(), "b.txt".to_owned()])
+        without_markers(changes[0].paths.clone()),
+        owned(&["a.txt", "b.txt"])
     );
     assert!(place.engine.take_changes(2).is_empty());
 
     place.engine.forget_watches(1);
     std::fs::write(place.root.join("a.txt"), "three\n").unwrap();
-    std::thread::sleep(Duration::from_millis(500));
+    place.paths(3, &["a.txt"]);
     assert!(place.engine.take_changes(1).is_empty());
 }
