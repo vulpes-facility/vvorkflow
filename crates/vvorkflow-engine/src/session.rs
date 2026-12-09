@@ -203,6 +203,11 @@ impl Session {
 
     /// Adds a client, or asks for a screen again for an attached client.
     /// Refuses a session that ended (`notFound`).
+    ///
+    /// The screen waits for the next [`Session::take`] of the client, and
+    /// `wake` is not called for it: the caller takes it when its other
+    /// messages allow it, such as after the answer of the attach. Each
+    /// delivery after the screen calls `wake`.
     pub fn attach(&self, client: ClientId, wake: Waker) -> Result<Info, EngineError> {
         {
             let mut state = lock(&self.state);
@@ -220,18 +225,17 @@ impl Session {
                         .retain(|item| matches!(item, Delivery::Ended(_)));
                     queue.bytes = 0;
                     queue.screen = true;
-                    queue.wake = wake.clone();
+                    queue.wake = wake;
                 }
                 None => state.clients.push(Queue {
                     client,
                     items: VecDeque::new(),
                     bytes: 0,
                     screen: true,
-                    wake: wake.clone(),
+                    wake,
                 }),
             }
         }
-        wake();
         Ok(self.info())
     }
 

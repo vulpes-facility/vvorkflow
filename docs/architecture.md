@@ -235,7 +235,8 @@ Kill (menu) / end of the shell ──► the session ends
 1. `session.attach` adds the connection to the attached clients of the session, asks for a screen for that client, and answers the session.\
    A screen that a client waits for is a mark, not bytes: while the mark is set, the engine queues no output of that session for that client.\
    When the writer of the connection is ready for it, the engine makes the screen frame from the state of that moment and takes the mark away, in one step under the lock of the session; the output after that moment goes to the queue.\
-   So the client gets the screen, then each byte of output after it, with no byte lost and no byte twice, and the engine keeps at most one screen frame for a client at a time.\
+   So the client gets the answer, then the screen, then each byte of output after it, with no byte lost and no byte twice, and the engine keeps at most one screen frame for a client at a time.\
+   The writer of the connection sends the answers before the frames that are ready at the same time, so that the answer of a request comes before the frames that it causes.\
    `session.attach` on an attached session asks for the screen again.\
    A session that ended answers `notFound`, and sends nothing.
 2. `session.detach`, and the end of the connection, remove the client; the session continues.

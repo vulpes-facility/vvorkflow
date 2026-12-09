@@ -364,7 +364,13 @@ async fn read<S>(
                         attached.sessions().insert(target.session, session);
                         Ok(Response::Session(vvorkflow_engine::session_info(info)))
                     });
+                let attached_now = value.is_ok();
                 answer(send, id, value).await;
+                // The screen goes after the answer: the answer is in the
+                // outbox, which the writer takes first.
+                if attached_now {
+                    attached.wake.notify_one();
+                }
             }
             Request::DetachSession(target) => {
                 if let Some(session) = attached.sessions().remove(&target.session) {
@@ -476,7 +482,10 @@ async fn write<S>(
     S: AsyncRead + AsyncWrite + Unpin,
 {
     'frames: loop {
+        // The outbox first: the answer of a request goes before the frames
+        // that the request causes, such as the screen of `session.attach`.
         let messages = tokio::select! {
+            biased;
             message = outbox.recv() => match message {
                 Some(message) => vec![message],
                 None => break,
