@@ -518,8 +518,18 @@ Next (M6): the check of the credential store and of a real SSH tunnel in the des
 
 ### Browser panel
 
-The browser panel is a child webview of Tauri 2 multiwebview ([Decisions](core-values.md#decisions)).\
-Its rules come with its implementation, with the API of the multiwebview of the Tauri version then, because that API is not stable.
+The browser panel is a child webview of Tauri 2 multiwebview, with the `unstable` feature of the `tauri` crate ([Decisions](core-values.md#decisions)).
+
+1. A browser tab is a tab of the editor area, which the command New browser tab opens.\
+   It has an address bar, with the address, Back, Forward, and Reload, and under it the page: a child webview of the window, which the app core places over the area of the tab.
+2. A webview stays over the web UI, so the app core hides the page while its tab does not show, and while a dialog or a menu of the window is open.
+3. The address is a URL with `http` or `https`.\
+   A text with no scheme gets `http` for `localhost`, `127.0.0.1`, and `[::1]`, and `https` for each other host.\
+   The app core refuses each other scheme, also for a navigation in the page, because the system gives another scheme to another app.
+4. The page gets no permission of the app: each capability names only the webview `main` of the web UI, and not the window, whose capabilities each webview in it would get.\
+   The scheme `vvfile` answers only the webview `main`, so a page cannot read a file of a worktree.
+5. The app core tells the web UI each new address of a page, and the address bar shows it.\
+   The close of a tab closes its page.
 
 Status: the search (`crates/vvorkflow-engine/src/search.rs`, `apps/desktop/src/pages/workbench/ui/search/`) the command palette (`apps/desktop/src/pages/workbench/ui/command-palette/`), and the settings (`apps/desktop/src-tauri/src/settings.rs`, `apps/desktop/src/pages/workbench/ui/settings/`) are done (M7); the browser panel is next.
 
