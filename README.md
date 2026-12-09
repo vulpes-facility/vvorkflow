@@ -5,7 +5,7 @@ Its front end and its Rust engine are separate, so the app works with the engine
 
 ## Status
 
-The desktop app has its design tokens, its window shell, the Welcome tab, the terminal tabs on the sessions of the engine, and an Explorer that reads real folders and their git status from the local Rust engine.\
+The desktop app has its design tokens, its window shell, the Welcome tab, the terminal tabs on the sessions of the engine, an Explorer that reads real folders and their git status with a menu for their entries, the file tabs with the code editor, the diff, the Markdown preview, and the media viewer, which read again when a file changes, and a connection manager for the local engine and the remote engines.\
 The design follows the [core values](docs/core-values.md), [`docs/architecture.md`](docs/architecture.md), and [`docs/conventions/design.md`](docs/conventions/design.md).
 
 ## Requirements
@@ -31,6 +31,27 @@ The app starts the engine process, which continues after the app closes and stop
 The engine keeps the projects in `~/vvorkflow`.\
 To use a different folder, set `VVORKFLOW_ROOT` to its absolute path, as `.env.example` shows.\
 To open only the web UI in a browser, run `pnpm --filter @vvorkflow/desktop dev:web`.
+
+## Remote engine
+
+The engine also runs headless on a remote machine, with remote access on ([Remote access](docs/architecture.md#remote-access)).
+On that machine:
+
+```sh
+cargo build --release -p vvorkflow-server
+export VVORKFLOW_TOKEN="$(openssl rand -base64 32 | tr '+/' '-_' | tr -d '=')"
+VVORKFLOW_REMOTE_PORT=7878 target/release/vvorkflow-server
+```
+
+The engine listens only on `127.0.0.1`, and stops only at `shutdown`.\
+On your computer, open the SSH tunnel, and keep it open:
+
+```sh
+ssh -N -L 7878:127.0.0.1:7878 user@remote-machine
+```
+
+In the app, select the engine in the status bar, and add a remote engine with the address `127.0.0.1:7878` and the token.\
+The app keeps the token in the credential store of your computer.
 
 ## Tasks
 

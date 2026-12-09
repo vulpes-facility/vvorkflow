@@ -4,7 +4,7 @@ vvorkflow is a light IDE on a Rust engine and Tauri 2.\
 The user opens folders to see and edit them, and opens terminals to run commands and agents, such as Claude Code and Codex.\
 The engine runs on the user's computer or headless on a remote machine.\
 Its owner uses it alone, for now.\
-The desktop app has its design tokens, its window shell, the Welcome tab, the terminal tabs on the sessions of the engine, and an Explorer that reads real folders and their git status from the local Rust engine.
+The desktop app has its design tokens, its window shell, the Welcome tab, the terminal tabs on the sessions of the engine, an Explorer that reads real folders and their git status with a menu for their entries, the file tabs with the code editor, the diff, the Markdown preview, and the media viewer, which read again when a file changes, and a connection manager for the local engine and the remote engines.
 
 ## Index
 
