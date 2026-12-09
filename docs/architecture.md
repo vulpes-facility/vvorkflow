@@ -522,6 +522,6 @@ A setting changes each one.
 | M3 Engine process     | The protocol envelope with the version check, the projects root and the project list, the engine as a daemon, and the local socket. | Done    |
 | M4 Terminals          | The sessions of the engine: the pseudo-terminal, the screen state, attach and detach, and the terminal tabs on real sessions.       | Done    |
 | M5 Editor and viewers | Open, edit, and save files, the diff, the Markdown preview, the media viewer, the file watch, and the Explorer menus.               | Next    |
-| M6 Remote             | The headless install of `vvorkflow-server`, WebSocket, the token, and the connection manager.                                       | Planned |
+| M6 Remote             | The headless install of `vvorkflow-server`, WebSocket, the token, and the connection manager.                                       | Next    |
 | M7 Tools              | Search, the command palette, the settings, and the browser panel.                                                                   | Planned |
 | M8 Release            | Signing, updates, the packages of each platform, and the checks on macOS and Windows.                                               | Planned |
