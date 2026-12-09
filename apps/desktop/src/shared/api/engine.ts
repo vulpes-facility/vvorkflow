@@ -7,7 +7,7 @@ import { protocol } from './protocol.gen.ts'
 const types = protocol.shape
 
 /** The protocol version of this client, which `hello` sends to the engine. */
-export const PROTOCOL_VERSION = 2
+export const PROTOCOL_VERSION = 3
 
 /**
  * The params and the value of each method of the engine. The generator types
@@ -30,6 +30,19 @@ export const methods = {
     params: types.read_status,
     result: types.changed_path.array(),
   },
+  'session.create': {
+    params: types.create_session,
+    result: types.session_info,
+  },
+  'session.list': {
+    params: types.list_sessions,
+    result: types.session_info.array(),
+  },
+  'session.attach': { params: types.session_ref, result: types.session_info },
+  'session.detach': { params: types.session_ref, result: types.done },
+  'session.write': { params: types.write_session, result: types.done },
+  'session.resize': { params: types.resize_session, result: types.done },
+  'session.kill': { params: types.session_ref, result: types.done },
   shutdown: { params: types.shutdown, result: types.done },
 } as const
 

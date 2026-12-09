@@ -50,7 +50,8 @@ impl Default for Limits {
 }
 
 /// Serves the engine on the endpoint until a client sends `shutdown`, or
-/// until no client is connected for the idle time of the `limits`.
+/// until no client is connected and no session runs for the idle time of the
+/// `limits`.
 ///
 /// Returns after the last answer is sent, and removes the socket. Refuses an
 /// endpoint whose folder is not safe, and an endpoint where another engine
@@ -99,7 +100,12 @@ pub async fn serve(endpoint: &Endpoint, engine: Arc<Engine>, limits: Limits) -> 
                 stop.closed.notify_one();
             }
             () = stop.done.notified() => return Ok(()),
-            () = tokio::time::sleep(limits.idle), if alone => return Ok(()),
+            // The engine does not stop for the idle time while a session runs.
+            () = tokio::time::sleep(limits.idle), if alone => {
+                if shared.engine.sessions().count() == 0 {
+                    return Ok(());
+                }
+            }
         }
     }
 }

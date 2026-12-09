@@ -185,7 +185,7 @@ impl EngineClient {
             Ok(connection) => return Ok(connection),
             Err(Refused::Failed(error)) => return Err(error),
             Err(Refused::Absent) => {}
-            Err(Refused::OtherVersion) => self.stop_other().await,
+            Err(Refused::OtherVersion) => self.stop_other().await?,
         }
         self.start().await?;
         match self.open().await {
@@ -276,25 +276,30 @@ impl EngineClient {
 
     /// Stops an engine of another protocol version with `shutdown`, which
     /// every version understands, and waits until it no longer listens.
-    async fn stop_other(&self) {
-        let _ = tokio::time::timeout(ANSWER, async {
-            if let Ok(mut socket) = self.handshake().await {
-                let shutdown = ClientMessage {
-                    id: 0,
-                    request: Request::Shutdown(Shutdown {}),
-                };
-                if send(&mut socket, &shutdown).await.is_ok() {
-                    let _ = receive(&mut socket).await;
-                }
-            }
+    ///
+    /// Fails with the refusal of an engine that has terminal sessions: then
+    /// the app starts no engine, and the user decides.
+    async fn stop_other(&self) -> Result<(), EngineError> {
+        let answer = tokio::time::timeout(ANSWER, async {
+            let mut socket = self.handshake().await.ok()?;
+            let shutdown = ClientMessage {
+                id: 0,
+                request: Request::Shutdown(Shutdown::default()),
+            };
+            send(&mut socket, &shutdown).await.ok()?;
+            receive(&mut socket).await
         })
         .await;
+        if let Ok(Some(ServerMessage::Error { error, .. })) = answer {
+            return Err(error);
+        }
         for _ in 0..100 {
             if self.endpoint.connect().await.is_err() {
-                return;
+                return Ok(());
             }
             tokio::time::sleep(Duration::from_millis(20)).await;
         }
+        Ok(())
     }
 
     /// Starts an engine process, detached from the app, with its stderr in

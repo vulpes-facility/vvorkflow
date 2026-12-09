@@ -567,3 +567,267 @@ async fn a_client_with_too_many_open_requests_is_closed() {
     };
     assert_eq!(frame.code, CloseCode::Policy);
 }
+
+/// A message of the engine: a text frame as JSON, or a binary frame.
+enum Received {
+    Text(Value),
+    Binary(Vec<u8>),
+}
+
+async fn receive_any(socket: &mut Socket) -> Option<Received> {
+    loop {
+        match tokio::time::timeout(Duration::from_secs(20), socket.next())
+            .await
+            .ok()??
+        {
+            Ok(Message::Text(text)) => {
+                return Some(Received::Text(serde_json::from_str(&text).unwrap()));
+            }
+            Ok(Message::Binary(bytes)) => return Some(Received::Binary(bytes.to_vec())),
+            Ok(Message::Close(_)) | Err(_) => return None,
+            Ok(_) => {}
+        }
+    }
+}
+
+/// Reads until `done` says that the text of the output frames, or the
+/// messages, are enough, and returns the messages.
+async fn receive_until(
+    socket: &mut Socket,
+    done: impl Fn(&str, &[Value]) -> bool,
+) -> (String, Vec<Value>) {
+    let mut output = Vec::new();
+    let mut texts = Vec::new();
+    loop {
+        let text = String::from_utf8_lossy(&output).into_owned();
+        if done(&text, &texts) {
+            return (text, texts);
+        }
+        match receive_any(socket).await.expect("the engine sends more") {
+            Received::Text(value) => texts.push(value),
+            Received::Binary(frame) => {
+                // The kind, the session id, and for a screen, the size.
+                let start = if frame[0] == 1 { 21 } else { 17 };
+                output.extend_from_slice(&frame[start..]);
+            }
+        }
+    }
+}
+
+fn base64(text: &str) -> String {
+    use base64::Engine as _;
+    base64::engine::general_purpose::STANDARD.encode(text)
+}
+
+async fn create_session(socket: &mut Socket) -> String {
+    send(
+        socket,
+        json!({"id": 2, "method": "session.create", "params": {"columns": 80, "rows": 24}}),
+    )
+    .await;
+    let answer = receive(socket).await.unwrap();
+    answer["result"]["id"].as_str().unwrap().to_owned()
+}
+
+/// A client attaches to a session: it gets the screen, then the output of
+/// its input, the change of the size, and the end of the session.
+#[tokio::test]
+async fn a_client_attaches_to_a_session() {
+    let place = place();
+    let _server = start(&place, limits());
+    let mut socket = connect(&place.endpoint).await;
+    hello(&mut socket, PROTOCOL_VERSION).await;
+    let session = create_session(&mut socket).await;
+
+    send(
+        &mut socket,
+        json!({"id": 3, "method": "session.attach", "params": {"session": session}}),
+    )
+    .await;
+    let (_, texts) =
+        receive_until(&mut socket, |_, texts| texts.iter().any(|t| t["id"] == 3)).await;
+    assert_eq!(texts[0]["result"]["id"], session.as_str());
+    let screen = receive_any(&mut socket).await.unwrap();
+    let Received::Binary(screen) = screen else {
+        panic!("the screen comes first");
+    };
+    assert_eq!(screen[0], 1);
+    assert_eq!(&screen[1..17], session.as_bytes());
+    assert_eq!(&screen[17..21], &[0, 80, 0, 24]);
+
+    let input = base64("echo vvorkflow-check\r");
+    send(
+        &mut socket,
+        json!({"id": 4, "method": "session.write", "params": {"session": session, "data": input}}),
+    )
+    .await;
+    receive_until(&mut socket, |text, _| {
+        text.matches("vvorkflow-check").count() >= 2
+    })
+    .await;
+
+    send(
+        &mut socket,
+        json!({"id": 5, "method": "session.resize", "params": {"session": session, "columns": 100, "rows": 30}}),
+    )
+    .await;
+    let (_, texts) = receive_until(&mut socket, |_, texts| {
+        texts.iter().any(|t| t["event"] == "session.resized")
+    })
+    .await;
+    let resized = texts
+        .iter()
+        .find(|t| t["event"] == "session.resized")
+        .unwrap();
+    assert_eq!(
+        resized["params"],
+        json!({"session": session, "columns": 100, "rows": 30})
+    );
+
+    send(
+        &mut socket,
+        json!({"id": 6, "method": "session.write", "params": {"session": session, "data": base64("exit 4\r")}}),
+    )
+    .await;
+    let (_, texts) = receive_until(&mut socket, |_, texts| {
+        texts.iter().any(|t| t["event"] == "session.ended")
+    })
+    .await;
+    let ended = texts
+        .iter()
+        .find(|t| t["event"] == "session.ended")
+        .unwrap();
+    assert_eq!(
+        ended["params"],
+        json!({"session": session, "exitCode": 4, "signal": null})
+    );
+
+    send(
+        &mut socket,
+        json!({"id": 7, "method": "session.write", "params": {"session": session, "data": "!"}}),
+    )
+    .await;
+    let (_, texts) =
+        receive_until(&mut socket, |_, texts| texts.iter().any(|t| t["id"] == 7)).await;
+    assert_eq!(texts.last().unwrap()["error"]["code"], "invalidArgument");
+}
+
+/// A session continues when its client leaves: the next client gets the
+/// screen with the output so far.
+#[tokio::test]
+async fn a_session_continues_without_its_client() {
+    let place = place();
+    let _server = start(&place, limits());
+    let mut socket = connect(&place.endpoint).await;
+    hello(&mut socket, PROTOCOL_VERSION).await;
+    let session = create_session(&mut socket).await;
+    let input = base64("echo vvorkflow-kept\r");
+    send(
+        &mut socket,
+        json!({"id": 3, "method": "session.write", "params": {"session": session, "data": input}}),
+    )
+    .await;
+    receive(&mut socket).await.unwrap();
+    // Wait for the shell to run the command.
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    drop(socket);
+
+    let mut socket = connect(&place.endpoint).await;
+    hello(&mut socket, PROTOCOL_VERSION).await;
+    send(
+        &mut socket,
+        json!({"id": 2, "method": "session.list", "params": {}}),
+    )
+    .await;
+    let list = receive(&mut socket).await.unwrap();
+    assert_eq!(list["result"][0]["id"], session.as_str());
+    send(
+        &mut socket,
+        json!({"id": 3, "method": "session.attach", "params": {"session": session}}),
+    )
+    .await;
+    receive_until(&mut socket, |text, _| {
+        text.matches("vvorkflow-kept").count() >= 2
+    })
+    .await;
+    send(
+        &mut socket,
+        json!({"id": 4, "method": "session.kill", "params": {"session": session}}),
+    )
+    .await;
+    receive_until(&mut socket, |_, texts| {
+        texts.iter().any(|t| t["event"] == "session.ended")
+    })
+    .await;
+}
+
+/// An engine with sessions refuses `shutdown`, and stops with `force`, after
+/// it ends the sessions.
+#[tokio::test]
+async fn shutdown_with_sessions_needs_force() {
+    let place = place();
+    let server = start(&place, limits());
+    let mut socket = connect(&place.endpoint).await;
+    hello(&mut socket, PROTOCOL_VERSION).await;
+    create_session(&mut socket).await;
+
+    send(
+        &mut socket,
+        json!({"id": 3, "method": "shutdown", "params": {}}),
+    )
+    .await;
+    let refused = receive(&mut socket).await.unwrap();
+    assert_eq!(refused["error"]["code"], "failedPrecondition");
+    assert!(refused["error"]["message"].as_str().unwrap().contains('1'));
+    assert!(!server.is_finished());
+
+    send(
+        &mut socket,
+        json!({"id": 4, "method": "shutdown", "params": {"force": true}}),
+    )
+    .await;
+    let (_, texts) =
+        receive_until(&mut socket, |_, texts| texts.iter().any(|t| t["id"] == 4)).await;
+    assert_eq!(texts.last().unwrap(), &json!({"id": 4, "result": {}}));
+    tokio::time::timeout(Duration::from_secs(10), server)
+        .await
+        .expect("the engine stops")
+        .unwrap()
+        .unwrap();
+}
+
+/// The engine does not stop for the idle time while a session runs.
+#[tokio::test]
+async fn a_session_keeps_the_engine() {
+    let place = place();
+    let server = start(
+        &place,
+        Limits {
+            idle: Duration::from_millis(300),
+            ..limits()
+        },
+    );
+    let mut socket = connect(&place.endpoint).await;
+    hello(&mut socket, PROTOCOL_VERSION).await;
+    let session = create_session(&mut socket).await;
+    drop(socket);
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    assert!(!server.is_finished());
+
+    let mut socket = connect(&place.endpoint).await;
+    hello(&mut socket, PROTOCOL_VERSION).await;
+    send(
+        &mut socket,
+        json!({"id": 2, "method": "session.kill", "params": {"session": session}}),
+    )
+    .await;
+    receive(&mut socket).await.unwrap();
+    // Wait for the end of the shell.
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    drop(socket);
+    tokio::time::timeout(Duration::from_secs(10), server)
+        .await
+        .expect("the engine stops")
+        .unwrap()
+        .unwrap();
+}

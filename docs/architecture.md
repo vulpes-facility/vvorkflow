@@ -12,12 +12,12 @@ web UI (React) ──Tauri IPC──► app core (Rust) ──local socket──
                                                  (SSH tunnel)
 ```
 
-| Part     | What it does                                                                                                                                                                              | Status                                                                     |
-| -------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------- |
-| Web UI   | Shows the folders, the files, and the terminals, and sends requests. It does not know if the engine is local or remote.                                                                   | Done for the shell, the Explorer, and the projects on the Welcome tab      |
-| App core | The Rust part of the Tauri app. It connects to one engine, and sends the requests, the responses, and the events between the web UI and the engine. It keeps the token out of the web UI. | Done for the local engine (M3); the remote engine and the token come in M6 |
-| Engine   | One Rust process. It owns the projects root, the files, git, and the terminal sessions. On the desktop, the app starts it as a daemon. On a remote machine, it runs headless.             | Done as the process `vvorkflow-server` (M3)                                |
-| Protocol | The Rust types of `crates/vvorkflow-protocol`, their JSON Schema, and the TypeScript client that the schema makes.                                                                        | Done for `hello`, the projects, the folders, and git                       |
+| Part     | What it does                                                                                                                                                                              | Status                                                                       |
+| -------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------- |
+| Web UI   | Shows the folders, the files, and the terminals, and sends requests. It does not know if the engine is local or remote.                                                                   | Done for the shell, the Explorer, and the projects on the Welcome tab        |
+| App core | The Rust part of the Tauri app. It connects to one engine, and sends the requests, the responses, and the events between the web UI and the engine. It keeps the token out of the web UI. | Done for the local engine (M3); the remote engine and the token come in M6   |
+| Engine   | One Rust process. It owns the projects root, the files, git, and the terminal sessions. On the desktop, the app starts it as a daemon. On a remote machine, it runs headless.             | Done as the process `vvorkflow-server` (M3), with the terminal sessions (M4) |
+| Protocol | The Rust types of `crates/vvorkflow-protocol`, their JSON Schema, and the TypeScript client that the schema makes.                                                                        | Done for `hello`, the projects, the folders, git, and the terminal sessions  |
 
 The engine continues when the app closes, so its terminal sessions continue.
 
@@ -84,7 +84,8 @@ The receiver checks each message against the schema, at run time.
     The engine never sends this event.
 
 Status: the methods, the version check, `shutdown`, and the envelope with the `id` are done (M3).\
-The events and the binary frames are next, with the terminal sessions (M4).
+The events and the binary frames of the engine are done (M4).\
+The channel of the Tauri IPC (rules 11 and 12) and the event `connection.closed` (rule 13) are next, with the terminal tabs.
 
 ## Projects root
 
@@ -278,8 +279,10 @@ Kill (menu) / end of the shell ──► the session ends
    The app sends `shutdown` without `force` to an engine of another version.\
    When that engine refuses, the app starts no engine, and shows the refusal; the user can then stop that engine, and the app sends `shutdown` with `force` on a new connection, before `hello`.
 
-Status: next (M4).\
-The screen state is done, in `crates/vvorkflow-engine/src/terminal/`: the engine reads the output as xterm.js 6.0.0 reads it, with the options of the web UI, and also wraps the long lines again as xterm.js does at a change of the size.
+Status: the sessions of the engine are done (M4), in `crates/vvorkflow-engine/src/session.rs`, with the methods, the frames, the events, and `shutdown` with `force`.\
+The screen state is done, in `crates/vvorkflow-engine/src/terminal/`: the engine reads the output as xterm.js 6.0.0 reads it, with the options of the web UI, and also wraps the long lines again as xterm.js does at a change of the size.\
+The app core does not send `shutdown` with `force` yet, and the web UI does not show a refusal of `shutdown`.\
+The channel of the app core and the terminal tabs on real sessions are next (M4).
 
 ## Files
 
@@ -456,10 +459,10 @@ A setting changes each one.
 | Paths         | A request can reach only the folders that the user opened, and the worktrees of their repositories. The engine reads the folders through directory handles, and runs git only with the git directory that it found when the folder opened.                                                                                           | Done                                               |
 | Projects root | The engine also lists the [projects root](#projects-root) and makes new projects in it, through a directory handle. A remote client can open only the projects in it.                                                                                                                                                                | Done for the root; planned (M6) for remote clients |
 | Installs      | The app does not run installs for the user.                                                                                                                                                                                                                                                                                          | Done                                               |
-| Commands      | The app types a command in the terminal, and the user presses Enter. A session has no command of its own: its program is the shell of the user.                                                                                                                                                                                      | Next (M4)                                          |
+| Commands      | The app types a command in the terminal, and the user presses Enter. A session has no command of its own: its program is the shell of the user.                                                                                                                                                                                      | Done for the engine (M4)                           |
 | Previews      | The Markdown preview removes HTML and scripts from the document. It blocks remote images by default, and the user can allow them for each document.                                                                                                                                                                                  | Planned (M5)                                       |
 | Files         | A request reads and writes only in the open worktrees, through their handles, and never in a `.git` folder; a write also refuses a file with a second name. A write needs the version that the client read. A delete goes to the trash. A file from the file scheme of the app core is only an image or media, and never a document. | Planned (M5)                                       |
-| Sessions      | A session runs as the user that runs the engine. Each client of the engine is the same owner and can use each session. So the token of a remote engine gives a shell as that user: the roots limit the requests for files and the folder where a session starts, not the commands in a shell.                                        | Next (M4)                                          |
+| Sessions      | A session runs as the user that runs the engine. Each client of the engine is the same owner and can use each session. So the token of a remote engine gives a shell as that user: the roots limit the requests for files and the folder where a session starts, not the commands in a shell.                                        | Done (M4)                                          |
 
 ## Roadmap
 

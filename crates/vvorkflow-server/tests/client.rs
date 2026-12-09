@@ -191,7 +191,7 @@ fn hello() -> Request {
 }
 
 async fn shutdown(client: &EngineClient) {
-    let done = client.request(Request::Shutdown(Shutdown {})).await;
+    let done = client.request(Request::Shutdown(Shutdown::default())).await;
     assert_eq!(done, Ok(json!({})));
 }
 

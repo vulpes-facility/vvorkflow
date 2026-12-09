@@ -1,20 +1,32 @@
-//! One connection of a client: the WebSocket handshake, `hello`, and the
-//! requests, each on a blocking thread, with their answers in any order.
+//! One connection of a client: the WebSocket handshake, `hello`, the
+//! requests, and the terminal sessions that the connection attaches to.
+//!
+//! Most requests run on a blocking thread, with their answers in any order.
+//! The requests of a terminal session that keep their order (attach, detach,
+//! write, and resize) run when the engine reads them, and never wait for the
+//! pseudo-terminal. When the writer of the connection is ready, it takes what
+//! the attached sessions have: a screen, the output, and the events.
 //!
 //! Each wait of a connection has a limit, so that a client that stops to
 //! read or to write cannot keep its place or its work in the engine: the
-//! handshake and `hello` have one deadline, each frame to the client has a
-//! write time, and when the connection ends, its queued requests end too.
+//! handshake and `hello` have one deadline, the writer stops when the client
+//! takes no byte for a time, and when the connection ends, its queued
+//! requests end too.
 
-use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::Duration;
+use std::collections::HashMap;
+use std::io;
+use std::pin::Pin;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
+use std::task::{Context, Poll};
+use std::time::{Duration, Instant};
 
+use base64::Engine as _;
 use futures_util::stream::{SplitSink, SplitStream};
 use futures_util::{SinkExt, StreamExt};
 use serde::Deserialize;
-use tokio::io::{AsyncRead, AsyncWrite};
-use tokio::sync::{Semaphore, mpsc};
+use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
+use tokio::sync::{Notify, Semaphore, mpsc};
 use tokio::task::JoinSet;
 use tokio_tungstenite::WebSocketStream;
 use tokio_tungstenite::tungstenite::Message;
@@ -22,20 +34,25 @@ use tokio_tungstenite::tungstenite::protocol::WebSocketConfig;
 use tokio_tungstenite::tungstenite::protocol::frame::CloseFrame;
 use tokio_tungstenite::tungstenite::protocol::frame::coding::CloseCode;
 use vvorkflow_engine::Engine;
+use vvorkflow_engine::session::{ClientId, Delivery, Session};
 use vvorkflow_protocol::{
-    ClientMessage, Done, EngineError, ErrorCode, MAX_OPEN_REQUESTS, Request, Response,
-    ServerMessage,
+    ClientMessage, Done, EngineError, ErrorCode, Event, Frame, MAX_OPEN_REQUESTS, Request,
+    Response, ServerMessage, SessionEnded, SessionResized,
 };
 
 use crate::{Client, MAX_MESSAGE, Stop};
 
-/// The time that the engine waits for the client to take one frame. A client
-/// that does not read for this time loses its connection.
+/// The time that the engine waits for the client to take a byte. A client
+/// that takes none for this time loses its connection; a large frame that
+/// moves is not a reason.
 const WRITE_TIME: Duration = Duration::from_secs(30);
 
 /// The time that the engine waits for the last frames of a connection that
 /// ends.
 const CLOSE_TIME: Duration = Duration::from_secs(1);
+
+/// The id of the next connection, as a client of the sessions.
+static NEXT_CLIENT: AtomicU64 = AtomicU64::new(1);
 
 /// The id of a message that is not a request of the protocol.
 #[derive(Deserialize)]
@@ -52,14 +69,159 @@ pub(crate) struct Shared {
     pub(crate) stop: Arc<Stop>,
 }
 
+/// The sessions that one connection attached to, and the signal that one of
+/// them has something for it.
+struct Attached {
+    client: ClientId,
+    sessions: Mutex<HashMap<String, Arc<Session>>>,
+    wake: Arc<Notify>,
+}
+
+impl Attached {
+    fn sessions(&self) -> std::sync::MutexGuard<'_, HashMap<String, Arc<Session>>> {
+        self.sessions
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    /// The frames and the events that the attached sessions have now. A
+    /// session that ended is no longer attached.
+    fn take(&self) -> Vec<Message> {
+        let mut messages = Vec::new();
+        let mut sessions = self.sessions();
+        sessions.retain(|id, session| {
+            let mut attached = true;
+            for delivery in session.take(self.client) {
+                messages.push(match delivery {
+                    Delivery::Screen {
+                        columns,
+                        rows,
+                        bytes,
+                    } => Message::binary(
+                        Frame::Screen {
+                            session: id,
+                            columns,
+                            rows,
+                            bytes: &bytes,
+                        }
+                        .encode(),
+                    ),
+                    Delivery::Output(bytes) => Message::binary(
+                        Frame::Output {
+                            session: id,
+                            bytes: &bytes,
+                        }
+                        .encode(),
+                    ),
+                    Delivery::Resized { columns, rows } => {
+                        event(Event::SessionResized(SessionResized {
+                            session: id.clone(),
+                            columns,
+                            rows,
+                        }))
+                    }
+                    Delivery::Ended(exit) => {
+                        attached = false;
+                        event(Event::SessionEnded(SessionEnded {
+                            session: id.clone(),
+                            exit_code: exit.code,
+                            signal: exit.signal,
+                        }))
+                    }
+                });
+            }
+            attached
+        });
+        messages
+    }
+}
+
+fn event(event: Event) -> Message {
+    // A serde type of the protocol always serializes.
+    Message::text(serde_json::to_string(&event).unwrap_or_default())
+}
+
+/// The time of the last byte that the client took.
+#[derive(Debug)]
+struct Progress {
+    start: Instant,
+    last: AtomicU64,
+}
+
+impl Progress {
+    fn new() -> Self {
+        Progress {
+            start: Instant::now(),
+            last: AtomicU64::new(0),
+        }
+    }
+
+    fn mark(&self) {
+        let now = self.start.elapsed().as_millis() as u64;
+        self.last.store(now, Ordering::Relaxed);
+    }
+
+    fn idle(&self) -> Duration {
+        let now = self.start.elapsed().as_millis() as u64;
+        Duration::from_millis(now.saturating_sub(self.last.load(Ordering::Relaxed)))
+    }
+}
+
+/// A stream that marks each byte that it writes.
+struct Tracked<S> {
+    stream: S,
+    progress: Arc<Progress>,
+}
+
+impl<S: AsyncRead + Unpin> AsyncRead for Tracked<S> {
+    fn poll_read(
+        self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        buf: &mut ReadBuf<'_>,
+    ) -> Poll<io::Result<()>> {
+        Pin::new(&mut self.get_mut().stream).poll_read(cx, buf)
+    }
+}
+
+impl<S: AsyncWrite + Unpin> AsyncWrite for Tracked<S> {
+    fn poll_write(
+        self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        buf: &[u8],
+    ) -> Poll<io::Result<usize>> {
+        let this = self.get_mut();
+        let poll = Pin::new(&mut this.stream).poll_write(cx, buf);
+        if let Poll::Ready(Ok(count)) = poll
+            && count > 0
+        {
+            this.progress.mark();
+        }
+        poll
+    }
+
+    fn poll_flush(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+        Pin::new(&mut self.get_mut().stream).poll_flush(cx)
+    }
+
+    fn poll_shutdown(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+        Pin::new(&mut self.get_mut().stream).poll_shutdown(cx)
+    }
+}
+
 /// Serves one client until it leaves, until `hello` fails or does not come
-/// in the `hello` time, until the client does not read for [`WRITE_TIME`], or
-/// until it sends `shutdown`, which then stops the engine after the answer.
+/// in the `hello` time, until the client takes no byte for [`WRITE_TIME`],
+/// or until it sends `shutdown`, which then stops the engine after the
+/// answer. Then the connection detaches from its sessions, which continue.
 pub(crate) async fn serve<S>(stream: S, shared: Arc<Shared>, _client: Client)
 where
     S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
 {
     let deadline = tokio::time::Instant::now() + shared.hello;
+    let progress = Arc::new(Progress::new());
+    let stream = Tracked {
+        stream,
+        progress: Arc::clone(&progress),
+    };
     let config = WebSocketConfig::default()
         .max_message_size(Some(MAX_MESSAGE))
         .max_frame_size(Some(MAX_MESSAGE));
@@ -69,19 +231,27 @@ where
     };
     let (sink, mut source) = socket.split();
     let (send, outbox) = mpsc::channel::<Message>(64);
-    let mut writer = tokio::spawn(write(sink, outbox));
+    let attached = Arc::new(Attached {
+        client: NEXT_CLIENT.fetch_add(1, Ordering::Relaxed),
+        sessions: Mutex::default(),
+        wake: Arc::new(Notify::new()),
+    });
+    let mut writer = tokio::spawn(write(sink, outbox, Arc::clone(&attached), progress));
     let mut requests = JoinSet::new();
     let greeted = AtomicBool::new(false);
     let stopping = AtomicBool::new(false);
 
     let writer_ended = tokio::select! {
-        () = read(&mut source, &send, &mut requests, &greeted, &stopping, &shared) => false,
+        () = read(&mut source, &send, &mut requests, &greeted, &stopping, &shared, &attached) => false,
         () = hello_expires(&greeted, deadline) => false,
         _ = &mut writer => true,
     };
     // The requests that wait or run end with the connection. A request on a
     // blocking thread finishes there, and keeps its worker until it ends.
     requests.abort_all();
+    for (_, session) in attached.sessions().drain() {
+        session.detach(attached.client);
+    }
     drop(send);
     if !writer_ended && tokio::time::timeout(CLOSE_TIME, &mut writer).await.is_err() {
         writer.abort();
@@ -100,6 +270,7 @@ async fn read<S>(
     greeted: &AtomicBool,
     stopping: &AtomicBool,
     shared: &Shared,
+    attached: &Attached,
 ) where
     S: AsyncRead + AsyncWrite + Unpin,
 {
@@ -147,9 +318,27 @@ async fn read<S>(
                     return;
                 }
             },
-            Request::Shutdown(_) => {
+            Request::Shutdown(shutdown) => {
+                let sessions = Arc::clone(shared.engine.sessions());
+                let force = shutdown.force == Some(true);
+                let count = sessions.count();
+                if !force && count > 0 {
+                    let message = format!(
+                        "The engine has {count} terminal sessions: close them, or stop the engine and end them."
+                    );
+                    answer(
+                        send,
+                        id,
+                        Err(refusal(ErrorCode::FailedPrecondition, message)),
+                    )
+                    .await;
+                    continue;
+                }
                 stopping.store(true, Ordering::Release);
                 shared.stop.begin().await;
+                if force {
+                    let _ = tokio::task::spawn_blocking(move || sessions.end_all()).await;
+                }
                 answer(send, id, Ok(Response::Done(Done {}))).await;
                 close(send, CloseCode::Away, "The engine stops.").await;
                 return;
@@ -162,6 +351,48 @@ async fn read<S>(
                     Err(refusal(ErrorCode::FailedPrecondition, message)),
                 )
                 .await;
+            }
+            Request::AttachSession(target) => {
+                let value = shared
+                    .engine
+                    .sessions()
+                    .get(&target.session)
+                    .and_then(|session| {
+                        let wake = Arc::clone(&attached.wake);
+                        let info =
+                            session.attach(attached.client, Arc::new(move || wake.notify_one()))?;
+                        attached.sessions().insert(target.session, session);
+                        Ok(Response::Session(vvorkflow_engine::session_info(info)))
+                    });
+                answer(send, id, value).await;
+            }
+            Request::DetachSession(target) => {
+                if let Some(session) = attached.sessions().remove(&target.session) {
+                    session.detach(attached.client);
+                }
+                answer(send, id, Ok(Response::Done(Done {}))).await;
+            }
+            Request::WriteSession(write) => {
+                let value = base64::engine::general_purpose::STANDARD
+                    .decode(&write.data)
+                    .map_err(|error| {
+                        refusal(
+                            ErrorCode::InvalidArgument,
+                            format!("The data is not Base64: {error}."),
+                        )
+                    })
+                    .and_then(|data| shared.engine.sessions().get(&write.session)?.write(&data))
+                    .map(|()| Response::Done(Done {}));
+                answer(send, id, value).await;
+            }
+            Request::ResizeSession(resize) => {
+                let value = shared
+                    .engine
+                    .sessions()
+                    .get(&resize.session)
+                    .and_then(|session| session.resize(resize.columns, resize.rows))
+                    .map(|()| Response::Done(Done {}));
+                answer(send, id, value).await;
             }
             request => {
                 // The reader never waits for a place, so that it always sees
@@ -201,25 +432,67 @@ async fn hello_expires(greeted: &AtomicBool, deadline: tokio::time::Instant) {
     }
 }
 
-/// Writes each frame of the outbox to the client, until the outbox closes,
-/// until a close frame, or until the client does not take a frame for
-/// [`WRITE_TIME`]. Then sends the close frame, also the answer to a close of
-/// the client, and flushes it.
+/// How a frame went.
+enum Sent {
+    Done,
+    Refused,
+    Stalled,
+}
+
+/// Sends one frame, while the client takes its bytes.
+async fn send_frame<S>(
+    sink: &mut SplitSink<WebSocketStream<S>, Message>,
+    message: Message,
+    progress: &Progress,
+) -> Sent
+where
+    S: AsyncRead + AsyncWrite + Unpin,
+{
+    progress.mark();
+    let send = sink.send(message);
+    tokio::pin!(send);
+    loop {
+        tokio::select! {
+            result = &mut send => return if result.is_ok() { Sent::Done } else { Sent::Refused },
+            () = tokio::time::sleep(Duration::from_secs(1)) => {
+                if progress.idle() > WRITE_TIME {
+                    return Sent::Stalled;
+                }
+            }
+        }
+    }
+}
+
+/// Writes each answer of the outbox, and what the attached sessions have,
+/// until the outbox closes, until a close frame, or until the client takes no
+/// byte for [`WRITE_TIME`]. Then sends the close frame, also the answer to a
+/// close of the client, and flushes it.
 async fn write<S>(
     mut sink: SplitSink<WebSocketStream<S>, Message>,
     mut outbox: mpsc::Receiver<Message>,
+    attached: Arc<Attached>,
+    progress: Arc<Progress>,
 ) where
     S: AsyncRead + AsyncWrite + Unpin,
 {
-    while let Some(message) = outbox.recv().await {
-        let close = matches!(message, Message::Close(_));
-        match tokio::time::timeout(WRITE_TIME, sink.send(message)).await {
-            Ok(Ok(())) if !close => {}
-            // A close frame, or a frame that the closing connection refuses:
-            // the rest of the outbox does not go out, but the close does.
-            Ok(Ok(()) | Err(_)) => break,
-            // A client that does not read gets no close frame.
-            Err(_) => return,
+    'frames: loop {
+        let messages = tokio::select! {
+            message = outbox.recv() => match message {
+                Some(message) => vec![message],
+                None => break,
+            },
+            () = attached.wake.notified() => attached.take(),
+        };
+        for message in messages {
+            let close = matches!(message, Message::Close(_));
+            match send_frame(&mut sink, message, &progress).await {
+                Sent::Done if !close => {}
+                // A close frame, or a frame that the closing connection refuses:
+                // the rest of the outbox does not go out, but the close does.
+                Sent::Done | Sent::Refused => break 'frames,
+                // A client that does not read gets no close frame.
+                Sent::Stalled => return,
+            }
         }
     }
     let _ = tokio::time::timeout(CLOSE_TIME, sink.close()).await;
