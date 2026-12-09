@@ -47,6 +47,22 @@ async fn request(
         .await
 }
 
+/// Stops the engine of another protocol version that has terminal sessions
+/// and does not stop (`otherEngine`), after the user decided it: its sessions
+/// end, and the next request starts the engine of this app
+/// (`docs/architecture.md`, "Engine stop with sessions").
+///
+/// Returns the error when that engine does not stop.
+#[tauri::command]
+async fn stop_other_engine(engine: State<'_, EngineState>) -> Result<(), EngineError> {
+    engine
+        .inner()
+        .as_ref()
+        .map_err(Clone::clone)?
+        .stop_other_engine()
+        .await
+}
+
 /// Takes the channel of the web UI: on it, the app core sends each event of
 /// the engine as JSON, and each binary frame as its bytes, in the order of the
 /// connection (`docs/architecture.md`, "Protocol", rules 11 to 13). A new
@@ -95,6 +111,7 @@ pub fn run() {
         .manage(StartupFolders(folders))
         .invoke_handler(tauri::generate_handler![
             request,
+            stop_other_engine,
             stream,
             ack,
             startup_folders

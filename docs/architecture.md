@@ -282,8 +282,7 @@ Kill (menu) / end of the shell ──► the session ends
 Status: the sessions of the engine are done (M4), in `crates/vvorkflow-engine/src/session.rs`, with the methods, the frames, the events, and `shutdown` with `force`.\
 The screen state is done, in `crates/vvorkflow-engine/src/terminal/`: the engine reads the output as xterm.js 6.0.0 reads it, with the options of the web UI, and also wraps the long lines again as xterm.js does at a change of the size.\
 The terminal tabs show the real sessions: New terminal on the Welcome tab (`mod+Shift+T`) starts a session in the first open worktree, a closed tab detaches, a tab that stays hidden for 5 minutes drops its terminal, and Kill in the menu of a terminal tab ends the session.\
-A refusal of `shutdown` shows as the error of the engine on the Welcome tab.\
-Next (M4): the web UI has no action that stops an engine of another version with `force`.
+A refusal of `shutdown` shows as the error of the engine on the Welcome tab (`otherEngine`), with the action Stop other engine, which asks first and then sends `shutdown` with `force` from the app core.
 
 ## Files
 
@@ -472,8 +471,8 @@ A setting changes each one.
 | M1 Shell              | The design tokens, the window shell, accessibility, the tabs and the menus, and the icon.                                           | Done    |
 | M2 Engine base        | The protocol, the roots, the folders, git, and the Explorer on real folders.                                                        | Done    |
 | M3 Engine process     | The protocol envelope with the version check, the projects root and the project list, the engine as a daemon, and the local socket. | Done    |
-| M4 Terminals          | The sessions of the engine: the pseudo-terminal, the screen state, attach and detach, and the terminal tabs on real sessions.       | Next    |
-| M5 Editor and viewers | Open, edit, and save files, the diff, the Markdown preview, the media viewer, the file watch, and the Explorer menus.               | Planned |
+| M4 Terminals          | The sessions of the engine: the pseudo-terminal, the screen state, attach and detach, and the terminal tabs on real sessions.       | Done    |
+| M5 Editor and viewers | Open, edit, and save files, the diff, the Markdown preview, the media viewer, the file watch, and the Explorer menus.               | Next    |
 | M6 Remote             | The headless install of `vvorkflow-server`, WebSocket, the token, and the connection manager.                                       | Planned |
 | M7 Tools              | Search, the command palette, the settings, and the browser panel.                                                                   | Planned |
 | M8 Release            | Signing, updates, the packages of each platform, and the checks on macOS and Windows.                                               | Planned |

@@ -226,12 +226,36 @@ impl EngineClient {
         self
     }
 
+    /// Stops the engine of another protocol version that does not stop
+    /// because it has terminal sessions (`otherEngine`): its sessions end, and
+    /// the next request starts the engine of this app. The user decides it,
+    /// because the programs in those sessions end too.
+    ///
+    /// Leaves an engine of this version, which another app can start in the
+    /// meantime, and does nothing when no engine listens.
+    pub async fn stop_other_engine(&self) -> Result<(), EngineError> {
+        let _turn = self.turn().await?;
+        let found = tokio::time::timeout(ANSWER, self.say_hello())
+            .await
+            .unwrap_or_else(|_| {
+                Err(Refused::Failed(refused(
+                    "The engine does not answer.".to_owned(),
+                )))
+            });
+        match found {
+            Ok(_) | Err(Refused::Absent) => Ok(()),
+            Err(Refused::Failed(error)) => Err(error),
+            Err(Refused::OtherVersion) => self.shutdown_other(true).await,
+        }
+    }
+
     /// Sends one request to the engine, and waits for its answer.
     ///
-    /// Returns the JSON value of the answer. Returns the error of the engine,
-    /// or `failedPrecondition` when no engine can start or the engine stops
-    /// before it answers. A request that the engine did not answer is not
-    /// sent again.
+    /// Returns the JSON value of the answer. Returns the error of the engine;
+    /// `otherEngine` while an engine of another version has terminal sessions
+    /// and does not stop; or `failedPrecondition` when no engine can start or
+    /// the engine stops before it answers. A request that the engine did not
+    /// answer is not sent again.
     pub async fn request(&self, request: Request) -> Result<Value, EngineError> {
         let place = Arc::clone(&self.open)
             .acquire_owned()
@@ -300,7 +324,7 @@ impl EngineClient {
             Ok(connection) => return Ok(connection),
             Err(Refused::Failed(error)) => return Err(error),
             Err(Refused::Absent) => {}
-            Err(Refused::OtherVersion) => self.stop_other().await?,
+            Err(Refused::OtherVersion) => self.shutdown_other(false).await?,
         }
         self.start().await?;
         match self.open().await {
@@ -342,6 +366,12 @@ impl EngineClient {
     }
 
     async fn greet(&self) -> Result<Connection, Refused> {
+        let socket = self.say_hello().await?;
+        Ok(Connection::run(socket, Arc::clone(&self.flow)))
+    }
+
+    /// Connects, and says `hello`: the socket of an engine of this version.
+    async fn say_hello(&self) -> Result<Socket, Refused> {
         let mut socket = self.handshake().await?;
         let hello = ClientMessage {
             id: 0,
@@ -365,7 +395,7 @@ impl EngineClient {
             // The engine left while the connection opened.
             None => return Err(Refused::Absent),
         }
-        Ok(Connection::run(socket, Arc::clone(&self.flow)))
+        Ok(socket)
     }
 
     async fn handshake(&self) -> Result<Socket, Refused> {
@@ -395,21 +425,32 @@ impl EngineClient {
     /// Stops an engine of another protocol version with `shutdown`, which
     /// every version understands, and waits until it no longer listens.
     ///
-    /// Fails with the refusal of an engine that has terminal sessions: then
-    /// the app starts no engine, and the user decides.
-    async fn stop_other(&self) -> Result<(), EngineError> {
+    /// Without `force`, an engine with terminal sessions refuses: then this
+    /// fails with `otherEngine` and the message of that engine, the app starts
+    /// no engine, and the user decides. With `force`, that engine ends its
+    /// sessions, and then stops.
+    async fn shutdown_other(&self, force: bool) -> Result<(), EngineError> {
         let answer = tokio::time::timeout(ANSWER, async {
             let mut socket = self.handshake().await.ok()?;
             let shutdown = ClientMessage {
                 id: 0,
-                request: Request::Shutdown(Shutdown::default()),
+                request: Request::Shutdown(Shutdown {
+                    force: force.then_some(true),
+                }),
             };
             send(&mut socket, &shutdown).await.ok()?;
             receive(&mut socket).await
         })
         .await;
         if let Ok(Some(ServerMessage::Error { error, .. })) = answer {
-            return Err(error);
+            return Err(if force {
+                error
+            } else {
+                EngineError {
+                    code: ErrorCode::OtherEngine,
+                    message: error.message,
+                }
+            });
         }
         for _ in 0..100 {
             if self.endpoint.connect().await.is_err() {

@@ -4,6 +4,7 @@ import {
   FolderOpen,
   GitBranchPlus,
   Plus,
+  Power,
   SquareTerminal,
   type LucideIcon,
 } from 'lucide-react'
@@ -39,6 +40,8 @@ interface WelcomeProps {
   onOpenFolder?: () => void
   /** Starts the shell of the user in a new terminal tab. */
   onNewTerminal?: () => void
+  /** Asks to stop an engine of another version that keeps this one from starting. */
+  onStopOtherEngine?: () => void
   onAddWorktree?: () => void
   onOpenProject?: (project: WelcomeProject) => void
   /** The shortcut of the command palette, such as `mod+shift+p`, for the hint at the bottom. */
@@ -60,11 +63,17 @@ export function Welcome({
   onNewProject,
   onOpenFolder,
   onNewTerminal,
+  onStopOtherEngine,
   onAddWorktree,
   onOpenProject,
   commandPaletteShortcut,
 }: WelcomeProps) {
   const actions: StartAction[] = [
+    onStopOtherEngine && {
+      label: 'Stop other engine…',
+      icon: Power,
+      onSelect: onStopOtherEngine,
+    },
     onNewProject && {
       label: 'New project…',
       icon: Plus,

@@ -100,13 +100,14 @@
       "type": "object",
       "properties": {
         "code": {
-          "description": "The kind of an error: `notFound`, the path does not exist;\n`permissionDenied`, the path is outside the roots that the engine can\nreach; `invalidArgument`, the request is not valid, for example a relative\npath; `failedPrecondition`, the state does not let the request occur, for\nexample git is missing. The variants have no doc comments of their own,\nso that the schema keeps them as one plain enum.",
+          "description": "The kind of an error: `notFound`, the path does not exist;\n`permissionDenied`, the path is outside the roots that the engine can\nreach; `invalidArgument`, the request is not valid, for example a relative\npath; `failedPrecondition`, the state does not let the request occur, for\nexample git is missing; `otherEngine`, an engine of another protocol\nversion has terminal sessions and does not stop, so the app starts no\nengine until the user stops that one (only the app core answers it). The\nvariants have no doc comments of their own, so that the schema keeps them\nas one plain enum.",
           "type": "string",
           "enum": [
             "notFound",
             "permissionDenied",
             "invalidArgument",
-            "failedPrecondition"
+            "failedPrecondition",
+            "otherEngine"
           ]
         },
         "message": {

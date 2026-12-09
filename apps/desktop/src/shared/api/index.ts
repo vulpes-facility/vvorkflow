@@ -16,6 +16,7 @@ export {
   readStatus,
   resizeSession,
   startupFolders,
+  stopOtherEngine,
   writeSession,
   type ChangedPath,
   type DirectoryEntry,

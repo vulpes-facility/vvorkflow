@@ -21,6 +21,10 @@ const screens = [
   'screens-workbench--new-project-light',
   'screens-workbench--new-project-error',
   'screens-workbench--new-project-error-reflow-320',
+  'screens-workbench--other-engine',
+  'screens-workbench--stop-other-engine',
+  'screens-workbench--stop-other-engine-light',
+  'screens-workbench--stop-other-engine-error',
   'screens-editor--type-script-dark',
   'screens-editor--type-script-light',
   'screens-editor--markdown',
@@ -161,6 +165,21 @@ for (const id of screens) {
       }
       // The dialog fades in, and the Create button fades to its enabled
       // state. An animation that stops early does not end the wait.
+      await page.evaluate(() =>
+        Promise.allSettled(
+          document.getAnimations().map((animation) => animation.finished),
+        ),
+      )
+    }
+
+    // The Stop other engine screens show the question, and the error screen
+    // the error after the stop.
+    if (id.startsWith('screens-workbench--stop-other-engine')) {
+      await page.getByRole('button', { name: 'Stop other engine…' }).click()
+      if (id.includes('error')) {
+        await page.getByRole('button', { name: 'Stop engine' }).click()
+        await page.getByRole('dialog').getByRole('alert').waitFor()
+      }
       await page.evaluate(() =>
         Promise.allSettled(
           document.getAnimations().map((animation) => animation.finished),

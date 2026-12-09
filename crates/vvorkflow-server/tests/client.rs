@@ -87,6 +87,12 @@ fn engine(place: &Place, limits: Limits) -> JoinHandle<Result<(), String>> {
 /// An engine that knows no protocol of this client, but knows `shutdown`.
 /// It tells each `hello` that it refused.
 fn older_engine(place: &Place) -> (JoinHandle<()>, mpsc::UnboundedReceiver<()>) {
+    other_engine(place, false)
+}
+
+/// An engine of another protocol version. With `sessions`, it refuses a
+/// `shutdown` without `force`, as an engine with terminal sessions does.
+fn other_engine(place: &Place, sessions: bool) -> (JoinHandle<()>, mpsc::UnboundedReceiver<()>) {
     let older = endpoint(place);
     older.prepare().unwrap();
     let lock = older.lock().unwrap();
@@ -104,6 +110,17 @@ fn older_engine(place: &Place) -> (JoinHandle<()>, mpsc::UnboundedReceiver<()>) 
             };
             let message: Value = serde_json::from_str(&text).unwrap();
             let id = message["id"].clone();
+            let force = message["params"]["force"] == true;
+            if message["method"] == "shutdown" && sessions && !force {
+                let message = "The engine has 2 terminal sessions: close them, or stop the engine and end them.";
+                let answer =
+                    json!({"id": id, "error": {"code": "failedPrecondition", "message": message}});
+                socket
+                    .send(Message::text(answer.to_string()))
+                    .await
+                    .unwrap();
+                continue;
+            }
             if message["method"] == "shutdown" {
                 let done = json!({"id": id, "result": {}});
                 socket.send(Message::text(done.to_string())).await.unwrap();
@@ -276,6 +293,34 @@ async fn the_client_replaces_an_engine_of_another_version() {
     let welcome = client.request(hello()).await.unwrap();
     assert_eq!(welcome["protocol"], PROTOCOL_VERSION);
     older.await.unwrap();
+    shutdown(&client).await;
+}
+
+/// An engine of another version that has terminal sessions stays until the
+/// user stops it: until then, each request fails with `otherEngine`.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_user_stops_an_engine_of_another_version_that_has_sessions() {
+    let place = place();
+    let (other, mut refusals) = other_engine(&place, true);
+    let client = client(&place, &place.root);
+
+    let refused = client.request(hello()).await.unwrap_err();
+    assert_eq!(refused.code, ErrorCode::OtherEngine);
+    assert_eq!(
+        refused.message,
+        "The engine has 2 terminal sessions: close them, or stop the engine and end them."
+    );
+    refusals.recv().await.unwrap();
+    assert!(!other.is_finished());
+
+    client.stop_other_engine().await.unwrap();
+    other.await.unwrap();
+    let welcome = client.request(hello()).await.unwrap();
+    assert_eq!(welcome["protocol"], PROTOCOL_VERSION);
+
+    // The engine of this version stays.
+    client.stop_other_engine().await.unwrap();
+    hello_when_free(&client).await;
     shutdown(&client).await;
 }
 

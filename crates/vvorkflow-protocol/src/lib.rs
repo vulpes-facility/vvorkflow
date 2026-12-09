@@ -424,8 +424,11 @@ pub struct EngineError {
 /// `permissionDenied`, the path is outside the roots that the engine can
 /// reach; `invalidArgument`, the request is not valid, for example a relative
 /// path; `failedPrecondition`, the state does not let the request occur, for
-/// example git is missing. The variants have no doc comments of their own,
-/// so that the schema keeps them as one plain enum.
+/// example git is missing; `otherEngine`, an engine of another protocol
+/// version has terminal sessions and does not stop, so the app starts no
+/// engine until the user stops that one (only the app core answers it). The
+/// variants have no doc comments of their own, so that the schema keeps them
+/// as one plain enum.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub enum ErrorCode {
@@ -433,6 +436,7 @@ pub enum ErrorCode {
     PermissionDenied,
     InvalidArgument,
     FailedPrecondition,
+    OtherEngine,
 }
 
 /// The JSON Schema of each type that the web UI sends or reads, in one document,

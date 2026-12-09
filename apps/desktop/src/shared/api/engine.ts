@@ -68,6 +68,14 @@ export class EngineRequestError extends Error {
   }
 }
 
+/** The error of a command of the app core, parsed by the protocol. */
+function refusal(thrown: unknown): EngineRequestError {
+  const refused = types.engine_error.safeParse(thrown)
+  return refused.success
+    ? new EngineRequestError(refused.data.code, refused.data.message)
+    : new EngineRequestError('invalidResponse', String(thrown))
+}
+
 /**
  * Sends one request to the engine, and parses its value, because a value
  * from another process can be wrong (the type alone does not check it).
@@ -83,10 +91,7 @@ async function request<M extends Method>(
   try {
     value = await invoke('request', { request: { method, params } })
   } catch (thrown) {
-    const refused = types.engine_error.safeParse(thrown)
-    if (refused.success)
-      throw new EngineRequestError(refused.data.code, refused.data.message)
-    throw new EngineRequestError('invalidResponse', String(thrown))
+    throw refusal(thrown)
   }
   const parsed = methods[method].result.safeParse(value)
   if (!parsed.success)
@@ -99,10 +104,29 @@ async function request<M extends Method>(
  *
  * @returns The protocol version and the projects root. Throws
  *   `failedPrecondition` when the engine uses another protocol, or did not
- *   start, for example because the projects root is not a folder.
+ *   start, for example because the projects root is not a folder; and
+ *   `otherEngine` while an engine of another protocol version has terminal
+ *   sessions and does not stop.
  */
 export function hello(): Promise<Welcome> {
   return request('hello', { protocol: PROTOCOL_VERSION })
+}
+
+/**
+ * Stops the engine of another protocol version that has terminal sessions
+ * and does not stop (`otherEngine`). The user decides it, because its
+ * sessions end with the programs in them. The next request then starts the
+ * engine of this app.
+ *
+ * @throws {EngineRequestError} With the error, when that engine does not
+ *   stop.
+ */
+export async function stopOtherEngine(): Promise<void> {
+  try {
+    await invoke('stop_other_engine')
+  } catch (thrown) {
+    throw refusal(thrown)
+  }
 }
 
 /**

@@ -5,8 +5,11 @@ import { expandedPaths, repositories } from '../../fixtures/repositories'
 import { terminals } from '../../fixtures/terminals'
 import {
   createProject,
+  failToStopOtherEngine,
+  otherEngineMessage,
   projects,
   refuseProject,
+  stopOtherEngine,
   status,
   windowContext,
   windowControls,
@@ -83,6 +86,34 @@ export const RootErrorReflow320: Story = {
     engineError:
       'The projects root /home/someone/a-folder-name-that-has-no-place-to-break-in-it/vvorkflow is not a folder.',
   },
+}
+
+/**
+ * An engine of another version has terminal sessions, and keeps the engine
+ * of this app from starting: its refusal is the error, and the Welcome tab
+ * shows the action that stops it.
+ */
+export const OtherEngine: Story = {
+  args: {
+    ...RootError.args,
+    engineError: otherEngineMessage,
+    onCreateProject: undefined,
+    onStopOtherEngine: stopOtherEngine,
+  },
+}
+
+/** The question before the app stops the other engine. */
+export const StopOtherEngine: Story = { args: OtherEngine.args }
+
+/** The same question in the light theme. */
+export const StopOtherEngineLight: Story = {
+  args: OtherEngine.args,
+  globals: { colorScheme: 'light' },
+}
+
+/** The other engine did not stop: the dialog stays open with the error. */
+export const StopOtherEngineError: Story = {
+  args: { ...OtherEngine.args, onStopOtherEngine: failToStopOtherEngine },
 }
 
 /**

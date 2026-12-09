@@ -15,7 +15,8 @@ export function App() {
   const windowControls = useMemo(() => currentWindowControls(), [])
   const colorScheme = useSystemColorScheme()
   const { repositories, explorer, onOpenFolder, openPath } = useEngineExplorer()
-  const { projects, engineError, createProject } = useEngineProjects()
+  const { projects, engineError, createProject, stopOtherEngine } =
+    useEngineProjects()
   // A new terminal starts in the worktree of the first open folder, or in the
   // projects root.
   const terminalFolder = useCallback(() => {
@@ -53,6 +54,7 @@ export function App() {
       terminals={terminals}
       onNewTerminal={newTerminal}
       onKillTerminal={killTerminal}
+      onStopOtherEngine={stopOtherEngine}
     />
   )
 }
