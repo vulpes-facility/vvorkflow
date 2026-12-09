@@ -263,7 +263,7 @@ Kill (menu) / end of the shell ──► the session ends
 8. The session ends when its shell ends.\
    The engine then reads the output that is left, for at most 1 second, and sends it.\
    After it, each attached client gets the event `session.ended` once, with the exit code (a number from 0 to 4,294,967,295, or none) and the signal that ended the shell (a number, or none; always none on Windows), and no frame of that session after it.\
-   Then the engine removes the session and closes the pseudo-terminal.
+   Then the engine removes the session and closes the pseudo-terminal, also while a job that outlives the shell keeps it open: the engine stops the read and the write of the pseudo-terminal, and the jobs that are left get the hangup of their terminal, as when the user closes a terminal window.
 9. `session.kill` does what the close of a terminal window does: the engine sends SIGHUP to the shell and to the foreground job, and closes the pseudo-terminal when the shell ends.\
    After 3 seconds, it sends SIGKILL to the shell and to the foreground job that still run.\
    On Windows, it closes the ConPTY, which ends the programs in it; the read of the output continues on its own thread until the end.\

@@ -222,3 +222,28 @@ fn a_session_starts_only_in_an_open_folder() {
     assert_eq!(refused.code, ErrorCode::PermissionDenied);
     assert!(engine.list_sessions(ListSessions {}).is_empty());
 }
+
+/// A job that outlives the shell does not keep the session: the session
+/// ends, sends no output after its end, and closes the pseudo-terminal, so
+/// that the threads of the session let it go.
+#[cfg(unix)]
+#[test]
+fn a_job_that_outlives_the_shell_does_not_keep_the_session() {
+    let (_root, engine) = engine();
+    let session = create(&engine, 80, 24);
+    session.attach(1, waker()).unwrap();
+    take_until(&session, 1, |all| !all.is_empty());
+    session
+        .write(b"(while echo tick; do sleep 0.2; done) & disown; exit 0\r")
+        .unwrap();
+    take_until(&session, 1, |all| {
+        matches!(all.last(), Some(Delivery::Ended(_)))
+    });
+    std::thread::sleep(Duration::from_millis(500));
+    assert!(session.take(1).is_empty(), "output after the end");
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while Arc::strong_count(&session) > 1 {
+        assert!(Instant::now() < deadline, "a thread keeps the session");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}

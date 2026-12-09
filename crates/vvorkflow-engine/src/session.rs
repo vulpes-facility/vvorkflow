@@ -6,10 +6,15 @@
 //! Each session has three threads: one reads the output of the
 //! pseudo-terminal and never waits for a client, one writes the input queue to
 //! the pseudo-terminal in order, and one waits for the end of the shell.
+//!
+//! A job that outlives the shell, such as one that the user put in the
+//! background, can keep the pseudo-terminal open after the end of the shell.
+//! The end of the session stops the reader and the writer, so that the
+//! pseudo-terminal closes, as when the user closes a terminal window: the
+//! jobs that are left get the hangup of their terminal.
 
 use std::collections::VecDeque;
 use std::hash::{BuildHasher, Hasher};
-use std::io::{Read, Write};
 use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc;
@@ -105,6 +110,9 @@ pub struct Session {
     state: Mutex<State>,
     input: Arc<Input>,
     master: Mutex<Option<Box<dyn MasterPty + Send>>>,
+    stop: port::Stop,
+    /// The shell, which gets the signals of a kill.
+    #[cfg(unix)]
     process: Option<u32>,
     #[cfg(windows)]
     killer: Mutex<Box<dyn portable_pty::ChildKiller + Send + Sync>>,
@@ -165,6 +173,10 @@ impl Session {
     /// for the cursor position and the device attributes.
     fn output(&self, bytes: &[u8]) {
         let mut state = lock(&self.state);
+        // Nothing of the session comes after its end.
+        if state.ended {
+            return;
+        }
         let replies = state.terminal.write(bytes);
         if state.clients.is_empty() && !replies.is_empty() {
             let mut queue = lock(&self.input.queue);
@@ -383,7 +395,8 @@ impl Session {
     }
 
     /// Ends the session after its shell ended: each attached client gets
-    /// [`Delivery::Ended`] once, and the pseudo-terminal closes.
+    /// [`Delivery::Ended`] once, and the pseudo-terminal closes, also while a
+    /// job that outlives the shell keeps it open.
     fn end(&self, exit: Exit) {
         {
             let mut state = lock(&self.state);
@@ -393,6 +406,9 @@ impl Session {
                 (queue.wake)();
             }
         }
+        // The pseudo-terminal closes when the reader, the writer, and the
+        // master let go of their descriptors.
+        self.stop.stop();
         lock(&self.master).take();
         let mut queue = lock(&self.input.queue);
         queue.1 = true;
@@ -526,16 +542,11 @@ impl Sessions {
             .spawn_command(command)
             .map_err(|error| failed(&error))?;
         drop(pair.slave);
-        let reader = pair
-            .master
-            .try_clone_reader()
-            .map_err(|error| failed(&error));
-        let writer = pair.master.take_writer().map_err(|error| failed(&error));
-        let (mut reader, mut writer) = match (reader, writer) {
-            (Ok(reader), Ok(writer)) => (reader, writer),
-            (Err(error), _) | (_, Err(error)) => {
+        let (reader, mut writer, stop) = match port::open(pair.master.as_ref()) {
+            Ok(ports) => ports,
+            Err(error) => {
                 let _ = child.kill();
-                return Err(error);
+                return Err(failed(&error));
             }
         };
 
@@ -556,10 +567,12 @@ impl Sessions {
                 queue: Mutex::new((VecDeque::new(), false)),
                 ready: Condvar::new(),
             }),
+            #[cfg(unix)]
             process: child.process_id(),
             #[cfg(windows)]
             killer: Mutex::new(child.clone_killer()),
             master: Mutex::new(Some(pair.master)),
+            stop,
         });
         let info = session.info();
         lock(&self.list).push(Arc::clone(&session));
@@ -568,13 +581,7 @@ impl Sessions {
         let (drained, drain) = mpsc::channel::<()>();
         let reading = Arc::clone(&session);
         std::thread::spawn(move || {
-            let mut buffer = vec![0; 64 * 1024];
-            while let Ok(count) = reader.read(&mut buffer) {
-                if count == 0 {
-                    break;
-                }
-                reading.output(&buffer[..count]);
-            }
+            reader.read(|bytes| reading.output(bytes));
             let _ = drained.send(());
         });
 
@@ -595,11 +602,7 @@ impl Sessions {
                     }
                     queue.0.drain(..).collect()
                 };
-                if writer
-                    .write_all(&bytes)
-                    .and_then(|()| writer.flush())
-                    .is_err()
-                {
+                if !writer.write(&bytes) {
                     return;
                 }
             }
@@ -676,5 +679,213 @@ fn wait(child: &mut Box<dyn portable_pty::Child + Send + Sync>) -> Exit {
             code: None,
             signal: None,
         },
+    }
+}
+
+/// The reader and the writer of a pseudo-terminal, and what stops them at the
+/// end of the session.
+///
+/// On Unix, each one has its own descriptor of the master, in non-blocking
+/// mode, and waits for the terminal in a poll (kqueue or epoll) that the stop
+/// also wakes: the stop then ends a wait for output that does not come, and
+/// a write that waits for a program that does not read.
+#[cfg(unix)]
+mod port {
+    use std::io;
+    use std::os::fd::{AsRawFd, BorrowedFd, OwnedFd};
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    use mio::unix::SourceFd;
+    use mio::{Events, Interest, Poll, Token, Waker};
+    use portable_pty::MasterPty;
+    use rustix::io::Errno;
+
+    const READY: Token = Token(0);
+    const STOPPED: Token = Token(1);
+
+    /// Stops the reader and the writer of one pseudo-terminal.
+    pub(super) struct Stop {
+        stopped: Arc<AtomicBool>,
+        wakers: [Waker; 2],
+    }
+
+    impl Stop {
+        pub(super) fn stop(&self) {
+            self.stopped.store(true, Ordering::Release);
+            for waker in &self.wakers {
+                let _ = waker.wake();
+            }
+        }
+    }
+
+    struct Port {
+        fd: OwnedFd,
+        poll: Poll,
+        events: Events,
+        stopped: Arc<AtomicBool>,
+    }
+
+    impl Port {
+        fn new(
+            fd: OwnedFd,
+            interest: Interest,
+            stopped: Arc<AtomicBool>,
+        ) -> io::Result<(Port, Waker)> {
+            let poll = Poll::new()?;
+            poll.registry()
+                .register(&mut SourceFd(&fd.as_raw_fd()), READY, interest)?;
+            let waker = Waker::new(poll.registry(), STOPPED)?;
+            let port = Port {
+                fd,
+                poll,
+                events: Events::with_capacity(4),
+                stopped,
+            };
+            Ok((port, waker))
+        }
+
+        fn stopped(&self) -> bool {
+            self.stopped.load(Ordering::Acquire)
+        }
+
+        /// Waits until the terminal can take the operation again. Returns
+        /// false after the stop.
+        fn wait(&mut self) -> bool {
+            loop {
+                if self.stopped() {
+                    return false;
+                }
+                match self.poll.poll(&mut self.events, None) {
+                    Ok(()) => return !self.stopped(),
+                    Err(error) if error.kind() == io::ErrorKind::Interrupted => {}
+                    Err(_) => return false,
+                }
+            }
+        }
+    }
+
+    pub(super) struct Reader(Port);
+
+    impl Reader {
+        /// Gives each output of the terminal to `output`, until the terminal
+        /// closes or the stop.
+        pub(super) fn read(mut self, mut output: impl FnMut(&[u8])) {
+            let mut buffer = vec![0; 64 * 1024];
+            // A check on each read, because a program that writes all the time
+            // does not let the read wait.
+            while !self.0.stopped() {
+                match rustix::io::read(&self.0.fd, &mut buffer[..]) {
+                    Ok(0) => return,
+                    Ok(count) => output(&buffer[..count]),
+                    Err(Errno::INTR) => {}
+                    Err(Errno::AGAIN) => {
+                        if !self.0.wait() {
+                            return;
+                        }
+                    }
+                    // EIO: no program has the terminal open any longer.
+                    Err(_) => return,
+                }
+            }
+        }
+    }
+
+    pub(super) struct Writer(Port);
+
+    impl Writer {
+        /// Writes all of `bytes`. Returns false when the terminal closed, or
+        /// after the stop.
+        pub(super) fn write(&mut self, mut bytes: &[u8]) -> bool {
+            while !bytes.is_empty() {
+                if self.0.stopped() {
+                    return false;
+                }
+                match rustix::io::write(&self.0.fd, bytes) {
+                    Ok(count) => bytes = &bytes[count..],
+                    Err(Errno::INTR) => {}
+                    Err(Errno::AGAIN) => {
+                        if !self.0.wait() {
+                            return false;
+                        }
+                    }
+                    Err(_) => return false,
+                }
+            }
+            true
+        }
+    }
+
+    pub(super) fn open(master: &dyn MasterPty) -> io::Result<(Reader, Writer, Stop)> {
+        let raw = master
+            .as_raw_fd()
+            .ok_or_else(|| io::Error::other("The pseudo-terminal has no descriptor."))?;
+        // SAFETY: the master owns the descriptor, and keeps it open while
+        // this function runs.
+        let master = unsafe { BorrowedFd::borrow_raw(raw) };
+        // The shells of the next sessions do not get these descriptors.
+        let reader = rustix::io::fcntl_dupfd_cloexec(master, 0)?;
+        let writer = rustix::io::fcntl_dupfd_cloexec(master, 0)?;
+        // The flag is on the open file, which all the descriptors of the
+        // master share; only the reader and the writer read and write it.
+        let flags = rustix::fs::fcntl_getfl(&reader)?;
+        rustix::fs::fcntl_setfl(&reader, flags | rustix::fs::OFlags::NONBLOCK)?;
+        let stopped = Arc::new(AtomicBool::new(false));
+        let (reader, read_waker) = Port::new(reader, Interest::READABLE, Arc::clone(&stopped))?;
+        let (writer, write_waker) = Port::new(writer, Interest::WRITABLE, Arc::clone(&stopped))?;
+        let stop = Stop {
+            stopped,
+            wakers: [read_waker, write_waker],
+        };
+        Ok((Reader(reader), Writer(writer), stop))
+    }
+}
+
+/// The reader and the writer of a pseudo-terminal. On Windows, the end of the
+/// session closes the ConPTY, which ends the read and the write: the stop has
+/// nothing more to do.
+#[cfg(windows)]
+mod port {
+    use std::io::{self, Read, Write};
+
+    use portable_pty::MasterPty;
+
+    pub(super) struct Stop;
+
+    impl Stop {
+        pub(super) fn stop(&self) {}
+    }
+
+    pub(super) struct Reader(Box<dyn Read + Send>);
+
+    impl Reader {
+        /// Gives each output of the terminal to `output`, until it closes.
+        pub(super) fn read(mut self, mut output: impl FnMut(&[u8])) {
+            let mut buffer = vec![0; 64 * 1024];
+            while let Ok(count) = self.0.read(&mut buffer) {
+                if count == 0 {
+                    break;
+                }
+                output(&buffer[..count]);
+            }
+        }
+    }
+
+    pub(super) struct Writer(Box<dyn Write + Send>);
+
+    impl Writer {
+        /// Writes all of `bytes`. Returns false when the terminal closed.
+        pub(super) fn write(&mut self, bytes: &[u8]) -> bool {
+            self.0
+                .write_all(bytes)
+                .and_then(|()| self.0.flush())
+                .is_ok()
+        }
+    }
+
+    pub(super) fn open(master: &dyn MasterPty) -> io::Result<(Reader, Writer, Stop)> {
+        let reader = master.try_clone_reader().map_err(io::Error::other)?;
+        let writer = master.take_writer().map_err(io::Error::other)?;
+        Ok((Reader(reader), Writer(writer), Stop))
     }
 }
