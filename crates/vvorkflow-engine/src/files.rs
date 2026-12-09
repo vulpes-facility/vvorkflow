@@ -143,24 +143,36 @@ pub(crate) fn open_file(
     shown: &str,
     write: bool,
 ) -> Result<File, EngineError> {
-    let file =
-        dir.open_with(path, &options(write))
-            .map_err(|failed| match (write, failed.kind()) {
-                (true, io::ErrorKind::PermissionDenied) => error(
-                    ErrorCode::PermissionDenied,
-                    format!("The engine cannot write {shown}."),
-                ),
-                _ => io_error(failed, shown),
-            })?;
+    let not_regular = || {
+        error(
+            ErrorCode::InvalidArgument,
+            format!("{shown} is not a regular file."),
+        )
+    };
+    let file = dir.open_with(path, &options(write)).map_err(|failed| {
+        // Windows opens no folder as a file, and tells it as a missing
+        // permission: the kind of the entry tells the true reason. A link
+        // keeps the reason of the open, such as a link out of the worktree.
+        if dir.symlink_metadata(path).is_ok_and(|metadata| {
+            let kind = metadata.file_type();
+            !kind.is_file() && !kind.is_symlink()
+        }) {
+            return not_regular();
+        }
+        match (write, failed.kind()) {
+            (true, io::ErrorKind::PermissionDenied) => error(
+                ErrorCode::PermissionDenied,
+                format!("The engine cannot write {shown}."),
+            ),
+            _ => io_error(failed, shown),
+        }
+    })?;
     let regular = file
         .metadata()
         .map_err(|error| io_error(error, shown))?
         .is_file();
     if !regular {
-        return Err(error(
-            ErrorCode::InvalidArgument,
-            format!("{shown} is not a regular file."),
-        ));
+        return Err(not_regular());
     }
     Ok(file)
 }
