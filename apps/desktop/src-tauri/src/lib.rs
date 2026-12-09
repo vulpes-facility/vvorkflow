@@ -1,3 +1,4 @@
+mod engines;
 mod links;
 mod media;
 
@@ -5,9 +6,11 @@ use std::path::PathBuf;
 use std::process::Command;
 
 use tauri::ipc::{Channel, InvokeResponseBody};
-use tauri::{Manager, State};
+use tauri::{AppHandle, Manager, State};
 use vvorkflow_protocol::{EngineError, ErrorCode, FileRange, Request};
 use vvorkflow_server::{Endpoint, EngineClient};
+
+use crate::engines::{EngineList, Engines, RemoteEngine, SystemSecrets};
 
 /// The folders of the command line, which the app opens at start.
 struct StartupFolders(Vec<String>);
@@ -16,15 +19,19 @@ struct StartupFolders(Vec<String>);
 /// Each request then answers that reason.
 type EngineState = Result<EngineClient, EngineError>;
 
-/// The client of the engine process of this user. The app starts
-/// `vvorkflow-server` from the folder of its own executable when no engine
-/// listens; the process gets the environment of the app, such as
+/// The client of the engine that the connection manager picked: a remote
+/// engine, or the engine process of this user. For the local engine, the app
+/// starts `vvorkflow-server` from the folder of its own executable when no
+/// engine listens; the process gets the environment of the app, such as
 /// `VVORKFLOW_ROOT`.
-fn engine_client() -> EngineState {
+fn engine_client(engines: &Engines) -> EngineState {
     let refused = |message: String| EngineError {
         code: ErrorCode::FailedPrecondition,
         message,
     };
+    if let Some((address, token)) = engines.current()? {
+        return Ok(EngineClient::remote(address, token));
+    }
     let endpoint = Endpoint::of_user().map_err(refused)?;
     let program = std::env::current_exe()
         .map_err(|error| refused(format!("The app cannot find its own folder: {error}.")))?
@@ -98,6 +105,45 @@ fn startup_folders(folders: State<'_, StartupFolders>) -> Vec<String> {
     folders.0.clone()
 }
 
+/// The remote engines of the connection manager, and the one that the app
+/// uses. The list has no token.
+#[tauri::command]
+fn list_engines(engines: State<'_, Engines>) -> EngineList {
+    engines.list()
+}
+
+/// Adds a remote engine, with its token in the credential store of the
+/// system. See [`Engines::add`].
+#[tauri::command]
+fn add_engine(
+    engines: State<'_, Engines>,
+    name: String,
+    address: String,
+    token: String,
+) -> Result<RemoteEngine, EngineError> {
+    engines.add(&name, &address, &token)
+}
+
+/// Removes a remote engine that the app does not use. See
+/// [`Engines::remove`].
+#[tauri::command]
+fn remove_engine(engines: State<'_, Engines>, id: String) -> Result<(), EngineError> {
+    engines.remove(&id)
+}
+
+/// Picks the engine of the app, a remote engine or none for the local
+/// engine, and starts the app again on it, so that no state of the last
+/// engine stays. Refuses an unknown engine (`notFound`).
+#[tauri::command]
+fn use_engine(
+    app: AppHandle,
+    engines: State<'_, Engines>,
+    id: Option<String>,
+) -> Result<(), EngineError> {
+    engines.select(id.as_deref())?;
+    app.restart()
+}
+
 /// Opens a link of the Markdown preview outside the app: a web link in the
 /// browser, and a mail link in the mail app of the system.
 ///
@@ -127,7 +173,6 @@ pub fn run() {
         .collect();
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
-        .manage(engine_client())
         .manage(StartupFolders(folders))
         .invoke_handler(tauri::generate_handler![
             request,
@@ -135,7 +180,11 @@ pub fn run() {
             stream,
             ack,
             startup_folders,
-            open_link
+            open_link,
+            list_engines,
+            add_engine,
+            remove_engine,
+            use_engine
         ])
         // The images, videos, and sounds of the worktrees, off the thread of
         // the web UI (`docs/architecture.md`, "Files", "Ranges").
@@ -156,6 +205,12 @@ pub fn run() {
             });
         })
         .setup(|app| {
+            // The engines of the connection manager, in the config folder of
+            // the app, pick the engine before the first request.
+            let file = app.path().app_config_dir()?.join("engines.json");
+            let engines = Engines::load(file, Box::new(SystemSecrets));
+            app.manage(engine_client(&engines));
+            app.manage(engines);
             if cfg!(debug_assertions) {
                 app.handle().plugin(
                     tauri_plugin_log::Builder::default()

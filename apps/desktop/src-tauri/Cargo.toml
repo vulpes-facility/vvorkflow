@@ -26,3 +26,7 @@ tauri-plugin-dialog = "2"
 vvorkflow-server = { version = "0.1.0", path = "../../../crates/vvorkflow-server" }
 base64 = "0.23.1"
 tauri-plugin-opener = "2"
+keyring = "4.2.0"
+
+[dev-dependencies]
+tempfile = "3.27.0"
