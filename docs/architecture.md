@@ -435,6 +435,47 @@ The watch is done (Changes): the engine watches in `crates/vvorkflow-engine/src/
 A link of the Markdown preview with the scheme `http`, `https`, or `mailto` opens outside the app, through the command `open_link` of the app core, which checks the link again (`apps/desktop/src-tauri/src/links.rs`); the web UI has no permission of the opener plugin.\
 Next (M5): the check of rule 7 of Ranges on each webview.
 
+## Remote access
+
+A headless engine on a remote machine is the same process, `vvorkflow-server`, with remote access on.\
+The user opens an SSH tunnel to it, and the app takes only the address and the token ([Decisions](core-values.md#decisions)).
+
+```text
+app core ──WebSocket──► 127.0.0.1:7878 ══SSH tunnel══► 127.0.0.1:7878 of the remote machine ──► engine
+```
+
+### Remote engine
+
+1. Remote access is off by default.\
+   It is on when the environment variable `VVORKFLOW_REMOTE_PORT` has a port from 1024 to 65535.\
+   The engine then listens on `127.0.0.1` at that port, in addition to its local endpoint, and on no other address.
+2. Remote access needs the token in the environment variable `VVORKFLOW_TOKEN`: 32 to 256 characters, each a letter, a digit, `-`, or `_`.\
+   For example, `openssl rand -base64 32 | tr '+/' '-_' | tr -d '='` makes one.\
+   When the port is not correct, or when the token is missing or not correct, the engine writes the message to stderr and stops with exit code 1.\
+   Without the port, the engine does not read the token, and it never writes the token to its log.
+3. A remote client sends the token in the WebSocket handshake, in the header `Authorization: Bearer <token>`.\
+   The engine compares it in constant time.\
+   When the header is missing or the token is different, the engine refuses the handshake with the HTTP status 401.\
+   So no message, also no `hello` and no `shutdown`, comes before the check.
+4. A remote client has the limits of a local client ([Engine process](#engine-process), rule 7), and the 32 clients are the clients of both listeners.
+5. A remote client can open and reach only the folders in the projects root, also after a symbolic link (`permissionDenied`).\
+   A local client can open each folder of its computer, as in VS Code.
+6. With remote access on, the engine does not stop when no client is connected, because no app can start an engine on another machine: only `shutdown` stops it.
+
+### Connection manager
+
+1. The connection manager of the app lists the engines: the local engine, and each remote engine that the user added with a name, an address, and a token.
+2. The address is a port on the loopback interface, where the tunnel starts: `127.0.0.1`, `[::1]`, or `localhost`, with the port.\
+   The app refuses each other address, because the token and the data go to it with no encryption.
+3. The app core keeps each token in the credential store of the system: the Keychain on macOS, the Credential Manager on Windows, and the Secret Service on Linux.\
+   The web UI sends a token once, when the user adds the engine, and never gets it back.
+4. The app connects to one engine at a time.\
+   When the user picks another engine, the window starts again on it, so that no state of the last engine stays.
+5. The app does not start, stop, or replace a remote engine.\
+   When the protocol version of a remote engine differs, the app shows the error, and the user updates the engine on that machine.
+
+Status: planned (M6).
+
 ## Memory limits
 
 Each part keeps its memory in a limit.\
@@ -443,7 +484,7 @@ A setting changes each one.
 
 | Part                | Rule                                                                                                                                                                                                                      | Default                         |
 | ------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------- |
-| Engine process      | The engine process stops when no client is connected for a time. From M4, it does not stop while a session runs.                                                                                                          | 5 minutes                       |
+| Engine process      | The engine process stops when no client is connected for a time. From M4, it does not stop while a session runs, and from M6, not with remote access on.                                                                  | 5 minutes                       |
 | Requests            | At most 32 clients; at most 8 requests of all clients run at a time; at most 16 open requests on each connection; a message to the engine has at most 1 MiB, and from M5 at most 32 MiB.                                  | -                               |
 | Text files          | The engine reads and writes the text of a file up to a limit.                                                                                                                                                             | 4 MiB                           |
 | Sessions            | The engine keeps a limited number of sessions.                                                                                                                                                                            | 64 sessions                     |
