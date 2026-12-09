@@ -17,11 +17,12 @@ This file gives the decisions of the owner, which the owner made on 2026-12-09, 
    The crates keep their own versions, because they are not published.
 2. When release-please makes a release, `.github/workflows/release.yml` builds the packages on a runner of each system, and puts them, their updater signatures, and `latest.json` in that release.\
    It builds in the same workflow, because a release that the token of a workflow makes starts no other workflow.
-3. The updater key has two parts.\
-   The private key and its password are the secrets `TAURI_SIGNING_PRIVATE_KEY` and `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` of the repository, with a backup outside GitHub: when the key is lost, the installed apps cannot get updates.\
+3. The updater key has two parts, which the owner made on 2026-12-09.\
+   The private key and its password are the secrets `TAURI_SIGNING_PRIVATE_KEY` and `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` of the repository.\
+   Their files `~/.tauri/vvorkflow.key` and `~/.tauri/vvorkflow.key.password` on the computer of the owner MUST have a backup outside GitHub and outside that computer: when the key is lost, the installed apps cannot get updates.\
    The public key is `plugins.updater.pubkey` in `apps/desktop/src-tauri/tauri.bundle.json`.\
-   The owner makes them once with `pnpm --filter @vvorkflow/desktop tauri signer generate -w ~/.tauri/vvorkflow.key`.
-4. Without a public key, the app does not check for updates, and a release has no updates.
+   An installed app accepts only an update that its own public key verifies, so a new key comes to the apps only through a package that the user installs.
+4. An app without the public key, such as `tauri dev`, does not check for updates.
 5. The app checks for an update when it starts.\
    When one is there, the status bar tells its version; the user installs it after the question for unsaved edits, and the app starts again.
 6. A local `pnpm bundle` makes the packages of the computer, with no updater signature.

@@ -16,7 +16,7 @@
   },
   "plugins": {
     "updater": {
-      "pubkey": "",
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEZGMzJBQjUzOTA1ODRDMjMKUldRalRGaVFVNnN5LytpSVJWUUQ0eTdEWHVFeUhidWhhR2pzUTFjYm00ODg5QkYwQ1FuZmJCNnEK",
       "endpoints": [
         "https://github.com/vulpes-facility/vvorkflow/releases/latest/download/latest.json"
       ]

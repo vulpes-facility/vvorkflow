@@ -57,7 +57,7 @@ The app keeps the token in the credential store of your computer.
 
 release-please keeps a release pull request on `main`.\
 Its merge makes the tag `v<version>` and the release, and the release workflow puts the packages of each system in it: `.dmg`, NSIS, and `.deb` ([`docs/conventions/release.md`](docs/conventions/release.md)).\
-Before the first release, make the updater key, and put its parts in the secrets and in `tauri.bundle.json`, as rule 3 of that file tells.\
+The private updater key is in the secrets of the repository, and its public key is in `tauri.bundle.json`, as rule 3 of that file tells.\
 `pnpm --filter @vvorkflow/desktop bundle` makes the packages of your computer, with no updater signature.
 
 ## Tasks
