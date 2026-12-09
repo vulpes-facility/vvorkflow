@@ -20,6 +20,8 @@ export interface CloseRequest {
   save: () => Promise<void>
   /** Closes the panels, and drops the edits. */
   discard: () => void
+  /** Keeps the panels open, with their edits. */
+  cancel: () => void
 }
 
 /**
@@ -84,6 +86,30 @@ export class CloseGuard {
         )
       },
       discard: () => closeAll(panels),
+      cancel: () => {},
+    })
+  }
+
+  /**
+   * Asks about each panel with unsaved edits before the window closes.
+   *
+   * @returns Whether the window can close: true when no panel has unsaved
+   *   edits, or when the user saved them all or dropped them; false when the
+   *   user keeps the window, or a save did not go through.
+   */
+  confirmAll(): Promise<boolean> {
+    const unsaved = [...this.unsaved.values()]
+    if (unsaved.length === 0) return Promise.resolve(true)
+    return new Promise((resolve) => {
+      this.ask({
+        titles: unsaved.map((panel) => panel.title),
+        save: async () => {
+          const saved = await Promise.all(unsaved.map((panel) => panel.save()))
+          resolve(saved.every(Boolean))
+        },
+        discard: () => resolve(true),
+        cancel: () => resolve(false),
+      })
     })
   }
 }

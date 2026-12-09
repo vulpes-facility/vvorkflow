@@ -176,6 +176,11 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
   const [closeRequest, setCloseRequest] = useState<CloseRequest>()
   const [guard] = useState(() => new CloseGuard(setCloseRequest))
   useEditorShortcuts(platform, getEditor, guard)
+  // The window does not close over unsaved edits with no question.
+  useEffect(
+    () => windowControls?.guardClose(() => guard.confirmAll()),
+    [windowControls, guard],
+  )
   useTabMenuKeys()
   useRegionShortcuts(root, getEditor)
   // Each session opens as a tab once; the last one is the active tab.

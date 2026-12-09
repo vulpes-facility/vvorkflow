@@ -29,7 +29,9 @@ export function UnsavedDialog({ request, onDone }: UnsavedDialogProps) {
     <Dialog
       open={request !== undefined}
       onOpenChange={(next) => {
-        if (!next && !pending) onDone()
+        if (next || pending) return
+        request?.cancel()
+        onDone()
       }}
     >
       <DialogContent showCloseButton={false}>
@@ -55,7 +57,10 @@ export function UnsavedDialog({ request, onDone }: UnsavedDialogProps) {
             type="button"
             variant="ghost"
             disabled={pending}
-            onClick={onDone}
+            onClick={() => {
+              request?.cancel()
+              onDone()
+            }}
           >
             Cancel
           </Button>
