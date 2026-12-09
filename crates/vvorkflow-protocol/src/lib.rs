@@ -86,6 +86,9 @@ pub enum Request {
     /// The connection no longer watches a worktree. Answers [`Done`].
     #[serde(rename = "worktree.unwatch")]
     UnwatchWorktree(WorktreeRef),
+    /// Finds a text in the files of a worktree. Answers a [`SearchResult`].
+    #[serde(rename = "search.text")]
+    SearchText(SearchText),
     /// Stops the engine process. Answers [`Done`], then the process stops.
     /// It is valid before `hello`, and its shape never changes, so that each
     /// app can stop an engine of an older version.
@@ -132,6 +135,7 @@ pub enum Response {
     Text(FileText),
     Version(FileVersion),
     Range(FileRange),
+    Search(SearchResult),
     Done(Done),
 }
 
@@ -573,6 +577,50 @@ pub struct RenameEntry {
     pub to: String,
 }
 
+/// Finds a text in the files of an open worktree that git does not ignore.
+#[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct SearchText {
+    /// The absolute path of the worktree, as `folder.open` answered it.
+    pub worktree: String,
+    /// 1 to 1,000 characters.
+    pub query: String,
+    /// Whether the letter case counts.
+    pub match_case: bool,
+    /// Whether a match is a whole word.
+    pub whole_word: bool,
+    /// Whether the query is a regular expression of the Rust crate `regex`.
+    pub regex: bool,
+}
+
+/// The matches of a search, in the order of the paths and the lines.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct SearchResult {
+    pub matches: Vec<SearchMatch>,
+    /// Whether the engine stopped at its limit of matches or of files.
+    pub truncated: bool,
+}
+
+/// One match of a search. Each column, start, and length counts UTF-16 code
+/// units.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct SearchMatch {
+    /// The file, relative to the worktree, with `/` between the names.
+    pub path: String,
+    /// The line, from 1.
+    pub line: u32,
+    /// The column of the match in the line, from 0.
+    pub column: u32,
+    /// A part of the line, with at most 200 characters on each side of the
+    /// match.
+    pub preview: String,
+    /// The start of the match in the preview.
+    pub start: u32,
+    pub length: u32,
+}
+
 /// Names an open worktree.
 #[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
@@ -668,6 +716,8 @@ pub fn schema() -> schemars::Schema {
         rename_entry: RenameEntry,
         delete_entry: DeleteEntry,
         worktree_ref: WorktreeRef,
+        search_text: SearchText,
+        search_result: SearchResult,
         engine_error: EngineError,
     }
     let mut schema = schemars::generate::SchemaSettings::draft2020_12()

@@ -1263,6 +1263,53 @@
           ]
         },
         {
+          "description": "Finds a text in the files of a worktree. Answers a [`SearchResult`].",
+          "type": "object",
+          "properties": {
+            "method": {
+              "type": "string",
+              "const": "search.text"
+            },
+            "params": {
+              "description": "Finds a text in the files of an open worktree that git does not ignore.",
+              "type": "object",
+              "properties": {
+                "matchCase": {
+                  "description": "Whether the letter case counts.",
+                  "type": "boolean"
+                },
+                "query": {
+                  "description": "1 to 1,000 characters.",
+                  "type": "string"
+                },
+                "regex": {
+                  "description": "Whether the query is a regular expression of the Rust crate `regex`.",
+                  "type": "boolean"
+                },
+                "wholeWord": {
+                  "description": "Whether a match is a whole word.",
+                  "type": "boolean"
+                },
+                "worktree": {
+                  "description": "The absolute path of the worktree, as `folder.open` answered it.",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "worktree",
+                "query",
+                "matchCase",
+                "wholeWord",
+                "regex"
+              ]
+            }
+          },
+          "required": [
+            "method",
+            "params"
+          ]
+        },
+        {
           "description": "Stops the engine process. Answers [`Done`], then the process stops.\nIt is valid before `hello`, and its shape never changes, so that each\napp can stop an engine of an older version.",
           "type": "object",
           "properties": {
@@ -1314,6 +1361,101 @@
         "session",
         "columns",
         "rows"
+      ]
+    },
+    "search_result": {
+      "description": "The matches of a search, in the order of the paths and the lines.",
+      "type": "object",
+      "properties": {
+        "matches": {
+          "type": "array",
+          "items": {
+            "description": "One match of a search. Each column, start, and length counts UTF-16 code\nunits.",
+            "type": "object",
+            "properties": {
+              "column": {
+                "description": "The column of the match in the line, from 0.",
+                "type": "integer",
+                "format": "uint32",
+                "minimum": 0
+              },
+              "length": {
+                "type": "integer",
+                "format": "uint32",
+                "minimum": 0
+              },
+              "line": {
+                "description": "The line, from 1.",
+                "type": "integer",
+                "format": "uint32",
+                "minimum": 0
+              },
+              "path": {
+                "description": "The file, relative to the worktree, with `/` between the names.",
+                "type": "string"
+              },
+              "preview": {
+                "description": "A part of the line, with at most 200 characters on each side of the\nmatch.",
+                "type": "string"
+              },
+              "start": {
+                "description": "The start of the match in the preview.",
+                "type": "integer",
+                "format": "uint32",
+                "minimum": 0
+              }
+            },
+            "required": [
+              "path",
+              "line",
+              "column",
+              "preview",
+              "start",
+              "length"
+            ]
+          }
+        },
+        "truncated": {
+          "description": "Whether the engine stopped at its limit of matches or of files.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "matches",
+        "truncated"
+      ]
+    },
+    "search_text": {
+      "description": "Finds a text in the files of an open worktree that git does not ignore.",
+      "type": "object",
+      "properties": {
+        "matchCase": {
+          "description": "Whether the letter case counts.",
+          "type": "boolean"
+        },
+        "query": {
+          "description": "1 to 1,000 characters.",
+          "type": "string"
+        },
+        "regex": {
+          "description": "Whether the query is a regular expression of the Rust crate `regex`.",
+          "type": "boolean"
+        },
+        "wholeWord": {
+          "description": "Whether a match is a whole word.",
+          "type": "boolean"
+        },
+        "worktree": {
+          "description": "The absolute path of the worktree, as `folder.open` answered it.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "worktree",
+        "query",
+        "matchCase",
+        "wholeWord",
+        "regex"
       ]
     },
     "session_info": {
@@ -1507,6 +1649,8 @@
     "rename_entry",
     "delete_entry",
     "worktree_ref",
+    "search_text",
+    "search_result",
     "engine_error"
   ],
   "x-protocol-version": 3

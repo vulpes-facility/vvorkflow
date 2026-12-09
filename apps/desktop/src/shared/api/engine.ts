@@ -52,6 +52,7 @@ export const methods = {
   'entry.delete': { params: types.delete_entry, result: types.done },
   'worktree.watch': { params: types.worktree_ref, result: types.done },
   'worktree.unwatch': { params: types.worktree_ref, result: types.done },
+  'search.text': { params: types.search_text, result: types.search_result },
   shutdown: { params: types.shutdown, result: types.done },
 } as const
 
@@ -390,6 +391,24 @@ export async function deleteEntry(
  *
  * @returns Each changed path; an ignored or untracked folder ends with `/`.
  */
+/** The matches of a search, and whether the engine stopped at its limit. */
+export type SearchResult = z.infer<typeof types.search_result>
+
+/**
+ * Finds a text in the files of an open worktree that git does not ignore.
+ *
+ * @returns At most 2,000 matches of at most 20,000 files. Throws
+ *   `invalidArgument` for a query that is empty, longer than 1,000
+ *   characters, or not a valid expression, with the reason.
+ */
+export function searchText(
+  worktree: string,
+  query: string,
+  options: { matchCase: boolean; wholeWord: boolean; regex: boolean },
+): Promise<SearchResult> {
+  return request('search.text', { worktree, query, ...options })
+}
+
 /**
  * Watches an open worktree on the connection of the app core: its changes
  * come on the stream as `worktree.changed`. It is safe to repeat.
