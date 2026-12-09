@@ -16,6 +16,7 @@ use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
 use tokio_tungstenite::tungstenite::Message;
 use vvorkflow_engine::Engine;
+use vvorkflow_engine::terminal::Terminal;
 use vvorkflow_protocol::{
     EngineError, ErrorCode, Hello, ListProjects, MAX_OPEN_REQUESTS, PROTOCOL_VERSION, Request,
     Shutdown,
@@ -507,6 +508,36 @@ fn create_session() -> Request {
     })
 }
 
+/// Answers the queries of the program in a frame of a session, as the
+/// terminal of the web UI does while it is attached: on Windows, the
+/// pseudo-console asks for the position of the cursor before the shell
+/// starts, and waits for the answer.
+async fn answer(client: &EngineClient, session: &str, terminal: &mut Terminal, frame: &[u8]) {
+    // The kind, the session id, and for a screen, the size.
+    let start = if frame[0] == 1 {
+        let size = |at: usize| u16::from_be_bytes([frame[at], frame[at + 1]]);
+        *terminal = Terminal::new(size(17), size(19));
+        21
+    } else {
+        17
+    };
+    let answers = terminal.write(&frame[start..]);
+    if answers.is_empty() {
+        return;
+    }
+    let data = {
+        use base64::Engine as _;
+        base64::engine::general_purpose::STANDARD.encode(answers)
+    };
+    // The session can end before the answers reach it.
+    let _ = client
+        .request(Request::WriteSession(vvorkflow_protocol::WriteSession {
+            session: session.to_owned(),
+            data,
+        }))
+        .await;
+}
+
 fn session(id: &str) -> vvorkflow_protocol::SessionRef {
     vvorkflow_protocol::SessionRef {
         session: id.to_owned(),
@@ -531,6 +562,8 @@ async fn the_stream_gets_the_frames_and_the_events_in_order() {
     let screen = next(&mut stream).await;
     assert_eq!(screen[0], 1);
     assert_eq!(&screen[1..17], id.as_bytes());
+    let mut terminal = Terminal::new(80, 24);
+    answer(&client, &id, &mut terminal, &screen).await;
 
     let input = {
         use base64::Engine as _;
@@ -548,6 +581,7 @@ async fn the_stream_gets_the_frames_and_the_events_in_order() {
         if message[0] == b'{' {
             break serde_json::from_slice::<Value>(&message).unwrap();
         }
+        answer(&client, &id, &mut terminal, &message).await;
     };
     assert_eq!(
         ended,
