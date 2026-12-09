@@ -22,6 +22,10 @@ const screens = [
   'screens-workbench--new-project-error',
   'screens-workbench--new-project-error-reflow-320',
   'screens-workbench--other-engine',
+  'screens-workbench--engines',
+  'screens-workbench--engines-light',
+  'screens-workbench--engines-error',
+  'screens-workbench--engines-error-reflow-320',
   'screens-workbench--stop-other-engine',
   'screens-workbench--stop-other-engine-light',
   'screens-workbench--stop-other-engine-error',
@@ -68,6 +72,7 @@ const viewports: Record<string, { width: number; height: number }> = {
   'screens-workbench--root-error-reflow-320': { width: 320, height: 256 },
   'screens-editor--reflow-320': { width: 320, height: 256 },
   'screens-editor--search-reflow-320': { width: 320, height: 320 },
+  'screens-workbench--engines-error-reflow-320': { width: 320, height: 640 },
   'screens-workbench--new-project-error-reflow-320': {
     width: 320,
     height: 256,
@@ -174,6 +179,31 @@ for (const id of screens) {
 
     // The Stop other engine screens show the question, and the error screen
     // the error after the stop.
+    if (id.startsWith('screens-workbench--engines')) {
+      await page.getByRole('button', { name: /^Local engine/ }).click()
+      await page
+        .getByRole('listitem')
+        .filter({ hasText: 'Build box' })
+        .waitFor()
+      if (id.includes('error')) {
+        await page.getByRole('textbox', { name: 'Name' }).fill('Lab')
+        await page
+          .getByRole('textbox', { name: 'Address' })
+          .fill('10.0.0.5:7878')
+        await page
+          .getByRole('textbox', { name: 'Token' })
+          .fill('0123456789abcdefghijklmnopqrstuvwxyz')
+        await page.getByRole('button', { name: 'Add' }).click()
+        // The tooltip also opens on hover, which each browser does the same.
+        await page.getByRole('button', { name: 'Engine error' }).hover()
+        await page.locator('[data-slot="tooltip-content"]').waitFor()
+      }
+      await page.evaluate(() =>
+        Promise.allSettled(
+          document.getAnimations().map((animation) => animation.finished),
+        ),
+      )
+    }
     if (id.startsWith('screens-workbench--stop-other-engine')) {
       await page.getByRole('button', { name: 'Stop other engine…' }).click()
       if (id.includes('error')) {

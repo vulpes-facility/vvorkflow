@@ -1,0 +1,85 @@
+import AxeBuilder from '@axe-core/playwright'
+import { expect, test, type Page } from '@playwright/test'
+
+// The connection manager (docs/architecture.md, "Remote access",
+// "Connection manager").
+declare global {
+  interface Window {
+    pickedEngine?: string | null
+  }
+}
+
+const story =
+  '/iframe.html?id=screens-workbench--engines&viewMode=story&globals=a11y.manual:!true'
+const token = '0123456789abcdefghijklmnopqrstuvwxyz'
+
+async function openEngines(page: Page) {
+  await page.goto(story)
+  const engine = page.getByRole('button', { name: /^Local engine/ })
+  // WebKit gives no focus to a button on a click, so the keys open it.
+  await engine.focus()
+  await page.keyboard.press('Enter')
+  const dialog = page.getByRole('dialog', { name: 'Engines' })
+  await expect(dialog).toBeVisible()
+  return { engine, dialog }
+}
+
+test('the engine in the status bar opens the connection manager, and Escape gives the focus back', async ({
+  page,
+}) => {
+  const { engine, dialog } = await openEngines(page)
+  const rows = dialog
+    .getByRole('list', { name: 'Engines' })
+    .getByRole('listitem')
+  await expect(rows).toHaveCount(2)
+  await expect(rows.first()).toContainText('Local engine')
+  await expect(rows.first()).toContainText('In use')
+  await expect(rows.nth(1)).toContainText('Build box127.0.0.1:7878')
+  // The engine in use has no Use or Remove button.
+  await expect(rows.first().getByRole('button')).toHaveCount(0)
+
+  const results = await new AxeBuilder({ page })
+    .include('[data-slot="dialog-content"]')
+    .withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa'])
+    .analyze()
+  expect(results.violations.map(({ id }) => id)).toEqual([])
+
+  await page.keyboard.press('Escape')
+  await expect(dialog).toBeHidden()
+  await expect(engine).toBeFocused()
+})
+
+test('a remote engine is added after a refused address, and removed', async ({
+  page,
+}) => {
+  const { dialog } = await openEngines(page)
+  const add = dialog.getByRole('button', { name: 'Add' })
+  await expect(add).toBeDisabled()
+  await dialog.getByRole('textbox', { name: 'Name' }).fill('Lab')
+  const address = dialog.getByRole('textbox', { name: 'Address' })
+  await address.fill('10.0.0.5:7878')
+  // The token is a password field: its text does not show.
+  await dialog.getByLabel('Token').fill(token)
+  await add.click()
+  await expect(
+    dialog.getByRole('button', { name: 'Engine error' }),
+  ).toBeVisible()
+  await expect(address).toHaveAccessibleDescription(
+    /^The address must be a port on this computer/,
+  )
+
+  await address.fill('127.0.0.1:9000')
+  await add.click()
+  const lab = dialog.getByRole('listitem').filter({ hasText: 'Lab' })
+  await expect(lab).toContainText('127.0.0.1:9000')
+  await expect(dialog.getByRole('textbox', { name: 'Name' })).toHaveValue('')
+
+  await lab.getByRole('button', { name: 'Remove Lab' }).click()
+  await expect(lab).toHaveCount(0)
+})
+
+test('Use picks a remote engine', async ({ page }) => {
+  const { dialog } = await openEngines(page)
+  await dialog.getByRole('button', { name: 'Use Build box' }).click()
+  await expect.poll(() => page.evaluate(() => window.pickedEngine)).toBe('1')
+})
