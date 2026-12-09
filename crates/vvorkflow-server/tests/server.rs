@@ -11,6 +11,7 @@ use tokio_tungstenite::WebSocketStream;
 use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::tungstenite::protocol::frame::coding::CloseCode;
 use vvorkflow_engine::Engine;
+use vvorkflow_engine::terminal::Terminal;
 use vvorkflow_protocol::{MAX_OPEN_REQUESTS, PROTOCOL_VERSION};
 use vvorkflow_server::{ClientStream, Endpoint, Limits, serve};
 
@@ -76,7 +77,12 @@ async fn send(socket: &mut Socket, message: Value) {
 async fn receive(socket: &mut Socket) -> Option<Value> {
     loop {
         match socket.next().await? {
-            Ok(Message::Text(text)) => return Some(serde_json::from_str(&text).unwrap()),
+            Ok(Message::Text(text)) => {
+                let value: Value = serde_json::from_str(&text).unwrap();
+                if value["id"] != ANSWERS {
+                    return Some(value);
+                }
+            }
             Ok(Message::Close(_)) | Err(_) => return None,
             Ok(_) => {}
         }
@@ -574,6 +580,10 @@ enum Received {
     Binary(Vec<u8>),
 }
 
+/// The id of the writes that send the answers of [`receive_until`], whose
+/// answers no test reads.
+const ANSWERS: u64 = 9_999;
+
 async fn receive_any(socket: &mut Socket) -> Option<Received> {
     loop {
         match tokio::time::timeout(Duration::from_secs(20), socket.next())
@@ -581,7 +591,10 @@ async fn receive_any(socket: &mut Socket) -> Option<Received> {
             .ok()??
         {
             Ok(Message::Text(text)) => {
-                return Some(Received::Text(serde_json::from_str(&text).unwrap()));
+                let value: Value = serde_json::from_str(&text).unwrap();
+                if value["id"] != ANSWERS {
+                    return Some(Received::Text(value));
+                }
             }
             Ok(Message::Binary(bytes)) => return Some(Received::Binary(bytes.to_vec())),
             Ok(Message::Close(_)) | Err(_) => return None,
@@ -592,22 +605,49 @@ async fn receive_any(socket: &mut Socket) -> Option<Received> {
 
 /// Reads until `done` says that the text of the output frames, or the
 /// messages, are enough, and returns the messages.
+///
+/// The client answers the queries of the program, as the terminal of the web
+/// UI does while it is attached: on Windows, the pseudo-console asks for the
+/// position of the cursor before the shell starts, and waits for the answer.
 async fn receive_until(
     socket: &mut Socket,
     done: impl Fn(&str, &[Value]) -> bool,
 ) -> (String, Vec<Value>) {
     let mut output = Vec::new();
     let mut texts = Vec::new();
+    let mut terminal = Terminal::new(80, 24);
     loop {
         let text = String::from_utf8_lossy(&output).into_owned();
         if done(&text, &texts) {
             return (text, texts);
         }
         match receive_any(socket).await.expect("the engine sends more") {
-            Received::Text(value) => texts.push(value),
+            Received::Text(value) => {
+                if value["event"] == "session.resized" {
+                    let size = |name: &str| value["params"][name].as_u64().unwrap() as u16;
+                    terminal.resize(size("columns"), size("rows"));
+                }
+                texts.push(value);
+            }
             Received::Binary(frame) => {
                 // The kind, the session id, and for a screen, the size.
-                let start = if frame[0] == 1 { 21 } else { 17 };
+                let start = if frame[0] == 1 {
+                    let size = |at: usize| u16::from_be_bytes([frame[at], frame[at + 1]]);
+                    terminal = Terminal::new(size(17), size(19));
+                    21
+                } else {
+                    17
+                };
+                let answers = terminal.write(&frame[start..]);
+                if !answers.is_empty() {
+                    let session = String::from_utf8_lossy(&frame[1..17]).into_owned();
+                    let data = base64_bytes(&answers);
+                    send(
+                        socket,
+                        json!({"id": ANSWERS, "method": "session.write", "params": {"session": session, "data": data}}),
+                    )
+                    .await;
+                }
                 output.extend_from_slice(&frame[start..]);
             }
         }
@@ -615,8 +655,12 @@ async fn receive_until(
 }
 
 fn base64(text: &str) -> String {
+    base64_bytes(text.as_bytes())
+}
+
+fn base64_bytes(bytes: &[u8]) -> String {
     use base64::Engine as _;
-    base64::engine::general_purpose::STANDARD.encode(text)
+    base64::engine::general_purpose::STANDARD.encode(bytes)
 }
 
 async fn create_session(socket: &mut Socket) -> String {

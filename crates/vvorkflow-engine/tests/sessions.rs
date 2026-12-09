@@ -7,6 +7,7 @@ use std::time::{Duration, Instant};
 
 use vvorkflow_engine::Engine;
 use vvorkflow_engine::session::{Delivery, Session};
+use vvorkflow_engine::terminal::Terminal;
 use vvorkflow_protocol::{CreateSession, ErrorCode, ListSessions, SessionRef};
 
 fn engine() -> (tempfile::TempDir, Engine) {
@@ -27,12 +28,40 @@ fn create(engine: &Engine, columns: u16, rows: u16) -> Arc<Session> {
 }
 
 /// Takes the deliveries of a client until `done` says that they are enough.
+///
+/// The client answers the queries of the program, as the terminal of the web
+/// UI does while it is attached: on Windows, the pseudo-console asks for the
+/// position of the cursor before the shell starts, and waits for the answer.
 fn take_until(session: &Session, client: u64, done: impl Fn(&[Delivery]) -> bool) -> Vec<Delivery> {
     let deadline = Instant::now() + Duration::from_secs(20);
+    let info = session.info();
+    let mut terminal = Terminal::new(info.columns, info.rows);
     let mut all = Vec::new();
     while !done(&all) {
         assert!(Instant::now() < deadline, "no such delivery: {all:?}");
-        all.extend(session.take(client));
+        for delivery in session.take(client) {
+            let answers = match &delivery {
+                Delivery::Screen {
+                    columns,
+                    rows,
+                    bytes,
+                } => {
+                    terminal = Terminal::new(*columns, *rows);
+                    terminal.write(bytes)
+                }
+                Delivery::Output(bytes) => terminal.write(bytes),
+                Delivery::Resized { columns, rows } => {
+                    terminal.resize(*columns, *rows);
+                    Vec::new()
+                }
+                _ => Vec::new(),
+            };
+            if !answers.is_empty() {
+                // The session can end before the answers reach it.
+                let _ = session.write(&answers);
+            }
+            all.push(delivery);
+        }
         std::thread::sleep(Duration::from_millis(20));
     }
     all
