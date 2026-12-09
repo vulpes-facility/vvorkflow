@@ -1,5 +1,11 @@
 import type { FileSource } from '@/pages/workbench'
-import { EngineRequestError, readFile, showFile, writeFile } from '@/shared/api'
+import {
+  EngineRequestError,
+  mediaUrl,
+  readFile,
+  showFile,
+  writeFile,
+} from '@/shared/api'
 
 /**
  * The text files of the engine. A refusal of a write for a changed file is
@@ -10,6 +16,7 @@ import { EngineRequestError, readFile, showFile, writeFile } from '@/shared/api'
 export const engineFiles: FileSource = {
   id: 'engine',
   read: readFile,
+  mediaUrl,
   async write(worktree, path, text, expected) {
     try {
       return { version: await writeFile(worktree, path, text, expected) }

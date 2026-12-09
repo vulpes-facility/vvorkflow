@@ -4060,6 +4060,7 @@ dependencies = [
 name = "vvorkflow-desktop"
 version = "0.1.0"
 dependencies = [
+ "base64 0.23.1",
  "log",
  "serde",
  "serde_json",
@@ -4075,6 +4076,7 @@ dependencies = [
 name = "vvorkflow-engine"
 version = "0.1.0"
 dependencies = [
+ "base64 0.23.1",
  "cap-std",
  "rustix",
  "same-file",

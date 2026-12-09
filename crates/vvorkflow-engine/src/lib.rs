@@ -16,9 +16,10 @@ use std::sync::{Arc, Mutex};
 use cap_std::ambient_authority;
 use cap_std::fs::Dir;
 use vvorkflow_protocol::{
-    ChangedPath, CreateProject, DirectoryEntry, EngineError, EntryKind, ErrorCode, FileText,
-    FileVersion, Hello, ListDirectory, ListProjects, OpenFolder, PROTOCOL_VERSION, Project,
-    ReadFile, ReadStatus, Repository, Request, Response, ShowFile, Welcome, Worktree, WriteFile,
+    ChangedPath, CreateProject, DirectoryEntry, EngineError, EntryKind, ErrorCode, FileRange,
+    FileText, FileVersion, Hello, ListDirectory, ListProjects, MAX_OFFSET, MAX_RANGE, OpenFolder,
+    PROTOCOL_VERSION, Project, ReadFile, ReadRange, ReadStatus, Repository, Request, Response,
+    ShowFile, Welcome, Worktree, WriteFile,
 };
 
 pub use files::TEXT_LIMIT;
@@ -158,6 +159,7 @@ impl Engine {
             Request::ReadFile(read) => Response::Text(self.read_file(read)?),
             Request::WriteFile(write) => Response::Version(self.write_file(write)?),
             Request::ShowFile(show) => Response::Text(self.show_file(show)?),
+            Request::ReadRange(read) => Response::Range(self.read_range(read)?),
             Request::Shutdown(_) => {
                 return Err(error(
                     ErrorCode::FailedPrecondition,
@@ -518,6 +520,44 @@ impl Engine {
         Ok(FileText {
             text: files::text(bytes, shown)?,
             version,
+        })
+    }
+
+    /// Reads a part of a regular file of an opened worktree, of each size,
+    /// with the size of the file and its revision.
+    ///
+    /// Returns at most `length` bytes from `offset`, in Base64. Refuses an
+    /// offset after the size or over 2^53 − 1, and a length over 1 MiB
+    /// (`invalidArgument`); a file that is not at the `revision` of the
+    /// request, before or after the read (`conflict`); and each path that
+    /// [`Engine::read_file`] refuses.
+    pub fn read_range(&self, request: ReadRange) -> Result<FileRange, EngineError> {
+        use base64::Engine as _;
+        let root = self.root(&request.worktree)?;
+        let shown = &request.path;
+        let path = files::file_path(shown)?;
+        if request.offset > MAX_OFFSET || request.length > MAX_RANGE {
+            return Err(error(
+                ErrorCode::InvalidArgument,
+                "A part starts at most at 2^53 − 1, and has at most 1 MiB.".to_owned(),
+            ));
+        }
+        let mut file = {
+            let _changes = self.changes();
+            files::refuse_git(&root.dir, path, shown)?;
+            files::open_file(&root.dir, path, shown, false)?
+        };
+        let range = files::read_range(
+            &mut file,
+            request.offset,
+            request.length,
+            request.revision.as_deref(),
+            shown,
+        )?;
+        Ok(FileRange {
+            data: base64::engine::general_purpose::STANDARD.encode(range.bytes),
+            size: range.size,
+            revision: range.revision,
         })
     }
 

@@ -43,6 +43,9 @@ pub enum Request {
     /// Answers the [`FileText`] of a file in the commit `HEAD`.
     #[serde(rename = "git.show")]
     ShowFile(ShowFile),
+    /// Answers a [`FileRange`]: a part of a file of each size.
+    #[serde(rename = "file.readRange")]
+    ReadRange(ReadRange),
     /// Stops the engine process. Answers [`Done`], then the process stops.
     /// It is valid before `hello`, and its shape never changes, so that each
     /// app can stop an engine of an older version.
@@ -86,6 +89,7 @@ pub enum Response {
     Status(Vec<ChangedPath>),
     Text(FileText),
     Version(FileVersion),
+    Range(FileRange),
     Done(Done),
 }
 
@@ -285,6 +289,45 @@ pub struct ShowFile {
     pub path: String,
 }
 
+/// The largest part of a file that one `file.readRange` answers: 1 MiB.
+pub const MAX_RANGE: u32 = 1024 * 1024;
+
+/// The largest offset and size of a file in the protocol, which a number of
+/// JSON keeps exact: 2^53 − 1.
+pub const MAX_OFFSET: u64 = (1 << 53) - 1;
+
+/// Reads a part of a regular file of a worktree, of each size, for a viewer
+/// of images, videos, and sounds.
+#[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct ReadRange {
+    /// The absolute path of the worktree, as `folder.open` answered it.
+    pub worktree: String,
+    /// The file, relative to the worktree, with `/` between the names.
+    pub path: String,
+    /// The first byte of the part, at most 2^53 − 1.
+    pub offset: u64,
+    /// The largest number of bytes of the part, from 0 to 1,048,576.
+    pub length: u32,
+    /// The revision of an earlier read. The engine refuses the read when the
+    /// file has another one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub revision: Option<String>,
+}
+
+/// A part of a file, its size, and its revision.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct FileRange {
+    /// The bytes of the part, in Base64 (RFC 4648, with padding).
+    pub data: String,
+    /// The size of the file.
+    pub size: u64,
+    /// An opaque text that changes when the file is another file, has
+    /// another size, or has another time of change.
+    pub revision: String,
+}
+
 /// A refused or failed request.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
@@ -344,6 +387,8 @@ pub fn schema() -> schemars::Schema {
         show_file: ShowFile,
         file_text: FileText,
         file_version: FileVersion,
+        read_range: ReadRange,
+        file_range: FileRange,
         engine_error: EngineError,
     }
     let mut schema = schemars::generate::SchemaSettings::draft2020_12()

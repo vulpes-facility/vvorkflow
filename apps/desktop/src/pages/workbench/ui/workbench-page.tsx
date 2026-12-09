@@ -32,6 +32,9 @@ import { SideBar } from './side-bar/side-bar'
 import { NewProjectDialog } from './new-project/new-project-dialog'
 import { TerminalView } from './terminal/terminal-view'
 import { FileView } from './file/file-view'
+import { MarkdownFile } from './file/markdown-file'
+import { MediaFile } from './file/media-file'
+import { mediaKind } from '../model/media'
 import { UnsavedDialog } from './file/unsaved-dialog'
 import { StatusBar, type StatusItem } from './status-bar/status-bar'
 import { TitleBar, type WindowContext } from './title-bar/title-bar'
@@ -183,9 +186,12 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
     () => ({
       openChanges: canDiff
         ? (worktree: string, path: string) => {
-            if (editor.current) openFile(editor.current, worktree, path, true)
+            if (editor.current) openFile(editor.current, worktree, path, 'diff')
           }
         : undefined,
+      openPreview: (worktree: string, path: string) => {
+        if (editor.current) openFile(editor.current, worktree, path, 'preview')
+      },
     }),
     [canDiff],
   )
@@ -452,11 +458,37 @@ function TerminalPanel({ params }: IDockviewPanelProps<EditorTabParams>) {
   ) : null
 }
 
-function FilePanel({ api, params }: IDockviewPanelProps<EditorTabParams>) {
+function FilePanel({
+  api,
+  containerApi,
+  params,
+}: IDockviewPanelProps<EditorTabParams>) {
   const props = useContext(PageProps)
   const guard = useContext(CloseGuardContext)
   if (!props) throw new Error('FilePanel renders only inside WorkbenchPage')
   if (!props.files || params.worktree === undefined || !params.path) return null
+  const { worktree } = params
+  if (params.kind === 'preview')
+    return (
+      <MarkdownFile
+        source={props.files}
+        worktree={worktree}
+        path={params.path}
+        onOpenFile={(path) => openFile(containerApi, worktree, path)}
+      />
+    )
+  const kind = mediaKind(params.path)
+  if (kind && props.files.mediaUrl && params.kind === 'file')
+    return (
+      <MediaFile
+        mediaUrl={props.files.mediaUrl}
+        sourceId={props.files.id}
+        worktree={params.worktree}
+        path={params.path}
+        kind={kind}
+        panel={api}
+      />
+    )
   return (
     <FileView
       source={props.files}
@@ -479,19 +511,19 @@ const components: Record<
   terminal: TerminalPanel,
   file: FilePanel,
   diff: FilePanel,
+  preview: FilePanel,
 }
 
 /**
- * Opens a file, or its diff with its text in `HEAD`, in a tab of the editor
- * area, or shows its tab when it is open.
+ * Opens a file, its diff with its text in `HEAD`, or its preview, in a tab
+ * of the editor area, or shows its tab when it is open.
  */
 function openFile(
   api: DockviewApi,
   worktree: string,
   path: string,
-  diff = false,
+  kind: 'file' | 'diff' | 'preview' = 'file',
 ) {
-  const kind = diff ? 'diff' : 'file'
   const id = `${kind}\0${worktree}\0${path}`
   const open = api.getPanel(id)
   if (open) {
@@ -503,7 +535,12 @@ function openFile(
   api.addPanel({
     id,
     component: kind,
-    title: diff ? `${name} (changes)` : name,
+    title:
+      kind === 'diff'
+        ? `${name} (changes)`
+        : kind === 'preview'
+          ? `${name} (preview)`
+          : name,
     params,
   })
 }

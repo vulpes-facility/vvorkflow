@@ -43,6 +43,11 @@ export interface FileSource {
    * shows as new; rejects with an error for each other refusal.
    */
   head?: (worktree: string, path: string) => Promise<FileText | null>
+  /**
+   * Makes the URL of an image, a video, or a sound, for its state now.
+   * A later change of the file needs a new URL.
+   */
+  mediaUrl?: (worktree: string, path: string) => Promise<string>
 }
 
 function message(thrown: unknown): string {

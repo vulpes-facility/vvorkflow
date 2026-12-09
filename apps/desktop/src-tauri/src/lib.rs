@@ -1,8 +1,10 @@
+mod media;
+
 use std::path::PathBuf;
 use std::process::Command;
 
-use tauri::State;
-use vvorkflow_protocol::{EngineError, ErrorCode, Request};
+use tauri::{Manager, State};
+use vvorkflow_protocol::{EngineError, ErrorCode, FileRange, Request};
 use vvorkflow_server::{Endpoint, EngineClient};
 
 /// The folders of the command line, which the app opens at start.
@@ -68,6 +70,24 @@ pub fn run() {
         .manage(engine_client())
         .manage(StartupFolders(folders))
         .invoke_handler(tauri::generate_handler![request, startup_folders])
+        // The images, videos, and sounds of the worktrees, off the thread of
+        // the web UI (`docs/architecture.md`, "Files", "Ranges").
+        .register_asynchronous_uri_scheme_protocol("vvfile", |context, request, responder| {
+            let app = context.app_handle().clone();
+            tauri::async_runtime::spawn(async move {
+                let engine = app.state::<EngineState>();
+                let answer = media::answer(&request, |read| async {
+                    let client = engine.inner().as_ref().map_err(Clone::clone)?;
+                    let value = client.request(Request::ReadRange(read)).await?;
+                    serde_json::from_value::<FileRange>(value).map_err(|error| EngineError {
+                        code: ErrorCode::FailedPrecondition,
+                        message: format!("The engine answered no part of a file: {error}."),
+                    })
+                })
+                .await;
+                responder.respond(answer);
+            });
+        })
         .setup(|app| {
             if cfg!(debug_assertions) {
                 app.handle().plugin(

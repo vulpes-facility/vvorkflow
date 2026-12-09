@@ -285,3 +285,88 @@ fn links(file: &File) -> io::Result<u64> {
         Ok(winapi_util::file::information(&handle)?.number_of_links())
     }
 }
+
+/// A part of a file, its size, and its revision.
+pub(crate) struct Range {
+    pub(crate) bytes: Vec<u8>,
+    pub(crate) size: u64,
+    pub(crate) revision: String,
+}
+
+/// Reads at most `length` bytes from `offset`, through the handle of the
+/// file, between two checks of its revision (`docs/architecture.md`,
+/// "Files", "Ranges", rules 1 and 2). An offset at the size answers no
+/// bytes, and a part that goes over the end is cut at the end.
+///
+/// Refuses an offset after the size (`invalidArgument`), and a file whose
+/// revision, before or after the read, is not `expected`, or changes during
+/// the read when nothing is expected (`conflict`).
+pub(crate) fn read_range(
+    file: &mut File,
+    offset: u64,
+    length: u32,
+    expected: Option<&str>,
+    shown: &str,
+) -> Result<Range, EngineError> {
+    let (before, size) = revision(file).map_err(|error| io_error(error, shown))?;
+    let changed = || {
+        error(
+            ErrorCode::Conflict,
+            format!("{shown} changed after the app read it."),
+        )
+    };
+    let expected = expected.unwrap_or(&before);
+    if before != expected {
+        return Err(changed());
+    }
+    if offset > size {
+        return Err(error(
+            ErrorCode::InvalidArgument,
+            format!("The offset {offset} is after the end of {shown}, at {size}."),
+        ));
+    }
+    let wanted = u64::from(length).min(size - offset);
+    let mut bytes = Vec::with_capacity(usize::try_from(wanted).unwrap_or(0));
+    let read = (|| {
+        file.seek(SeekFrom::Start(offset))?;
+        file.take(wanted).read_to_end(&mut bytes)
+    })();
+    read.map_err(|error| io_error(error, shown))?;
+    let (after, _) = revision(file).map_err(|error| io_error(error, shown))?;
+    if after != expected {
+        return Err(changed());
+    }
+    Ok(Range {
+        bytes,
+        size,
+        revision: before,
+    })
+}
+
+/// The revision of an open file, and its size: the entry of the file
+/// system, the size, and the time of the last change. It is not a hash, so
+/// the first part of a large file comes at once.
+fn revision(file: &File) -> io::Result<(String, u64)> {
+    let data = file.metadata()?;
+    let size = data.len();
+    let changed = data
+        .modified()?
+        .into_std()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |time| time.as_nanos());
+    #[cfg(unix)]
+    let entry = {
+        use cap_std::fs::MetadataExt;
+        (data.dev(), data.ino())
+    };
+    #[cfg(windows)]
+    let entry = {
+        let handle = file.try_clone()?.into_std();
+        let information = winapi_util::file::information(&handle)?;
+        (information.volume_serial_number(), information.file_index())
+    };
+    Ok((
+        format!("{:x}-{:x}-{size:x}-{changed:x}", entry.0, entry.1),
+        size,
+    ))
+}

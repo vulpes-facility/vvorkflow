@@ -51,6 +51,19 @@ export const protocol = z.object({
       message: z.string().describe('A sentence for the user.'),
     })
     .describe('A refused or failed request.'),
+  file_range: z
+    .object({
+      data: z
+        .string()
+        .describe('The bytes of the part, in Base64 (RFC 4648, with padding).'),
+      revision: z
+        .string()
+        .describe(
+          'An opaque text that changes when the file is another file, has\nanother size, or has another time of change.',
+        ),
+      size: z.number().int().gte(0).describe('The size of the file.'),
+    })
+    .describe('A part of a file, its size, and its revision.'),
   file_text: z
     .object({
       text: z
@@ -124,6 +137,51 @@ export const protocol = z.object({
         ),
     })
     .describe('Reads a text file of a worktree.'),
+  read_range: z
+    .object({
+      length: z
+        .number()
+        .int()
+        .gte(0)
+        .describe(
+          'The largest number of bytes of the part, from 0 to 1,048,576.',
+        ),
+      offset: z
+        .number()
+        .int()
+        .gte(0)
+        .describe('The first byte of the part, at most 2^53 − 1.'),
+      path: z
+        .string()
+        .describe(
+          'The file, relative to the worktree, with `/` between the names.',
+        ),
+      revision: z
+        .union([
+          z
+            .string()
+            .describe(
+              'The revision of an earlier read. The engine refuses the read when the\nfile has another one.',
+            ),
+          z
+            .null()
+            .describe(
+              'The revision of an earlier read. The engine refuses the read when the\nfile has another one.',
+            ),
+        ])
+        .describe(
+          'The revision of an earlier read. The engine refuses the read when the\nfile has another one.',
+        )
+        .optional(),
+      worktree: z
+        .string()
+        .describe(
+          'The absolute path of the worktree, as `folder.open` answered it.',
+        ),
+    })
+    .describe(
+      'Reads a part of a regular file of a worktree, of each size, for a viewer\nof images, videos, and sounds.',
+    ),
   read_status: z
     .object({
       worktree: z.string().describe('The absolute path of the worktree.'),
@@ -330,6 +388,56 @@ export const protocol = z.object({
               ),
           })
           .describe('Answers the [`FileText`] of a file in the commit `HEAD`.'),
+        z
+          .object({
+            method: z.literal('file.readRange'),
+            params: z
+              .object({
+                length: z
+                  .number()
+                  .int()
+                  .gte(0)
+                  .describe(
+                    'The largest number of bytes of the part, from 0 to 1,048,576.',
+                  ),
+                offset: z
+                  .number()
+                  .int()
+                  .gte(0)
+                  .describe('The first byte of the part, at most 2^53 − 1.'),
+                path: z
+                  .string()
+                  .describe(
+                    'The file, relative to the worktree, with `/` between the names.',
+                  ),
+                revision: z
+                  .union([
+                    z
+                      .string()
+                      .describe(
+                        'The revision of an earlier read. The engine refuses the read when the\nfile has another one.',
+                      ),
+                    z
+                      .null()
+                      .describe(
+                        'The revision of an earlier read. The engine refuses the read when the\nfile has another one.',
+                      ),
+                  ])
+                  .describe(
+                    'The revision of an earlier read. The engine refuses the read when the\nfile has another one.',
+                  )
+                  .optional(),
+                worktree: z
+                  .string()
+                  .describe(
+                    'The absolute path of the worktree, as `folder.open` answered it.',
+                  ),
+              })
+              .describe(
+                'Reads a part of a regular file of a worktree, of each size, for a viewer\nof images, videos, and sounds.',
+              ),
+          })
+          .describe('Answers a [`FileRange`]: a part of a file of each size.'),
         z
           .object({
             method: z.literal('shutdown'),

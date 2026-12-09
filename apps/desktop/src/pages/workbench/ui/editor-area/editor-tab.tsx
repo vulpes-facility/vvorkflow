@@ -4,7 +4,7 @@ import type {
   IDockviewPanel,
   IDockviewPanelHeaderProps,
 } from 'dockview-react'
-import { Circle, File, GitCompare, SquareTerminal, X } from 'lucide-react'
+import { Circle, Eye, File, GitCompare, SquareTerminal, X } from 'lucide-react'
 import {
   useContext,
   useEffect,
@@ -27,7 +27,7 @@ import { TabActions } from '../../model/tab-actions'
 /** The parameters of an editor panel that its tab reads. */
 export interface EditorTabParams {
   /** The kind of the panel, which selects the icon of the tab. */
-  kind?: 'welcome' | 'terminal' | 'file' | 'diff'
+  kind?: 'welcome' | 'terminal' | 'file' | 'diff' | 'preview'
   /** The terminal session of a terminal panel. */
   sessionId?: string
   /** The worktree of a file or a diff panel, as the engine opened it. */
@@ -83,6 +83,13 @@ export function EditorTab({
         )}
         {params.kind === 'diff' && (
           <GitCompare
+            aria-hidden
+            strokeWidth={1.75}
+            className="size-icon-sm shrink-0 text-subtle-foreground"
+          />
+        )}
+        {params.kind === 'preview' && (
+          <Eye
             aria-hidden
             strokeWidth={1.75}
             className="size-icon-sm shrink-0 text-subtle-foreground"
@@ -181,8 +188,9 @@ function TabMenuItems({
   /** Closes panels, after the question for unsaved edits. */
   close: (panels: IDockviewPanel[]) => void
 }) {
-  const { openChanges } = useContext(TabActions)
+  const { openChanges, openPreview } = useContext(TabActions)
   const { worktree, path } = params
+  const markdown = path !== undefined && /\.(md|markdown)$/i.test(path)
   const groups = editor.groups
   const index = groups.indexOf(api.group)
   const others = api.group.panels.filter((panel) => panel.api !== api)
@@ -235,6 +243,15 @@ function TabMenuItems({
               Open changes
             </ContextMenuItem>
           </>
+        )}
+      {openPreview &&
+        params.kind === 'file' &&
+        markdown &&
+        worktree !== undefined &&
+        path && (
+          <ContextMenuItem onClick={() => openPreview(worktree, path)}>
+            Open preview
+          </ContextMenuItem>
         )}
     </>
   )

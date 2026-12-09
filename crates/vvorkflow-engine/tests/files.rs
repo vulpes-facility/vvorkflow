@@ -6,7 +6,9 @@ use std::process::Command;
 
 use sha2::{Digest, Sha256};
 use vvorkflow_engine::{Engine, TEXT_LIMIT};
-use vvorkflow_protocol::{EngineError, ErrorCode, OpenFolder, ReadFile, ShowFile, WriteFile};
+use vvorkflow_protocol::{
+    EngineError, ErrorCode, FileRange, OpenFolder, ReadFile, ReadRange, ShowFile, WriteFile,
+};
 
 /// Runs git in `directory` without the global or system settings of the
 /// machine, such as commit signing.
@@ -106,6 +108,22 @@ impl Place {
                 path: path.to_owned(),
             })
             .map(|file| (file.text, file.version))
+    }
+
+    fn range(
+        &self,
+        path: &str,
+        offset: u64,
+        length: u32,
+        revision: Option<&str>,
+    ) -> Result<FileRange, EngineError> {
+        self.engine.read_range(ReadRange {
+            worktree: path_text(&self.worktree),
+            path: path.to_owned(),
+            offset,
+            length,
+            revision: revision.map(str::to_owned),
+        })
     }
 
     fn put(&self, path: &str, bytes: &[u8]) {
@@ -426,4 +444,96 @@ fn git_show_has_the_limits_of_a_read() {
     git(&place.worktree, &["commit", "-q", "-m", "second"]);
     assert_eq!(code(place.show("binary.bin")), ErrorCode::NotText);
     assert_eq!(code(place.show("large.txt")), ErrorCode::TooLarge);
+}
+
+fn decoded(range: &FileRange) -> Vec<u8> {
+    use base64::Engine as _;
+    base64::engine::general_purpose::STANDARD
+        .decode(&range.data)
+        .unwrap()
+}
+
+/// A part of a file of each size: the part is cut at the end, and an offset
+/// at the size answers no bytes.
+#[test]
+fn a_range_reads_a_part_of_a_file_of_each_size() {
+    let place = Place::new(Plain);
+    let large = TEXT_LIMIT as u64 + 1024 * 1024;
+    let file = std::fs::File::create(place.worktree.join("video.mp4")).unwrap();
+    file.set_len(large).unwrap();
+    drop(file);
+    place.put("small.bin", b"0123456789");
+
+    let first = place.range("video.mp4", 0, 0, None).unwrap();
+    assert_eq!(first.size, large);
+    assert!(decoded(&first).is_empty());
+    let middle = place.range("small.bin", 2, 3, None).unwrap();
+    assert_eq!(decoded(&middle), b"234");
+    let end = place.range("small.bin", 8, 1024, None).unwrap();
+    assert_eq!(decoded(&end), b"89");
+    let at_size = place.range("small.bin", 10, 4, None).unwrap();
+    assert!(decoded(&at_size).is_empty());
+    let last = place
+        .range(
+            "video.mp4",
+            large - 1,
+            vvorkflow_protocol::MAX_RANGE,
+            Some(&first.revision),
+        )
+        .unwrap();
+    assert_eq!(decoded(&last), [0]);
+
+    assert_eq!(
+        code(place.range("small.bin", 11, 1, None)),
+        ErrorCode::InvalidArgument
+    );
+    assert_eq!(
+        code(place.range("small.bin", 0, vvorkflow_protocol::MAX_RANGE + 1, None)),
+        ErrorCode::InvalidArgument
+    );
+    assert_eq!(
+        code(place.range("small.bin", vvorkflow_protocol::MAX_OFFSET + 1, 0, None)),
+        ErrorCode::InvalidArgument
+    );
+    assert_eq!(
+        code(place.range(".git/index", 0, 1, None)),
+        ErrorCode::NotFound
+    );
+}
+
+/// The revision tells one state of one file: a file with another size,
+/// another time of change, or that is another file, answers a conflict.
+#[test]
+fn a_range_of_another_revision_is_a_conflict() {
+    let place = Place::new(Repository);
+    place.put("a.png", b"first");
+    let read = place.range("a.png", 0, 0, None).unwrap();
+    assert_eq!(
+        place
+            .range("a.png", 0, 5, Some(&read.revision))
+            .unwrap()
+            .revision,
+        read.revision
+    );
+
+    place.put("a.png", b"second");
+    assert_eq!(
+        code(place.range("a.png", 0, 5, Some(&read.revision))),
+        ErrorCode::Conflict
+    );
+    let again = place.range("a.png", 0, 0, None).unwrap();
+    assert_ne!(again.revision, read.revision);
+
+    // Another file with the same bytes is another revision.
+    place.put("b.png", b"second");
+    std::fs::rename(place.worktree.join("b.png"), place.worktree.join("a.png")).unwrap();
+    assert_eq!(
+        code(place.range("a.png", 0, 5, Some(&again.revision))),
+        ErrorCode::Conflict
+    );
+
+    assert_eq!(
+        code(place.range(".git/HEAD", 0, 1, None)),
+        ErrorCode::PermissionDenied
+    );
 }

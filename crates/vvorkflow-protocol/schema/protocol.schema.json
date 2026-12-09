@@ -91,6 +91,31 @@
         "message"
       ]
     },
+    "file_range": {
+      "description": "A part of a file, its size, and its revision.",
+      "type": "object",
+      "properties": {
+        "data": {
+          "description": "The bytes of the part, in Base64 (RFC 4648, with padding).",
+          "type": "string"
+        },
+        "revision": {
+          "description": "An opaque text that changes when the file is another file, has\nanother size, or has another time of change.",
+          "type": "string"
+        },
+        "size": {
+          "description": "The size of the file.",
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "data",
+        "size",
+        "revision"
+      ]
+    },
     "file_text": {
       "description": "The text of a file, and its version.",
       "type": "object",
@@ -209,6 +234,45 @@
       "required": [
         "worktree",
         "path"
+      ]
+    },
+    "read_range": {
+      "description": "Reads a part of a regular file of a worktree, of each size, for a viewer\nof images, videos, and sounds.",
+      "type": "object",
+      "properties": {
+        "length": {
+          "description": "The largest number of bytes of the part, from 0 to 1,048,576.",
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "offset": {
+          "description": "The first byte of the part, at most 2^53 − 1.",
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "path": {
+          "description": "The file, relative to the worktree, with `/` between the names.",
+          "type": "string"
+        },
+        "revision": {
+          "description": "The revision of an earlier read. The engine refuses the read when the\nfile has another one.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "worktree": {
+          "description": "The absolute path of the worktree, as `folder.open` answered it.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "worktree",
+        "path",
+        "offset",
+        "length"
       ]
     },
     "read_status": {
@@ -541,6 +605,59 @@
           ]
         },
         {
+          "description": "Answers a [`FileRange`]: a part of a file of each size.",
+          "type": "object",
+          "properties": {
+            "method": {
+              "type": "string",
+              "const": "file.readRange"
+            },
+            "params": {
+              "description": "Reads a part of a regular file of a worktree, of each size, for a viewer\nof images, videos, and sounds.",
+              "type": "object",
+              "properties": {
+                "length": {
+                  "description": "The largest number of bytes of the part, from 0 to 1,048,576.",
+                  "type": "integer",
+                  "format": "uint32",
+                  "minimum": 0
+                },
+                "offset": {
+                  "description": "The first byte of the part, at most 2^53 − 1.",
+                  "type": "integer",
+                  "format": "uint64",
+                  "minimum": 0
+                },
+                "path": {
+                  "description": "The file, relative to the worktree, with `/` between the names.",
+                  "type": "string"
+                },
+                "revision": {
+                  "description": "The revision of an earlier read. The engine refuses the read when the\nfile has another one.",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "worktree": {
+                  "description": "The absolute path of the worktree, as `folder.open` answered it.",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "worktree",
+                "path",
+                "offset",
+                "length"
+              ]
+            }
+          },
+          "required": [
+            "method",
+            "params"
+          ]
+        },
+        {
           "description": "Stops the engine process. Answers [`Done`], then the process stops.\nIt is valid before `hello`, and its shape never changes, so that each\napp can stop an engine of an older version.",
           "type": "object",
           "properties": {
@@ -651,6 +768,8 @@
     "show_file",
     "file_text",
     "file_version",
+    "read_range",
+    "file_range",
     "engine_error"
   ],
   "x-protocol-version": 3

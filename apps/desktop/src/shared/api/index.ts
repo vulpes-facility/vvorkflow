@@ -5,6 +5,7 @@ export {
   hello,
   listDirectory,
   listProjects,
+  mediaUrl,
   openFolder,
   readFile,
   readStatus,

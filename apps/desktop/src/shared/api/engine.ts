@@ -1,4 +1,4 @@
-import { invoke } from '@tauri-apps/api/core'
+import { convertFileSrc, invoke } from '@tauri-apps/api/core'
 import { z } from 'zod'
 import { protocol } from './protocol.gen.ts'
 
@@ -33,6 +33,7 @@ export const methods = {
   'file.read': { params: types.read_file, result: types.file_text },
   'file.write': { params: types.write_file, result: types.file_version },
   'git.show': { params: types.show_file, result: types.file_text },
+  'file.readRange': { params: types.read_range, result: types.file_range },
   shutdown: { params: types.shutdown, result: types.done },
 } as const
 
@@ -180,6 +181,29 @@ export async function writeFile(
  */
 export function showFile(worktree: string, path: string): Promise<FileText> {
   return request('git.show', { worktree, path })
+}
+
+/**
+ * Makes the URL of an image, a video, or a sound of an open worktree, for
+ * one state of the file (`docs/architecture.md`, "Files", "Ranges", rule 3):
+ * it reads the revision first, and the app core then answers the URL with
+ * the parts of that revision only.
+ *
+ * @returns The URL of the scheme `vvfile`. A file that changes later ends
+ *   the load of this URL with an error; make a new URL then.
+ */
+export async function mediaUrl(
+  worktree: string,
+  path: string,
+): Promise<string> {
+  const { revision } = await request('file.readRange', {
+    worktree,
+    path,
+    offset: 0,
+    length: 0,
+  })
+  const query = new URLSearchParams({ worktree, path, revision })
+  return `${convertFileSrc('', 'vvfile')}?${query}`
 }
 
 /**

@@ -3,7 +3,7 @@ import { useState } from 'react'
 import { fn } from 'storybook/test'
 import { MacTrafficLights } from '../../fixtures/mac-traffic-lights'
 import { expandedPaths, repositories } from '../../fixtures/repositories'
-import { sampleFiles } from '../../fixtures/files'
+import { fileRepositories, sampleFiles } from '../../fixtures/files'
 import { terminals } from '../../fixtures/terminals'
 import {
   createProject,
@@ -151,7 +151,7 @@ export const Explorer: Story = { args: { repositories, expandedPaths } }
  * `window.sampleFiles`, as another program does.
  */
 export const Files: Story = {
-  args: { repositories, expandedPaths },
+  args: { repositories: fileRepositories, expandedPaths },
   render: function Render(args) {
     const [files] = useState(() => {
       const created = sampleFiles()

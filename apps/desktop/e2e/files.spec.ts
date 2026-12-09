@@ -29,7 +29,8 @@ async function openScratch(page: Page) {
   return editor
 }
 
-const tab = (page: Page) => page.getByRole('tab', { name: /^scratch\.md/ })
+const tab = (page: Page) =>
+  page.getByRole('tab', { name: 'scratch.md', exact: true })
 const disk = (page: Page) =>
   page.evaluate(
     async (worktree) =>
@@ -186,4 +187,39 @@ test('the menu of a file tab opens its diff with the text of HEAD', async ({
   await expect(page.locator('.cm-content').last()).toContainText(
     'const RETRY_DELAY_MS = 250',
   )
+})
+
+test('an image and a video of the Explorer open in the media viewer', async ({
+  page,
+}) => {
+  await page.goto(story)
+  await page.getByRole('treeitem', { name: /^photo\.jpg/ }).focus()
+  await page.keyboard.press('Enter')
+  await expect(page.getByRole('img', { name: 'photo.jpg' })).toBeVisible()
+
+  await page.getByRole('treeitem', { name: /^clip\.webm/ }).focus()
+  await page.keyboard.press('Enter')
+  await expect(page.locator('video[src="/media/clip.webm"]')).toBeVisible()
+})
+
+test('the menu of a Markdown tab opens its preview, which shows each save', async ({
+  page,
+}) => {
+  const editor = await openScratch(page)
+  await tab(page).focus()
+  await page.keyboard.press('Shift+F10')
+  await page.getByRole('menuitem', { name: 'Open preview' }).click()
+  const preview = page.getByRole('tab', { name: 'scratch.md (preview)' })
+  await expect(preview).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'Job queue' })).toBeVisible()
+
+  // A save in the tab of the file reaches the preview.
+  await tab(page).click()
+  await editor.press('Control+Home')
+  await page.keyboard.press('Shift+End')
+  await page.keyboard.type('# Task queue')
+  await page.keyboard.press('Meta+S')
+  await expect(tab(page)).toHaveAccessibleDescription('')
+  await preview.click()
+  await expect(page.getByRole('heading', { name: 'Task queue' })).toBeVisible()
 })

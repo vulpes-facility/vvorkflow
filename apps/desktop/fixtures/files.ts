@@ -1,6 +1,29 @@
 // Sample text files for the stories and the screen capture. It never goes into `src/`.
 import type { FileSource, FileText } from '../src/pages/workbench'
 import { markdownFile, typeScriptFile, typeScriptOriginal } from './editor'
+import { repositories, type SampleRepository } from './repositories'
+
+/**
+ * The sample repositories with an image and a video in the root of the
+ * current worktree, which the stories serve from `fixtures/media`.
+ */
+export const fileRepositories: SampleRepository[] = repositories.map(
+  (repository) => ({
+    ...repository,
+    worktrees: repository.worktrees.map((worktree) =>
+      worktree.current
+        ? {
+            ...worktree,
+            children: [
+              ...worktree.children,
+              { kind: 'file', id: 'tt/photo.jpg', name: 'photo.jpg' },
+              { kind: 'file', id: 'tt/clip.webm', name: 'clip.webm' },
+            ],
+          }
+        : worktree,
+    ),
+  }),
+)
 
 /** The text of a sample file, from its name. */
 function sampleText(path: string): string {
@@ -55,6 +78,8 @@ export function sampleFiles(): SampleFiles {
       files.set(`${worktree}\0${path}`, written)
       return Promise.resolve({ version: written.version })
     },
+    mediaUrl: (_worktree, path) =>
+      Promise.resolve(`/media/${path.split('/').at(-1)}`),
     head: (_worktree, path) => {
       if (path.endsWith('.md')) return Promise.resolve(null)
       const text = path.endsWith('.json')
