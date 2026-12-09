@@ -146,6 +146,23 @@ export async function stopOtherEngine(): Promise<void> {
 }
 
 /**
+ * Opens a link of the Markdown preview outside the app: a web link in the
+ * browser, and a mail link in the mail app. The app core checks the link
+ * again.
+ *
+ * @throws {EngineRequestError} `invalidArgument` for a link that is not an
+ *   absolute `http`, `https`, or `mailto` URL, or that has a user name or a
+ *   password; `failedPrecondition` when the system opens nothing.
+ */
+export async function openLink(url: string): Promise<void> {
+  try {
+    await invoke('open_link', { url })
+  } catch (thrown) {
+    throw refusal(thrown)
+  }
+}
+
+/**
  * Lists the projects: the folders directly in the projects root.
  *
  * @returns The projects in name order; `git` tells if a project has a `.git`

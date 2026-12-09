@@ -11,6 +11,8 @@ declare global {
       read: (worktree: string, path: string) => Promise<{ text: string }>
       change: (path: string, text: string, watched?: boolean) => void
     }
+    /** The links that the previews opened outside the app. */
+    openedLinks?: string[]
   }
 }
 
@@ -214,6 +216,31 @@ test('the menu of a file tab opens its diff with the text of HEAD', async ({
   await expect(page.locator('.cm-content').last()).toContainText(
     'const RETRY_DELAY_MS = 250',
   )
+})
+
+test('a link with a scheme in the preview opens outside the app', async ({
+  page,
+}) => {
+  const editor = await openScratch(page)
+  await page.evaluate(() =>
+    window.sampleFiles!.change(
+      'scratch.md',
+      '[Site](https://example.com/a) [Mirror](//example.org/b) [Mail](mailto:team@example.com)\n',
+    ),
+  )
+  await expect(editor).toContainText('[Site]')
+  await tab(page).focus()
+  await page.keyboard.press('Shift+F10')
+  await page.getByRole('menuitem', { name: 'Open preview' }).click()
+
+  for (const name of ['Site', 'Mirror', 'Mail'])
+    await page.getByRole('link', { name }).click()
+  // A link with no scheme is a web link.
+  expect(await page.evaluate(() => window.openedLinks)).toEqual([
+    'https://example.com/a',
+    'https://example.org/b',
+    'mailto:team@example.com',
+  ])
 })
 
 test('an image and a video of the Explorer open in the media viewer', async ({

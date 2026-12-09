@@ -14,6 +14,8 @@ interface MarkdownFileProps {
   path: string
   /** Opens a file of the worktree, for a link to a relative path. */
   onOpenFile: (path: string) => void
+  /** Opens a link with a scheme, such as `https` or `mailto`, outside the app. */
+  onOpenLink?: (url: string) => void
 }
 
 /**
@@ -27,6 +29,7 @@ export function MarkdownFile({
   worktree,
   path,
   onOpenFile,
+  onOpenLink,
 }: MarkdownFileProps) {
   const file = useQuery({
     queryKey: ['file', source.id, worktree, path],
@@ -80,8 +83,9 @@ export function MarkdownFile({
       onAllowRemoteImages={() => setRemoteImages(true)}
       onOpenLink={(url) => {
         // A link with a scheme, such as https or mailto, opens outside the
-        // app, which has no opener yet.
-        if (/^[a-z][a-z0-9+.-]*:/i.test(url) || url.startsWith('//')) return
+        // app; a link with no scheme, as `//host/path`, is a web link.
+        if (/^[a-z][a-z0-9+.-]*:/i.test(url)) return onOpenLink?.(url)
+        if (url.startsWith('//')) return onOpenLink?.(`https:${url}`)
         const target = pathInWorktree(path, url)
         if (target) onOpenFile(target)
       }}

@@ -99,6 +99,11 @@ interface WorkbenchPageProps {
    * and the git status read again after each change.
    */
   changes?: ChangeSource
+  /**
+   * Opens a link of a Markdown preview outside the app, such as in the
+   * browser. Without it, such a link does nothing.
+   */
+  onOpenLink?: (url: string) => void
   onOpenFile?: (id: string) => void
   /**
    * Makes a project with the name that the user gave. When it rejects, the
@@ -550,6 +555,7 @@ function FilePanel({
         worktree={worktree}
         path={params.path}
         onOpenFile={(path) => openFile(containerApi, worktree, path)}
+        onOpenLink={props.onOpenLink}
       />
     )
   const kind = mediaKind(params.path)

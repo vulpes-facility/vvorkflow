@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo } from 'react'
 import { WorkbenchPage } from '@/pages/workbench'
-import { currentWindowControls, isTauri } from '@/shared/api'
+import { currentWindowControls, isTauri, openLink } from '@/shared/api'
 import {
   applyColorScheme,
   detectPlatform,
@@ -54,6 +54,9 @@ export function App() {
       explorer={explorer}
       files={isTauri() ? engineFiles : undefined}
       changes={isTauri() ? worktreeWatch : undefined}
+      onOpenLink={
+        isTauri() ? (url) => void openLink(url).catch(() => {}) : undefined
+      }
       onOpenFolder={onOpenFolder}
       terminals={terminals}
       onNewTerminal={newTerminal}

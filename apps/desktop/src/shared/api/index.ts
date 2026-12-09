@@ -15,6 +15,7 @@ export {
   listSessions,
   mediaUrl,
   openFolder,
+  openLink,
   openStream,
   readFile,
   readStatus,

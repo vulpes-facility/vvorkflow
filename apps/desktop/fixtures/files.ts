@@ -49,6 +49,8 @@ declare global {
   interface Window {
     /** The sample files of the story, for a story test. */
     sampleFiles?: SampleFiles
+    /** The links that the previews of the story opened outside the app. */
+    openedLinks?: string[]
   }
 }
 
