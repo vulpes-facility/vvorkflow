@@ -84,8 +84,7 @@ The receiver checks each message against the schema, at run time.
     The engine never sends this event.
 
 Status: the methods, the version check, `shutdown`, and the envelope with the `id` are done (M3).\
-The events and the binary frames of the engine are done (M4).\
-The channel of the Tauri IPC (rules 11 and 12) and the event `connection.closed` (rule 13) are next, with the terminal tabs.
+The events and the binary frames of the engine, the channel of the Tauri IPC with its limit of 1 MiB, and the event `connection.closed` of the app core are done (M4).
 
 ## Projects root
 
@@ -283,7 +282,7 @@ Kill (menu) / end of the shell ──► the session ends
 Status: the sessions of the engine are done (M4), in `crates/vvorkflow-engine/src/session.rs`, with the methods, the frames, the events, and `shutdown` with `force`.\
 The screen state is done, in `crates/vvorkflow-engine/src/terminal/`: the engine reads the output as xterm.js 6.0.0 reads it, with the options of the web UI, and also wraps the long lines again as xterm.js does at a change of the size.\
 The app core does not send `shutdown` with `force` yet, and the web UI does not show a refusal of `shutdown`.\
-The channel of the app core and the terminal tabs on real sessions are next (M4).
+The channel of the app core is done; the terminal tabs on real sessions are next (M4).
 
 ## Files
 

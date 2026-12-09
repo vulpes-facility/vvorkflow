@@ -1,4 +1,4 @@
-import { invoke } from '@tauri-apps/api/core'
+import { Channel, invoke } from '@tauri-apps/api/core'
 import { z } from 'zod'
 import { protocol } from './protocol.gen.ts'
 
@@ -54,6 +54,8 @@ export type Repository = z.infer<typeof types.repository>
 export type DirectoryEntry = z.infer<typeof types.directory_entry>
 export type ChangedPath = z.infer<typeof types.changed_path>
 export type EngineErrorCode = z.infer<typeof types.engine_error>['code']
+export type SessionInfo = z.infer<typeof types.session_info>
+export type EngineEvent = z.infer<typeof types.event>
 
 /** A request that the engine refused or could not do. */
 export class EngineRequestError extends Error {
@@ -164,4 +166,176 @@ export async function startupFolders(): Promise<string[]> {
   if (!parsed.success)
     throw new EngineRequestError('invalidResponse', parsed.error.message)
   return parsed.data
+}
+
+/** A binary frame of a terminal session (docs/architecture.md, "Attach, output, and input"). */
+export type SessionFrame =
+  | { kind: 'output'; session: string; bytes: Uint8Array }
+  | {
+      kind: 'screen'
+      session: string
+      columns: number
+      rows: number
+      bytes: Uint8Array
+    }
+
+/** One message of the stream of the engine, and its bytes on the stream. */
+export type StreamMessage =
+  { event: EngineEvent; size: number } | { frame: SessionFrame; size: number }
+
+/**
+ * Reads one message of the stream: a JSON event starts with `{`, and a frame
+ * starts with its kind, 0 for output and 1 for a screen.
+ *
+ * @returns The message, or undefined for bytes that are neither.
+ */
+export function readStreamMessage(
+  data: ArrayBuffer,
+): StreamMessage | undefined {
+  const bytes = new Uint8Array(data)
+  const size = bytes.byteLength
+  if (bytes[0] === 0x7b) {
+    let value: unknown
+    try {
+      value = JSON.parse(new TextDecoder().decode(bytes))
+    } catch {
+      return undefined
+    }
+    const event = types.event.safeParse(value)
+    return event.success ? { event: event.data, size } : undefined
+  }
+  if (size < 17) return undefined
+  const session = String.fromCharCode(...bytes.subarray(1, 17))
+  if (bytes[0] === 0)
+    return {
+      frame: { kind: 'output', session, bytes: bytes.subarray(17) },
+      size,
+    }
+  if (bytes[0] === 1 && size >= 21) {
+    const view = new DataView(data)
+    return {
+      frame: {
+        kind: 'screen',
+        session,
+        columns: view.getUint16(17),
+        rows: view.getUint16(19),
+        bytes: bytes.subarray(21),
+      },
+      size,
+    }
+  }
+  return undefined
+}
+
+/**
+ * Opens the stream of the engine: the app core sends each event and each
+ * frame of the connection on it, in order. A new stream replaces the last
+ * one. The caller MUST tell each message that it took with `acknowledge`,
+ * or the app core stops to read the engine after 1 MiB.
+ *
+ * @param onMessage Gets each message; bytes that are no message are taken
+ *   at once.
+ */
+export async function openStream(
+  onMessage: (message: StreamMessage) => void,
+): Promise<void> {
+  const channel = new Channel<ArrayBuffer>()
+  channel.onmessage = (data) => {
+    const message = readStreamMessage(data)
+    if (message) onMessage(message)
+    else acknowledge(data.byteLength)
+  }
+  await invoke('stream', { channel })
+}
+
+/** The bytes that the web UI took and did not tell yet. */
+let untold = 0
+let telling: ReturnType<typeof setTimeout> | undefined
+
+/**
+ * Tells the app core that the web UI took `bytes` of the stream. The calls
+ * of one moment go as one call.
+ */
+export function acknowledge(bytes: number): void {
+  untold += bytes
+  telling ??= setTimeout(() => {
+    telling = undefined
+    const taken = untold
+    untold = 0
+    void invoke('ack', { bytes: taken }).catch(() => {})
+  }, 0)
+}
+
+/**
+ * Starts a terminal session: the shell of the user, in an open worktree or
+ * in the projects root.
+ *
+ * @returns The session. Throws `invalidArgument` for a size outside 2 to 500
+ *   columns and 1 to 200 rows, `permissionDenied` for a worktree that is not
+ *   open, and `failedPrecondition` when the shell does not start or the
+ *   engine has 64 sessions.
+ */
+export function createSession(
+  columns: number,
+  rows: number,
+  worktree?: string,
+): Promise<SessionInfo> {
+  return request('session.create', { columns, rows, worktree })
+}
+
+/** Lists the terminal sessions of the engine, in the order of their start. */
+export function listSessions(): Promise<SessionInfo[]> {
+  return request('session.list', {})
+}
+
+/**
+ * Attaches the connection to a session: its screen comes on the stream, then
+ * its output. Throws `notFound` for a session that ended.
+ */
+export function attachSession(session: string): Promise<SessionInfo> {
+  return request('session.attach', { session })
+}
+
+/** Detaches the connection from a session, which continues. */
+export async function detachSession(session: string): Promise<void> {
+  await request('session.detach', { session })
+}
+
+/** The Base64 of bytes, with padding. */
+function base64(bytes: Uint8Array): string {
+  let text = ''
+  for (let at = 0; at < bytes.length; at += 0x8000)
+    text += String.fromCharCode(...bytes.subarray(at, at + 0x8000))
+  return btoa(text)
+}
+
+/**
+ * Sends input to the program of a session: the text of the keyboard as
+ * UTF-8, or, for `binary`, each character as one byte, as xterm.js gives an
+ * old mouse report. Throws `failedPrecondition` when the input queue of the
+ * session is full.
+ */
+export async function writeSession(
+  session: string,
+  data: string,
+  binary = false,
+): Promise<void> {
+  const bytes = binary
+    ? Uint8Array.from(data, (character) => character.charCodeAt(0) & 0xff)
+    : new TextEncoder().encode(data)
+  await request('session.write', { session, data: base64(bytes) })
+}
+
+/** Changes the size of a session, for each client. */
+export async function resizeSession(
+  session: string,
+  columns: number,
+  rows: number,
+): Promise<void> {
+  await request('session.resize', { session, columns, rows })
+}
+
+/** Ends a session, as the close of a terminal window does. */
+export async function killSession(session: string): Promise<void> {
+  await request('session.kill', { session })
 }

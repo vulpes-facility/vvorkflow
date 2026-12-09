@@ -2,6 +2,7 @@ use std::path::PathBuf;
 use std::process::Command;
 
 use tauri::State;
+use tauri::ipc::{Channel, InvokeResponseBody};
 use vvorkflow_protocol::{EngineError, ErrorCode, Request};
 use vvorkflow_server::{Endpoint, EngineClient};
 
@@ -46,6 +47,31 @@ async fn request(
         .await
 }
 
+/// Takes the channel of the web UI: on it, the app core sends each event of
+/// the engine as JSON, and each binary frame as its bytes, in the order of the
+/// connection (`docs/architecture.md`, "Protocol", rules 11 to 13). A new
+/// channel replaces the last one.
+#[tauri::command]
+fn stream(
+    engine: State<'_, EngineState>,
+    channel: Channel<InvokeResponseBody>,
+) -> Result<(), EngineError> {
+    let client = engine.inner().as_ref().map_err(Clone::clone)?;
+    client.stream(move |bytes| {
+        let _ = channel.send(InvokeResponseBody::Raw(bytes));
+    });
+    Ok(())
+}
+
+/// Tells the app core the bytes of the channel that the web UI took: of the
+/// frames that its terminals wrote, and of the events that it noted.
+#[tauri::command]
+fn ack(engine: State<'_, EngineState>, bytes: u64) {
+    if let Ok(client) = engine.inner() {
+        client.ack(usize::try_from(bytes).unwrap_or(usize::MAX));
+    }
+}
+
 /// The folders to open at start: each argument of the command line, as an
 /// absolute path, for example `vvorkflow-desktop ~/workspaces/app`.
 #[tauri::command]
@@ -67,7 +93,12 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .manage(engine_client())
         .manage(StartupFolders(folders))
-        .invoke_handler(tauri::generate_handler![request, startup_folders])
+        .invoke_handler(tauri::generate_handler![
+            request,
+            stream,
+            ack,
+            startup_folders
+        ])
         .setup(|app| {
             if cfg!(debug_assertions) {
                 app.handle().plugin(

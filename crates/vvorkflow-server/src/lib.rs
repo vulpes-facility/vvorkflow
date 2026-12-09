@@ -13,7 +13,7 @@ use std::time::Duration;
 use tokio::sync::{Notify, Semaphore, watch};
 use vvorkflow_engine::Engine;
 
-pub use client::EngineClient;
+pub use client::{EngineClient, STREAM_LIMIT};
 pub use endpoint::{ClientStream, Endpoint, Listener, ServerStream};
 
 /// The largest message that the engine reads, which is far more than a
