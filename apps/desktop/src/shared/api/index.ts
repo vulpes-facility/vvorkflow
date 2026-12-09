@@ -28,3 +28,9 @@ export {
   type StreamMessage,
   type Welcome,
 } from './engine'
+export {
+  SessionHub,
+  type SessionRequests,
+  type TerminalSession,
+  type TerminalSink,
+} from './sessions'

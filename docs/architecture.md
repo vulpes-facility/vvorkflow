@@ -12,12 +12,12 @@ web UI (React) ──Tauri IPC──► app core (Rust) ──local socket──
                                                  (SSH tunnel)
 ```
 
-| Part     | What it does                                                                                                                                                                              | Status                                                                       |
-| -------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------- |
-| Web UI   | Shows the folders, the files, and the terminals, and sends requests. It does not know if the engine is local or remote.                                                                   | Done for the shell, the Explorer, and the projects on the Welcome tab        |
-| App core | The Rust part of the Tauri app. It connects to one engine, and sends the requests, the responses, and the events between the web UI and the engine. It keeps the token out of the web UI. | Done for the local engine (M3); the remote engine and the token come in M6   |
-| Engine   | One Rust process. It owns the projects root, the files, git, and the terminal sessions. On the desktop, the app starts it as a daemon. On a remote machine, it runs headless.             | Done as the process `vvorkflow-server` (M3), with the terminal sessions (M4) |
-| Protocol | The Rust types of `crates/vvorkflow-protocol`, their JSON Schema, and the TypeScript client that the schema makes.                                                                        | Done for `hello`, the projects, the folders, git, and the terminal sessions  |
+| Part     | What it does                                                                                                                                                                              | Status                                                                                   |
+| -------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------- |
+| Web UI   | Shows the folders, the files, and the terminals, and sends requests. It does not know if the engine is local or remote.                                                                   | Done for the shell, the Explorer, the projects on the Welcome tab, and the terminal tabs |
+| App core | The Rust part of the Tauri app. It connects to one engine, and sends the requests, the responses, and the events between the web UI and the engine. It keeps the token out of the web UI. | Done for the local engine (M3); the remote engine and the token come in M6               |
+| Engine   | One Rust process. It owns the projects root, the files, git, and the terminal sessions. On the desktop, the app starts it as a daemon. On a remote machine, it runs headless.             | Done as the process `vvorkflow-server` (M3), with the terminal sessions (M4)             |
+| Protocol | The Rust types of `crates/vvorkflow-protocol`, their JSON Schema, and the TypeScript client that the schema makes.                                                                        | Done for `hello`, the projects, the folders, git, and the terminal sessions              |
 
 The engine continues when the app closes, so its terminal sessions continue.
 
@@ -281,8 +281,9 @@ Kill (menu) / end of the shell ──► the session ends
 
 Status: the sessions of the engine are done (M4), in `crates/vvorkflow-engine/src/session.rs`, with the methods, the frames, the events, and `shutdown` with `force`.\
 The screen state is done, in `crates/vvorkflow-engine/src/terminal/`: the engine reads the output as xterm.js 6.0.0 reads it, with the options of the web UI, and also wraps the long lines again as xterm.js does at a change of the size.\
-The app core does not send `shutdown` with `force` yet, and the web UI does not show a refusal of `shutdown`.\
-The channel of the app core is done; the terminal tabs on real sessions are next (M4).
+The terminal tabs show the real sessions: New terminal on the Welcome tab (`mod+Shift+T`) starts a session in the first open worktree, a closed tab detaches, a tab that stays hidden for 5 minutes drops its terminal, and Kill in the menu of a terminal tab ends the session.\
+A refusal of `shutdown` shows as the error of the engine on the Welcome tab.\
+Next (M4): the web UI has no action that stops an engine of another version with `force`.
 
 ## Files
 

@@ -32,6 +32,8 @@ const meta = {
     status,
     onCreateProject: createProject,
     onOpenFolder: fn(),
+    onNewTerminal: fn(),
+    onKillTerminal: fn(),
     onAddWorktree: fn(),
     onOpenProject: fn(),
     onOpenSettings: fn(),
