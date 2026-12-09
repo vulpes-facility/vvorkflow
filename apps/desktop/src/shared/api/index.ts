@@ -1,6 +1,8 @@
 export { currentWindowControls, isTauri, type WindowControls } from './window'
 export {
+  createDirectory,
   createProject,
+  deleteEntry,
   EngineRequestError,
   hello,
   listDirectory,
@@ -9,6 +11,7 @@ export {
   openFolder,
   readFile,
   readStatus,
+  renameEntry,
   showFile,
   startupFolders,
   writeFile,

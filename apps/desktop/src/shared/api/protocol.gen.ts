@@ -16,6 +16,20 @@ export const protocol = z.object({
     .describe(
       'A path with a git status, relative to its worktree, with `/` between the\nnames. A folder that git reports as a whole, such as an ignored or an\nuntracked folder, ends with `/`.',
     ),
+  create_directory: z
+    .object({
+      path: z
+        .string()
+        .describe(
+          'The new folder, relative to the worktree, with `/` between the names.',
+        ),
+      worktree: z
+        .string()
+        .describe(
+          'The absolute path of the worktree, as `folder.open` answered it.',
+        ),
+    })
+    .describe('Makes a folder in a worktree.'),
   create_project: z
     .object({
       name: z
@@ -26,6 +40,18 @@ export const protocol = z.object({
     })
     .describe(
       'Makes a project: a new, empty folder directly in the projects root.',
+    ),
+  delete_entry: z
+    .object({
+      path: z.string().describe('The entry, relative to the worktree.'),
+      worktree: z
+        .string()
+        .describe(
+          'The absolute path of the worktree, as `folder.open` answered it.',
+        ),
+    })
+    .describe(
+      'Moves a file, a folder, or a symbolic link to the trash of the machine of\nthe engine.',
     ),
   directory_entry: z
     .object({ kind: z.enum(['file', 'folder']), name: z.string() })
@@ -187,6 +213,19 @@ export const protocol = z.object({
       worktree: z.string().describe('The absolute path of the worktree.'),
     })
     .describe('Reads the git status of a worktree.'),
+  rename_entry: z
+    .object({
+      from: z.string().describe('The entry, relative to the worktree.'),
+      to: z.string().describe('The new path, relative to the worktree.'),
+      worktree: z
+        .string()
+        .describe(
+          'The absolute path of the worktree, as `folder.open` answered it.',
+        ),
+    })
+    .describe(
+      'Gives a file, a folder, or a symbolic link a new path in its worktree.',
+    ),
   repository: z
     .object({
       git: z
@@ -438,6 +477,68 @@ export const protocol = z.object({
               ),
           })
           .describe('Answers a [`FileRange`]: a part of a file of each size.'),
+        z
+          .object({
+            method: z.literal('directory.create'),
+            params: z
+              .object({
+                path: z
+                  .string()
+                  .describe(
+                    'The new folder, relative to the worktree, with `/` between the names.',
+                  ),
+                worktree: z
+                  .string()
+                  .describe(
+                    'The absolute path of the worktree, as `folder.open` answered it.',
+                  ),
+              })
+              .describe('Makes a folder in a worktree.'),
+          })
+          .describe('Makes a folder. Answers [`Done`].'),
+        z
+          .object({
+            method: z.literal('entry.rename'),
+            params: z
+              .object({
+                from: z
+                  .string()
+                  .describe('The entry, relative to the worktree.'),
+                to: z
+                  .string()
+                  .describe('The new path, relative to the worktree.'),
+                worktree: z
+                  .string()
+                  .describe(
+                    'The absolute path of the worktree, as `folder.open` answered it.',
+                  ),
+              })
+              .describe(
+                'Gives a file, a folder, or a symbolic link a new path in its worktree.',
+              ),
+          })
+          .describe(
+            'Gives an entry a new path in its worktree. Answers [`Done`].',
+          ),
+        z
+          .object({
+            method: z.literal('entry.delete'),
+            params: z
+              .object({
+                path: z
+                  .string()
+                  .describe('The entry, relative to the worktree.'),
+                worktree: z
+                  .string()
+                  .describe(
+                    'The absolute path of the worktree, as `folder.open` answered it.',
+                  ),
+              })
+              .describe(
+                'Moves a file, a folder, or a symbolic link to the trash of the machine of\nthe engine.',
+              ),
+          })
+          .describe('Moves an entry to the trash. Answers [`Done`].'),
         z
           .object({
             method: z.literal('shutdown'),

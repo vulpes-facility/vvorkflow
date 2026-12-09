@@ -27,6 +27,24 @@
         "status"
       ]
     },
+    "create_directory": {
+      "description": "Makes a folder in a worktree.",
+      "type": "object",
+      "properties": {
+        "path": {
+          "description": "The new folder, relative to the worktree, with `/` between the names.",
+          "type": "string"
+        },
+        "worktree": {
+          "description": "The absolute path of the worktree, as `folder.open` answered it.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "worktree",
+        "path"
+      ]
+    },
     "create_project": {
       "description": "Makes a project: a new, empty folder directly in the projects root.",
       "type": "object",
@@ -38,6 +56,24 @@
       },
       "required": [
         "name"
+      ]
+    },
+    "delete_entry": {
+      "description": "Moves a file, a folder, or a symbolic link to the trash of the machine of\nthe engine.",
+      "type": "object",
+      "properties": {
+        "path": {
+          "description": "The entry, relative to the worktree.",
+          "type": "string"
+        },
+        "worktree": {
+          "description": "The absolute path of the worktree, as `folder.open` answered it.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "worktree",
+        "path"
       ]
     },
     "directory_entry": {
@@ -286,6 +322,29 @@
       },
       "required": [
         "worktree"
+      ]
+    },
+    "rename_entry": {
+      "description": "Gives a file, a folder, or a symbolic link a new path in its worktree.",
+      "type": "object",
+      "properties": {
+        "from": {
+          "description": "The entry, relative to the worktree.",
+          "type": "string"
+        },
+        "to": {
+          "description": "The new path, relative to the worktree.",
+          "type": "string"
+        },
+        "worktree": {
+          "description": "The absolute path of the worktree, as `folder.open` answered it.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "worktree",
+        "from",
+        "to"
       ]
     },
     "repository": {
@@ -658,6 +717,107 @@
           ]
         },
         {
+          "description": "Makes a folder. Answers [`Done`].",
+          "type": "object",
+          "properties": {
+            "method": {
+              "type": "string",
+              "const": "directory.create"
+            },
+            "params": {
+              "description": "Makes a folder in a worktree.",
+              "type": "object",
+              "properties": {
+                "path": {
+                  "description": "The new folder, relative to the worktree, with `/` between the names.",
+                  "type": "string"
+                },
+                "worktree": {
+                  "description": "The absolute path of the worktree, as `folder.open` answered it.",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "worktree",
+                "path"
+              ]
+            }
+          },
+          "required": [
+            "method",
+            "params"
+          ]
+        },
+        {
+          "description": "Gives an entry a new path in its worktree. Answers [`Done`].",
+          "type": "object",
+          "properties": {
+            "method": {
+              "type": "string",
+              "const": "entry.rename"
+            },
+            "params": {
+              "description": "Gives a file, a folder, or a symbolic link a new path in its worktree.",
+              "type": "object",
+              "properties": {
+                "from": {
+                  "description": "The entry, relative to the worktree.",
+                  "type": "string"
+                },
+                "to": {
+                  "description": "The new path, relative to the worktree.",
+                  "type": "string"
+                },
+                "worktree": {
+                  "description": "The absolute path of the worktree, as `folder.open` answered it.",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "worktree",
+                "from",
+                "to"
+              ]
+            }
+          },
+          "required": [
+            "method",
+            "params"
+          ]
+        },
+        {
+          "description": "Moves an entry to the trash. Answers [`Done`].",
+          "type": "object",
+          "properties": {
+            "method": {
+              "type": "string",
+              "const": "entry.delete"
+            },
+            "params": {
+              "description": "Moves a file, a folder, or a symbolic link to the trash of the machine of\nthe engine.",
+              "type": "object",
+              "properties": {
+                "path": {
+                  "description": "The entry, relative to the worktree.",
+                  "type": "string"
+                },
+                "worktree": {
+                  "description": "The absolute path of the worktree, as `folder.open` answered it.",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "worktree",
+                "path"
+              ]
+            }
+          },
+          "required": [
+            "method",
+            "params"
+          ]
+        },
+        {
           "description": "Stops the engine process. Answers [`Done`], then the process stops.\nIt is valid before `hello`, and its shape never changes, so that each\napp can stop an engine of an older version.",
           "type": "object",
           "properties": {
@@ -770,6 +930,9 @@
     "file_version",
     "read_range",
     "file_range",
+    "create_directory",
+    "rename_entry",
+    "delete_entry",
     "engine_error"
   ],
   "x-protocol-version": 3

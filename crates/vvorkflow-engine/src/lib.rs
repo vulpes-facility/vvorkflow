@@ -5,6 +5,7 @@
 //! Each method takes a request of `vvorkflow-protocol` and returns its value
 //! or an [`EngineError`].
 
+mod entries;
 mod files;
 mod git;
 
@@ -16,10 +17,10 @@ use std::sync::{Arc, Mutex};
 use cap_std::ambient_authority;
 use cap_std::fs::Dir;
 use vvorkflow_protocol::{
-    ChangedPath, CreateProject, DirectoryEntry, EngineError, EntryKind, ErrorCode, FileRange,
-    FileText, FileVersion, Hello, ListDirectory, ListProjects, MAX_OFFSET, MAX_RANGE, OpenFolder,
-    PROTOCOL_VERSION, Project, ReadFile, ReadRange, ReadStatus, Repository, Request, Response,
-    ShowFile, Welcome, Worktree, WriteFile,
+    ChangedPath, CreateDirectory, CreateProject, DeleteEntry, DirectoryEntry, Done, EngineError,
+    EntryKind, ErrorCode, FileRange, FileText, FileVersion, Hello, ListDirectory, ListProjects,
+    MAX_OFFSET, MAX_RANGE, OpenFolder, PROTOCOL_VERSION, Project, ReadFile, ReadRange, ReadStatus,
+    RenameEntry, Repository, Request, Response, ShowFile, Welcome, Worktree, WriteFile,
 };
 
 pub use files::TEXT_LIMIT;
@@ -160,6 +161,18 @@ impl Engine {
             Request::WriteFile(write) => Response::Version(self.write_file(write)?),
             Request::ShowFile(show) => Response::Text(self.show_file(show)?),
             Request::ReadRange(read) => Response::Range(self.read_range(read)?),
+            Request::CreateDirectory(create) => {
+                self.create_directory(create)?;
+                Response::Done(Done {})
+            }
+            Request::RenameEntry(rename) => {
+                self.rename_entry(rename)?;
+                Response::Done(Done {})
+            }
+            Request::DeleteEntry(delete) => {
+                self.delete_entry(delete)?;
+                Response::Done(Done {})
+            }
             Request::Shutdown(_) => {
                 return Err(error(
                     ErrorCode::FailedPrecondition,
@@ -561,6 +574,58 @@ impl Engine {
         })
     }
 
+    /// Makes a folder in an opened worktree.
+    ///
+    /// Refuses a name that is there (`conflict`), a folder that is not there
+    /// for it (`notFound`), and each path that [`Engine::read_file`] refuses.
+    pub fn create_directory(&self, request: CreateDirectory) -> Result<(), EngineError> {
+        let root = self.root(&request.worktree)?;
+        let shown = &request.path;
+        let path = files::file_path(shown)?;
+        let _changes = self.changes();
+        files::refuse_git(&root.dir, path, shown)?;
+        entries::create_directory(&root.dir, path, shown)
+    }
+
+    /// Gives a file, a folder, or a symbolic link of an opened worktree a new
+    /// path in it, and never writes over an entry. A change of only the letter
+    /// case works.
+    ///
+    /// Refuses a new path that is another entry (`conflict`), a new path on
+    /// another file system (`failedPrecondition`), an entry that is not there
+    /// (`notFound`), and each path that [`Engine::read_file`] refuses.
+    pub fn rename_entry(&self, request: RenameEntry) -> Result<(), EngineError> {
+        let root = self.root(&request.worktree)?;
+        let from = files::file_path(&request.from)?;
+        let to = files::file_path(&request.to)?;
+        let _changes = self.changes();
+        files::refuse_git(&root.dir, from, &request.from)?;
+        files::refuse_git(&root.dir, to, &request.to)?;
+        entries::rename(
+            &root.dir,
+            &root.path,
+            (from, &request.from),
+            (to, &request.to),
+        )
+    }
+
+    /// Moves a file, a folder, or a symbolic link of an opened worktree to the
+    /// trash of the machine of the engine. It never deletes for good.
+    ///
+    /// Refuses an entry that the trash cannot take (`failedPrecondition`),
+    /// which then stays; an entry that is not there (`notFound`); a worktree
+    /// whose path no longer leads to the folder that was opened
+    /// (`permissionDenied`); and each path that [`Engine::read_file`]
+    /// refuses.
+    pub fn delete_entry(&self, request: DeleteEntry) -> Result<(), EngineError> {
+        let root = self.root(&request.worktree)?;
+        let shown = &request.path;
+        let path = files::file_path(shown)?;
+        let _changes = self.changes();
+        files::refuse_git(&root.dir, path, shown)?;
+        entries::delete(&root.dir, &root.path, path, shown)
+    }
+
     fn changes(&self) -> std::sync::MutexGuard<'_, ()> {
         self.changes
             .lock()
@@ -586,7 +651,7 @@ fn open_dir(path: &Path) -> Result<Dir, EngineError> {
 }
 
 /// Whether a path still leads to the folder of the handle that it opened.
-fn same_folder(dir: &Dir, path: &Path) -> bool {
+pub(crate) fn same_folder(dir: &Dir, path: &Path) -> bool {
     let Ok(handle) = dir.try_clone() else {
         return false;
     };

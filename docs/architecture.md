@@ -423,7 +423,8 @@ Status: `file.read`, `file.write`, and `git.show` are done (M5), in `crates/vvor
 The web UI opens a text file of the Explorer in a tab, saves it with `mod+S` from the version that its edits started from, asks after a `conflict`, asks before a tab with unsaved edits closes, and reads an open file again when the window gets the focus and when its tab shows (Text, rules 6 to 8, and Changes, rule 8).\
 Open changes in the menu of a file tab opens its diff with the text of `HEAD` (Text, rule 10), and Open preview opens the preview of a Markdown file, with its local images.\
 `file.readRange` and the scheme `vvfile` are done (Ranges, rules 1 to 6): an image, a video, or a sound of the Explorer opens in the media viewer.\
-Next (M5): the check of rule 7 of Ranges on each webview, the entries, and the watch; a link with a scheme in the preview does not open yet.
+`directory.create`, `entry.rename`, and `entry.delete` are done in the engine (Entries), in `crates/vvorkflow-engine/src/entries.rs`; the Explorer does not have their menus yet.\
+Next (M5): the menus of the Explorer, the check of rule 7 of Ranges on each webview, and the watch; a link with a scheme in the preview does not open yet.
 
 ## Memory limits
 

@@ -34,6 +34,9 @@ export const methods = {
   'file.write': { params: types.write_file, result: types.file_version },
   'git.show': { params: types.show_file, result: types.file_text },
   'file.readRange': { params: types.read_range, result: types.file_range },
+  'directory.create': { params: types.create_directory, result: types.done },
+  'entry.rename': { params: types.rename_entry, result: types.done },
+  'entry.delete': { params: types.delete_entry, result: types.done },
   shutdown: { params: types.shutdown, result: types.done },
 } as const
 
@@ -204,6 +207,48 @@ export async function mediaUrl(
   })
   const query = new URLSearchParams({ worktree, path, revision })
   return `${convertFileSrc('', 'vvfile')}?${query}`
+}
+
+/**
+ * Makes a folder in an open worktree.
+ *
+ * @throws {EngineRequestError} `conflict` for a name that is there, and
+ *   `notFound` when its folder is not there.
+ */
+export async function createDirectory(
+  worktree: string,
+  path: string,
+): Promise<void> {
+  await request('directory.create', { worktree, path })
+}
+
+/**
+ * Gives a file, a folder, or a link of an open worktree a new path in it. It
+ * never writes over an entry.
+ *
+ * @throws {EngineRequestError} `conflict` for a new path that is another
+ *   entry, and `failedPrecondition` for a new path on another file system.
+ */
+export async function renameEntry(
+  worktree: string,
+  from: string,
+  to: string,
+): Promise<void> {
+  await request('entry.rename', { worktree, from, to })
+}
+
+/**
+ * Moves a file, a folder, or a link of an open worktree to the trash of the
+ * machine of the engine. It never deletes for good.
+ *
+ * @throws {EngineRequestError} `failedPrecondition` when the trash cannot
+ *   take the entry, which then stays.
+ */
+export async function deleteEntry(
+  worktree: string,
+  path: string,
+): Promise<void> {
+  await request('entry.delete', { worktree, path })
 }
 
 /**

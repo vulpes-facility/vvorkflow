@@ -46,6 +46,15 @@ pub enum Request {
     /// Answers a [`FileRange`]: a part of a file of each size.
     #[serde(rename = "file.readRange")]
     ReadRange(ReadRange),
+    /// Makes a folder. Answers [`Done`].
+    #[serde(rename = "directory.create")]
+    CreateDirectory(CreateDirectory),
+    /// Gives an entry a new path in its worktree. Answers [`Done`].
+    #[serde(rename = "entry.rename")]
+    RenameEntry(RenameEntry),
+    /// Moves an entry to the trash. Answers [`Done`].
+    #[serde(rename = "entry.delete")]
+    DeleteEntry(DeleteEntry),
     /// Stops the engine process. Answers [`Done`], then the process stops.
     /// It is valid before `hello`, and its shape never changes, so that each
     /// app can stop an engine of an older version.
@@ -328,6 +337,39 @@ pub struct FileRange {
     pub revision: String,
 }
 
+/// Makes a folder in a worktree.
+#[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct CreateDirectory {
+    /// The absolute path of the worktree, as `folder.open` answered it.
+    pub worktree: String,
+    /// The new folder, relative to the worktree, with `/` between the names.
+    pub path: String,
+}
+
+/// Gives a file, a folder, or a symbolic link a new path in its worktree.
+#[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct RenameEntry {
+    /// The absolute path of the worktree, as `folder.open` answered it.
+    pub worktree: String,
+    /// The entry, relative to the worktree.
+    pub from: String,
+    /// The new path, relative to the worktree.
+    pub to: String,
+}
+
+/// Moves a file, a folder, or a symbolic link to the trash of the machine of
+/// the engine.
+#[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct DeleteEntry {
+    /// The absolute path of the worktree, as `folder.open` answered it.
+    pub worktree: String,
+    /// The entry, relative to the worktree.
+    pub path: String,
+}
+
 /// A refused or failed request.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
@@ -389,6 +431,9 @@ pub fn schema() -> schemars::Schema {
         file_version: FileVersion,
         read_range: ReadRange,
         file_range: FileRange,
+        create_directory: CreateDirectory,
+        rename_entry: RenameEntry,
+        delete_entry: DeleteEntry,
         engine_error: EngineError,
     }
     let mut schema = schemars::generate::SchemaSettings::draft2020_12()
