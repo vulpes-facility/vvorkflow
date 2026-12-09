@@ -163,7 +163,7 @@ test('a new version that equals the content clears the dirty state, and is no co
     .toEqual(['dirty:true', `save:${saved}`, 'dirty:false'])
 })
 
-test('typing after a save, and then the saved version, is a conflict until the content is equal', async ({
+test('typing after a save, and then the saved version, keeps the new edits unsaved with no conflict', async ({
   page,
 }) => {
   await open(page, 'harness')
@@ -172,22 +172,13 @@ test('typing after a save, and then the saved version, is a conflict until the c
   await page.keyboard.type('x')
   const saved = (await save(page)) ?? ''
   await page.keyboard.type('y')
-  // The save came back with a new version, after more typing.
+  // The save came back with a new version, after more typing: it is the
+  // answer to that save, and the typing after it stays unsaved.
   await setText(page, saved, '2')
-  await expect
-    .poll(() => calls(page))
-    .toEqual(['dirty:true', `save:${saved}`, 'conflict:true'])
-  // The content is equal to the disk text again: the conflict ends.
   await page.keyboard.press('Backspace')
   await expect
     .poll(() => calls(page))
-    .toEqual([
-      'dirty:true',
-      `save:${saved}`,
-      'conflict:true',
-      'dirty:false',
-      'conflict:false',
-    ])
+    .toEqual(['dirty:true', `save:${saved}`, 'dirty:false'])
 })
 
 test('revert() replaces the content with the last text, and ends the conflict', async ({

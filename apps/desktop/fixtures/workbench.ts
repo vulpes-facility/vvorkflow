@@ -80,4 +80,5 @@ export const windowControls: WindowControls = {
     listener(false)
     return () => {}
   },
+  guardClose: () => () => {},
 }

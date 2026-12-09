@@ -1,0 +1,196 @@
+//! The entries of a worktree (`docs/architecture.md`, "Files", "Entries"):
+//! a new folder, a rename that never writes over an entry, and a delete that
+//! moves the entry to the trash of the machine.
+//!
+//! On Unix, a rename goes through the handles of the two folders. The trash,
+//! and a rename on Windows, take paths: the engine then makes the path of
+//! the entry from the folders that its handles reach, just after it checked
+//! that the path of the worktree still leads to the handle of the worktree
+//! (`docs/conventions/engine.md`, rules 4, 5, and 8).
+
+#[cfg(unix)]
+use std::ffi::OsStr;
+use std::io;
+use std::path::{Path, PathBuf};
+
+use cap_std::fs::Dir;
+use vvorkflow_protocol::{EngineError, ErrorCode};
+
+use crate::{error, io_error, same_folder};
+
+/// Makes a folder. Refuses a name that is there (`conflict`) and a folder
+/// that is not there for it (`notFound`).
+pub(crate) fn create_directory(dir: &Dir, path: &Path, shown: &str) -> Result<(), EngineError> {
+    dir.create_dir(path).map_err(|made| match made.kind() {
+        io::ErrorKind::AlreadyExists => {
+            error(ErrorCode::Conflict, format!("{shown} is there already."))
+        }
+        _ => io_error(made, shown),
+    })
+}
+
+/// The folder of an entry, through the handle of the worktree, and the name
+/// of the entry in it.
+#[cfg(unix)]
+fn folder_of<'a>(dir: &Dir, path: &'a Path, shown: &str) -> Result<(Dir, &'a OsStr), EngineError> {
+    let name = path
+        .file_name()
+        .ok_or_else(|| error(ErrorCode::InvalidArgument, format!("{shown} has no name.")))?;
+    let folder = match path.parent() {
+        Some(parent) if !parent.as_os_str().is_empty() => dir.open_dir(parent),
+        _ => dir.try_clone(),
+    };
+    Ok((folder.map_err(|error| io_error(error, shown))?, name))
+}
+
+/// The path of an entry on the machine, from the folders that the handle of
+/// the worktree reaches, with no link in them. Refuses a worktree whose path
+/// no longer leads to its handle (`permissionDenied`).
+fn system_path(dir: &Dir, root: &Path, path: &Path, shown: &str) -> Result<PathBuf, EngineError> {
+    let name = path
+        .file_name()
+        .ok_or_else(|| error(ErrorCode::InvalidArgument, format!("{shown} has no name.")))?;
+    let folder = match path.parent() {
+        Some(parent) if !parent.as_os_str().is_empty() => dir
+            .canonicalize(parent)
+            .map_err(|error| io_error(error, shown))?,
+        _ => PathBuf::new(),
+    };
+    if !same_folder(dir, root) {
+        return Err(error(
+            ErrorCode::PermissionDenied,
+            format!("{} is no longer the open folder.", root.display()),
+        ));
+    }
+    Ok(root.join(folder).join(name))
+}
+
+fn conflict(shown: &str) -> EngineError {
+    error(ErrorCode::Conflict, format!("{shown} is another entry."))
+}
+
+fn other_system(shown: &str) -> EngineError {
+    error(
+        ErrorCode::FailedPrecondition,
+        format!("{shown} is on another file system: the engine does not copy and delete."),
+    )
+}
+
+/// Gives an entry a new path, with an operation that cannot write over an
+/// entry: the link itself for a symbolic link. A change of only the letter
+/// case of a name works. Refuses a new path that is another entry
+/// (`conflict`), a new path on another file system (`failedPrecondition`),
+/// and an entry that is not there (`notFound`).
+#[cfg(unix)]
+pub(crate) fn rename(
+    dir: &Dir,
+    _root: &Path,
+    from: (&Path, &str),
+    to: (&Path, &str),
+) -> Result<(), EngineError> {
+    use rustix::fs::{AtFlags, RenameFlags, renameat, renameat_with, statat};
+    use rustix::io::Errno;
+
+    let (from_folder, from_name) = folder_of(dir, from.0, from.1)?;
+    let (to_folder, to_name) = folder_of(dir, to.0, to.1)?;
+    let renamed = renameat_with(
+        &from_folder,
+        from_name,
+        &to_folder,
+        to_name,
+        RenameFlags::NOREPLACE,
+    );
+    let result = match renamed {
+        // On a file system that ignores the letter case, the new name of a
+        // change of case is the entry itself.
+        Err(Errno::EXIST) => {
+            let entry = |folder: &Dir, name: &OsStr| {
+                statat(folder, name, AtFlags::SYMLINK_NOFOLLOW)
+                    .map(|stat| (stat.st_dev, stat.st_ino))
+            };
+            match (entry(&from_folder, from_name), entry(&to_folder, to_name)) {
+                (Ok(old), Ok(new)) if old == new => {
+                    renameat(&from_folder, from_name, &to_folder, to_name)
+                }
+                _ => Err(Errno::EXIST),
+            }
+        }
+        other => other,
+    };
+    result.map_err(|failed| match failed {
+        Errno::EXIST | Errno::NOTEMPTY => conflict(to.1),
+        Errno::XDEV => other_system(to.1),
+        Errno::NOENT => error(ErrorCode::NotFound, format!("{} does not exist.", from.1)),
+        Errno::INVAL => error(
+            ErrorCode::InvalidArgument,
+            format!("{} cannot move into itself.", from.1),
+        ),
+        _ => io_error(failed.into(), from.1),
+    })
+}
+
+/// Gives an entry a new path, with `MoveFileExW` and no flag, which never
+/// writes over an entry or copies to another volume, and moves a link
+/// itself. Refuses as the rename on Unix does.
+#[cfg(windows)]
+pub(crate) fn rename(
+    dir: &Dir,
+    root: &Path,
+    from: (&Path, &str),
+    to: (&Path, &str),
+) -> Result<(), EngineError> {
+    use std::os::windows::ffi::OsStrExt;
+    use windows_sys::Win32::Foundation::{
+        ERROR_ALREADY_EXISTS, ERROR_FILE_EXISTS, ERROR_FILE_NOT_FOUND, ERROR_NOT_SAME_DEVICE,
+        ERROR_PATH_NOT_FOUND,
+    };
+    use windows_sys::Win32::Storage::FileSystem::MoveFileExW;
+
+    let old = system_path(dir, root, from.0, from.1)?;
+    let new = system_path(dir, root, to.0, to.1)?;
+    let wide = |path: &Path| {
+        path.as_os_str()
+            .encode_wide()
+            .chain(std::iter::once(0))
+            .collect::<Vec<u16>>()
+    };
+    let (old_wide, new_wide) = (wide(&old), wide(&new));
+    // SAFETY: both are paths that end with a NUL, and live during the call.
+    if unsafe { MoveFileExW(old_wide.as_ptr(), new_wide.as_ptr(), 0) } != 0 {
+        return Ok(());
+    }
+    let failed = io::Error::last_os_error();
+    Err(match failed.raw_os_error().map(|code| code as u32) {
+        Some(ERROR_ALREADY_EXISTS | ERROR_FILE_EXISTS) => conflict(to.1),
+        Some(ERROR_NOT_SAME_DEVICE) => other_system(to.1),
+        Some(ERROR_FILE_NOT_FOUND | ERROR_PATH_NOT_FOUND) => {
+            error(ErrorCode::NotFound, format!("{} does not exist.", from.1))
+        }
+        _ => io_error(failed, from.1),
+    })
+}
+
+/// Moves an entry to the trash of the machine: the freedesktop trash on
+/// Linux, also with no desktop, the Trash on macOS, and the Recycle Bin on
+/// Windows. A link moves itself, and not its target. Refuses an entry that
+/// is not there (`notFound`), and an entry that the trash cannot take
+/// (`failedPrecondition`), which then stays.
+pub(crate) fn delete(dir: &Dir, root: &Path, path: &Path, shown: &str) -> Result<(), EngineError> {
+    dir.symlink_metadata(path)
+        .map_err(|error| io_error(error, shown))?;
+    let entry = system_path(dir, root, path, shown)?;
+    #[allow(unused_mut)]
+    let mut trash = trash::TrashContext::default();
+    #[cfg(target_os = "macos")]
+    {
+        use trash::macos::{DeleteMethod, TrashContextExtMacos};
+        // The file manager of the system, which needs no Finder.
+        trash.set_delete_method(DeleteMethod::NsFileManager);
+    }
+    trash.delete(&entry).map_err(|failed| {
+        error(
+            ErrorCode::FailedPrecondition,
+            format!("The trash cannot take {shown}: {failed}."),
+        )
+    })
+}

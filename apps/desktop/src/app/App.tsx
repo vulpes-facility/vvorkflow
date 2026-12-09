@@ -1,12 +1,13 @@
 import { useCallback, useEffect, useMemo } from 'react'
 import { WorkbenchPage } from '@/pages/workbench'
-import { currentWindowControls } from '@/shared/api'
+import { currentWindowControls, isTauri } from '@/shared/api'
 import {
   applyColorScheme,
   detectPlatform,
   useSystemColorScheme,
 } from '@/shared/lib'
 import { useEngineExplorer } from './engine-explorer'
+import { engineFiles } from './engine-files'
 import { useEngineProjects } from './engine-projects'
 import { useEngineTerminals } from './engine-terminals'
 
@@ -50,6 +51,7 @@ export function App() {
       }
       repositories={repositories}
       explorer={explorer}
+      files={isTauri() ? engineFiles : undefined}
       onOpenFolder={onOpenFolder}
       terminals={terminals}
       onNewTerminal={newTerminal}

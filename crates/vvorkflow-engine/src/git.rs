@@ -1,8 +1,9 @@
 //! The git command line: the engine runs git and reads its porcelain output,
 //! which git keeps stable for scripts.
 
+use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Stdio};
 
 use vvorkflow_protocol::{ChangedPath, EngineError, ErrorCode, GitStatus};
 
@@ -53,6 +54,14 @@ pub fn git_dir(worktree: &Path) -> Result<PathBuf, EngineError> {
     Ok(line_path(&output))
 }
 
+/// The common directory of the repository of a worktree, which holds the
+/// references of each worktree.
+pub fn common_dir(git_dir: &Path, worktree: &Path) -> Result<PathBuf, EngineError> {
+    let arguments = ["rev-parse", "--path-format=absolute", "--git-common-dir"];
+    let output = run(in_worktree(git_dir, worktree).args(arguments), &arguments)?;
+    Ok(line_path(&output))
+}
+
 /// The worktrees of the repository of `top`, the main worktree first, each
 /// with its branch. A bare repository has no files, so it is left out.
 pub fn worktrees(top: &Path) -> Result<Vec<(PathBuf, Option<String>)>, EngineError> {
@@ -86,6 +95,116 @@ pub fn worktrees(top: &Path) -> Result<Vec<(PathBuf, Option<String>)>, EngineErr
     Ok(list)
 }
 
+/// Git with the git directory and the worktree of an opened folder, so that
+/// it does not look for a repository on its own.
+fn in_worktree(git_dir: &Path, worktree: &Path) -> Command {
+    let mut command = Command::new("git");
+    command
+        .arg("--git-dir")
+        .arg(git_dir)
+        .arg("--work-tree")
+        .arg(worktree)
+        .arg("-C")
+        .arg(worktree);
+    command
+}
+
+fn failed(message: String) -> EngineError {
+    EngineError {
+        code: ErrorCode::FailedPrecondition,
+        message,
+    }
+}
+
+/// The bytes of a file in the commit `HEAD` of a worktree, as git keeps them,
+/// with no filter: at most `limit` bytes.
+///
+/// Refuses a path that is not a file in that commit, and a repository with
+/// no commit (`notFound`), and a larger file (`tooLarge`) before it reads
+/// the bytes.
+pub fn show(
+    git_dir: &Path,
+    worktree: &Path,
+    path: &str,
+    limit: usize,
+) -> Result<Vec<u8>, EngineError> {
+    let absent = || EngineError {
+        code: ErrorCode::NotFound,
+        message: format!("{path} is not in the commit HEAD."),
+    };
+    // `HEAD:<path>` names the exact path from the root of the tree, with no
+    // pattern. With `--quiet`, a name that does not resolve exits with 1.
+    let name = format!("HEAD:{path}");
+    let arguments = ["rev-parse", "--verify", "--quiet", name.as_str()];
+    let found = in_worktree(git_dir, worktree)
+        .args(arguments)
+        .output()
+        .map_err(|error| failed(format!("The engine cannot run git: {error}")))?;
+    match found.status.code() {
+        Some(0) => {}
+        Some(1) => return Err(absent()),
+        _ => {
+            return Err(failed(format!(
+                "git rev-parse failed: {}",
+                String::from_utf8_lossy(&found.stderr).trim()
+            )));
+        }
+    }
+    let object = String::from_utf8_lossy(&found.stdout).trim().to_owned();
+
+    // One object: its type and its size come before its bytes.
+    let mut child = in_worktree(git_dir, worktree)
+        .args(["cat-file", "--batch"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .map_err(|error| failed(format!("The engine cannot run git: {error}")))?;
+    let read = (|| {
+        let mut input = child
+            .stdin
+            .take()
+            .ok_or_else(|| failed("No input.".to_owned()))?;
+        let output = child
+            .stdout
+            .take()
+            .ok_or_else(|| failed("No output.".to_owned()))?;
+        let lost = |error: std::io::Error| failed(format!("git cat-file failed: {error}"));
+        input
+            .write_all(format!("{object}\n").as_bytes())
+            .map_err(lost)?;
+        // The end of the input ends git after this object.
+        drop(input);
+        let mut output = BufReader::new(output);
+        let mut header = String::new();
+        output.read_line(&mut header).map_err(lost)?;
+        // `<object> blob <size>`, or `<object> missing` for an object that is
+        // not there, such as the commit of a submodule.
+        let mut fields = header.split_whitespace().skip(1);
+        let (Some("blob"), Some(size)) = (fields.next(), fields.next()) else {
+            return Err(absent());
+        };
+        let size: usize = size
+            .parse()
+            .map_err(|_| failed(format!("git cat-file answered {}.", header.trim())))?;
+        if size > limit {
+            return Err(EngineError {
+                code: ErrorCode::TooLarge,
+                message: format!("{path} in the commit HEAD is larger than 4 MiB."),
+            });
+        }
+        let mut bytes = vec![0; size];
+        output.read_exact(&mut bytes).map_err(lost)?;
+        Ok(bytes)
+    })();
+    // Git stops when it finds no more input; a refused file stops it at once.
+    if read.is_err() {
+        let _ = child.kill();
+    }
+    let _ = child.wait();
+    read
+}
+
 /// The changed, untracked, conflicted, and ignored paths of a worktree. Git
 /// runs with the git directory and the worktree of the opened folder, so it
 /// does not look for a repository on its own.
@@ -97,17 +216,7 @@ pub fn status(git_dir: &Path, worktree: &Path) -> Result<Vec<ChangedPath>, Engin
         "--untracked-files=normal",
         "--ignored=matching",
     ];
-    let output = run(
-        Command::new("git")
-            .arg("--git-dir")
-            .arg(git_dir)
-            .arg("--work-tree")
-            .arg(worktree)
-            .arg("-C")
-            .arg(worktree)
-            .args(arguments),
-        &arguments,
-    )?;
+    let output = run(in_worktree(git_dir, worktree).args(arguments), &arguments)?;
     let mut list = Vec::new();
     let mut fields = output.split(|byte| *byte == 0);
     while let Some(field) = fields.next() {
