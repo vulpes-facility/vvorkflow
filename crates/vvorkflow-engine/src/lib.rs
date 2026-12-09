@@ -670,8 +670,9 @@ impl Engine {
     /// path in it, and never writes over an entry. A change of only the letter
     /// case works.
     ///
-    /// Refuses a new path that is another entry (`conflict`), a new path on
-    /// another file system (`failedPrecondition`), an entry that is not there
+    /// Refuses a new path that is another entry (`conflict`), a folder that
+    /// moves into itself (`invalidArgument`), a new path on another file
+    /// system (`failedPrecondition`), an entry that is not there
     /// (`notFound`), and each path that [`Engine::read_file`] refuses.
     pub fn rename_entry(&self, request: RenameEntry) -> Result<(), EngineError> {
         let root = self.root(&request.worktree)?;
