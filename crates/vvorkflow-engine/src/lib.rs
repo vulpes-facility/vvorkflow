@@ -8,6 +8,7 @@
 mod entries;
 mod files;
 mod git;
+pub mod watch;
 
 use std::collections::BTreeMap;
 use std::ffi::OsString;
@@ -109,6 +110,8 @@ struct Root {
 pub struct Engine {
     projects: Projects,
     roots: Mutex<BTreeMap<PathBuf, Arc<Root>>>,
+    /// The watches of the worktrees.
+    watches: watch::Watches,
     /// Held for each write of a file, and for the check and the open of each
     /// path of a file: so two writes cannot both pass the check of one file,
     /// and no request of a client changes an entry between the check of a
@@ -140,6 +143,7 @@ impl Engine {
                 path: projects_root.to_path_buf(),
             },
             roots: Mutex::default(),
+            watches: watch::Watches::default(),
             changes: Mutex::default(),
         })
     }
@@ -624,6 +628,53 @@ impl Engine {
         let _changes = self.changes();
         files::refuse_git(&root.dir, path, shown)?;
         entries::delete(&root.dir, &root.path, path, shown)
+    }
+
+    /// Adds a client to the watch of an opened worktree
+    /// (`docs/architecture.md`, "Files", "Changes"): each change of the
+    /// worktree waits for the client in [`Engine::take_changes`], and calls
+    /// `wake`. It is safe to repeat.
+    ///
+    /// Refuses a worktree that is not open (`permissionDenied`). A watch that
+    /// the system refuses goes to the log, and the client then gets no change.
+    pub fn watch_worktree(
+        &self,
+        worktree: &str,
+        client: watch::ClientId,
+        wake: watch::Waker,
+    ) -> Result<(), EngineError> {
+        let root = self.root(worktree)?;
+        let git = root.git_dir.as_ref().map(|git_dir| {
+            let common = git::common_dir(git_dir, &root.path).unwrap_or_else(|_| git_dir.clone());
+            (git_dir.clone(), common)
+        });
+        let spot = watch::Spot {
+            worktree: display(&root.path),
+            root: root.path.clone(),
+            dir: root
+                .dir
+                .try_clone()
+                .map_err(|error| io_error(error, worktree))?,
+            git,
+        };
+        self.watches.watch(spot, client, wake);
+        Ok(())
+    }
+
+    /// Removes a client from the watch of a worktree. It is safe to repeat.
+    pub fn unwatch_worktree(&self, worktree: &str, client: watch::ClientId) {
+        self.watches.unwatch(worktree, client);
+    }
+
+    /// Removes a client from each watch, as at the end of its connection.
+    pub fn forget_watches(&self, client: watch::ClientId) {
+        self.watches.forget(client);
+    }
+
+    /// Takes the changes of the worktrees that wait for a client: at most one
+    /// for each worktree.
+    pub fn take_changes(&self, client: watch::ClientId) -> Vec<watch::Change> {
+        self.watches.take(client)
     }
 
     fn changes(&self) -> std::sync::MutexGuard<'_, ()> {

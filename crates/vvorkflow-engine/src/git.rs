@@ -54,6 +54,14 @@ pub fn git_dir(worktree: &Path) -> Result<PathBuf, EngineError> {
     Ok(line_path(&output))
 }
 
+/// The common directory of the repository of a worktree, which holds the
+/// references of each worktree.
+pub fn common_dir(git_dir: &Path, worktree: &Path) -> Result<PathBuf, EngineError> {
+    let arguments = ["rev-parse", "--path-format=absolute", "--git-common-dir"];
+    let output = run(in_worktree(git_dir, worktree).args(arguments), &arguments)?;
+    Ok(line_path(&output))
+}
+
 /// The worktrees of the repository of `top`, the main worktree first, each
 /// with its branch. A bare repository has no files, so it is left out.
 pub fn worktrees(top: &Path) -> Result<Vec<(PathBuf, Option<String>)>, EngineError> {

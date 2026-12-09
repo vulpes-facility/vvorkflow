@@ -424,7 +424,8 @@ The web UI opens a text file of the Explorer in a tab, saves it with `mod+S` fro
 Open changes in the menu of a file tab opens its diff with the text of `HEAD` (Text, rule 10), and Open preview opens the preview of a Markdown file, with its local images.\
 `file.readRange` and the scheme `vvfile` are done (Ranges, rules 1 to 6): an image, a video, or a sound of the Explorer opens in the media viewer.\
 `directory.create`, `entry.rename`, and `entry.delete` are done (Entries), in `crates/vvorkflow-engine/src/entries.rs`: the menu of a row of the Explorer makes a file or a folder, renames an entry, and moves it to the trash, after a question.\
-Next (M5): the watch, and the check of rule 7 of Ranges on each webview; a link with a scheme in the preview does not open yet.
+The watch of the engine is done (Changes, rules 2 to 5), in `crates/vvorkflow-engine/src/watch.rs`, as a Rust interface: a client watches a worktree, and takes its changes when the engine wakes it.\
+Next (M5): `worktree.watch`, `worktree.unwatch`, and the event `worktree.changed` in the protocol, which need the events of M4, and the reads of the web UI after them (Changes, rules 1, 6, and 7); the check of rule 7 of Ranges on each webview; a link with a scheme in the preview does not open yet.
 
 ## Memory limits
 
