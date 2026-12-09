@@ -23,6 +23,7 @@ import {
 } from '@/shared/ui'
 import { CloseGuardContext } from '../../model/close-guard'
 import { TabActions } from '../../model/tab-actions'
+import type { Reveal } from '../editor/reveal'
 
 /** The parameters of an editor panel that its tab reads. */
 export interface EditorTabParams {
@@ -34,6 +35,8 @@ export interface EditorTabParams {
   worktree?: string
   /** The path of a file or a diff panel, relative to its worktree. */
   path?: string
+  /** A match to select in a file panel, such as a match of the search. */
+  reveal?: Reveal
 }
 
 /** A tab of the editor area: the icon, the title, and a close icon for the pointer. */

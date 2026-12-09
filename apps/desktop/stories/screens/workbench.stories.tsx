@@ -231,6 +231,18 @@ export const Files: Story = {
   },
 }
 
+/**
+ * The Search view with the matches of a query, which the screen capture
+ * types, in the sample files.
+ */
+export const Search: Story = { ...Files }
+
+/** The same view in the light theme. */
+export const SearchLight: Story = {
+  ...Files,
+  globals: { colorScheme: 'light' },
+}
+
 /** The same Explorer in the light theme. */
 export const ExplorerLight: Story = {
   args: { repositories, expandedPaths },

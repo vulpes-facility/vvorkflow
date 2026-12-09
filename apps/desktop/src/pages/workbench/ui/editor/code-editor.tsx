@@ -22,6 +22,7 @@ import {
   type Kit,
 } from './editor-kit'
 import { keepScroll } from './keep-scroll'
+import { revealMatch, type Reveal } from './reveal'
 import { TextSession, type SaveText } from './text-session'
 
 /** What the owner of an editor can ask of it. */
@@ -37,6 +38,8 @@ export interface EditorHandle {
    * call of `onSave`. Returns undefined while an IME composition is open.
    */
   take(): SaveText | undefined
+  /** Selects a match, scrolls to it, and takes the focus. */
+  reveal(match: Reveal): void
 }
 
 /** The props of the code editor. */
@@ -131,6 +134,9 @@ export function CodeEditor({
     },
     take() {
       return view.current ? session.current.take(view.current) : undefined
+    },
+    reveal(match) {
+      if (view.current) revealMatch(view.current, match)
     },
   }))
 

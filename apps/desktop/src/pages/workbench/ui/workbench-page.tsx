@@ -40,9 +40,11 @@ import { SideBar } from './side-bar/side-bar'
 import { NameDialog } from './name-dialog/name-dialog'
 import { StopEngineDialog } from './stop-engine/stop-engine-dialog'
 import { EnginesDialog } from './engines/engines-dialog'
+import { SearchView } from './search/search-view'
 import { currentEngineName, type EngineSource } from '../model/engines'
 import { TerminalView } from './terminal/terminal-view'
 import { FileView } from './file/file-view'
+import type { Reveal } from './editor/reveal'
 import { MarkdownFile } from './file/markdown-file'
 import { MediaFile } from './file/media-file'
 import { mediaKind } from '../model/media'
@@ -290,8 +292,13 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
     views.find((candidate) => candidate.id === view) ?? views[0]
   const explorer = props.explorer
   const hasTree = Boolean(explorer) && (repositories?.length ?? 0) > 0
-  // A tree takes the focus itself, so its scroll area is not a second tab stop.
-  const contentFocusable = !(view === 'explorer' && hasTree)
+  const searchText = hasTree ? explorer?.searchText : undefined
+  // A tree and the search take the focus themselves, so their scroll area is
+  // not a second tab stop.
+  const contentFocusable = !(
+    (view === 'explorer' && hasTree) ||
+    (view === 'search' && searchText)
+  )
   useFocusRescue(root, { sideBarOpen, drawer, view, contentFocusable })
   // While a terminal has the focus, the status bar tells the way out of it.
   const [terminalFocused, setTerminalFocused] = useState(false)
@@ -320,9 +327,29 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
             )}
           </EmptyState>
         ))}
-      {view === 'search' && (
-        <EmptyState icon={Search} title="Nothing to search" />
-      )}
+      {view === 'search' &&
+        (searchText ? (
+          <SearchView
+            worktrees={(repositories ?? []).flatMap(({ worktrees }) =>
+              worktrees.map(({ path }) => ({
+                path,
+                name: path.split('/').at(-1) ?? path,
+              })),
+            )}
+            search={searchText}
+            onOpenMatch={(worktree, { path, line, column, length }) => {
+              if (props.files && editor.current)
+                openFile(editor.current, worktree, path, 'file', {
+                  line,
+                  column,
+                  length,
+                  at: Date.now(),
+                })
+            }}
+          />
+        ) : (
+          <EmptyState icon={Search} title="Nothing to search" />
+        ))}
     </>
   )
   const sideBar = (
@@ -618,6 +645,7 @@ function FilePanel({
       platform={props.platform}
       panel={api}
       guard={guard}
+      reveal={params.reveal}
       diff={params.kind === 'diff'}
     />
   )
@@ -644,15 +672,17 @@ function openFile(
   worktree: string,
   path: string,
   kind: 'file' | 'diff' | 'preview' = 'file',
+  reveal?: Reveal,
 ) {
   const id = `${kind}\0${worktree}\0${path}`
   const open = api.getPanel(id)
   if (open) {
+    if (reveal) open.api.updateParameters({ reveal })
     open.api.setActive()
     return
   }
   const name = path.split('/').at(-1) ?? path
-  const params: EditorTabParams = { kind, worktree, path }
+  const params: EditorTabParams = { kind, worktree, path, reveal }
   api.addPanel({
     id,
     component: kind,

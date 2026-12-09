@@ -8,6 +8,7 @@ import {
   type ExplorerRepository,
   type ExplorerSource,
   type GitStatus,
+  type SearchMatch,
 } from '../src/pages/workbench'
 
 /** A sample file or folder: the whole tree at once, as the engine never sends it. */
@@ -173,7 +174,10 @@ export function sampleRepositories(
  * The id stays the same for new samples, so the queries keep their answers
  * until they read again.
  */
-export function sampleSource(original: SampleRepository[]): ExplorerSource {
+export function sampleSource(
+  original: SampleRepository[],
+  read?: (worktree: string, path: string) => Promise<{ text: string }>,
+): ExplorerSource {
   const samples = structuredClone(original)
   const worktree = (path: string) =>
     samples
@@ -215,8 +219,52 @@ export function sampleSource(original: SampleRepository[]): ExplorerSource {
       action()
       resolve()
     })
+  /** The paths of the files of a worktree, in the order of the tree. */
+  const filesOf = (entries: SampleEntry[], prefix = ''): string[] =>
+    entries.flatMap((entry) =>
+      entry.kind === 'file'
+        ? [prefix + entry.name]
+        : filesOf(entry.children, `${prefix}${entry.name}/`),
+    )
+  /** The search of the engine, on the texts of `read`, with no limit. */
+  const searchText: ExplorerSource['searchText'] = async (
+    path,
+    query,
+    { matchCase, wholeWord, regex },
+  ) => {
+    let pattern = regex ? query : query.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+    if (wholeWord) pattern = `\\b(?:${pattern})\\b`
+    let matcher: RegExp
+    try {
+      matcher = new RegExp(pattern, matchCase ? 'g' : 'gi')
+    } catch (error) {
+      throw new Error(`The query is not a valid expression: ${String(error)}`)
+    }
+    const matches: SearchMatch[] = []
+    for (const file of filesOf(worktree(path)?.children ?? [])) {
+      const text = await read!(path, file).then(
+        ({ text }) => text,
+        () => '',
+      )
+      text.split('\n').forEach((line, index) => {
+        for (const found of line.matchAll(matcher)) {
+          if (!found[0]) continue
+          matches.push({
+            path: file,
+            line: index + 1,
+            column: found.index,
+            preview: line,
+            start: found.index,
+            length: found[0].length,
+          })
+        }
+      })
+    }
+    return { matches, truncated: false }
+  }
   return {
     id: 'sample',
+    searchText: read && searchText,
     listDirectory: (path, relative) =>
       Promise.resolve(
         (entriesOf(path, relative) ?? []).map(

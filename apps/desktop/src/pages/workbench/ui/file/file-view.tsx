@@ -12,6 +12,7 @@ import {
 } from '../editor/code-editor'
 import { DiffEditor } from '../editor/diff-editor'
 import { ConflictDialog } from './conflict-dialog'
+import type { Reveal } from '../editor/reveal'
 
 interface FileViewProps {
   source: FileSource
@@ -25,6 +26,8 @@ interface FileViewProps {
   guard: CloseGuard
   /** Shows the file as a diff with its text in the commit `HEAD`. */
   diff?: boolean
+  /** A match to select when the text shows, such as a match of the search. */
+  reveal?: Reveal
 }
 
 /**
@@ -42,6 +45,7 @@ export function FileView({
   panel,
   guard,
   diff = false,
+  reveal,
 }: FileViewProps) {
   const file = useOpenFile(source, worktree, path, diff)
   const { reread, save } = file
@@ -57,6 +61,16 @@ export function FileView({
   }, [panel, reread])
 
   useEffect(() => () => guard.mark(panel.id, undefined), [guard, panel.id])
+
+  // A match shows once the editor has the text; the same match again shows
+  // again, with a new `at`.
+  const shown = useRef<number | undefined>(undefined)
+  const ready = file.disk !== undefined
+  useEffect(() => {
+    if (!reveal || !ready || shown.current === reveal.at) return
+    shown.current = reveal.at
+    editor.current?.reveal(reveal)
+  }, [reveal, ready])
 
   // The user drops the edits: the editor takes the text of a new read.
   const takeDisk = () => {

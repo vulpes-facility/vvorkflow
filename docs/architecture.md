@@ -521,7 +521,7 @@ Next (M6): the check of the credential store and of a real SSH tunnel in the des
 The browser panel is a child webview of Tauri 2 multiwebview ([Decisions](core-values.md#decisions)).\
 Its rules come with its implementation, with the API of the multiwebview of the Tauri version then, because that API is not stable.
 
-Status: planned (M7).
+Status: the search is done (M7), in `crates/vvorkflow-engine/src/search.rs` and `apps/desktop/src/pages/workbench/ui/search/`; the command palette, the settings, and the browser panel are next.
 
 ## Memory limits
 

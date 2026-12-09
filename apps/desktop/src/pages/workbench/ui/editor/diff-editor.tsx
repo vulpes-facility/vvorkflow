@@ -27,6 +27,7 @@ import {
   type LineSeparator,
 } from '../../model/editor-text'
 import { editorHint, type CodeEditorProps } from './code-editor'
+import { revealMatch } from './reveal'
 import { openSearchPanelQuietly } from './search-panel'
 import {
   accessExtension,
@@ -157,6 +158,9 @@ export function DiffEditor({
       return handle.current
         ? session.current.take(handle.current.main)
         : undefined
+    },
+    reveal(match) {
+      if (handle.current) revealMatch(handle.current.main, match)
     },
   }))
 
