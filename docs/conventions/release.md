@@ -1,16 +1,17 @@
 # Release
 
 The project releases the desktop app by the procedure of `desktop-release.md` of the `vulpes-conventions` plugin.\
-This file gives the decisions of the owner, which the owner made on 2026-12-09, and the rules that come from them.
+This file gives the decisions of the owner, which the owner made on 2026-12-09 and 2026-12-10, and the rules that come from them.
 
-| Item                         | Decision                                                                               |
-| ---------------------------- | -------------------------------------------------------------------------------------- |
-| Target operating systems     | macOS on Apple silicon, Windows on x64, and Linux on x64                               |
-| Distribution                 | Only to the owner                                                                      |
-| App identifier               | `io.github.vulpes-facility.vvorkflow`, which MUST NOT change                           |
-| Packaging formats            | `.dmg` for macOS, NSIS for Windows, and `.deb` for Linux                               |
-| Signing on macOS and Windows | None, because the distribution does not go past the owner                              |
-| Update channel               | GitHub Releases, with the updater of Tauri, which verifies the signature of the update |
+| Item                     | Decision                                                                                 |
+| ------------------------ | ---------------------------------------------------------------------------------------- |
+| Target operating systems | macOS on Apple silicon, Windows on x64, and Linux on x64                                 |
+| Distribution             | Only to the owner                                                                        |
+| App identifier           | `io.github.vulpes-facility.vvorkflow`, which MUST NOT change                             |
+| Packaging formats        | `.dmg` for macOS, NSIS for Windows, and `.deb` for Linux                                 |
+| Signing on macOS         | An ad-hoc signature of the whole app, with no certificate and no Apple Developer account |
+| Signing on Windows       | None, because the distribution does not go past the owner                                |
+| Update channel           | GitHub Releases, with the updater of Tauri, which verifies the signature of the update   |
 
 1. release-please makes the version, the tag `v<version>`, `CHANGELOG.md`, and the release, from the Conventional Commits on `main`.\
    It writes the version in `apps/desktop/src-tauri/tauri.conf.json`, which is the version of the app and of its updates.\
@@ -28,5 +29,8 @@ This file gives the decisions of the owner, which the owner made on 2026-12-09, 
    When one is there, the status bar tells its version; the user installs it after the question for unsaved edits, and the app starts again.\
    On Linux, the updater installs the `.deb` with `dpkg`, so the system asks for the password of an administrator.
 6. A local `pnpm bundle` makes the packages of the computer, with no updater signature.
-7. Known limits: there is no package for an Intel Mac.\
-   With no code signature, macOS tells that the app comes from an unknown developer at its first open, and Windows SmartScreen warns at the install.
+7. The bundle signs the whole macOS app ad hoc (`bundle.macOS.signingIdentity` is `-` in `tauri.bundle.json`).\
+   Without that signature, only the executables have the signature of the linker, and macOS tells that a downloaded app is damaged, and its dialog has no button that opens the app.
+8. Known limits: there is no package for an Intel Mac.\
+   With no Developer ID and no notarization, macOS refuses the first open of a downloaded app, until the user selects Open Anyway in System Settings > Privacy & Security.\
+   With no code signature on Windows, SmartScreen warns at the first install.

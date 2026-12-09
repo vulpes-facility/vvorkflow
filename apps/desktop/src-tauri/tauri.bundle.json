@@ -12,7 +12,10 @@
       "dmg",
       "nsis",
       "deb"
-    ]
+    ],
+    "macOS": {
+      "signingIdentity": "-"
+    }
   },
   "plugins": {
     "updater": {
