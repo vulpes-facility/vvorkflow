@@ -73,7 +73,9 @@ test('Shift+F10 opens the menu of the focused tab, and the focus stays on a tab'
   await expect(shellTab(page)).toBeFocused()
 
   // Close takes the tab away, so the focus goes to the tab that is active next.
+  // A key before the menu takes the focus goes to the tab.
   await page.keyboard.press('Shift+F10')
+  await expect(menu).toBeFocused()
   await page.keyboard.press('ArrowDown')
   const close = menu.getByRole('menuitem', { name: 'Close', exact: true })
   await expect(close).toBeFocused()
