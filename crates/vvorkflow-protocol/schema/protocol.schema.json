@@ -244,6 +244,43 @@
           ]
         },
         {
+          "description": "Files of a watched worktree changed.",
+          "type": "object",
+          "properties": {
+            "event": {
+              "type": "string",
+              "const": "worktree.changed"
+            },
+            "params": {
+              "description": "The changes of a watched worktree, in 100 ms or more.",
+              "type": "object",
+              "properties": {
+                "paths": {
+                  "description": "At most 256 changed paths, relative to the worktree, with `/` between\nthe names; or none, when each path of the worktree can be new.",
+                  "type": [
+                    "array",
+                    "null"
+                  ],
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "worktree": {
+                  "description": "The absolute path of the worktree, as `folder.open` answered it.",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "worktree"
+              ]
+            }
+          },
+          "required": [
+            "event",
+            "params"
+          ]
+        },
+        {
           "description": "The connection of the app core to the engine ended.",
           "type": "object",
           "properties": {
@@ -1172,6 +1209,60 @@
           ]
         },
         {
+          "description": "The connection watches an open worktree: each change of it comes as\nthe event `worktree.changed`. Answers [`Done`] when the engine\nwatches it, so a read after the answer loses no change.",
+          "type": "object",
+          "properties": {
+            "method": {
+              "type": "string",
+              "const": "worktree.watch"
+            },
+            "params": {
+              "description": "Names an open worktree.",
+              "type": "object",
+              "properties": {
+                "worktree": {
+                  "description": "The absolute path of the worktree, as `folder.open` answered it.",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "worktree"
+              ]
+            }
+          },
+          "required": [
+            "method",
+            "params"
+          ]
+        },
+        {
+          "description": "The connection no longer watches a worktree. Answers [`Done`].",
+          "type": "object",
+          "properties": {
+            "method": {
+              "type": "string",
+              "const": "worktree.unwatch"
+            },
+            "params": {
+              "description": "Names an open worktree.",
+              "type": "object",
+              "properties": {
+                "worktree": {
+                  "description": "The absolute path of the worktree, as `folder.open` answered it.",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "worktree"
+              ]
+            }
+          },
+          "required": [
+            "method",
+            "params"
+          ]
+        },
+        {
           "description": "Stops the engine process. Answers [`Done`], then the process stops.\nIt is valid before `hello`, and its shape never changes, so that each\napp can stop an engine of an older version.",
           "type": "object",
           "properties": {
@@ -1323,6 +1414,19 @@
         "root"
       ]
     },
+    "worktree_ref": {
+      "description": "Names an open worktree.",
+      "type": "object",
+      "properties": {
+        "worktree": {
+          "description": "The absolute path of the worktree, as `folder.open` answered it.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "worktree"
+      ]
+    },
     "write_file": {
       "description": "Writes the text of a file of a worktree.",
       "type": "object",
@@ -1402,6 +1506,7 @@
     "create_directory",
     "rename_entry",
     "delete_entry",
+    "worktree_ref",
     "engine_error"
   ],
   "x-protocol-version": 3

@@ -66,6 +66,9 @@ impl Paths {
 
 struct Client {
     wake: Waker,
+    /// The worktrees that the client watches. A watch that the system starts
+    /// after an unwatch or the end of the client does not keep it.
+    wanted: BTreeSet<String>,
     /// The change that waits for each worktree.
     waiting: BTreeMap<String, Paths>,
 }
@@ -114,14 +117,13 @@ impl Watches {
     pub(crate) fn watch(&self, spot: Spot, client: ClientId, wake: Waker) {
         {
             let mut state = lock(&self.state);
-            state
-                .clients
-                .entry(client)
-                .and_modify(|known| known.wake = wake.clone())
-                .or_insert_with(|| Client {
-                    wake,
-                    waiting: BTreeMap::new(),
-                });
+            let known = state.clients.entry(client).or_insert_with(|| Client {
+                wake: wake.clone(),
+                wanted: BTreeSet::new(),
+                waiting: BTreeMap::new(),
+            });
+            known.wake = wake;
+            known.wanted.insert(spot.worktree.clone());
             if let Some(watched) = state.worktrees.get_mut(&spot.worktree) {
                 watched.clients.insert(client);
                 return;
@@ -134,6 +136,14 @@ impl Watches {
             .map_err(|error| eprintln!("The system refuses the watch of {worktree}: {error}."))
             .ok();
         let mut state = lock(&self.state);
+        // The client can stop or end in the meantime: then the watch ends.
+        let wanted = state
+            .clients
+            .get(&client)
+            .is_some_and(|known| known.wanted.contains(&worktree));
+        if !wanted {
+            return;
+        }
         // Another client can start the same watch in the meantime: then this
         // one ends.
         state
@@ -151,14 +161,15 @@ impl Watches {
     /// the system after its last client. It is safe to repeat.
     pub fn unwatch(&self, worktree: &str, client: ClientId) {
         let mut state = lock(&self.state);
+        if let Some(known) = state.clients.get_mut(&client) {
+            known.wanted.remove(worktree);
+            known.waiting.remove(worktree);
+        }
         if let Some(watched) = state.worktrees.get_mut(worktree) {
             watched.clients.remove(&client);
             if watched.clients.is_empty() {
                 state.worktrees.remove(worktree);
             }
-        }
-        if let Some(known) = state.clients.get_mut(&client) {
-            known.waiting.remove(worktree);
         }
     }
 

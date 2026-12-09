@@ -4,10 +4,9 @@ import {
   isTauri,
   killSession,
   listSessions,
-  openStream,
-  SessionHub,
   type TerminalSession,
 } from '@/shared/api'
+import { openEngineStream, sessionHub as hub } from './engine-stream'
 
 /** The worktree where a new terminal starts, or none for the projects root. */
 export type TerminalFolder = () => string | undefined
@@ -17,13 +16,12 @@ export type TerminalFolder = () => string | undefined
  * session that the user starts, and the kill of a session.
  */
 export function useEngineTerminals(folder: TerminalFolder) {
-  const [hub] = useState(() => new SessionHub())
   const [terminals, setTerminals] = useState<TerminalSession[]>([])
   const available = isTauri()
   useEffect(() => {
     if (!available) return
     let cancelled = false
-    void openStream((message) => hub.receive(message))
+    void openEngineStream()
       .then(() => listSessions())
       .then((list) => {
         if (!cancelled) setTerminals(list.map((info) => hub.session(info)))
@@ -32,7 +30,7 @@ export function useEngineTerminals(folder: TerminalFolder) {
     return () => {
       cancelled = true
     }
-  }, [hub, available])
+  }, [available])
 
   const newTerminal = useCallback(() => {
     // The terminal takes the size of its tab when it opens.
@@ -41,7 +39,7 @@ export function useEngineTerminals(folder: TerminalFolder) {
         setTerminals((current) => [...current, hub.session(info)]),
       )
       .catch(() => {})
-  }, [hub, folder])
+  }, [folder])
   const killTerminal = useCallback((session: string) => {
     void killSession(session).catch(() => {})
   }, [])

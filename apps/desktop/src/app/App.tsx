@@ -8,6 +8,7 @@ import {
 } from '@/shared/lib'
 import { useEngineExplorer } from './engine-explorer'
 import { engineFiles } from './engine-files'
+import { worktreeWatch } from './engine-stream'
 import { useEngineProjects } from './engine-projects'
 import { useEngineTerminals } from './engine-terminals'
 
@@ -52,6 +53,7 @@ export function App() {
       repositories={repositories}
       explorer={explorer}
       files={isTauri() ? engineFiles : undefined}
+      changes={isTauri() ? worktreeWatch : undefined}
       onOpenFolder={onOpenFolder}
       terminals={terminals}
       onNewTerminal={newTerminal}

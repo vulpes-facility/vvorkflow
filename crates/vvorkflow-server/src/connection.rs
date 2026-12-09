@@ -37,7 +37,7 @@ use vvorkflow_engine::Engine;
 use vvorkflow_engine::session::{ClientId, Delivery, Session};
 use vvorkflow_protocol::{
     ClientMessage, Done, EngineError, ErrorCode, Event, Frame, MAX_OPEN_REQUESTS, Request,
-    Response, ServerMessage, SessionEnded, SessionResized,
+    Response, ServerMessage, SessionEnded, SessionResized, WorktreeChanged,
 };
 
 use crate::{Client, MAX_MESSAGE, Stop};
@@ -70,9 +70,10 @@ pub(crate) struct Shared {
 }
 
 /// The sessions that one connection attached to, and the signal that one of
-/// them has something for it.
+/// them, or a watched worktree, has something for it.
 struct Attached {
     client: ClientId,
+    engine: Arc<Engine>,
     sessions: Mutex<HashMap<String, Arc<Session>>>,
     wake: Arc<Notify>,
 }
@@ -84,8 +85,14 @@ impl Attached {
             .unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 
-    /// The frames and the events that the attached sessions have now. A
-    /// session that ended is no longer attached.
+    /// Tells the writer of the connection that something waits for it.
+    fn waker(&self) -> Arc<dyn Fn() + Send + Sync> {
+        let wake = Arc::clone(&self.wake);
+        Arc::new(move || wake.notify_one())
+    }
+
+    /// The frames and the events that the attached sessions and the watched
+    /// worktrees have now. A session that ended is no longer attached.
     fn take(&self) -> Vec<Message> {
         let mut messages = Vec::new();
         let mut sessions = self.sessions();
@@ -132,6 +139,13 @@ impl Attached {
             }
             attached
         });
+        drop(sessions);
+        for change in self.engine.take_changes(self.client) {
+            messages.push(event(Event::WorktreeChanged(WorktreeChanged {
+                worktree: change.worktree,
+                paths: change.paths,
+            })));
+        }
         messages
     }
 }
@@ -233,6 +247,7 @@ where
     let (send, outbox) = mpsc::channel::<Message>(64);
     let attached = Arc::new(Attached {
         client: NEXT_CLIENT.fetch_add(1, Ordering::Relaxed),
+        engine: Arc::clone(&shared.engine),
         sessions: Mutex::default(),
         wake: Arc::new(Notify::new()),
     });
@@ -252,6 +267,7 @@ where
     for (_, session) in attached.sessions().drain() {
         session.detach(attached.client);
     }
+    shared.engine.forget_watches(attached.client);
     drop(send);
     if !writer_ended && tokio::time::timeout(CLOSE_TIME, &mut writer).await.is_err() {
         writer.abort();
@@ -358,9 +374,7 @@ async fn read<S>(
                     .sessions()
                     .get(&target.session)
                     .and_then(|session| {
-                        let wake = Arc::clone(&attached.wake);
-                        let info =
-                            session.attach(attached.client, Arc::new(move || wake.notify_one()))?;
+                        let info = session.attach(attached.client, attached.waker())?;
                         attached.sessions().insert(target.session, session);
                         Ok(Response::Session(vvorkflow_engine::session_info(info)))
                     });
@@ -391,6 +405,12 @@ async fn read<S>(
                     .map(|()| Response::Done(Done {}));
                 answer(send, id, value).await;
             }
+            Request::UnwatchWorktree(target) => {
+                shared
+                    .engine
+                    .unwatch_worktree(&target.worktree, attached.client);
+                answer(send, id, Ok(Response::Done(Done {}))).await;
+            }
             Request::ResizeSession(resize) => {
                 let value = shared
                     .engine
@@ -410,13 +430,21 @@ async fn read<S>(
                 let engine = Arc::clone(&shared.engine);
                 let workers = Arc::clone(&shared.workers);
                 let send = send.clone();
+                // A watch starts on a blocking thread too: it reads the git
+                // status and the folders of the worktree.
+                let (client, wake) = (attached.client, attached.waker());
                 requests.spawn(async move {
                     let Ok(worker) = workers.acquire_owned().await else {
                         return;
                     };
                     let value = tokio::task::spawn_blocking(move || {
                         let _worker = worker;
-                        engine.handle(request)
+                        match request {
+                            Request::WatchWorktree(target) => engine
+                                .watch_worktree(&target.worktree, client, wake)
+                                .map(|()| Response::Done(Done {})),
+                            request => engine.handle(request),
+                        }
                     })
                     .await
                     .unwrap_or_else(|error| {

@@ -1,6 +1,6 @@
-import { useQueries, useQuery } from '@tanstack/react-query'
+import { useQueries, useQuery, useQueryClient } from '@tanstack/react-query'
 import { open } from '@tauri-apps/plugin-dialog'
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { uniqueRepositories, type ExplorerSource } from '@/pages/workbench'
 import {
   createDirectory,
@@ -12,7 +12,9 @@ import {
   renameEntry,
   startupFolders,
   writeFile,
+  type Repository,
 } from '@/shared/api'
+import { worktreeWatch } from './engine-stream'
 
 /**
  * The Explorer reads the folders and the git status from the engine, and
@@ -41,6 +43,23 @@ const engineSource: ExplorerSource = {
  */
 export function useEngineExplorer() {
   const tauri = isTauri()
+  // When each path of a worktree can be new, its repository can have other
+  // worktrees: the folders that hold it open again.
+  const queryClient = useQueryClient()
+  useEffect(() => {
+    if (!tauri) return
+    return worktreeWatch.subscribe(({ worktree, paths }) => {
+      if (paths !== null) return
+      void queryClient.invalidateQueries({
+        predicate: ({ queryKey, state }) =>
+          queryKey[0] === 'engine' &&
+          queryKey[1] === 'open' &&
+          (state.data as Repository | undefined)?.worktrees.some(
+            ({ path }) => path === worktree,
+          ) === true,
+      })
+    })
+  }, [tauri, queryClient])
   const startup = useQuery({
     queryKey: ['engine', 'startup'],
     queryFn: startupFolders,

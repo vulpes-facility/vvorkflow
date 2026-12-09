@@ -191,7 +191,7 @@ export const Files: Story = {
       window.sampleFiles = created
       return created
     })
-    return <SampleWorkbench {...args} files={files} />
+    return <SampleWorkbench {...args} files={files} changes={files.changes} />
   },
 }
 

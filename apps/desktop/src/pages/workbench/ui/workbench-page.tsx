@@ -54,6 +54,11 @@ import {
   type ExplorerSource,
 } from '../model/explorer'
 import type { FileSource } from '../model/files'
+import {
+  ChangesContext,
+  useReadAfterChanges,
+  type ChangeSource,
+} from '../model/changes'
 import { useActionShortcuts } from '../model/use-action-shortcuts'
 import { useEditorShortcuts } from '../model/use-editor-shortcuts'
 import { useFocusRescue } from '../model/use-focus-rescue'
@@ -89,6 +94,11 @@ interface WorkbenchPageProps {
    * opens in a tab of the editor area, where the user edits and saves it.
    */
   files?: FileSource
+  /**
+   * The changes of the open worktrees. With it, the Explorer, the open files,
+   * and the git status read again after each change.
+   */
+  changes?: ChangeSource
   onOpenFile?: (id: string) => void
   /**
    * Makes a project with the name that the user gave. When it rejects, the
@@ -200,6 +210,7 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
   const [closeRequest, setCloseRequest] = useState<CloseRequest>()
   const [guard] = useState(() => new CloseGuard(setCloseRequest))
   useEditorShortcuts(platform, getEditor, guard)
+  useReadAfterChanges(props.changes)
   const canDiff = props.files?.head !== undefined
   const onKillTerminal = props.onKillTerminal
   const tabActions = useMemo(
@@ -312,142 +323,144 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
 
   return (
     <PageProps.Provider value={{ ...props, onNewProject, askStopOtherEngine }}>
-      <CloseGuardContext.Provider value={guard}>
-        <TabActions.Provider value={tabActions}>
-          <TooltipProvider delay={600}>
-            <div
-              ref={root}
-              className="relative flex h-full bg-chrome text-foreground"
-              data-platform={platform}
-              onFocus={(event) =>
-                setTerminalFocused(
-                  event.target.closest('[data-terminal]') !== null,
-                )
-              }
-              onBlur={(event) => {
-                if (!event.currentTarget.contains(event.relatedTarget))
-                  setTerminalFocused(false)
-              }}
-            >
-              <ActivityBar
-                platform={platform}
-                activities={[...views]}
-                activeId={view}
-                open={sideBarOpen}
-                onSelect={(id) => selectView(id as typeof view)}
-                onNavigate={(id) => showView(id as typeof view)}
-                panelId={sideBarId}
-                footer={
-                  onOpenSettings && (
-                    <ActivityAction
-                      platform={platform}
-                      label="Settings"
-                      icon={Settings}
-                      shortcut="mod+,"
-                      onClick={onOpenSettings}
-                    />
+      <ChangesContext.Provider value={props.changes}>
+        <CloseGuardContext.Provider value={guard}>
+          <TabActions.Provider value={tabActions}>
+            <TooltipProvider delay={600}>
+              <div
+                ref={root}
+                className="relative flex h-full bg-chrome text-foreground"
+                data-platform={platform}
+                onFocus={(event) =>
+                  setTerminalFocused(
+                    event.target.closest('[data-terminal]') !== null,
                   )
                 }
-              />
-              {drawer && (
-                // The drawer starts under the header row, so that the window buttons stay usable.
-                <div
-                  data-drawer
-                  className="absolute top-titlebar bottom-0 left-(--vv-activitybar-w) z-30 w-[min(var(--vv-sidebar-w),calc(100%-var(--vv-activitybar-w)))] border-r border-hairline shadow-overlay"
-                >
-                  {sideBarDrawer}
-                </div>
-              )}
-              <div className="flex min-w-0 flex-1">
-                <ResizablePanelGroup
-                  orientation="horizontal"
-                  className="min-w-0 flex-1"
-                >
-                  <ResizablePanel
-                    panelRef={sideBarPanel}
-                    disabled={narrow}
-                    collapsible
-                    collapsedSize={0}
-                    onResize={(size) => {
-                      // In a narrow window the panel stays collapsed under the drawer.
-                      if (!narrow) setSideBarOpen(size.inPixels > 0)
-                    }}
-                    defaultSize={readPixelToken('--vv-sidebar-w', 300)}
-                    minSize={readPixelToken('--vv-sidebar-min-w', 240)}
-                    maxSize={readPixelToken('--vv-sidebar-max-w', 560)}
+                onBlur={(event) => {
+                  if (!event.currentTarget.contains(event.relatedTarget))
+                    setTerminalFocused(false)
+                }}
+              >
+                <ActivityBar
+                  platform={platform}
+                  activities={[...views]}
+                  activeId={view}
+                  open={sideBarOpen}
+                  onSelect={(id) => selectView(id as typeof view)}
+                  onNavigate={(id) => showView(id as typeof view)}
+                  panelId={sideBarId}
+                  footer={
+                    onOpenSettings && (
+                      <ActivityAction
+                        platform={platform}
+                        label="Settings"
+                        icon={Settings}
+                        shortcut="mod+,"
+                        onClick={onOpenSettings}
+                      />
+                    )
+                  }
+                />
+                {drawer && (
+                  // The drawer starts under the header row, so that the window buttons stay usable.
+                  <div
+                    data-drawer
+                    className="absolute top-titlebar bottom-0 left-(--vv-activitybar-w) z-30 w-[min(var(--vv-sidebar-w),calc(100%-var(--vv-activitybar-w)))] border-r border-hairline shadow-overlay"
                   >
-                    {!narrow && sideBar}
-                  </ResizablePanel>
-                  {/* The line starts at the border of the header row, so that the header row looks like one row. */}
-                  <ResizableHandle
-                    // In a narrow window the side bar is a drawer, so the separator does nothing.
-                    disabled={narrow}
-                    withHandle={!narrow}
-                    className="w-px bg-transparent before:absolute before:inset-x-0 before:top-[calc(var(--vv-titlebar-h)-var(--vv-hairline-w))] before:bottom-0 before:bg-hairline before:transition-colors before:delay-(--vv-delay-sash) before:duration-(--vv-duration-fast) after:w-2 data-[separator=active]:before:bg-indicator data-[separator=hover]:before:bg-indicator"
-                  />
-                  <ResizablePanel
-                    className="flex min-w-0 flex-col"
-                    // The side bar cannot squeeze the editor area below a usable width.
-                    minSize={
-                      narrow
-                        ? undefined
-                        : readPixelToken('--vv-editor-min-w', 320)
-                    }
+                    {sideBarDrawer}
+                  </div>
+                )}
+                <div className="flex min-w-0 flex-1">
+                  <ResizablePanelGroup
+                    orientation="horizontal"
+                    className="min-w-0 flex-1"
                   >
-                    <TitleBar
-                      platform={platform}
-                      context={context}
-                      windowControls={windowControls}
-                      besideWindowButtons={platform === 'macos' && !docked}
-                    />
-                    {/* Under the drawer, the editor area and the status bar are inert. */}
-                    <div
-                      inert={drawer}
-                      className="flex min-h-0 flex-1 flex-col"
+                    <ResizablePanel
+                      panelRef={sideBarPanel}
+                      disabled={narrow}
+                      collapsible
+                      collapsedSize={0}
+                      onResize={(size) => {
+                        // In a narrow window the panel stays collapsed under the drawer.
+                        if (!narrow) setSideBarOpen(size.inPixels > 0)
+                      }}
+                      defaultSize={readPixelToken('--vv-sidebar-w', 300)}
+                      minSize={readPixelToken('--vv-sidebar-min-w', 240)}
+                      maxSize={readPixelToken('--vv-sidebar-max-w', 560)}
                     >
-                      <div className="min-h-0 flex-1">
-                        <EditorArea
-                          components={components}
-                          onReady={onEditorReady}
+                      {!narrow && sideBar}
+                    </ResizablePanel>
+                    {/* The line starts at the border of the header row, so that the header row looks like one row. */}
+                    <ResizableHandle
+                      // In a narrow window the side bar is a drawer, so the separator does nothing.
+                      disabled={narrow}
+                      withHandle={!narrow}
+                      className="w-px bg-transparent before:absolute before:inset-x-0 before:top-[calc(var(--vv-titlebar-h)-var(--vv-hairline-w))] before:bottom-0 before:bg-hairline before:transition-colors before:delay-(--vv-delay-sash) before:duration-(--vv-duration-fast) after:w-2 data-[separator=active]:before:bg-indicator data-[separator=hover]:before:bg-indicator"
+                    />
+                    <ResizablePanel
+                      className="flex min-w-0 flex-col"
+                      // The side bar cannot squeeze the editor area below a usable width.
+                      minSize={
+                        narrow
+                          ? undefined
+                          : readPixelToken('--vv-editor-min-w', 320)
+                      }
+                    >
+                      <TitleBar
+                        platform={platform}
+                        context={context}
+                        windowControls={windowControls}
+                        besideWindowButtons={platform === 'macos' && !docked}
+                      />
+                      {/* Under the drawer, the editor area and the status bar are inert. */}
+                      <div
+                        inert={drawer}
+                        className="flex min-h-0 flex-1 flex-col"
+                      >
+                        <div className="min-h-0 flex-1">
+                          <EditorArea
+                            components={components}
+                            onReady={onEditorReady}
+                          />
+                        </div>
+                        <StatusBar
+                          start={status?.start}
+                          end={
+                            terminalFocused
+                              ? [terminalKeysHint, ...(status?.end ?? [])]
+                              : status?.end
+                          }
                         />
                       </div>
-                      <StatusBar
-                        start={status?.start}
-                        end={
-                          terminalFocused
-                            ? [terminalKeysHint, ...(status?.end ?? [])]
-                            : status?.end
-                        }
-                      />
-                    </div>
-                  </ResizablePanel>
-                </ResizablePanelGroup>
+                    </ResizablePanel>
+                  </ResizablePanelGroup>
+                </div>
               </div>
-            </div>
-            {onCreateProject && (
-              <NameDialog
-                open={newProjectOpen}
-                onOpenChange={setNewProjectOpen}
-                title="New project"
-                action="Create"
-                onSubmit={onCreateProject}
-              />
-            )}
-            {props.onStopOtherEngine && (
-              <StopEngineDialog
-                open={stopEngineOpen}
-                onOpenChange={setStopEngineOpen}
-                message={props.engineError}
-                onStop={props.onStopOtherEngine}
-              />
-            )}
-          </TooltipProvider>
-          <UnsavedDialog
-            request={closeRequest}
-            onDone={() => setCloseRequest(undefined)}
-          />
-        </TabActions.Provider>
-      </CloseGuardContext.Provider>
+              {onCreateProject && (
+                <NameDialog
+                  open={newProjectOpen}
+                  onOpenChange={setNewProjectOpen}
+                  title="New project"
+                  action="Create"
+                  onSubmit={onCreateProject}
+                />
+              )}
+              {props.onStopOtherEngine && (
+                <StopEngineDialog
+                  open={stopEngineOpen}
+                  onOpenChange={setStopEngineOpen}
+                  message={props.engineError}
+                  onStop={props.onStopOtherEngine}
+                />
+              )}
+            </TooltipProvider>
+            <UnsavedDialog
+              request={closeRequest}
+              onDone={() => setCloseRequest(undefined)}
+            />
+          </TabActions.Provider>
+        </CloseGuardContext.Provider>
+      </ChangesContext.Provider>
     </PageProps.Provider>
   )
 }

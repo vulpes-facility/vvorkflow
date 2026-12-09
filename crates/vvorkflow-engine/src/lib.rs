@@ -197,6 +197,8 @@ impl Engine {
                 Response::Done(Done {})
             }
             Request::Shutdown(_)
+            | Request::WatchWorktree(_)
+            | Request::UnwatchWorktree(_)
             | Request::AttachSession(_)
             | Request::DetachSession(_)
             | Request::WriteSession(_)
@@ -736,7 +738,9 @@ impl Engine {
 
     /// Removes a client from the watch of a worktree. It is safe to repeat.
     pub fn unwatch_worktree(&self, worktree: &str, client: watch::ClientId) {
-        self.watches.unwatch(worktree, client);
+        // The same name as the watch: the path of the root.
+        let name = absolute(worktree).map_or_else(|_| worktree.to_owned(), |path| display(&path));
+        self.watches.unwatch(&name, client);
     }
 
     /// Removes a client from each watch, as at the end of its connection.

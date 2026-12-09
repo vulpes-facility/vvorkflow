@@ -9,7 +9,7 @@ declare global {
     /** The sample files of the story (`fixtures/files.ts`). */
     sampleFiles?: {
       read: (worktree: string, path: string) => Promise<{ text: string }>
-      change: (path: string, text: string) => void
+      change: (path: string, text: string, watched?: boolean) => void
     }
   }
 }
@@ -138,13 +138,15 @@ test('a save over a file that another program changed asks first', async ({
   await expect(tab(page)).toHaveAccessibleDescription('')
 })
 
-test('a file reads again when its tab shows: a clean one takes the change, an edited one tells it', async ({
+test('a change with no word reads again when the tab shows: a clean file takes it, an edited one tells it', async ({
   page,
 }) => {
   const editor = await openScratch(page)
   const welcome = page.getByRole('tab', { name: 'Welcome' })
 
-  await page.evaluate(() => window.sampleFiles!.change('scratch.md', 'New.\n'))
+  await page.evaluate(() =>
+    window.sampleFiles!.change('scratch.md', 'New.\n', false),
+  )
   await welcome.click()
   await tab(page).click()
   await expect(editor).toHaveText('New.')
@@ -152,7 +154,7 @@ test('a file reads again when its tab shows: a clean one takes the change, an ed
   await editor.press('Control+End')
   await page.keyboard.type('Edit.')
   await page.evaluate(() =>
-    window.sampleFiles!.change('scratch.md', 'Newer.\n'),
+    window.sampleFiles!.change('scratch.md', 'Newer.\n', false),
   )
   await welcome.click()
   await tab(page).click()
@@ -164,6 +166,31 @@ test('a file reads again when its tab shows: a clean one takes the change, an ed
   await page.getByRole('button', { name: 'Use disk version' }).click()
   await expect(editor).toHaveText('Newer.')
   await expect(changed).toHaveCount(0)
+})
+
+test('a change of the disk reads again at once: a clean file takes it, an edited one tells it', async ({
+  page,
+}) => {
+  const editor = await openScratch(page)
+  await editor.click()
+  await page.evaluate(() => window.sampleFiles!.change('scratch.md', 'New.\n'))
+  await expect(editor).toHaveText('New.')
+  // The new text does not take the focus away.
+  await expect(editor).toBeFocused()
+
+  await editor.press('Control+End')
+  await page.keyboard.type('Edit.')
+  await page.evaluate(() =>
+    window.sampleFiles!.change('scratch.md', 'Newer.\n'),
+  )
+  await expect(
+    page
+      .getByRole('status')
+      .filter({ hasText: 'scratch.md changed on the disk' }),
+  ).toBeVisible()
+  // The edit stays, and the text of the disk waits for the user.
+  await expect(editor).toContainText('Edit.')
+  await expect(editor).not.toContainText('Newer.')
 })
 
 test('the menu of a file tab opens its diff with the text of HEAD', async ({

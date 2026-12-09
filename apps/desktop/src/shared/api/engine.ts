@@ -50,6 +50,8 @@ export const methods = {
   'directory.create': { params: types.create_directory, result: types.done },
   'entry.rename': { params: types.rename_entry, result: types.done },
   'entry.delete': { params: types.delete_entry, result: types.done },
+  'worktree.watch': { params: types.worktree_ref, result: types.done },
+  'worktree.unwatch': { params: types.worktree_ref, result: types.done },
   shutdown: { params: types.shutdown, result: types.done },
 } as const
 
@@ -64,6 +66,12 @@ export type FileText = z.infer<typeof types.file_text>
 export type EngineErrorCode = z.infer<typeof types.engine_error>['code']
 export type SessionInfo = z.infer<typeof types.session_info>
 export type EngineEvent = z.infer<typeof types.event>
+/** A change of a watched worktree. */
+export interface WorktreeChange {
+  worktree: string
+  /** The changed paths, or `null` when each path can be new. */
+  paths: string[] | null
+}
 
 /** A request that the engine refused or could not do. */
 export class EngineRequestError extends Error {
@@ -295,6 +303,19 @@ export async function deleteEntry(
  *
  * @returns Each changed path; an ignored or untracked folder ends with `/`.
  */
+/**
+ * Watches an open worktree on the connection of the app core: its changes
+ * come on the stream as `worktree.changed`. It is safe to repeat.
+ *
+ * @returns When the engine watches the worktree, so a read after it loses
+ *   no change; also when the system refused the watch, which the engine
+ *   writes to its log. Throws `permissionDenied` for a worktree that is not
+ *   open.
+ */
+export async function watchWorktree(worktree: string): Promise<void> {
+  await request('worktree.watch', { worktree })
+}
+
 export function readStatus(worktree: string): Promise<ChangedPath[]> {
   return request('git.status', { worktree })
 }
