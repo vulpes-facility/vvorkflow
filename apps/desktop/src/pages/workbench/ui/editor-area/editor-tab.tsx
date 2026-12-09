@@ -4,7 +4,7 @@ import type {
   IDockviewPanel,
   IDockviewPanelHeaderProps,
 } from 'dockview-react'
-import { Circle, File, SquareTerminal, X } from 'lucide-react'
+import { Circle, File, GitCompare, SquareTerminal, X } from 'lucide-react'
 import {
   useContext,
   useEffect,
@@ -22,16 +22,17 @@ import {
   LogoMark,
 } from '@/shared/ui'
 import { CloseGuardContext } from '../../model/close-guard'
+import { TabActions } from '../../model/tab-actions'
 
 /** The parameters of an editor panel that its tab reads. */
 export interface EditorTabParams {
   /** The kind of the panel, which selects the icon of the tab. */
-  kind?: 'welcome' | 'terminal' | 'file'
+  kind?: 'welcome' | 'terminal' | 'file' | 'diff'
   /** The terminal session of a terminal panel. */
   sessionId?: string
-  /** The worktree of a file panel, as the engine opened it. */
+  /** The worktree of a file or a diff panel, as the engine opened it. */
   worktree?: string
-  /** The path of a file panel, relative to its worktree. */
+  /** The path of a file or a diff panel, relative to its worktree. */
   path?: string
 }
 
@@ -75,6 +76,13 @@ export function EditorTab({
         )}
         {params.kind === 'file' && (
           <File
+            aria-hidden
+            strokeWidth={1.75}
+            className="size-icon-sm shrink-0 text-subtle-foreground"
+          />
+        )}
+        {params.kind === 'diff' && (
+          <GitCompare
             aria-hidden
             strokeWidth={1.75}
             className="size-icon-sm shrink-0 text-subtle-foreground"
@@ -148,6 +156,7 @@ export function EditorTab({
         <TabMenuItems
           api={api}
           editor={containerApi}
+          params={params}
           close={guard.close.bind(guard)}
         />
       </ContextMenuContent>
@@ -163,13 +172,17 @@ export function EditorTab({
 function TabMenuItems({
   api,
   editor,
+  params,
   close,
 }: {
   api: DockviewPanelApi
   editor: DockviewApi
+  params: EditorTabParams
   /** Closes panels, after the question for unsaved edits. */
   close: (panels: IDockviewPanel[]) => void
 }) {
+  const { openChanges } = useContext(TabActions)
+  const { worktree, path } = params
   const groups = editor.groups
   const index = groups.indexOf(api.group)
   const others = api.group.panels.filter((panel) => panel.api !== api)
@@ -212,6 +225,17 @@ function TabMenuItems({
           Move to previous group
         </ContextMenuItem>
       )}
+      {openChanges &&
+        params.kind === 'file' &&
+        worktree !== undefined &&
+        path && (
+          <>
+            <ContextMenuSeparator />
+            <ContextMenuItem onClick={() => openChanges(worktree, path)}>
+              Open changes
+            </ContextMenuItem>
+          </>
+        )}
     </>
   )
 }

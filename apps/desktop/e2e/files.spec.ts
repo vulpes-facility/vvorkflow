@@ -164,3 +164,26 @@ test('a file reads again when its tab shows: a clean one takes the change, an ed
   await expect(editor).toHaveText('Newer.')
   await expect(changed).toHaveCount(0)
 })
+
+test('the menu of a file tab opens its diff with the text of HEAD', async ({
+  page,
+}) => {
+  await page.goto(story)
+  const row = page.getByRole('treeitem', { name: /^editor-area\.tsx/ })
+  await row.focus()
+  await page.keyboard.press('Enter')
+  const fileTab = page.getByRole('tab', { name: /^editor-area\.tsx$/ })
+  await fileTab.focus()
+  await page.keyboard.press('Shift+F10')
+  await page.getByRole('menuitem', { name: 'Open changes' }).click()
+
+  const diffTab = page.getByRole('tab', { name: 'editor-area.tsx (changes)' })
+  await expect(diffTab).toBeVisible()
+  // The original at the left has the older retry delay of HEAD.
+  await expect(page.locator('.cm-content').first()).toContainText(
+    'const RETRY_DELAY_MS = 100',
+  )
+  await expect(page.locator('.cm-content').last()).toContainText(
+    'const RETRY_DELAY_MS = 250',
+  )
+})

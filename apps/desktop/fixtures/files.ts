@@ -1,6 +1,6 @@
 // Sample text files for the stories and the screen capture. It never goes into `src/`.
 import type { FileSource, FileText } from '../src/pages/workbench'
-import { markdownFile, typeScriptFile } from './editor'
+import { markdownFile, typeScriptFile, typeScriptOriginal } from './editor'
 
 /** The text of a sample file, from its name. */
 function sampleText(path: string): string {
@@ -25,7 +25,9 @@ declare global {
 
 /**
  * Sample text files that keep their saves, as the engine does: a write needs
- * the version of the file. A path that ends with `.png` is not text.
+ * the version of the file. A path that ends with `.png` is not text. In
+ * `HEAD`, a TypeScript file has an older text, and an untracked Markdown file
+ * is not there.
  */
 export function sampleFiles(): SampleFiles {
   const files = new Map<string, FileText>()
@@ -52,6 +54,13 @@ export function sampleFiles(): SampleFiles {
       const written = { text, version: version() }
       files.set(`${worktree}\0${path}`, written)
       return Promise.resolve({ version: written.version })
+    },
+    head: (_worktree, path) => {
+      if (path.endsWith('.md')) return Promise.resolve(null)
+      const text = path.endsWith('.json')
+        ? sampleText(path)
+        : typeScriptOriginal
+      return Promise.resolve({ text, version: 'head' })
     },
     change: (path, text) => {
       for (const key of files.keys())

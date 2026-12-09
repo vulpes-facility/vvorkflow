@@ -421,7 +421,8 @@ M5 adds three error codes: `conflict`, the state is not the state that the clien
 
 Status: `file.read`, `file.write`, and `git.show` are done (M5), in `crates/vvorkflow-engine/src/files.rs`, with the three error codes and the messages of 32 MiB.\
 The web UI opens a text file of the Explorer in a tab, saves it with `mod+S` from the version that its edits started from, asks after a `conflict`, asks before a tab with unsaved edits closes, and reads an open file again when the window gets the focus and when its tab shows (Text, rules 6 to 8, and Changes, rule 8).\
-Next (M5): the diff from `git.show`, `file.readRange` and the scheme `vvfile`, the entries, and the watch.
+Open changes in the menu of a file tab opens its diff with the text of `HEAD` (Text, rule 10).\
+Next (M5): `file.readRange` and the scheme `vvfile`, the entries, and the watch.
 
 ## Memory limits
 

@@ -1,10 +1,11 @@
 import type { FileSource } from '@/pages/workbench'
-import { EngineRequestError, readFile, writeFile } from '@/shared/api'
+import { EngineRequestError, readFile, showFile, writeFile } from '@/shared/api'
 
 /**
  * The text files of the engine. A refusal of a write for a changed file is
  * the conflict of the save, which the user resolves; each other refusal is
- * an error.
+ * an error. A file that is not in `HEAD` has no text there, and its diff
+ * shows each line as new.
  */
 export const engineFiles: FileSource = {
   id: 'engine',
@@ -15,6 +16,15 @@ export const engineFiles: FileSource = {
     } catch (thrown) {
       if (thrown instanceof EngineRequestError && thrown.code === 'conflict')
         return { conflict: true }
+      throw thrown
+    }
+  },
+  async head(worktree, path) {
+    try {
+      return await showFile(worktree, path)
+    } catch (thrown) {
+      if (thrown instanceof EngineRequestError && thrown.code === 'notFound')
+        return null
       throw thrown
     }
   },

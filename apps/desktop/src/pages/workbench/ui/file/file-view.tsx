@@ -5,7 +5,12 @@ import type { Platform } from '@/shared/lib'
 import { Button, EmptyState } from '@/shared/ui'
 import type { CloseGuard } from '../../model/close-guard'
 import { useOpenFile, type FileSource } from '../../model/files'
-import { CodeEditor, type EditorHandle } from '../editor/code-editor'
+import {
+  CodeEditor,
+  type CodeEditorProps,
+  type EditorHandle,
+} from '../editor/code-editor'
+import { DiffEditor } from '../editor/diff-editor'
 import { ConflictDialog } from './conflict-dialog'
 
 interface FileViewProps {
@@ -18,12 +23,14 @@ interface FileViewProps {
   /** The panel of the file in the editor area. */
   panel: DockviewPanelApi
   guard: CloseGuard
+  /** Shows the file as a diff with its text in the commit `HEAD`. */
+  diff?: boolean
 }
 
 /**
  * An open text file in a panel of the editor area: the code editor on the
- * text of the disk, the saves with mod+S, and the question after a save that
- * found another version. The file reads again when the window gets the focus
+ * text of the disk, or the diff with its text in `HEAD`, the saves with
+ * mod+S, and the question after a save that found another version. The file reads again when the window gets the focus
  * and when its tab shows (`docs/architecture.md`, "Files", "Changes",
  * rule 8).
  */
@@ -34,8 +41,9 @@ export function FileView({
   platform,
   panel,
   guard,
+  diff = false,
 }: FileViewProps) {
-  const file = useOpenFile(source, worktree, path)
+  const file = useOpenFile(source, worktree, path, diff)
   const { reread, save } = file
   const editor = useRef<EditorHandle>(null)
   const name = path.split('/').at(-1) ?? path
@@ -67,7 +75,32 @@ export function FileView({
         </EmptyState>
       </div>
     )
-  if (!file.disk) return <div className="h-full bg-editor" />
+  if (!file.disk || (diff && file.original === undefined))
+    return <div className="h-full bg-editor" />
+  const editorProps: CodeEditorProps = {
+    ref: editor,
+    path,
+    text: file.disk.text,
+    version: file.disk.version,
+    platform,
+    onDirtyChange: (dirty) =>
+      guard.mark(
+        panel.id,
+        dirty
+          ? {
+              title: name,
+              save: () => {
+                const content = editor.current?.take()
+                return content
+                  ? save(content.text, content.expected)
+                  : Promise.resolve(false)
+              },
+            }
+          : undefined,
+      ),
+    onConflictChange: setChanged,
+    onSave: (text, expected) => void save(text, expected),
+  }
 
   return (
     <div className="flex h-full min-h-0 flex-col bg-editor">
@@ -93,31 +126,11 @@ export function FileView({
         </p>
       )}
       <div className="min-h-0 flex-1">
-        <CodeEditor
-          ref={editor}
-          path={path}
-          text={file.disk.text}
-          version={file.disk.version}
-          platform={platform}
-          onDirtyChange={(dirty) =>
-            guard.mark(
-              panel.id,
-              dirty
-                ? {
-                    title: name,
-                    save: () => {
-                      const content = editor.current?.take()
-                      return content
-                        ? save(content.text, content.expected)
-                        : Promise.resolve(false)
-                    },
-                  }
-                : undefined,
-            )
-          }
-          onConflictChange={setChanged}
-          onSave={(text, expected) => void save(text, expected)}
-        />
+        {diff ? (
+          <DiffEditor {...editorProps} original={file.original ?? ''} />
+        ) : (
+          <CodeEditor {...editorProps} />
+        )}
       </div>
       <ConflictDialog
         open={file.conflict !== undefined}

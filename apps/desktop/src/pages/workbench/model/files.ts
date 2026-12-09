@@ -37,6 +37,12 @@ export interface FileSource {
     text: string,
     expected: string,
   ) => Promise<WriteAnswer>
+  /**
+   * Reads a file in the commit `HEAD` of its worktree, for the diff.
+   * Resolves to null for a file that is not in that commit, which the diff
+   * shows as new; rejects with an error for each other refusal.
+   */
+  head?: (worktree: string, path: string) => Promise<FileText | null>
 }
 
 function message(thrown: unknown): string {
@@ -63,12 +69,20 @@ export function useOpenFile(
   source: FileSource,
   worktree: string,
   path: string,
+  /** Whether the file shows as a diff with its text in `HEAD`. */
+  diff = false,
 ) {
   const queryClient = useQueryClient()
   const queryKey = ['file', source.id, worktree, path]
   const query = useQuery({
     queryKey,
     queryFn: () => source.read(worktree, path),
+  })
+  const { head } = source
+  const committed = useQuery({
+    queryKey: ['head', source.id, worktree, path],
+    queryFn: () => head!(worktree, path),
+    enabled: diff && head !== undefined,
   })
   /** The text of a save that found another version on the disk. */
   const [conflict, setConflict] = useState<string>()
@@ -98,13 +112,26 @@ export function useOpenFile(
   return {
     /** The text of the disk, once it is read. */
     disk: query.data,
-    /** Why the file did not open. */
-    failure: query.data ? undefined : query.error?.message,
+    /** The text in `HEAD` for a diff: empty for a file that is not in it. */
+    original: diff
+      ? committed.data === null
+        ? ''
+        : committed.data?.text
+      : undefined,
+    /** Why the file did not open; for a diff, also why `HEAD` did not read. */
+    failure:
+      (query.data ? undefined : query.error?.message) ??
+      (diff && committed.data === undefined
+        ? committed.error?.message
+        : undefined),
     /** The error of the last save, or of a later read, while the text stays. */
     problem: problem ?? (query.data ? query.error?.message : undefined),
     conflict,
-    /** Reads the file again. */
-    reread: () => query.refetch(),
+    /** Reads the file again, and its text in `HEAD` for a diff. */
+    reread: () => {
+      if (diff) void committed.refetch()
+      return query.refetch()
+    },
     /**
      * Saves the text of the editor, from the version that it started from.
      *
