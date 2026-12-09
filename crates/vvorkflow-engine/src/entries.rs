@@ -79,8 +79,9 @@ fn other_system(shown: &str) -> EngineError {
 /// Gives an entry a new path, with an operation that cannot write over an
 /// entry: the link itself for a symbolic link. A change of only the letter
 /// case of a name works. Refuses a new path that is another entry
-/// (`conflict`), a new path on another file system (`failedPrecondition`),
-/// and an entry that is not there (`notFound`).
+/// (`conflict`), a folder that moves into itself (`invalidArgument`), a new
+/// path on another file system (`failedPrecondition`), and an entry that is
+/// not there (`notFound`).
 #[cfg(unix)]
 pub(crate) fn rename(
     dir: &Dir,
@@ -132,6 +133,9 @@ pub(crate) fn rename(
 /// Gives an entry a new path, with `MoveFileExW` and no flag, which never
 /// writes over an entry or copies to another volume, and moves a link
 /// itself. Refuses as the rename on Unix does.
+///
+/// `MoveFileExW` has no error of its own for a folder that moves into
+/// itself, so the engine checks that first, as the kernel does on Unix.
 #[cfg(windows)]
 pub(crate) fn rename(
     dir: &Dir,
@@ -148,6 +152,12 @@ pub(crate) fn rename(
 
     let old = system_path(dir, root, from.0, from.1)?;
     let new = system_path(dir, root, to.0, to.1)?;
+    if into_itself(&old, &new, root) {
+        return Err(error(
+            ErrorCode::InvalidArgument,
+            format!("{} cannot move into itself.", from.1),
+        ));
+    }
     let wide = |path: &Path| {
         path.as_os_str()
             .encode_wide()
@@ -168,6 +178,24 @@ pub(crate) fn rename(
         }
         _ => io_error(failed, from.1),
     })
+}
+
+/// Whether `new` is in the folder `entry`. The folders compare by their
+/// identity on the volume, and not by their names, because each folder can
+/// compare the letter case of names in its own way.
+#[cfg(windows)]
+fn into_itself(entry: &Path, new: &Path, root: &Path) -> bool {
+    // A link moves itself, never into its target.
+    if !std::fs::symlink_metadata(entry).is_ok_and(|metadata| metadata.is_dir()) {
+        return false;
+    }
+    let Ok(entry) = same_file::Handle::from_path(entry) else {
+        return false;
+    };
+    new.ancestors()
+        .skip(1)
+        .take_while(|folder| *folder != root)
+        .any(|folder| same_file::Handle::from_path(folder).is_ok_and(|handle| handle == entry))
 }
 
 /// Moves an entry to the trash of the machine: the freedesktop trash on
