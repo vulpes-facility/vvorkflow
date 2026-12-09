@@ -174,6 +174,9 @@ fn the_end_of_the_shell_ends_the_session() {
     };
     assert_eq!((exit.code, exit.signal), (Some(3), None));
     assert!(session.take(1).is_empty());
+    // A client that got the end finds no session, also before the
+    // pseudo-terminal closed: a shutdown then needs no force.
+    assert_eq!(engine.sessions().count(), 0);
     assert!(engine.list_sessions(ListSessions {}).is_empty());
     assert_eq!(
         session.attach(1, waker()).unwrap_err().code,

@@ -398,6 +398,12 @@ impl Session {
         )
     }
 
+    /// Whether the shell ended: a client that got [`Delivery::Ended`] sees it,
+    /// because both change under one lock.
+    fn has_ended(&self) -> bool {
+        lock(&self.state).ended
+    }
+
     /// Ends the session after its shell ended: each attached client gets
     /// [`Delivery::Ended`] once, and the pseudo-terminal closes, also while a
     /// job that outlives the shell keeps it open.
@@ -480,13 +486,22 @@ fn shell() -> (String, Vec<String>) {
 }
 
 impl Sessions {
+    /// The number of the sessions whose shell did not end. A session that
+    /// ended does not count, also while it closes its pseudo-terminal, which
+    /// takes a moment on Windows: a client that got its end never finds it.
     pub fn count(&self) -> usize {
-        lock(&self.list).len()
+        lock(&self.list)
+            .iter()
+            .filter(|session| !session.has_ended())
+            .count()
     }
 
+    /// The sessions whose shell did not end, as [`Sessions::count`] counts
+    /// them.
     pub fn list(&self) -> Vec<Info> {
         lock(&self.list)
             .iter()
+            .filter(|session| !session.has_ended())
             .map(|session| session.info())
             .collect()
     }
