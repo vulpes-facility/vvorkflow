@@ -531,7 +531,8 @@ The browser panel is a child webview of Tauri 2 multiwebview, with the `unstable
 5. The app core tells the web UI each new address of a page, and the address bar shows it.\
    The close of a tab closes its page.
 
-Status: the search (`crates/vvorkflow-engine/src/search.rs`, `apps/desktop/src/pages/workbench/ui/search/`) the command palette (`apps/desktop/src/pages/workbench/ui/command-palette/`), and the settings (`apps/desktop/src-tauri/src/settings.rs`, `apps/desktop/src/pages/workbench/ui/settings/`) are done (M7); the browser panel is next.
+Status: the search (`crates/vvorkflow-engine/src/search.rs`, `apps/desktop/src/pages/workbench/ui/search/`) the command palette (`apps/desktop/src/pages/workbench/ui/command-palette/`), the settings (`apps/desktop/src-tauri/src/settings.rs`, `apps/desktop/src/pages/workbench/ui/settings/`), and the browser panel (`apps/desktop/src-tauri/src/browser.rs`, `apps/desktop/src/pages/workbench/ui/browser/`) are done (M7).\
+Next (M7): the check of the pages of the browser panel in the desktop app on each platform: their place over the tab, and their hiding under a dialog.
 
 ## Memory limits
 
@@ -580,5 +581,5 @@ A setting changes each one.
 | M4 Terminals          | The sessions of the engine: the pseudo-terminal, the screen state, attach and detach, and the terminal tabs on real sessions.       | Done    |
 | M5 Editor and viewers | Open, edit, and save files, the diff, the Markdown preview, the media viewer, the file watch, and the Explorer menus.               | Next    |
 | M6 Remote             | The headless install of `vvorkflow-server`, WebSocket, the token, and the connection manager.                                       | Next    |
-| M7 Tools              | Search, the command palette, the settings, and the browser panel.                                                                   | Planned |
+| M7 Tools              | Search, the command palette, the settings, and the browser panel.                                                                   | Next    |
 | M8 Release            | Signing, updates, the packages of each platform, and the checks on macOS and Windows.                                               | Planned |

@@ -6,6 +6,7 @@ import { expandedPaths, repositories } from '../../fixtures/repositories'
 import { fileRepositories, sampleFiles } from '../../fixtures/files'
 import { sampleEngines } from '../../fixtures/engines'
 import { sampleSettings } from '../../fixtures/settings'
+import { sampleBrowser } from '../../fixtures/browser'
 import { terminals } from '../../fixtures/terminals'
 import {
   createProject,
@@ -268,6 +269,17 @@ export const TerminalScreenReader: Story = {
       sampleSettings({ colorTheme: 'system', terminalScreenReader: true }),
     )
     return <SampleWorkbench {...args} settings={settings} />
+  },
+}
+
+/**
+ * The browser panel: the command New browser tab opens a tab with an
+ * address bar over the area of its page, which a story does not show.
+ */
+export const Browser: Story = {
+  render: function Render(args) {
+    const [browser] = useState(() => sampleBrowser())
+    return <SampleWorkbench {...args} browser={browser} />
   },
 }
 

@@ -9,6 +9,7 @@ import {
 } from '@/shared/lib'
 import { useEngineExplorer } from './engine-explorer'
 import { appSettings } from './app-settings'
+import { browserPages } from './browser-pages'
 import { engineConnections } from './engine-connections'
 import { engineFiles } from './engine-files'
 import { worktreeWatch } from './engine-stream'
@@ -67,6 +68,7 @@ export function App() {
       changes={isTauri() ? worktreeWatch : undefined}
       engines={isTauri() ? engineConnections : undefined}
       settings={isTauri() ? appSettings : undefined}
+      browser={isTauri() ? browserPages : undefined}
       onOpenLink={
         isTauri() ? (url) => void openLink(url).catch(() => {}) : undefined
       }

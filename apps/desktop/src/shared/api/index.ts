@@ -57,5 +57,14 @@ export {
   type TerminalSession,
   type TerminalSink,
 } from './sessions'
+export {
+  closePage,
+  navigatePage,
+  onPageNavigated,
+  openPage,
+  placePage,
+  stepPage,
+  type PageBounds,
+} from './browser'
 export { routeStream } from './stream'
 export { WorktreeWatch, type WatchRequests } from './worktrees'

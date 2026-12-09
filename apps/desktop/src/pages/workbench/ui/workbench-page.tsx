@@ -42,6 +42,8 @@ import { StopEngineDialog } from './stop-engine/stop-engine-dialog'
 import { EnginesDialog } from './engines/engines-dialog'
 import { SearchView } from './search/search-view'
 import { SettingsView } from './settings/settings-view'
+import { BrowserView } from './browser/browser-view'
+import type { BrowserSource } from '../model/browser'
 import type { SettingsSource } from '../model/settings'
 import { CommandPalette } from './command-palette/command-palette'
 import { COMMAND_PALETTE_SHORTCUT, type Command } from '../model/commands'
@@ -125,6 +127,8 @@ interface WorkbenchPageProps {
    * the Settings tab, and the terminals follow their screen reader mode.
    */
   settings?: SettingsSource
+  /** The pages of the browser tabs. With it, the command New browser tab opens one. */
+  browser?: BrowserSource
   /**
    * Opens a link of a Markdown preview outside the app, such as in the
    * browser. Without it, such a link does nothing.
@@ -190,6 +194,7 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
   })
   // A request opens the tab in an effect, which reaches the editor area.
   const [settingsAsked, setSettingsAsked] = useState(0)
+  const [browserAsked, setBrowserAsked] = useState(0)
   const onOpenSettings =
     props.onOpenSettings ??
     (props.settings ? () => setSettingsAsked((count) => count + 1) : undefined)
@@ -266,6 +271,11 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
       'Stop other engine…',
       props.engineError ? askStopOtherEngine : undefined,
     ),
+    ...command(
+      'new-browser-tab',
+      'New browser tab',
+      props.browser && (() => setBrowserAsked((count) => count + 1)),
+    ),
     ...command('settings', 'Settings', onOpenSettings, 'mod+,'),
   ]
 
@@ -302,6 +312,9 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
   useEffect(() => {
     if (settingsAsked > 0 && editor.current) openSettings(editor.current)
   }, [settingsAsked])
+  useEffect(() => {
+    if (browserAsked > 0 && editor.current) openBrowser(editor.current)
+  }, [browserAsked])
   const getEditor = useCallback(() => editor.current, [])
   // Each close of a panel asks first when the panel has unsaved edits.
   const [closeRequest, setCloseRequest] = useState<CloseRequest>()
@@ -729,6 +742,7 @@ const components: Record<
 > = {
   welcome: WelcomePanel,
   settings: SettingsPanel,
+  browser: BrowserPanel,
   terminal: TerminalPanel,
   file: FilePanel,
   diff: FilePanel,
@@ -796,6 +810,29 @@ function openSettings(api: DockviewApi) {
     title: 'Settings',
     params,
   })
+}
+
+/** Opens a new browser tab, with a new id for its page. */
+function openBrowser(api: DockviewApi) {
+  const browserId = `b-${crypto.randomUUID().slice(0, 8)}`
+  const params: EditorTabParams = { kind: 'browser', browserId }
+  api.addPanel({
+    id: `browser\0${browserId}`,
+    component: 'browser',
+    title: 'Browser',
+    params,
+  })
+}
+
+function BrowserPanel({ api, params }: IDockviewPanelProps<EditorTabParams>) {
+  const props = useContext(PageProps)
+  if (!props?.browser || !params.browserId)
+    throw new Error(
+      'BrowserPanel renders only inside WorkbenchPage with a browser',
+    )
+  return (
+    <BrowserView id={params.browserId} source={props.browser} panel={api} />
+  )
 }
 
 function SettingsPanel() {

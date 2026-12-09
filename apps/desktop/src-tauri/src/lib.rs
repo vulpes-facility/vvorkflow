@@ -1,3 +1,4 @@
+mod browser;
 mod engines;
 mod links;
 mod media;
@@ -149,6 +150,89 @@ fn use_engine(
     app.restart()
 }
 
+fn browser_error(message: String) -> EngineError {
+    EngineError {
+        code: ErrorCode::FailedPrecondition,
+        message,
+    }
+}
+
+fn address_error(message: String) -> EngineError {
+    EngineError {
+        code: ErrorCode::InvalidArgument,
+        message,
+    }
+}
+
+/// Opens the page of a browser tab at an address, over its area. Refuses an
+/// address that is not `http` or `https` (`invalidArgument`). An async
+/// command runs off the main thread, which builds the webview.
+#[tauri::command]
+async fn browser_open(
+    app: AppHandle,
+    id: String,
+    address: String,
+    bounds: browser::Bounds,
+) -> Result<(), EngineError> {
+    browser::page_url(&address).map_err(address_error)?;
+    browser::open(&app, &id, &address, bounds).map_err(browser_error)
+}
+
+/// Places the page of a browser tab over its area, and shows or hides it.
+#[tauri::command]
+async fn browser_place(
+    app: AppHandle,
+    id: String,
+    bounds: browser::Bounds,
+    visible: bool,
+) -> Result<(), EngineError> {
+    browser::place(&app, &id, bounds, visible).map_err(browser_error)
+}
+
+/// Opens an address in the page of a browser tab. Returns the URL that
+/// opens. Refuses an address that is not `http` or `https`
+/// (`invalidArgument`).
+#[tauri::command]
+async fn browser_navigate(
+    app: AppHandle,
+    id: String,
+    address: String,
+) -> Result<String, EngineError> {
+    let url = browser::page_url(&address).map_err(address_error)?;
+    let page = browser::page(&app, &id).map_err(browser_error)?;
+    page.navigate(url.clone())
+        .map_err(|error| browser_error(error.to_string()))?;
+    Ok(url.to_string())
+}
+
+/// Goes back, forward, or loads the page of a browser tab again.
+#[tauri::command]
+async fn browser_history(app: AppHandle, id: String, step: String) -> Result<(), EngineError> {
+    let page = browser::page(&app, &id).map_err(browser_error)?;
+    match step.as_str() {
+        "back" => page.eval("history.back()"),
+        "forward" => page.eval("history.forward()"),
+        "reload" => page.reload(),
+        _ => {
+            return Err(address_error(format!(
+                "{step} is not a step of the history."
+            )));
+        }
+    }
+    .map_err(|error| browser_error(error.to_string()))
+}
+
+/// Closes the page of a browser tab. Does nothing for a tab with no page.
+#[tauri::command]
+async fn browser_close(app: AppHandle, id: String) -> Result<(), EngineError> {
+    match browser::page(&app, &id) {
+        Ok(page) => page
+            .close()
+            .map_err(|error| browser_error(error.to_string())),
+        Err(_) => Ok(()),
+    }
+}
+
 /// The settings of the app, or their defaults.
 #[tauri::command]
 fn read_settings(settings: State<'_, SettingsFile>) -> Settings {
@@ -206,7 +290,12 @@ pub fn run() {
             remove_engine,
             use_engine,
             read_settings,
-            write_settings
+            write_settings,
+            browser_open,
+            browser_place,
+            browser_navigate,
+            browser_history,
+            browser_close
         ])
         // The images, videos, and sounds of the worktrees, off the thread of
         // the web UI (`docs/architecture.md`, "Files", "Ranges").

@@ -18,6 +18,7 @@ export type {
 } from './model/explorer'
 export type { FileSource, FileText, WriteAnswer } from './model/files'
 export type { ChangeSource } from './model/changes'
+export type { Bounds, BrowserSource } from './model/browser'
 export type { ColorTheme, Settings, SettingsSource } from './model/settings'
 export type { SearchMatch, SearchOptions, SearchResult } from './model/search'
 export type { EngineList, EngineSource, RemoteEngine } from './model/engines'
