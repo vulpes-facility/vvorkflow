@@ -1,6 +1,7 @@
 mod engines;
 mod links;
 mod media;
+mod settings;
 
 use std::path::PathBuf;
 use std::process::Command;
@@ -11,6 +12,7 @@ use vvorkflow_protocol::{EngineError, ErrorCode, FileRange, Request};
 use vvorkflow_server::{Endpoint, EngineClient};
 
 use crate::engines::{EngineList, Engines, RemoteEngine, SystemSecrets};
+use crate::settings::{Settings, SettingsFile};
 
 /// The folders of the command line, which the app opens at start.
 struct StartupFolders(Vec<String>);
@@ -144,6 +146,21 @@ fn use_engine(
     app.restart()
 }
 
+/// The settings of the app, or their defaults.
+#[tauri::command]
+fn read_settings(settings: State<'_, SettingsFile>) -> Settings {
+    settings.read()
+}
+
+/// Keeps new settings of the app. See [`SettingsFile::write`].
+#[tauri::command]
+fn write_settings(
+    settings: State<'_, SettingsFile>,
+    next: Settings,
+) -> Result<Settings, EngineError> {
+    settings.write(next)
+}
+
 /// Opens a link of the Markdown preview outside the app: a web link in the
 /// browser, and a mail link in the mail app of the system.
 ///
@@ -184,7 +201,9 @@ pub fn run() {
             list_engines,
             add_engine,
             remove_engine,
-            use_engine
+            use_engine,
+            read_settings,
+            write_settings
         ])
         // The images, videos, and sounds of the worktrees, off the thread of
         // the web UI (`docs/architecture.md`, "Files", "Ranges").
@@ -207,8 +226,9 @@ pub fn run() {
         .setup(|app| {
             // The engines of the connection manager, in the config folder of
             // the app, pick the engine before the first request.
-            let file = app.path().app_config_dir()?.join("engines.json");
-            let engines = Engines::load(file, Box::new(SystemSecrets));
+            let config = app.path().app_config_dir()?;
+            app.manage(SettingsFile::load(config.join("settings.json")));
+            let engines = Engines::load(config.join("engines.json"), Box::new(SystemSecrets));
             app.manage(engine_client(&engines));
             app.manage(engines);
             if cfg!(debug_assertions) {

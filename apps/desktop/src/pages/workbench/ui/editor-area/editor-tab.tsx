@@ -4,7 +4,15 @@ import type {
   IDockviewPanel,
   IDockviewPanelHeaderProps,
 } from 'dockview-react'
-import { Circle, Eye, File, GitCompare, SquareTerminal, X } from 'lucide-react'
+import {
+  Circle,
+  Eye,
+  File,
+  GitCompare,
+  Settings,
+  SquareTerminal,
+  X,
+} from 'lucide-react'
 import {
   useContext,
   useEffect,
@@ -28,7 +36,7 @@ import type { Reveal } from '../editor/reveal'
 /** The parameters of an editor panel that its tab reads. */
 export interface EditorTabParams {
   /** The kind of the panel, which selects the icon of the tab. */
-  kind?: 'welcome' | 'terminal' | 'file' | 'diff' | 'preview'
+  kind?: 'welcome' | 'terminal' | 'file' | 'diff' | 'preview' | 'settings'
   /** The terminal session of a terminal panel. */
   sessionId?: string
   /** The worktree of a file or a diff panel, as the engine opened it. */
@@ -93,6 +101,13 @@ export function EditorTab({
         )}
         {params.kind === 'preview' && (
           <Eye
+            aria-hidden
+            strokeWidth={1.75}
+            className="size-icon-sm shrink-0 text-subtle-foreground"
+          />
+        )}
+        {params.kind === 'settings' && (
+          <Settings
             aria-hidden
             strokeWidth={1.75}
             className="size-icon-sm shrink-0 text-subtle-foreground"

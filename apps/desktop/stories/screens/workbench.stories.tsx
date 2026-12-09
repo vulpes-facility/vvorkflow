@@ -5,6 +5,7 @@ import { MacTrafficLights } from '../../fixtures/mac-traffic-lights'
 import { expandedPaths, repositories } from '../../fixtures/repositories'
 import { fileRepositories, sampleFiles } from '../../fixtures/files'
 import { sampleEngines } from '../../fixtures/engines'
+import { sampleSettings } from '../../fixtures/settings'
 import { terminals } from '../../fixtures/terminals'
 import {
   createProject,
@@ -239,6 +240,35 @@ export const Search: Story = { ...Files }
 export const SearchLight: Story = {
   ...Files,
   globals: { colorScheme: 'light' },
+}
+
+/**
+ * The Settings tab, which the screen capture opens with the Settings button
+ * of the activity bar.
+ */
+export const SettingsTab: Story = {
+  args: { onOpenSettings: undefined },
+  render: function Render(args) {
+    const [settings] = useState(() => sampleSettings())
+    return <SampleWorkbench {...args} settings={settings} />
+  },
+}
+
+/** The same tab in the light theme. */
+export const SettingsTabLight: Story = {
+  ...SettingsTab,
+  globals: { colorScheme: 'light' },
+}
+
+/** A terminal with the screen reader mode of the settings on. */
+export const TerminalScreenReader: Story = {
+  args: { repositories, expandedPaths, terminals },
+  render: function Render(args) {
+    const [settings] = useState(() =>
+      sampleSettings({ colorTheme: 'system', terminalScreenReader: true }),
+    )
+    return <SampleWorkbench {...args} settings={settings} />
+  },
 }
 
 /**

@@ -41,6 +41,8 @@ import { NameDialog } from './name-dialog/name-dialog'
 import { StopEngineDialog } from './stop-engine/stop-engine-dialog'
 import { EnginesDialog } from './engines/engines-dialog'
 import { SearchView } from './search/search-view'
+import { SettingsView } from './settings/settings-view'
+import type { SettingsSource } from '../model/settings'
 import { CommandPalette } from './command-palette/command-palette'
 import { COMMAND_PALETTE_SHORTCUT, type Command } from '../model/commands'
 import { currentEngineName, type EngineSource } from '../model/engines'
@@ -119,6 +121,11 @@ interface WorkbenchPageProps {
    */
   engines?: EngineSource
   /**
+   * The settings of the app. With it, `mod+,` and the Settings button open
+   * the Settings tab, and the terminals follow their screen reader mode.
+   */
+  settings?: SettingsSource
+  /**
    * Opens a link of a Markdown preview outside the app, such as in the
    * browser. Without it, such a link does nothing.
    */
@@ -155,6 +162,7 @@ const PageProps = createContext<
   | (WorkbenchPageProps & {
       onNewProject?: () => void
       askStopOtherEngine?: () => void
+      terminalScreenReader: boolean
     })
   | null
 >(null)
@@ -172,8 +180,19 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
     repositories,
     onCreateProject,
     onOpenFolder,
-    onOpenSettings,
   } = props
+  // The Settings tab, when the page has the settings; else the handler of
+  // the props.
+  const settings = useQuery({
+    queryKey: ['settings'],
+    queryFn: () => props.settings!.read(),
+    enabled: props.settings !== undefined,
+  })
+  // A request opens the tab in an effect, which reaches the editor area.
+  const [settingsAsked, setSettingsAsked] = useState(0)
+  const onOpenSettings =
+    props.onOpenSettings ??
+    (props.settings ? () => setSettingsAsked((count) => count + 1) : undefined)
   const [newProjectOpen, setNewProjectOpen] = useState(false)
   const [enginesOpen, setEnginesOpen] = useState(false)
   const { engines } = props
@@ -280,6 +299,9 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
   }, [drawer, setSideBarOpen])
 
   const editor = useRef<DockviewApi | undefined>(undefined)
+  useEffect(() => {
+    if (settingsAsked > 0 && editor.current) openSettings(editor.current)
+  }, [settingsAsked])
   const getEditor = useCallback(() => editor.current, [])
   // Each close of a panel asks first when the panel has unsaved edits.
   const [closeRequest, setCloseRequest] = useState<CloseRequest>()
@@ -422,7 +444,14 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
   )
 
   return (
-    <PageProps.Provider value={{ ...props, onNewProject, askStopOtherEngine }}>
+    <PageProps.Provider
+      value={{
+        ...props,
+        onNewProject,
+        askStopOtherEngine,
+        terminalScreenReader: settings.data?.terminalScreenReader ?? false,
+      }}
+    >
       <ChangesContext.Provider value={props.changes}>
         <CloseGuardContext.Provider value={guard}>
           <TabActions.Provider value={tabActions}>
@@ -642,6 +671,7 @@ function TerminalPanel({ api, params }: IDockviewPanelProps<EditorTabParams>) {
       platform={props.platform}
       // The tab shows the title that the program sets.
       onTitleChange={(title) => api.setTitle(title)}
+      screenReaderMode={props.terminalScreenReader}
     />
   ) : null
 }
@@ -698,6 +728,7 @@ const components: Record<
   React.FunctionComponent<IDockviewPanelProps>
 > = {
   welcome: WelcomePanel,
+  settings: SettingsPanel,
   terminal: TerminalPanel,
   file: FilePanel,
   diff: FilePanel,
@@ -749,6 +780,31 @@ function openTerminals(api: DockviewApi, sessions: TerminalSession[]) {
       params,
     })
   }
+}
+
+/** Opens the Settings tab, or shows the one that is open. */
+function openSettings(api: DockviewApi) {
+  const open = api.getPanel('settings')
+  if (open) {
+    open.api.setActive()
+    return
+  }
+  const params: EditorTabParams = { kind: 'settings' }
+  api.addPanel({
+    id: 'settings',
+    component: 'settings',
+    title: 'Settings',
+    params,
+  })
+}
+
+function SettingsPanel() {
+  const props = useContext(PageProps)
+  if (!props?.settings)
+    throw new Error(
+      'SettingsPanel renders only inside WorkbenchPage with settings',
+    )
+  return <SettingsView source={props.settings} />
 }
 
 function openWelcome(event: DockviewReadyEvent) {

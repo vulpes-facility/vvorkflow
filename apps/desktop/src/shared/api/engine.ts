@@ -178,6 +178,28 @@ async function command<T>(
   return parsed.data
 }
 
+const appSettings = z.object({
+  colorTheme: z.enum(['system', 'light', 'dark']),
+  terminalScreenReader: z.boolean(),
+})
+/** The settings of the app, which the app core keeps. */
+export type AppSettings = z.infer<typeof appSettings>
+
+/** The settings of the app, or their defaults. */
+export function readSettings(): Promise<AppSettings> {
+  return command('read_settings', {}, appSettings)
+}
+
+/**
+ * Keeps new settings of the app, and gives them back.
+ *
+ * @throws {EngineRequestError} `failedPrecondition` when the app cannot
+ *   write them; the old settings then stay.
+ */
+export function writeSettings(next: AppSettings): Promise<AppSettings> {
+  return command('write_settings', { next }, appSettings)
+}
+
 /** The remote engines of the connection manager, and the one in use. */
 export function listEngines(): Promise<EngineList> {
   return command('list_engines', {}, engineList)

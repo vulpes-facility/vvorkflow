@@ -13,6 +13,8 @@ fn main() {
             "add_engine",
             "remove_engine",
             "use_engine",
+            "read_settings",
+            "write_settings",
         ]),
     ))
     .expect("the Tauri build step runs");
