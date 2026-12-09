@@ -169,13 +169,15 @@ fn a_read_answers_the_bytes_as_text_and_their_hash() {
 fn a_read_refuses_what_is_not_a_text_file_of_at_most_4_mib() {
     let place = Place::new(Plain);
     place.put("latin1.txt", b"caf\xe9\n");
-    place.put("nul.txt", b"a\0b");
+    // Not nul.txt: NUL is a name of a device on Windows, which the engine
+    // refuses as a name.
+    place.put("zero-byte.txt", b"a\0b");
     place.put("large.txt", &vec![b'a'; TEXT_LIMIT + 1]);
     place.put("limit.txt", &vec![b'a'; TEXT_LIMIT]);
     std::fs::create_dir(place.worktree.join("folder")).unwrap();
 
     assert_eq!(code(place.read("latin1.txt")), ErrorCode::NotText);
-    assert_eq!(code(place.read("nul.txt")), ErrorCode::NotText);
+    assert_eq!(code(place.read("zero-byte.txt")), ErrorCode::NotText);
     assert_eq!(code(place.read("large.txt")), ErrorCode::TooLarge);
     assert_eq!(place.read("limit.txt").unwrap().0.len(), TEXT_LIMIT);
     assert_eq!(code(place.read("missing.txt")), ErrorCode::NotFound);
