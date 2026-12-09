@@ -181,7 +181,10 @@ function state(terminal: Terminal): unknown {
                 ],
           )
         }
-        rows.push({ wrapped: line.isWrapped, cells })
+        // One string for each line: the deep comparison of each cell took
+        // most of the time of the test, and a string still shows the line
+        // that differs.
+        rows.push(JSON.stringify({ wrapped: line.isWrapped, cells }))
       }
       return [name, { length: buffer.length, baseY: buffer.baseY, rows }]
     }),
