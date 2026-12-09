@@ -14,6 +14,9 @@ use vvorkflow_server::{Endpoint, EngineClient};
 use crate::engines::{EngineList, Engines, RemoteEngine, SystemSecrets};
 use crate::settings::{Settings, SettingsFile};
 
+/// The label of the webview of the web UI, the only one with permissions.
+const MAIN_WEBVIEW: &str = "main";
+
 /// The folders of the command line, which the app opens at start.
 struct StartupFolders(Vec<String>);
 
@@ -208,6 +211,12 @@ pub fn run() {
         // The images, videos, and sounds of the worktrees, off the thread of
         // the web UI (`docs/architecture.md`, "Files", "Ranges").
         .register_asynchronous_uri_scheme_protocol("vvfile", |context, request, responder| {
+            // Only the web UI reads the files of the worktrees; a page of the
+            // browser panel is another webview of the same app.
+            if context.webview_label() != MAIN_WEBVIEW {
+                responder.respond(media::refused());
+                return;
+            }
             let app = context.app_handle().clone();
             tauri::async_runtime::spawn(async move {
                 let engine = app.state::<EngineState>();
