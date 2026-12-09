@@ -419,7 +419,8 @@ M5 adds three error codes: `conflict`, the state is not the state that the clien
 4. A rename and a delete act on the entry itself: for a symbolic link, on the link and not on its target.\
    No request renames or deletes the worktree itself.
 
-Status: planned (M5).
+Status: `file.read`, `file.write`, and `git.show` are done (M5), in `crates/vvorkflow-engine/src/files.rs`, with the three error codes and the messages of 32 MiB; the web UI does not use them yet.\
+Next (M5): `file.readRange` and the scheme `vvfile`, the entries, and the watch.
 
 ## Memory limits
 

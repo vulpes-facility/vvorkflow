@@ -15,13 +15,14 @@ use serde_json::Value;
 use tokio::sync::{OwnedSemaphorePermit, Semaphore, mpsc, oneshot};
 use tokio::task::JoinHandle;
 use tokio_tungstenite::tungstenite::Message;
+use tokio_tungstenite::tungstenite::protocol::WebSocketConfig;
 use vvorkflow_protocol::{
     ClientMessage, EngineError, ErrorCode, Hello, MAX_OPEN_REQUESTS, PROTOCOL_VERSION, Request,
     ServerMessage, Shutdown,
 };
 
-use crate::Endpoint;
 use crate::endpoint::BUSY;
+use crate::{Endpoint, MAX_MESSAGE};
 
 /// The time that a new engine process has to listen.
 const START: Duration = Duration::from_secs(10);
@@ -268,7 +269,10 @@ impl EngineClient {
                 | io::ErrorKind::UnexpectedEof => Refused::Absent,
                 _ => Refused::Failed(lost(error)),
             })?;
-        tokio_tungstenite::client_async("ws://localhost/", stream)
+        let config = WebSocketConfig::default()
+            .max_message_size(Some(MAX_MESSAGE))
+            .max_frame_size(Some(MAX_MESSAGE));
+        tokio_tungstenite::client_async_with_config("ws://localhost/", stream, Some(config))
             .await
             .map(|(socket, _)| socket)
             .map_err(|_| Refused::Absent)

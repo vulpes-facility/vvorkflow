@@ -41,13 +41,39 @@ export const protocol = z.object({
           'permissionDenied',
           'invalidArgument',
           'failedPrecondition',
+          'conflict',
+          'notText',
+          'tooLarge',
         ])
         .describe(
-          'The kind of an error: `notFound`, the path does not exist;\n`permissionDenied`, the path is outside the roots that the engine can\nreach; `invalidArgument`, the request is not valid, for example a relative\npath; `failedPrecondition`, the state does not let the request occur, for\nexample git is missing. The variants have no doc comments of their own,\nso that the schema keeps them as one plain enum.',
+          'The kind of an error: `notFound`, the path does not exist;\n`permissionDenied`, the path is outside the roots that the engine can\nreach; `invalidArgument`, the request is not valid, for example a relative\npath; `failedPrecondition`, the state does not let the request occur, for\nexample git is missing; `conflict`, the state is not the state that the\nclient read, for example a file changed after its read; `notText`, the\nfile is not text; `tooLarge`, the file is larger than the limit of the\nrequest. The variants have no doc comments of their own, so that the\nschema keeps them as one plain enum.',
         ),
       message: z.string().describe('A sentence for the user.'),
     })
     .describe('A refused or failed request.'),
+  file_text: z
+    .object({
+      text: z
+        .string()
+        .describe(
+          'The bytes of the file as UTF-8, with nothing changed: the line endings\nand a byte order mark stay.',
+        ),
+      version: z
+        .string()
+        .describe(
+          'The SHA-256 of the bytes, as 64 lowercase hexadecimal characters.',
+        ),
+    })
+    .describe('The text of a file, and its version.'),
+  file_version: z
+    .object({
+      version: z
+        .string()
+        .describe(
+          'The SHA-256 of the bytes, as 64 lowercase hexadecimal characters.',
+        ),
+    })
+    .describe('The version of a file after a write.'),
   hello: z
     .object({ protocol: z.number().int().gte(0) })
     .describe('Starts a connection with the protocol version of the client.'),
@@ -84,6 +110,20 @@ export const protocol = z.object({
         .describe('The absolute path, which `folder.open` takes.'),
     })
     .describe('A folder directly in the projects root.'),
+  read_file: z
+    .object({
+      path: z
+        .string()
+        .describe(
+          'The file, relative to the worktree, with `/` between the names.',
+        ),
+      worktree: z
+        .string()
+        .describe(
+          'The absolute path of the worktree, as `folder.open` answered it.',
+        ),
+    })
+    .describe('Reads a text file of a worktree.'),
   read_status: z
     .object({
       worktree: z.string().describe('The absolute path of the worktree.'),
@@ -215,6 +255,83 @@ export const protocol = z.object({
           .describe('Answers each [`ChangedPath`] of the worktree.'),
         z
           .object({
+            method: z.literal('file.read'),
+            params: z
+              .object({
+                path: z
+                  .string()
+                  .describe(
+                    'The file, relative to the worktree, with `/` between the names.',
+                  ),
+                worktree: z
+                  .string()
+                  .describe(
+                    'The absolute path of the worktree, as `folder.open` answered it.',
+                  ),
+              })
+              .describe('Reads a text file of a worktree.'),
+          })
+          .describe('Answers the [`FileText`] of a file.'),
+        z
+          .object({
+            method: z.literal('file.write'),
+            params: z
+              .object({
+                expected: z
+                  .union([
+                    z
+                      .string()
+                      .describe(
+                        'The version of the file that the text replaces. With none, the engine\nmakes a new file, and refuses a name that is there.',
+                      ),
+                    z
+                      .null()
+                      .describe(
+                        'The version of the file that the text replaces. With none, the engine\nmakes a new file, and refuses a name that is there.',
+                      ),
+                  ])
+                  .describe(
+                    'The version of the file that the text replaces. With none, the engine\nmakes a new file, and refuses a name that is there.',
+                  )
+                  .optional(),
+                path: z
+                  .string()
+                  .describe(
+                    'The file, relative to the worktree, with `/` between the names.',
+                  ),
+                text: z.string(),
+                worktree: z
+                  .string()
+                  .describe(
+                    'The absolute path of the worktree, as `folder.open` answered it.',
+                  ),
+              })
+              .describe('Writes the text of a file of a worktree.'),
+          })
+          .describe('Writes a file. Answers its new [`FileVersion`].'),
+        z
+          .object({
+            method: z.literal('git.show'),
+            params: z
+              .object({
+                path: z
+                  .string()
+                  .describe(
+                    'The file, relative to the worktree, with `/` between the names.',
+                  ),
+                worktree: z
+                  .string()
+                  .describe(
+                    'The absolute path of the worktree, as `folder.open` answered it.',
+                  ),
+              })
+              .describe(
+                'Reads the text of a file in the commit `HEAD` of its worktree, for the\ndiff.',
+              ),
+          })
+          .describe('Answers the [`FileText`] of a file in the commit `HEAD`.'),
+        z
+          .object({
             method: z.literal('shutdown'),
             params: z
               .record(z.string(), z.any())
@@ -260,6 +377,22 @@ export const protocol = z.object({
       }
     })
     .describe('A request to the engine: its method, and its params.'),
+  show_file: z
+    .object({
+      path: z
+        .string()
+        .describe(
+          'The file, relative to the worktree, with `/` between the names.',
+        ),
+      worktree: z
+        .string()
+        .describe(
+          'The absolute path of the worktree, as `folder.open` answered it.',
+        ),
+    })
+    .describe(
+      'Reads the text of a file in the commit `HEAD` of its worktree, for the\ndiff.',
+    ),
   shutdown: z.record(z.string(), z.any()).describe('Stops the engine process.'),
   welcome: z
     .object({
@@ -269,4 +402,36 @@ export const protocol = z.object({
     .describe(
       'The answer to [`Hello`] when the engine speaks the protocol of the client.',
     ),
+  write_file: z
+    .object({
+      expected: z
+        .union([
+          z
+            .string()
+            .describe(
+              'The version of the file that the text replaces. With none, the engine\nmakes a new file, and refuses a name that is there.',
+            ),
+          z
+            .null()
+            .describe(
+              'The version of the file that the text replaces. With none, the engine\nmakes a new file, and refuses a name that is there.',
+            ),
+        ])
+        .describe(
+          'The version of the file that the text replaces. With none, the engine\nmakes a new file, and refuses a name that is there.',
+        )
+        .optional(),
+      path: z
+        .string()
+        .describe(
+          'The file, relative to the worktree, with `/` between the names.',
+        ),
+      text: z.string(),
+      worktree: z
+        .string()
+        .describe(
+          'The absolute path of the worktree, as `folder.open` answered it.',
+        ),
+    })
+    .describe('Writes the text of a file of a worktree.'),
 })

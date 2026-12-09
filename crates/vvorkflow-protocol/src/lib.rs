@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 
 /// The version of this protocol. It changes at each change that an older
 /// client or engine cannot read, also a new method.
-pub const PROTOCOL_VERSION: u32 = 2;
+pub const PROTOCOL_VERSION: u32 = 3;
 
 /// A request to the engine: its method, and its params.
 #[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
@@ -34,6 +34,15 @@ pub enum Request {
     /// Answers each [`ChangedPath`] of the worktree.
     #[serde(rename = "git.status")]
     ReadStatus(ReadStatus),
+    /// Answers the [`FileText`] of a file.
+    #[serde(rename = "file.read")]
+    ReadFile(ReadFile),
+    /// Writes a file. Answers its new [`FileVersion`].
+    #[serde(rename = "file.write")]
+    WriteFile(WriteFile),
+    /// Answers the [`FileText`] of a file in the commit `HEAD`.
+    #[serde(rename = "git.show")]
+    ShowFile(ShowFile),
     /// Stops the engine process. Answers [`Done`], then the process stops.
     /// It is valid before `hello`, and its shape never changes, so that each
     /// app can stop an engine of an older version.
@@ -75,6 +84,8 @@ pub enum Response {
     Repository(Repository),
     Entries(Vec<DirectoryEntry>),
     Status(Vec<ChangedPath>),
+    Text(FileText),
+    Version(FileVersion),
     Done(Done),
 }
 
@@ -219,6 +230,61 @@ pub enum GitStatus {
     Ignored,
 }
 
+/// Reads a text file of a worktree.
+#[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct ReadFile {
+    /// The absolute path of the worktree, as `folder.open` answered it.
+    pub worktree: String,
+    /// The file, relative to the worktree, with `/` between the names.
+    pub path: String,
+}
+
+/// The text of a file, and its version.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct FileText {
+    /// The bytes of the file as UTF-8, with nothing changed: the line endings
+    /// and a byte order mark stay.
+    pub text: String,
+    /// The SHA-256 of the bytes, as 64 lowercase hexadecimal characters.
+    pub version: String,
+}
+
+/// Writes the text of a file of a worktree.
+#[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct WriteFile {
+    /// The absolute path of the worktree, as `folder.open` answered it.
+    pub worktree: String,
+    /// The file, relative to the worktree, with `/` between the names.
+    pub path: String,
+    pub text: String,
+    /// The version of the file that the text replaces. With none, the engine
+    /// makes a new file, and refuses a name that is there.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expected: Option<String>,
+}
+
+/// The version of a file after a write.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct FileVersion {
+    /// The SHA-256 of the bytes, as 64 lowercase hexadecimal characters.
+    pub version: String,
+}
+
+/// Reads the text of a file in the commit `HEAD` of its worktree, for the
+/// diff.
+#[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct ShowFile {
+    /// The absolute path of the worktree, as `folder.open` answered it.
+    pub worktree: String,
+    /// The file, relative to the worktree, with `/` between the names.
+    pub path: String,
+}
+
 /// A refused or failed request.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
@@ -232,8 +298,11 @@ pub struct EngineError {
 /// `permissionDenied`, the path is outside the roots that the engine can
 /// reach; `invalidArgument`, the request is not valid, for example a relative
 /// path; `failedPrecondition`, the state does not let the request occur, for
-/// example git is missing. The variants have no doc comments of their own,
-/// so that the schema keeps them as one plain enum.
+/// example git is missing; `conflict`, the state is not the state that the
+/// client read, for example a file changed after its read; `notText`, the
+/// file is not text; `tooLarge`, the file is larger than the limit of the
+/// request. The variants have no doc comments of their own, so that the
+/// schema keeps them as one plain enum.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub enum ErrorCode {
@@ -241,6 +310,9 @@ pub enum ErrorCode {
     PermissionDenied,
     InvalidArgument,
     FailedPrecondition,
+    Conflict,
+    NotText,
+    TooLarge,
 }
 
 /// The JSON Schema of each type that the web UI sends or reads, in one document,
@@ -267,6 +339,11 @@ pub fn schema() -> schemars::Schema {
         directory_entry: DirectoryEntry,
         read_status: ReadStatus,
         changed_path: ChangedPath,
+        read_file: ReadFile,
+        write_file: WriteFile,
+        show_file: ShowFile,
+        file_text: FileText,
+        file_version: FileVersion,
         engine_error: EngineError,
     }
     let mut schema = schemars::generate::SchemaSettings::draft2020_12()

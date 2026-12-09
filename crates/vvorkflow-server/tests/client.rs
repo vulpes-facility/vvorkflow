@@ -17,8 +17,8 @@ use tokio::task::JoinHandle;
 use tokio_tungstenite::tungstenite::Message;
 use vvorkflow_engine::Engine;
 use vvorkflow_protocol::{
-    EngineError, ErrorCode, Hello, ListProjects, MAX_OPEN_REQUESTS, PROTOCOL_VERSION, Request,
-    Shutdown,
+    EngineError, ErrorCode, Hello, ListProjects, MAX_OPEN_REQUESTS, OpenFolder, PROTOCOL_VERSION,
+    ReadFile, Request, Shutdown, WriteFile,
 };
 use vvorkflow_server::{Endpoint, EngineClient, Limits, serve};
 
@@ -221,6 +221,50 @@ async fn the_client_starts_the_engine_and_uses_it_again() {
     for answer in answers {
         assert_eq!(answer.unwrap()[0]["name"], "app");
     }
+    shutdown(&client).await;
+}
+
+/// A text of 4 MiB whose JSON has 24 MiB goes to the engine and comes back:
+/// each reader of a connection takes a message of 32 MiB.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_text_of_4_mib_goes_both_ways() {
+    let place = place();
+    let folder = place.root.join("app");
+    std::fs::create_dir(&folder).unwrap();
+    let worktree = folder
+        .canonicalize()
+        .unwrap()
+        .to_string_lossy()
+        .into_owned();
+    let client = client(&place, &place.root);
+    client.request(hello()).await.unwrap();
+    client
+        .request(Request::OpenFolder(OpenFolder {
+            path: worktree.clone(),
+        }))
+        .await
+        .unwrap();
+
+    // Each control character is six characters in JSON: `\u0001`.
+    let text = "\u{1}".repeat(vvorkflow_engine::TEXT_LIMIT);
+    let written = client
+        .request(Request::WriteFile(WriteFile {
+            worktree: worktree.clone(),
+            path: "control.txt".to_owned(),
+            text: text.clone(),
+            expected: None,
+        }))
+        .await
+        .unwrap();
+    let read = client
+        .request(Request::ReadFile(ReadFile {
+            worktree,
+            path: "control.txt".to_owned(),
+        }))
+        .await
+        .unwrap();
+    assert_eq!(read["version"], written["version"]);
+    assert_eq!(read["text"].as_str().unwrap().len(), text.len());
     shutdown(&client).await;
 }
 

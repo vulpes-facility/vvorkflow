@@ -22,3 +22,6 @@ These rules keep each request of the protocol inside the folders that the user o
    The terminals of the engine also run as the user.\
    So this limit does not give a client more than the user has.
 6. A worktree whose folder is gone, but that git still lists, is left out of the repository.
+7. The engine checks each path of a file, and opens it, under one lock, which each write and each change of an entry also takes.\
+   So no request of a client can change an entry between the check of a path and its open, for example to put a link to `.git` there.\
+   Known limit: another process that runs as the user can, as rule 5 says, and it can change that entry itself.

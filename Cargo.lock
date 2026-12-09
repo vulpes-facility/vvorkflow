@@ -4076,9 +4076,12 @@ name = "vvorkflow-engine"
 version = "0.1.0"
 dependencies = [
  "cap-std",
+ "rustix",
  "same-file",
+ "sha2",
  "tempfile",
  "vvorkflow-protocol",
+ "winapi-util",
 ]
 
 [[package]]

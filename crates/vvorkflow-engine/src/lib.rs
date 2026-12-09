@@ -1,9 +1,11 @@
 //! The vvorkflow engine: it lists the projects of the projects root, and reads
-//! the repositories, the worktrees, the folders, and the git status that a
-//! client asks for, inside the folders that the user opened (core value 6).
+//! the repositories, the worktrees, the folders, the files, and the git status
+//! that a client asks for, and writes the files, inside the folders that the
+//! user opened (core value 6).
 //! Each method takes a request of `vvorkflow-protocol` and returns its value
 //! or an [`EngineError`].
 
+mod files;
 mod git;
 
 use std::collections::BTreeMap;
@@ -14,10 +16,12 @@ use std::sync::{Arc, Mutex};
 use cap_std::ambient_authority;
 use cap_std::fs::Dir;
 use vvorkflow_protocol::{
-    ChangedPath, CreateProject, DirectoryEntry, EngineError, EntryKind, ErrorCode, Hello,
-    ListDirectory, ListProjects, OpenFolder, PROTOCOL_VERSION, Project, ReadStatus, Repository,
-    Request, Response, Welcome, Worktree,
+    ChangedPath, CreateProject, DirectoryEntry, EngineError, EntryKind, ErrorCode, FileText,
+    FileVersion, Hello, ListDirectory, ListProjects, OpenFolder, PROTOCOL_VERSION, Project,
+    ReadFile, ReadStatus, Repository, Request, Response, ShowFile, Welcome, Worktree, WriteFile,
 };
+
+pub use files::TEXT_LIMIT;
 
 /// The environment variable that names the projects root.
 pub const ROOT_VARIABLE: &str = "VVORKFLOW_ROOT";
@@ -103,6 +107,11 @@ struct Root {
 pub struct Engine {
     projects: Projects,
     roots: Mutex<BTreeMap<PathBuf, Arc<Root>>>,
+    /// Held for each write of a file, and for the check and the open of each
+    /// path of a file: so two writes cannot both pass the check of one file,
+    /// and no request of a client changes an entry between the check of a
+    /// path and its open.
+    changes: Mutex<()>,
 }
 
 /// The projects root, opened as a handle when the engine starts.
@@ -129,6 +138,7 @@ impl Engine {
                 path: projects_root.to_path_buf(),
             },
             roots: Mutex::default(),
+            changes: Mutex::default(),
         })
     }
 
@@ -145,6 +155,9 @@ impl Engine {
             Request::OpenFolder(open) => Response::Repository(self.open_folder(open)?),
             Request::ListDirectory(list) => Response::Entries(self.list_directory(list)?),
             Request::ReadStatus(read) => Response::Status(self.read_status(read)?),
+            Request::ReadFile(read) => Response::Text(self.read_file(read)?),
+            Request::WriteFile(write) => Response::Version(self.write_file(write)?),
+            Request::ShowFile(show) => Response::Text(self.show_file(show)?),
             Request::Shutdown(_) => {
                 return Err(error(
                     ErrorCode::FailedPrecondition,
@@ -410,6 +423,110 @@ impl Engine {
         git::status(git_dir, &root.path)
     }
 
+    /// Reads the text of a file of an opened worktree, and its version.
+    ///
+    /// Returns the bytes as UTF-8, with nothing changed. Refuses a worktree
+    /// that is not open, a path that leaves it, and the `.git` entry and each
+    /// path in it (`permissionDenied`); a path that is not a plain relative
+    /// path of a file, and an entry that is not a regular file
+    /// (`invalidArgument`); a path that does not exist (`notFound`); a file
+    /// that is not UTF-8 or that has a NUL byte (`notText`); and a file of
+    /// more than 4 MiB (`tooLarge`), which it does not read past the limit.
+    pub fn read_file(&self, request: ReadFile) -> Result<FileText, EngineError> {
+        let root = self.root(&request.worktree)?;
+        let shown = &request.path;
+        let path = files::file_path(shown)?;
+        let mut file = {
+            let _changes = self.changes();
+            files::refuse_git(&root.dir, path, shown)?;
+            files::open_file(&root.dir, path, shown, false)?
+        };
+        let bytes = files::read_limited(&mut file, shown)?;
+        let version = files::version(&bytes);
+        Ok(FileText {
+            text: files::text(bytes, shown)?,
+            version,
+        })
+    }
+
+    /// Writes the text of a file of an opened worktree, into the file that is
+    /// there, and syncs it to the disk.
+    ///
+    /// With `expected`, writes only when the file has that version; with
+    /// none, makes a new file. Returns the new version. Refuses a file with
+    /// another version, a file that is gone, and a name that is there for a
+    /// new file (`conflict`); a text of more than 4 MiB (`tooLarge`); a file
+    /// with more than one name (`permissionDenied`); and each path that
+    /// [`Engine::read_file`] refuses. A refused write changes nothing.
+    pub fn write_file(&self, request: WriteFile) -> Result<FileVersion, EngineError> {
+        let root = self.root(&request.worktree)?;
+        let shown = &request.path;
+        let path = files::file_path(shown)?;
+        let text = request.text.as_bytes();
+        if text.len() > TEXT_LIMIT {
+            return Err(files::too_large("The text"));
+        }
+        let _changes = self.changes();
+        files::refuse_git(&root.dir, path, shown)?;
+        match &request.expected {
+            Some(expected) => {
+                let mut file = match files::open_file(&root.dir, path, shown, true) {
+                    Err(gone) if gone.code == ErrorCode::NotFound => {
+                        return Err(error(
+                            ErrorCode::Conflict,
+                            format!("{shown} is gone since the app read it."),
+                        ));
+                    }
+                    opened => opened?,
+                };
+                files::write_over(&mut file, text, expected, shown)?;
+            }
+            None => files::write_new(&root.dir, path, text, shown)?,
+        }
+        Ok(FileVersion {
+            version: files::version(text),
+        })
+    }
+
+    /// Reads the text of a file in the commit `HEAD` of an opened worktree,
+    /// and its version, for the diff: the bytes of git, with no filter.
+    ///
+    /// Refuses a file that is not in that commit, a repository with no
+    /// commit, and a plain folder (`notFound`); a path with a `.git` name, and
+    /// a worktree whose path is no longer the folder that was opened
+    /// (`permissionDenied`); and has the other limits and errors of
+    /// [`Engine::read_file`].
+    pub fn show_file(&self, request: ShowFile) -> Result<FileText, EngineError> {
+        let root = self.root(&request.worktree)?;
+        let shown = &request.path;
+        let path = files::file_path(shown)?;
+        files::refuse_git_name(path, shown)?;
+        let Some(git_dir) = &root.git_dir else {
+            return Err(error(
+                ErrorCode::NotFound,
+                format!("{} is not in a git repository.", root.path.display()),
+            ));
+        };
+        if !same_folder(&root.dir, &root.path) {
+            return Err(error(
+                ErrorCode::PermissionDenied,
+                format!("{} is no longer the open folder.", root.path.display()),
+            ));
+        }
+        let bytes = git::show(git_dir, &root.path, shown, TEXT_LIMIT)?;
+        let version = files::version(&bytes);
+        Ok(FileText {
+            text: files::text(bytes, shown)?,
+            version,
+        })
+    }
+
+    fn changes(&self) -> std::sync::MutexGuard<'_, ()> {
+        self.changes
+            .lock()
+            .expect("the changes lock is never poisoned")
+    }
+
     /// The opened root with this path.
     fn root(&self, path: &str) -> Result<Arc<Root>, EngineError> {
         let path = absolute(path)?;
@@ -472,7 +589,7 @@ fn plain_relative(relative: &str) -> Result<&Path, EngineError> {
 
 /// The names that Windows keeps for devices, with each extension. The digits
 /// of a port are also the superscript digits one to three.
-const DEVICE_NAMES: [&str; 28] = [
+pub(crate) const DEVICE_NAMES: [&str; 28] = [
     "CON", "PRN", "AUX", "NUL", "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8",
     "COM9", "COM¹", "COM²", "COM³", "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8",
     "LPT9", "LPT¹", "LPT²", "LPT³",
@@ -507,11 +624,7 @@ fn project_name(name: &str) -> Result<&str, EngineError> {
     if name.chars().any(char::is_control) {
         return refused("A project name cannot contain a control character.");
     }
-    let stem = name.split('.').next().unwrap_or(name).trim_end();
-    if DEVICE_NAMES
-        .iter()
-        .any(|device| device.eq_ignore_ascii_case(stem))
-    {
+    if files::is_device_name(name) {
         return Err(error(
             ErrorCode::InvalidArgument,
             format!("{name} is the name of a device on Windows."),
@@ -529,11 +642,11 @@ fn display(path: &Path) -> String {
     path.to_string_lossy().into_owned()
 }
 
-fn error(code: ErrorCode, message: String) -> EngineError {
+pub(crate) fn error(code: ErrorCode, message: String) -> EngineError {
     EngineError { code, message }
 }
 
-fn io_error(error: std::io::Error, path: &str) -> EngineError {
+pub(crate) fn io_error(error: std::io::Error, path: &str) -> EngineError {
     match error.kind() {
         std::io::ErrorKind::NotFound => {
             self::error(ErrorCode::NotFound, format!("{path} does not exist."))

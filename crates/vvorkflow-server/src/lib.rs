@@ -16,9 +16,10 @@ use vvorkflow_engine::Engine;
 pub use client::EngineClient;
 pub use endpoint::{ClientStream, Endpoint, Listener, ServerStream};
 
-/// The largest message that the engine reads, which is far more than a
-/// request needs.
-pub const MAX_MESSAGE: usize = 1 << 20;
+/// The largest message that each reader of a connection takes, the engine
+/// and the app core: 32 MiB, because the JSON of a text of 4 MiB, in
+/// `file.write` and in the answer of `file.read`, can have 24 MiB.
+pub const MAX_MESSAGE: usize = 32 * 1024 * 1024;
 
 /// The limits of an engine process, so that it does not keep memory for
 /// nobody, and no client can take all of it.

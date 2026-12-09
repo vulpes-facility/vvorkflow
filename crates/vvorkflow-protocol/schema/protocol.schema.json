@@ -69,13 +69,16 @@
       "type": "object",
       "properties": {
         "code": {
-          "description": "The kind of an error: `notFound`, the path does not exist;\n`permissionDenied`, the path is outside the roots that the engine can\nreach; `invalidArgument`, the request is not valid, for example a relative\npath; `failedPrecondition`, the state does not let the request occur, for\nexample git is missing. The variants have no doc comments of their own,\nso that the schema keeps them as one plain enum.",
+          "description": "The kind of an error: `notFound`, the path does not exist;\n`permissionDenied`, the path is outside the roots that the engine can\nreach; `invalidArgument`, the request is not valid, for example a relative\npath; `failedPrecondition`, the state does not let the request occur, for\nexample git is missing; `conflict`, the state is not the state that the\nclient read, for example a file changed after its read; `notText`, the\nfile is not text; `tooLarge`, the file is larger than the limit of the\nrequest. The variants have no doc comments of their own, so that the\nschema keeps them as one plain enum.",
           "type": "string",
           "enum": [
             "notFound",
             "permissionDenied",
             "invalidArgument",
-            "failedPrecondition"
+            "failedPrecondition",
+            "conflict",
+            "notText",
+            "tooLarge"
           ]
         },
         "message": {
@@ -86,6 +89,37 @@
       "required": [
         "code",
         "message"
+      ]
+    },
+    "file_text": {
+      "description": "The text of a file, and its version.",
+      "type": "object",
+      "properties": {
+        "text": {
+          "description": "The bytes of the file as UTF-8, with nothing changed: the line endings\nand a byte order mark stay.",
+          "type": "string"
+        },
+        "version": {
+          "description": "The SHA-256 of the bytes, as 64 lowercase hexadecimal characters.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "text",
+        "version"
+      ]
+    },
+    "file_version": {
+      "description": "The version of a file after a write.",
+      "type": "object",
+      "properties": {
+        "version": {
+          "description": "The SHA-256 of the bytes, as 64 lowercase hexadecimal characters.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "version"
       ]
     },
     "hello": {
@@ -157,6 +191,24 @@
         "name",
         "path",
         "git"
+      ]
+    },
+    "read_file": {
+      "description": "Reads a text file of a worktree.",
+      "type": "object",
+      "properties": {
+        "path": {
+          "description": "The file, relative to the worktree, with `/` between the names.",
+          "type": "string"
+        },
+        "worktree": {
+          "description": "The absolute path of the worktree, as `folder.open` answered it.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "worktree",
+        "path"
       ]
     },
     "read_status": {
@@ -382,6 +434,113 @@
           ]
         },
         {
+          "description": "Answers the [`FileText`] of a file.",
+          "type": "object",
+          "properties": {
+            "method": {
+              "type": "string",
+              "const": "file.read"
+            },
+            "params": {
+              "description": "Reads a text file of a worktree.",
+              "type": "object",
+              "properties": {
+                "path": {
+                  "description": "The file, relative to the worktree, with `/` between the names.",
+                  "type": "string"
+                },
+                "worktree": {
+                  "description": "The absolute path of the worktree, as `folder.open` answered it.",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "worktree",
+                "path"
+              ]
+            }
+          },
+          "required": [
+            "method",
+            "params"
+          ]
+        },
+        {
+          "description": "Writes a file. Answers its new [`FileVersion`].",
+          "type": "object",
+          "properties": {
+            "method": {
+              "type": "string",
+              "const": "file.write"
+            },
+            "params": {
+              "description": "Writes the text of a file of a worktree.",
+              "type": "object",
+              "properties": {
+                "expected": {
+                  "description": "The version of the file that the text replaces. With none, the engine\nmakes a new file, and refuses a name that is there.",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "path": {
+                  "description": "The file, relative to the worktree, with `/` between the names.",
+                  "type": "string"
+                },
+                "text": {
+                  "type": "string"
+                },
+                "worktree": {
+                  "description": "The absolute path of the worktree, as `folder.open` answered it.",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "worktree",
+                "path",
+                "text"
+              ]
+            }
+          },
+          "required": [
+            "method",
+            "params"
+          ]
+        },
+        {
+          "description": "Answers the [`FileText`] of a file in the commit `HEAD`.",
+          "type": "object",
+          "properties": {
+            "method": {
+              "type": "string",
+              "const": "git.show"
+            },
+            "params": {
+              "description": "Reads the text of a file in the commit `HEAD` of its worktree, for the\ndiff.",
+              "type": "object",
+              "properties": {
+                "path": {
+                  "description": "The file, relative to the worktree, with `/` between the names.",
+                  "type": "string"
+                },
+                "worktree": {
+                  "description": "The absolute path of the worktree, as `folder.open` answered it.",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "worktree",
+                "path"
+              ]
+            }
+          },
+          "required": [
+            "method",
+            "params"
+          ]
+        },
+        {
           "description": "Stops the engine process. Answers [`Done`], then the process stops.\nIt is valid before `hello`, and its shape never changes, so that each\napp can stop an engine of an older version.",
           "type": "object",
           "properties": {
@@ -399,6 +558,24 @@
             "params"
           ]
         }
+      ]
+    },
+    "show_file": {
+      "description": "Reads the text of a file in the commit `HEAD` of its worktree, for the\ndiff.",
+      "type": "object",
+      "properties": {
+        "path": {
+          "description": "The file, relative to the worktree, with `/` between the names.",
+          "type": "string"
+        },
+        "worktree": {
+          "description": "The absolute path of the worktree, as `folder.open` answered it.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "worktree",
+        "path"
       ]
     },
     "shutdown": {
@@ -423,6 +600,35 @@
         "protocol",
         "root"
       ]
+    },
+    "write_file": {
+      "description": "Writes the text of a file of a worktree.",
+      "type": "object",
+      "properties": {
+        "expected": {
+          "description": "The version of the file that the text replaces. With none, the engine\nmakes a new file, and refuses a name that is there.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "path": {
+          "description": "The file, relative to the worktree, with `/` between the names.",
+          "type": "string"
+        },
+        "text": {
+          "type": "string"
+        },
+        "worktree": {
+          "description": "The absolute path of the worktree, as `folder.open` answered it.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "worktree",
+        "path",
+        "text"
+      ]
     }
   },
   "required": [
@@ -440,7 +646,12 @@
     "directory_entry",
     "read_status",
     "changed_path",
+    "read_file",
+    "write_file",
+    "show_file",
+    "file_text",
+    "file_version",
     "engine_error"
   ],
-  "x-protocol-version": 2
+  "x-protocol-version": 3
 }
