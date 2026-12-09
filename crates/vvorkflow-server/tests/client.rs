@@ -20,7 +20,7 @@ use vvorkflow_protocol::{
     EngineError, ErrorCode, Hello, ListProjects, MAX_OPEN_REQUESTS, OpenFolder, PROTOCOL_VERSION,
     ReadFile, Request, Shutdown, WriteFile,
 };
-use vvorkflow_server::{Endpoint, EngineClient, Limits, serve};
+use vvorkflow_server::{Endpoint, EngineClient, Limits, Remote, Token, serve};
 
 /// A projects root, and the folder of the user's endpoint, in temporary
 /// folders that the test keeps until it ends.
@@ -688,4 +688,66 @@ async fn the_client_stops_to_read_while_the_web_ui_takes_nothing() {
         .request(Request::KillSession(session(&id)))
         .await
         .unwrap();
+}
+
+const TOKEN: &str = "0123456789abcdefghijklmnopqrstuvwxyz-_ABCDEF";
+
+/// A remote engine in the test process on a free port of 127.0.0.1, as the
+/// end of an SSH tunnel shows it.
+fn remote_engine(place: &Place) -> (JoinHandle<Result<(), String>>, String) {
+    let port = std::net::TcpListener::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .port();
+    let engine = Arc::new(Engine::new(&place.root).unwrap());
+    let endpoint = endpoint(place);
+    let remote = Remote {
+        port,
+        token: Token::new(TOKEN).unwrap(),
+    };
+    let server =
+        tokio::spawn(
+            async move { serve(&endpoint, engine, Limits::default(), Some(remote)).await },
+        );
+    (server, format!("127.0.0.1:{port}"))
+}
+
+/// The client reaches a remote engine with its token, and tells why it
+/// cannot: no engine at the address, or a token that the engine refuses. It
+/// never stops a remote engine.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_client_reaches_a_remote_engine_with_its_token() {
+    let place = place();
+    let (server, address) = remote_engine(&place);
+    let wrong = EngineClient::remote(address.clone(), Token::new(&format!("{TOKEN}x")).unwrap());
+    let client = EngineClient::remote(address.clone(), Token::new(TOKEN).unwrap());
+    let welcome = loop {
+        match client.request(hello()).await {
+            Ok(welcome) => break welcome,
+            Err(error) if error.message.starts_with("No engine answers") => {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+            Err(error) => panic!("{error:?}"),
+        }
+    };
+    assert_eq!(welcome["protocol"], PROTOCOL_VERSION);
+
+    let refused = wrong.request(hello()).await.unwrap_err();
+    assert_eq!(refused.message, "The remote engine refuses the token.");
+    let refused = client.stop_other_engine().await.unwrap_err();
+    assert_eq!(
+        refused.message,
+        "The app does not start, stop, or replace a remote engine."
+    );
+
+    shutdown(&client).await;
+    assert_eq!(server.await.unwrap(), Ok(()));
+    let gone = client.request(hello()).await.unwrap_err();
+    assert_eq!(
+        gone.message,
+        format!(
+            "No engine answers at {address}: open the SSH tunnel, and start the engine with remote access."
+        )
+    );
 }

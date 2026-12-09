@@ -6,6 +6,7 @@ use std::ffi::OsString;
 use std::fmt;
 
 use subtle::ConstantTimeEq;
+use tokio_tungstenite::tungstenite::http::HeaderValue;
 
 /// The remote access of an engine: the port on `127.0.0.1`, and the token.
 #[derive(Clone, Debug)]
@@ -77,6 +78,12 @@ impl Token {
     /// The value of the header `Authorization` that a client sends.
     pub fn header(&self) -> String {
         format!("Bearer {}", self.0)
+    }
+
+    /// The same value as a header. It is always valid, because a token has
+    /// only letters, digits, `-`, and `_`.
+    pub(crate) fn header_value(&self) -> HeaderValue {
+        HeaderValue::from_str(&self.header()).expect("a token has only safe characters")
     }
 
     /// Whether the header `Authorization` of a handshake holds this token.
