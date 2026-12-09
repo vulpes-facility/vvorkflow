@@ -30,6 +30,11 @@ use tokio::sync::{Notify, Semaphore, mpsc};
 use tokio::task::JoinSet;
 use tokio_tungstenite::WebSocketStream;
 use tokio_tungstenite::tungstenite::Message;
+use tokio_tungstenite::tungstenite::handshake::server::{
+    ErrorResponse, Request as HandshakeRequest, Response as HandshakeResponse,
+};
+use tokio_tungstenite::tungstenite::http::StatusCode;
+use tokio_tungstenite::tungstenite::http::header::AUTHORIZATION;
 use tokio_tungstenite::tungstenite::protocol::WebSocketConfig;
 use tokio_tungstenite::tungstenite::protocol::frame::CloseFrame;
 use tokio_tungstenite::tungstenite::protocol::frame::coding::CloseCode;
@@ -40,7 +45,7 @@ use vvorkflow_protocol::{
     Response, ServerMessage, SessionEnded, SessionResized, WorktreeChanged,
 };
 
-use crate::{Client, MAX_MESSAGE, Stop};
+use crate::{Client, MAX_MESSAGE, Stop, Token};
 
 /// The time that the engine waits for the client to take a byte. A client
 /// that takes none for this time loses its connection; a large frame that
@@ -53,6 +58,13 @@ const CLOSE_TIME: Duration = Duration::from_secs(1);
 
 /// The id of the next connection, as a client of the sessions.
 static NEXT_CLIENT: AtomicU64 = AtomicU64::new(1);
+
+/// Where a connection comes from: the local endpoint, whose peer is this user,
+/// or the remote listener on 127.0.0.1, whose client needs the token.
+pub(crate) enum Origin {
+    Local,
+    Remote(Token),
+}
 
 /// The id of a message that is not a request of the protocol.
 #[derive(Deserialize)]
@@ -73,6 +85,9 @@ pub(crate) struct Shared {
 /// them, or a watched worktree, has something for it.
 struct Attached {
     client: ClientId,
+    /// Whether the client is remote, and so reaches only the folders in the
+    /// projects root.
+    remote: bool,
     engine: Arc<Engine>,
     sessions: Mutex<HashMap<String, Arc<Session>>>,
     wake: Arc<Notify>,
@@ -226,7 +241,7 @@ impl<S: AsyncWrite + Unpin> AsyncWrite for Tracked<S> {
 /// in the `hello` time, until the client takes no byte for [`WRITE_TIME`],
 /// or until it sends `shutdown`, which then stops the engine after the
 /// answer. Then the connection detaches from its sessions, which continue.
-pub(crate) async fn serve<S>(stream: S, shared: Arc<Shared>, _client: Client)
+pub(crate) async fn serve<S>(stream: S, shared: Arc<Shared>, _client: Client, origin: Origin)
 where
     S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
 {
@@ -239,7 +254,27 @@ where
     let config = WebSocketConfig::default()
         .max_message_size(Some(MAX_MESSAGE))
         .max_frame_size(Some(MAX_MESSAGE));
-    let handshake = tokio_tungstenite::accept_async_with_config(stream, Some(config));
+    // A remote client shows its token in the handshake, before any message.
+    #[allow(
+        clippy::result_large_err,
+        reason = "the handshake callback of tungstenite has this error type"
+    )]
+    let admit = |request: &HandshakeRequest, response: HandshakeResponse| match &origin {
+        Origin::Remote(token)
+            if !token.admits(
+                request
+                    .headers()
+                    .get(AUTHORIZATION)
+                    .map(|value| value.as_bytes()),
+            ) =>
+        {
+            let mut refusal = ErrorResponse::new(Some("The token is missing or wrong.".to_owned()));
+            *refusal.status_mut() = StatusCode::UNAUTHORIZED;
+            Err(refusal)
+        }
+        _ => Ok(response),
+    };
+    let handshake = tokio_tungstenite::accept_hdr_async_with_config(stream, admit, Some(config));
     let Ok(Ok(socket)) = tokio::time::timeout_at(deadline, handshake).await else {
         return;
     };
@@ -247,6 +282,7 @@ where
     let (send, outbox) = mpsc::channel::<Message>(64);
     let attached = Arc::new(Attached {
         client: NEXT_CLIENT.fetch_add(1, Ordering::Relaxed),
+        remote: matches!(origin, Origin::Remote(_)),
         engine: Arc::clone(&shared.engine),
         sessions: Mutex::default(),
         wake: Arc::new(Notify::new()),
@@ -406,10 +442,19 @@ async fn read<S>(
                 answer(send, id, value).await;
             }
             Request::UnwatchWorktree(target) => {
-                shared
-                    .engine
-                    .unwatch_worktree(&target.worktree, attached.client);
-                answer(send, id, Ok(Response::Done(Done {}))).await;
+                let value = if attached.remote {
+                    let request = Request::UnwatchWorktree(target.clone());
+                    shared.engine.refuse_outside_projects(&request)
+                } else {
+                    Ok(())
+                }
+                .map(|()| {
+                    shared
+                        .engine
+                        .unwatch_worktree(&target.worktree, attached.client);
+                    Response::Done(Done {})
+                });
+                answer(send, id, value).await;
             }
             Request::ResizeSession(resize) => {
                 let value = shared
@@ -433,12 +478,16 @@ async fn read<S>(
                 // A watch starts on a blocking thread too: it reads the git
                 // status and the folders of the worktree.
                 let (client, wake) = (attached.client, attached.waker());
+                let remote = attached.remote;
                 requests.spawn(async move {
                     let Ok(worker) = workers.acquire_owned().await else {
                         return;
                     };
                     let value = tokio::task::spawn_blocking(move || {
                         let _worker = worker;
+                        if remote {
+                            engine.refuse_outside_projects(&request)?;
+                        }
                         match request {
                             Request::WatchWorktree(target) => engine
                                 .watch_worktree(&target.worktree, client, wake)

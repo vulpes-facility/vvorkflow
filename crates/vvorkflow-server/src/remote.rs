@@ -1,0 +1,142 @@
+//! The remote access of the engine (`docs/architecture.md`, "Remote
+//! access"): a listener on `127.0.0.1` only, which an SSH tunnel reaches,
+//! and the token that each remote client sends in its WebSocket handshake.
+
+use std::ffi::OsString;
+use std::fmt;
+
+use subtle::ConstantTimeEq;
+
+/// The remote access of an engine: the port on `127.0.0.1`, and the token.
+#[derive(Clone, Debug)]
+pub struct Remote {
+    pub port: u16,
+    pub token: Token,
+}
+
+impl Remote {
+    /// Reads the remote access from the environment: the port in
+    /// `VVORKFLOW_REMOTE_PORT`, and the token in `VVORKFLOW_TOKEN`. See
+    /// [`Remote::from_values`].
+    pub fn from_env() -> Result<Option<Remote>, String> {
+        Remote::from_values(
+            std::env::var_os("VVORKFLOW_REMOTE_PORT"),
+            std::env::var_os("VVORKFLOW_TOKEN"),
+        )
+    }
+
+    /// The remote access of a port and a token.
+    ///
+    /// Returns none, with remote access off, when the port is not set or is
+    /// empty; then the token does not count. Refuses a port outside 1024 to
+    /// 65535, and a token that is missing or not correct ([`Token::new`]).
+    pub fn from_values(
+        port: Option<OsString>,
+        token: Option<OsString>,
+    ) -> Result<Option<Remote>, String> {
+        let port = port.unwrap_or_default();
+        if port.is_empty() {
+            return Ok(None);
+        }
+        let port = port
+            .to_str()
+            .and_then(|port| port.parse::<u16>().ok())
+            .filter(|port| *port >= 1024)
+            .ok_or_else(|| "VVORKFLOW_REMOTE_PORT must be a port from 1024 to 65535.".to_owned())?;
+        let token = token
+            .filter(|token| !token.is_empty())
+            .ok_or_else(|| "Remote access needs a token in VVORKFLOW_TOKEN.".to_owned())?;
+        let token = Token::new(token.to_str().unwrap_or_default())?;
+        Ok(Some(Remote { port, token }))
+    }
+}
+
+/// The token of the remote access. Its debug form does not show it, so that
+/// no log has it.
+#[derive(Clone)]
+pub struct Token(String);
+
+impl Token {
+    /// Refuses a token that does not have 32 to 256 characters, each a
+    /// letter, a digit, `-`, or `_`.
+    pub fn new(text: &str) -> Result<Token, String> {
+        let valid = (32..=256).contains(&text.len())
+            && text
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-' || byte == b'_');
+        if valid {
+            Ok(Token(text.to_owned()))
+        } else {
+            Err(
+                "VVORKFLOW_TOKEN must have 32 to 256 characters, each a letter, a digit, - or _."
+                    .to_owned(),
+            )
+        }
+    }
+
+    /// The value of the header `Authorization` that a client sends.
+    pub fn header(&self) -> String {
+        format!("Bearer {}", self.0)
+    }
+
+    /// Whether the header `Authorization` of a handshake holds this token.
+    /// The comparison takes the same time for each token of this length.
+    pub(crate) fn admits(&self, header: Option<&[u8]>) -> bool {
+        header
+            .and_then(|value| value.strip_prefix(b"Bearer "))
+            .is_some_and(|given| given.ct_eq(self.0.as_bytes()).into())
+    }
+}
+
+impl fmt::Debug for Token {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str("Token(..)")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Remote, Token};
+
+    const TEXT: &str = "abcdefghijklmnopqrstuvwxyz0123456789-_";
+
+    #[test]
+    fn a_token_has_32_to_256_safe_characters() {
+        assert!(Token::new(TEXT).is_ok());
+        assert!(Token::new(&TEXT[..31]).is_err());
+        assert!(Token::new(&"a".repeat(257)).is_err());
+        assert!(Token::new(&format!("{TEXT}+")).is_err());
+        assert!(Token::new(&format!("{TEXT} ")).is_err());
+    }
+
+    #[test]
+    fn remote_access_needs_a_port_from_1024_and_a_token() {
+        let some = |text: &str| Some(text.into());
+        assert!(Remote::from_values(None, some(TEXT)).unwrap().is_none());
+        assert!(Remote::from_values(some(""), None).unwrap().is_none());
+        let remote = Remote::from_values(some("7878"), some(TEXT))
+            .unwrap()
+            .unwrap();
+        assert_eq!(remote.port, 7878);
+        for port in ["80", "65536", "x", " 7878"] {
+            assert!(
+                Remote::from_values(some(port), some(TEXT)).is_err(),
+                "{port}"
+            );
+        }
+        assert!(Remote::from_values(some("7878"), None).is_err());
+        assert!(Remote::from_values(some("7878"), some("")).is_err());
+        assert!(Remote::from_values(some("7878"), some("short")).is_err());
+    }
+
+    #[test]
+    fn only_the_same_bearer_token_is_admitted() {
+        let token = Token::new(TEXT).unwrap();
+        assert!(token.admits(Some(token.header().as_bytes())));
+        assert!(!token.admits(None));
+        assert!(!token.admits(Some(TEXT.as_bytes())));
+        assert!(!token.admits(Some(format!("Bearer {TEXT}x").as_bytes())));
+        assert!(!token.admits(Some(format!("bearer {TEXT}").as_bytes())));
+        assert_eq!(format!("{token:?}"), "Token(..)");
+    }
+}

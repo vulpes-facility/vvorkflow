@@ -81,7 +81,7 @@ fn engine(place: &Place, limits: Limits) -> JoinHandle<Result<(), String>> {
         idle: Duration::from_secs(60),
         ..limits
     };
-    tokio::spawn(async move { serve(&endpoint, engine, limits).await })
+    tokio::spawn(async move { serve(&endpoint, engine, limits, None).await })
 }
 
 /// Starts an engine in the test process as an app does after it stopped
