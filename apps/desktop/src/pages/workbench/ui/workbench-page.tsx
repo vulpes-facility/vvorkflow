@@ -534,8 +534,9 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
       if (next?.continues) {
         next.save(next.key, tabs)
       } else {
-        // The first workspace keeps the tabs that opened before it.
-        if (last !== undefined) closeWorkspaceTabs(api, guard)
+        // A tab that opened with no workspace belongs to none: it closes too,
+        // and its session shows on the Welcome tab.
+        closeWorkspaceTabs(api, guard)
         shownTerminals.current = new Set()
         restoreTabs(
           api,
