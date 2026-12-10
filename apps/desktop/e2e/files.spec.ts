@@ -71,6 +71,12 @@ test('a close with unsaved edits asks first, and keeps or drops them', async ({
     name: 'Save the changes to scratch.md?',
   })
   await expect(dialog).toBeVisible()
+  // The popup fades in, and its colors are final only after the animation.
+  await page.evaluate(() =>
+    Promise.allSettled(
+      document.getAnimations().map((animation) => animation.finished),
+    ),
+  )
   const results = await new AxeBuilder({ page })
     .include('[role="dialog"]')
     .withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa'])

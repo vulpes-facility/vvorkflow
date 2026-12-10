@@ -15,7 +15,9 @@ const calls = (page: Page) => page.evaluate(() => window.browserCalls ?? [])
 
 async function newBrowserTab(page: Page) {
   await page.goto(story)
-  await page.locator('body').press('F1')
+  // The shortcuts work only after the story is on the screen.
+  await page.getByRole('tab', { name: 'Explorer' }).focus()
+  await page.keyboard.press('F1')
   const combobox = page.getByRole('combobox', { name: 'Command' })
   await combobox.fill('new brow')
   await combobox.press('Enter')

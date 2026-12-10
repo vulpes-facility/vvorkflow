@@ -215,8 +215,15 @@ test('an editor that was detached and attached again keeps its scroll position',
   await page.setViewportSize({ width: 1200, height: 300 })
   await open(page, 'harness')
   const scroller = page.locator('.cm-scroller')
-  await scroller.evaluate((element) => (element.scrollTop = 400))
-  await expect.poll(() => scroller.evaluate((e) => e.scrollTop)).toBe(400)
+  // The editor keeps the position of each scroll event, which the browser
+  // sends at its next frame, and not at the change of scrollTop.
+  await scroller.evaluate(
+    (element) =>
+      new Promise((resolve) => {
+        element.addEventListener('scroll', resolve, { once: true })
+        element.scrollTop = 400
+      }),
+  )
   const root = page.locator('[data-harness]')
   await root.evaluate((element) => {
     const parent = element.parentElement!

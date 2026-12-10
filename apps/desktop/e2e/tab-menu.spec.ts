@@ -29,6 +29,12 @@ test('a right-click on a tab opens its menu, which splits and moves the tab', as
     'Kill',
   ])
 
+  // The popup fades in, and its colors are final only after the animation.
+  await page.evaluate(() =>
+    Promise.allSettled(
+      document.getAnimations().map((animation) => animation.finished),
+    ),
+  )
   // The menu passes the WCAG 2.2 A and AA rules, and each item is 24 px high or more.
   const results = await new AxeBuilder({ page })
     .include('[role="menu"]')
