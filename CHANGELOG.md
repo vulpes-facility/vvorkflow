@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.2.1](https://github.com/vulpes-facility/vvorkflow/compare/v0.2.0...v0.2.1) (2026-12-10)
+
+
+### Bug Fixes
+
+* **desktop:** give the keys typed right after the shortcut to the palette ([#41](https://github.com/vulpes-facility/vvorkflow/issues/41)) ([8274dc0](https://github.com/vulpes-facility/vvorkflow/commit/8274dc06dff368600652ce054ec4fad2045f21b6))
+* keep the release notes of release-please on each release ([#39](https://github.com/vulpes-facility/vvorkflow/issues/39)) ([749a9f4](https://github.com/vulpes-facility/vvorkflow/commit/749a9f4f8ea8ffb62e6e484c635e05b46cf80685))
+
 ## [0.2.0](https://github.com/vulpes-facility/vvorkflow/compare/v0.1.0...v0.2.0) (2026-12-10)
 
 
