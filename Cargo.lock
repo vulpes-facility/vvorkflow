@@ -5188,6 +5188,7 @@ name = "vvorkflow-desktop"
 version = "0.1.0"
 dependencies = [
  "base64 0.23.1",
+ "core-foundation 0.10.1",
  "keyring",
  "log",
  "serde",

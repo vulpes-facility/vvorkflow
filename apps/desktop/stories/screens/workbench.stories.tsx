@@ -10,6 +10,8 @@ import { sampleBrowser } from '../../fixtures/browser'
 import { sampleUpdates } from '../../fixtures/updates'
 import {
   defaultTerminalProfile,
+  externalTerminals,
+  openInTerminal,
   startProfile,
   terminalProfiles,
   terminals,
@@ -50,6 +52,8 @@ const meta = {
     terminalProfiles,
     defaultTerminalProfile,
     onNewTerminalWith: startProfile,
+    externalTerminals,
+    onOpenExternalTerminal: openInTerminal,
     onKillTerminal: fn(),
     onAddWorktree: fn(),
     onOpenProject: fn(),
@@ -279,6 +283,7 @@ export const TerminalScreenReader: Story = {
         colorTheme: 'system',
         terminalScreenReader: true,
         terminalProfile: null,
+        externalTerminal: null,
       }),
     )
     return <SampleWorkbench {...args} settings={settings} />

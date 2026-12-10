@@ -11,12 +11,26 @@ export interface Settings {
    * profile of the engine.
    */
   terminalProfile: string | null
+  /**
+   * The id of the terminal app that opens a folder outside the app, or
+   * `null` for the default app of the operating system.
+   */
+  externalTerminal: string | null
 }
 
 export const DEFAULT_SETTINGS: Settings = {
   colorTheme: 'system',
   terminalScreenReader: false,
   terminalProfile: null,
+  externalTerminal: null,
+}
+
+/** A terminal app of the computer, which opens a folder outside the app. */
+export interface ExternalTerminalApp {
+  id: string
+  name: string
+  /** Whether the operating system names this app as its terminal. */
+  default: boolean
 }
 
 /** Where the settings stay, such as the app core. */

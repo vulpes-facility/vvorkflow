@@ -8,6 +8,7 @@ declare global {
       colorTheme: string
       terminalScreenReader: boolean
       terminalProfile: string | null
+      externalTerminal: string | null
     }
   }
 }
@@ -61,6 +62,19 @@ test('the Settings button opens the Settings tab, and a change is kept at once',
   await expect
     .poll(() => page.evaluate(() => window.keptSettings?.terminalProfile))
     .toBe(null)
+
+  // The external terminal offers the apps that the operating system names.
+  const app = page.getByRole('combobox', { name: 'External terminal' })
+  await expect(app).toHaveAccessibleDescription(/Open in external terminal/)
+  await expect(app.getByRole('option')).toHaveText([
+    'Default (iTerm)',
+    'iTerm',
+    'Terminal',
+  ])
+  await app.selectOption('com.apple.Terminal')
+  await expect
+    .poll(() => page.evaluate(() => window.keptSettings?.externalTerminal))
+    .toBe('com.apple.Terminal')
 })
 
 test('a terminal keeps its text for screen readers when the setting is on', async ({

@@ -532,8 +532,27 @@ Next (M6): the check of the credential store and of a real SSH tunnel in the des
    A file that is missing or that the app cannot read gives the defaults.
 2. The Settings tab is a tab of the editor area, which `mod+,` and the Settings button of the activity bar open.\
    Each setting has a name, a description, and one control.
-3. The settings are the color theme (System, Light, or Dark; System by default), the screen reader mode of the terminals (off by default), and the terminal profile (the default profile of the engine by default, [Profiles](#profiles)).\
+3. The settings are the color theme (System, Light, or Dark; System by default), the screen reader mode of the terminals (off by default), the terminal profile (the default profile of the engine by default, [Profiles](#profiles)), and the external terminal (the default app of the operating system by default, [External terminal](#external-terminal)).\
    A change applies at once, and stays after a new start.
+
+### External terminal
+
+1. Open in external terminal opens a folder of the local engine in a terminal app of the computer, as in VS Code.\
+   The command palette opens the folder of a new terminal: the current worktree of the first open folder, or the projects root.\
+   The menu of a worktree or a folder of the Explorer opens that folder.
+2. Only the local engine has this action: a folder of a remote engine is on another computer.
+3. The app core takes the apps and the default app from the operating system, and never from a list of its own:
+   - macOS: the apps that Launch Services names to run a program (`public.unix-executable` in the shell role), and its default one, which the user picks, for example with the default terminal setting of iTerm2.
+     The app gets the folder as `open -b <bundle id> <folder>` gives it.
+   - Linux: the desktop files of the category `TerminalEmulator` in the data folders of the XDG Base Directory Specification.
+     The default app is the one that `x-terminal-emulator` leads to, where the system has that alternative.
+     The app starts with the folder as its working folder.
+   - Windows: a new console of the command interpreter that `%COMSPEC%` names, which Windows shows in its default terminal app.
+4. The setting of the external terminal names one of those apps.\
+   With no setting, or with an app that the computer does not have, the action uses the default app.\
+   With no default app, the action fails, and tells the user to pick an app (`failedPrecondition`).
+5. The app core starts the app with the folder as one argument, never through a shell.\
+   It refuses a path that is not a folder (`invalidArgument`).
 
 ### Browser panel
 

@@ -16,6 +16,7 @@ import { engineFiles } from './engine-files'
 import { worktreeWatch } from './engine-stream'
 import { useEngineProjects } from './engine-projects'
 import { useEngineTerminals } from './engine-terminals'
+import { useExternalTerminals } from './external-terminals'
 
 export function App() {
   const platform = useMemo(() => detectPlatform(navigator.userAgent), [])
@@ -47,6 +48,7 @@ export function App() {
     newTerminalWith,
     killTerminal,
   } = useEngineTerminals(terminalFolder)
+  const externalTerminals = useExternalTerminals(terminalFolder)
 
   useEffect(
     () => applyColorScheme(document.documentElement, colorScheme),
@@ -86,6 +88,8 @@ export function App() {
       defaultTerminalProfile={defaultProfile}
       onNewTerminal={newTerminal}
       onNewTerminalWith={newTerminalWith}
+      externalTerminals={externalTerminals.apps}
+      onOpenExternalTerminal={externalTerminals.open}
       onKillTerminal={killTerminal}
       onStopOtherEngine={stopOtherEngine}
     />

@@ -9,6 +9,8 @@ fn main() {
             "ack",
             "startup_folders",
             "open_link",
+            "external_terminals",
+            "open_external_terminal",
             "list_engines",
             "add_engine",
             "remove_engine",

@@ -29,6 +29,8 @@ interface ExplorerViewProps {
    */
   defaultExpanded?: string[]
   onOpenFile?: (id: string) => void
+  /** Opens a folder in the external terminal, from the menu of its row. */
+  onOpenInTerminal?: (folder: string) => void
 }
 
 /** The ids that open by default for a repository that appears. */
@@ -71,6 +73,7 @@ export function ExplorerView({
   source,
   defaultExpanded,
   onOpenFile,
+  onOpenInTerminal,
 }: ExplorerViewProps) {
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(
     () => new Set(defaultExpanded ?? repositories.flatMap(opened)),
@@ -158,6 +161,12 @@ export function ExplorerView({
     newFolder: source.createDirectory && ask('new-folder'),
     rename: source.renameEntry && ask('rename'),
     trash: source.deleteEntry && ask('trash'),
+    openInTerminal:
+      onOpenInTerminal &&
+      ((place) =>
+        onOpenInTerminal(
+          place.path ? `${place.worktree}/${place.path}` : place.worktree,
+        )),
   }
   const readAgain = () =>
     queryClient.invalidateQueries({ queryKey: ['explorer', source.id] })
