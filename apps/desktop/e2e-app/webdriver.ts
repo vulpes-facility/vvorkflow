@@ -1,6 +1,8 @@
 // A small client of the W3C WebDriver protocol, for the tests of the real
 // app through `tauri-driver` (docs/conventions/tooling.md). It sends each
 // command with `fetch`, so the tests need no package of their own.
+import { spawn, spawnSync, type ChildProcess } from 'node:child_process'
+import { createServer } from 'node:net'
 
 /** The key of an element in the answers of WebDriver. */
 const ELEMENT = 'element-6066-11e4-a52e-4f735466cecf'
@@ -70,43 +72,99 @@ export class Element {
   }
 }
 
+/** A free port of `127.0.0.1`. */
+function freePort(): Promise<number> {
+  return new Promise((resolve, reject) => {
+    const server = createServer()
+    server.on('error', reject)
+    server.listen(0, '127.0.0.1', () => {
+      const address = server.address()
+      server.close(() =>
+        typeof address === 'object' && address
+          ? resolve(address.port)
+          : reject(new Error('The system gave no port.')),
+      )
+    })
+  })
+}
+
 /** A session of WebDriver: one start of the app, until `close`. */
 export class Session {
   readonly url: string
+  /** The app, when the test started it, as on Windows. */
+  private readonly app: ChildProcess | undefined
 
-  private constructor(url: string) {
+  private constructor(url: string, app?: ChildProcess) {
     this.url = url
+    this.app = app
   }
 
   /**
-   * Starts the app at `application` with `args`, through the driver at
-   * `driver`, such as `http://127.0.0.1:4444`.
+   * Starts the app at `application` with `args` and `environment`, through
+   * the driver at `driver`, such as `http://127.0.0.1:4444`.
+   *
+   * On Linux, `tauri-driver` starts the app with the environment of the
+   * driver. On Windows, the test starts the app with a port of the remote
+   * debugging of WebView2, and the WebDriver of Edge attaches to it.
    */
   static async start(
     driver: string,
     application: string,
     args: string[] = [],
+    environment: NodeJS.ProcessEnv = process.env,
   ): Promise<Session> {
-    // The WebDriver of Edge drives WebView2 itself; `tauri-driver` takes the
-    // options of Tauri on Linux.
-    const alwaysMatch =
-      process.platform === 'win32'
-        ? {
-            browserName: 'webview2',
-            'ms:edgeOptions': { binary: application, args, webviewOptions: {} },
-          }
-        : { browserName: 'wry', 'tauri:options': { application, args } }
+    if (process.platform !== 'win32') {
+      const started = await command<{ sessionId: string }>(
+        `${driver}/session`,
+        'POST',
+        {
+          capabilities: {
+            alwaysMatch: {
+              browserName: 'wry',
+              'tauri:options': { application, args },
+            },
+          },
+        },
+      )
+      return new Session(`${driver}/session/${started.sessionId}`)
+    }
+    const port = await freePort()
+    const app = spawn(application, args, {
+      stdio: 'ignore',
+      env: {
+        ...environment,
+        WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${port}`,
+      },
+    })
+    await until(
+      async () => (await fetch(`http://127.0.0.1:${port}/json/version`)).ok,
+      'WebView2 listens for the driver',
+    )
     const started = await command<{ sessionId: string }>(
       `${driver}/session`,
       'POST',
-      { capabilities: { alwaysMatch } },
+      {
+        capabilities: {
+          alwaysMatch: {
+            browserName: 'webview2',
+            'ms:edgeOptions': { debuggerAddress: `127.0.0.1:${port}` },
+          },
+        },
+      },
     )
-    return new Session(`${driver}/session/${started.sessionId}`)
+    return new Session(`${driver}/session/${started.sessionId}`, app)
   }
 
   /** Closes the app. */
-  close(): Promise<void> {
-    return command(this.url, 'DELETE')
+  async close(): Promise<void> {
+    try {
+      await command(this.url, 'DELETE')
+    } finally {
+      // A session that attached to the app leaves it open.
+      const pid = this.app?.pid
+      if (pid !== undefined)
+        spawnSync('taskkill', ['/T', '/F', '/PID', String(pid)])
+    }
   }
 
   /** Runs `script` in the page, with `args`, and gives its value back. */

@@ -34,6 +34,18 @@ const root = join(base, 'projects')
 const runtime = join(base, 'run')
 let tauriDriver: ChildProcess | undefined
 
+/**
+ * The environment of the apps and their engines: the folders of the tests.
+ * On Linux, the apps get it from the driver; on Windows, from the test.
+ */
+const environment = () => ({
+  ...process.env,
+  VVORKFLOW_ROOT: root,
+  XDG_RUNTIME_DIR: runtime,
+  XDG_CONFIG_HOME: join(base, 'config'),
+  XDG_DATA_HOME: join(base, 'data'),
+})
+
 /** A new project in the projects root, with a file. */
 function project(name: string): string {
   const folder = join(root, name)
@@ -87,13 +99,7 @@ before(async () => {
     {
       detached: process.platform !== 'win32',
       stdio: ['ignore', 'inherit', 'inherit'],
-      env: {
-        ...process.env,
-        VVORKFLOW_ROOT: root,
-        XDG_RUNTIME_DIR: runtime,
-        XDG_CONFIG_HOME: join(base, 'config'),
-        XDG_DATA_HOME: join(base, 'data'),
-      },
+      env: environment(),
     },
   )
   await until(
@@ -205,7 +211,7 @@ test(
   { skip: !app, timeout },
   async () => {
     const folder = project('restart')
-    let session = await Session.start(driver, app!, [folder])
+    let session = await Session.start(driver, app!, [folder], environment())
     let title = ''
     try {
       await openFile(session, 'notes.md')
@@ -216,7 +222,7 @@ test(
       await session.close()
     }
 
-    session = await Session.start(driver, app!, [folder])
+    session = await Session.start(driver, app!, [folder], environment())
     try {
       await until(
         () => session.findText('[role="tab"]', 'notes.md'),
@@ -276,7 +282,7 @@ test(
     const media = new URL('../fixtures/media/', import.meta.url)
     copyFileSync(new URL('photo.jpg', media), join(folder, 'photo.jpg'))
     copyFileSync(new URL('clip.webm', media), join(folder, 'clip.webm'))
-    const session = await Session.start(driver, app!, [folder])
+    const session = await Session.start(driver, app!, [folder], environment())
     try {
       await openFile(session, 'photo.jpg')
       await session.wait('.dv-active-group img')
@@ -298,7 +304,7 @@ test(
   async () => {
     const folder = project('video')
     copyFileSync(video!, join(folder, 'long.webm'))
-    const session = await Session.start(driver, app!, [folder])
+    const session = await Session.start(driver, app!, [folder], environment())
     try {
       await openFile(session, 'long.webm')
       await session.wait('video')
@@ -338,7 +344,12 @@ test(
   { skip: !app || !earlierApp, timeout },
   async () => {
     const folder = project('update')
-    let session = await Session.start(driver, earlierApp!, [folder])
+    let session = await Session.start(
+      driver,
+      earlierApp!,
+      [folder],
+      environment(),
+    )
     try {
       // A new terminal starts in the first open folder, once it is open.
       await until(
@@ -350,7 +361,7 @@ test(
       await session.close()
     }
 
-    session = await Session.start(driver, app!, [folder])
+    session = await Session.start(driver, app!, [folder], environment())
     try {
       const terminal = await until(
         () => session.findText('[role="tab"]', 'update'),

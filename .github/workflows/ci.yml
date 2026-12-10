@@ -199,15 +199,6 @@ jobs:
           & "$env:RUNNER_TEMP\edgedriver\msedgedriver.exe" --version
           "VVORKFLOW_NATIVE_DRIVER=$env:RUNNER_TEMP\edgedriver\msedgedriver.exe" >> $env:GITHUB_ENV
 
-      - name: Start the app alone for 15 seconds
-        shell: pwsh
-        run: |
-          $app = "${{ github.workspace }}\target\debug\vvorkflow-desktop.exe"
-          $started = Start-Process -FilePath $app -PassThru -RedirectStandardError "$env:RUNNER_TEMP\app.err" -RedirectStandardOutput "$env:RUNNER_TEMP\app.out"
-          Start-Sleep -Seconds 15
-          if ($started.HasExited) { Write-Output "The app stopped with $($started.ExitCode)." } else { Write-Output 'The app runs.'; Stop-Process -Id $started.Id -Force }
-          Get-Content "$env:RUNNER_TEMP\app.err" -Tail 40
-
       - name: Run the tests of the real app
         env:
           VVORKFLOW_APP: ${{ github.workspace }}\target\debug\vvorkflow-desktop.exe
