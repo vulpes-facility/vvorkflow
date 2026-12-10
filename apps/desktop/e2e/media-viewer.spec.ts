@@ -202,6 +202,9 @@ test.describe('video', () => {
       .toBeGreaterThan(0.4)
 
     await update(page, 'video', { active: false })
+    // The story renders the new args after the update returns. The element
+    // gives up its source right after it pauses.
+    await expect(video).not.toHaveAttribute('src')
     const state = await video.evaluate((element: HTMLVideoElement) => ({
       paused: element.paused,
       src: element.getAttribute('src'),

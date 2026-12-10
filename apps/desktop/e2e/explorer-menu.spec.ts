@@ -8,12 +8,16 @@ const story = (id: string) =>
 
 const row = (page: Page, name: RegExp) => page.getByRole('treeitem', { name })
 
-/** Opens the menu of a row with the keyboard. */
+/**
+ * Opens the menu of a row with the keyboard, and waits until the menu has the
+ * focus: a key before that goes to the row.
+ */
 async function menuOf(page: Page, name: RegExp) {
   await row(page, name).focus()
   await page.keyboard.press('Shift+F10')
   const menu = page.getByRole('menu')
   await expect(menu).toBeVisible()
+  await expect(menu).toBeFocused()
   return menu
 }
 
