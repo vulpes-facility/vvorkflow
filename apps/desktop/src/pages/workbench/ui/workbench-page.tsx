@@ -23,7 +23,7 @@ import {
   useState,
 } from 'react'
 import type { TerminalSession, WindowControls } from '@/shared/api'
-import { readPixelToken, type Platform } from '@/shared/lib'
+import { formatShortcut, readPixelToken, type Platform } from '@/shared/lib'
 import {
   Button,
   EmptyState,
@@ -86,7 +86,7 @@ import { useNarrowWindow } from '../model/use-narrow-window'
 import { useRegionShortcuts } from '../model/use-region-shortcuts'
 import { useTabMenuKeys } from '../model/use-tab-menu-keys'
 import { useViewShortcuts } from '../model/use-view-shortcuts'
-import { views } from '../model/views'
+import { EXPLORER_SHORTCUT, views } from '../model/views'
 
 const sideBarId = 'workbench-side-bar'
 
@@ -234,10 +234,12 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
   const view = useLayout((state) => state.view)
   const sideBarOpen = useLayout((state) => state.sideBarOpen)
   const showView = useLayout((state) => state.showView)
+  const focusView = useLayout((state) => state.focusView)
+  const focusRequest = useLayout((state) => state.focusRequest)
   const selectView = useLayout((state) => state.selectView)
   const setSideBarOpen = useLayout((state) => state.setSideBarOpen)
   const toggleSideBar = useLayout((state) => state.toggleSideBar)
-  useViewShortcuts(platform, showView, toggleSideBar)
+  useViewShortcuts(platform, focusView, toggleSideBar)
   const narrow = useNarrowWindow(setSideBarOpen)
   // An update shows at the end of the status bar; its install asks first
   // about unsaved edits, because the app starts again.
@@ -275,7 +277,7 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
       'mod+shift+t',
     ),
     ...views.flatMap(({ id, label, shortcut }) =>
-      command(`show-${id}`, `Show ${label}`, () => showView(id), shortcut),
+      command(`show-${id}`, `Show ${label}`, () => focusView(id), shortcut),
     ),
     ...command('toggle-side-bar', 'Toggle side bar', toggleSideBar, 'mod+b'),
     ...command(
@@ -468,6 +470,7 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
   const sideBar = (
     <SideBar
       platform={platform}
+      focusRequest={focusRequest}
       open={sideBarOpen}
       id={sideBarId}
       title={activeView.label}
@@ -489,6 +492,7 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
   const sideBarDrawer = drawer && (
     <SideBar
       platform={platform}
+      focusRequest={focusRequest}
       open
       withTopStrip={false}
       id={sideBarId}
@@ -611,7 +615,9 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
                         <StatusBar
                           start={[...engineItem, ...(status?.start ?? [])]}
                           end={[
-                            ...(terminalFocused ? [terminalKeysHint] : []),
+                            ...(terminalFocused
+                              ? [terminalKeysHint(platform)]
+                              : []),
                             ...(status?.end ?? []),
                             ...updateItem,
                           ]}
@@ -682,13 +688,18 @@ function WelcomePanel() {
   )
 }
 
-/** The way out of a terminal, which takes the Tab key (WCAG 2.2 SC 2.1.2). */
-const terminalKeysHint: StatusItem = {
-  id: 'terminal-keys',
-  label: 'F6 leaves the terminal',
-  icon: Keyboard,
-  description:
-    'The terminal takes the Tab key. F6 and Shift+F6 move the focus to the other parts of the window.',
+/**
+ * The way out of a terminal, which takes the Tab and F6 keys
+ * (WCAG 2.2 SC 2.1.2).
+ */
+function terminalKeysHint(platform: Platform): StatusItem {
+  const shortcut = formatShortcut(EXPLORER_SHORTCUT, platform)
+  return {
+    id: 'terminal-keys',
+    label: `${shortcut} leaves the terminal`,
+    icon: Keyboard,
+    description: `The terminal takes the Tab and F6 keys. ${shortcut} moves the focus to the Explorer.`,
+  }
 }
 
 /**

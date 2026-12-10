@@ -1,6 +1,13 @@
 import { expect, test, type Page } from '@playwright/test'
 
+declare global {
+  interface Window {
+    terminalInput?: string[]
+  }
+}
+
 // The keyboard behavior of a terminal tab, and the F6 way between the regions.
+// The program gets each key that a terminal emulator gives to a program.
 const terminalStory = (platform: 'macos' | 'linux') =>
   `/iframe.html?id=screens-workbench--terminal&viewMode=story&globals=a11y.manual:!true&args=platform:${platform}`
 
@@ -12,12 +19,14 @@ async function openTerminal(page: Page, platform: 'macos' | 'linux') {
   return input
 }
 
-test('on Linux, the Ctrl keys and Tab go to the program, and F6 leaves the terminal', async ({
+const inputOf = (page: Page) => page.evaluate(() => window.terminalInput ?? [])
+
+test('on Linux, the Ctrl keys, Tab, and F6 go to the program, and Ctrl+Shift+E leaves the terminal', async ({
   page,
 }) => {
   const input = await openTerminal(page, 'linux')
-  await expect(input).toHaveAccessibleDescription(/F6/)
-  await expect(page.getByText('F6 leaves the terminal')).toBeVisible()
+  await expect(input).toHaveAccessibleDescription(/Ctrl\+Shift\+E/)
+  await expect(page.getByText('Ctrl+Shift+E leaves the terminal')).toBeVisible()
 
   // Ctrl+W deletes a word in a shell; it must not close the tab.
   await page.keyboard.press('Control+W')
@@ -36,12 +45,19 @@ test('on Linux, the Ctrl keys and Tab go to the program, and F6 leaves the termi
     'true',
   )
 
+  // The function keys go to the program, as Midnight Commander uses them.
+  await input.focus()
   await page.keyboard.press('F6')
-  await expect(input).not.toBeFocused()
-  await expect(page.locator('[data-region="status-bar"] :focus')).toHaveCount(1)
-  await expect(page.getByText('F6 leaves the terminal')).toBeHidden()
   await page.keyboard.press('Shift+F6')
   await expect(input).toBeFocused()
+  await expect
+    .poll(() => inputOf(page))
+    .toEqual(expect.arrayContaining(['\u001b[17~', '\u001b[17;2~']))
+
+  await page.keyboard.press('Control+Shift+E')
+  await expect(input).not.toBeFocused()
+  await expect(page.locator('[data-region="side-bar"] :focus')).toHaveCount(1)
+  await expect(page.getByText('Ctrl+Shift+E leaves the terminal')).toBeHidden()
 })
 
 test('on macOS, the Command keys reach the workbench from a terminal', async ({
@@ -52,6 +68,11 @@ test('on macOS, the Command keys reach the workbench from a terminal', async ({
   await expect(page.getByRole('tabpanel', { name: 'Explorer' })).toBeHidden()
   await expect(input).toBeFocused()
 
+  await page.keyboard.press('Meta+Shift+E')
+  await expect(input).not.toBeFocused()
+  await expect(page.locator('[data-region="side-bar"] :focus')).toHaveCount(1)
+
+  await input.focus()
   await page.keyboard.press('Meta+W')
   await expect(
     page.getByRole('tab', { name: /^zsh · feat\/terminal-tabs/ }),
@@ -73,16 +94,20 @@ test('F6 and Shift+F6 move the focus through the regions of the window', async (
     page.getByRole('tab', { name: /^zsh · feat\/terminal-tabs/ }),
   ).toBeFocused()
   await page.keyboard.press('F6')
-  await expect(
-    page.getByRole('textbox', { name: 'Terminal input' }),
-  ).toBeFocused()
+  const terminal = page.getByRole('textbox', { name: 'Terminal input' })
+  await expect(terminal).toBeFocused()
+  // In the terminal, F6 goes to the program, and the Explorer shortcut leaves.
   await page.keyboard.press('F6')
-  await expect(page.locator('[data-region="status-bar"] :focus')).toHaveCount(1)
-  await page.keyboard.press('F6')
+  await expect(terminal).toBeFocused()
+  await page.keyboard.press('Meta+Shift+E')
+  await expect(page.locator('[role="treeitem"][tabindex="0"]')).toBeFocused()
+  await page.keyboard.press('Shift+F6')
   await expect(activity).toBeFocused()
 
   await page.keyboard.press('Shift+F6')
   await expect(page.locator('[data-region="status-bar"] :focus')).toHaveCount(1)
+  await page.keyboard.press('F6')
+  await expect(activity).toBeFocused()
 })
 
 test('a terminal keeps its output while another tab is open', async ({

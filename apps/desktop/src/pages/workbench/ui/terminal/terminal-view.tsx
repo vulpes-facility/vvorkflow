@@ -5,12 +5,14 @@ import '@xterm/xterm/css/xterm.css'
 import { useEffect, useId, useRef } from 'react'
 import type { TerminalSession } from '@/shared/api'
 import {
+  formatShortcut,
   readColorToken,
   readPixelToken,
   readToken,
   type Platform,
 } from '@/shared/lib'
 import { terminalKeyTarget } from '../../model/terminal-keys'
+import { EXPLORER_SHORTCUT } from '../../model/views'
 
 /** The theme of the terminal, from the color tokens of the current scheme. */
 function terminalTheme(): ITheme {
@@ -218,8 +220,9 @@ export function TerminalView({
     >
       <div ref={host} className="h-full" />
       <p id={hint} hidden>
-        The terminal takes the Tab key. Press F6 to move the focus out of the
-        terminal.
+        The terminal takes the Tab and F6 keys. Press{' '}
+        {formatShortcut(EXPLORER_SHORTCUT, platform)} to move the focus to the
+        Explorer.
       </p>
     </div>
   )
