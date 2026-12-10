@@ -87,7 +87,7 @@ Each task MUST pass with no errors and no warnings before a pull request.
 │   └── desktop/            The desktop app
 │       ├── src/            The web UI, in Feature-Sliced Design layers
 │       │   ├── app/        The entry point, the design tokens, and the global styles
-│       │   ├── pages/      The workbench: the shell, the Welcome tab, the Explorer, and the terminal
+│       │   ├── pages/      The workbench: the shell, the Explorer, the terminals, the editor, the viewers, and the tools
 │       │   └── shared/     The UI kit (shadcn), the Tauri window API, and the shared code
 │       ├── src-tauri/      The Tauri 2 shell, in Rust
 │       ├── stories/        The Storybook stories of the screens and the tokens
@@ -118,6 +118,7 @@ Use the same generators to add files.
 | FSD layers and slices                             | `pnpm dlx @feature-sliced/cli@1.0.0 <layer> <slice> -r src`, in `apps/desktop`                                          |
 | shadcn components                                 | `pnpm dlx shadcn@4.23.0 init -t vite -b base -p nova`, then `pnpm dlx shadcn@4.23.0 add <component>`, in `apps/desktop` |
 | `apps/desktop/src-tauri`                          | `pnpm tauri init --ci -A vvorkflow -W vvorkflow -D ../dist -P http://localhost:5173`, in `apps/desktop`                 |
+| `crates/<crate>`                                  | `cargo new --lib crates/<crate>` for a library, or `cargo new crates/<crate>` for a program, at the root                |
 | `Cargo.lock`                                      | `cargo generate-lockfile`                                                                                               |
 | `lefthook.yml`                                    | The postinstall script of `lefthook`, after `pnpm approve-builds lefthook`                                              |
 | `apps/desktop/.storybook`                         | `pnpm dlx create-storybook@10.6.6 --type react --builder vite --features docs a11y`, in `apps/desktop`                  |
