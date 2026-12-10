@@ -1,0 +1,181 @@
+import { expect, test, type Page } from '@playwright/test'
+
+declare global {
+  interface Window {
+    terminalInput?: string[]
+  }
+}
+
+// The Korean IME of WebKit (Safari, WKWebView) fires no composition events:
+// it inserts each syllable as `insertText`, edits it in place as
+// `insertReplacementText`, and each keydown (keyCode 229) comes after its
+// input. These tests replay that order on the textarea of the terminal.
+
+const story =
+  '/iframe.html?id=screens-workbench--terminal&viewMode=story&globals=a11y.manual:!true&args=platform:macos'
+
+async function openTerminal(page: Page) {
+  await page.goto(story)
+  await page.locator('.xterm-rows').filter({ visible: true }).first().waitFor()
+  const input = page.getByRole('textbox', { name: 'Terminal input' })
+  await input.focus()
+  return input
+}
+
+/**
+ * An edit of the IME, or a keydown with keyCode 229 and this key. `insert`
+ * adds text at the end of the textarea, `replace` changes its last
+ * character, and `delete` removes it.
+ */
+type Step = ['insert' | 'replace' | 'key', string] | ['delete']
+
+/** Replays the steps on the focused textarea, each in its own task. */
+async function typeLikeWebKit(page: Page, steps: Step[]) {
+  await page.evaluate(async (steps) => {
+    const textarea = document.activeElement as HTMLTextAreaElement
+    const edit = (
+      inputType: string,
+      data: string | null,
+      change: (value: string) => string,
+    ) => {
+      textarea.dispatchEvent(
+        new InputEvent('beforeinput', {
+          inputType,
+          data,
+          bubbles: true,
+          cancelable: true,
+        }),
+      )
+      textarea.value = change(textarea.value)
+      textarea.dispatchEvent(
+        new InputEvent('input', { inputType, data, bubbles: true }),
+      )
+    }
+    for (const [kind, data = ''] of steps) {
+      if (kind === 'insert') edit('insertText', data, (value) => value + data)
+      else if (kind === 'replace')
+        edit(
+          'insertReplacementText',
+          data,
+          (value) => value.slice(0, -1) + data,
+        )
+      else if (kind === 'delete')
+        edit('deleteContentBackward', null, (value) => value.slice(0, -1))
+      else
+        for (const type of ['keydown', 'keyup']) {
+          const key = new KeyboardEvent(type, {
+            key: data,
+            bubbles: true,
+            cancelable: true,
+          })
+          Object.defineProperty(key, 'keyCode', { get: () => 229 })
+          textarea.dispatchEvent(key)
+        }
+      await new Promise((resolve) => setTimeout(resolve, 0))
+    }
+  }, steps)
+}
+
+const sent = (page: Page) =>
+  page.evaluate(() => (window.terminalInput ?? []).join(''))
+
+test('each syllable goes to the program once, when the next one starts', async ({
+  page,
+}) => {
+  await openTerminal(page)
+  // 안녕하세요, as Safari 26.2 fires it (xterm.js issue 6284).
+  await typeLikeWebKit(page, [
+    ['insert', 'ㅇ'],
+    ['key', 'ㅇ'],
+    ['replace', '아'],
+    ['key', 'ㅏ'],
+    ['replace', '안'],
+    ['key', 'ㄴ'],
+    ['replace', '안'],
+    ['insert', 'ㄴ'],
+    ['key', 'ㄴ'],
+    ['replace', '녀'],
+    ['key', 'ㅕ'],
+    ['replace', '녕'],
+    ['key', 'ㅇ'],
+    ['replace', '녕'],
+    ['insert', 'ㅎ'],
+    ['key', 'ㅎ'],
+    ['replace', '하'],
+    ['key', 'ㅏ'],
+    ['replace', '핫'],
+    ['key', 'ㅅ'],
+    ['replace', '하'],
+    ['insert', '세'],
+    ['key', 'ㅔ'],
+    ['replace', '셍'],
+    ['key', 'ㅇ'],
+    ['replace', '세'],
+    ['insert', '요'],
+    ['key', 'ㅛ'],
+    ['replace', '요'],
+  ])
+  // The last syllable is still in the composition view, at the cursor.
+  await expect(page.locator('.composition-view.active')).toHaveText('요')
+  expect(await sent(page)).toBe('안녕하세')
+  await page.keyboard.press('Enter')
+  await expect.poll(() => sent(page)).toBe('안녕하세요\r')
+})
+
+test('a character after a syllable goes with it, once', async ({ page }) => {
+  await openTerminal(page)
+  await typeLikeWebKit(page, [
+    ['insert', 'ㄱ'],
+    ['key', 'ㄱ'],
+    ['replace', '가'],
+    ['key', 'ㅏ'],
+    ['insert', '.'],
+    ['key', '.'],
+  ])
+  await expect.poll(() => sent(page)).toBe('가.')
+})
+
+test('a syllable that Backspace deletes is not sent', async ({ page }) => {
+  await openTerminal(page)
+  await typeLikeWebKit(page, [
+    ['insert', 'ㄱ'],
+    ['key', 'ㄱ'],
+    ['replace', '가'],
+    ['key', 'ㅏ'],
+    ['replace', 'ㄱ'],
+    ['key', 'Backspace'],
+    ['delete'],
+    ['key', 'Backspace'],
+  ])
+  await page.keyboard.press('Enter')
+  await expect.poll(() => sent(page)).toBe('\r')
+})
+
+test('Ctrl+C in a syllable sends the syllable once, then the interrupt', async ({
+  page,
+}) => {
+  await openTerminal(page)
+  await typeLikeWebKit(page, [
+    ['insert', 'ㅎ'],
+    ['key', 'ㅎ'],
+    ['replace', '하'],
+    ['key', 'ㅏ'],
+  ])
+  await page.keyboard.press('Control+C')
+  await expect.poll(() => sent(page)).toBe('하\x03')
+})
+
+test('a syllable goes to the program when the terminal loses the focus', async ({
+  page,
+}) => {
+  const input = await openTerminal(page)
+  await typeLikeWebKit(page, [
+    ['insert', 'ㅎ'],
+    ['key', 'ㅎ'],
+    ['replace', '하'],
+    ['key', 'ㅏ'],
+  ])
+  await input.blur()
+  await expect.poll(() => sent(page)).toBe('하')
+  await expect(page.locator('.composition-view.active')).toHaveCount(0)
+})

@@ -13,6 +13,7 @@ import {
 } from '@/shared/lib'
 import { terminalKeyTarget } from '../../model/terminal-keys'
 import { EXPLORER_SHORTCUT } from '../../model/views'
+import { bridgeHangulComposition } from './hangul-composition'
 
 /** The theme of the terminal, from the color tokens of the current scheme. */
 function terminalTheme(): ITheme {
@@ -174,6 +175,7 @@ export function TerminalView({
     // width of the cells, and a hidden host has no size to fit.
     let fontReady = false
     let disposed = false
+    let removeBridge: (() => void) | undefined
     function openWhenReady() {
       if (disposed || opened || !fontReady || !element) return
       if (!element.isConnected || !element.clientWidth || !element.clientHeight)
@@ -181,6 +183,7 @@ export function TerminalView({
       opened = true
       terminal.open(element)
       terminal.textarea?.setAttribute('aria-describedby', hint)
+      removeBridge = bridgeHangulComposition(terminal)
       fit.fit()
     }
     // A hidden tab has no size; a fit would squeeze the grid to 2 columns.
@@ -201,6 +204,7 @@ export function TerminalView({
 
     return () => {
       disposed = true
+      removeBridge?.()
       unsubscribe()
       scheme.disconnect()
       resize.disconnect()
