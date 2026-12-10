@@ -1,7 +1,10 @@
-import { useQueries, useQuery, useQueryClient } from '@tanstack/react-query'
-import { open } from '@tauri-apps/plugin-dialog'
-import { useEffect, useState } from 'react'
-import { uniqueRepositories, type ExplorerSource } from '@/pages/workbench'
+import { useQueries, useQueryClient } from '@tanstack/react-query'
+import { useEffect } from 'react'
+import {
+  uniqueRepositories,
+  type ExplorerRepository,
+  type ExplorerSource,
+} from '@/pages/workbench'
 import {
   createDirectory,
   deleteEntry,
@@ -11,7 +14,6 @@ import {
   readStatus,
   renameEntry,
   searchText,
-  startupFolders,
   writeFile,
   type Repository,
 } from '@/shared/api'
@@ -36,14 +38,14 @@ const engineSource: ExplorerSource = {
 }
 
 /**
- * The folders that the engine opened: those of the command line, then each
- * folder that the user picks or opens from the projects.
+ * The projects of the current workspace, as the engine opened them.
  *
- * @returns The repositories, without a repeat when two folders share one, the
- * source of the Explorer, the action that asks the user for a folder, and the
- * action that opens a path.
+ * @returns The repositories in the order of the projects, each with the
+ * path of its project, without a repeat when two projects share one; the
+ * projects that did not open, with the message of the engine; and the
+ * source of the Explorer.
  */
-export function useEngineExplorer() {
+export function useEngineExplorer(projects: string[]) {
   const tauri = isTauri()
   // When each path of a worktree can be new, its repository can have other
   // worktrees: the folders that hold it open again.
@@ -62,36 +64,26 @@ export function useEngineExplorer() {
       })
     })
   }, [tauri, queryClient])
-  const startup = useQuery({
-    queryKey: ['engine', 'startup'],
-    queryFn: startupFolders,
-    enabled: tauri,
-    staleTime: Infinity,
-  })
-  const [picked, setPicked] = useState<string[]>([])
-  const openPath = (path: string) =>
-    setPicked((current) =>
-      current.includes(path) ? current : [...current, path],
-    )
-  const paths = [...(startup.data ?? []), ...picked]
   const opened = useQueries({
-    queries: paths.map((path) => ({
+    queries: projects.map((path) => ({
       queryKey: ['engine', 'open', path],
       queryFn: () => openFolder(path),
       staleTime: Infinity,
+      enabled: tauri,
     })),
   })
-  const repositories = uniqueRepositories(opened.map(({ data }) => data))
-
-  async function openFromDialog() {
-    const path = await open({ directory: true })
-    if (typeof path === 'string') openPath(path)
-  }
+  const repositories: ExplorerRepository[] = uniqueRepositories(
+    opened.map(
+      ({ data }, index) => data && { ...data, project: projects[index] },
+    ),
+  )
+  const errors = opened.flatMap(({ error }, index) =>
+    error ? [{ project: projects[index] ?? '', message: error.message }] : [],
+  )
 
   return {
     repositories,
+    errors,
     explorer: tauri ? engineSource : undefined,
-    onOpenFolder: tauri ? () => void openFromDialog() : undefined,
-    openPath,
   }
 }

@@ -47,6 +47,8 @@ export interface EditorTabParams {
     | 'browser'
   /** The id of a browser panel, which names its page. */
   browserId?: string
+  /** The address of the page of a browser panel. */
+  url?: string
   /** The terminal session of a terminal panel. */
   sessionId?: string
   /** The worktree of a file or a diff panel, as the engine opened it. */

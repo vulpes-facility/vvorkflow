@@ -1,0 +1,128 @@
+import { z } from 'zod'
+
+const tab = z.union([
+  z.object({
+    kind: z.enum(['file', 'diff', 'preview']),
+    worktree: z.string(),
+    path: z.string(),
+  }),
+  z.object({ kind: z.literal('terminal'), sessionId: z.string() }),
+  z.object({
+    kind: z.literal('browser'),
+    browserId: z.string(),
+    url: z.string().optional(),
+  }),
+])
+
+const tabs = z.object({
+  groups: z.array(
+    z.object({
+      tabs: z.array(tab),
+      /** The index of the active tab of the group. */
+      active: z.number().int().nonnegative().optional(),
+    }),
+  ),
+})
+
+/** A tab of a workspace, which can come back in a later start. */
+export type WorkspaceTab = z.infer<typeof tab>
+
+/**
+ * The state of the tabs of a workspace (`docs/architecture.md`,
+ * "Workspaces", "Tabs"): the tabs of each group, in their order, and the
+ * active tab of each group. The engine keeps it as it is.
+ */
+export type WorkspaceTabs = z.infer<typeof tabs>
+
+/**
+ * The current workspace of the window, for its tabs (`docs/architecture.md`,
+ * "Workspaces").
+ */
+export interface WorkspaceView {
+  /** The key of the workspace in the engine. */
+  key: string
+  /** The state of its tabs that the engine kept, or none. */
+  state?: unknown
+  /**
+   * True when the workspace continues the last one, as a workspace of one
+   * project that gets a workspace file: the tabs stay.
+   */
+  continues?: boolean
+  /** Keeps the state of the tabs of a workspace. */
+  save: (key: string, state: WorkspaceTabs) => void
+}
+
+/** The parameters of a panel of the editor area that tell its tab. */
+export interface TabParams {
+  kind?: string
+  worktree?: string
+  path?: string
+  sessionId?: string
+  browserId?: string
+  url?: string
+}
+
+/** A group of the editor area, with its panels in their order. */
+export interface TabGroup {
+  panels: { params?: TabParams }[]
+  activePanel?: { params?: TabParams }
+}
+
+/**
+ * @returns The state, or none when it is not a state that this app wrote,
+ *   such as a state of another version.
+ */
+export function parseTabs(state: unknown): WorkspaceTabs | undefined {
+  const parsed = tabs.safeParse(state)
+  return parsed.success ? parsed.data : undefined
+}
+
+/**
+ * @returns The tab of a panel of a workspace, or none for the Welcome tab
+ *   and the Settings tab, which belong to no workspace.
+ */
+export function tabOf(params: TabParams | undefined): WorkspaceTab | undefined {
+  const { kind, worktree, path, sessionId, browserId, url } = params ?? {}
+  if (
+    (kind === 'file' || kind === 'diff' || kind === 'preview') &&
+    worktree !== undefined &&
+    path !== undefined
+  )
+    return { kind, worktree, path }
+  if (kind === 'terminal' && sessionId !== undefined) return { kind, sessionId }
+  if (kind === 'browser' && browserId !== undefined)
+    return url === undefined ? { kind, browserId } : { kind, browserId, url }
+  return undefined
+}
+
+/**
+ * @returns The state of the tabs of the groups, without the tabs that
+ *   belong to no workspace, and without a group that has only such tabs.
+ */
+export function captureTabs(groups: readonly TabGroup[]): WorkspaceTabs {
+  return {
+    groups: groups.flatMap((group) => {
+      const kept = group.panels.flatMap((panel) => {
+        const found = tabOf(panel.params)
+        return found ? [{ panel, tab: found }] : []
+      })
+      if (kept.length === 0) return []
+      const active = kept.findIndex(({ panel }) => panel === group.activePanel)
+      return [
+        {
+          tabs: kept.map(({ tab }) => tab),
+          ...(active >= 0 ? { active } : {}),
+        },
+      ]
+    }),
+  }
+}
+
+/** @returns The ids of the terminal sessions whose tabs a state keeps. */
+export function terminalsOf(state: unknown): string[] {
+  return (parseTabs(state)?.groups ?? []).flatMap((group) =>
+    group.tabs.flatMap((kept) =>
+      kept.kind === 'terminal' ? [kept.sessionId] : [],
+    ),
+  )
+}

@@ -26,6 +26,8 @@ const screens = [
   'screens-workbench--reflow-320',
   'screens-workbench--explorer',
   'screens-workbench--explorer-light',
+  'screens-workbench--recent-workspaces',
+  'screens-workbench--recent-workspaces-light',
   'screens-workbench--terminal',
   'screens-workbench--terminal-light',
   'screens-workbench--macos-dark',
