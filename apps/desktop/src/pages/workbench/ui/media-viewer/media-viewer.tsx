@@ -157,10 +157,13 @@ function ImageViewer({
   const anchor = useRef<{ x: number; y: number }>(undefined)
   const image = useRef<HTMLImageElement>(null)
 
-  useEffect(() => {
+  // The view has its size before the first paint, so that an image that
+  // loads before the first call of the observer fits the view and not a
+  // view of no size.
+  useLayoutEffect(() => {
     const element = area.current
     if (!element) return
-    const observer = new ResizeObserver(() => {
+    const measure = () => {
       // The padding of the content is a class, so measure it.
       const style = getComputedStyle(element.firstElementChild ?? element)
       const sum = (a: string, b: string) =>
@@ -170,7 +173,9 @@ function ImageViewer({
         height:
           element.clientHeight - sum(style.paddingTop, style.paddingBottom),
       })
-    })
+    }
+    measure()
+    const observer = new ResizeObserver(measure)
     observer.observe(element)
     return () => observer.disconnect()
   }, [])
