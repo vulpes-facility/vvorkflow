@@ -26,6 +26,9 @@ async function command<T>(
     method,
     headers: { 'content-type': 'application/json' },
     body: body === undefined ? undefined : JSON.stringify(body),
+    // A command that the driver never answers fails the test, and does not
+    // hold it.
+    signal: AbortSignal.timeout(60_000),
   })
   const answer = (await response.json()) as Answer<
     T & { error?: string; message?: string }
