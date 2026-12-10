@@ -29,6 +29,12 @@ test('a right click on a file opens its menu, which renames the file', async ({
     'Rename…',
     'Move to trash',
   ])
+  // The popup fades in, and its colors are final only after the animation.
+  await page.evaluate(() =>
+    Promise.allSettled(
+      document.getAnimations().map((animation) => animation.finished),
+    ),
+  )
   const results = await new AxeBuilder({ page })
     .include('[role="menu"]')
     .withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa'])

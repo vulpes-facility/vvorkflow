@@ -18,6 +18,12 @@ test('F1 opens the palette, the words filter the commands, and Enter runs one', 
     .getByRole('listbox', { name: 'Commands' })
     .getByRole('option')
   await expect(options.filter({ hasText: 'Show Search' })).toHaveCount(1)
+  // The popup fades in, and its colors are final only after the animation.
+  await page.evaluate(() =>
+    Promise.allSettled(
+      document.getAnimations().map((animation) => animation.finished),
+    ),
+  )
   const results = await new AxeBuilder({ page })
     .include('[data-slot="dialog-content"]')
     .withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa'])

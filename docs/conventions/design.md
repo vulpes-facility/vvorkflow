@@ -279,4 +279,5 @@ Known gaps:
 3. `pnpm --filter @vvorkflow/desktop screens` writes a screenshot of each screen to `apps/desktop/screens/`, in Chromium and in WebKit.\
    Chromium stands for WebView2 and Android.\
    WebKit stands for WKWebView and WebKitGTK.\
-   Check a design change in both engines before a pull request.
+   Check a design change in both engines before a pull request.\
+   The CI also runs these tests on Linux, for each pull request.
