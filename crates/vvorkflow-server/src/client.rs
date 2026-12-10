@@ -1,6 +1,8 @@
 //! The client of the engine process, for the app core: it connects to the
 //! engine of an endpoint, starts one when none listens, replaces an engine of
 //! another protocol version, and matches each answer to its request by id.
+//! It also connects to a remote engine through an SSH tunnel, with its token,
+//! and never starts, stops, or replaces that engine.
 //! It passes each event and each binary frame of the engine on to the stream
 //! of the web UI, in the order of the connection, and stops to read while the
 //! web UI did not take 1 MiB of them (`docs/architecture.md`, "Protocol").
@@ -15,17 +17,22 @@ use std::time::Duration;
 
 use futures_util::{SinkExt, StreamExt};
 use serde_json::Value;
+use tokio::io::{AsyncRead, AsyncWrite};
+use tokio::net::TcpStream;
 use tokio::sync::{Notify, OwnedSemaphorePermit, Semaphore, mpsc, oneshot};
 use tokio::task::JoinHandle;
 use tokio_tungstenite::tungstenite::Message;
+use tokio_tungstenite::tungstenite::client::IntoClientRequest;
+use tokio_tungstenite::tungstenite::http::StatusCode;
+use tokio_tungstenite::tungstenite::http::header::AUTHORIZATION;
 use tokio_tungstenite::tungstenite::protocol::WebSocketConfig;
 use vvorkflow_protocol::{
     ClientMessage, ConnectionClosed, EngineError, ErrorCode, Event, Frame, Hello,
     MAX_OPEN_REQUESTS, PROTOCOL_VERSION, Request, ServerMessage, Shutdown,
 };
 
-use crate::Endpoint;
 use crate::endpoint::BUSY;
+use crate::{Endpoint, Token};
 
 /// The time that a new engine process has to listen.
 const START: Duration = Duration::from_secs(10);
@@ -38,7 +45,12 @@ const ANSWER: Duration = Duration::from_secs(10);
 /// the engine. It is longer than the longest start of this client.
 const TURN: Duration = Duration::from_secs(60);
 
-type Socket = tokio_tungstenite::WebSocketStream<crate::ClientStream>;
+/// The stream of a connection: the local endpoint, or a TCP connection to
+/// the start of an SSH tunnel.
+trait Transport: AsyncRead + AsyncWrite + Send + Unpin {}
+impl<T: AsyncRead + AsyncWrite + Send + Unpin> Transport for T {}
+
+type Socket = tokio_tungstenite::WebSocketStream<Box<dyn Transport>>;
 type Pending = Arc<Mutex<Waiting>>;
 
 /// The bytes of the events and the frames that the web UI did not take yet,
@@ -142,14 +154,25 @@ struct Open {
 /// A connection to the engine process that the client opens when it needs
 /// one, and opens again after the engine stops.
 pub struct EngineClient {
-    endpoint: Endpoint,
-    program: Box<dyn Fn() -> Command + Send + Sync>,
+    target: Target,
     connection: tokio::sync::Mutex<Option<Connection>>,
     /// The places of the open requests: the engine closes a connection with
     /// more than `MAX_OPEN_REQUESTS`, so a request waits here for a place.
     open: Arc<Semaphore>,
     start: Duration,
     flow: Arc<Flow>,
+}
+
+/// The engine that a client reaches.
+enum Target {
+    /// The engine of an endpoint on this computer. `program` makes the
+    /// command that starts an engine process when none listens.
+    Local {
+        endpoint: Endpoint,
+        program: Box<dyn Fn() -> Command + Send + Sync>,
+    },
+    /// A remote engine, at the address where an SSH tunnel starts.
+    Remote { address: String, token: Token },
 }
 
 /// One open connection: the queue of its writer, and the requests that wait
@@ -181,9 +204,22 @@ impl EngineClient {
         endpoint: Endpoint,
         program: impl Fn() -> Command + Send + Sync + 'static,
     ) -> EngineClient {
-        EngineClient {
+        EngineClient::to(Target::Local {
             endpoint,
             program: Box::new(program),
+        })
+    }
+
+    /// A client of a remote engine (`docs/architecture.md`, "Remote access"):
+    /// it connects to `address`, a host and a port where an SSH tunnel starts,
+    /// and sends `token` in the handshake.
+    pub fn remote(address: String, token: Token) -> EngineClient {
+        EngineClient::to(Target::Remote { address, token })
+    }
+
+    fn to(target: Target) -> EngineClient {
+        EngineClient {
+            target,
             connection: tokio::sync::Mutex::new(None),
             open: Arc::new(Semaphore::new(MAX_OPEN_REQUESTS)),
             start: START,
@@ -234,6 +270,7 @@ impl EngineClient {
     /// Leaves an engine of this version, which another app can start in the
     /// meantime, and does nothing when no engine listens.
     pub async fn stop_other_engine(&self) -> Result<(), EngineError> {
+        self.local()?;
         let _turn = self.turn().await?;
         let found = tokio::time::timeout(ANSWER, self.say_hello())
             .await
@@ -312,6 +349,18 @@ impl EngineClient {
 
     /// Opens a connection: to the engine that listens, or to a new one.
     async fn establish(&self) -> Result<Connection, EngineError> {
+        if let Target::Remote { address, .. } = &self.target {
+            return self.open().await.map_err(|refusal| match refusal {
+                Refused::Failed(error) => error,
+                Refused::Absent => refused(format!(
+                    "No engine answers at {address}: open the SSH tunnel, and start the engine with remote access."
+                )),
+                Refused::OtherVersion => refused(
+                    "The remote engine uses another protocol version: update vvorkflow-server on that machine."
+                        .to_owned(),
+                ),
+            });
+        }
         match self.open().await {
             Ok(connection) => return Ok(connection),
             Err(Refused::Failed(error)) => return Err(error),
@@ -338,10 +387,11 @@ impl EngineClient {
 
     /// Waits for the turn of this app to start or to replace the engine.
     async fn turn(&self) -> Result<File, EngineError> {
-        self.endpoint.prepare().map_err(refused)?;
+        let (endpoint, _) = self.local()?;
+        endpoint.prepare().map_err(refused)?;
         let deadline = tokio::time::Instant::now() + TURN;
         loop {
-            if let Some(turn) = self.endpoint.turn().map_err(refused)? {
+            if let Some(turn) = endpoint.turn().map_err(refused)? {
                 return Ok(turn);
             }
             if tokio::time::Instant::now() > deadline {
@@ -399,27 +449,63 @@ impl EngineClient {
     }
 
     async fn handshake(&self) -> Result<Socket, Refused> {
-        let stream = self
-            .endpoint
-            .connect()
-            .await
-            .map_err(|error| match error.kind() {
-                // No engine, or an engine that stops at this moment.
-                io::ErrorKind::NotFound
-                | io::ErrorKind::ConnectionRefused
-                | io::ErrorKind::ConnectionReset
-                | io::ErrorKind::ConnectionAborted
-                | io::ErrorKind::BrokenPipe
-                | io::ErrorKind::UnexpectedEof => Refused::Absent,
-                _ => Refused::Failed(lost(error)),
-            })?;
+        let absent = |error: io::Error| match error.kind() {
+            // No engine, or an engine that stops at this moment.
+            io::ErrorKind::NotFound
+            | io::ErrorKind::ConnectionRefused
+            | io::ErrorKind::ConnectionReset
+            | io::ErrorKind::ConnectionAborted
+            | io::ErrorKind::BrokenPipe
+            | io::ErrorKind::UnexpectedEof => Refused::Absent,
+            _ => Refused::Failed(lost(error)),
+        };
+        let (stream, request): (Box<dyn Transport>, _) = match &self.target {
+            Target::Local { endpoint, .. } => {
+                let stream = endpoint.connect().await.map_err(absent)?;
+                (Box::new(stream), "ws://localhost/".into_client_request())
+            }
+            Target::Remote { address, token } => {
+                let stream = TcpStream::connect(address.as_str()).await.map_err(absent)?;
+                // A terminal sends each key in a small frame.
+                let _ = stream.set_nodelay(true);
+                let request =
+                    format!("ws://{address}/")
+                        .into_client_request()
+                        .map(|mut request| {
+                            request
+                                .headers_mut()
+                                .insert(AUTHORIZATION, token.header_value());
+                            request
+                        });
+                (Box::new(stream), request)
+            }
+        };
+        let request = request.map_err(|error| Refused::Failed(lost(io::Error::other(error))))?;
         let config = WebSocketConfig::default()
             .max_message_size(Some(MAX_ENGINE_MESSAGE))
             .max_frame_size(Some(MAX_ENGINE_MESSAGE));
-        tokio_tungstenite::client_async_with_config("ws://localhost/", stream, Some(config))
+        tokio_tungstenite::client_async_with_config(request, stream, Some(config))
             .await
             .map(|(socket, _)| socket)
-            .map_err(|_| Refused::Absent)
+            .map_err(|error| match error {
+                tokio_tungstenite::tungstenite::Error::Http(response)
+                    if response.status() == StatusCode::UNAUTHORIZED =>
+                {
+                    Refused::Failed(refused("The remote engine refuses the token.".to_owned()))
+                }
+                _ => Refused::Absent,
+            })
+    }
+
+    /// The endpoint and the program of a local engine. Refuses a remote
+    /// engine, which the app never starts, stops, or replaces.
+    fn local(&self) -> Result<(&Endpoint, &(dyn Fn() -> Command + Send + Sync)), EngineError> {
+        match &self.target {
+            Target::Local { endpoint, program } => Ok((endpoint, program.as_ref())),
+            Target::Remote { .. } => Err(refused(
+                "The app does not start, stop, or replace a remote engine.".to_owned(),
+            )),
+        }
     }
 
     /// Stops an engine of another protocol version with `shutdown`, which
@@ -452,8 +538,9 @@ impl EngineClient {
                 }
             });
         }
+        let (endpoint, _) = self.local()?;
         for _ in 0..100 {
-            if self.endpoint.connect().await.is_err() {
+            if endpoint.connect().await.is_err() {
                 return Ok(());
             }
             tokio::time::sleep(Duration::from_millis(20)).await;
@@ -484,8 +571,9 @@ impl EngineClient {
     }
 
     async fn start_once(&self) -> Result<(), EngineError> {
-        self.endpoint.prepare().map_err(refused)?;
-        let log_path = self.endpoint.log().map_err(lost)?;
+        let (endpoint, program) = self.local()?;
+        endpoint.prepare().map_err(refused)?;
+        let log_path = endpoint.log().map_err(lost)?;
         let mut log = std::fs::File::options()
             .create(true)
             .truncate(true)
@@ -498,7 +586,7 @@ impl EngineClient {
                     log_path.display()
                 ))
             })?;
-        let mut command = (self.program)();
+        let mut command = program();
         command
             .stdin(Stdio::null())
             .stdout(Stdio::null())
@@ -510,14 +598,14 @@ impl EngineClient {
             })?));
         let deadline = tokio::time::Instant::now() + self.start;
         loop {
-            if self.endpoint.connect().await.is_ok() {
+            if endpoint.connect().await.is_ok() {
                 break;
             }
             if let Some(status) = process.stopped() {
                 // Another engine can start at the same time, for example from
                 // a command line: when this one stops because the other
                 // listens, use the other one.
-                if self.endpoint.connect().await.is_ok() {
+                if endpoint.connect().await.is_ok() {
                     break;
                 }
                 let mut text = String::new();

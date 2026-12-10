@@ -24,7 +24,7 @@ use vvorkflow_protocol::{
     EngineError, EntryKind, ErrorCode, FileRange, FileText, FileVersion, Hello, ListDirectory,
     ListProjects, ListSessions, MAX_OFFSET, MAX_RANGE, OpenFolder, PROTOCOL_VERSION, Project,
     ReadFile, ReadRange, ReadStatus, RenameEntry, Repository, Request, Response, SessionInfo,
-    SessionRef, ShowFile, Welcome, Worktree, WriteFile,
+    SessionRef, ShowFile, Welcome, Worktree, WorktreeRef, WriteFile,
 };
 
 pub use files::TEXT_LIMIT;
@@ -128,6 +128,9 @@ pub struct Engine {
 /// The projects root, opened as a handle when the engine starts.
 struct Projects {
     path: PathBuf,
+    /// The path after its symbolic links, which the paths of the roots are
+    /// in when they are in the projects root.
+    canonical: PathBuf,
     dir: Dir,
 }
 
@@ -143,16 +146,75 @@ impl Engine {
                 format!("{} is not an absolute path.", projects_root.display()),
             ));
         }
+        let canonical = projects_root
+            .canonicalize()
+            .map_err(|error| io_error(error, &projects_root.to_string_lossy()))?;
         Ok(Engine {
             projects: Projects {
                 dir: open_dir(projects_root)?,
                 path: projects_root.to_path_buf(),
+                canonical,
             },
             roots: Mutex::default(),
             sessions: Arc::default(),
             watches: watch::Watches::default(),
             changes: Mutex::default(),
         })
+    }
+
+    /// Refuses a request of a remote client that reaches a folder outside the
+    /// projects root (`permissionDenied`; `docs/architecture.md`, "Remote
+    /// access"): a folder to open, after its symbolic links, and an open
+    /// worktree, with the path that the request uses. Leaves each request
+    /// that reaches no folder.
+    pub fn refuse_outside_projects(&self, request: &Request) -> Result<(), EngineError> {
+        let worktree = match request {
+            Request::OpenFolder(open) => {
+                let folder = absolute(&open.path)?
+                    .canonicalize()
+                    .map_err(|error| io_error(error, &open.path))?;
+                return self.inside_projects(&folder, &open.path);
+            }
+            Request::ListDirectory(ListDirectory { worktree, .. })
+            | Request::ReadStatus(ReadStatus { worktree })
+            | Request::ReadFile(ReadFile { worktree, .. })
+            | Request::WriteFile(WriteFile { worktree, .. })
+            | Request::ShowFile(ShowFile { worktree, .. })
+            | Request::ReadRange(ReadRange { worktree, .. })
+            | Request::CreateDirectory(CreateDirectory { worktree, .. })
+            | Request::RenameEntry(RenameEntry { worktree, .. })
+            | Request::DeleteEntry(DeleteEntry { worktree, .. })
+            | Request::WatchWorktree(WorktreeRef { worktree })
+            | Request::UnwatchWorktree(WorktreeRef { worktree })
+            | Request::CreateSession(CreateSession {
+                worktree: Some(worktree),
+                ..
+            }) => worktree,
+            Request::Hello(_)
+            | Request::ListProjects(_)
+            | Request::CreateProject(_)
+            | Request::CreateSession(CreateSession { worktree: None, .. })
+            | Request::ListSessions(_)
+            | Request::AttachSession(_)
+            | Request::DetachSession(_)
+            | Request::WriteSession(_)
+            | Request::ResizeSession(_)
+            | Request::KillSession(_)
+            | Request::Shutdown(_) => return Ok(()),
+        };
+        let root = self.root(worktree)?;
+        self.inside_projects(&root.path, worktree)
+    }
+
+    fn inside_projects(&self, path: &Path, name: &str) -> Result<(), EngineError> {
+        if path.starts_with(&self.projects.canonical) {
+            Ok(())
+        } else {
+            Err(error(
+                ErrorCode::PermissionDenied,
+                format!("{name} is outside the projects root, which a remote client cannot reach."),
+            ))
+        }
     }
 
     /// The terminal sessions. A connection attaches, detaches, writes, and

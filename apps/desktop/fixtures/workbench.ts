@@ -1,6 +1,6 @@
 // Sample data for the stories and the screen capture. It never goes into `src/`.
 // The handlers are Storybook spies (`fn`), so that the Actions panel shows each call.
-import { ArrowDownUp, GitBranch, Laptop } from 'lucide-react'
+import { ArrowDownUp, GitBranch } from 'lucide-react'
 import { fn } from 'storybook/test'
 import type {
   StatusItem,
@@ -61,14 +61,7 @@ export const status: { start: StatusItem[]; end: StatusItem[] } = {
       description: 'Commits to pull and to push',
     },
   ],
-  end: [
-    {
-      id: 'engine',
-      label: 'Local',
-      icon: Laptop,
-      description: 'The engine runs on this computer',
-    },
-  ],
+  end: [],
 }
 
 /** Window controls that do nothing, for a window outside Tauri. */

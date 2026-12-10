@@ -13,7 +13,7 @@ use tokio_tungstenite::tungstenite::protocol::frame::coding::CloseCode;
 use vvorkflow_engine::Engine;
 use vvorkflow_engine::terminal::Terminal;
 use vvorkflow_protocol::{MAX_OPEN_REQUESTS, PROTOCOL_VERSION};
-use vvorkflow_server::{ClientStream, Endpoint, Limits, serve};
+use vvorkflow_server::{ClientStream, Endpoint, Limits, Remote, Token, serve};
 
 type Socket = WebSocketStream<ClientStream>;
 
@@ -49,7 +49,7 @@ fn limits() -> Limits {
 fn start(place: &Place, limits: Limits) -> JoinHandle<Result<(), String>> {
     let engine = Arc::new(Engine::new(&place.root).unwrap());
     let endpoint = place.endpoint.clone();
-    tokio::spawn(async move { serve(&endpoint, engine, limits).await })
+    tokio::spawn(async move { serve(&endpoint, engine, limits, None).await })
 }
 
 /// Connects when the engine listens, within two seconds.
@@ -954,5 +954,176 @@ async fn a_watched_worktree_sends_its_changes() {
     )
     .await;
     assert_eq!(receive(&mut socket).await.unwrap()["id"], 8);
+    server.await.unwrap().unwrap();
+}
+
+const TOKEN: &str = "0123456789abcdefghijklmnopqrstuvwxyz-_ABCDEF";
+
+/// A free port on 127.0.0.1 for the remote listener.
+fn free_port() -> u16 {
+    std::net::TcpListener::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .port()
+}
+
+fn start_remote(place: &Place, limits: Limits, port: u16) -> JoinHandle<Result<(), String>> {
+    let engine = Arc::new(Engine::new(&place.root).unwrap());
+    let endpoint = place.endpoint.clone();
+    let remote = Remote {
+        port,
+        token: Token::new(TOKEN).unwrap(),
+    };
+    tokio::spawn(async move { serve(&endpoint, engine, limits, Some(remote)).await })
+}
+
+type RemoteSocket = WebSocketStream<tokio::net::TcpStream>;
+
+/// Connects to the remote listener with this `Authorization` header, when
+/// the engine listens, within two seconds. Returns the HTTP status of a
+/// refused handshake.
+async fn connect_remote(port: u16, authorization: Option<&str>) -> Result<RemoteSocket, u16> {
+    use tokio_tungstenite::tungstenite::client::IntoClientRequest;
+    use tokio_tungstenite::tungstenite::http::header::AUTHORIZATION;
+    for _ in 0..100 {
+        let Ok(stream) = tokio::net::TcpStream::connect(("127.0.0.1", port)).await else {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+            continue;
+        };
+        let mut request = "ws://127.0.0.1/".into_client_request().unwrap();
+        if let Some(value) = authorization {
+            request
+                .headers_mut()
+                .insert(AUTHORIZATION, value.parse().unwrap());
+        }
+        return match tokio_tungstenite::client_async(request, stream).await {
+            Ok((socket, _)) => Ok(socket),
+            Err(tokio_tungstenite::tungstenite::Error::Http(response)) => {
+                Err(response.status().as_u16())
+            }
+            Err(error) => panic!("the handshake fails: {error}"),
+        };
+    }
+    panic!("the engine does not listen for remote clients");
+}
+
+async fn request(socket: &mut RemoteSocket, id: u64, method: &str, params: Value) -> Value {
+    let message = json!({"id": id, "method": method, "params": params});
+    socket
+        .send(Message::text(message.to_string()))
+        .await
+        .unwrap();
+    loop {
+        match socket.next().await.unwrap().unwrap() {
+            Message::Text(text) => return serde_json::from_str(&text).unwrap(),
+            _ => continue,
+        }
+    }
+}
+
+/// A remote client needs the token in its handshake, before any message;
+/// with it, the client says hello and stops the engine.
+#[tokio::test]
+async fn a_remote_client_needs_the_token() {
+    let place = place();
+    let port = free_port();
+    let server = start_remote(&place, limits(), port);
+
+    assert_eq!(connect_remote(port, None).await.err(), Some(401));
+    let wrong = format!("Bearer {TOKEN}x");
+    assert_eq!(connect_remote(port, Some(&wrong)).await.err(), Some(401));
+    assert_eq!(connect_remote(port, Some(TOKEN)).await.err(), Some(401));
+
+    let header = format!("Bearer {TOKEN}");
+    let mut socket = connect_remote(port, Some(&header)).await.unwrap();
+    let welcome = request(
+        &mut socket,
+        1,
+        "hello",
+        json!({"protocol": PROTOCOL_VERSION}),
+    )
+    .await;
+    assert_eq!(welcome["result"]["protocol"], PROTOCOL_VERSION);
+    let done = request(&mut socket, 2, "shutdown", json!({})).await;
+    assert_eq!(done, json!({"id": 2, "result": {}}));
+    server.await.unwrap().unwrap();
+}
+
+/// A remote client opens and reaches only the folders in the projects root,
+/// also after a symbolic link, and also when a local client opened the
+/// folder outside it.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_remote_client_reaches_only_the_projects_root() {
+    let place = place();
+    let inside = place.root.join("app");
+    std::fs::create_dir(&inside).unwrap();
+    let outside = place.root.parent().unwrap().join("outside");
+    std::fs::create_dir(&outside).unwrap();
+    std::os::unix::fs::symlink(&outside, place.root.join("link")).unwrap();
+    let port = free_port();
+    let server = start_remote(&place, limits(), port);
+    let mut local = connect(&place.endpoint).await;
+    hello(&mut local, PROTOCOL_VERSION).await;
+    let header = format!("Bearer {TOKEN}");
+    let mut remote = connect_remote(port, Some(&header)).await.unwrap();
+    request(
+        &mut remote,
+        1,
+        "hello",
+        json!({"protocol": PROTOCOL_VERSION}),
+    )
+    .await;
+
+    let open = |path: &std::path::Path| json!({"path": path.to_string_lossy()});
+    let opened = request(&mut remote, 2, "folder.open", open(&inside)).await;
+    assert!(opened["result"].is_object(), "{opened}");
+    for (id, path) in [(3, outside.clone()), (4, place.root.join("link"))] {
+        let refused = request(&mut remote, id, "folder.open", open(&path)).await;
+        assert_eq!(refused["error"]["code"], "permissionDenied", "{refused}");
+    }
+
+    // A local client opens the folder outside: the remote client still
+    // cannot reach it.
+    send(
+        &mut local,
+        json!({"id": 2, "method": "folder.open", "params": open(&outside)}),
+    )
+    .await;
+    assert!(receive(&mut local).await.unwrap()["result"].is_object());
+    let list = json!({"worktree": outside.to_string_lossy(), "path": ""});
+    let refused = request(&mut remote, 5, "directory.list", list).await;
+    assert_eq!(refused["error"]["code"], "permissionDenied", "{refused}");
+    let list = json!({"worktree": inside.to_string_lossy(), "path": ""});
+    assert!(request(&mut remote, 6, "directory.list", list).await["result"].is_array());
+
+    request(&mut remote, 7, "shutdown", json!({})).await;
+    server.await.unwrap().unwrap();
+}
+
+/// With remote access, the engine does not stop when no client is
+/// connected, because no app can start it on another machine.
+#[tokio::test]
+async fn remote_access_keeps_the_engine() {
+    let place = place();
+    let port = free_port();
+    let limits = Limits {
+        idle: Duration::from_millis(100),
+        ..Limits::default()
+    };
+    let server = start_remote(&place, limits, port);
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert!(!server.is_finished());
+    let header = format!("Bearer {TOKEN}");
+    let mut socket = connect_remote(port, Some(&header)).await.unwrap();
+    request(
+        &mut socket,
+        1,
+        "hello",
+        json!({"protocol": PROTOCOL_VERSION}),
+    )
+    .await;
+    request(&mut socket, 2, "shutdown", json!({})).await;
     server.await.unwrap().unwrap();
 }

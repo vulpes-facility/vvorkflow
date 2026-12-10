@@ -4,6 +4,7 @@ import { fn } from 'storybook/test'
 import { MacTrafficLights } from '../../fixtures/mac-traffic-lights'
 import { expandedPaths, repositories } from '../../fixtures/repositories'
 import { fileRepositories, sampleFiles } from '../../fixtures/files'
+import { sampleEngines } from '../../fixtures/engines'
 import { terminals } from '../../fixtures/terminals'
 import {
   createProject,
@@ -157,6 +158,32 @@ export const NewProjectError: Story = {
 export const NewProjectErrorReflow320: Story = {
   args: { onCreateProject: refuseProject },
 }
+
+/**
+ * The connection manager, which the screen capture opens from the engine in
+ * the status bar: the local engine in use, and one remote engine.
+ */
+export const Engines: Story = {
+  render: function Render(args) {
+    const [engines] = useState(() => sampleEngines())
+    return <SampleWorkbench {...args} engines={engines} />
+  },
+}
+
+/** The same dialog in the light theme. */
+export const EnginesLight: Story = {
+  render: Engines.render,
+  globals: { colorScheme: 'light' },
+}
+
+/**
+ * The connection manager after the app core refused an address: the error is
+ * an icon next to the Add button, with the message in its tooltip.
+ */
+export const EnginesError: Story = { render: Engines.render }
+
+/** The same error at 320 CSS pixels wide (WCAG 2.2 SC 1.4.10). */
+export const EnginesErrorReflow320: Story = { render: Engines.render }
 
 /**
  * The window at 200 % zoom (WCAG 2.2 SC 1.4.4). The screen capture opens it

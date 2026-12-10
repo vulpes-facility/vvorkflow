@@ -3,7 +3,15 @@ import type {
   DockviewReadyEvent,
   IDockviewPanelProps,
 } from 'dockview-react'
-import { FolderOpen, Keyboard, Search, Settings } from 'lucide-react'
+import { useQuery } from '@tanstack/react-query'
+import {
+  FolderOpen,
+  Keyboard,
+  Laptop,
+  Search,
+  Server,
+  Settings,
+} from 'lucide-react'
 import {
   createContext,
   useCallback,
@@ -31,6 +39,8 @@ import type { EditorTabParams } from './editor-area/editor-tab'
 import { SideBar } from './side-bar/side-bar'
 import { NameDialog } from './name-dialog/name-dialog'
 import { StopEngineDialog } from './stop-engine/stop-engine-dialog'
+import { EnginesDialog } from './engines/engines-dialog'
+import { currentEngineName, type EngineSource } from '../model/engines'
 import { TerminalView } from './terminal/terminal-view'
 import { FileView } from './file/file-view'
 import { MarkdownFile } from './file/markdown-file'
@@ -100,6 +110,11 @@ interface WorkbenchPageProps {
    */
   changes?: ChangeSource
   /**
+   * The engines of the connection manager. With it, the status bar starts
+   * with the engine that the app uses, which opens the connection manager.
+   */
+  engines?: EngineSource
+  /**
    * Opens a link of a Markdown preview outside the app, such as in the
    * browser. Without it, such a link does nothing.
    */
@@ -158,6 +173,24 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
     onOpenSettings,
   } = props
   const [newProjectOpen, setNewProjectOpen] = useState(false)
+  const [enginesOpen, setEnginesOpen] = useState(false)
+  const { engines } = props
+  const engineList = useQuery({
+    queryKey: ['engines'],
+    queryFn: () => engines!.list(),
+    enabled: engines !== undefined,
+  })
+  const engineItem: StatusItem[] = engines
+    ? [
+        {
+          id: 'engine',
+          label: currentEngineName(engineList.data),
+          icon: engineList.data?.current ? Server : Laptop,
+          description: 'the engine of the app',
+          onClick: () => setEnginesOpen(true),
+        },
+      ]
+    : []
   const [stopEngineOpen, setStopEngineOpen] = useState(false)
   const askStopOtherEngine = props.onStopOtherEngine
     ? () => setStopEngineOpen(true)
@@ -429,7 +462,7 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
                           />
                         </div>
                         <StatusBar
-                          start={status?.start}
+                          start={[...engineItem, ...(status?.start ?? [])]}
                           end={
                             terminalFocused
                               ? [terminalKeysHint, ...(status?.end ?? [])]
@@ -448,6 +481,13 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
                   title="New project"
                   action="Create"
                   onSubmit={onCreateProject}
+                />
+              )}
+              {engines && (
+                <EnginesDialog
+                  open={enginesOpen}
+                  onOpenChange={setEnginesOpen}
+                  source={engines}
                 />
               )}
               {props.onStopOtherEngine && (

@@ -145,6 +145,76 @@ export async function stopOtherEngine(): Promise<void> {
   }
 }
 
+const remoteEngine = z.object({
+  id: z.string(),
+  name: z.string(),
+  address: z.string(),
+})
+const engineList = z.object({
+  engines: z.array(remoteEngine),
+  current: z.string().nullable(),
+})
+/** A remote engine of the connection manager, with no token. */
+export type RemoteEngine = z.infer<typeof remoteEngine>
+/** The remote engines, and the one that the app uses: `null` for the local engine. */
+export type EngineList = z.infer<typeof engineList>
+
+/** Calls a command of the app core, and parses its value. */
+async function command<T>(
+  name: string,
+  args: Record<string, unknown>,
+  value: z.ZodType<T>,
+): Promise<T> {
+  let answer: unknown
+  try {
+    answer = await invoke(name, args)
+  } catch (thrown) {
+    throw refusal(thrown)
+  }
+  const parsed = value.safeParse(answer)
+  if (!parsed.success)
+    throw new EngineRequestError('invalidResponse', parsed.error.message)
+  return parsed.data
+}
+
+/** The remote engines of the connection manager, and the one in use. */
+export function listEngines(): Promise<EngineList> {
+  return command('list_engines', {}, engineList)
+}
+
+/**
+ * Adds a remote engine; the app core keeps its token in the credential
+ * store of the system, and never gives it back.
+ *
+ * @throws {EngineRequestError} `invalidArgument` for an empty name, an
+ *   address that is not a port on this computer, or a wrong token;
+ *   `failedPrecondition` when the credential store refuses.
+ */
+export function addEngine(
+  name: string,
+  address: string,
+  token: string,
+): Promise<RemoteEngine> {
+  return command('add_engine', { name, address, token }, remoteEngine)
+}
+
+/**
+ * Removes a remote engine and its token.
+ *
+ * @throws {EngineRequestError} `failedPrecondition` for the engine in use.
+ */
+export async function removeEngine(id: string): Promise<void> {
+  await command('remove_engine', { id }, z.null())
+}
+
+/**
+ * Picks the engine of the app, `null` for the local engine; the app starts
+ * again on it, so the promise does not resolve.
+ */
+export async function pickEngine(id: string | null): Promise<void> {
+  await command('use_engine', { id }, z.null())
+}
+
 /**
  * Opens a link of the Markdown preview outside the app: a web link in the
  * browser, and a mail link in the mail app. The app core checks the link

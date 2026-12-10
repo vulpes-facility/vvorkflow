@@ -435,6 +435,48 @@ The watch is done (Changes): the engine watches in `crates/vvorkflow-engine/src/
 A link of the Markdown preview with the scheme `http`, `https`, or `mailto` opens outside the app, through the command `open_link` of the app core, which checks the link again (`apps/desktop/src-tauri/src/links.rs`); the web UI has no permission of the opener plugin.\
 Next (M5): the check of rule 7 of Ranges on each webview.
 
+## Remote access
+
+A headless engine on a remote machine is the same process, `vvorkflow-server`, with remote access on.\
+The user opens an SSH tunnel to it, and the app takes only the address and the token ([Decisions](core-values.md#decisions)).
+
+```text
+app core ──WebSocket──► 127.0.0.1:7878 ══SSH tunnel══► 127.0.0.1:7878 of the remote machine ──► engine
+```
+
+### Remote engine
+
+1. Remote access is off by default.\
+   It is on when the environment variable `VVORKFLOW_REMOTE_PORT` has a port from 1024 to 65535.\
+   The engine then listens on `127.0.0.1` at that port, in addition to its local endpoint, and on no other address.
+2. Remote access needs the token in the environment variable `VVORKFLOW_TOKEN`: 32 to 256 characters, each a letter, a digit, `-`, or `_`.\
+   For example, `openssl rand -base64 32 | tr '+/' '-_' | tr -d '='` makes one.\
+   When the port is not correct, or when the token is missing or not correct, the engine writes the message to stderr and stops with exit code 1.\
+   Without the port, the engine does not read the token, and it never writes the token to its log.
+3. A remote client sends the token in the WebSocket handshake, in the header `Authorization: Bearer <token>`.\
+   The engine compares it in constant time.\
+   When the header is missing or the token is different, the engine refuses the handshake with the HTTP status 401.\
+   So no message, also no `hello` and no `shutdown`, comes before the check.
+4. A remote client has the limits of a local client ([Engine process](#engine-process), rule 7), and the 32 clients are the clients of both listeners.
+5. A remote client can open and reach only the folders in the projects root, also after a symbolic link (`permissionDenied`).\
+   A local client can open each folder of its computer, as in VS Code.
+6. With remote access on, the engine does not stop when no client is connected, because no app can start an engine on another machine: only `shutdown` stops it.
+
+### Connection manager
+
+1. The connection manager of the app lists the engines: the local engine, and each remote engine that the user added with a name, an address, and a token.
+2. The address is a port on the loopback interface, where the tunnel starts: `127.0.0.1`, `[::1]`, or `localhost`, with the port.\
+   The app refuses each other address, because the token and the data go to it with no encryption.
+3. The app core keeps each token in the credential store of the system: the Keychain on macOS, the Credential Manager on Windows, and the Secret Service on Linux.\
+   The web UI sends a token once, when the user adds the engine, and never gets it back.
+4. The app connects to one engine at a time.\
+   When the user picks another engine, the window starts again on it, so that no state of the last engine stays.
+5. The app does not start, stop, or replace a remote engine.\
+   When the protocol version of a remote engine differs, the app shows the error, and the user updates the engine on that machine.
+
+Status: done (M6): the remote engine in `crates/vvorkflow-server/src/remote.rs`, the remote client in `crates/vvorkflow-server/src/client.rs`, the engines and their tokens in `apps/desktop/src-tauri/src/engines.rs`, and the connection manager, which the engine in the status bar opens, in `apps/desktop/src/pages/workbench/ui/engines/`.\
+Next (M6): the check of the credential store and of a real SSH tunnel in the desktop app on each platform.
+
 ## Memory limits
 
 Each part keeps its memory in a limit.\
@@ -443,7 +485,7 @@ A setting changes each one.
 
 | Part                | Rule                                                                                                                                                                                                                      | Default                         |
 | ------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------- |
-| Engine process      | The engine process stops when no client is connected for a time. From M4, it does not stop while a session runs.                                                                                                          | 5 minutes                       |
+| Engine process      | The engine process stops when no client is connected for a time. From M4, it does not stop while a session runs, and from M6, not with remote access on.                                                                  | 5 minutes                       |
 | Requests            | At most 32 clients; at most 8 requests of all clients run at a time; at most 16 open requests on each connection; a message to the engine has at most 1 MiB, and from M5 at most 32 MiB.                                  | -                               |
 | Text files          | The engine reads and writes the text of a file up to a limit.                                                                                                                                                             | 4 MiB                           |
 | Sessions            | The engine keeps a limited number of sessions.                                                                                                                                                                            | 64 sessions                     |
@@ -460,16 +502,16 @@ A setting changes each one.
 
 ## Security
 
-| Subject       | Rule                                                                                                                                                                                                                                                                                                                                 | Status                                             |
-| ------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | -------------------------------------------------- |
-| Access        | Remote access is off by default. When it is on, the engine listens only on 127.0.0.1 and requires a token. A remote client comes through an SSH tunnel. The engine checks the token in the WebSocket handshake, before each request, also before `shutdown`.                                                                         | Planned (M6)                                       |
-| Paths         | A request can reach only the folders that the user opened, and the worktrees of their repositories. The engine reads the folders through directory handles, and runs git only with the git directory that it found when the folder opened.                                                                                           | Done                                               |
-| Projects root | The engine also lists the [projects root](#projects-root) and makes new projects in it, through a directory handle. A remote client can open only the projects in it.                                                                                                                                                                | Done for the root; planned (M6) for remote clients |
-| Installs      | The app does not run installs for the user.                                                                                                                                                                                                                                                                                          | Done                                               |
-| Commands      | The app types a command in the terminal, and the user presses Enter. A session has no command of its own: its program is the shell of the user.                                                                                                                                                                                      | Done for the engine (M4)                           |
-| Previews      | The Markdown preview removes HTML and scripts from the document. It blocks remote images by default, and the user can allow them for each document. A link opens outside the app only with `http`, `https`, or `mailto`, and the app core checks it again.                                                                           | Done                                               |
-| Files         | A request reads and writes only in the open worktrees, through their handles, and never in a `.git` folder; a write also refuses a file with a second name. A write needs the version that the client read. A delete goes to the trash. A file from the file scheme of the app core is only an image or media, and never a document. | Done                                               |
-| Sessions      | A session runs as the user that runs the engine. Each client of the engine is the same owner and can use each session. So the token of a remote engine gives a shell as that user: the roots limit the requests for files and the folder where a session starts, not the commands in a shell.                                        | Done (M4)                                          |
+| Subject       | Rule                                                                                                                                                                                                                                                                                                                                 | Status                   |
+| ------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------ |
+| Access        | Remote access is off by default. When it is on, the engine listens only on 127.0.0.1 and requires a token. A remote client comes through an SSH tunnel. The engine checks the token in the WebSocket handshake, before each request, also before `shutdown`.                                                                         | Done for the engine (M6) |
+| Paths         | A request can reach only the folders that the user opened, and the worktrees of their repositories. The engine reads the folders through directory handles, and runs git only with the git directory that it found when the folder opened.                                                                                           | Done                     |
+| Projects root | The engine also lists the [projects root](#projects-root) and makes new projects in it, through a directory handle. A remote client can open only the projects in it.                                                                                                                                                                | Done                     |
+| Installs      | The app does not run installs for the user.                                                                                                                                                                                                                                                                                          | Done                     |
+| Commands      | The app types a command in the terminal, and the user presses Enter. A session has no command of its own: its program is the shell of the user.                                                                                                                                                                                      | Done for the engine (M4) |
+| Previews      | The Markdown preview removes HTML and scripts from the document. It blocks remote images by default, and the user can allow them for each document. A link opens outside the app only with `http`, `https`, or `mailto`, and the app core checks it again.                                                                           | Done                     |
+| Files         | A request reads and writes only in the open worktrees, through their handles, and never in a `.git` folder; a write also refuses a file with a second name. A write needs the version that the client read. A delete goes to the trash. A file from the file scheme of the app core is only an image or media, and never a document. | Done                     |
+| Sessions      | A session runs as the user that runs the engine. Each client of the engine is the same owner and can use each session. So the token of a remote engine gives a shell as that user: the roots limit the requests for files and the folder where a session starts, not the commands in a shell.                                        | Done (M4)                |
 
 ## Roadmap
 
@@ -480,6 +522,6 @@ A setting changes each one.
 | M3 Engine process     | The protocol envelope with the version check, the projects root and the project list, the engine as a daemon, and the local socket. | Done    |
 | M4 Terminals          | The sessions of the engine: the pseudo-terminal, the screen state, attach and detach, and the terminal tabs on real sessions.       | Done    |
 | M5 Editor and viewers | Open, edit, and save files, the diff, the Markdown preview, the media viewer, the file watch, and the Explorer menus.               | Next    |
-| M6 Remote             | The headless install of `vvorkflow-server`, WebSocket, the token, and the connection manager.                                       | Planned |
+| M6 Remote             | The headless install of `vvorkflow-server`, WebSocket, the token, and the connection manager.                                       | Next    |
 | M7 Tools              | Search, the command palette, the settings, and the browser panel.                                                                   | Planned |
 | M8 Release            | Signing, updates, the packages of each platform, and the checks on macOS and Windows.                                               | Planned |

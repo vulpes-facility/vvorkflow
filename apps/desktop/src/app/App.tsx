@@ -7,6 +7,7 @@ import {
   useSystemColorScheme,
 } from '@/shared/lib'
 import { useEngineExplorer } from './engine-explorer'
+import { engineConnections } from './engine-connections'
 import { engineFiles } from './engine-files'
 import { worktreeWatch } from './engine-stream'
 import { useEngineProjects } from './engine-projects'
@@ -54,6 +55,7 @@ export function App() {
       explorer={explorer}
       files={isTauri() ? engineFiles : undefined}
       changes={isTauri() ? worktreeWatch : undefined}
+      engines={isTauri() ? engineConnections : undefined}
       onOpenLink={
         isTauri() ? (url) => void openLink(url).catch(() => {}) : undefined
       }

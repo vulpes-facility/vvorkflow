@@ -9,6 +9,10 @@ fn main() {
             "ack",
             "startup_folders",
             "open_link",
+            "list_engines",
+            "add_engine",
+            "remove_engine",
+            "use_engine",
         ]),
     ))
     .expect("the Tauri build step runs");
