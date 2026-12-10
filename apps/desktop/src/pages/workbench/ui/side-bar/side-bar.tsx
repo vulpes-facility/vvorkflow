@@ -1,3 +1,4 @@
+import { useEffect, useRef } from 'react'
 import type { Platform } from '@/shared/lib'
 import {
   ContextMenu,
@@ -6,6 +7,7 @@ import {
   ContextMenuTrigger,
   LogoMark,
 } from '@/shared/ui'
+import { tabStop } from '../../model/use-region-shortcuts'
 
 interface SideBarProps {
   platform: Platform
@@ -28,6 +30,11 @@ interface SideBarProps {
    * drawer, the header has no menu.
    */
   onWidth?: (width: SideBarWidth) => void
+  /**
+   * A number that changes for each request to move the focus to the first
+   * tab stop of the side bar, after it shows.
+   */
+  focusRequest?: number
   /** The id of the panel, which the tabs of the activity bar point at. */
   id: string
   title: string
@@ -51,13 +58,19 @@ export function SideBar({
   withTopStrip = true,
   contentFocusable = true,
   onWidth,
+  focusRequest = 0,
   id,
   title,
   actions,
   children,
 }: SideBarProps) {
+  const element = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    if (focusRequest && element.current) tabStop(element.current)?.focus()
+  }, [focusRequest])
   return (
     <div
+      ref={element}
       hidden={!open}
       data-region="side-bar"
       className="flex h-full min-w-0 flex-col bg-sidebar"

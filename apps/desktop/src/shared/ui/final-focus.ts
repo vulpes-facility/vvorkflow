@@ -24,8 +24,8 @@ if (typeof document !== 'undefined') {
  * Base UI asks a `finalFocus` function for its element when the popup
  * unmounts, after its exit animation, and focuses that element with no check
  * for a focus that moved, because it takes a function as an explicit choice.
- * Without this check, a click in the editor during the animation lost its
- * focus to the trigger of the menu.
+ * This function adds that check, so that a click in the editor during the
+ * animation keeps its focus.
  *
  * The focus stays where it is after a press of the user outside the popup,
  * and in a popup that is open, such as the dialog of a menu item. The press

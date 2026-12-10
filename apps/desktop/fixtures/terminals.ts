@@ -44,6 +44,13 @@ const dim = (text: string) => color(90, text)
 const prompt = (path: string, branch: string) =>
   `${color(34, path)} ${color(35, branch)}\r\n${color(32, '❯')} `
 
+declare global {
+  interface Window {
+    /** Each input that a terminal sent to its program, for the tests. */
+    terminalInput?: string[]
+  }
+}
+
 /** A session that writes a fixed transcript, as a running process would. */
 function transcript(
   id: string,
@@ -56,6 +63,9 @@ function transcript(
     subscribe(sink) {
       sink.output(lines.join('\r\n'), () => {})
       return () => {}
+    },
+    write(data) {
+      ;(window.terminalInput ??= []).push(data)
     },
   }
 }

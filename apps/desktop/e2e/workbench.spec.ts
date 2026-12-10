@@ -14,9 +14,11 @@ test('an arrow key opens the next view and never closes the side bar', async ({
   const explorer = page.getByRole('tab', { name: 'Explorer' })
   const search = page.getByRole('tab', { name: 'Search' })
   await explorer.focus()
-  // The view shortcut selects Search, while the focus stays on Explorer.
+  // The view shortcut shows Search and moves the focus into it, as in VS Code.
   await page.keyboard.press('Meta+Shift+F')
   await expect(search).toHaveAttribute('aria-selected', 'true')
+  await expect(page.locator('[data-region="side-bar"] :focus')).toHaveCount(1)
+  await explorer.focus()
   await page.keyboard.press('ArrowDown')
   await expect(search).toBeFocused()
   await expect(search).toHaveAttribute('aria-selected', 'true')

@@ -74,6 +74,8 @@ test('Shift+F10 opens the menu of the focused tab, and the focus stays on a tab'
   await page.keyboard.press('Shift+F10')
   const menu = page.getByRole('menu')
   await expect(menu).toBeVisible()
+  // A key before the menu takes the focus goes to the tab.
+  await expect(menu).toBeFocused()
   await page.keyboard.press('Escape')
   await expect(menu).toBeHidden()
   await expect(shellTab(page)).toBeFocused()
@@ -118,17 +120,22 @@ test('the menu of the side bar header sets its width without a drag', async ({
   const panel = page.getByRole('tabpanel', { name: 'Explorer' })
   const width = async () => (await panel.boundingBox())?.width ?? 0
   const header = panel.getByRole('heading', { name: 'Explorer' })
+  // The header cannot take the focus: the focus stays in the terminal, and
+  // comes back to it after each choice.
+  const input = page.getByRole('textbox', { name: 'Terminal input' })
+  await input.focus()
 
-  await header.click({ button: 'right' })
-  await page.getByRole('menuitem', { name: 'Wide' }).click()
-  await expect.poll(width).toBe(420)
-  await header.click({ button: 'right' })
-  await page.getByRole('menuitem', { name: 'Narrow' }).click()
-  await expect.poll(width).toBe(240)
-  await header.click({ button: 'right' })
-  await page.getByRole('menuitem', { name: 'Default width' }).click()
-  await expect.poll(width).toBe(300)
-  await expect(page.locator('body')).not.toBeFocused()
+  for (const [label, expected] of [
+    ['Wide', 420],
+    ['Narrow', 240],
+    ['Default width', 300],
+  ] as const) {
+    await header.click({ button: 'right' })
+    await page.getByRole('menuitem', { name: label }).click()
+    await expect.poll(width).toBe(expected)
+    await expect(page.getByRole('menu')).toHaveCount(0)
+    await expect(input).toBeFocused()
+  }
 })
 
 test('the Menu key opens one menu, also when the browser sends its own contextmenu event', async ({

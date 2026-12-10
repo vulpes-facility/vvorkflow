@@ -38,7 +38,7 @@ function isUsable(element: HTMLElement) {
 }
 
 /** The first control of a region that the Tab key reaches. */
-function tabStop(region: Element) {
+export function tabStop(region: Element) {
   return [...region.querySelectorAll<HTMLElement>(focusable)].find(
     (element) => element.tabIndex >= 0 && isUsable(element),
   )
