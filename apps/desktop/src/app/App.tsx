@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo } from 'react'
 import { WorkbenchPage } from '@/pages/workbench'
-import { currentWindowControls, isTauri } from '@/shared/api'
+import { currentWindowControls, isTauri, openLink } from '@/shared/api'
 import {
   applyColorScheme,
   detectPlatform,
@@ -8,6 +8,7 @@ import {
 } from '@/shared/lib'
 import { useEngineExplorer } from './engine-explorer'
 import { engineFiles } from './engine-files'
+import { worktreeWatch } from './engine-stream'
 import { useEngineProjects } from './engine-projects'
 import { useEngineTerminals } from './engine-terminals'
 
@@ -52,6 +53,10 @@ export function App() {
       repositories={repositories}
       explorer={explorer}
       files={isTauri() ? engineFiles : undefined}
+      changes={isTauri() ? worktreeWatch : undefined}
+      onOpenLink={
+        isTauri() ? (url) => void openLink(url).catch(() => {}) : undefined
+      }
       onOpenFolder={onOpenFolder}
       terminals={terminals}
       onNewTerminal={newTerminal}

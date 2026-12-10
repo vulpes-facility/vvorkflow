@@ -1,5 +1,5 @@
 import { useQueries, useQueryClient } from '@tanstack/react-query'
-import { useRef, useState } from 'react'
+import { useContext, useRef, useState } from 'react'
 import {
   buildTree,
   entryNodeId,
@@ -13,6 +13,7 @@ import {
   type FolderToRead,
   type RowPlace,
 } from '../../model/explorer'
+import { ChangesContext } from '../../model/changes'
 import { NameDialog } from '../name-dialog/name-dialog'
 import { ExplorerTree, type RowActions } from './explorer-tree'
 import { TrashDialog } from './trash-dialog'
@@ -88,13 +89,18 @@ export function ExplorerView({
     }
   }
 
+  // Each read watches its worktree first, so that no change is lost.
+  const changes = useContext(ChangesContext)
   const statuses = useQueries({
     queries: repositories
       .filter((repository) => repository.git)
       .flatMap((repository) => repository.worktrees)
       .map((worktree) => ({
         queryKey: ['explorer', source.id, 'status', worktree.path],
-        queryFn: () => source.readStatus(worktree.path),
+        queryFn: async () => {
+          await changes?.watch(worktree.path)
+          return source.readStatus(worktree.path)
+        },
       })),
   })
   const gitWorktrees = repositories
@@ -116,7 +122,10 @@ export function ExplorerView({
   const folders = useQueries({
     queries: wanted.map((folder) => ({
       queryKey: directoryKey(folder),
-      queryFn: () => source.listDirectory(folder.worktree, folder.path),
+      queryFn: async () => {
+        await changes?.watch(folder.worktree)
+        return source.listDirectory(folder.worktree, folder.path)
+      },
     })),
   })
   const read = new Map<string, DirectoryItem[] | undefined>(

@@ -78,6 +78,14 @@ pub enum Request {
     /// Moves an entry to the trash. Answers [`Done`].
     #[serde(rename = "entry.delete")]
     DeleteEntry(DeleteEntry),
+    /// The connection watches an open worktree: each change of it comes as
+    /// the event `worktree.changed`. Answers [`Done`] when the engine
+    /// watches it, so a read after the answer loses no change.
+    #[serde(rename = "worktree.watch")]
+    WatchWorktree(WorktreeRef),
+    /// The connection no longer watches a worktree. Answers [`Done`].
+    #[serde(rename = "worktree.unwatch")]
+    UnwatchWorktree(WorktreeRef),
     /// Stops the engine process. Answers [`Done`], then the process stops.
     /// It is valid before `hello`, and its shape never changes, so that each
     /// app can stop an engine of an older version.
@@ -342,6 +350,9 @@ pub enum Event {
     /// A session ended. Nothing of the session comes after it.
     #[serde(rename = "session.ended")]
     SessionEnded(SessionEnded),
+    /// Files of a watched worktree changed.
+    #[serde(rename = "worktree.changed")]
+    WorktreeChanged(WorktreeChanged),
     /// The connection of the app core to the engine ended.
     #[serde(rename = "connection.closed")]
     ConnectionClosed(ConnectionClosed),
@@ -363,6 +374,17 @@ pub struct SessionEnded {
     pub exit_code: Option<u32>,
     /// The signal that ended the shell, or none. Always none on Windows.
     pub signal: Option<i32>,
+}
+
+/// The changes of a watched worktree, in 100 ms or more.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct WorktreeChanged {
+    /// The absolute path of the worktree, as `folder.open` answered it.
+    pub worktree: String,
+    /// At most 256 changed paths, relative to the worktree, with `/` between
+    /// the names; or none, when each path of the worktree can be new.
+    pub paths: Option<Vec<String>>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -551,6 +573,14 @@ pub struct RenameEntry {
     pub to: String,
 }
 
+/// Names an open worktree.
+#[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct WorktreeRef {
+    /// The absolute path of the worktree, as `folder.open` answered it.
+    pub worktree: String,
+}
+
 /// Moves a file, a folder, or a symbolic link to the trash of the machine of
 /// the engine.
 #[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
@@ -637,6 +667,7 @@ pub fn schema() -> schemars::Schema {
         create_directory: CreateDirectory,
         rename_entry: RenameEntry,
         delete_entry: DeleteEntry,
+        worktree_ref: WorktreeRef,
         engine_error: EngineError,
     }
     let mut schema = schemars::generate::SchemaSettings::draft2020_12()

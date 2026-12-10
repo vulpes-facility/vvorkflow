@@ -15,6 +15,7 @@ export {
   listSessions,
   mediaUrl,
   openFolder,
+  openLink,
   openStream,
   readFile,
   readStatus,
@@ -23,6 +24,7 @@ export {
   showFile,
   startupFolders,
   stopOtherEngine,
+  watchWorktree,
   writeFile,
   writeSession,
   type ChangedPath,
@@ -36,6 +38,7 @@ export {
   type SessionInfo,
   type StreamMessage,
   type Welcome,
+  type WorktreeChange,
 } from './engine'
 export {
   SessionHub,
@@ -43,3 +46,5 @@ export {
   type TerminalSession,
   type TerminalSink,
 } from './sessions'
+export { routeStream } from './stream'
+export { WorktreeWatch, type WatchRequests } from './worktrees'

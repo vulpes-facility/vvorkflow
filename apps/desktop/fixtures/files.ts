@@ -1,5 +1,5 @@
 // Sample text files for the stories and the screen capture. It never goes into `src/`.
-import type { FileSource, FileText } from '../src/pages/workbench'
+import type { ChangeSource, FileSource, FileText } from '../src/pages/workbench'
 import { markdownFile, typeScriptFile, typeScriptOriginal } from './editor'
 import { repositories, type SampleRepository } from './repositories'
 
@@ -35,14 +35,22 @@ function sampleText(path: string): string {
 
 /** Sample files, with a change of another program for a story test. */
 export type SampleFiles = FileSource & {
-  /** Changes each file with this path, as another program does. */
-  change: (path: string, text: string) => void
+  /**
+   * Changes each file with this path, as another program does, and tells
+   * the change, as the watch of the engine does. With `watched` as false, as
+   * in a folder that git ignores, the change comes without a word.
+   */
+  change: (path: string, text: string, watched?: boolean) => void
+  /** The changes of the files: each change and each save. */
+  changes: ChangeSource
 }
 
 declare global {
   interface Window {
     /** The sample files of the story, for a story test. */
     sampleFiles?: SampleFiles
+    /** The links that the previews of the story opened outside the app. */
+    openedLinks?: string[]
   }
 }
 
@@ -54,6 +62,13 @@ declare global {
  */
 export function sampleFiles(): SampleFiles {
   const files = new Map<string, FileText>()
+  const listeners = new Set<Parameters<ChangeSource['subscribe']>[0]>()
+  const tell = (worktree: string, path: string) => {
+    // The watch of the engine tells a change after a moment.
+    setTimeout(() => {
+      for (const listener of listeners) listener({ worktree, paths: [path] })
+    }, 100)
+  }
   let count = 0
   const version = () => `v${++count}`
   const current = (worktree: string, path: string) => {
@@ -76,6 +91,7 @@ export function sampleFiles(): SampleFiles {
         return Promise.resolve({ conflict: true })
       const written = { text, version: version() }
       files.set(`${worktree}\0${path}`, written)
+      tell(worktree, path)
       return Promise.resolve({ version: written.version })
     },
     mediaUrl: (_worktree, path) =>
@@ -87,10 +103,19 @@ export function sampleFiles(): SampleFiles {
         : typeScriptOriginal
       return Promise.resolve({ text, version: 'head' })
     },
-    change: (path, text) => {
+    change: (path, text, watched = true) => {
       for (const key of files.keys())
-        if (key.endsWith(`\0${path}`))
+        if (key.endsWith(`\0${path}`)) {
           files.set(key, { text, version: version() })
+          if (watched) tell(key.slice(0, key.indexOf('\0')), path)
+        }
+    },
+    changes: {
+      watch: () => Promise.resolve(),
+      subscribe: (listener) => {
+        listeners.add(listener)
+        return () => listeners.delete(listener)
+      },
     },
   }
 }

@@ -1,5 +1,6 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { useRef, useState } from 'react'
+import { useContext, useRef, useState } from 'react'
+import { ChangesContext } from './changes'
 
 /** The text of a file, byte for byte, and its version. */
 export interface FileText {
@@ -78,15 +79,23 @@ export function useOpenFile(
   diff = false,
 ) {
   const queryClient = useQueryClient()
+  // Each read watches its worktree first, so that no change is lost.
+  const changes = useContext(ChangesContext)
   const queryKey = ['file', source.id, worktree, path]
   const query = useQuery({
     queryKey,
-    queryFn: () => source.read(worktree, path),
+    queryFn: async () => {
+      await changes?.watch(worktree)
+      return source.read(worktree, path)
+    },
   })
   const { head } = source
   const committed = useQuery({
     queryKey: ['head', source.id, worktree, path],
-    queryFn: () => head!(worktree, path),
+    queryFn: async () => {
+      await changes?.watch(worktree)
+      return head!(worktree, path)
+    },
     enabled: diff && head !== undefined,
   })
   /** The text of a save that found another version on the disk. */

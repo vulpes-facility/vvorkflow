@@ -17,6 +17,7 @@ export type {
   GitStatus,
 } from './model/explorer'
 export type { FileSource, FileText, WriteAnswer } from './model/files'
+export type { ChangeSource } from './model/changes'
 export { CodeEditor } from './ui/editor/code-editor'
 export type { CodeEditorProps, EditorHandle } from './ui/editor/code-editor'
 export { DiffEditor } from './ui/editor/diff-editor'

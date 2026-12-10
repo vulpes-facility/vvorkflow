@@ -166,6 +166,39 @@ export const protocol = z.object({
           .describe('A session ended. Nothing of the session comes after it.'),
         z
           .object({
+            event: z.literal('worktree.changed'),
+            params: z
+              .object({
+                paths: z
+                  .union([
+                    z
+                      .array(z.string())
+                      .describe(
+                        'At most 256 changed paths, relative to the worktree, with `/` between\nthe names; or none, when each path of the worktree can be new.',
+                      ),
+                    z
+                      .null()
+                      .describe(
+                        'At most 256 changed paths, relative to the worktree, with `/` between\nthe names; or none, when each path of the worktree can be new.',
+                      ),
+                  ])
+                  .describe(
+                    'At most 256 changed paths, relative to the worktree, with `/` between\nthe names; or none, when each path of the worktree can be new.',
+                  )
+                  .optional(),
+                worktree: z
+                  .string()
+                  .describe(
+                    'The absolute path of the worktree, as `folder.open` answered it.',
+                  ),
+              })
+              .describe(
+                'The changes of a watched worktree, in 100 ms or more.',
+              ),
+          })
+          .describe('Files of a watched worktree changed.'),
+        z
+          .object({
             event: z.literal('connection.closed'),
             params: z.record(z.string(), z.any()),
           })
@@ -798,6 +831,38 @@ export const protocol = z.object({
           .describe('Moves an entry to the trash. Answers [`Done`].'),
         z
           .object({
+            method: z.literal('worktree.watch'),
+            params: z
+              .object({
+                worktree: z
+                  .string()
+                  .describe(
+                    'The absolute path of the worktree, as `folder.open` answered it.',
+                  ),
+              })
+              .describe('Names an open worktree.'),
+          })
+          .describe(
+            'The connection watches an open worktree: each change of it comes as\nthe event `worktree.changed`. Answers [`Done`] when the engine\nwatches it, so a read after the answer loses no change.',
+          ),
+        z
+          .object({
+            method: z.literal('worktree.unwatch'),
+            params: z
+              .object({
+                worktree: z
+                  .string()
+                  .describe(
+                    'The absolute path of the worktree, as `folder.open` answered it.',
+                  ),
+              })
+              .describe('Names an open worktree.'),
+          })
+          .describe(
+            'The connection no longer watches a worktree. Answers [`Done`].',
+          ),
+        z
+          .object({
             method: z.literal('shutdown'),
             params: z
               .object({ force: z.union([z.boolean(), z.null()]).optional() })
@@ -903,6 +968,15 @@ export const protocol = z.object({
     .describe(
       'The answer to [`Hello`] when the engine speaks the protocol of the client.',
     ),
+  worktree_ref: z
+    .object({
+      worktree: z
+        .string()
+        .describe(
+          'The absolute path of the worktree, as `folder.open` answered it.',
+        ),
+    })
+    .describe('Names an open worktree.'),
   write_file: z
     .object({
       expected: z

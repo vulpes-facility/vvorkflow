@@ -1,3 +1,4 @@
+mod links;
 mod media;
 
 use std::path::PathBuf;
@@ -97,6 +98,23 @@ fn startup_folders(folders: State<'_, StartupFolders>) -> Vec<String> {
     folders.0.clone()
 }
 
+/// Opens a link of the Markdown preview outside the app: a web link in the
+/// browser, and a mail link in the mail app of the system.
+///
+/// Refuses each other link (`invalidArgument`); fails when the system opens
+/// nothing (`failedPrecondition`).
+#[tauri::command]
+fn open_link(url: String) -> Result<(), EngineError> {
+    let url = links::checked(&url).map_err(|message| EngineError {
+        code: ErrorCode::InvalidArgument,
+        message,
+    })?;
+    tauri_plugin_opener::open_url(url.as_str(), None::<&str>).map_err(|error| EngineError {
+        code: ErrorCode::FailedPrecondition,
+        message: format!("The system does not open the link: {error}."),
+    })
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let folders = std::env::args()
@@ -116,7 +134,8 @@ pub fn run() {
             stop_other_engine,
             stream,
             ack,
-            startup_folders
+            startup_folders,
+            open_link
         ])
         // The images, videos, and sounds of the worktrees, off the thread of
         // the web UI (`docs/architecture.md`, "Files", "Ranges").

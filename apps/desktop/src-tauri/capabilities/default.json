@@ -1,7 +1,7 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "The permissions of the main window: the core defaults, the window controls of the custom title bar, the requests to the engine, the stop of an engine of another version that the user decides, and the stream of its events and frames.",
+  "description": "The permissions of the main window: the core defaults, the window controls of the custom title bar, the requests to the engine, the stop of an engine of another version that the user decides, the stream of its events and frames, and the links of the preview that open outside the app.",
   "windows": [
     "main"
   ],
@@ -19,6 +19,7 @@
     "allow-stream",
     "allow-ack",
     "allow-startup-folders",
+    "allow-open-link",
     "dialog:allow-open"
   ]
 }

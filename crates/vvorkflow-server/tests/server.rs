@@ -875,3 +875,84 @@ async fn a_session_keeps_the_engine() {
         .unwrap()
         .unwrap();
 }
+
+/// A connection watches a worktree: a change of a file comes as
+/// `worktree.changed` after the answer of the watch; after the unwatch, and
+/// in a connection that does not watch, nothing comes.
+#[tokio::test]
+async fn a_watched_worktree_sends_its_changes() {
+    let place = place();
+    let folder = place.root.join("app");
+    std::fs::create_dir(&folder).unwrap();
+    let worktree = folder.to_string_lossy().into_owned();
+    let server = start(&place, limits());
+    let mut socket = connect(&place.endpoint).await;
+    let mut other = connect(&place.endpoint).await;
+    hello(&mut socket, PROTOCOL_VERSION).await;
+    hello(&mut other, PROTOCOL_VERSION).await;
+
+    send(
+        &mut socket,
+        json!({"id": 2, "method": "worktree.watch", "params": {"worktree": worktree}}),
+    )
+    .await;
+    let refused = receive(&mut socket).await.unwrap();
+    assert_eq!(refused["error"]["code"], "permissionDenied");
+
+    send(
+        &mut socket,
+        json!({"id": 3, "method": "folder.open", "params": {"path": worktree}}),
+    )
+    .await;
+    assert_eq!(receive(&mut socket).await.unwrap()["id"], 3);
+    for id in [4, 5] {
+        send(
+            &mut socket,
+            json!({"id": id, "method": "worktree.watch", "params": {"worktree": worktree}}),
+        )
+        .await;
+        assert_eq!(
+            receive(&mut socket).await.unwrap(),
+            json!({"id": id, "result": {}})
+        );
+    }
+
+    std::fs::write(folder.join("notes.md"), "n\n").unwrap();
+    let (_, texts) = receive_until(&mut socket, |_, texts| !texts.is_empty()).await;
+    assert_eq!(
+        texts[0],
+        json!({"event": "worktree.changed", "params": {"worktree": worktree, "paths": ["notes.md"]}})
+    );
+
+    send(
+        &mut socket,
+        json!({"id": 6, "method": "worktree.unwatch", "params": {"worktree": worktree}}),
+    )
+    .await;
+    assert_eq!(
+        receive(&mut socket).await.unwrap(),
+        json!({"id": 6, "result": {}})
+    );
+    std::fs::write(folder.join("notes.md"), "changed\n").unwrap();
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    send(
+        &mut socket,
+        json!({"id": 7, "method": "project.list", "params": {}}),
+    )
+    .await;
+    assert_eq!(receive(&mut socket).await.unwrap()["id"], 7);
+    send(
+        &mut other,
+        json!({"id": 2, "method": "project.list", "params": {}}),
+    )
+    .await;
+    assert_eq!(receive(&mut other).await.unwrap()["id"], 2);
+
+    send(
+        &mut socket,
+        json!({"id": 8, "method": "shutdown", "params": {}}),
+    )
+    .await;
+    assert_eq!(receive(&mut socket).await.unwrap()["id"], 8);
+    server.await.unwrap().unwrap();
+}

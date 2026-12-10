@@ -8,6 +8,7 @@ fn main() {
             "stream",
             "ack",
             "startup_folders",
+            "open_link",
         ]),
     ))
     .expect("the Tauri build step runs");
