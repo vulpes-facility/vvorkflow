@@ -138,6 +138,18 @@ async fn next_for(stream: &mut mpsc::UnboundedReceiver<Vec<u8>>, id: &str) -> Ve
     .expect("the stream gets more")
 }
 
+/// Takes the stream until the event `session.ended` of `id`: the output of
+/// the shell can come before it.
+async fn ended(stream: &mut mpsc::UnboundedReceiver<Vec<u8>>, id: &str) {
+    loop {
+        let bytes = next_for(stream, id).await;
+        if bytes.first() == Some(&b'{') && String::from_utf8_lossy(&bytes).contains("session.ended")
+        {
+            return;
+        }
+    }
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn the_sessions_of_an_earlier_engine_stay_until_they_end() {
     let place = place();
@@ -185,8 +197,7 @@ async fn the_sessions_of_an_earlier_engine_stay_until_they_end() {
         .request(Request::KillSession(session(&old)))
         .await
         .unwrap();
-    let ended = next_for(&mut stream, &old).await;
-    assert!(String::from_utf8_lossy(&ended).contains("session.ended"));
+    ended(&mut stream, &old).await;
     assert_eq!(ids(&router.request(list()).await.unwrap()), [new.as_str()]);
     let stopped = tokio::time::timeout(Duration::from_secs(10), earlier_engine)
         .await
