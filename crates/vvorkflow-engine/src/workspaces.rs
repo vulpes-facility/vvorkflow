@@ -1,0 +1,377 @@
+//! The workspaces (`docs/architecture.md`, "Workspaces"): a workspace file
+//! keeps the projects and the settings of a group of projects, where the user
+//! saves it, and a folder is a workspace of one project. The engine keeps the
+//! state of the tabs of each workspace, and the recent workspaces, in
+//! `.vvorkflow/state/` of the projects root, through the handle of the root.
+
+use std::io::Read as _;
+use std::path::{Component, Path, PathBuf};
+
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use sha2::{Digest, Sha256};
+use vvorkflow_protocol::{
+    EngineError, ErrorCode, ListRecentWorkspaces, OpenWorkspace, RecentWorkspace,
+    SaveWorkspaceState, Workspace, WorkspaceSettings, WriteWorkspace,
+};
+
+use crate::{Engine, absolute, display, error, io_error};
+
+/// The end of the name of a workspace file.
+pub const WORKSPACE_EXTENSION: &str = ".vvorkflow-workspace";
+
+/// The folder of the state of the workspaces in the projects root.
+const STATE: &str = ".vvorkflow/state";
+
+/// The file of the recent workspaces in [`STATE`].
+const RECENT: &str = "recent.json";
+
+/// The most bytes of a workspace file, and of the state of a workspace.
+const MAX_BYTES: u64 = 1024 * 1024;
+
+/// The most recent workspaces that the engine keeps.
+const MAX_RECENT: usize = 20;
+
+/// The content of a workspace file.
+#[derive(Default, Serialize, Deserialize)]
+struct WorkspaceFile {
+    #[serde(default)]
+    projects: Vec<ProjectEntry>,
+    #[serde(default)]
+    settings: WorkspaceSettings,
+}
+
+#[derive(Serialize, Deserialize)]
+struct ProjectEntry {
+    path: String,
+}
+
+/// The file of the state of one workspace, with its key, so that a file
+/// never gives the state of another workspace.
+#[derive(Serialize, Deserialize)]
+struct Kept {
+    key: String,
+    state: Value,
+}
+
+#[derive(Default, Serialize, Deserialize)]
+struct Recent {
+    workspaces: Vec<RecentWorkspace>,
+}
+
+impl Engine {
+    /// Opens a workspace file, or a folder as a workspace of one project, and
+    /// makes it the first of the recent workspaces.
+    ///
+    /// Returns the workspace with the state that the engine kept for it. A
+    /// project that is gone stays in the list: the folder of it then fails to
+    /// open. Refuses a path that is not absolute, and a file whose name does
+    /// not end with `.vvorkflow-workspace` (`invalidArgument`), a file that is
+    /// not a workspace file (`invalidArgument`), a file of more than 1 MiB
+    /// (`tooLarge`), a path that is not UTF-8 (`invalidArgument`), and a path
+    /// that does not exist (`notFound`).
+    pub fn open_workspace(&self, request: OpenWorkspace) -> Result<Workspace, EngineError> {
+        let path = absolute(&request.path)?;
+        let canonical = path
+            .canonicalize()
+            .map_err(|error| io_error(error, &request.path))?;
+        let key = utf8(&canonical)?;
+        let name = canonical
+            .file_name()
+            .map_or_else(|| key.clone(), |name| name.to_string_lossy().into_owned());
+        let workspace = if canonical.is_dir() {
+            Workspace {
+                key: key.clone(),
+                name,
+                file: None,
+                projects: vec![key],
+                settings: WorkspaceSettings::default(),
+                state: None,
+            }
+        } else {
+            let Some(name) = name.strip_suffix(WORKSPACE_EXTENSION) else {
+                return Err(error(
+                    ErrorCode::InvalidArgument,
+                    format!("{} is not a workspace file or a folder.", request.path),
+                ));
+            };
+            let file = read_workspace_file(&canonical, &request.path)?;
+            let folder = canonical.parent().unwrap_or(&canonical);
+            let projects = file
+                .projects
+                .into_iter()
+                .map(|project| {
+                    let path = Path::new(&project.path);
+                    let path = if path.is_absolute() {
+                        path.to_path_buf()
+                    } else {
+                        folder.join(path)
+                    };
+                    display(&path.canonicalize().unwrap_or_else(|_| plain(&path)))
+                })
+                .collect();
+            Workspace {
+                key: key.clone(),
+                name: name.to_owned(),
+                file: Some(key),
+                projects,
+                settings: file.settings,
+                state: None,
+            }
+        };
+        let state = self.read_state(&workspace.key);
+        self.remember(&workspace)?;
+        Ok(Workspace { state, ..workspace })
+    }
+
+    /// Writes the projects and the settings of a workspace to a workspace
+    /// file, in place of the file that is there. A project in the folder of
+    /// the file gets a path relative to that folder, as `.code-workspace`
+    /// files of VS Code do.
+    ///
+    /// Returns the workspace of the file, as [`Engine::open_workspace`] does.
+    /// Refuses a path that is not absolute, or whose name does not end with
+    /// `.vvorkflow-workspace`, a project path that is not absolute
+    /// (`invalidArgument`), and a folder of the file that does not exist
+    /// (`notFound`).
+    pub fn write_workspace(&self, request: WriteWorkspace) -> Result<Workspace, EngineError> {
+        let path = absolute(&request.path)?;
+        let file_name = path
+            .file_name()
+            .and_then(|name| name.to_str())
+            .filter(|name| name.len() > WORKSPACE_EXTENSION.len())
+            .filter(|name| name.ends_with(WORKSPACE_EXTENSION))
+            .ok_or_else(|| {
+                error(
+                    ErrorCode::InvalidArgument,
+                    format!(
+                        "{} is not the path of a workspace file: its name ends with {WORKSPACE_EXTENSION}.",
+                        request.path
+                    ),
+                )
+            })?
+            .to_owned();
+        let folder = path
+            .parent()
+            .unwrap_or(&path)
+            .canonicalize()
+            .map_err(|error| io_error(error, &request.path))?;
+        let projects = request
+            .projects
+            .iter()
+            .map(|project| {
+                let path = absolute(project)?;
+                let path = path.canonicalize().unwrap_or_else(|_| plain(&path));
+                let relative = match path.strip_prefix(&folder) {
+                    Ok(inside) if inside.as_os_str().is_empty() => ".".to_owned(),
+                    Ok(inside) => inside
+                        .components()
+                        .map(|part| part.as_os_str().to_string_lossy().into_owned())
+                        .collect::<Vec<_>>()
+                        .join("/"),
+                    Err(_) => display(&path),
+                };
+                Ok(ProjectEntry { path: relative })
+            })
+            .collect::<Result<Vec<_>, EngineError>>()?;
+        let content = WorkspaceFile {
+            projects,
+            settings: request.settings,
+        };
+        let mut text = serde_json::to_string_pretty(&content)
+            .map_err(|failure| error(ErrorCode::InvalidArgument, failure.to_string()))?;
+        text.push('\n');
+        let file = folder.join(&file_name);
+        {
+            let _changes = self.changes();
+            // A new name in the same folder, then a rename over the file, so
+            // that a reader never sees half a file.
+            let temporary = folder.join(format!(".{file_name}.{}", std::process::id()));
+            std::fs::write(&temporary, text)
+                .and_then(|()| std::fs::rename(&temporary, &file))
+                .map_err(|failure| {
+                    let _ = std::fs::remove_file(&temporary);
+                    io_error(failure, &request.path)
+                })?;
+        }
+        self.open_workspace(OpenWorkspace {
+            path: display(&file),
+        })
+    }
+
+    /// Lists the recent workspaces of the engine, the last one that opened
+    /// first, at most 20.
+    pub fn list_recent_workspaces(&self, _request: ListRecentWorkspaces) -> Vec<RecentWorkspace> {
+        self.recent().workspaces
+    }
+
+    /// Keeps the state of the tabs of a workspace, in place of the last one.
+    ///
+    /// Refuses a state of more than 1 MiB as JSON (`tooLarge`), and fails
+    /// when the engine cannot write in the projects root.
+    pub fn save_workspace_state(&self, request: SaveWorkspaceState) -> Result<(), EngineError> {
+        let file = state_file(&request.key);
+        let text = serde_json::to_string(&Kept {
+            key: request.key,
+            state: request.state,
+        })
+        .map_err(|failure| error(ErrorCode::InvalidArgument, failure.to_string()))?;
+        if text.len() as u64 > MAX_BYTES {
+            return Err(error(
+                ErrorCode::TooLarge,
+                "The state of a workspace has at most 1 MiB.".to_owned(),
+            ));
+        }
+        self.write_state(&file, &text)
+    }
+
+    /// The state of a workspace that the engine kept, or none.
+    fn read_state(&self, key: &str) -> Option<Value> {
+        let text = self.read_in_state(&state_file(key))?;
+        let kept: Kept = serde_json::from_str(&text).ok()?;
+        (kept.key == key).then_some(kept.state)
+    }
+
+    fn recent(&self) -> Recent {
+        self.read_in_state(RECENT)
+            .and_then(|text| serde_json::from_str(&text).ok())
+            .unwrap_or_default()
+    }
+
+    /// Makes a workspace the first of the recent workspaces.
+    fn remember(&self, workspace: &Workspace) -> Result<(), EngineError> {
+        let _changes = self.changes();
+        let mut recent = self.recent();
+        recent.workspaces.retain(|known| known.key != workspace.key);
+        recent.workspaces.insert(
+            0,
+            RecentWorkspace {
+                key: workspace.key.clone(),
+                name: workspace.name.clone(),
+                file: workspace.file.clone(),
+            },
+        );
+        recent.workspaces.truncate(MAX_RECENT);
+        let text = serde_json::to_string(&recent)
+            .map_err(|failure| error(ErrorCode::InvalidArgument, failure.to_string()))?;
+        self.write_in_state(RECENT, &text)
+    }
+
+    fn write_state(&self, file: &str, text: &str) -> Result<(), EngineError> {
+        let _changes = self.changes();
+        self.write_in_state(file, text)
+    }
+
+    /// Reads a file of [`STATE`] through the handle of the projects root, or
+    /// none when it is missing, larger than the limit, or not readable.
+    fn read_in_state(&self, file: &str) -> Option<String> {
+        let state = self.projects.dir.open_dir(STATE).ok()?;
+        let mut text = String::new();
+        state
+            .open(file)
+            .ok()?
+            .take(MAX_BYTES + 1)
+            .read_to_string(&mut text)
+            .ok()?;
+        (text.len() as u64 <= MAX_BYTES).then_some(text)
+    }
+
+    /// Writes a file of [`STATE`] through the handle of the projects root, as
+    /// a new name and then a rename over the file. Call it with the lock of
+    /// the changes held.
+    fn write_in_state(&self, file: &str, text: &str) -> Result<(), EngineError> {
+        let failed = |failure: std::io::Error| {
+            error(
+                ErrorCode::FailedPrecondition,
+                format!(
+                    "The engine cannot keep the workspaces in {STATE} of the projects root: {failure}."
+                ),
+            )
+        };
+        self.projects.dir.create_dir_all(STATE).map_err(failed)?;
+        let state = self.projects.dir.open_dir(STATE).map_err(failed)?;
+        let temporary = format!(".{file}.{}", std::process::id());
+        state
+            .write(&temporary, text)
+            .and_then(|()| state.rename(&temporary, &state, file))
+            .map_err(|failure| {
+                let _ = state.remove_file(&temporary);
+                failed(failure)
+            })
+    }
+}
+
+/// Reads and parses a workspace file of at most 1 MiB.
+fn read_workspace_file(path: &Path, name: &str) -> Result<WorkspaceFile, EngineError> {
+    let file = std::fs::File::open(path).map_err(|failure| io_error(failure, name))?;
+    let mut text = String::new();
+    file.take(MAX_BYTES + 1)
+        .read_to_string(&mut text)
+        .map_err(|failure| {
+            error(
+                ErrorCode::InvalidArgument,
+                format!("{name} is not a workspace file: {failure}."),
+            )
+        })?;
+    if text.len() as u64 > MAX_BYTES {
+        return Err(error(
+            ErrorCode::TooLarge,
+            format!("{name} has more than 1 MiB."),
+        ));
+    }
+    serde_json::from_str(&text).map_err(|failure| {
+        error(
+            ErrorCode::InvalidArgument,
+            format!("{name} is not a workspace file: {failure}."),
+        )
+    })
+}
+
+/// The name of the file of the state of a workspace: the SHA-256 of its key.
+fn state_file(key: &str) -> String {
+    format!("{:x}.json", Sha256::digest(key.as_bytes()))
+}
+
+/// A path with no `.` and no `..`, for a project that is gone, whose path
+/// cannot be canonical.
+fn plain(path: &Path) -> PathBuf {
+    let mut plain = PathBuf::new();
+    for part in path.components() {
+        match part {
+            Component::CurDir => {}
+            Component::ParentDir => {
+                plain.pop();
+            }
+            other => plain.push(other),
+        }
+    }
+    plain
+}
+
+/// The text of a path, which the protocol sends as UTF-8.
+fn utf8(path: &Path) -> Result<String, EngineError> {
+    path.to_str().map(str::to_owned).ok_or_else(|| {
+        error(
+            ErrorCode::InvalidArgument,
+            format!("{} is not a valid UTF-8 path.", path.display()),
+        )
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_state_file_of_a_key_is_its_sha256() {
+        assert_eq!(
+            state_file("abc"),
+            "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad.json"
+        );
+    }
+
+    #[test]
+    fn a_plain_path_has_no_dots() {
+        assert_eq!(plain(Path::new("/a/b/../c/./d")), PathBuf::from("/a/c/d"));
+    }
+}

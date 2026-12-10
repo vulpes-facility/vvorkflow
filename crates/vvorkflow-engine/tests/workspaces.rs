@@ -1,0 +1,269 @@
+//! The workspaces of the engine (`docs/architecture.md`, "Workspaces"): a
+//! folder or a workspace file opens as a workspace, a workspace file keeps
+//! its projects relative to its folder, the engine keeps the state of the
+//! tabs and the recent workspaces in the projects root, a remote client
+//! reaches only the workspaces in the projects root, and a session keeps the
+//! key of its workspace.
+
+use std::path::{Path, PathBuf};
+
+use serde_json::json;
+use vvorkflow_engine::Engine;
+use vvorkflow_protocol::{
+    CreateSession, ErrorCode, ListProjects, ListRecentWorkspaces, ListSessions, OpenWorkspace,
+    Request, SaveWorkspaceState, WorkspaceSettings, WriteWorkspace,
+};
+
+/// A projects root with the projects `api` and `web`, and a folder outside
+/// it, in a temporary folder that the test keeps until it ends.
+struct Place {
+    _base: tempfile::TempDir,
+    root: PathBuf,
+    outside: PathBuf,
+    engine: Engine,
+}
+
+fn place() -> Place {
+    let base = tempfile::tempdir().unwrap();
+    let base_path = base.path().canonicalize().unwrap();
+    let root = base_path.join("projects");
+    let outside = base_path.join("outside");
+    for folder in [root.join("api"), root.join("web"), outside.clone()] {
+        std::fs::create_dir_all(folder).unwrap();
+    }
+    let engine = Engine::new(&root).unwrap();
+    Place {
+        _base: base,
+        root,
+        outside,
+        engine,
+    }
+}
+
+fn text(path: &Path) -> String {
+    path.to_str().unwrap().to_owned()
+}
+
+fn open(place: &Place, path: &Path) -> vvorkflow_protocol::Workspace {
+    place
+        .engine
+        .open_workspace(OpenWorkspace { path: text(path) })
+        .unwrap()
+}
+
+fn write(place: &Place, file: &Path, projects: &[&Path], profile: Option<&str>) {
+    place
+        .engine
+        .write_workspace(WriteWorkspace {
+            path: text(file),
+            projects: projects.iter().map(|project| text(project)).collect(),
+            settings: WorkspaceSettings {
+                terminal_profile: profile.map(str::to_owned),
+            },
+        })
+        .unwrap();
+}
+
+#[test]
+fn a_folder_is_a_workspace_of_one_project() {
+    let place = place();
+    let api = place.root.join("api");
+    let workspace = open(&place, &api);
+    assert_eq!(workspace.key, text(&api));
+    assert_eq!(workspace.name, "api");
+    assert_eq!(workspace.file, None);
+    assert_eq!(workspace.projects, [text(&api)]);
+    assert_eq!(workspace.settings, WorkspaceSettings::default());
+    assert_eq!(workspace.state, None);
+}
+
+#[test]
+fn a_workspace_file_keeps_its_projects_relative_to_its_folder() {
+    let place = place();
+    let file = place.root.join("app.vvorkflow-workspace");
+    write(
+        &place,
+        &file,
+        &[&place.root.join("api"), &place.outside],
+        Some("zsh"),
+    );
+
+    let written: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&file).unwrap()).unwrap();
+    assert_eq!(
+        written,
+        json!({
+            "projects": [{"path": "api"}, {"path": text(&place.outside)}],
+            "settings": {"terminalProfile": "zsh"},
+        })
+    );
+
+    let workspace = open(&place, &file);
+    assert_eq!(workspace.key, text(&file));
+    assert_eq!(workspace.name, "app");
+    assert_eq!(workspace.file, Some(text(&file)));
+    assert_eq!(
+        workspace.projects,
+        [text(&place.root.join("api")), text(&place.outside)]
+    );
+    assert_eq!(workspace.settings.terminal_profile.as_deref(), Some("zsh"));
+}
+
+#[test]
+fn a_project_that_is_gone_stays_in_its_workspace() {
+    let place = place();
+    let file = place.root.join("app.vvorkflow-workspace");
+    std::fs::write(
+        &file,
+        r#"{"projects": [{"path": "web"}, {"path": "./gone/../lost"}]}"#,
+    )
+    .unwrap();
+    let workspace = open(&place, &file);
+    assert_eq!(
+        workspace.projects,
+        [
+            text(&place.root.join("web")),
+            text(&place.root.join("lost"))
+        ]
+    );
+}
+
+#[test]
+fn the_state_of_a_workspace_comes_back_with_it_and_only_with_it() {
+    let place = place();
+    let api = place.root.join("api");
+    let key = open(&place, &api).key;
+    let state = json!({"groups": [{"tabs": ["file:README.md", "terminal:5f0c2a9e41b7d386"]}]});
+    place
+        .engine
+        .save_workspace_state(SaveWorkspaceState {
+            key: key.clone(),
+            state: state.clone(),
+        })
+        .unwrap();
+
+    assert_eq!(open(&place, &api).state, Some(state));
+    assert_eq!(open(&place, &place.root.join("web")).state, None);
+    // The state is in the projects root, which is no project.
+    assert!(place.root.join(".vvorkflow/state").is_dir());
+    let projects = place.engine.list_projects(ListProjects {}).unwrap();
+    let names: Vec<&str> = projects
+        .iter()
+        .map(|project| project.name.as_str())
+        .collect();
+    assert_eq!(names, ["api", "web"]);
+}
+
+#[test]
+fn a_state_of_more_than_1_mib_is_refused() {
+    let place = place();
+    let refused = place
+        .engine
+        .save_workspace_state(SaveWorkspaceState {
+            key: text(&place.root.join("api")),
+            state: json!("x".repeat(1024 * 1024)),
+        })
+        .unwrap_err();
+    assert_eq!(refused.code, ErrorCode::TooLarge);
+}
+
+#[test]
+fn the_recent_workspaces_have_the_last_one_first_and_each_one_once() {
+    let place = place();
+    let api = place.root.join("api");
+    let web = place.root.join("web");
+    open(&place, &api);
+    open(&place, &web);
+    open(&place, &api);
+    let recent = place.engine.list_recent_workspaces(ListRecentWorkspaces {});
+    let keys: Vec<&str> = recent
+        .iter()
+        .map(|workspace| workspace.key.as_str())
+        .collect();
+    assert_eq!(keys, [text(&api), text(&web)]);
+    assert_eq!(recent[0].name, "api");
+    assert_eq!(recent[0].file, None);
+}
+
+#[test]
+fn a_path_that_is_not_a_workspace_is_refused() {
+    let place = place();
+    let notes = place.root.join("notes.txt");
+    std::fs::write(&notes, "{}").unwrap();
+    let broken = place.root.join("broken.vvorkflow-workspace");
+    std::fs::write(&broken, "not json").unwrap();
+    for (path, code) in [
+        (text(&notes), ErrorCode::InvalidArgument),
+        (text(&broken), ErrorCode::InvalidArgument),
+        (
+            "relative/app.vvorkflow-workspace".to_owned(),
+            ErrorCode::InvalidArgument,
+        ),
+        (text(&place.root.join("missing")), ErrorCode::NotFound),
+    ] {
+        let refused = place
+            .engine
+            .open_workspace(OpenWorkspace { path })
+            .unwrap_err();
+        assert_eq!(refused.code, code, "{}", refused.message);
+    }
+    let refused = place
+        .engine
+        .write_workspace(WriteWorkspace {
+            path: text(&place.root.join("app.json")),
+            projects: Vec::new(),
+            settings: WorkspaceSettings::default(),
+        })
+        .unwrap_err();
+    assert_eq!(refused.code, ErrorCode::InvalidArgument);
+}
+
+#[test]
+fn a_remote_client_reaches_only_the_workspaces_in_the_projects_root() {
+    let place = place();
+    let inside = place.root.join("app.vvorkflow-workspace");
+    let outside = place.outside.join("app.vvorkflow-workspace");
+    std::fs::write(&inside, "{}").unwrap();
+    std::fs::write(&outside, "{}").unwrap();
+    let engine = &place.engine;
+    let open = |path: &Path| Request::OpenWorkspace(OpenWorkspace { path: text(path) });
+    let write = |path: &Path| {
+        Request::WriteWorkspace(WriteWorkspace {
+            path: text(path),
+            projects: Vec::new(),
+            settings: WorkspaceSettings::default(),
+        })
+    };
+
+    assert!(engine.refuse_outside_projects(&open(&inside)).is_ok());
+    assert!(
+        engine
+            .refuse_outside_projects(&open(&place.root.join("api")))
+            .is_ok()
+    );
+    assert!(engine.refuse_outside_projects(&write(&inside)).is_ok());
+    for request in [open(&outside), open(&place.outside), write(&outside)] {
+        let refused = engine.refuse_outside_projects(&request).unwrap_err();
+        assert_eq!(refused.code, ErrorCode::PermissionDenied);
+    }
+}
+
+#[test]
+fn a_session_keeps_the_key_of_its_workspace() {
+    let place = place();
+    let key = text(&place.root.join("api"));
+    let created = place
+        .engine
+        .create_session(CreateSession {
+            columns: 80,
+            rows: 24,
+            worktree: None,
+            profile: None,
+            workspace: Some(key.clone()),
+        })
+        .unwrap();
+    assert_eq!(created.workspace, Some(key.clone()));
+    let listed = place.engine.list_sessions(ListSessions {});
+    assert_eq!(listed[0].workspace, Some(key));
+    place.engine.sessions().get(&created.id).unwrap().kill();
+}

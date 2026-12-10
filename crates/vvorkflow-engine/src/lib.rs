@@ -14,6 +14,7 @@ mod search;
 pub mod session;
 pub mod terminal;
 pub mod watch;
+mod workspaces;
 
 use std::collections::BTreeMap;
 use std::ffi::OsString;
@@ -195,6 +196,21 @@ impl Engine {
                 worktree: Some(worktree),
                 ..
             }) => worktree,
+            Request::OpenWorkspace(open) => {
+                let path = absolute(&open.path)?
+                    .canonicalize()
+                    .map_err(|error| io_error(error, &open.path))?;
+                return self.inside_projects(&path, &open.path);
+            }
+            Request::WriteWorkspace(write) => {
+                let path = absolute(&write.path)?;
+                let folder = path
+                    .parent()
+                    .unwrap_or(&path)
+                    .canonicalize()
+                    .map_err(|error| io_error(error, &write.path))?;
+                return self.inside_projects(&folder, &write.path);
+            }
             Request::Hello(_)
             | Request::ListProjects(_)
             | Request::CreateProject(_)
@@ -206,6 +222,8 @@ impl Engine {
             | Request::WriteSession(_)
             | Request::ResizeSession(_)
             | Request::KillSession(_)
+            | Request::ListRecentWorkspaces(_)
+            | Request::SaveWorkspaceState(_)
             | Request::Shutdown(_) => return Ok(()),
         };
         let root = self.root(worktree)?;
@@ -264,6 +282,15 @@ impl Engine {
             }
             Request::DeleteEntry(delete) => {
                 self.delete_entry(delete)?;
+                Response::Done(Done {})
+            }
+            Request::OpenWorkspace(open) => Response::Workspace(self.open_workspace(open)?),
+            Request::WriteWorkspace(write) => Response::Workspace(self.write_workspace(write)?),
+            Request::ListRecentWorkspaces(list) => {
+                Response::RecentWorkspaces(self.list_recent_workspaces(list))
+            }
+            Request::SaveWorkspaceState(save) => {
+                self.save_workspace_state(save)?;
                 Response::Done(Done {})
             }
             Request::Shutdown(_)
@@ -330,9 +357,13 @@ impl Engine {
                 )
             })?,
         };
-        let info = self
-            .sessions
-            .create(&folder, request.columns, request.rows, &profile)?;
+        let info = self.sessions.create(
+            &folder,
+            request.columns,
+            request.rows,
+            &profile,
+            request.workspace.clone(),
+        )?;
         Ok(session_info(info))
     }
 
@@ -931,6 +962,7 @@ pub fn session_info(info: session::Info) -> SessionInfo {
         folder: info.folder,
         columns: info.columns,
         rows: info.rows,
+        workspace: info.workspace,
     }
 }
 

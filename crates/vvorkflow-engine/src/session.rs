@@ -78,6 +78,8 @@ pub struct Info {
     pub folder: String,
     pub columns: u16,
     pub rows: u16,
+    /// The key of the workspace that the session belongs to.
+    pub workspace: Option<String>,
 }
 
 /// What waits for one attached client.
@@ -107,6 +109,7 @@ pub struct Session {
     id: String,
     folder: String,
     shell: String,
+    workspace: Option<String>,
     state: Mutex<State>,
     input: Arc<Input>,
     master: Mutex<Option<Box<dyn MasterPty + Send>>>,
@@ -164,6 +167,7 @@ impl Session {
             folder: self.folder.clone(),
             columns: state.terminal.columns(),
             rows: state.terminal.rows(),
+            workspace: self.workspace.clone(),
         }
     }
 
@@ -478,7 +482,8 @@ impl Sessions {
     }
 
     /// Starts the shell of `profile` in a new pseudo-terminal of this size, in
-    /// `folder`. Refuses a size outside the limits (`invalidArgument`), a
+    /// `folder`, for the workspace with the key `workspace`. Refuses a size
+    /// outside the limits (`invalidArgument`), a
     /// session after the most sessions or after the engine began to stop,
     /// and a shell that does not start (`failedPrecondition`): then no
     /// session stays.
@@ -488,6 +493,7 @@ impl Sessions {
         columns: u16,
         rows: u16,
         profile: &TerminalProfile,
+        workspace: Option<String>,
     ) -> Result<Info, EngineError> {
         check_size(columns, rows)?;
         if *lock(&self.closed) {
@@ -544,6 +550,7 @@ impl Sessions {
             id,
             folder: folder.display().to_string(),
             shell: name,
+            workspace,
             state: Mutex::new(State {
                 terminal: Terminal::new(columns, rows),
                 clients: Vec::new(),

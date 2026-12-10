@@ -7,7 +7,7 @@ import { protocol } from './protocol.gen.ts'
 const types = protocol.shape
 
 /** The protocol version of this client, which `hello` sends to the engine. */
-export const PROTOCOL_VERSION = 4
+export const PROTOCOL_VERSION = 5
 
 /**
  * The params and the value of each method of the engine. The generator types
@@ -57,6 +57,16 @@ export const methods = {
   'worktree.watch': { params: types.worktree_ref, result: types.done },
   'worktree.unwatch': { params: types.worktree_ref, result: types.done },
   'search.text': { params: types.search_text, result: types.search_result },
+  'workspace.open': { params: types.open_workspace, result: types.workspace },
+  'workspace.write': { params: types.write_workspace, result: types.workspace },
+  'workspace.recent': {
+    params: types.list_recent_workspaces,
+    result: types.recent_workspace.array(),
+  },
+  'workspace.saveState': {
+    params: types.save_workspace_state,
+    result: types.done,
+  },
   shutdown: { params: types.shutdown, result: types.done },
 } as const
 
@@ -71,6 +81,9 @@ export type FileText = z.infer<typeof types.file_text>
 export type EngineErrorCode = z.infer<typeof types.engine_error>['code']
 export type SessionInfo = z.infer<typeof types.session_info>
 export type TerminalProfile = z.infer<typeof types.terminal_profile>
+export type Workspace = z.infer<typeof types.workspace>
+export type WorkspaceSettings = z.infer<typeof types.workspace_settings>
+export type RecentWorkspace = z.infer<typeof types.recent_workspace>
 export type EngineEvent = z.infer<typeof types.event>
 /** A change of a watched worktree. */
 export interface WorktreeChange {
@@ -594,7 +607,8 @@ export function acknowledge(bytes: number): void {
 
 /**
  * Starts a terminal session: the shell of a profile of the engine, or of its
- * default profile, in an open worktree or in the projects root.
+ * default profile, in an open worktree or in the projects root, for the
+ * workspace with the key `workspace`.
  *
  * @returns The session. Throws `invalidArgument` for a size outside 2 to 500
  *   columns and 1 to 200 rows or a profile that the engine does not have,
@@ -607,8 +621,63 @@ export function createSession(
   rows: number,
   worktree?: string,
   profile?: string,
+  workspace?: string,
 ): Promise<SessionInfo> {
-  return request('session.create', { columns, rows, worktree, profile })
+  return request('session.create', {
+    columns,
+    rows,
+    worktree,
+    profile,
+    workspace,
+  })
+}
+
+/**
+ * Opens a workspace: a workspace file, whose name ends with
+ * `.vvorkflow-workspace`, or a folder, which is a workspace of one project.
+ * The engine makes it the first of its recent workspaces.
+ *
+ * @returns The workspace with its projects, its settings, and the state of
+ *   its tabs. Throws `invalidArgument` for a path that is not a workspace
+ *   file or a folder, `notFound` for a path that does not exist, and
+ *   `permissionDenied` for a remote engine and a path outside its projects
+ *   root.
+ */
+export function openWorkspace(path: string): Promise<Workspace> {
+  return request('workspace.open', { path })
+}
+
+/**
+ * Writes the projects and the settings of a workspace to a workspace file.
+ *
+ * @returns The workspace of the file. Throws `invalidArgument` for a name
+ *   that does not end with `.vvorkflow-workspace`, and `notFound` for a
+ *   folder that does not exist.
+ */
+export function writeWorkspace(
+  path: string,
+  projects: string[],
+  settings: WorkspaceSettings,
+): Promise<Workspace> {
+  return request('workspace.write', { path, projects, settings })
+}
+
+/** Lists the recent workspaces of the engine, the last one that opened first. */
+export function listRecentWorkspaces(): Promise<RecentWorkspace[]> {
+  return request('workspace.recent', {})
+}
+
+/**
+ * Keeps the state of the tabs of a workspace in the engine.
+ *
+ * @throws {EngineRequestError} `tooLarge` for a state of more than 1 MiB as
+ *   JSON.
+ */
+export async function saveWorkspaceState(
+  key: string,
+  state: unknown,
+): Promise<void> {
+  await request('workspace.saveState', { key, state })
 }
 
 /**

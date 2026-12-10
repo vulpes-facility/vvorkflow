@@ -62,6 +62,23 @@ export const protocol = z.object({
         )
         .optional(),
       rows: z.number().int().gte(0).lte(65535).describe('1 to 200.'),
+      workspace: z
+        .union([
+          z
+            .string()
+            .describe(
+              'The key of the workspace that the session belongs to. Since protocol\n5.',
+            ),
+          z
+            .null()
+            .describe(
+              'The key of the workspace that the session belongs to. Since protocol\n5.',
+            ),
+        ])
+        .describe(
+          'The key of the workspace that the session belongs to. Since protocol\n5.',
+        )
+        .optional(),
       worktree: z
         .union([
           z
@@ -315,6 +332,9 @@ export const protocol = z.object({
   list_projects: z
     .record(z.string(), z.any())
     .describe('Lists the projects: the folders directly in the projects root.'),
+  list_recent_workspaces: z
+    .record(z.string(), z.any())
+    .describe('Lists the recent workspaces of the engine.'),
   list_sessions: z
     .record(z.string(), z.any())
     .describe('Lists the terminal sessions.'),
@@ -327,6 +347,15 @@ export const protocol = z.object({
     .describe(
       'Opens a folder: a git repository, or a plain folder.\nThe engine adds the folder, and each worktree of its repository, to the\nroots that later requests can reach (core value 6).',
     ),
+  open_workspace: z
+    .object({
+      path: z
+        .string()
+        .describe(
+          'The absolute path of a workspace file, whose name ends with\n`.vvorkflow-workspace`, or of a folder, which is a workspace of one\nproject.',
+        ),
+    })
+    .describe('Opens a workspace (`docs/architecture.md`, "Workspaces").'),
   project: z
     .object({
       git: z.boolean().describe('True when the folder has a `.git` entry.'),
@@ -400,6 +429,29 @@ export const protocol = z.object({
       worktree: z.string().describe('The absolute path of the worktree.'),
     })
     .describe('Reads the git status of a worktree.'),
+  recent_workspace: z
+    .object({
+      file: z
+        .union([
+          z
+            .string()
+            .describe(
+              'The absolute path of the workspace file, or none for a workspace of\none project, whose key is the path of its folder.',
+            ),
+          z
+            .null()
+            .describe(
+              'The absolute path of the workspace file, or none for a workspace of\none project, whose key is the path of its folder.',
+            ),
+        ])
+        .describe(
+          'The absolute path of the workspace file, or none for a workspace of\none project, whose key is the path of its folder.',
+        )
+        .optional(),
+      key: z.string(),
+      name: z.string(),
+    })
+    .describe('A workspace that opened before.'),
   rename_entry: z
     .object({
       from: z.string().describe('The entry, relative to the worktree.'),
@@ -566,6 +618,23 @@ export const protocol = z.object({
                   )
                   .optional(),
                 rows: z.number().int().gte(0).lte(65535).describe('1 to 200.'),
+                workspace: z
+                  .union([
+                    z
+                      .string()
+                      .describe(
+                        'The key of the workspace that the session belongs to. Since protocol\n5.',
+                      ),
+                    z
+                      .null()
+                      .describe(
+                        'The key of the workspace that the session belongs to. Since protocol\n5.',
+                      ),
+                  ])
+                  .describe(
+                    'The key of the workspace that the session belongs to. Since protocol\n5.',
+                  )
+                  .optional(),
                 worktree: z
                   .union([
                     z
@@ -939,6 +1008,95 @@ export const protocol = z.object({
           ),
         z
           .object({
+            method: z.literal('workspace.open'),
+            params: z
+              .object({
+                path: z
+                  .string()
+                  .describe(
+                    'The absolute path of a workspace file, whose name ends with\n`.vvorkflow-workspace`, or of a folder, which is a workspace of one\nproject.',
+                  ),
+              })
+              .describe(
+                'Opens a workspace (`docs/architecture.md`, "Workspaces").',
+              ),
+          })
+          .describe(
+            'Opens a workspace: a workspace file or a folder. Answers its\n[`Workspace`], and makes it the first of the recent workspaces.',
+          ),
+        z
+          .object({
+            method: z.literal('workspace.write'),
+            params: z
+              .object({
+                path: z
+                  .string()
+                  .describe(
+                    'The absolute path of the file, whose name ends with\n`.vvorkflow-workspace`.',
+                  ),
+                projects: z
+                  .array(z.string())
+                  .describe(
+                    'The absolute paths of the projects. The file keeps a path in the\nfolder of the file as a path relative to that folder.',
+                  ),
+                settings: z
+                  .object({
+                    terminalProfile: z
+                      .union([
+                        z
+                          .string()
+                          .describe(
+                            'The name of a terminal profile of the engine. None leaves the setting\nto the app.',
+                          ),
+                        z
+                          .null()
+                          .describe(
+                            'The name of a terminal profile of the engine. None leaves the setting\nto the app.',
+                          ),
+                      ])
+                      .describe(
+                        'The name of a terminal profile of the engine. None leaves the setting\nto the app.',
+                      )
+                      .optional(),
+                  })
+                  .describe(
+                    'The settings of a workspace (`docs/architecture.md`, "Settings").',
+                  ),
+              })
+              .describe('Writes a workspace file.'),
+          })
+          .describe(
+            'Writes the projects and the settings of a workspace to a workspace\nfile. Answers the [`Workspace`] of that file.',
+          ),
+        z
+          .object({
+            method: z.literal('workspace.recent'),
+            params: z
+              .record(z.string(), z.any())
+              .describe('Lists the recent workspaces of the engine.'),
+          })
+          .describe(
+            'Lists the recent workspaces of the engine, the last one that opened\nfirst. Answers each [`RecentWorkspace`].',
+          ),
+        z
+          .object({
+            method: z.literal('workspace.saveState'),
+            params: z
+              .object({
+                key: z.string().describe('The key of the workspace.'),
+                state: z
+                  .any()
+                  .describe(
+                    'The state, which the engine keeps as it is: at most 1 MiB as JSON.',
+                  ),
+              })
+              .describe('Keeps the state of the tabs of a workspace.'),
+          })
+          .describe(
+            'Keeps the state of the tabs of a workspace. Answers [`Done`].',
+          ),
+        z
+          .object({
             method: z.literal('shutdown'),
             params: z
               .object({ force: z.union([z.boolean(), z.null()]).optional() })
@@ -993,6 +1151,16 @@ export const protocol = z.object({
       session: z.string(),
     })
     .describe('A new size of a session.'),
+  save_workspace_state: z
+    .object({
+      key: z.string().describe('The key of the workspace.'),
+      state: z
+        .any()
+        .describe(
+          'The state, which the engine keeps as it is: at most 1 MiB as JSON.',
+        ),
+    })
+    .describe('Keeps the state of the tabs of a workspace.'),
   search_result: z
     .object({
       matches: z.array(
@@ -1066,6 +1234,23 @@ export const protocol = z.object({
         .describe(
           'The last title that the program set, or the name of the shell program.',
         ),
+      workspace: z
+        .union([
+          z
+            .string()
+            .describe(
+              'The key of the workspace that the session belongs to, or none. Since\nprotocol 5.',
+            ),
+          z
+            .null()
+            .describe(
+              'The key of the workspace that the session belongs to, or none. Since\nprotocol 5.',
+            ),
+        ])
+        .describe(
+          'The key of the workspace that the session belongs to, or none. Since\nprotocol 5.',
+        )
+        .optional(),
     })
     .describe('A terminal session.'),
   session_ref: z
@@ -1120,6 +1305,92 @@ export const protocol = z.object({
     .describe(
       'The answer to [`Hello`] when the engine speaks the protocol of the client.',
     ),
+  workspace: z
+    .object({
+      file: z
+        .union([
+          z
+            .string()
+            .describe(
+              'The absolute path of the workspace file, or none for a workspace of\none project.',
+            ),
+          z
+            .null()
+            .describe(
+              'The absolute path of the workspace file, or none for a workspace of\none project.',
+            ),
+        ])
+        .describe(
+          'The absolute path of the workspace file, or none for a workspace of\none project.',
+        )
+        .optional(),
+      key: z
+        .string()
+        .describe(
+          'The canonical path of the workspace file, or of the folder of its one\nproject: the key of its state and of its sessions.',
+        ),
+      name: z
+        .string()
+        .describe(
+          'The name of the file without its extension, or the name of the folder.',
+        ),
+      projects: z
+        .array(z.string())
+        .describe(
+          'The absolute paths of its projects, in the order of the file.',
+        ),
+      settings: z
+        .object({
+          terminalProfile: z
+            .union([
+              z
+                .string()
+                .describe(
+                  'The name of a terminal profile of the engine. None leaves the setting\nto the app.',
+                ),
+              z
+                .null()
+                .describe(
+                  'The name of a terminal profile of the engine. None leaves the setting\nto the app.',
+                ),
+            ])
+            .describe(
+              'The name of a terminal profile of the engine. None leaves the setting\nto the app.',
+            )
+            .optional(),
+        })
+        .describe(
+          'The settings of a workspace (`docs/architecture.md`, "Settings").',
+        ),
+      state: z
+        .any()
+        .describe('The state of its tabs that the web UI kept, or none.')
+        .optional(),
+    })
+    .describe('A workspace that the engine opened.'),
+  workspace_settings: z
+    .object({
+      terminalProfile: z
+        .union([
+          z
+            .string()
+            .describe(
+              'The name of a terminal profile of the engine. None leaves the setting\nto the app.',
+            ),
+          z
+            .null()
+            .describe(
+              'The name of a terminal profile of the engine. None leaves the setting\nto the app.',
+            ),
+        ])
+        .describe(
+          'The name of a terminal profile of the engine. None leaves the setting\nto the app.',
+        )
+        .optional(),
+    })
+    .describe(
+      'The settings of a workspace (`docs/architecture.md`, "Settings").',
+    ),
   worktree_ref: z
     .object({
       worktree: z
@@ -1169,4 +1440,41 @@ export const protocol = z.object({
       session: z.string(),
     })
     .describe('Input for the program of a session.'),
+  write_workspace: z
+    .object({
+      path: z
+        .string()
+        .describe(
+          'The absolute path of the file, whose name ends with\n`.vvorkflow-workspace`.',
+        ),
+      projects: z
+        .array(z.string())
+        .describe(
+          'The absolute paths of the projects. The file keeps a path in the\nfolder of the file as a path relative to that folder.',
+        ),
+      settings: z
+        .object({
+          terminalProfile: z
+            .union([
+              z
+                .string()
+                .describe(
+                  'The name of a terminal profile of the engine. None leaves the setting\nto the app.',
+                ),
+              z
+                .null()
+                .describe(
+                  'The name of a terminal profile of the engine. None leaves the setting\nto the app.',
+                ),
+            ])
+            .describe(
+              'The name of a terminal profile of the engine. None leaves the setting\nto the app.',
+            )
+            .optional(),
+        })
+        .describe(
+          'The settings of a workspace (`docs/architecture.md`, "Settings").',
+        ),
+    })
+    .describe('Writes a workspace file.'),
 })
