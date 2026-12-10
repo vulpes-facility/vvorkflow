@@ -1,0 +1,167 @@
+import { describe, expect, it, vi } from 'vitest'
+
+// The process boundary: the IPC of Tauri, which the hub does not reach here.
+vi.mock('@tauri-apps/api/core', () => ({ invoke: vi.fn(), Channel: class {} }))
+const { SessionHub, EngineRequestError } = await import('@/shared/api')
+
+const info = {
+  id: '5f0c2a9e41b7d386',
+  title: 'zsh',
+  folder: '/code/app',
+  columns: 80,
+  rows: 24,
+}
+
+/** The requests that the hub sends, in their order. */
+function recorder() {
+  const sent: string[] = []
+  const acknowledged: number[] = []
+  let refuseAttach: Error | undefined
+  const requests = {
+    attach: async (session: string) => {
+      sent.push(`attach ${session}`)
+      if (refuseAttach) throw refuseAttach
+    },
+    detach: async (session: string) => void sent.push(`detach ${session}`),
+    write: async (session: string, data: string, binary: boolean) =>
+      void sent.push(`write ${session} ${JSON.stringify(data)} ${binary}`),
+    resize: async (session: string, columns: number, rows: number) =>
+      void sent.push(`resize ${session} ${columns}x${rows}`),
+    acknowledge: (bytes: number) => void acknowledged.push(bytes),
+  }
+  return {
+    requests,
+    sent,
+    acknowledged,
+    refuse: (error: Error) => (refuseAttach = error),
+  }
+}
+
+/** A terminal that records what it got, and takes each write when told. */
+function terminal() {
+  const got: string[] = []
+  const pending: (() => void)[] = []
+  return {
+    got,
+    takeAll: () => pending.splice(0).forEach((done) => done()),
+    sink: {
+      screen: (c: number, r: number, bytes: Uint8Array, done: () => void) => {
+        got.push(`screen ${c}x${r} ${bytes.length}`)
+        pending.push(done)
+      },
+      output: (data: Uint8Array | string, done: () => void) => {
+        got.push(`output ${data.length}`)
+        pending.push(done)
+      },
+      resize: (c: number, r: number) => void got.push(`resize ${c}x${r}`),
+      end: (code: number | null, signal: number | null) =>
+        void got.push(`end ${code} ${signal}`),
+    },
+  }
+}
+
+const flush = () => new Promise((resolve) => setTimeout(resolve, 0))
+
+describe('the session hub', () => {
+  it('attaches while a terminal shows the session, and detaches after the last one', async () => {
+    const { requests, sent } = recorder()
+    const hub = new SessionHub(requests)
+    const session = hub.session(info)
+    expect(hub.session(info)).toBe(session)
+    const first = session.subscribe(terminal().sink)
+    const second = session.subscribe(terminal().sink)
+    first()
+    second()
+    await flush()
+    expect(sent).toEqual([`attach ${info.id}`, `detach ${info.id}`])
+  })
+
+  it('sends the writes and the resizes of a session in the order of the user', async () => {
+    const { requests, sent } = recorder()
+    const session = new SessionHub(requests).session(info)
+    session.write?.('ls\r')
+    session.resize?.(100, 30)
+    session.write?.('\x1b[M !!', true)
+    await flush()
+    expect(sent).toEqual([
+      `write ${info.id} "ls\\r" false`,
+      `resize ${info.id} 100x30`,
+      `write ${info.id} "\\u001b[M !!" true`,
+    ])
+  })
+
+  it('acknowledges a frame when each terminal took it', () => {
+    const { requests, acknowledged } = recorder()
+    const hub = new SessionHub(requests)
+    const session = hub.session(info)
+    const one = terminal()
+    const two = terminal()
+    session.subscribe(one.sink)
+    session.subscribe(two.sink)
+    hub.receive({
+      frame: {
+        kind: 'screen',
+        session: info.id,
+        columns: 80,
+        rows: 24,
+        bytes: new Uint8Array(5),
+      },
+      size: 26,
+    })
+    one.takeAll()
+    expect(acknowledged).toEqual([])
+    two.takeAll()
+    expect(acknowledged).toEqual([26])
+    expect(one.got).toEqual(['screen 80x24 5'])
+    // A frame of a session that no terminal shows is taken at once.
+    hub.receive({
+      frame: {
+        kind: 'output',
+        session: 'ffffffffffffffff',
+        bytes: new Uint8Array(3),
+      },
+      size: 20,
+    })
+    expect(acknowledged).toEqual([26, 20])
+  })
+
+  it('passes the events of a session to its terminals, and attaches again after the connection ends', async () => {
+    const { requests, sent, acknowledged } = recorder()
+    const hub = new SessionHub(requests)
+    const session = hub.session(info)
+    const shown = terminal()
+    session.subscribe(shown.sink)
+    hub.receive({
+      event: {
+        event: 'session.resized',
+        params: { session: info.id, columns: 120, rows: 40 },
+      },
+      size: 70,
+    })
+    hub.receive({ event: { event: 'connection.closed', params: {} }, size: 50 })
+    hub.receive({
+      event: {
+        event: 'session.ended',
+        params: { session: info.id, exitCode: 0, signal: null },
+      },
+      size: 80,
+    })
+    await flush()
+    expect(shown.got).toEqual(['resize 120x40', 'end 0 null'])
+    expect(acknowledged).toEqual([70, 50, 80])
+    expect(sent).toEqual([`attach ${info.id}`, `attach ${info.id}`])
+    // An ended session takes no input.
+    session.write?.('x')
+    await flush()
+    expect(sent).toHaveLength(2)
+  })
+
+  it('ends a terminal whose session ended while no terminal showed it', async () => {
+    const { requests, refuse } = recorder()
+    refuse(new EngineRequestError('notFound', 'The session ended.'))
+    const shown = terminal()
+    new SessionHub(requests).session(info).subscribe(shown.sink)
+    await flush()
+    expect(shown.got).toEqual(['end null null'])
+  })
+})

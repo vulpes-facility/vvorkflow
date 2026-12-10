@@ -4,29 +4,33 @@ vvorkflow is a light IDE on a Rust engine and Tauri 2.\
 The user opens folders to see and edit them, and opens terminals to run commands and agents, such as Claude Code and Codex.\
 The engine runs on the user's computer or headless on a remote machine.\
 Its owner uses it alone, for now.\
-The desktop app has its design tokens, its window shell, the Welcome tab, the terminal tabs on sample data, and an Explorer that reads real folders and their git status from the local Rust engine.
+The desktop app has its design tokens, its window shell, the Welcome tab, the terminal tabs on the sessions of the engine, an Explorer that reads real folders and their git status with a menu for their entries, the file tabs with the code editor, the diff, the Markdown preview, and the media viewer, which read again when a file changes, and a connection manager for the local engine and the remote engines.
 
 ## Index
 
 - `README.md` - The requirements, the start steps, the tasks, the folder layout, the generator commands, and the branch strategy.
 - `docs/core-values.md` - The quality bar, the purpose, the core values in priority order, and the decisions that the owner confirmed.
-- `docs/architecture.md` - The parts, the transports, the protocol envelope, the projects root, the terminal sessions, the memory limits, the security rules, and the roadmap.
+- `docs/architecture.md` - The parts, the transports, the protocol envelope, the projects root, the terminal sessions, the files, the remote access, the tools, the memory limits, the security rules, and the roadmap.
 - `docs/conventions/agent-instructions.md` - The rules for `CLAUDE.md`, `AGENTS.md`, `docs/conventions/`, and the format of each index.
 - `docs/conventions/writing.md` - How to write the documents: English, ASD-STE100, BCP 14 keywords, and Semantic Line Breaks.
 - `docs/conventions/git.md` - GitHub flow: branch names, Conventional Commits, signed commits, and the squash merge.
 - `docs/conventions/design.md` - The design rules: the tokens, WCAG 2.2 AA, the window shell, and the stories and screen captures.
 - `docs/conventions/engine.md` - The rules that keep each request of the engine in the opened folders, and their known limit.
 - `docs/conventions/tooling.md` - The tool rules that differ from the `vulpes-conventions` plugin: oxlint, the shadcn folder, the Node.js and Rust versions, and the Turborepo settings.
+- `docs/conventions/release.md` - The release decisions of the owner: the systems, the packages, the signatures, release-please, and the updates through GitHub Releases with their key.
 - `apps/desktop/` - The desktop app: the React web UI in `src/`, and the Tauri 2 shell in `src-tauri/`.
 - `apps/desktop/scripts/build-server.mjs` - Builds the engine process `vvorkflow-server` before `tauri dev` and `tauri build`, and copies it as the sidecar of the bundle.
 - `apps/desktop/src/app/styles/tokens.css` - The design tokens, the only source of design values, for the light and the dark theme.
-- `apps/desktop/src/pages/workbench/` - The window shell: the activity bar, the side bar, the title bar, the editor area, the status bar, the Welcome tab, the New project dialog, the Explorer tree, the terminal tabs, the code editor with its diff, the Markdown preview, and the media viewer.
+- `apps/desktop/src/pages/workbench/` - The window shell: the activity bar, the side bar, the title bar, the editor area, the status bar, the Welcome tab, the dialog that asks for a name, the dialog that stops an engine of another version, the connection manager of the engines, the Explorer tree with its menu, the Search view, the command palette, the Settings tab, the browser tabs, the terminal tabs, the file tabs with their saves, the code editor with its diff, the Markdown preview, and the media viewer.
 - `apps/desktop/stories/` - The Storybook stories of the screens and the tokens, which the screen capture uses.
 - `apps/desktop/fixtures/` - The sample data of the stories, which the code in `src/` never imports.
-- `apps/desktop/src/shared/api/engine.ts` - The client of the engine: each request through the Tauri IPC, with its answer parsed by the generated protocol.
+- `apps/desktop/src/shared/api/engine.ts` - The client of the engine: each request through the Tauri IPC, with its answer parsed by the generated protocol, and the stream of the events and the frames of the terminal sessions.
+- `apps/desktop/src/shared/api/sessions.ts` - The client side of the terminal sessions: the routing of the stream to the terminals, the acknowledgments, the order of the requests, and the contract between a session and a terminal tab.
+- `apps/desktop/src/shared/api/worktrees.ts` - The watches of the worktrees on the connection of the app core, which watch each worktree before its first read and again after the connection ends.
+- `apps/desktop/src/shared/api/stream.ts` - The route of each message of the stream to the terminal sessions or to the watches of the worktrees.
 - `crates/vvorkflow-protocol/` - The protocol of the engine, as serde types, and its JSON Schema in `schema/`, the source of the TypeScript client.
-- `crates/vvorkflow-server/` - The engine process `vvorkflow-server`: its local endpoint, its lock, and its WebSocket connections with the envelope of each request.
-- `crates/vvorkflow-engine/` - The engine: the projects root, the folders, the worktrees, and the git status, inside the roots that the user opened.
+- `crates/vvorkflow-server/` - The engine process `vvorkflow-server`: its local endpoint, its lock, and its WebSocket connections with the envelope of each request, and the frames of the terminal sessions that each connection attaches to.
+- `crates/vvorkflow-engine/` - The engine: the projects root, the folders, the worktrees, the files and their entries, the watch of the worktrees, and the git status, inside the roots that the user opened, and the terminal sessions with the state of their screens.
 - `.env.example` - The environment variables of the engine, such as the projects root `VVORKFLOW_ROOT`.
 - `package.json` - The root scripts that run each task with Turborepo, and the pinned versions of pnpm and Node.js.
 - `pnpm-workspace.yaml` - The workspace packages, and the packages that may run install scripts.
@@ -36,4 +40,6 @@ The desktop app has its design tokens, its window shell, the Welcome tab, the te
 - `commitlint.config.js` - The commit message rules: Conventional Commits, with the pnpm package names as scopes.
 - `lefthook.yml` - The git hook that checks each commit message with commitlint.
 - `.github/workflows/ci.yml` - The CI checks that run on each pull request and on `main`.
+- `.github/workflows/release.yml` - release-please, and the packages of each system that go to its release.
+- `release-please-config.json` - The release-please settings: one version for the repository, with the tag `v<version>`, written in the configuration of Tauri.
 - `LICENSE` - The MIT License of the repository.

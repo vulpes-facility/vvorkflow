@@ -3,13 +3,13 @@ import { Unicode11Addon } from '@xterm/addon-unicode11'
 import { Terminal, type ITheme } from '@xterm/xterm'
 import '@xterm/xterm/css/xterm.css'
 import { useEffect, useId, useRef } from 'react'
+import type { TerminalSession } from '@/shared/api'
 import {
   readColorToken,
   readPixelToken,
   readToken,
   type Platform,
 } from '@/shared/lib'
-import type { TerminalSession } from '../../model/terminal'
 import { terminalKeyTarget } from '../../model/terminal-keys'
 
 /** The theme of the terminal, from the color tokens of the current scheme. */
@@ -44,15 +44,37 @@ function terminalTheme(): ITheme {
 interface TerminalViewProps {
   session: TerminalSession
   platform: Platform
+  /** Gets each title that the program sets. */
+  onTitleChange?: (title: string) => void
+  /** Keeps the text of the terminal for screen readers. */
+  screenReaderMode?: boolean
 }
 
 /**
  * The terminal of a session: an xterm.js terminal with the DOM renderer, in
  * the colors of the design tokens.
  */
-export function TerminalView({ session, platform }: TerminalViewProps) {
+export function TerminalView({
+  session,
+  platform,
+  onTitleChange,
+  screenReaderMode = false,
+}: TerminalViewProps) {
   const host = useRef<HTMLDivElement>(null)
+  // The terminal stays when the mode changes: only its option changes.
+  const terminalRef = useRef<Terminal | undefined>(undefined)
+  const readerMode = useRef(screenReaderMode)
+  useEffect(() => {
+    readerMode.current = screenReaderMode
+    if (terminalRef.current)
+      terminalRef.current.options.screenReaderMode = screenReaderMode
+  }, [screenReaderMode])
   const hint = useId()
+  // The terminal stays when the parent gives another function.
+  const titleChange = useRef(onTitleChange)
+  useEffect(() => {
+    titleChange.current = onTitleChange
+  })
 
   useEffect(() => {
     const element = host.current
@@ -72,7 +94,9 @@ export function TerminalView({ session, platform }: TerminalViewProps) {
       scrollback: 5000,
       allowProposedApi: true,
       theme: terminalTheme(),
+      screenReaderMode: readerMode.current,
     })
+    terminalRef.current = terminal
     const fit = new FitAddon()
     terminal.loadAddon(fit)
     terminal.loadAddon(new Unicode11Addon())
@@ -97,15 +121,52 @@ export function TerminalView({ session, platform }: TerminalViewProps) {
     })
     scheme.observe(document.documentElement, { attributeFilter: ['class'] })
 
-    const input = terminal.onData((data) => session.write?.(data))
-    const size = terminal.onResize(({ cols, rows }) =>
-      session.resize?.(cols, rows),
-    )
+    // A size that the session gives is not sent back to it.
+    let sessionSize = false
+    let ended = false
+    const input = terminal.onData((data) => {
+      if (!ended) session.write?.(data)
+    })
+    const binary = terminal.onBinary((data) => {
+      if (!ended) session.write?.(data, true)
+    })
+    const size = terminal.onResize(({ cols, rows }) => {
+      if (!sessionSize && !ended) session.resize?.(cols, rows)
+    })
+    const title = terminal.onTitleChange((text) => titleChange.current?.(text))
+    function takeSize(columns: number, rows: number) {
+      sessionSize = true
+      terminal.resize(columns, rows)
+      sessionSize = false
+    }
 
     // Take the output from the start. Until the terminal opens, its buffer
     // keeps the output, within the scrollback limit.
     let opened = false
-    const unsubscribe = session.subscribe((data) => terminal.write(data))
+    const unsubscribe = session.subscribe({
+      screen(columns, rows, bytes, done) {
+        takeSize(columns, rows)
+        terminal.reset()
+        terminal.write(bytes, () => {
+          done()
+          // The session takes the size of this terminal.
+          if (opened) fit.fit()
+        })
+      },
+      output: (data, done) => terminal.write(data, done),
+      resize: takeSize,
+      end(code, signal) {
+        ended = true
+        terminal.options.disableStdin = true
+        const how =
+          signal !== null
+            ? `signal ${signal}`
+            : code !== null
+              ? `code ${code}`
+              : 'no code'
+        terminal.write(`\r\n\x1b[2m[The shell ended with ${how}.]\x1b[22m\r\n`)
+      },
+    })
 
     // Open only with the real font and a visible host: the font sets the
     // width of the cells, and a hidden host has no size to fit.
@@ -142,8 +203,11 @@ export function TerminalView({ session, platform }: TerminalViewProps) {
       scheme.disconnect()
       resize.disconnect()
       input.dispose()
+      binary.dispose()
       size.dispose()
+      title.dispose()
       terminal.dispose()
+      terminalRef.current = undefined
     }
   }, [session, platform, hint])
 

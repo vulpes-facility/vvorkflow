@@ -1,0 +1,94 @@
+import { useQueries, useQuery } from '@tanstack/react-query'
+import { FileX } from 'lucide-react'
+import { useCallback, useMemo, useState } from 'react'
+import { EmptyState } from '@/shared/ui'
+import type { FileSource } from '../../model/files'
+import { localImagePaths, pathInWorktree } from '../../model/markdown-urls'
+import { mediaKind } from '../../model/media'
+import { MarkdownPreview } from '../markdown-preview/markdown-preview'
+
+interface MarkdownFileProps {
+  source: FileSource
+  worktree: string
+  /** The path of the document, relative to the worktree. */
+  path: string
+  /** Opens a file of the worktree, for a link to a relative path. */
+  onOpenFile: (path: string) => void
+  /** Opens a link with a scheme, such as `https` or `mailto`, outside the app. */
+  onOpenLink?: (url: string) => void
+}
+
+/**
+ * The preview of a Markdown file of a worktree. It shows the text of the
+ * disk, as the tab of the file reads and saves it, and a local image of the
+ * worktree from the scheme `vvfile`. A link to a relative path opens that
+ * file; the remote images wait for the user.
+ */
+export function MarkdownFile({
+  source,
+  worktree,
+  path,
+  onOpenFile,
+  onOpenLink,
+}: MarkdownFileProps) {
+  const file = useQuery({
+    queryKey: ['file', source.id, worktree, path],
+    queryFn: () => source.read(worktree, path),
+  })
+  const [remoteImages, setRemoteImages] = useState(false)
+  const text = file.data?.text
+  const images = useMemo(() => {
+    const paths = (text === undefined ? [] : localImagePaths(text))
+      .map((written) => pathInWorktree(path, written))
+      .filter((image): image is string => image !== undefined)
+    return [...new Set(paths)].filter((image) => mediaKind(image) === 'image')
+  }, [text, path])
+  const { mediaUrl } = source
+  const urls = useQueries({
+    queries: images.map((image) => ({
+      queryKey: ['media', source.id, worktree, image],
+      queryFn: () => mediaUrl!(worktree, image),
+      enabled: mediaUrl !== undefined,
+    })),
+  })
+  const found = urls.map((url) => url.data ?? '').join('\n')
+  const resolved = useMemo(() => {
+    const byPath = new Map<string, string>()
+    found.split('\n').forEach((url, index) => {
+      const image = images[index]
+      if (url && image) byPath.set(image, url)
+    })
+    return byPath
+  }, [found, images])
+  const resolveImage = useCallback(
+    (written: string) => {
+      const image = pathInWorktree(path, written)
+      return image === undefined ? undefined : resolved.get(image)
+    },
+    [path, resolved],
+  )
+
+  if (file.data === undefined && file.error)
+    return (
+      <div className="flex h-full items-center justify-center bg-editor">
+        <EmptyState icon={FileX} title={file.error.message} />
+      </div>
+    )
+  if (text === undefined) return <div className="h-full bg-editor" />
+  return (
+    <MarkdownPreview
+      text={text}
+      resolveImage={resolveImage}
+      remoteImages={remoteImages}
+      onAllowRemoteImages={() => setRemoteImages(true)}
+      onOpenLink={(url) => {
+        // A link with a scheme, such as https or mailto, opens outside the
+        // app; a link with no scheme, as `//host/path`, is a web link.
+        if (/^[a-z][a-z0-9+.-]*:/i.test(url)) return onOpenLink?.(url)
+        if (url.startsWith('//')) return onOpenLink?.(`https:${url}`)
+        const target = pathInWorktree(path, url)
+        if (target) onOpenFile(target)
+      }}
+    />
+  )
+}

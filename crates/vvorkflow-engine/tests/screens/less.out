@@ -1,0 +1,163 @@
+[?1049h[24;1H[?1h=[32m[001][0m event 1: detail [m
+[33m[002][0m event 2: detail detail [m
+[34m[003][0m event 3: detail detail detail [m
+[35m[004][0m event 4: detail detail detail detail [m
+[36m[005][0m event 5: detail detail detail detail detail [m
+[37m[006][0m event 6: detail detail detail detail detail detail [m
+[31m[007][0m event 7: detail detail detail detail detail detail detail [m
+[32m[008][0m event 8: detail detail detail detail detail detail detail detail [m
+[33m[009][0m event 9: [m
+[34m[010][0m event 10: detail [m
+[35m[011][0m event 11: detail detail [m
+[36m[012][0m event 12: detail detail detail [m
+[37m[013][0m event 13: detail detail detail detail [m
+[31m[014][0m event 14: detail detail detail detail detail [m
+[32m[015][0m event 15: detail detail detail detail detail detail [m
+[33m[016][0m event 16: detail detail detail detail detail detail detail [m
+[34m[017][0m event 17: detail detail detail detail detail detail detail detail [m
+[35m[018][0m event 18: [m
+[36m[019][0m event 19: detail [m
+[37m[020][0m event 20: detail detail [m
+[31m[021][0m event 21: detail detail detail [m
+[32m[022][0m event 22: detail detail detail detail [m
+[33m[023][0m event 23: detail detail detail detail detail [m
+[7mlog.txt[27m[K[K[34m[024][0m event 24: detail detail detail detail detail detail [m
+[35m[025][0m event 25: detail detail detail detail detail detail detail [m
+[36m[026][0m event 26: detail detail detail detail detail detail detail detail [m
+[37m[027][0m event 27: [m
+[31m[028][0m event 28: detail [m
+[32m[029][0m event 29: detail detail [m
+[33m[030][0m event 30: detail detail detail [m
+[34m[031][0m event 31: detail detail detail detail [m
+[35m[032][0m event 32: detail detail detail detail detail [m
+[36m[033][0m event 33: detail detail detail detail detail detail [m
+[37m[034][0m event 34: detail detail detail detail detail detail detail [m
+[31m[035][0m event 35: detail detail detail detail detail detail detail detail [m
+[32m[036][0m event 36: [m
+[33m[037][0m event 37: detail [m
+[34m[038][0m event 38: detail detail [m
+[35m[039][0m event 39: detail detail detail [m
+[36m[040][0m event 40: detail detail detail detail [m
+[37m[041][0m event 41: detail detail detail detail detail [m
+[31m[042][0m event 42: detail detail detail detail detail detail [m
+[32m[043][0m event 43: detail detail detail detail detail detail detail [m
+[33m[044][0m event 44: detail detail detail detail detail detail detail detail [m
+[34m[045][0m event 45: [m
+[35m[046][0m event 46: detail [m
+:[K[K[36m[047][0m event 47: detail detail [m
+[37m[048][0m event 48: detail detail detail [m
+[31m[049][0m event 49: detail detail detail detail [m
+[32m[050][0m event 50: detail detail detail detail detail [m
+[33m[051][0m event 51: detail detail detail detail detail detail [m
+[34m[052][0m event 52: detail detail detail detail detail detail detail [m
+[35m[053][0m event 53: detail detail detail detail detail detail detail detail [m
+[36m[054][0m event 54: [m
+[37m[055][0m event 55: detail [m
+[31m[056][0m event 56: detail detail [m
+[32m[057][0m event 57: detail detail detail [m
+[33m[058][0m event 58: detail detail detail detail [m
+[34m[059][0m event 59: detail detail detail detail detail [m
+[35m[060][0m event 60: detail detail detail detail detail detail [m
+[36m[061][0m event 61: detail detail detail detail detail detail detail [m
+[37m[062][0m event 62: detail detail detail detail detail detail detail detail [m
+[31m[063][0m event 63: [m
+[32m[064][0m event 64: detail [m
+[33m[065][0m event 65: detail detail [m
+[34m[066][0m event 66: detail detail detail [m
+[35m[067][0m event 67: detail detail detail detail [m
+[36m[068][0m event 68: detail detail detail detail detail [m
+[37m[069][0m event 69: detail detail detail detail detail detail [m
+:[K[K[HM[35m[046][0m event 46: detail [m
+[HM[34m[045][0m event 45: [m
+[HM[33m[044][0m event 44: detail detail detail detail detail detail detail detail [m
+[HM[32m[043][0m event 43: detail detail detail detail detail detail detail [m
+[HM[31m[042][0m event 42: detail detail detail detail detail detail [m
+[HM[37m[041][0m event 41: detail detail detail detail detail [m
+[HM[36m[040][0m event 40: detail detail detail detail [m
+[HM[35m[039][0m event 39: detail detail detail [m
+[HM[34m[038][0m event 38: detail detail [m
+[HM[33m[037][0m event 37: detail [m
+[HM[32m[036][0m event 36: [m
+[HM[31m[035][0m event 35: detail detail detail detail detail detail detail detail [m
+[HM[37m[034][0m event 34: detail detail detail detail detail detail detail [m
+[HM[36m[033][0m event 33: detail detail detail detail detail detail [m
+[HM[35m[032][0m event 32: detail detail detail detail detail [m
+[HM[34m[031][0m event 31: detail detail detail detail [m
+[HM[33m[030][0m event 30: detail detail detail [m
+[HM[32m[029][0m event 29: detail detail [m
+[HM[31m[028][0m event 28: detail [m
+[HM[37m[027][0m event 27: [m
+[HM[36m[026][0m event 26: detail detail detail detail detail detail detail detail [m
+[HM[35m[025][0m event 25: detail detail detail detail detail detail detail [m
+[HM[34m[024][0m event 24: detail detail detail detail detail detail [m
+[24;1H[K:[K[K/[Kee[Kvv[Kee[Knn[Ktt[K  [K55[K00[K[1;1H[K[34m[024][0m event 24: detail detail detail detail detail detail [m
+[2;1H[K[35m[025][0m event 25: detail detail detail detail detail detail detail [m
+[3;1H[K[36m[026][0m event 26: detail detail detail detail detail detail detail detail [m
+[4;1H[K[37m[027][0m event 27: [m
+[5;1H[K[31m[028][0m event 28: detail [m
+[6;1H[K[32m[029][0m event 29: detail detail [m
+[7;1H[K[33m[030][0m event 30: detail detail detail [m
+[8;1H[K[34m[031][0m event 31: detail detail detail detail [m
+[9;1H[K[35m[032][0m event 32: detail detail detail detail detail [m
+[10;1H[K[36m[033][0m event 33: detail detail detail detail detail detail [m
+[11;1H[K[37m[034][0m event 34: detail detail detail detail detail detail detail [m
+[12;1H[K[31m[035][0m event 35: detail detail detail detail detail detail detail detail [m
+[13;1H[K[32m[036][0m event 36: [m
+[14;1H[K[33m[037][0m event 37: detail [m
+[15;1H[K[34m[038][0m event 38: detail detail [m
+[16;1H[K[35m[039][0m event 39: detail detail detail [m
+[17;1H[K[36m[040][0m event 40: detail detail detail detail [m
+[18;1H[K[37m[041][0m event 41: detail detail detail detail detail [m
+[19;1H[K[31m[042][0m event 42: detail detail detail detail detail detail [m
+[20;1H[K[32m[043][0m event 43: detail detail detail detail detail detail detail [m
+[21;1H[K[33m[044][0m event 44: detail detail detail detail detail detail detail detail [m
+[22;1H[K[34m[045][0m event 45: [m
+[23;1H[K[35m[046][0m event 46: detail [m
+[24;1H[1;1H[K[34m[024][0m event 24: detail detail detail detail detail detail [m
+[2;1H[K[35m[025][0m event 25: detail detail detail detail detail detail detail [m
+[3;1H[K[36m[026][0m event 26: detail detail detail detail detail detail detail detail [m
+[4;1H[K[37m[027][0m event 27: [m
+[5;1H[K[31m[028][0m event 28: detail [m
+[6;1H[K[32m[029][0m event 29: detail detail [m
+[7;1H[K[33m[030][0m event 30: detail detail detail [m
+[8;1H[K[34m[031][0m event 31: detail detail detail detail [m
+[9;1H[K[35m[032][0m event 32: detail detail detail detail detail [m
+[10;1H[K[36m[033][0m event 33: detail detail detail detail detail detail [m
+[11;1H[K[37m[034][0m event 34: detail detail detail detail detail detail detail [m
+[12;1H[K[31m[035][0m event 35: detail detail detail detail detail detail detail detail [m
+[13;1H[K[32m[036][0m event 36: [m
+[14;1H[K[33m[037][0m event 37: detail [m
+[15;1H[K[34m[038][0m event 38: detail detail [m
+[16;1H[K[35m[039][0m event 39: detail detail detail [m
+[17;1H[K[36m[040][0m event 40: detail detail detail detail [m
+[18;1H[K[37m[041][0m event 41: detail detail detail detail detail [m
+[19;1H[K[31m[042][0m event 42: detail detail detail detail detail detail [m
+[20;1H[K[32m[043][0m event 43: detail detail detail detail detail detail detail [m
+[21;1H[K[33m[044][0m event 44: detail detail detail detail detail detail detail detail [m
+[22;1H[K[34m[045][0m event 45: [m
+[23;1H[K[35m[046][0m event 46: detail [m
+[24;1H...skipping...
+[32m[050][0m [7mevent 50[27m[32m[0m: detail detail detail detail detail [m
+[33m[051][0m event 51: detail detail detail detail detail detail [m
+[34m[052][0m event 52: detail detail detail detail detail detail detail [m
+[35m[053][0m event 53: detail detail detail detail detail detail detail detail [m
+[36m[054][0m event 54: [m
+[37m[055][0m event 55: detail [m
+[31m[056][0m event 56: detail detail [m
+[32m[057][0m event 57: detail detail detail [m
+[33m[058][0m event 58: detail detail detail detail [m
+[34m[059][0m event 59: detail detail detail detail detail [m
+[35m[060][0m event 60: detail detail detail detail detail detail [m
+[36m[061][0m event 61: detail detail detail detail detail detail detail [m
+[37m[062][0m event 62: detail detail detail detail detail detail detail detail [m
+[31m[063][0m event 63: [m
+[32m[064][0m event 64: detail [m
+[33m[065][0m event 65: detail detail [m
+[34m[066][0m event 66: detail detail detail [m
+[35m[067][0m event 67: detail detail detail detail [m
+[36m[068][0m event 68: detail detail detail detail detail [m
+[37m[069][0m event 69: detail detail detail detail detail detail [m
+[31m[070][0m event 70: detail detail detail detail detail detail detail [m
+[32m[071][0m event 71: detail detail detail detail detail detail detail detail [m
+[33m[072][0m event 72: [m
+:[K[K[?1l>[?1049l

@@ -5,7 +5,7 @@ Its front end and its Rust engine are separate, so the app works with the engine
 
 ## Status
 
-The desktop app has its design tokens, its window shell, the Welcome tab, the terminal tabs on sample data, and an Explorer that reads real folders and their git status from the local Rust engine.\
+The desktop app has its design tokens, its window shell, the Welcome tab, the terminal tabs on the sessions of the engine, an Explorer that reads real folders and their git status with a menu for their entries, the file tabs with the code editor, the diff, the Markdown preview, and the media viewer, which read again when a file changes, and a connection manager for the local engine and the remote engines.\
 The design follows the [core values](docs/core-values.md), [`docs/architecture.md`](docs/architecture.md), and [`docs/conventions/design.md`](docs/conventions/design.md).
 
 ## Requirements
@@ -32,22 +32,50 @@ The engine keeps the projects in `~/vvorkflow`.\
 To use a different folder, set `VVORKFLOW_ROOT` to its absolute path, as `.env.example` shows.\
 To open only the web UI in a browser, run `pnpm --filter @vvorkflow/desktop dev:web`.
 
+## Remote engine
+
+The engine also runs headless on a remote machine, with remote access on ([Remote access](docs/architecture.md#remote-access)).
+On that machine:
+
+```sh
+cargo build --release -p vvorkflow-server
+export VVORKFLOW_TOKEN="$(openssl rand -base64 32 | tr '+/' '-_' | tr -d '=')"
+VVORKFLOW_REMOTE_PORT=7878 target/release/vvorkflow-server
+```
+
+The engine listens only on `127.0.0.1`, and stops only at `shutdown`.\
+On your computer, open the SSH tunnel, and keep it open:
+
+```sh
+ssh -N -L 7878:127.0.0.1:7878 user@remote-machine
+```
+
+In the app, select the engine in the status bar, and add a remote engine with the address `127.0.0.1:7878` and the token.\
+The app keeps the token in the credential store of your computer.
+
+## Release
+
+release-please keeps a release pull request on `main`.\
+Its merge makes the tag `v<version>` and the release, and the release workflow puts the packages of each system in it: `.dmg`, NSIS, and `.deb` ([`docs/conventions/release.md`](docs/conventions/release.md)).\
+The private updater key is in the secrets of the repository, and its public key is in `tauri.bundle.json`, as rule 3 of that file tells.\
+`pnpm --filter @vvorkflow/desktop bundle` makes the packages of your computer, with no updater signature.
+
 ## Tasks
 
 Run each task from the root.\
 Turborepo runs it in each package.
 
-| Command | Result |
-| --- | --- |
-| `pnpm dev` | Starts the desktop app with hot reload. |
-| `pnpm build` | Builds the web UI into `apps/desktop/dist`. |
-| `pnpm lint` | Checks the format and runs the linters: Prettier, oxlint, Steiger, rustfmt, and clippy. |
-| `pnpm check-types` | Checks the TypeScript types. |
-| `pnpm test` | Runs the Vitest and Cargo tests. |
-| `pnpm format` | Formats the TypeScript and Rust code. |
-| `pnpm --filter @vvorkflow/desktop bundle` | Builds the installable desktop app. |
-| `pnpm --filter @vvorkflow/desktop storybook` | Opens the components and the screens in Storybook, at `http://localhost:6006`. |
-| `pnpm --filter @vvorkflow/desktop screens` | Captures each screen in Chromium and WebKit into `apps/desktop/screens/`, checks it against WCAG 2.2 AA, and runs the keyboard tests of the window shell. |
+| Command                                      | Result                                                                                                                                                    |
+| -------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `pnpm dev`                                   | Starts the desktop app with hot reload.                                                                                                                   |
+| `pnpm build`                                 | Builds the web UI into `apps/desktop/dist`.                                                                                                               |
+| `pnpm lint`                                  | Checks the format and runs the linters: Prettier, oxlint, Steiger, rustfmt, and clippy.                                                                   |
+| `pnpm check-types`                           | Checks the TypeScript types.                                                                                                                              |
+| `pnpm test`                                  | Runs the Vitest and Cargo tests.                                                                                                                          |
+| `pnpm format`                                | Formats the TypeScript and Rust code.                                                                                                                     |
+| `pnpm --filter @vvorkflow/desktop bundle`    | Builds the installable desktop app.                                                                                                                       |
+| `pnpm --filter @vvorkflow/desktop storybook` | Opens the components and the screens in Storybook, at `http://localhost:6006`.                                                                            |
+| `pnpm --filter @vvorkflow/desktop screens`   | Captures each screen in Chromium and WebKit into `apps/desktop/screens/`, checks it against WCAG 2.2 AA, and runs the keyboard tests of the window shell. |
 
 Each task MUST pass with no errors and no warnings before a pull request.
 
@@ -83,17 +111,19 @@ Each task MUST pass with no errors and no warnings before a pull request.
 These commands made the scaffold.\
 Use the same generators to add files.
 
-| File or folder | Command |
-| --- | --- |
-| `package.json` | `pnpm init`, then `pnpm runtime set node 26.13.0` |
-| `apps/desktop` | `pnpm create vite@9.3.4 desktop --template react-compiler-ts`, in `apps/` |
-| FSD layers and slices | `pnpm dlx @feature-sliced/cli@1.0.0 <layer> <slice> -r src`, in `apps/desktop` |
-| shadcn components | `pnpm dlx shadcn@4.23.0 init -t vite -b base -p nova`, then `pnpm dlx shadcn@4.23.0 add <component>`, in `apps/desktop` |
-| `apps/desktop/src-tauri` | `pnpm tauri init --ci -A vvorkflow -W vvorkflow -D ../dist -P http://localhost:5173`, in `apps/desktop` |
-| `Cargo.lock` | `cargo generate-lockfile` |
-| `lefthook.yml` | The postinstall script of `lefthook`, after `pnpm approve-builds lefthook` |
-| `apps/desktop/.storybook` | `pnpm dlx create-storybook@10.6.6 --type react --builder vite --features docs a11y`, in `apps/desktop` |
-| `apps/desktop/playwright.config.ts` | `pnpm dlx create-playwright@1.17.139 --browser=chromium --browser=webkit --no-examples`, in `apps/desktop` |
+| File or folder                                    | Command                                                                                                                 |
+| ------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------- |
+| `package.json`                                    | `pnpm init`, then `pnpm runtime set node 26.13.0`                                                                       |
+| `apps/desktop`                                    | `pnpm create vite@9.3.4 desktop --template react-compiler-ts`, in `apps/`                                               |
+| FSD layers and slices                             | `pnpm dlx @feature-sliced/cli@1.0.0 <layer> <slice> -r src`, in `apps/desktop`                                          |
+| shadcn components                                 | `pnpm dlx shadcn@4.23.0 init -t vite -b base -p nova`, then `pnpm dlx shadcn@4.23.0 add <component>`, in `apps/desktop` |
+| `apps/desktop/src-tauri`                          | `pnpm tauri init --ci -A vvorkflow -W vvorkflow -D ../dist -P http://localhost:5173`, in `apps/desktop`                 |
+| `Cargo.lock`                                      | `cargo generate-lockfile`                                                                                               |
+| `lefthook.yml`                                    | The postinstall script of `lefthook`, after `pnpm approve-builds lefthook`                                              |
+| `apps/desktop/.storybook`                         | `pnpm dlx create-storybook@10.6.6 --type react --builder vite --features docs a11y`, in `apps/desktop`                  |
+| `apps/desktop/playwright.config.ts`               | `pnpm dlx create-playwright@1.17.139 --browser=chromium --browser=webkit --no-examples`, in `apps/desktop`              |
+| `crates/vvorkflow-engine/tests/screens/*.out`     | `node crates/vvorkflow-engine/tests/screens/records.mjs`, except the records of real programs                           |
+| `crates/vvorkflow-engine/tests/screens/*.screens` | `VVORKFLOW_UPDATE_SCREENS=1 cargo test -p vvorkflow-engine --test screens`                                              |
 
 These files have no generator, so they are written by hand:\
 `pnpm-workspace.yaml`, `turbo.json`, `Cargo.toml`, `rust-toolchain.toml`, `commitlint.config.js`, the Prettier and Steiger configurations, and `.github/workflows/ci.yml`.

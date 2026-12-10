@@ -1,0 +1,59 @@
+[30m00[m 한글 넓은 글자 한글 넓은 글자 
+[31m01[m word 
+[32m02[m word word 
+[33m03[m word word word 
+[34m04[m word word word word 
+[35m05[m word word word word word 한글 넓은 글자 한글 넓은 글자 
+[36m06[m word word word word word word 
+[37m07[m word word word word word word word 
+[30m08[m word word word word word word word word 
+[31m09[m word word word word word word word word word 
+[32m10[m word word word word word word word word word word 한글 넓은 글자 한글 넓은 글자 
+[33m11[m word word word word word word word word word word word 
+[34m12[m word word word word word word word word word word word word 
+[35m13[m 
+[36m14[m word 
+[37m15[m word word 한글 넓은 글자 한글 넓은 글자 
+[30m16[m word word word 
+[31m17[m word word word word 
+[32m18[m word word word word word 
+[33m19[m word word word word word word 
+[34m20[m word word word word word word word 한글 넓은 글자 한글 넓은 글자 
+[35m21[m word word word word word word word word 
+[36m22[m word word word word word word word word word 
+[37m23[m word word word word word word word word word word 
+[30m24[m word word word word word word word word word word word 
+[31m25[m word word word word word word word word word word word word 한글 넓은 글자 한글 넓은 글자 
+[32m26[m 
+[33m27[m word 
+[34m28[m word word 
+[35m29[m word word word 
+[36m30[m word word word word 한글 넓은 글자 한글 넓은 글자 
+[37m31[m word word word word word 
+[30m32[m word word word word word word 
+[31m33[m word word word word word word word 
+[32m34[m word word word word word word word word 
+[33m35[m word word word word word word word word word 한글 넓은 글자 한글 넓은 글자 
+[34m36[m word word word word word word word word word word 
+[35m37[m word word word word word word word word word word word 
+[36m38[m word word word word word word word word word word word word 
+[37m39[m 
+[30m40[m word 한글 넓은 글자 한글 넓은 글자 
+[31m41[m word word 
+[32m42[m word word word 
+[33m43[m word word word word 
+[34m44[m word word word word word 
+[35m45[m word word word word word word 한글 넓은 글자 한글 넓은 글자 
+[36m46[m word word word word word word word 
+[37m47[m word word word word word word word word 
+[30m48[m word word word word word word word word word 
+[31m49[m word word word word word word word word word word 
+after narrow: nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn
+short
+after wide: wwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwww
+가나다라마바사아자차카타파하 
+after fewer rows
+1
+2
+3
+after more rows: end

@@ -3,6 +3,8 @@ import {
   classifyImageSource,
   classifyLinkTarget,
   countRemoteImages,
+  localImagePaths,
+  pathInWorktree,
 } from '../src/pages/workbench/model/markdown-urls.ts'
 
 describe('classifyImageSource', () => {
@@ -162,5 +164,31 @@ describe('countRemoteImages', () => {
 
   it('does not count raw HTML, which the preview removes', () => {
     expect(countRemoteImages('<img src="https://example.com/a.png">')).toBe(0)
+  })
+})
+
+describe('localImagePaths', () => {
+  it('gives the local images as the document wrote them, and no remote one', () => {
+    const text =
+      '![a](img/a.png) ![b](https://example.com/b.png)\n\n![c][ref]\n\n[ref]: ../c%20d.png'
+    expect(localImagePaths(text)).toEqual(['img/a.png', '../c%20d.png'])
+  })
+})
+
+describe('pathInWorktree', () => {
+  it.each([
+    ['docs/guide.md', 'img/a.png', 'docs/img/a.png'],
+    ['docs/guide.md', './img/../b.png', 'docs/b.png'],
+    ['docs/guide.md', '../c%20d.png?raw=1#top', 'c d.png'],
+    ['docs/guide.md', '/assets/logo.svg', 'assets/logo.svg'],
+    ['README.md', 'img\\e.png', 'img/e.png'],
+  ])('resolves %s and %s to %s', (document, written, path) => {
+    expect(pathInWorktree(document, written)).toBe(path)
+  })
+
+  it('gives no path for one that leaves the worktree or names it', () => {
+    expect(pathInWorktree('docs/guide.md', '../../secret.png')).toBeUndefined()
+    expect(pathInWorktree('README.md', '../x.png')).toBeUndefined()
+    expect(pathInWorktree('docs/guide.md', '..')).toBeUndefined()
   })
 })

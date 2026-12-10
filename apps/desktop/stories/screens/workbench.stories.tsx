@@ -1,12 +1,21 @@
 import type { Meta, StoryObj } from '@storybook/react-vite'
+import { useState } from 'react'
 import { fn } from 'storybook/test'
 import { MacTrafficLights } from '../../fixtures/mac-traffic-lights'
 import { expandedPaths, repositories } from '../../fixtures/repositories'
+import { fileRepositories, sampleFiles } from '../../fixtures/files'
+import { sampleEngines } from '../../fixtures/engines'
+import { sampleSettings } from '../../fixtures/settings'
+import { sampleBrowser } from '../../fixtures/browser'
+import { sampleUpdates } from '../../fixtures/updates'
 import { terminals } from '../../fixtures/terminals'
 import {
   createProject,
+  failToStopOtherEngine,
+  otherEngineMessage,
   projects,
   refuseProject,
+  stopOtherEngine,
   status,
   windowContext,
   windowControls,
@@ -32,10 +41,11 @@ const meta = {
     status,
     onCreateProject: createProject,
     onOpenFolder: fn(),
+    onNewTerminal: fn(),
+    onKillTerminal: fn(),
     onAddWorktree: fn(),
     onOpenProject: fn(),
     onOpenSettings: fn(),
-    commandPaletteShortcut: 'mod+shift+p',
   },
 } satisfies Meta<typeof SampleWorkbench>
 
@@ -84,8 +94,36 @@ export const RootErrorReflow320: Story = {
 }
 
 /**
- * The window as the app opens it today: no handlers, so no start actions, no
- * settings, and no command hint.
+ * An engine of another version has terminal sessions, and keeps the engine
+ * of this app from starting: its refusal is the error, and the Welcome tab
+ * shows the action that stops it.
+ */
+export const OtherEngine: Story = {
+  args: {
+    ...RootError.args,
+    engineError: otherEngineMessage,
+    onCreateProject: undefined,
+    onStopOtherEngine: stopOtherEngine,
+  },
+}
+
+/** The question before the app stops the other engine. */
+export const StopOtherEngine: Story = { args: OtherEngine.args }
+
+/** The same question in the light theme. */
+export const StopOtherEngineLight: Story = {
+  args: OtherEngine.args,
+  globals: { colorScheme: 'light' },
+}
+
+/** The other engine did not stop: the dialog stays open with the error. */
+export const StopOtherEngineError: Story = {
+  args: { ...OtherEngine.args, onStopOtherEngine: failToStopOtherEngine },
+}
+
+/**
+ * The window with no handlers: no start actions and no settings, and the
+ * command palette with the commands of the views only.
  */
 export const AppStart: Story = {
   args: {
@@ -97,7 +135,6 @@ export const AppStart: Story = {
     onAddWorktree: undefined,
     onOpenProject: undefined,
     onOpenSettings: undefined,
-    commandPaletteShortcut: undefined,
   },
 }
 
@@ -124,6 +161,32 @@ export const NewProjectErrorReflow320: Story = {
 }
 
 /**
+ * The connection manager, which the screen capture opens from the engine in
+ * the status bar: the local engine in use, and one remote engine.
+ */
+export const Engines: Story = {
+  render: function Render(args) {
+    const [engines] = useState(() => sampleEngines())
+    return <SampleWorkbench {...args} engines={engines} />
+  },
+}
+
+/** The same dialog in the light theme. */
+export const EnginesLight: Story = {
+  render: Engines.render,
+  globals: { colorScheme: 'light' },
+}
+
+/**
+ * The connection manager after the app core refused an address: the error is
+ * an icon next to the Add button, with the message in its tooltip.
+ */
+export const EnginesError: Story = { render: Engines.render }
+
+/** The same error at 320 CSS pixels wide (WCAG 2.2 SC 1.4.10). */
+export const EnginesErrorReflow320: Story = { render: Engines.render }
+
+/**
  * The window at 200 % zoom (WCAG 2.2 SC 1.4.4). The screen capture opens it
  * in a 720 by 450 viewport, which is a 1440 by 900 window at 200 %. The
  * editor area is then about as narrow as at the minimum window width with the
@@ -142,6 +205,104 @@ export const Reflow320: Story = {}
  * worktree is open down to a deep folder, and it shows every git status.
  */
 export const Explorer: Story = { args: { repositories, expandedPaths } }
+
+/**
+ * The Explorer with the sample text files: a file opens in a tab, where the
+ * user edits and saves it. A story test changes a file through
+ * `window.sampleFiles`, as another program does.
+ */
+export const Files: Story = {
+  args: { repositories: fileRepositories, expandedPaths },
+  render: function Render(args) {
+    const [files] = useState(() => {
+      const created = sampleFiles()
+      window.sampleFiles = created
+      return created
+    })
+    return (
+      <SampleWorkbench
+        {...args}
+        files={files}
+        changes={files.changes}
+        onOpenLink={(url) => {
+          window.openedLinks = [...(window.openedLinks ?? []), url]
+        }}
+      />
+    )
+  },
+}
+
+/**
+ * The Search view with the matches of a query, which the screen capture
+ * types, in the sample files.
+ */
+export const Search: Story = { ...Files }
+
+/** The same view in the light theme. */
+export const SearchLight: Story = {
+  ...Files,
+  globals: { colorScheme: 'light' },
+}
+
+/**
+ * The Settings tab, which the screen capture opens with the Settings button
+ * of the activity bar.
+ */
+export const SettingsTab: Story = {
+  args: { onOpenSettings: undefined },
+  render: function Render(args) {
+    const [settings] = useState(() => sampleSettings())
+    return <SampleWorkbench {...args} settings={settings} />
+  },
+}
+
+/** The same tab in the light theme. */
+export const SettingsTabLight: Story = {
+  ...SettingsTab,
+  globals: { colorScheme: 'light' },
+}
+
+/** A terminal with the screen reader mode of the settings on. */
+export const TerminalScreenReader: Story = {
+  args: { repositories, expandedPaths, terminals },
+  render: function Render(args) {
+    const [settings] = useState(() =>
+      sampleSettings({ colorTheme: 'system', terminalScreenReader: true }),
+    )
+    return <SampleWorkbench {...args} settings={settings} />
+  },
+}
+
+/** An update of the app, at the end of the status bar. */
+export const UpdateReady: Story = {
+  render: function Render(args) {
+    const [updates] = useState(() => sampleUpdates())
+    return <SampleWorkbench {...args} updates={updates} />
+  },
+}
+
+/**
+ * The browser panel: the command New browser tab opens a tab with an
+ * address bar over the area of its page, which a story does not show.
+ */
+export const Browser: Story = {
+  render: function Render(args) {
+    const [browser] = useState(() => sampleBrowser())
+    return <SampleWorkbench {...args} browser={browser} />
+  },
+}
+
+/**
+ * The command palette, which the screen capture opens with F1, with a text
+ * that filters the commands.
+ */
+export const CommandPalette: Story = { args: { repositories, expandedPaths } }
+
+/** The same palette in the light theme. */
+export const CommandPaletteLight: Story = {
+  args: { repositories, expandedPaths },
+  globals: { colorScheme: 'light' },
+}
 
 /** The same Explorer in the light theme. */
 export const ExplorerLight: Story = {

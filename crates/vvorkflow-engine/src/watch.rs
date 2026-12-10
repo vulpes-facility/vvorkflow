@@ -1,0 +1,535 @@
+//! The watch of the open worktrees (`docs/architecture.md`, "Files",
+//! "Changes"): one watch of the system for each worktree that a client
+//! watches, the changes of 100 ms in one change, and at most one change that
+//! waits for each worktree and each client.
+//!
+//! The watch leaves out the folders that git ignores and the `.git` entry,
+//! and follows no symbolic link. It watches the git data that git names:
+//! `HEAD`, the index, the references, and `packed-refs`, but not the objects.
+//! On Linux, each folder has a watch of its own, so that an ignored folder,
+//! such as `node_modules`, takes no watch of inotify; on macOS and Windows,
+//! one watch takes the whole worktree, and the engine leaves out the changes
+//! of the ignored folders.
+
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::path::{Component, Path, PathBuf};
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
+use std::sync::{Arc, Mutex, MutexGuard, Weak};
+use std::time::{Duration, Instant};
+
+use cap_std::fs::Dir;
+use notify::event::{CreateKind, ModifyKind, RemoveKind};
+use notify::{Event, EventKind, RecommendedWatcher, RecursiveMode, Watcher};
+
+use crate::same_folder;
+
+/// A client of the watches, such as one connection.
+pub type ClientId = u64;
+
+/// Tells a client that a change waits for it.
+pub type Waker = Arc<dyn Fn() + Send + Sync>;
+
+/// The most paths of one change: a change of more paths has none.
+pub const MAX_PATHS: usize = 256;
+
+/// The time in which the changes go into one change.
+const COLLECT: Duration = Duration::from_millis(100);
+
+/// A change of a worktree: the paths that changed, relative to the
+/// worktree with `/` between the names, or none when each path can be new.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Change {
+    pub worktree: String,
+    pub paths: Option<Vec<String>>,
+}
+
+/// The changed paths of a time, or each path.
+#[derive(Clone, Debug, Default)]
+struct Paths {
+    paths: BTreeSet<String>,
+    all: bool,
+}
+
+impl Paths {
+    fn add(&mut self, other: &Paths) {
+        if other.all {
+            self.all = true;
+        } else {
+            self.paths.extend(other.paths.iter().cloned());
+        }
+        if self.all || self.paths.len() > MAX_PATHS {
+            self.all = true;
+            self.paths.clear();
+        }
+    }
+}
+
+struct Client {
+    wake: Waker,
+    /// The worktrees that the client watches. A watch that the system starts
+    /// after an unwatch or the end of the client does not keep it.
+    wanted: BTreeSet<String>,
+    /// The change that waits for each worktree.
+    waiting: BTreeMap<String, Paths>,
+}
+
+#[derive(Default)]
+struct State {
+    clients: HashMap<ClientId, Client>,
+    /// The watched worktrees: their clients, and their watch, if the system
+    /// took it.
+    worktrees: HashMap<String, Watched>,
+}
+
+struct Watched {
+    clients: BTreeSet<ClientId>,
+    /// The watch of the system. Its drop ends the watch and its thread.
+    _watch: Option<Arc<Mutex<RecommendedWatcher>>>,
+}
+
+/// The watches of one engine.
+#[derive(Default)]
+pub struct Watches {
+    state: Arc<Mutex<State>>,
+}
+
+/// A worktree to watch.
+pub(crate) struct Spot {
+    /// The path of the worktree, as the protocol names it.
+    pub(crate) worktree: String,
+    pub(crate) root: PathBuf,
+    pub(crate) dir: Dir,
+    /// The git directory of the worktree, and the common directory of its
+    /// repository, for a worktree of git.
+    pub(crate) git: Option<(PathBuf, PathBuf)>,
+}
+
+fn lock(state: &Mutex<State>) -> MutexGuard<'_, State> {
+    state
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+impl Watches {
+    /// Adds a client to the watch of a worktree, and starts the watch of the
+    /// system for its first client. It is safe to repeat. A watch that the
+    /// system refuses goes to the log, and the client gets no change.
+    pub(crate) fn watch(&self, spot: Spot, client: ClientId, wake: Waker) {
+        {
+            let mut state = lock(&self.state);
+            let known = state.clients.entry(client).or_insert_with(|| Client {
+                wake: wake.clone(),
+                wanted: BTreeSet::new(),
+                waiting: BTreeMap::new(),
+            });
+            known.wake = wake;
+            known.wanted.insert(spot.worktree.clone());
+            if let Some(watched) = state.worktrees.get_mut(&spot.worktree) {
+                watched.clients.insert(client);
+                return;
+            }
+        }
+        // The start reads the git status and the folders: the other clients
+        // do not wait for it.
+        let worktree = spot.worktree.clone();
+        let watch = start(spot, Arc::downgrade(&self.state))
+            .map_err(|error| eprintln!("The system refuses the watch of {worktree}: {error}."))
+            .ok();
+        let mut state = lock(&self.state);
+        // The client can stop or end in the meantime: then the watch ends.
+        let wanted = state
+            .clients
+            .get(&client)
+            .is_some_and(|known| known.wanted.contains(&worktree));
+        if !wanted {
+            return;
+        }
+        // Another client can start the same watch in the meantime: then this
+        // one ends.
+        state
+            .worktrees
+            .entry(worktree)
+            .or_insert(Watched {
+                clients: BTreeSet::new(),
+                _watch: watch,
+            })
+            .clients
+            .insert(client);
+    }
+
+    /// Removes a client from the watch of a worktree, and ends the watch of
+    /// the system after its last client. It is safe to repeat.
+    pub fn unwatch(&self, worktree: &str, client: ClientId) {
+        let mut state = lock(&self.state);
+        if let Some(known) = state.clients.get_mut(&client) {
+            known.wanted.remove(worktree);
+            known.waiting.remove(worktree);
+        }
+        if let Some(watched) = state.worktrees.get_mut(worktree) {
+            watched.clients.remove(&client);
+            if watched.clients.is_empty() {
+                state.worktrees.remove(worktree);
+            }
+        }
+    }
+
+    /// Removes a client from each watch, as at the end of its connection.
+    pub fn forget(&self, client: ClientId) {
+        let mut state = lock(&self.state);
+        state.clients.remove(&client);
+        state.worktrees.retain(|_, watched| {
+            watched.clients.remove(&client);
+            !watched.clients.is_empty()
+        });
+    }
+
+    /// Takes the changes that wait for a client.
+    pub fn take(&self, client: ClientId) -> Vec<Change> {
+        let mut state = lock(&self.state);
+        let Some(known) = state.clients.get_mut(&client) else {
+            return Vec::new();
+        };
+        std::mem::take(&mut known.waiting)
+            .into_iter()
+            .map(|(worktree, paths)| Change {
+                worktree,
+                paths: (!paths.all).then(|| paths.paths.into_iter().collect()),
+            })
+            .collect()
+    }
+}
+
+/// Gives the paths to each client of the worktree, and tells it, with no
+/// wait for a client.
+fn deliver(state: &Mutex<State>, worktree: &str, paths: &Paths) {
+    let mut state = lock(state);
+    let State { clients, worktrees } = &mut *state;
+    let Some(watched) = worktrees.get(worktree) else {
+        return;
+    };
+    for id in &watched.clients {
+        if let Some(client) = clients.get_mut(id) {
+            client
+                .waiting
+                .entry(worktree.to_owned())
+                .or_default()
+                .add(paths);
+            (client.wake)();
+        }
+    }
+}
+
+/// Starts the watch of the system of a worktree, and the thread that
+/// collects its changes.
+fn start(spot: Spot, state: Weak<Mutex<State>>) -> notify::Result<Arc<Mutex<RecommendedWatcher>>> {
+    let (send, events) = mpsc::channel();
+    let watcher = Arc::new(Mutex::new(RecommendedWatcher::new(
+        move |event| {
+            let _ = send.send(event);
+        },
+        notify::Config::default(),
+    )?));
+    let mut sight = Sight {
+        ignored: ignored(&spot),
+        spot,
+        watched: BTreeSet::new(),
+    };
+    {
+        let mut system = watcher
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        sight.watch_all(&mut system)?;
+    }
+    let weak = Arc::downgrade(&watcher);
+    std::thread::spawn(move || collect(&mut sight, &events, &weak, &state));
+    Ok(watcher)
+}
+
+/// What the watch of one worktree sees.
+struct Sight {
+    spot: Spot,
+    /// The folders that git ignores, relative to the worktree.
+    ignored: BTreeSet<String>,
+    /// The folders with a watch of their own, on Linux.
+    watched: BTreeSet<PathBuf>,
+}
+
+/// The folders that git ignores in a worktree: the ignored paths that end
+/// with `/` in its status.
+fn ignored(spot: &Spot) -> BTreeSet<String> {
+    let Some((git_dir, _)) = &spot.git else {
+        return BTreeSet::new();
+    };
+    crate::git::status(git_dir, &spot.root)
+        .map(|changes| {
+            changes
+                .into_iter()
+                .filter(|change| change.status == vvorkflow_protocol::GitStatus::Ignored)
+                .filter_map(|change| change.path.strip_suffix('/').map(str::to_owned))
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// The path relative to a folder, with `/` between the names, or none for
+/// a path outside it.
+fn relative(path: &Path, folder: &Path) -> Option<String> {
+    let rest = path.strip_prefix(folder).ok()?;
+    let names: Option<Vec<&str>> = rest
+        .components()
+        .map(|part| match part {
+            Component::Normal(name) => name.to_str(),
+            _ => None,
+        })
+        .collect();
+    Some(names?.join("/"))
+}
+
+/// What one event of the system tells.
+enum Seen {
+    Nothing,
+    Path(String),
+    /// Each path can be new; `folder` is a new folder, and `rules` an ignore
+    /// rule that changed.
+    All {
+        folder: Option<PathBuf>,
+        rules: bool,
+    },
+}
+
+impl Sight {
+    fn is_ignored(&self, path: &str) -> bool {
+        path == ".git"
+            || path.starts_with(".git/")
+            || self
+                .ignored
+                .iter()
+                .any(|folder| path == folder || path.starts_with(&format!("{folder}/")))
+    }
+
+    /// Starts the watches of the worktree and of its git data.
+    fn watch_all(&mut self, system: &mut RecommendedWatcher) -> notify::Result<()> {
+        if cfg!(target_os = "linux") {
+            self.watch_folders(system, "")?;
+        } else {
+            system.watch(&self.spot.root, RecursiveMode::Recursive)?;
+        }
+        if let Some((git_dir, common)) = &self.spot.git {
+            system.watch(git_dir, RecursiveMode::NonRecursive)?;
+            if common != git_dir {
+                system.watch(common, RecursiveMode::NonRecursive)?;
+            }
+            let refs = common.join("refs");
+            if refs.is_dir() {
+                system.watch(&refs, RecursiveMode::Recursive)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// On Linux, watches a folder of the worktree and each folder in it that
+    /// git does not ignore, through the handle, with no link.
+    fn watch_folders(
+        &mut self,
+        system: &mut RecommendedWatcher,
+        folder: &str,
+    ) -> notify::Result<()> {
+        if self.is_ignored(folder) && !folder.is_empty() {
+            return Ok(());
+        }
+        let path = self.spot.root.join(folder);
+        if self.watched.insert(path.clone()) {
+            system.watch(&path, RecursiveMode::NonRecursive)?;
+        }
+        let entries = if folder.is_empty() {
+            self.spot.dir.entries()
+        } else {
+            self.spot.dir.read_dir(folder)
+        };
+        let Ok(entries) = entries else {
+            return Ok(());
+        };
+        let mut folders = Vec::new();
+        for entry in entries.flatten() {
+            let is_folder = entry.file_type().is_ok_and(|kind| kind.is_dir());
+            if let (true, Ok(name)) = (is_folder, entry.file_name().into_string()) {
+                folders.push(if folder.is_empty() {
+                    name
+                } else {
+                    format!("{folder}/{name}")
+                });
+            }
+        }
+        for inner in folders {
+            self.watch_folders(system, &inner)?;
+        }
+        Ok(())
+    }
+
+    fn see(&self, event: &Event) -> Vec<Seen> {
+        if event.need_rescan() {
+            return vec![Seen::All {
+                folder: None,
+                rules: true,
+            }];
+        }
+        if matches!(event.kind, EventKind::Access(_)) {
+            return Vec::new();
+        }
+        event
+            .paths
+            .iter()
+            .map(|path| self.see_path(&event.kind, path))
+            .collect()
+    }
+
+    fn see_path(&self, kind: &EventKind, path: &Path) -> Seen {
+        let all = |folder, rules| Seen::All { folder, rules };
+        // The git data that git names: a change there can change each status.
+        if let Some((git_dir, common)) = &self.spot.git {
+            let in_git = relative(path, git_dir);
+            let in_common = relative(path, common);
+            let named = |name: &Option<String>, names: &[&str]| {
+                name.as_deref().is_some_and(|name| names.contains(&name))
+            };
+            if named(&in_git, &["HEAD", "index"])
+                || named(&in_common, &["HEAD", "packed-refs"])
+                || in_common
+                    .as_deref()
+                    .is_some_and(|name| name == "refs" || name.starts_with("refs/"))
+            {
+                return all(None, false);
+            }
+            if named(&in_common, &["info/exclude"]) {
+                return all(None, true);
+            }
+            if in_git.is_some() || in_common.is_some() {
+                return Seen::Nothing;
+            }
+        }
+        let Some(name) = relative(path, &self.spot.root) else {
+            return Seen::Nothing;
+        };
+        if name.is_empty() {
+            return all(None, true);
+        }
+        if self.is_ignored(&name) {
+            return Seen::Nothing;
+        }
+        if name == ".gitignore" || name.ends_with("/.gitignore") {
+            return all(None, true);
+        }
+        let is_folder = || std::fs::symlink_metadata(path).is_ok_and(|data| data.is_dir());
+        match kind {
+            EventKind::Create(CreateKind::Folder) => all(Some(path.to_owned()), false),
+            EventKind::Remove(RemoveKind::Folder) => all(None, false),
+            // A rename or an event of no kind of a folder, or of a path that
+            // is gone and that can have been a folder.
+            EventKind::Create(_)
+            | EventKind::Remove(RemoveKind::Any | RemoveKind::Other)
+            | EventKind::Modify(ModifyKind::Name(_)) => {
+                if is_folder() {
+                    all(Some(path.to_owned()), false)
+                } else if matches!(kind, EventKind::Create(_)) || path.exists() {
+                    Seen::Path(name)
+                } else {
+                    all(None, false)
+                }
+            }
+            _ => Seen::Path(name),
+        }
+    }
+}
+
+/// Collects the changes of each time of [`COLLECT`], and gives them to the
+/// clients, until the watch ends.
+fn collect(
+    sight: &mut Sight,
+    events: &Receiver<notify::Result<Event>>,
+    watcher: &Weak<Mutex<RecommendedWatcher>>,
+    state: &Weak<Mutex<State>>,
+) {
+    while let Ok(first) = events.recv() {
+        let mut paths = Paths::default();
+        let mut folders = Vec::new();
+        let mut rules = false;
+        let mut take = |event: notify::Result<Event>| {
+            // A watch that lost events: each path can be new.
+            let Ok(event) = event else {
+                paths.add(&Paths {
+                    all: true,
+                    ..Paths::default()
+                });
+                return;
+            };
+            for seen in sight.see(&event) {
+                match seen {
+                    Seen::Nothing => {}
+                    Seen::Path(path) => paths.add(&Paths {
+                        paths: BTreeSet::from([path]),
+                        all: false,
+                    }),
+                    Seen::All {
+                        folder,
+                        rules: changed,
+                    } => {
+                        paths.add(&Paths {
+                            all: true,
+                            ..Paths::default()
+                        });
+                        folders.extend(folder);
+                        rules |= changed;
+                    }
+                }
+            }
+        };
+        take(first);
+        let deadline = Instant::now() + COLLECT;
+        loop {
+            let left = deadline.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                break;
+            }
+            match events.recv_timeout(left) {
+                Ok(event) => take(event),
+                Err(RecvTimeoutError::Timeout) => break,
+                Err(RecvTimeoutError::Disconnected) => return,
+            }
+        }
+        if rules {
+            sight.ignored = ignored(&sight.spot);
+        }
+        // New folders, and folders that git no longer ignores, get watches.
+        if cfg!(target_os = "linux") && (rules || !folders.is_empty()) {
+            let Some(watcher) = watcher.upgrade() else {
+                return;
+            };
+            let mut system = watcher
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            if rules {
+                let _ = sight.watch_folders(&mut system, "");
+            } else {
+                for folder in &folders {
+                    if let Some(name) = relative(folder, &sight.spot.root) {
+                        let _ = sight.watch_folders(&mut system, &name);
+                    }
+                }
+            }
+        }
+        // A worktree whose path no longer leads to its handle can be another.
+        if !same_folder(&sight.spot.dir, &sight.spot.root) {
+            paths.add(&Paths {
+                all: true,
+                ..Paths::default()
+            });
+        }
+        if !paths.all && paths.paths.is_empty() {
+            continue;
+        }
+        let Some(state) = state.upgrade() else {
+            return;
+        };
+        deliver(&state, &sight.spot.worktree, &paths);
+    }
+}

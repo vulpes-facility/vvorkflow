@@ -8,6 +8,7 @@ import {
   type ExplorerRepository,
   type ExplorerSource,
   type GitStatus,
+  type SearchMatch,
 } from '../src/pages/workbench'
 
 /** A sample file or folder: the whole tree at once, as the engine never sends it. */
@@ -166,28 +167,132 @@ export function sampleRepositories(
 /**
  * A source that serves the samples as the engine would: one folder at a time,
  * and the changed paths of a worktree. A folder whose files are all ignored is
- * one ignored path that ends with `/`, as git reports it.
+ * one ignored path that ends with `/`, as git reports it. It changes the
+ * entries of a copy of the samples, and refuses a name that is there, as the
+ * engine does.
  *
  * The id stays the same for new samples, so the queries keep their answers
  * until they read again.
  */
-export function sampleSource(samples: SampleRepository[]): ExplorerSource {
+export function sampleSource(
+  original: SampleRepository[],
+  read?: (worktree: string, path: string) => Promise<{ text: string }>,
+): ExplorerSource {
+  const samples = structuredClone(original)
   const worktree = (path: string) =>
     samples
       .flatMap((sample) => sample.worktrees)
       .find((candidate) => candidate.path === path)
+  /** The entries of a folder, or none for a folder that is not there. */
+  const entriesOf = (path: string, relative: string) => {
+    let entries = worktree(path)?.children
+    for (const name of relative.split('/').filter(Boolean)) {
+      const next = entries?.find((entry) => entry.name === name)
+      entries = next?.kind === 'folder' ? next.children : undefined
+    }
+    return entries
+  }
+  const split = (relative: string) => {
+    const slash = relative.lastIndexOf('/')
+    return slash < 0
+      ? { parent: '', name: relative }
+      : { parent: relative.slice(0, slash), name: relative.slice(slash + 1) }
+  }
+  /** The folder of a new entry, which has no entry of that name. */
+  const place = (path: string, relative: string) => {
+    const { parent, name } = split(relative)
+    const entries = entriesOf(path, parent)
+    if (!entries) throw new Error(`${parent} does not exist.`)
+    if (entries.some((entry) => entry.name === name))
+      throw new Error(`${relative} is there already.`)
+    return { entries, name }
+  }
+  const take = (path: string, relative: string) => {
+    const { parent, name } = split(relative)
+    const entries = entriesOf(path, parent)
+    const index = entries?.findIndex((entry) => entry.name === name) ?? -1
+    if (!entries || index < 0) throw new Error(`${relative} does not exist.`)
+    return entries.splice(index, 1)[0]!
+  }
+  const change = (action: () => void) =>
+    new Promise<void>((resolve) => {
+      action()
+      resolve()
+    })
+  /** The paths of the files of a worktree, in the order of the tree. */
+  const filesOf = (entries: SampleEntry[], prefix = ''): string[] =>
+    entries.flatMap((entry) =>
+      entry.kind === 'file'
+        ? [prefix + entry.name]
+        : filesOf(entry.children, `${prefix}${entry.name}/`),
+    )
+  /** The search of the engine, on the texts of `read`, with no limit. */
+  const searchText: ExplorerSource['searchText'] = async (
+    path,
+    query,
+    { matchCase, wholeWord, regex },
+  ) => {
+    let pattern = regex ? query : query.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+    if (wholeWord) pattern = `\\b(?:${pattern})\\b`
+    let matcher: RegExp
+    try {
+      matcher = new RegExp(pattern, matchCase ? 'g' : 'gi')
+    } catch (error) {
+      throw new Error(`The query is not a valid expression: ${String(error)}`)
+    }
+    const matches: SearchMatch[] = []
+    for (const file of filesOf(worktree(path)?.children ?? [])) {
+      const text = await read!(path, file).then(
+        ({ text }) => text,
+        () => '',
+      )
+      text.split('\n').forEach((line, index) => {
+        for (const found of line.matchAll(matcher)) {
+          if (!found[0]) continue
+          matches.push({
+            path: file,
+            line: index + 1,
+            column: found.index,
+            preview: line,
+            start: found.index,
+            length: found[0].length,
+          })
+        }
+      })
+    }
+    return { matches, truncated: false }
+  }
   return {
     id: 'sample',
-    listDirectory: (path, relative) => {
-      let entries = worktree(path)?.children ?? []
-      for (const name of relative.split('/').filter(Boolean)) {
-        const next = entries.find((entry) => entry.name === name)
-        entries = next?.kind === 'folder' ? next.children : []
-      }
-      return Promise.resolve(
-        entries.map(({ name, kind }): DirectoryItem => ({ name, kind })),
-      )
-    },
+    searchText: read && searchText,
+    listDirectory: (path, relative) =>
+      Promise.resolve(
+        (entriesOf(path, relative) ?? []).map(
+          ({ name, kind }): DirectoryItem => ({
+            name,
+            kind,
+          }),
+        ),
+      ),
+    createFile: (path, relative) =>
+      change(() => {
+        const { entries, name } = place(path, relative)
+        entries.push(file(`${path}/${relative}`, name, 'untracked'))
+      }),
+    createDirectory: (path, relative) =>
+      change(() => {
+        const { entries, name } = place(path, relative)
+        entries.push(folder(`${path}/${relative}`, name, []))
+      }),
+    renameEntry: (path, from, to) =>
+      change(() => {
+        const { entries, name } = place(path, to)
+        entries.push({ ...take(path, from), name })
+      }),
+    deleteEntry: (path, relative) =>
+      change(() => {
+        take(path, relative)
+      }),
     readStatus: (path) => {
       const changes: ChangedItem[] = []
       const walk = (entries: SampleEntry[], prefix: string) => {

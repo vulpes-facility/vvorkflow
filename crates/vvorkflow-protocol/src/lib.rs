@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 
 /// The version of this protocol. It changes at each change that an older
 /// client or engine cannot read, also a new method.
-pub const PROTOCOL_VERSION: u32 = 2;
+pub const PROTOCOL_VERSION: u32 = 3;
 
 /// A request to the engine: its method, and its params.
 #[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
@@ -34,6 +34,61 @@ pub enum Request {
     /// Answers each [`ChangedPath`] of the worktree.
     #[serde(rename = "git.status")]
     ReadStatus(ReadStatus),
+    /// Starts a terminal session. Answers its [`SessionInfo`].
+    #[serde(rename = "session.create")]
+    CreateSession(CreateSession),
+    /// Answers each [`SessionInfo`], in the order of their start.
+    #[serde(rename = "session.list")]
+    ListSessions(ListSessions),
+    /// Attaches the connection to a session: the screen comes, then the
+    /// output. Answers its [`SessionInfo`].
+    #[serde(rename = "session.attach")]
+    AttachSession(SessionRef),
+    /// Detaches the connection from a session, which continues. Answers [`Done`].
+    #[serde(rename = "session.detach")]
+    DetachSession(SessionRef),
+    /// Sends input to the program of a session. Answers [`Done`] when the
+    /// input is in the queue of the session.
+    #[serde(rename = "session.write")]
+    WriteSession(WriteSession),
+    /// Changes the size of a session. Answers [`Done`].
+    #[serde(rename = "session.resize")]
+    ResizeSession(ResizeSession),
+    /// Ends a session as the close of a terminal window does. Answers [`Done`].
+    #[serde(rename = "session.kill")]
+    KillSession(SessionRef),
+    /// Answers the [`FileText`] of a file.
+    #[serde(rename = "file.read")]
+    ReadFile(ReadFile),
+    /// Writes a file. Answers its new [`FileVersion`].
+    #[serde(rename = "file.write")]
+    WriteFile(WriteFile),
+    /// Answers the [`FileText`] of a file in the commit `HEAD`.
+    #[serde(rename = "git.show")]
+    ShowFile(ShowFile),
+    /// Answers a [`FileRange`]: a part of a file of each size.
+    #[serde(rename = "file.readRange")]
+    ReadRange(ReadRange),
+    /// Makes a folder. Answers [`Done`].
+    #[serde(rename = "directory.create")]
+    CreateDirectory(CreateDirectory),
+    /// Gives an entry a new path in its worktree. Answers [`Done`].
+    #[serde(rename = "entry.rename")]
+    RenameEntry(RenameEntry),
+    /// Moves an entry to the trash. Answers [`Done`].
+    #[serde(rename = "entry.delete")]
+    DeleteEntry(DeleteEntry),
+    /// The connection watches an open worktree: each change of it comes as
+    /// the event `worktree.changed`. Answers [`Done`] when the engine
+    /// watches it, so a read after the answer loses no change.
+    #[serde(rename = "worktree.watch")]
+    WatchWorktree(WorktreeRef),
+    /// The connection no longer watches a worktree. Answers [`Done`].
+    #[serde(rename = "worktree.unwatch")]
+    UnwatchWorktree(WorktreeRef),
+    /// Finds a text in the files of a worktree. Answers a [`SearchResult`].
+    #[serde(rename = "search.text")]
+    SearchText(SearchText),
     /// Stops the engine process. Answers [`Done`], then the process stops.
     /// It is valid before `hello`, and its shape never changes, so that each
     /// app can stop an engine of an older version.
@@ -75,6 +130,12 @@ pub enum Response {
     Repository(Repository),
     Entries(Vec<DirectoryEntry>),
     Status(Vec<ChangedPath>),
+    Session(SessionInfo),
+    Sessions(Vec<SessionInfo>),
+    Text(FileText),
+    Version(FileVersion),
+    Range(FileRange),
+    Search(SearchResult),
     Done(Done),
 }
 
@@ -94,10 +155,14 @@ pub struct Welcome {
     pub root: String,
 }
 
-/// Stops the engine process.
-#[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
+/// Stops the engine process. An engine with sessions refuses it, unless
+/// `force` is true: then it ends all the sessions first.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
-pub struct Shutdown {}
+pub struct Shutdown {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub force: Option<bool>,
+}
 
 /// The answer of a request that has no value.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -219,6 +284,362 @@ pub enum GitStatus {
     Ignored,
 }
 
+/// Starts a terminal session: the shell of the user, in a pseudo-terminal of
+/// this size.
+#[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct CreateSession {
+    /// 2 to 500.
+    pub columns: u16,
+    /// 1 to 200.
+    pub rows: u16,
+    /// The open worktree where the shell starts. None is the projects root.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub worktree: Option<String>,
+}
+
+/// Lists the terminal sessions.
+#[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct ListSessions {}
+
+/// Names a terminal session.
+#[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct SessionRef {
+    /// The id of the session: 16 lowercase hexadecimal digits.
+    pub session: String,
+}
+
+/// Input for the program of a session.
+#[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct WriteSession {
+    pub session: String,
+    /// The input bytes in Base64 (RFC 4648, with padding).
+    pub data: String,
+}
+
+/// A new size of a session.
+#[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct ResizeSession {
+    pub session: String,
+    pub columns: u16,
+    pub rows: u16,
+}
+
+/// A terminal session.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct SessionInfo {
+    pub id: String,
+    /// The last title that the program set, or the name of the shell program.
+    pub title: String,
+    /// The absolute path of the folder where the shell started.
+    pub folder: String,
+    pub columns: u16,
+    pub rows: u16,
+}
+
+/// A message that the engine sends without a request, to the clients that
+/// watch its subject, as a text frame. The app core also sends
+/// `connection.closed` to the web UI; the engine never sends it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "event", content = "params")]
+pub enum Event {
+    /// The size of a session changed. The output after it is for this size.
+    #[serde(rename = "session.resized")]
+    SessionResized(SessionResized),
+    /// A session ended. Nothing of the session comes after it.
+    #[serde(rename = "session.ended")]
+    SessionEnded(SessionEnded),
+    /// Files of a watched worktree changed.
+    #[serde(rename = "worktree.changed")]
+    WorktreeChanged(WorktreeChanged),
+    /// The connection of the app core to the engine ended.
+    #[serde(rename = "connection.closed")]
+    ConnectionClosed(ConnectionClosed),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct SessionResized {
+    pub session: String,
+    pub columns: u16,
+    pub rows: u16,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct SessionEnded {
+    pub session: String,
+    /// The exit code of the shell: 0 to 4,294,967,295, or none.
+    pub exit_code: Option<u32>,
+    /// The signal that ended the shell, or none. Always none on Windows.
+    pub signal: Option<i32>,
+}
+
+/// The changes of a watched worktree, in 100 ms or more.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct WorktreeChanged {
+    /// The absolute path of the worktree, as `folder.open` answered it.
+    pub worktree: String,
+    /// At most 256 changed paths, relative to the worktree, with `/` between
+    /// the names; or none, when each path of the worktree can be new.
+    pub paths: Option<Vec<String>>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct ConnectionClosed {}
+
+/// The kinds of the binary frames of the terminal output.
+pub const FRAME_OUTPUT: u8 = 0;
+pub const FRAME_SCREEN: u8 = 1;
+/// The bytes of a session id in a binary frame.
+pub const SESSION_ID_LENGTH: usize = 16;
+
+/// A binary frame of a session: byte 0 is the kind, and bytes 1 to 16 are the
+/// session id. An output frame has the next bytes of the program; a screen
+/// frame has the columns and the rows as big-endian numbers, then the screen
+/// bytes.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Frame<'a> {
+    Output {
+        session: &'a str,
+        bytes: &'a [u8],
+    },
+    Screen {
+        session: &'a str,
+        columns: u16,
+        rows: u16,
+        bytes: &'a [u8],
+    },
+}
+
+impl<'a> Frame<'a> {
+    /// The bytes of the frame. A session id is always 16 ASCII characters.
+    pub fn encode(&self) -> Vec<u8> {
+        let (kind, session, bytes) = match self {
+            Frame::Output { session, bytes } => (FRAME_OUTPUT, session, bytes),
+            Frame::Screen { session, bytes, .. } => (FRAME_SCREEN, session, bytes),
+        };
+        let mut out = Vec::with_capacity(1 + SESSION_ID_LENGTH + 4 + bytes.len());
+        out.push(kind);
+        out.extend_from_slice(session.as_bytes());
+        if let Frame::Screen { columns, rows, .. } = self {
+            out.extend_from_slice(&columns.to_be_bytes());
+            out.extend_from_slice(&rows.to_be_bytes());
+        }
+        out.extend_from_slice(bytes);
+        out
+    }
+
+    /// Reads a frame, or none for bytes that are not a frame.
+    pub fn decode(data: &'a [u8]) -> Option<Frame<'a>> {
+        let (&kind, rest) = data.split_first()?;
+        if rest.len() < SESSION_ID_LENGTH {
+            return None;
+        }
+        let (session, rest) = rest.split_at(SESSION_ID_LENGTH);
+        let session = std::str::from_utf8(session).ok()?;
+        match kind {
+            FRAME_OUTPUT => Some(Frame::Output {
+                session,
+                bytes: rest,
+            }),
+            FRAME_SCREEN if rest.len() >= 4 => Some(Frame::Screen {
+                session,
+                columns: u16::from_be_bytes([rest[0], rest[1]]),
+                rows: u16::from_be_bytes([rest[2], rest[3]]),
+                bytes: &rest[4..],
+            }),
+            _ => None,
+        }
+    }
+}
+
+/// Reads a text file of a worktree.
+#[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct ReadFile {
+    /// The absolute path of the worktree, as `folder.open` answered it.
+    pub worktree: String,
+    /// The file, relative to the worktree, with `/` between the names.
+    pub path: String,
+}
+
+/// The text of a file, and its version.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct FileText {
+    /// The bytes of the file as UTF-8, with nothing changed: the line endings
+    /// and a byte order mark stay.
+    pub text: String,
+    /// The SHA-256 of the bytes, as 64 lowercase hexadecimal characters.
+    pub version: String,
+}
+
+/// Writes the text of a file of a worktree.
+#[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct WriteFile {
+    /// The absolute path of the worktree, as `folder.open` answered it.
+    pub worktree: String,
+    /// The file, relative to the worktree, with `/` between the names.
+    pub path: String,
+    pub text: String,
+    /// The version of the file that the text replaces. With none, the engine
+    /// makes a new file, and refuses a name that is there.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expected: Option<String>,
+}
+
+/// The version of a file after a write.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct FileVersion {
+    /// The SHA-256 of the bytes, as 64 lowercase hexadecimal characters.
+    pub version: String,
+}
+
+/// Reads the text of a file in the commit `HEAD` of its worktree, for the
+/// diff.
+#[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct ShowFile {
+    /// The absolute path of the worktree, as `folder.open` answered it.
+    pub worktree: String,
+    /// The file, relative to the worktree, with `/` between the names.
+    pub path: String,
+}
+
+/// The largest part of a file that one `file.readRange` answers: 1 MiB.
+pub const MAX_RANGE: u32 = 1024 * 1024;
+
+/// The largest offset and size of a file in the protocol, which a number of
+/// JSON keeps exact: 2^53 − 1.
+pub const MAX_OFFSET: u64 = (1 << 53) - 1;
+
+/// Reads a part of a regular file of a worktree, of each size, for a viewer
+/// of images, videos, and sounds.
+#[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct ReadRange {
+    /// The absolute path of the worktree, as `folder.open` answered it.
+    pub worktree: String,
+    /// The file, relative to the worktree, with `/` between the names.
+    pub path: String,
+    /// The first byte of the part, at most 2^53 − 1.
+    pub offset: u64,
+    /// The largest number of bytes of the part, from 0 to 1,048,576.
+    pub length: u32,
+    /// The revision of an earlier read. The engine refuses the read when the
+    /// file has another one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub revision: Option<String>,
+}
+
+/// A part of a file, its size, and its revision.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct FileRange {
+    /// The bytes of the part, in Base64 (RFC 4648, with padding).
+    pub data: String,
+    /// The size of the file.
+    pub size: u64,
+    /// An opaque text that changes when the file is another file, has
+    /// another size, or has another time of change.
+    pub revision: String,
+}
+
+/// Makes a folder in a worktree.
+#[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct CreateDirectory {
+    /// The absolute path of the worktree, as `folder.open` answered it.
+    pub worktree: String,
+    /// The new folder, relative to the worktree, with `/` between the names.
+    pub path: String,
+}
+
+/// Gives a file, a folder, or a symbolic link a new path in its worktree.
+#[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct RenameEntry {
+    /// The absolute path of the worktree, as `folder.open` answered it.
+    pub worktree: String,
+    /// The entry, relative to the worktree.
+    pub from: String,
+    /// The new path, relative to the worktree.
+    pub to: String,
+}
+
+/// Finds a text in the files of an open worktree that git does not ignore.
+#[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct SearchText {
+    /// The absolute path of the worktree, as `folder.open` answered it.
+    pub worktree: String,
+    /// 1 to 1,000 characters.
+    pub query: String,
+    /// Whether the letter case counts.
+    pub match_case: bool,
+    /// Whether a match is a whole word.
+    pub whole_word: bool,
+    /// Whether the query is a regular expression of the Rust crate `regex`.
+    pub regex: bool,
+}
+
+/// The matches of a search, in the order of the paths and the lines.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct SearchResult {
+    pub matches: Vec<SearchMatch>,
+    /// Whether the engine stopped at its limit of matches or of files.
+    pub truncated: bool,
+}
+
+/// One match of a search. Each column, start, and length counts UTF-16 code
+/// units.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct SearchMatch {
+    /// The file, relative to the worktree, with `/` between the names.
+    pub path: String,
+    /// The line, from 1.
+    pub line: u32,
+    /// The column of the match in the line, from 0.
+    pub column: u32,
+    /// A part of the line, with at most 200 characters on each side of the
+    /// match.
+    pub preview: String,
+    /// The start of the match in the preview.
+    pub start: u32,
+    pub length: u32,
+}
+
+/// Names an open worktree.
+#[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct WorktreeRef {
+    /// The absolute path of the worktree, as `folder.open` answered it.
+    pub worktree: String,
+}
+
+/// Moves a file, a folder, or a symbolic link to the trash of the machine of
+/// the engine.
+#[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct DeleteEntry {
+    /// The absolute path of the worktree, as `folder.open` answered it.
+    pub worktree: String,
+    /// The entry, relative to the worktree.
+    pub path: String,
+}
+
 /// A refused or failed request.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
@@ -232,8 +653,14 @@ pub struct EngineError {
 /// `permissionDenied`, the path is outside the roots that the engine can
 /// reach; `invalidArgument`, the request is not valid, for example a relative
 /// path; `failedPrecondition`, the state does not let the request occur, for
-/// example git is missing. The variants have no doc comments of their own,
-/// so that the schema keeps them as one plain enum.
+/// example git is missing; `conflict`, the state is not the state that the
+/// client read, for example a file changed after its read; `notText`, the
+/// file is not text; `tooLarge`, the file is larger than the limit of the
+/// request; `otherEngine`, an engine of another protocol version has
+/// terminal sessions and does not stop, so the app starts no engine until the
+/// user stops that one (only the app core answers it). The variants have no
+/// doc comments of their own, so that the schema keeps them as one plain
+/// enum.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub enum ErrorCode {
@@ -241,6 +668,10 @@ pub enum ErrorCode {
     PermissionDenied,
     InvalidArgument,
     FailedPrecondition,
+    Conflict,
+    NotText,
+    TooLarge,
+    OtherEngine,
 }
 
 /// The JSON Schema of each type that the web UI sends or reads, in one document,
@@ -267,6 +698,26 @@ pub fn schema() -> schemars::Schema {
         directory_entry: DirectoryEntry,
         read_status: ReadStatus,
         changed_path: ChangedPath,
+        create_session: CreateSession,
+        list_sessions: ListSessions,
+        session_ref: SessionRef,
+        write_session: WriteSession,
+        resize_session: ResizeSession,
+        session_info: SessionInfo,
+        event: Event,
+        read_file: ReadFile,
+        write_file: WriteFile,
+        show_file: ShowFile,
+        file_text: FileText,
+        file_version: FileVersion,
+        read_range: ReadRange,
+        file_range: FileRange,
+        create_directory: CreateDirectory,
+        rename_entry: RenameEntry,
+        delete_entry: DeleteEntry,
+        worktree_ref: WorktreeRef,
+        search_text: SearchText,
+        search_result: SearchResult,
         engine_error: EngineError,
     }
     let mut schema = schemars::generate::SchemaSettings::draft2020_12()
@@ -329,6 +780,49 @@ mod tests {
                 result: json!([])
             }
         );
+    }
+
+    /// The frames have the bytes of the architecture, and read back.
+    #[test]
+    fn the_frames_have_the_shape_of_the_architecture() {
+        let session = "5f0c2a9e41b7d386";
+        let output = Frame::Output {
+            session,
+            bytes: b"ls\r\n",
+        };
+        let bytes = output.encode();
+        assert_eq!(bytes[0], 0);
+        assert_eq!(&bytes[1..17], session.as_bytes());
+        assert_eq!(&bytes[17..], b"ls\r\n");
+        assert_eq!(Frame::decode(&bytes), Some(output));
+        let screen = Frame::Screen {
+            session,
+            columns: 300,
+            rows: 2,
+            bytes: b"x",
+        };
+        let bytes = screen.encode();
+        assert_eq!(&bytes[17..21], &[1, 44, 0, 2]);
+        assert_eq!(Frame::decode(&bytes), Some(screen));
+        assert_eq!(Frame::decode(b"\x01short"), None);
+        let ended = Event::SessionEnded(SessionEnded {
+            session: session.to_owned(),
+            exit_code: Some(0),
+            signal: None,
+        });
+        assert_eq!(
+            serde_json::to_value(&ended).unwrap(),
+            json!({"event": "session.ended", "params": {"session": session, "exitCode": 0, "signal": null}})
+        );
+        // The shape of `shutdown` never changes.
+        let shutdown: ClientMessage = serde_json::from_value(
+            json!({"id": 1, "method": "shutdown", "params": {"force": true}}),
+        )
+        .unwrap();
+        assert!(matches!(
+            shutdown.request,
+            Request::Shutdown(Shutdown { force: Some(true) })
+        ));
     }
 
     /// The committed schema MUST match the types; the TypeScript client is

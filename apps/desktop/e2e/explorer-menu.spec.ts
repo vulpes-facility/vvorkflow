@@ -1,0 +1,109 @@
+import AxeBuilder from '@axe-core/playwright'
+import { expect, test, type Page } from '@playwright/test'
+
+// The menu of a row of the Explorer: new files and folders, renames, and
+// the trash (docs/architecture.md, "Files", "Entries").
+const story = (id: string) =>
+  `/iframe.html?id=screens-workbench--${id}&viewMode=story&globals=a11y.manual:!true`
+
+const row = (page: Page, name: RegExp) => page.getByRole('treeitem', { name })
+
+/** Opens the menu of a row with the keyboard. */
+async function menuOf(page: Page, name: RegExp) {
+  await row(page, name).focus()
+  await page.keyboard.press('Shift+F10')
+  const menu = page.getByRole('menu')
+  await expect(menu).toBeVisible()
+  return menu
+}
+
+test('a right click on a file opens its menu, which renames the file', async ({
+  page,
+}, testInfo) => {
+  await page.goto(story('explorer'))
+  await row(page, /^scratch\.md/).click({ button: 'right' })
+  const menu = page.getByRole('menu')
+  await expect(menu.getByRole('menuitem')).toHaveText([
+    'New file…',
+    'New folder…',
+    'Rename…',
+    'Move to trash',
+  ])
+  const results = await new AxeBuilder({ page })
+    .include('[role="menu"]')
+    .withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa'])
+    .analyze()
+  expect(results.violations.map(({ id }) => id)).toEqual([])
+  await page.screenshot({
+    path: `screens/${testInfo.project.name}/explorer-menu.png`,
+  })
+
+  await menu.getByRole('menuitem', { name: 'Rename…' }).click()
+  const dialog = page.getByRole('dialog', { name: 'Rename scratch.md' })
+  const name = dialog.getByRole('textbox', { name: 'Name' })
+  await expect(name).toBeFocused()
+  // The part before the extension is selected, so typing keeps `.md`.
+  await page.keyboard.type('notes')
+  await expect(name).toHaveValue('notes.md')
+  await page.keyboard.press('Enter')
+  await expect(dialog).toBeHidden()
+  await expect(row(page, /^notes\.md/)).toBeFocused()
+  await expect(row(page, /^scratch\.md/)).toHaveCount(0)
+})
+
+test('the menu of a worktree makes a folder, and a name that is there stays in the dialog', async ({
+  page,
+}) => {
+  await page.goto(story('explorer'))
+  const menu = await menuOf(page, /^feat\/terminal-tabs/)
+  // A worktree itself is not renamed or deleted.
+  await expect(menu.getByRole('menuitem')).toHaveText([
+    'New file…',
+    'New folder…',
+  ])
+  await menu.getByRole('menuitem', { name: 'New folder…' }).click()
+  const dialog = page.getByRole('dialog', { name: 'New folder' })
+  await expect(dialog.getByRole('textbox', { name: 'Name' })).toBeFocused()
+  await page.keyboard.type('dist')
+  await page.keyboard.press('Enter')
+  await expect(dialog.getByRole('button', { name: 'Name error' })).toBeVisible()
+  await dialog.getByRole('textbox', { name: 'Name' }).fill('docs')
+  await page.keyboard.press('Enter')
+  await expect(dialog).toBeHidden()
+  await expect(row(page, /^docs/)).toBeFocused()
+})
+
+test('Move to trash asks first, and the row goes away', async ({ page }) => {
+  await page.goto(story('explorer'))
+  const menu = await menuOf(page, /^scratch\.md/)
+  await menu.getByRole('menuitem', { name: 'Move to trash' }).click()
+  const dialog = page.getByRole('dialog', {
+    name: 'Move scratch.md to the trash?',
+  })
+  await dialog.getByRole('button', { name: 'Cancel' }).click()
+  await expect(row(page, /^scratch\.md/)).toBeVisible()
+
+  await (
+    await menuOf(page, /^scratch\.md/)
+  )
+    .getByRole('menuitem', { name: 'Move to trash' })
+    .click()
+  await dialog.getByRole('button', { name: 'Move to trash' }).click()
+  await expect(dialog).toBeHidden()
+  await expect(row(page, /^scratch\.md/)).toHaveCount(0)
+  // The focus goes to the row in its place.
+  await expect(page.locator('[role="treeitem"]:focus')).toHaveCount(1)
+})
+
+test('a new file opens in a tab', async ({ page }) => {
+  await page.goto(story('files'))
+  const menu = await menuOf(page, /^README\.md/)
+  await menu.getByRole('menuitem', { name: 'New file…' }).click()
+  await expect(page.getByRole('textbox', { name: 'Name' })).toBeFocused()
+  await page.keyboard.type('todo.md')
+  await page.keyboard.press('Enter')
+  await expect(row(page, /^todo\.md/)).toBeVisible()
+  await expect(
+    page.getByRole('tab', { name: 'todo.md', exact: true }),
+  ).toBeVisible()
+})

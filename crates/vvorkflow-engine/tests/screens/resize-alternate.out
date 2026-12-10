@@ -1,0 +1,2 @@
+normal screen text that is long enough to wrap at the width
+[?1049h[H[2J[1;1Halt 1[2;1Halt 2[3;1Halt 3[4;1Halt 4[5;1Halt 5[6;1Halt 6[7;1Halt 7[8;1Halt 8[9;1Halt 9[10;1Halt 10[5;5Hafter resize in the alternate screen[?1049lback in the normal screen

@@ -22,3 +22,10 @@ These rules keep each request of the protocol inside the folders that the user o
    The terminals of the engine also run as the user.\
    So this limit does not give a client more than the user has.
 6. A worktree whose folder is gone, but that git still lists, is left out of the repository.
+7. The engine checks each path of a file, and opens it, under one lock, which each write and each change of an entry also takes.\
+   So no request of a client can change an entry between the check of a path and its open, for example to put a link to `.git` there.\
+   Known limit: another process that runs as the user can, as rule 5 says, and it can change that entry itself.
+8. On Unix, a rename goes through the handles of the two folders, with an operation that cannot write over an entry.\
+   The trash of each system, and a rename on Windows, take a path.\
+   The engine then makes the path of the entry from the folders that the handle of the root reaches, with no link in them, just after it checked that the path of the root still leads to its handle.\
+   Known limit: between that check and the operation, another process that runs as the user can replace a folder, as rule 5 says.

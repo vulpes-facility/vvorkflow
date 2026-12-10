@@ -27,6 +27,24 @@
         "status"
       ]
     },
+    "create_directory": {
+      "description": "Makes a folder in a worktree.",
+      "type": "object",
+      "properties": {
+        "path": {
+          "description": "The new folder, relative to the worktree, with `/` between the names.",
+          "type": "string"
+        },
+        "worktree": {
+          "description": "The absolute path of the worktree, as `folder.open` answered it.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "worktree",
+        "path"
+      ]
+    },
     "create_project": {
       "description": "Makes a project: a new, empty folder directly in the projects root.",
       "type": "object",
@@ -38,6 +56,55 @@
       },
       "required": [
         "name"
+      ]
+    },
+    "create_session": {
+      "description": "Starts a terminal session: the shell of the user, in a pseudo-terminal of\nthis size.",
+      "type": "object",
+      "properties": {
+        "columns": {
+          "description": "2 to 500.",
+          "type": "integer",
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0
+        },
+        "rows": {
+          "description": "1 to 200.",
+          "type": "integer",
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0
+        },
+        "worktree": {
+          "description": "The open worktree where the shell starts. None is the projects root.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "columns",
+        "rows"
+      ]
+    },
+    "delete_entry": {
+      "description": "Moves a file, a folder, or a symbolic link to the trash of the machine of\nthe engine.",
+      "type": "object",
+      "properties": {
+        "path": {
+          "description": "The entry, relative to the worktree.",
+          "type": "string"
+        },
+        "worktree": {
+          "description": "The absolute path of the worktree, as `folder.open` answered it.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "worktree",
+        "path"
       ]
     },
     "directory_entry": {
@@ -69,13 +136,17 @@
       "type": "object",
       "properties": {
         "code": {
-          "description": "The kind of an error: `notFound`, the path does not exist;\n`permissionDenied`, the path is outside the roots that the engine can\nreach; `invalidArgument`, the request is not valid, for example a relative\npath; `failedPrecondition`, the state does not let the request occur, for\nexample git is missing. The variants have no doc comments of their own,\nso that the schema keeps them as one plain enum.",
+          "description": "The kind of an error: `notFound`, the path does not exist;\n`permissionDenied`, the path is outside the roots that the engine can\nreach; `invalidArgument`, the request is not valid, for example a relative\npath; `failedPrecondition`, the state does not let the request occur, for\nexample git is missing; `conflict`, the state is not the state that the\nclient read, for example a file changed after its read; `notText`, the\nfile is not text; `tooLarge`, the file is larger than the limit of the\nrequest; `otherEngine`, an engine of another protocol version has\nterminal sessions and does not stop, so the app starts no engine until the\nuser stops that one (only the app core answers it). The variants have no\ndoc comments of their own, so that the schema keeps them as one plain\nenum.",
           "type": "string",
           "enum": [
             "notFound",
             "permissionDenied",
             "invalidArgument",
-            "failedPrecondition"
+            "failedPrecondition",
+            "conflict",
+            "notText",
+            "tooLarge",
+            "otherEngine"
           ]
         },
         "message": {
@@ -86,6 +157,202 @@
       "required": [
         "code",
         "message"
+      ]
+    },
+    "event": {
+      "description": "A message that the engine sends without a request, to the clients that\nwatch its subject, as a text frame. The app core also sends\n`connection.closed` to the web UI; the engine never sends it.",
+      "oneOf": [
+        {
+          "description": "The size of a session changed. The output after it is for this size.",
+          "type": "object",
+          "properties": {
+            "event": {
+              "type": "string",
+              "const": "session.resized"
+            },
+            "params": {
+              "type": "object",
+              "properties": {
+                "columns": {
+                  "type": "integer",
+                  "format": "uint16",
+                  "maximum": 65535,
+                  "minimum": 0
+                },
+                "rows": {
+                  "type": "integer",
+                  "format": "uint16",
+                  "maximum": 65535,
+                  "minimum": 0
+                },
+                "session": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "session",
+                "columns",
+                "rows"
+              ]
+            }
+          },
+          "required": [
+            "event",
+            "params"
+          ]
+        },
+        {
+          "description": "A session ended. Nothing of the session comes after it.",
+          "type": "object",
+          "properties": {
+            "event": {
+              "type": "string",
+              "const": "session.ended"
+            },
+            "params": {
+              "type": "object",
+              "properties": {
+                "exitCode": {
+                  "description": "The exit code of the shell: 0 to 4,294,967,295, or none.",
+                  "type": [
+                    "integer",
+                    "null"
+                  ],
+                  "format": "uint32",
+                  "minimum": 0
+                },
+                "session": {
+                  "type": "string"
+                },
+                "signal": {
+                  "description": "The signal that ended the shell, or none. Always none on Windows.",
+                  "type": [
+                    "integer",
+                    "null"
+                  ],
+                  "format": "int32"
+                }
+              },
+              "required": [
+                "session"
+              ]
+            }
+          },
+          "required": [
+            "event",
+            "params"
+          ]
+        },
+        {
+          "description": "Files of a watched worktree changed.",
+          "type": "object",
+          "properties": {
+            "event": {
+              "type": "string",
+              "const": "worktree.changed"
+            },
+            "params": {
+              "description": "The changes of a watched worktree, in 100 ms or more.",
+              "type": "object",
+              "properties": {
+                "paths": {
+                  "description": "At most 256 changed paths, relative to the worktree, with `/` between\nthe names; or none, when each path of the worktree can be new.",
+                  "type": [
+                    "array",
+                    "null"
+                  ],
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "worktree": {
+                  "description": "The absolute path of the worktree, as `folder.open` answered it.",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "worktree"
+              ]
+            }
+          },
+          "required": [
+            "event",
+            "params"
+          ]
+        },
+        {
+          "description": "The connection of the app core to the engine ended.",
+          "type": "object",
+          "properties": {
+            "event": {
+              "type": "string",
+              "const": "connection.closed"
+            },
+            "params": {
+              "type": "object"
+            }
+          },
+          "required": [
+            "event",
+            "params"
+          ]
+        }
+      ]
+    },
+    "file_range": {
+      "description": "A part of a file, its size, and its revision.",
+      "type": "object",
+      "properties": {
+        "data": {
+          "description": "The bytes of the part, in Base64 (RFC 4648, with padding).",
+          "type": "string"
+        },
+        "revision": {
+          "description": "An opaque text that changes when the file is another file, has\nanother size, or has another time of change.",
+          "type": "string"
+        },
+        "size": {
+          "description": "The size of the file.",
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "data",
+        "size",
+        "revision"
+      ]
+    },
+    "file_text": {
+      "description": "The text of a file, and its version.",
+      "type": "object",
+      "properties": {
+        "text": {
+          "description": "The bytes of the file as UTF-8, with nothing changed: the line endings\nand a byte order mark stay.",
+          "type": "string"
+        },
+        "version": {
+          "description": "The SHA-256 of the bytes, as 64 lowercase hexadecimal characters.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "text",
+        "version"
+      ]
+    },
+    "file_version": {
+      "description": "The version of a file after a write.",
+      "type": "object",
+      "properties": {
+        "version": {
+          "description": "The SHA-256 of the bytes, as 64 lowercase hexadecimal characters.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "version"
       ]
     },
     "hello": {
@@ -124,6 +391,10 @@
       "description": "Lists the projects: the folders directly in the projects root.",
       "type": "object"
     },
+    "list_sessions": {
+      "description": "Lists the terminal sessions.",
+      "type": "object"
+    },
     "open_folder": {
       "description": "Opens a folder: a git repository, or a plain folder.\nThe engine adds the folder, and each worktree of its repository, to the\nroots that later requests can reach (core value 6).",
       "type": "object",
@@ -159,6 +430,63 @@
         "git"
       ]
     },
+    "read_file": {
+      "description": "Reads a text file of a worktree.",
+      "type": "object",
+      "properties": {
+        "path": {
+          "description": "The file, relative to the worktree, with `/` between the names.",
+          "type": "string"
+        },
+        "worktree": {
+          "description": "The absolute path of the worktree, as `folder.open` answered it.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "worktree",
+        "path"
+      ]
+    },
+    "read_range": {
+      "description": "Reads a part of a regular file of a worktree, of each size, for a viewer\nof images, videos, and sounds.",
+      "type": "object",
+      "properties": {
+        "length": {
+          "description": "The largest number of bytes of the part, from 0 to 1,048,576.",
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "offset": {
+          "description": "The first byte of the part, at most 2^53 − 1.",
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "path": {
+          "description": "The file, relative to the worktree, with `/` between the names.",
+          "type": "string"
+        },
+        "revision": {
+          "description": "The revision of an earlier read. The engine refuses the read when the\nfile has another one.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "worktree": {
+          "description": "The absolute path of the worktree, as `folder.open` answered it.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "worktree",
+        "path",
+        "offset",
+        "length"
+      ]
+    },
     "read_status": {
       "description": "Reads the git status of a worktree.",
       "type": "object",
@@ -170,6 +498,29 @@
       },
       "required": [
         "worktree"
+      ]
+    },
+    "rename_entry": {
+      "description": "Gives a file, a folder, or a symbolic link a new path in its worktree.",
+      "type": "object",
+      "properties": {
+        "from": {
+          "description": "The entry, relative to the worktree.",
+          "type": "string"
+        },
+        "to": {
+          "description": "The new path, relative to the worktree.",
+          "type": "string"
+        },
+        "worktree": {
+          "description": "The absolute path of the worktree, as `folder.open` answered it.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "worktree",
+        "from",
+        "to"
       ]
     },
     "repository": {
@@ -382,6 +733,583 @@
           ]
         },
         {
+          "description": "Starts a terminal session. Answers its [`SessionInfo`].",
+          "type": "object",
+          "properties": {
+            "method": {
+              "type": "string",
+              "const": "session.create"
+            },
+            "params": {
+              "description": "Starts a terminal session: the shell of the user, in a pseudo-terminal of\nthis size.",
+              "type": "object",
+              "properties": {
+                "columns": {
+                  "description": "2 to 500.",
+                  "type": "integer",
+                  "format": "uint16",
+                  "maximum": 65535,
+                  "minimum": 0
+                },
+                "rows": {
+                  "description": "1 to 200.",
+                  "type": "integer",
+                  "format": "uint16",
+                  "maximum": 65535,
+                  "minimum": 0
+                },
+                "worktree": {
+                  "description": "The open worktree where the shell starts. None is the projects root.",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              },
+              "required": [
+                "columns",
+                "rows"
+              ]
+            }
+          },
+          "required": [
+            "method",
+            "params"
+          ]
+        },
+        {
+          "description": "Answers each [`SessionInfo`], in the order of their start.",
+          "type": "object",
+          "properties": {
+            "method": {
+              "type": "string",
+              "const": "session.list"
+            },
+            "params": {
+              "description": "Lists the terminal sessions.",
+              "type": "object"
+            }
+          },
+          "required": [
+            "method",
+            "params"
+          ]
+        },
+        {
+          "description": "Attaches the connection to a session: the screen comes, then the\noutput. Answers its [`SessionInfo`].",
+          "type": "object",
+          "properties": {
+            "method": {
+              "type": "string",
+              "const": "session.attach"
+            },
+            "params": {
+              "description": "Names a terminal session.",
+              "type": "object",
+              "properties": {
+                "session": {
+                  "description": "The id of the session: 16 lowercase hexadecimal digits.",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "session"
+              ]
+            }
+          },
+          "required": [
+            "method",
+            "params"
+          ]
+        },
+        {
+          "description": "Detaches the connection from a session, which continues. Answers [`Done`].",
+          "type": "object",
+          "properties": {
+            "method": {
+              "type": "string",
+              "const": "session.detach"
+            },
+            "params": {
+              "description": "Names a terminal session.",
+              "type": "object",
+              "properties": {
+                "session": {
+                  "description": "The id of the session: 16 lowercase hexadecimal digits.",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "session"
+              ]
+            }
+          },
+          "required": [
+            "method",
+            "params"
+          ]
+        },
+        {
+          "description": "Sends input to the program of a session. Answers [`Done`] when the\ninput is in the queue of the session.",
+          "type": "object",
+          "properties": {
+            "method": {
+              "type": "string",
+              "const": "session.write"
+            },
+            "params": {
+              "description": "Input for the program of a session.",
+              "type": "object",
+              "properties": {
+                "data": {
+                  "description": "The input bytes in Base64 (RFC 4648, with padding).",
+                  "type": "string"
+                },
+                "session": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "session",
+                "data"
+              ]
+            }
+          },
+          "required": [
+            "method",
+            "params"
+          ]
+        },
+        {
+          "description": "Changes the size of a session. Answers [`Done`].",
+          "type": "object",
+          "properties": {
+            "method": {
+              "type": "string",
+              "const": "session.resize"
+            },
+            "params": {
+              "description": "A new size of a session.",
+              "type": "object",
+              "properties": {
+                "columns": {
+                  "type": "integer",
+                  "format": "uint16",
+                  "maximum": 65535,
+                  "minimum": 0
+                },
+                "rows": {
+                  "type": "integer",
+                  "format": "uint16",
+                  "maximum": 65535,
+                  "minimum": 0
+                },
+                "session": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "session",
+                "columns",
+                "rows"
+              ]
+            }
+          },
+          "required": [
+            "method",
+            "params"
+          ]
+        },
+        {
+          "description": "Ends a session as the close of a terminal window does. Answers [`Done`].",
+          "type": "object",
+          "properties": {
+            "method": {
+              "type": "string",
+              "const": "session.kill"
+            },
+            "params": {
+              "description": "Names a terminal session.",
+              "type": "object",
+              "properties": {
+                "session": {
+                  "description": "The id of the session: 16 lowercase hexadecimal digits.",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "session"
+              ]
+            }
+          },
+          "required": [
+            "method",
+            "params"
+          ]
+        },
+        {
+          "description": "Answers the [`FileText`] of a file.",
+          "type": "object",
+          "properties": {
+            "method": {
+              "type": "string",
+              "const": "file.read"
+            },
+            "params": {
+              "description": "Reads a text file of a worktree.",
+              "type": "object",
+              "properties": {
+                "path": {
+                  "description": "The file, relative to the worktree, with `/` between the names.",
+                  "type": "string"
+                },
+                "worktree": {
+                  "description": "The absolute path of the worktree, as `folder.open` answered it.",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "worktree",
+                "path"
+              ]
+            }
+          },
+          "required": [
+            "method",
+            "params"
+          ]
+        },
+        {
+          "description": "Writes a file. Answers its new [`FileVersion`].",
+          "type": "object",
+          "properties": {
+            "method": {
+              "type": "string",
+              "const": "file.write"
+            },
+            "params": {
+              "description": "Writes the text of a file of a worktree.",
+              "type": "object",
+              "properties": {
+                "expected": {
+                  "description": "The version of the file that the text replaces. With none, the engine\nmakes a new file, and refuses a name that is there.",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "path": {
+                  "description": "The file, relative to the worktree, with `/` between the names.",
+                  "type": "string"
+                },
+                "text": {
+                  "type": "string"
+                },
+                "worktree": {
+                  "description": "The absolute path of the worktree, as `folder.open` answered it.",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "worktree",
+                "path",
+                "text"
+              ]
+            }
+          },
+          "required": [
+            "method",
+            "params"
+          ]
+        },
+        {
+          "description": "Answers the [`FileText`] of a file in the commit `HEAD`.",
+          "type": "object",
+          "properties": {
+            "method": {
+              "type": "string",
+              "const": "git.show"
+            },
+            "params": {
+              "description": "Reads the text of a file in the commit `HEAD` of its worktree, for the\ndiff.",
+              "type": "object",
+              "properties": {
+                "path": {
+                  "description": "The file, relative to the worktree, with `/` between the names.",
+                  "type": "string"
+                },
+                "worktree": {
+                  "description": "The absolute path of the worktree, as `folder.open` answered it.",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "worktree",
+                "path"
+              ]
+            }
+          },
+          "required": [
+            "method",
+            "params"
+          ]
+        },
+        {
+          "description": "Answers a [`FileRange`]: a part of a file of each size.",
+          "type": "object",
+          "properties": {
+            "method": {
+              "type": "string",
+              "const": "file.readRange"
+            },
+            "params": {
+              "description": "Reads a part of a regular file of a worktree, of each size, for a viewer\nof images, videos, and sounds.",
+              "type": "object",
+              "properties": {
+                "length": {
+                  "description": "The largest number of bytes of the part, from 0 to 1,048,576.",
+                  "type": "integer",
+                  "format": "uint32",
+                  "minimum": 0
+                },
+                "offset": {
+                  "description": "The first byte of the part, at most 2^53 − 1.",
+                  "type": "integer",
+                  "format": "uint64",
+                  "minimum": 0
+                },
+                "path": {
+                  "description": "The file, relative to the worktree, with `/` between the names.",
+                  "type": "string"
+                },
+                "revision": {
+                  "description": "The revision of an earlier read. The engine refuses the read when the\nfile has another one.",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "worktree": {
+                  "description": "The absolute path of the worktree, as `folder.open` answered it.",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "worktree",
+                "path",
+                "offset",
+                "length"
+              ]
+            }
+          },
+          "required": [
+            "method",
+            "params"
+          ]
+        },
+        {
+          "description": "Makes a folder. Answers [`Done`].",
+          "type": "object",
+          "properties": {
+            "method": {
+              "type": "string",
+              "const": "directory.create"
+            },
+            "params": {
+              "description": "Makes a folder in a worktree.",
+              "type": "object",
+              "properties": {
+                "path": {
+                  "description": "The new folder, relative to the worktree, with `/` between the names.",
+                  "type": "string"
+                },
+                "worktree": {
+                  "description": "The absolute path of the worktree, as `folder.open` answered it.",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "worktree",
+                "path"
+              ]
+            }
+          },
+          "required": [
+            "method",
+            "params"
+          ]
+        },
+        {
+          "description": "Gives an entry a new path in its worktree. Answers [`Done`].",
+          "type": "object",
+          "properties": {
+            "method": {
+              "type": "string",
+              "const": "entry.rename"
+            },
+            "params": {
+              "description": "Gives a file, a folder, or a symbolic link a new path in its worktree.",
+              "type": "object",
+              "properties": {
+                "from": {
+                  "description": "The entry, relative to the worktree.",
+                  "type": "string"
+                },
+                "to": {
+                  "description": "The new path, relative to the worktree.",
+                  "type": "string"
+                },
+                "worktree": {
+                  "description": "The absolute path of the worktree, as `folder.open` answered it.",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "worktree",
+                "from",
+                "to"
+              ]
+            }
+          },
+          "required": [
+            "method",
+            "params"
+          ]
+        },
+        {
+          "description": "Moves an entry to the trash. Answers [`Done`].",
+          "type": "object",
+          "properties": {
+            "method": {
+              "type": "string",
+              "const": "entry.delete"
+            },
+            "params": {
+              "description": "Moves a file, a folder, or a symbolic link to the trash of the machine of\nthe engine.",
+              "type": "object",
+              "properties": {
+                "path": {
+                  "description": "The entry, relative to the worktree.",
+                  "type": "string"
+                },
+                "worktree": {
+                  "description": "The absolute path of the worktree, as `folder.open` answered it.",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "worktree",
+                "path"
+              ]
+            }
+          },
+          "required": [
+            "method",
+            "params"
+          ]
+        },
+        {
+          "description": "The connection watches an open worktree: each change of it comes as\nthe event `worktree.changed`. Answers [`Done`] when the engine\nwatches it, so a read after the answer loses no change.",
+          "type": "object",
+          "properties": {
+            "method": {
+              "type": "string",
+              "const": "worktree.watch"
+            },
+            "params": {
+              "description": "Names an open worktree.",
+              "type": "object",
+              "properties": {
+                "worktree": {
+                  "description": "The absolute path of the worktree, as `folder.open` answered it.",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "worktree"
+              ]
+            }
+          },
+          "required": [
+            "method",
+            "params"
+          ]
+        },
+        {
+          "description": "The connection no longer watches a worktree. Answers [`Done`].",
+          "type": "object",
+          "properties": {
+            "method": {
+              "type": "string",
+              "const": "worktree.unwatch"
+            },
+            "params": {
+              "description": "Names an open worktree.",
+              "type": "object",
+              "properties": {
+                "worktree": {
+                  "description": "The absolute path of the worktree, as `folder.open` answered it.",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "worktree"
+              ]
+            }
+          },
+          "required": [
+            "method",
+            "params"
+          ]
+        },
+        {
+          "description": "Finds a text in the files of a worktree. Answers a [`SearchResult`].",
+          "type": "object",
+          "properties": {
+            "method": {
+              "type": "string",
+              "const": "search.text"
+            },
+            "params": {
+              "description": "Finds a text in the files of an open worktree that git does not ignore.",
+              "type": "object",
+              "properties": {
+                "matchCase": {
+                  "description": "Whether the letter case counts.",
+                  "type": "boolean"
+                },
+                "query": {
+                  "description": "1 to 1,000 characters.",
+                  "type": "string"
+                },
+                "regex": {
+                  "description": "Whether the query is a regular expression of the Rust crate `regex`.",
+                  "type": "boolean"
+                },
+                "wholeWord": {
+                  "description": "Whether a match is a whole word.",
+                  "type": "boolean"
+                },
+                "worktree": {
+                  "description": "The absolute path of the worktree, as `folder.open` answered it.",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "worktree",
+                "query",
+                "matchCase",
+                "wholeWord",
+                "regex"
+              ]
+            }
+          },
+          "required": [
+            "method",
+            "params"
+          ]
+        },
+        {
           "description": "Stops the engine process. Answers [`Done`], then the process stops.\nIt is valid before `hello`, and its shape never changes, so that each\napp can stop an engine of an older version.",
           "type": "object",
           "properties": {
@@ -390,8 +1318,16 @@
               "const": "shutdown"
             },
             "params": {
-              "description": "Stops the engine process.",
-              "type": "object"
+              "description": "Stops the engine process. An engine with sessions refuses it, unless\n`force` is true: then it ends all the sessions first.",
+              "type": "object",
+              "properties": {
+                "force": {
+                  "type": [
+                    "boolean",
+                    "null"
+                  ]
+                }
+              }
             }
           },
           "required": [
@@ -401,9 +1337,205 @@
         }
       ]
     },
+    "resize_session": {
+      "description": "A new size of a session.",
+      "type": "object",
+      "properties": {
+        "columns": {
+          "type": "integer",
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0
+        },
+        "rows": {
+          "type": "integer",
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0
+        },
+        "session": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "session",
+        "columns",
+        "rows"
+      ]
+    },
+    "search_result": {
+      "description": "The matches of a search, in the order of the paths and the lines.",
+      "type": "object",
+      "properties": {
+        "matches": {
+          "type": "array",
+          "items": {
+            "description": "One match of a search. Each column, start, and length counts UTF-16 code\nunits.",
+            "type": "object",
+            "properties": {
+              "column": {
+                "description": "The column of the match in the line, from 0.",
+                "type": "integer",
+                "format": "uint32",
+                "minimum": 0
+              },
+              "length": {
+                "type": "integer",
+                "format": "uint32",
+                "minimum": 0
+              },
+              "line": {
+                "description": "The line, from 1.",
+                "type": "integer",
+                "format": "uint32",
+                "minimum": 0
+              },
+              "path": {
+                "description": "The file, relative to the worktree, with `/` between the names.",
+                "type": "string"
+              },
+              "preview": {
+                "description": "A part of the line, with at most 200 characters on each side of the\nmatch.",
+                "type": "string"
+              },
+              "start": {
+                "description": "The start of the match in the preview.",
+                "type": "integer",
+                "format": "uint32",
+                "minimum": 0
+              }
+            },
+            "required": [
+              "path",
+              "line",
+              "column",
+              "preview",
+              "start",
+              "length"
+            ]
+          }
+        },
+        "truncated": {
+          "description": "Whether the engine stopped at its limit of matches or of files.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "matches",
+        "truncated"
+      ]
+    },
+    "search_text": {
+      "description": "Finds a text in the files of an open worktree that git does not ignore.",
+      "type": "object",
+      "properties": {
+        "matchCase": {
+          "description": "Whether the letter case counts.",
+          "type": "boolean"
+        },
+        "query": {
+          "description": "1 to 1,000 characters.",
+          "type": "string"
+        },
+        "regex": {
+          "description": "Whether the query is a regular expression of the Rust crate `regex`.",
+          "type": "boolean"
+        },
+        "wholeWord": {
+          "description": "Whether a match is a whole word.",
+          "type": "boolean"
+        },
+        "worktree": {
+          "description": "The absolute path of the worktree, as `folder.open` answered it.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "worktree",
+        "query",
+        "matchCase",
+        "wholeWord",
+        "regex"
+      ]
+    },
+    "session_info": {
+      "description": "A terminal session.",
+      "type": "object",
+      "properties": {
+        "columns": {
+          "type": "integer",
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0
+        },
+        "folder": {
+          "description": "The absolute path of the folder where the shell started.",
+          "type": "string"
+        },
+        "id": {
+          "type": "string"
+        },
+        "rows": {
+          "type": "integer",
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0
+        },
+        "title": {
+          "description": "The last title that the program set, or the name of the shell program.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "title",
+        "folder",
+        "columns",
+        "rows"
+      ]
+    },
+    "session_ref": {
+      "description": "Names a terminal session.",
+      "type": "object",
+      "properties": {
+        "session": {
+          "description": "The id of the session: 16 lowercase hexadecimal digits.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "session"
+      ]
+    },
+    "show_file": {
+      "description": "Reads the text of a file in the commit `HEAD` of its worktree, for the\ndiff.",
+      "type": "object",
+      "properties": {
+        "path": {
+          "description": "The file, relative to the worktree, with `/` between the names.",
+          "type": "string"
+        },
+        "worktree": {
+          "description": "The absolute path of the worktree, as `folder.open` answered it.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "worktree",
+        "path"
+      ]
+    },
     "shutdown": {
-      "description": "Stops the engine process.",
-      "type": "object"
+      "description": "Stops the engine process. An engine with sessions refuses it, unless\n`force` is true: then it ends all the sessions first.",
+      "type": "object",
+      "properties": {
+        "force": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        }
+      }
     },
     "welcome": {
       "description": "The answer to [`Hello`] when the engine speaks the protocol of the client.",
@@ -423,6 +1555,65 @@
         "protocol",
         "root"
       ]
+    },
+    "worktree_ref": {
+      "description": "Names an open worktree.",
+      "type": "object",
+      "properties": {
+        "worktree": {
+          "description": "The absolute path of the worktree, as `folder.open` answered it.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "worktree"
+      ]
+    },
+    "write_file": {
+      "description": "Writes the text of a file of a worktree.",
+      "type": "object",
+      "properties": {
+        "expected": {
+          "description": "The version of the file that the text replaces. With none, the engine\nmakes a new file, and refuses a name that is there.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "path": {
+          "description": "The file, relative to the worktree, with `/` between the names.",
+          "type": "string"
+        },
+        "text": {
+          "type": "string"
+        },
+        "worktree": {
+          "description": "The absolute path of the worktree, as `folder.open` answered it.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "worktree",
+        "path",
+        "text"
+      ]
+    },
+    "write_session": {
+      "description": "Input for the program of a session.",
+      "type": "object",
+      "properties": {
+        "data": {
+          "description": "The input bytes in Base64 (RFC 4648, with padding).",
+          "type": "string"
+        },
+        "session": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "session",
+        "data"
+      ]
     }
   },
   "required": [
@@ -440,7 +1631,27 @@
     "directory_entry",
     "read_status",
     "changed_path",
+    "create_session",
+    "list_sessions",
+    "session_ref",
+    "write_session",
+    "resize_session",
+    "session_info",
+    "event",
+    "read_file",
+    "write_file",
+    "show_file",
+    "file_text",
+    "file_version",
+    "read_range",
+    "file_range",
+    "create_directory",
+    "rename_entry",
+    "delete_entry",
+    "worktree_ref",
+    "search_text",
+    "search_result",
     "engine_error"
   ],
-  "x-protocol-version": 2
+  "x-protocol-version": 3
 }

@@ -1,10 +1,17 @@
 //! The vvorkflow engine: it lists the projects of the projects root, and reads
-//! the repositories, the worktrees, the folders, and the git status that a
-//! client asks for, inside the folders that the user opened (core value 6).
+//! the repositories, the worktrees, the folders, the files, and the git status
+//! that a client asks for, and writes the files, inside the folders that the
+//! user opened (core value 6).
 //! Each method takes a request of `vvorkflow-protocol` and returns its value
 //! or an [`EngineError`].
 
+mod entries;
+mod files;
 mod git;
+mod search;
+pub mod session;
+pub mod terminal;
+pub mod watch;
 
 use std::collections::BTreeMap;
 use std::ffi::OsString;
@@ -14,10 +21,16 @@ use std::sync::{Arc, Mutex};
 use cap_std::ambient_authority;
 use cap_std::fs::Dir;
 use vvorkflow_protocol::{
-    ChangedPath, CreateProject, DirectoryEntry, EngineError, EntryKind, ErrorCode, Hello,
-    ListDirectory, ListProjects, OpenFolder, PROTOCOL_VERSION, Project, ReadStatus, Repository,
-    Request, Response, Welcome, Worktree,
+    ChangedPath, CreateDirectory, CreateProject, CreateSession, DeleteEntry, DirectoryEntry, Done,
+    EngineError, EntryKind, ErrorCode, FileRange, FileText, FileVersion, Hello, ListDirectory,
+    ListProjects, ListSessions, MAX_OFFSET, MAX_RANGE, OpenFolder, PROTOCOL_VERSION, Project,
+    ReadFile, ReadRange, ReadStatus, RenameEntry, Repository, Request, Response, SearchResult,
+    SearchText, SessionInfo, SessionRef, ShowFile, Welcome, Worktree, WorktreeRef, WriteFile,
 };
+
+pub use files::TEXT_LIMIT;
+
+use crate::session::Sessions;
 
 /// The environment variable that names the projects root.
 pub const ROOT_VARIABLE: &str = "VVORKFLOW_ROOT";
@@ -103,11 +116,22 @@ struct Root {
 pub struct Engine {
     projects: Projects,
     roots: Mutex<BTreeMap<PathBuf, Arc<Root>>>,
+    sessions: Arc<Sessions>,
+    /// The watches of the worktrees.
+    watches: watch::Watches,
+    /// Held for each write of a file, and for the check and the open of each
+    /// path of a file: so two writes cannot both pass the check of one file,
+    /// and no request of a client changes an entry between the check of a
+    /// path and its open.
+    changes: Mutex<()>,
 }
 
 /// The projects root, opened as a handle when the engine starts.
 struct Projects {
     path: PathBuf,
+    /// The path after its symbolic links, which the paths of the roots are
+    /// in when they are in the projects root.
+    canonical: PathBuf,
     dir: Dir,
 }
 
@@ -123,20 +147,89 @@ impl Engine {
                 format!("{} is not an absolute path.", projects_root.display()),
             ));
         }
+        let canonical = projects_root
+            .canonicalize()
+            .map_err(|error| io_error(error, &projects_root.to_string_lossy()))?;
         Ok(Engine {
             projects: Projects {
                 dir: open_dir(projects_root)?,
                 path: projects_root.to_path_buf(),
+                canonical,
             },
             roots: Mutex::default(),
+            sessions: Arc::default(),
+            watches: watch::Watches::default(),
+            changes: Mutex::default(),
         })
+    }
+
+    /// Refuses a request of a remote client that reaches a folder outside the
+    /// projects root (`permissionDenied`; `docs/architecture.md`, "Remote
+    /// access"): a folder to open, after its symbolic links, and an open
+    /// worktree, with the path that the request uses. Leaves each request
+    /// that reaches no folder.
+    pub fn refuse_outside_projects(&self, request: &Request) -> Result<(), EngineError> {
+        let worktree = match request {
+            Request::OpenFolder(open) => {
+                let folder = absolute(&open.path)?
+                    .canonicalize()
+                    .map_err(|error| io_error(error, &open.path))?;
+                return self.inside_projects(&folder, &open.path);
+            }
+            Request::ListDirectory(ListDirectory { worktree, .. })
+            | Request::ReadStatus(ReadStatus { worktree })
+            | Request::ReadFile(ReadFile { worktree, .. })
+            | Request::WriteFile(WriteFile { worktree, .. })
+            | Request::ShowFile(ShowFile { worktree, .. })
+            | Request::ReadRange(ReadRange { worktree, .. })
+            | Request::CreateDirectory(CreateDirectory { worktree, .. })
+            | Request::RenameEntry(RenameEntry { worktree, .. })
+            | Request::DeleteEntry(DeleteEntry { worktree, .. })
+            | Request::SearchText(SearchText { worktree, .. })
+            | Request::WatchWorktree(WorktreeRef { worktree })
+            | Request::UnwatchWorktree(WorktreeRef { worktree })
+            | Request::CreateSession(CreateSession {
+                worktree: Some(worktree),
+                ..
+            }) => worktree,
+            Request::Hello(_)
+            | Request::ListProjects(_)
+            | Request::CreateProject(_)
+            | Request::CreateSession(CreateSession { worktree: None, .. })
+            | Request::ListSessions(_)
+            | Request::AttachSession(_)
+            | Request::DetachSession(_)
+            | Request::WriteSession(_)
+            | Request::ResizeSession(_)
+            | Request::KillSession(_)
+            | Request::Shutdown(_) => return Ok(()),
+        };
+        let root = self.root(worktree)?;
+        self.inside_projects(&root.path, worktree)
+    }
+
+    fn inside_projects(&self, path: &Path, name: &str) -> Result<(), EngineError> {
+        if path.starts_with(&self.projects.canonical) {
+            Ok(())
+        } else {
+            Err(error(
+                ErrorCode::PermissionDenied,
+                format!("{name} is outside the projects root, which a remote client cannot reach."),
+            ))
+        }
+    }
+
+    /// The terminal sessions. A connection attaches, detaches, writes, and
+    /// resizes through them, in its own order.
+    pub fn sessions(&self) -> &Arc<Sessions> {
+        &self.sessions
     }
 
     /// Does one request.
     ///
     /// Returns the value of its method, or the error of that method. Refuses
-    /// `shutdown` (`failedPrecondition`), which the engine process does
-    /// itself.
+    /// `shutdown` and the requests of a connection to a session
+    /// (`failedPrecondition`), which the engine process does itself.
     pub fn handle(&self, request: Request) -> Result<Response, EngineError> {
         Ok(match request {
             Request::Hello(hello) => Response::Welcome(self.hello(hello)?),
@@ -145,13 +238,92 @@ impl Engine {
             Request::OpenFolder(open) => Response::Repository(self.open_folder(open)?),
             Request::ListDirectory(list) => Response::Entries(self.list_directory(list)?),
             Request::ReadStatus(read) => Response::Status(self.read_status(read)?),
-            Request::Shutdown(_) => {
+            Request::CreateSession(create) => Response::Session(self.create_session(create)?),
+            Request::ListSessions(list) => Response::Sessions(self.list_sessions(list)),
+            Request::KillSession(kill) => {
+                self.kill_session(kill)?;
+                Response::Done(Done {})
+            }
+            Request::ReadFile(read) => Response::Text(self.read_file(read)?),
+            Request::WriteFile(write) => Response::Version(self.write_file(write)?),
+            Request::ShowFile(show) => Response::Text(self.show_file(show)?),
+            Request::ReadRange(read) => Response::Range(self.read_range(read)?),
+            Request::SearchText(search) => Response::Search(self.search_text(search)?),
+            Request::CreateDirectory(create) => {
+                self.create_directory(create)?;
+                Response::Done(Done {})
+            }
+            Request::RenameEntry(rename) => {
+                self.rename_entry(rename)?;
+                Response::Done(Done {})
+            }
+            Request::DeleteEntry(delete) => {
+                self.delete_entry(delete)?;
+                Response::Done(Done {})
+            }
+            Request::Shutdown(_)
+            | Request::WatchWorktree(_)
+            | Request::UnwatchWorktree(_)
+            | Request::AttachSession(_)
+            | Request::DetachSession(_)
+            | Request::WriteSession(_)
+            | Request::ResizeSession(_) => {
                 return Err(error(
                     ErrorCode::FailedPrecondition,
-                    "Only the engine process can stop.".to_owned(),
+                    "Only the engine process does this request.".to_owned(),
                 ));
             }
         })
+    }
+
+    /// Starts a terminal session in an open worktree, or in the projects root.
+    ///
+    /// Returns the session. Refuses a worktree that is not open
+    /// (`permissionDenied`), a path that no longer leads to the opened
+    /// folder (`permissionDenied`), and each refusal of
+    /// [`Sessions::create`].
+    pub fn create_session(&self, request: CreateSession) -> Result<SessionInfo, EngineError> {
+        let folder = match &request.worktree {
+            Some(worktree) => {
+                let root = self.root(worktree)?;
+                if !same_folder(&root.dir, &root.path) {
+                    return Err(error(
+                        ErrorCode::PermissionDenied,
+                        format!("{} is no longer the open folder.", root.path.display()),
+                    ));
+                }
+                root.path.clone()
+            }
+            None => {
+                if !same_folder(&self.projects.dir, &self.projects.path) {
+                    return Err(error(
+                        ErrorCode::PermissionDenied,
+                        format!(
+                            "{} is no longer the projects root.",
+                            self.projects.path.display()
+                        ),
+                    ));
+                }
+                self.projects.path.clone()
+            }
+        };
+        let info = self
+            .sessions
+            .create(&folder, request.columns, request.rows)?;
+        Ok(session_info(info))
+    }
+
+    /// Lists the terminal sessions, in the order of their start.
+    pub fn list_sessions(&self, _request: ListSessions) -> Vec<SessionInfo> {
+        self.sessions.list().into_iter().map(session_info).collect()
+    }
+
+    /// Ends a session as the close of a terminal window does.
+    ///
+    /// Refuses a session that does not exist (`notFound`).
+    pub fn kill_session(&self, request: SessionRef) -> Result<(), EngineError> {
+        self.sessions.get(&request.session)?.kill();
+        Ok(())
     }
 
     /// Checks the protocol version of a client.
@@ -410,6 +582,305 @@ impl Engine {
         git::status(git_dir, &root.path)
     }
 
+    /// Finds a text in the files of an opened worktree (`docs/architecture.md`,
+    /// "Tools", "Search"): for a worktree of git, the files that git does not
+    /// ignore; for a plain folder, each file but the `.git` entry. It reads
+    /// each file through the handle of the root, follows no symbolic link,
+    /// and leaves out a binary file and a file of more than 1 MiB.
+    ///
+    /// Returns at most 2,000 matches of at most 20,000 files, and whether it
+    /// stopped there. Refuses a query that is empty, longer than 1,000
+    /// characters, or not a valid expression (`invalidArgument`), and a
+    /// worktree that is not open (`permissionDenied`).
+    pub fn search_text(&self, request: SearchText) -> Result<SearchResult, EngineError> {
+        let root = self.root(&request.worktree)?;
+        let matcher = search::matcher(&request)?;
+        let (paths, mut truncated) = match &root.git_dir {
+            Some(git_dir) => {
+                // Git takes a path, not the handle: check that the path is
+                // still the opened folder just before git runs.
+                if !same_folder(&root.dir, &root.path) {
+                    return Err(error(
+                        ErrorCode::PermissionDenied,
+                        format!("{} is no longer the open folder.", root.path.display()),
+                    ));
+                }
+                let mut files = git::files(git_dir, &root.path)?;
+                let more = files.len() > search::FILES_LIMIT;
+                files.truncate(search::FILES_LIMIT);
+                (files, more)
+            }
+            None => search::plain_files(&root.dir),
+        };
+        let mut matches = Vec::new();
+        for shown in &paths {
+            let Ok(path) = files::file_path(shown) else {
+                continue;
+            };
+            let file = {
+                let _changes = self.changes();
+                if files::refuse_git(&root.dir, path, shown).is_err()
+                    || search::is_link(&root.dir, path)
+                {
+                    continue;
+                }
+                files::open_file(&root.dir, path, shown, false)
+            };
+            let Some(text) = file.ok().and_then(search::text_of) else {
+                continue;
+            };
+            if search::find(&matcher, shown, &text, &mut matches) {
+                truncated = true;
+                break;
+            }
+        }
+        Ok(SearchResult { matches, truncated })
+    }
+
+    /// Reads the text of a file of an opened worktree, and its version.
+    ///
+    /// Returns the bytes as UTF-8, with nothing changed. Refuses a worktree
+    /// that is not open, a path that leaves it, and the `.git` entry and each
+    /// path in it (`permissionDenied`); a path that is not a plain relative
+    /// path of a file, and an entry that is not a regular file
+    /// (`invalidArgument`); a path that does not exist (`notFound`); a file
+    /// that is not UTF-8 or that has a NUL byte (`notText`); and a file of
+    /// more than 4 MiB (`tooLarge`), which it does not read past the limit.
+    pub fn read_file(&self, request: ReadFile) -> Result<FileText, EngineError> {
+        let root = self.root(&request.worktree)?;
+        let shown = &request.path;
+        let path = files::file_path(shown)?;
+        let mut file = {
+            let _changes = self.changes();
+            files::refuse_git(&root.dir, path, shown)?;
+            files::open_file(&root.dir, path, shown, false)?
+        };
+        let bytes = files::read_limited(&mut file, shown)?;
+        let version = files::version(&bytes);
+        Ok(FileText {
+            text: files::text(bytes, shown)?,
+            version,
+        })
+    }
+
+    /// Writes the text of a file of an opened worktree, into the file that is
+    /// there, and syncs it to the disk.
+    ///
+    /// With `expected`, writes only when the file has that version; with
+    /// none, makes a new file. Returns the new version. Refuses a file with
+    /// another version, a file that is gone, and a name that is there for a
+    /// new file (`conflict`); a text of more than 4 MiB (`tooLarge`); a file
+    /// with more than one name (`permissionDenied`); and each path that
+    /// [`Engine::read_file`] refuses. A refused write changes nothing.
+    pub fn write_file(&self, request: WriteFile) -> Result<FileVersion, EngineError> {
+        let root = self.root(&request.worktree)?;
+        let shown = &request.path;
+        let path = files::file_path(shown)?;
+        let text = request.text.as_bytes();
+        if text.len() > TEXT_LIMIT {
+            return Err(files::too_large("The text"));
+        }
+        let _changes = self.changes();
+        files::refuse_git(&root.dir, path, shown)?;
+        match &request.expected {
+            Some(expected) => {
+                let mut file = match files::open_file(&root.dir, path, shown, true) {
+                    Err(gone) if gone.code == ErrorCode::NotFound => {
+                        return Err(error(
+                            ErrorCode::Conflict,
+                            format!("{shown} is gone since the app read it."),
+                        ));
+                    }
+                    opened => opened?,
+                };
+                files::write_over(&mut file, text, expected, shown)?;
+            }
+            None => files::write_new(&root.dir, path, text, shown)?,
+        }
+        Ok(FileVersion {
+            version: files::version(text),
+        })
+    }
+
+    /// Reads the text of a file in the commit `HEAD` of an opened worktree,
+    /// and its version, for the diff: the bytes of git, with no filter.
+    ///
+    /// Refuses a file that is not in that commit, a repository with no
+    /// commit, and a plain folder (`notFound`); a path with a `.git` name, and
+    /// a worktree whose path is no longer the folder that was opened
+    /// (`permissionDenied`); and has the other limits and errors of
+    /// [`Engine::read_file`].
+    pub fn show_file(&self, request: ShowFile) -> Result<FileText, EngineError> {
+        let root = self.root(&request.worktree)?;
+        let shown = &request.path;
+        let path = files::file_path(shown)?;
+        files::refuse_git_name(path, shown)?;
+        let Some(git_dir) = &root.git_dir else {
+            return Err(error(
+                ErrorCode::NotFound,
+                format!("{} is not in a git repository.", root.path.display()),
+            ));
+        };
+        if !same_folder(&root.dir, &root.path) {
+            return Err(error(
+                ErrorCode::PermissionDenied,
+                format!("{} is no longer the open folder.", root.path.display()),
+            ));
+        }
+        let bytes = git::show(git_dir, &root.path, shown, TEXT_LIMIT)?;
+        let version = files::version(&bytes);
+        Ok(FileText {
+            text: files::text(bytes, shown)?,
+            version,
+        })
+    }
+
+    /// Reads a part of a regular file of an opened worktree, of each size,
+    /// with the size of the file and its revision.
+    ///
+    /// Returns at most `length` bytes from `offset`, in Base64. Refuses an
+    /// offset after the size or over 2^53 − 1, and a length over 1 MiB
+    /// (`invalidArgument`); a file that is not at the `revision` of the
+    /// request, before or after the read (`conflict`); and each path that
+    /// [`Engine::read_file`] refuses.
+    pub fn read_range(&self, request: ReadRange) -> Result<FileRange, EngineError> {
+        use base64::Engine as _;
+        let root = self.root(&request.worktree)?;
+        let shown = &request.path;
+        let path = files::file_path(shown)?;
+        if request.offset > MAX_OFFSET || request.length > MAX_RANGE {
+            return Err(error(
+                ErrorCode::InvalidArgument,
+                "A part starts at most at 2^53 − 1, and has at most 1 MiB.".to_owned(),
+            ));
+        }
+        let mut file = {
+            let _changes = self.changes();
+            files::refuse_git(&root.dir, path, shown)?;
+            files::open_file(&root.dir, path, shown, false)?
+        };
+        let range = files::read_range(
+            &mut file,
+            request.offset,
+            request.length,
+            request.revision.as_deref(),
+            shown,
+        )?;
+        Ok(FileRange {
+            data: base64::engine::general_purpose::STANDARD.encode(range.bytes),
+            size: range.size,
+            revision: range.revision,
+        })
+    }
+
+    /// Makes a folder in an opened worktree.
+    ///
+    /// Refuses a name that is there (`conflict`), a folder that is not there
+    /// for it (`notFound`), and each path that [`Engine::read_file`] refuses.
+    pub fn create_directory(&self, request: CreateDirectory) -> Result<(), EngineError> {
+        let root = self.root(&request.worktree)?;
+        let shown = &request.path;
+        let path = files::file_path(shown)?;
+        let _changes = self.changes();
+        files::refuse_git(&root.dir, path, shown)?;
+        entries::create_directory(&root.dir, path, shown)
+    }
+
+    /// Gives a file, a folder, or a symbolic link of an opened worktree a new
+    /// path in it, and never writes over an entry. A change of only the letter
+    /// case works.
+    ///
+    /// Refuses a new path that is another entry (`conflict`), a folder that
+    /// moves into itself (`invalidArgument`), a new path on another file
+    /// system (`failedPrecondition`), an entry that is not there
+    /// (`notFound`), and each path that [`Engine::read_file`] refuses.
+    pub fn rename_entry(&self, request: RenameEntry) -> Result<(), EngineError> {
+        let root = self.root(&request.worktree)?;
+        let from = files::file_path(&request.from)?;
+        let to = files::file_path(&request.to)?;
+        let _changes = self.changes();
+        files::refuse_git(&root.dir, from, &request.from)?;
+        files::refuse_git(&root.dir, to, &request.to)?;
+        entries::rename(
+            &root.dir,
+            &root.path,
+            (from, &request.from),
+            (to, &request.to),
+        )
+    }
+
+    /// Moves a file, a folder, or a symbolic link of an opened worktree to the
+    /// trash of the machine of the engine. It never deletes for good.
+    ///
+    /// Refuses an entry that the trash cannot take (`failedPrecondition`),
+    /// which then stays; an entry that is not there (`notFound`); a worktree
+    /// whose path no longer leads to the folder that was opened
+    /// (`permissionDenied`); and each path that [`Engine::read_file`]
+    /// refuses.
+    pub fn delete_entry(&self, request: DeleteEntry) -> Result<(), EngineError> {
+        let root = self.root(&request.worktree)?;
+        let shown = &request.path;
+        let path = files::file_path(shown)?;
+        let _changes = self.changes();
+        files::refuse_git(&root.dir, path, shown)?;
+        entries::delete(&root.dir, &root.path, path, shown)
+    }
+
+    /// Adds a client to the watch of an opened worktree
+    /// (`docs/architecture.md`, "Files", "Changes"): each change of the
+    /// worktree waits for the client in [`Engine::take_changes`], and calls
+    /// `wake`. It is safe to repeat.
+    ///
+    /// Refuses a worktree that is not open (`permissionDenied`). A watch that
+    /// the system refuses goes to the log, and the client then gets no change.
+    pub fn watch_worktree(
+        &self,
+        worktree: &str,
+        client: watch::ClientId,
+        wake: watch::Waker,
+    ) -> Result<(), EngineError> {
+        let root = self.root(worktree)?;
+        let git = root.git_dir.as_ref().map(|git_dir| {
+            let common = git::common_dir(git_dir, &root.path).unwrap_or_else(|_| git_dir.clone());
+            (git_dir.clone(), common)
+        });
+        let spot = watch::Spot {
+            worktree: display(&root.path),
+            root: root.path.clone(),
+            dir: root
+                .dir
+                .try_clone()
+                .map_err(|error| io_error(error, worktree))?,
+            git,
+        };
+        self.watches.watch(spot, client, wake);
+        Ok(())
+    }
+
+    /// Removes a client from the watch of a worktree. It is safe to repeat.
+    pub fn unwatch_worktree(&self, worktree: &str, client: watch::ClientId) {
+        // The same name as the watch: the path of the root.
+        let name = absolute(worktree).map_or_else(|_| worktree.to_owned(), |path| display(&path));
+        self.watches.unwatch(&name, client);
+    }
+
+    /// Removes a client from each watch, as at the end of its connection.
+    pub fn forget_watches(&self, client: watch::ClientId) {
+        self.watches.forget(client);
+    }
+
+    /// Takes the changes of the worktrees that wait for a client: at most one
+    /// for each worktree.
+    pub fn take_changes(&self, client: watch::ClientId) -> Vec<watch::Change> {
+        self.watches.take(client)
+    }
+
+    fn changes(&self) -> std::sync::MutexGuard<'_, ()> {
+        self.changes
+            .lock()
+            .expect("the changes lock is never poisoned")
+    }
+
     /// The opened root with this path.
     fn root(&self, path: &str) -> Result<Arc<Root>, EngineError> {
         let path = absolute(path)?;
@@ -423,13 +894,24 @@ impl Engine {
     }
 }
 
+/// The protocol form of a session.
+pub fn session_info(info: session::Info) -> SessionInfo {
+    SessionInfo {
+        id: info.id,
+        title: info.title,
+        folder: info.folder,
+        columns: info.columns,
+        rows: info.rows,
+    }
+}
+
 fn open_dir(path: &Path) -> Result<Dir, EngineError> {
     Dir::open_ambient_dir(path, ambient_authority())
         .map_err(|error| io_error(error, &path.display().to_string()))
 }
 
 /// Whether a path still leads to the folder of the handle that it opened.
-fn same_folder(dir: &Dir, path: &Path) -> bool {
+pub(crate) fn same_folder(dir: &Dir, path: &Path) -> bool {
     let Ok(handle) = dir.try_clone() else {
         return false;
     };
@@ -472,7 +954,7 @@ fn plain_relative(relative: &str) -> Result<&Path, EngineError> {
 
 /// The names that Windows keeps for devices, with each extension. The digits
 /// of a port are also the superscript digits one to three.
-const DEVICE_NAMES: [&str; 28] = [
+pub(crate) const DEVICE_NAMES: [&str; 28] = [
     "CON", "PRN", "AUX", "NUL", "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8",
     "COM9", "COM¹", "COM²", "COM³", "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8",
     "LPT9", "LPT¹", "LPT²", "LPT³",
@@ -507,11 +989,7 @@ fn project_name(name: &str) -> Result<&str, EngineError> {
     if name.chars().any(char::is_control) {
         return refused("A project name cannot contain a control character.");
     }
-    let stem = name.split('.').next().unwrap_or(name).trim_end();
-    if DEVICE_NAMES
-        .iter()
-        .any(|device| device.eq_ignore_ascii_case(stem))
-    {
+    if files::is_device_name(name) {
         return Err(error(
             ErrorCode::InvalidArgument,
             format!("{name} is the name of a device on Windows."),
@@ -529,11 +1007,11 @@ fn display(path: &Path) -> String {
     path.to_string_lossy().into_owned()
 }
 
-fn error(code: ErrorCode, message: String) -> EngineError {
+pub(crate) fn error(code: ErrorCode, message: String) -> EngineError {
     EngineError { code, message }
 }
 
-fn io_error(error: std::io::Error, path: &str) -> EngineError {
+pub(crate) fn io_error(error: std::io::Error, path: &str) -> EngineError {
     match error.kind() {
         std::io::ErrorKind::NotFound => {
             self::error(ErrorCode::NotFound, format!("{path} does not exist."))
