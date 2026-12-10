@@ -87,3 +87,17 @@ The owner confirmed these decisions on 2026-11-09.
 - **Remote connection:** The user opens the SSH tunnel.\
   The app takes only the address and the token.
 - **Terminal screen reader mode:** A setting turns it on.
+
+The owner confirmed these decisions on 2026-12-11.
+
+- **Updates:** An update of the app does not end a terminal session.\
+  The engine of each version runs on its own, and the app uses the engines of two versions at the same time: the engine of the earlier version keeps its sessions until each one ends, and the engine of the new version takes all new work.\
+  The user sees one engine, because the app core sends each request to its engine.
+- **Workspaces:** A workspace is a group of projects, as a workspace of VS Code or a solution of Visual Studio.\
+  A project that the user opens alone is a workspace of one project.\
+  The window shows one workspace at a time.\
+  Each tab and each terminal belongs to a workspace, except the Welcome tab and the Settings tab, and comes back when its workspace opens again.
+- **Workspace files:** A workspace file keeps the projects and the settings of a workspace, and the user saves it where they like, as a `.code-workspace` file of VS Code.\
+  The engine keeps the tabs of each workspace in the projects root, so that they are the same on each computer that connects to the engine.
+- **Settings:** The settings come from three layers: the app, the workspace, and the project.\
+  A project keeps its settings in `.vvorkflow/settings.json` in its folder, which goes into its repository.

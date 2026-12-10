@@ -29,3 +29,6 @@ These rules keep each request of the protocol inside the folders that the user o
    The trash of each system, and a rename on Windows, take a path.\
    The engine then makes the path of the entry from the folders that the handle of the root reaches, with no link in them, just after it checked that the path of the root still leads to its handle.\
    Known limit: between that check and the operation, another process that runs as the user can replace a folder, as rule 5 says.
+9. The engine also reaches the workspace files that the user opens, and `.vvorkflow/state/` in the projects root, only to read and write the workspaces and their state.\
+   A remote client reaches only the workspace files in the projects root.\
+   [`architecture.md`](../architecture.md#workspaces) gives the rules of the workspaces.
