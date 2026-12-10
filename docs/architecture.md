@@ -56,7 +56,8 @@ The receiver checks each message against the schema, at run time.
    A request before `hello` gets `failedPrecondition`, and the connection stays open.\
    The engine accepts `hello` again on the same connection.
 4. The protocol version changes at each change that an older client or an older engine cannot read.\
-   A new method is such a change, because an older engine does not know it.
+   A new method is such a change, because an older engine does not know it.\
+   The session requests keep their shape from protocol 4, so that an app can use the sessions of an engine of an earlier version ([Engine versions](#engine-versions)).
 5. `shutdown` stops the engine process: the engine stops to listen, answers `{}`, closes the connection, and stops.\
    It is valid before `hello`.\
    Its params are `{}` or `{"force": true}` ([Engine stop with sessions](#engine-stop-with-sessions)), and this shape never changes from M4, so that each app can stop an engine of another version.
@@ -113,6 +114,75 @@ The engine process stops on a root that is not correct, and the app shows its me
 
 [`conventions/engine.md`](conventions/engine.md) gives the rules that keep each request in these folders.
 
+## Workspaces
+
+```text
+open a workspace ──► its projects in the Explorer, its tabs back in the editor area
+open another one ──► its tabs take the place of the last tabs; the terminals continue in the engine
+```
+
+### Workspace
+
+1. A workspace is a group of projects, as a workspace of VS Code or a solution of Visual Studio ([Decisions](core-values.md#decisions)).\
+   A project is a folder of the projects root, or another folder on the computer of the engine ([Projects root](#projects-root), rule 6), with the worktrees of its repository.
+2. A workspace file keeps the projects and the settings of a workspace.\
+   It is a JSON file with the extension `.vvorkflow-workspace`, which the user saves where they like, also in a repository, as a `.code-workspace` file of VS Code.\
+   The name of the workspace is the name of the file without the extension.\
+   A relative path is relative to the folder of the file.
+
+   ```json
+   {
+     "projects": [{ "path": "api" }, { "path": "/Users/me/code/web" }],
+     "settings": { "terminalProfile": "zsh" }
+   }
+   ```
+
+3. A project that the user opens alone is a workspace of one project, with no workspace file.\
+   Its name is the name of the project.
+4. The key of a workspace is the canonical path of its workspace file, or of the folder of its one project, on the computer of the engine.
+5. The window shows one workspace at a time: the current workspace.\
+   The Explorer, the Search view, New terminal, and Open in external terminal use the projects of the current workspace.
+6. Open project, Open folder, and Open workspace make the workspace that they open the current workspace, in place of the last one.\
+   Add project to workspace adds a project to the current workspace, and Remove from workspace takes one away; each one writes the workspace file.\
+   Before the first added project of a workspace of one project, the app asks where to save the new workspace file.
+7. At start, the current workspace is the last current workspace of the engine, or the workspace of the folder of the command line.\
+   The Welcome tab lists the recent workspaces of the engine, and the projects of the root.
+8. `workspace.open` takes the path of a workspace file or of a folder, and answers the key, the name, the projects as absolute paths, the settings, and the state of the workspace.\
+   `workspace.write` writes the projects and the settings to a workspace file, and `workspace.recent` lists the recent workspaces of the engine with their keys and their names.\
+   A remote client opens and writes only the workspace files in the projects root, and opens only the projects in it ([Remote engine](#remote-engine), rule 5).
+9. When a project of a workspace is gone, the workspace opens with its other projects, and the app shows the error for that project.
+
+### Tabs
+
+1. The Welcome tab and the Settings tab belong to no workspace: they stay when the current workspace changes.
+2. Each other tab belongs to the workspace that is current when the tab opens: a file tab with the text, the diff, the Markdown preview, or the media viewer, a terminal tab, and a browser tab.\
+   Only the tabs of the current workspace show.
+3. The engine keeps the state of each workspace: its tabs, their groups, their order, and the active tab of each group.\
+   It writes each state to `.vvorkflow/state/` in the projects root, in a file whose name is the SHA-256 of the key.\
+   The state is not in a project, so that a change of the tabs changes no file of a repository.\
+   The name `.vvorkflow` starts with `.`, so it is not a project ([Projects root](#projects-root), rule 3).
+4. `workspace.saveState` writes the state of a workspace, which has at most 1 MiB.\
+   The web UI sends it after a change of the tabs, at most once a second, and when the current workspace changes.
+5. When a workspace becomes current, its tabs come back from its state.\
+   A file tab opens its file again, and a terminal tab attaches its session.\
+   A tab whose file is gone, or whose session ended, does not come back.
+6. Before the current workspace changes, the window asks about each tab with unsaved edits, as before such a tab closes.\
+   Then the tabs of the last workspace close in the window, and their terminals continue in the engine.
+
+### Terminals of a workspace
+
+1. A session belongs to the workspace in which the user starts it.\
+   `session.create` takes the key of the current workspace, and `session.list` answers the key of each session.\
+   Both are optional fields of protocol 5, as rule 6 of [Engine versions](#engine-versions) allows.
+2. When a workspace becomes current, each of its sessions has a tab, also a session whose tab the user closed.\
+   To close a terminal tab detaches it, and its session stays in its workspace ([Decisions](core-values.md#decisions)).\
+   The command palette has Show terminal for each session of the current workspace that has no tab.
+3. A session with no key, such as a session of an engine of protocol 4, shows in the current workspace when a project of that workspace holds the folder of the session.\
+   A session with no key and no such project shows in the list of terminals of the Welcome tab, which shows it in the current workspace.
+
+Status: specified, not done (M9).\
+The window opens folders in a list that it does not keep, and shows each session of the engine as a terminal tab.
+
 ## Engine process
 
 1. The binary `vvorkflow-server` is the engine process.\
@@ -127,15 +197,15 @@ The engine process stops on a root that is not correct, and the app shows its me
    Each operation on the endpoint does these checks again on the canonical path, from `/` down, and does not follow a link.\
    A folder that passes cannot change under the next one, because no other user can rename an entry in it.\
    So no other user can replace the folder or lead an operation to another folder.
-4. The folder holds `engine.lock`, `engine.turn`, `engine.log`, and the socket `engine.sock`.\
+4. The folder holds the files of each engine, with the version of its `vvorkflow-server` in their names, such as `engine-<version>.lock`, `engine-<version>.log`, and the socket `engine-<version>.sock` ([Engine versions](#engine-versions)), and `engine.turn` of the apps.\
    A client does the same checks of the folder before it connects.\
    Each side refuses the other side when it runs as another user (the peer credentials of the socket).
 5. On Windows, the folder is in the profile of the user, which other users cannot open.\
-   The engine makes a named pipe with a random name, and writes the name and its process id to `engine.pipe` in the folder.\
+   The engine makes a named pipe with a random name, and writes the name and its process id to `engine-<version>.pipe` in the folder.\
    The pipe lets only its owner and the system open it, and it refuses remote clients.\
-   A client reads `engine.pipe`, and refuses a pipe whose server is not that process, or does not run as this user.
-6. Only one engine listens on an endpoint.\
-   The engine locks `engine.lock`, then removes a socket that an old engine left, and then listens.
+   A client reads that file, and refuses a pipe whose server is not that process, or does not run as this user.
+6. Only one engine of each version listens on an endpoint.\
+   The engine locks `engine-<version>.lock`, then removes a socket that an old engine of its version left, and then listens.
 7. The engine serves at most 32 clients, and closes the connection of a client after them at once.\
    A client has 10 seconds for the WebSocket handshake and `hello`.\
    The engine reads a message of at most 1 MiB, and from M5 of at most 32 MiB.\
@@ -144,15 +214,13 @@ The engine process stops on a root that is not correct, and the app shows its me
    A client that takes no byte for 30 seconds loses its connection; a large frame that moves is not a reason.\
    When a connection ends, its queued requests end too, and a request on a blocking thread keeps its place until it finishes.
 8. The engine stops when a client sends `shutdown`, or when no client is connected for a time ([Memory limits](#memory-limits)).
-9. The desktop app finds `vvorkflow-server` next to its own executable.\
-   It connects, and when no engine answers, it starts one, detached, with stderr in `engine.log`.\
-   When the engine stops before it listens, the app shows the last line of `engine.log`.\
+9. The desktop app finds `vvorkflow-server` next to its own executable: the engine of its own version.\
+   It connects to the endpoint of that version, and when no engine answers, it starts one, detached, with stderr in `engine-<version>.log`.\
+   When the engine stops before it listens, the app shows the last line of that log.\
    When the engine does not listen in 10 seconds, the app stops that process.\
-   When `hello` fails because of the version, the app sends `shutdown`, and starts its own engine.\
-   From M4, an engine with sessions refuses that `shutdown` ([Engine stop with sessions](#engine-stop-with-sessions)): the app then shows the refusal and starts no engine.\
-   The app sends a `shutdown` on a connection of its own, before `hello`, and not on the connection of the requests.\
-   Only one app at a time starts or replaces the engine: the app locks `engine.turn`, and says `hello` again before it does so.\
-   Thus an app does not stop the engine that another app started a moment before.\
+   The app does not stop an engine of another version: it uses the sessions of that engine ([Engine versions](#engine-versions)).\
+   Only one app at a time starts an engine: the app locks `engine.turn`, and says `hello` again before it does so.\
+   Thus an app does not start a second engine of its version a moment after another app.\
    An engine has 10 seconds to answer `hello`; after them the app shows an error, and the next request tries again.\
    The app keeps one connection while it runs, and sends each request of the web UI on it with a new `id`.\
    It keeps at most 16 requests open; a further request waits.\
@@ -161,7 +229,43 @@ The engine process stops on a root that is not correct, and the app shows its me
 10. The engine continues when the app closes, with the projects root that it started with.\
     To use another root, set `VVORKFLOW_ROOT` and start the app after the engine stops: 5 minutes after the last client leaves.
 
-Status: done (M3).
+Status: done (M3).\
+The names with the version, and the use of the engines of other versions, are not done (M9): the engine uses `engine.lock`, `engine.sock`, and `engine.pipe`, and the app stops an engine of another version.
+
+### Engine versions
+
+```text
+app core ──► engine of its own version: projects, files, watches, workspaces, new sessions
+        └──► engine of an earlier version: only its sessions, until each one ends
+```
+
+1. An update of the app does not end a terminal session ([Decisions](core-values.md#decisions)).\
+   The engine of each version has its own endpoint, so the engines of two versions can run at the same time.\
+   The engine of the version of the app does each request, except a request for a session of another engine.
+2. An engine from before this rule uses `engine.lock`, `engine.sock`, and `engine.pipe`, with protocol 4 or earlier.\
+   The app finds it as it finds the engines of the other versions.
+3. At start, and each time its connection to its own engine opens again, the app core looks for the endpoints of the other versions in the folder of the engine, and connects to each one that answers.\
+   It says `hello` with its own protocol version.\
+   When the engine refuses it, the app core says `hello` with each earlier version down to protocol 4, each time on a new connection, and keeps the first connection that the engine takes.\
+   An engine that takes none, such as an engine of a later version, stays as it is, with its sessions.
+4. To an engine of another version, the app core sends only the session requests of rule 6 and `shutdown`.\
+   It never starts a session there, and never opens a folder, a file, or a workspace there.
+5. When an engine of another version has no session, the app core sends it `shutdown` without `force`, on a connection of its own, before `hello`, and closes its connection to it.\
+   That engine refuses the `shutdown` when it has a session again, for example from an app of its own version.
+6. The session requests keep their shape from protocol 4: `session.list`, `session.attach`, `session.detach`, `session.write`, `session.resize`, and `session.kill`, with their params and their results, the binary frames, and the events `session.resized` and `session.ended`.\
+   A later protocol MAY add a request or an optional field, and MUST NOT change or remove one, so that an app can use the sessions of an engine of an earlier version.
+7. For the web UI, the app core is one engine:
+   - `session.list` answers the sessions of all engines: those of the engines of earlier versions first, and then those of its own engine, each in the order of its start.
+   - A request that names a session goes to the engine of that session.\
+     The app core learns the engine of each session from the answers of `session.list` and `session.create`.
+   - `session.create` and each request that names no session go to its own engine.
+   - The frames and the events of all its connections go to the one channel of the web UI, each in the order of its connection.\
+     The limit of 1 MiB of the channel ([Protocol](#protocol), rule 12) applies to each connection.
+   - When one of its connections ends, the app core sends `connection.closed`, and the web UI attaches each terminal again ([Protocol](#protocol), rule 13).
+   - When two engines have a session with the same id, the app core shows only the session of its own engine.
+8. Only the local engine has other versions: the app does not start, stop, or replace a remote engine ([Connection manager](#connection-manager), rule 5).
+
+Status: specified, not done (M9).
 
 ## Terminal sessions
 
@@ -179,6 +283,7 @@ Kill (menu) / end of the shell ──► the session ends
    It uses ConPTY on Windows.
 2. `session.create` makes a session with a size in columns and rows.\
    Its folder is an open worktree, or the projects root when the request names no worktree.\
+   It can name the key of the workspace that the session belongs to ([Terminals of a workspace](#terminals-of-a-workspace)).\
    The request has no command: the program is the shell of a [profile](#profiles) of the engine, and the user types each command (value 6).\
    When the shell does not start, the request fails (`failedPrecondition`), and no session stays.
 3. The shell gets the environment that the engine started with, without the variables that hold a secret of the engine, and with `TERM=xterm-256color`, `COLORTERM=truecolor`, and `TERM_PROGRAM=vvorkflow`.\
@@ -187,7 +292,7 @@ Kill (menu) / end of the shell ──► the session ends
    So an id of an engine that stopped does not name a session of the next engine.
 5. A size has 2 to 500 columns and 1 to 200 rows; the engine refuses another size (`invalidArgument`).\
    The engine keeps at most 64 sessions (`failedPrecondition` for one more).
-6. `session.list` answers each session in the order of its start: its id, its title, its folder, and its size.\
+6. `session.list` answers each session in the order of its start: its id, its title, its folder, its size, and the key of its workspace, or none.\
    The title is the last title that the program set (OSC 0 or OSC 2), cut to 1,024 bytes, or the name of the shell program before that.\
    An attached terminal reads a new title from the output.
 7. Each client of the engine is the same owner, and can list, attach, write, resize, and kill each session.
@@ -295,14 +400,15 @@ Kill (menu) / end of the shell ──► the session ends
 2. `shutdown` has the optional param `force`.\
    Without it, or with `false`, an engine with sessions refuses `shutdown` (`failedPrecondition`), tells the number of sessions, and continues to listen.\
    With `true`, the engine takes no new session, ends all sessions at the same time as `session.kill` does, with one limit of 3 seconds for all of them, and then stops.
-3. So an app of another protocol version does not end the sessions of the engine without a question to the user.\
-   The app sends `shutdown` without `force` to an engine of another version.\
-   When that engine refuses, the app starts no engine, and shows the refusal; the user can then stop that engine, and the app sends `shutdown` with `force` on a new connection, before `hello`.
+3. So no app ends the sessions of an engine without the user.\
+   The app sends `shutdown` without `force` to an engine of another version only when that engine has no session ([Engine versions](#engine-versions)).\
+   `force` stays in the protocol for the engines and the apps of protocol 4 and earlier.
 
 Status: the sessions of the engine are done (M4), in `crates/vvorkflow-engine/src/session.rs`, with the methods, the frames, the events, and `shutdown` with `force`.\
 The screen state is done, in `crates/vvorkflow-engine/src/terminal/`: the engine reads the output as xterm.js 6.0.0 reads it, with the options of the web UI, and also wraps the long lines again as xterm.js does at a change of the size.\
 The terminal tabs show the real sessions: New terminal on the Welcome tab (`mod+Shift+T`) starts a session in the first open worktree, a closed tab detaches, a tab that stays hidden for 5 minutes drops its terminal, and Kill in the menu of a terminal tab ends the session.\
-A refusal of `shutdown` shows as the error of the engine on the Welcome tab (`otherEngine`), with the action Stop other engine, which asks first and then sends `shutdown` with `force` from the app core.
+A refusal of `shutdown` shows as the error of the engine on the Welcome tab (`otherEngine`), with the action Stop other engine, which asks first and then sends `shutdown` with `force` from the app core.\
+M9 takes this action away: the app then uses the sessions of the other engine ([Engine versions](#engine-versions)).
 
 ## Files
 
@@ -529,17 +635,35 @@ Next (M6): the check of the credential store and of a real SSH tunnel in the des
 
 ### Settings
 
-1. The app core keeps the settings of the app in `settings.json` in the config folder of the app, and the web UI reads and changes them through it.\
+1. The settings come from three layers: the app, the workspace, and the project ([Decisions](core-values.md#decisions)).\
+   A setting of a lower layer takes the place of the same setting of a layer above it: the project over the workspace, and the workspace over the app.
+2. The app core keeps the app settings in `settings.json` in the config folder of the app, on each computer, and the web UI reads and changes them through it.\
    A file that is missing or that the app cannot read gives the defaults.
-2. The Settings tab is a tab of the editor area, which `mod+,` and the Settings button of the activity bar open.\
-   Each setting has a name, a description, and one control.
-3. The settings are the color theme (System, Light, or Dark; System by default), the screen reader mode of the terminals (off by default), the terminal profile (the default profile of the engine by default, [Profiles](#profiles)), and the external terminal (the default app of the operating system by default, [External terminal](#external-terminal)).\
+3. The workspace file keeps the workspace settings in its `settings` ([Workspace](#workspace)).
+4. A project keeps its settings in `.vvorkflow/settings.json` in the folder of each worktree, which goes into its repository, as `.vscode/settings.json` of VS Code does.\
+   The file is there only when the project has a setting.\
+   The web UI reads and writes it with `file.read` and `file.write`.
+5. The Settings tab is a tab of the editor area, which `mod+,` and the Settings button of the activity bar open.\
+   Each setting has a name, a description, and one control, for each layer that it allows: the app, the current workspace, and each project of the current workspace.
+6. Each setting allows these layers, and has this default:
+
+   | Setting                             | Layers                  | Default                                                                           |
+   | ----------------------------------- | ----------------------- | --------------------------------------------------------------------------------- |
+   | Color theme: System, Light, or Dark | App                     | System                                                                            |
+   | Screen reader mode of the terminals | App                     | Off                                                                               |
+   | Terminal profile                    | App, workspace, project | The default profile of the engine ([Profiles](#profiles))                         |
+   | External terminal                   | App                     | The default app of the operating system ([External terminal](#external-terminal)) |
+
    A change applies at once, and stays after a new start.
+
+7. A new terminal takes the terminal profile of the project of its folder, then that of the current workspace, then that of the app, and then the default profile of the engine.
+
+Status: the app settings are done (M7); the workspace and the project layers are not done (M9).
 
 ### External terminal
 
 1. Open in external terminal opens a folder of the local engine in a terminal app of the computer, as in VS Code.\
-   The command palette opens the folder of a new terminal: the current worktree of the first open folder, or the projects root.\
+   The command palette opens the folder of a new terminal: the current worktree of the first project of the current workspace, or the projects root.\
    The menu of a worktree or a folder of the Explorer opens that folder.
 2. Only the local engine has this action: a folder of a remote engine is on another computer.
 3. The app core takes the apps and the default app from the operating system, and never from a list of its own:
@@ -599,27 +723,28 @@ A setting changes each one.
 
 ## Security
 
-| Subject       | Rule                                                                                                                                                                                                                                                                                                                                 | Status                   |
-| ------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------ |
-| Access        | Remote access is off by default. When it is on, the engine listens only on 127.0.0.1 and requires a token. A remote client comes through an SSH tunnel. The engine checks the token in the WebSocket handshake, before each request, also before `shutdown`.                                                                         | Done for the engine (M6) |
-| Paths         | A request can reach only the folders that the user opened, and the worktrees of their repositories. The engine reads the folders through directory handles, and runs git only with the git directory that it found when the folder opened.                                                                                           | Done                     |
-| Projects root | The engine also lists the [projects root](#projects-root) and makes new projects in it, through a directory handle. A remote client can open only the projects in it.                                                                                                                                                                | Done                     |
-| Installs      | The app does not run installs for the user.                                                                                                                                                                                                                                                                                          | Done                     |
-| Commands      | The app types a command in the terminal, and the user presses Enter. A session has no command of its own: its program is the shell of the user.                                                                                                                                                                                      | Done for the engine (M4) |
-| Previews      | The Markdown preview removes HTML and scripts from the document. It blocks remote images by default, and the user can allow them for each document. A link opens outside the app only with `http`, `https`, or `mailto`, and the app core checks it again.                                                                           | Done                     |
-| Files         | A request reads and writes only in the open worktrees, through their handles, and never in a `.git` folder; a write also refuses a file with a second name. A write needs the version that the client read. A delete goes to the trash. A file from the file scheme of the app core is only an image or media, and never a document. | Done                     |
-| Sessions      | A session runs as the user that runs the engine. Each client of the engine is the same owner and can use each session. So the token of a remote engine gives a shell as that user: the roots limit the requests for files and the folder where a session starts, not the commands in a shell.                                        | Done (M4)                |
-| Updates       | The app installs only an update that comes over HTTPS from GitHub Releases, and whose signature the public key in the app verifies. Without that key, the app does not check for updates ([`release.md`](conventions/release.md)).                                                                                                   | Done (M8)                |
+| Subject       | Rule                                                                                                                                                                                                                                                                                                                                                                                                                  | Status                                 |
+| ------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------- |
+| Access        | Remote access is off by default. When it is on, the engine listens only on 127.0.0.1 and requires a token. A remote client comes through an SSH tunnel. The engine checks the token in the WebSocket handshake, before each request, also before `shutdown`.                                                                                                                                                          | Done for the engine (M6)               |
+| Paths         | A request can reach only the folders that the user opened, and the worktrees of their repositories. The engine reads the folders through directory handles, and runs git only with the git directory that it found when the folder opened. It also reads and writes the workspace files that the user opens, and the state of the workspaces in `.vvorkflow/state/` in the projects root ([Workspaces](#workspaces)). | Done; the workspaces are not done (M9) |
+| Projects root | The engine also lists the [projects root](#projects-root) and makes new projects in it, through a directory handle. A remote client can open only the projects in it.                                                                                                                                                                                                                                                 | Done                                   |
+| Installs      | The app does not run installs for the user.                                                                                                                                                                                                                                                                                                                                                                           | Done                                   |
+| Commands      | The app types a command in the terminal, and the user presses Enter. A session has no command of its own: its program is the shell of the user.                                                                                                                                                                                                                                                                       | Done for the engine (M4)               |
+| Previews      | The Markdown preview removes HTML and scripts from the document. It blocks remote images by default, and the user can allow them for each document. A link opens outside the app only with `http`, `https`, or `mailto`, and the app core checks it again.                                                                                                                                                            | Done                                   |
+| Files         | A request reads and writes only in the open worktrees, through their handles, and never in a `.git` folder; a write also refuses a file with a second name. A write needs the version that the client read. A delete goes to the trash. A file from the file scheme of the app core is only an image or media, and never a document.                                                                                  | Done                                   |
+| Sessions      | A session runs as the user that runs the engine. Each client of the engine is the same owner and can use each session. So the token of a remote engine gives a shell as that user: the roots limit the requests for files and the folder where a session starts, not the commands in a shell.                                                                                                                         | Done (M4)                              |
+| Updates       | The app installs only an update that comes over HTTPS from GitHub Releases, and whose signature the public key in the app verifies. Without that key, the app does not check for updates ([`release.md`](conventions/release.md)).                                                                                                                                                                                    | Done (M8)                              |
 
 ## Roadmap
 
-| Step                  | Scope                                                                                                                               | Status |
-| --------------------- | ----------------------------------------------------------------------------------------------------------------------------------- | ------ |
-| M1 Shell              | The design tokens, the window shell, accessibility, the tabs and the menus, and the icon.                                           | Done   |
-| M2 Engine base        | The protocol, the roots, the folders, git, and the Explorer on real folders.                                                        | Done   |
-| M3 Engine process     | The protocol envelope with the version check, the projects root and the project list, the engine as a daemon, and the local socket. | Done   |
-| M4 Terminals          | The sessions of the engine: the pseudo-terminal, the screen state, attach and detach, and the terminal tabs on real sessions.       | Done   |
-| M5 Editor and viewers | Open, edit, and save files, the diff, the Markdown preview, the media viewer, the file watch, and the Explorer menus.               | Next   |
-| M6 Remote             | The headless install of `vvorkflow-server`, WebSocket, the token, and the connection manager.                                       | Next   |
-| M7 Tools              | Search, the command palette, the settings, and the browser panel.                                                                   | Next   |
-| M8 Release            | Signing, updates, the packages of each platform, and the checks on macOS and Windows.                                               | Next   |
+| Step                  | Scope                                                                                                                                                         | Status |
+| --------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------ |
+| M1 Shell              | The design tokens, the window shell, accessibility, the tabs and the menus, and the icon.                                                                     | Done   |
+| M2 Engine base        | The protocol, the roots, the folders, git, and the Explorer on real folders.                                                                                  | Done   |
+| M3 Engine process     | The protocol envelope with the version check, the projects root and the project list, the engine as a daemon, and the local socket.                           | Done   |
+| M4 Terminals          | The sessions of the engine: the pseudo-terminal, the screen state, attach and detach, and the terminal tabs on real sessions.                                 | Done   |
+| M5 Editor and viewers | Open, edit, and save files, the diff, the Markdown preview, the media viewer, the file watch, and the Explorer menus.                                         | Next   |
+| M6 Remote             | The headless install of `vvorkflow-server`, WebSocket, the token, and the connection manager.                                                                 | Next   |
+| M7 Tools              | Search, the command palette, the settings, and the browser panel.                                                                                             | Next   |
+| M8 Release            | Signing, updates, the packages of each platform, and the checks on macOS and Windows.                                                                         | Next   |
+| M9 Workspaces         | The workspaces with their tabs and their settings, the project settings, and the engines of two versions at the same time, so that an update ends no session. | Next   |
