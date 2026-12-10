@@ -7,14 +7,30 @@ function ContextMenu({ ...props }: ContextMenuPrimitive.Root.Props) {
   return <ContextMenuPrimitive.Root data-slot="context-menu" {...props} />
 }
 
+/** The elements that take the focus when the pointer presses them. */
+const FOCUSABLE =
+  'a[href], button, input, select, textarea, [contenteditable], [tabindex]'
+
 function ContextMenuTrigger({
   className,
+  onMouseDown,
   ...props
 }: ContextMenuPrimitive.Trigger.Props) {
   return (
     <ContextMenuPrimitive.Trigger
       data-slot="context-menu-trigger"
       className={cn('select-none', className)}
+      // A press that opens the menu on a part that cannot take the focus
+      // keeps the focus where it is, so that the menu gives it back there
+      // when it closes (WCAG 2.2 SC 2.4.3). Without this, the browser moves
+      // the focus to the body.
+      onMouseDown={(event) => {
+        const opens =
+          event.button === 2 || (event.button === 0 && event.ctrlKey)
+        if (opens && !(event.target as Element).closest(FOCUSABLE))
+          event.preventDefault()
+        onMouseDown?.(event)
+      }}
       {...props}
     />
   )
