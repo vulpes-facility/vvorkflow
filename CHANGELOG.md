@@ -1,5 +1,22 @@
 # Changelog
 
+## [0.3.0](https://github.com/vulpes-facility/vvorkflow/compare/v0.2.1...v0.3.0) (2026-12-10)
+
+
+### Features
+
+* open a folder in the external terminal of the operating system ([#44](https://github.com/vulpes-facility/vvorkflow/issues/44)) ([90cc0c1](https://github.com/vulpes-facility/vvorkflow/commit/90cc0c1448d7c71646bacabff55283626ef81e3c))
+* start a terminal with a shell profile of the engine ([#43](https://github.com/vulpes-facility/vvorkflow/issues/43)) ([6051532](https://github.com/vulpes-facility/vvorkflow/commit/6051532745e68caba4c76d940762969839dac86e))
+
+
+### Bug Fixes
+
+* **desktop:** give each key that a program reads to the terminal ([#42](https://github.com/vulpes-facility/vvorkflow/issues/42)) ([88ce387](https://github.com/vulpes-facility/vvorkflow/commit/88ce387273b4de850bd69643c4259a4c08f1b512))
+* **desktop:** keep the focus when a menu opens on a part without focus ([#48](https://github.com/vulpes-facility/vvorkflow/issues/48)) ([943dcf3](https://github.com/vulpes-facility/vvorkflow/commit/943dcf3cd56457b2ec2c5781bfe6ec62a8bbc9f4))
+* **desktop:** open a hyperlink of a terminal on Command or Ctrl and a click ([#50](https://github.com/vulpes-facility/vvorkflow/issues/50)) ([8b75351](https://github.com/vulpes-facility/vvorkflow/commit/8b75351a332747be8cf0763accd8017138c71730))
+* **desktop:** send each Hangul syllable that the WebKit IME composes ([#46](https://github.com/vulpes-facility/vvorkflow/issues/46)) ([e9bcba3](https://github.com/vulpes-facility/vvorkflow/commit/e9bcba3ec381208925a8ad0c9d515a94fe708bc4))
+* give the shell the UTF-8 locale of the user on macOS ([#47](https://github.com/vulpes-facility/vvorkflow/issues/47)) ([626ee41](https://github.com/vulpes-facility/vvorkflow/commit/626ee41f2c77a6d33483452d93e0e586ee711aa1))
+
 ## [0.2.1](https://github.com/vulpes-facility/vvorkflow/compare/v0.2.0...v0.2.1) (2026-12-10)
 
 
