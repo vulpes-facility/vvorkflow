@@ -5,6 +5,7 @@ fn main() {
         tauri_build::AppManifest::new().commands(&[
             "request",
             "stream",
+            "media_base",
             "ack",
             "startup_folders",
             "open_link",

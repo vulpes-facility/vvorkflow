@@ -1,7 +1,7 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "The permissions of the webview of the web UI, and of no other webview of its window, such as a page of the browser panel: the core defaults, the window controls of the custom title bar, the requests to the engines, the stream of their events and frames, the links of the preview that open outside the app, the engines of the connection manager, the settings of the app, the pages of the browser panel, the updates of the app, and the dialogs that pick a folder, a workspace file, or the place of a new workspace file.",
+  "description": "The permissions of the webview of the web UI, and of no other webview of its window, such as a page of the browser panel: the core defaults, the window controls of the custom title bar, the requests to the engines, the stream of their events and frames, the base of the URLs of the media, the links of the preview that open outside the app, the engines of the connection manager, the settings of the app, the pages of the browser panel, the updates of the app, and the dialogs that pick a folder, a workspace file, or the place of a new workspace file.",
   "webviews": [
     "main"
   ],
@@ -18,6 +18,7 @@
     "allow-stream",
     "allow-ack",
     "allow-startup-folders",
+    "allow-media-base",
     "allow-open-link",
     "allow-external-terminals",
     "allow-open-external-terminal",

@@ -2,8 +2,10 @@
 // real engine (docs/conventions/tooling.md): what the screen stories cannot
 // show. CI builds the app with `tauri build --debug --no-bundle`, and runs
 // this file under Xvfb. Without `VVORKFLOW_APP`, the tests do nothing.
+import assert from 'node:assert/strict'
 import { spawn, type ChildProcess } from 'node:child_process'
 import {
+  copyFileSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
@@ -19,6 +21,8 @@ import { Key, Session, until } from './webdriver.ts'
 const app = process.env.VVORKFLOW_APP
 /** The app of the last release, with its engine next to it. */
 const earlierApp = process.env.VVORKFLOW_EARLIER_APP
+/** A video of more than one part of 1 MiB. */
+const video = process.env.VVORKFLOW_LONG_VIDEO
 const driver = 'http://127.0.0.1:4444'
 
 // A temporary folder only when the tests run.
@@ -178,6 +182,102 @@ test(
         async () => (await screen(session)).includes('vv-42'),
         'the screen of the session comes back',
       )
+    } finally {
+      await session.close()
+    }
+  },
+)
+
+/** Waits for the media of the active tab, and tells how it loaded. */
+const loaded = (session: Session, tag: 'img' | 'video') =>
+  session.runAsync<{ ok: boolean; detail: string }>(
+    `
+    const done = arguments[arguments.length - 1]
+    const element = document.querySelector('.dv-active-group ' + arguments[0])
+    const deadline = Date.now() + 15000
+    const check = () => {
+      if (!element) return done({ ok: false, detail: 'no element' })
+      const ok = arguments[0] === 'img'
+        ? element.complete && element.naturalWidth > 0
+        : element.readyState >= 1 && !element.error
+      const failed = arguments[0] === 'img'
+        ? element.complete && element.naturalWidth === 0
+        : element.error !== null
+      if (ok || failed || Date.now() > deadline)
+        return done({
+          ok,
+          detail: JSON.stringify({
+            source: element.currentSrc,
+            error: element.error?.code ?? null,
+            state: element.readyState ?? null,
+          }),
+        })
+      setTimeout(check, 100)
+    }
+    check()
+    `,
+    tag,
+  )
+
+test(
+  'an image and a video of one part open from the scheme of the app',
+  { skip: !app, timeout },
+  async () => {
+    const folder = project('media')
+    const media = new URL('../fixtures/media/', import.meta.url)
+    copyFileSync(new URL('photo.jpg', media), join(folder, 'photo.jpg'))
+    copyFileSync(new URL('clip.webm', media), join(folder, 'clip.webm'))
+    const session = await Session.start(driver, app!, [folder])
+    try {
+      await openFile(session, 'photo.jpg')
+      await session.wait('.dv-active-group img')
+      const image = await loaded(session, 'img')
+      assert.ok(image.ok, `the image loads: ${image.detail}`)
+      await openFile(session, 'clip.webm')
+      await session.wait('.dv-active-group video')
+      const clip = await loaded(session, 'video')
+      assert.ok(clip.ok, `the video loads: ${clip.detail}`)
+    } finally {
+      await session.close()
+    }
+  },
+)
+
+test(
+  'a video of more than one part plays and seeks from the scheme of the app',
+  { skip: !app || !video, timeout },
+  async () => {
+    const folder = project('video')
+    copyFileSync(video!, join(folder, 'long.webm'))
+    const session = await Session.start(driver, app!, [folder])
+    try {
+      await openFile(session, 'long.webm')
+      await session.wait('video')
+      const played = await session.runAsync<{
+        error: number | null
+        time: number
+        duration: number
+        vp9: string
+        source: string
+      }>(`
+        const done = arguments[arguments.length - 1]
+        const video = document.querySelector('video')
+        const next = (name) =>
+          new Promise((resolve) => video.addEventListener(name, resolve, { once: true }))
+        ;(async () => {
+          if (video.readyState < 1)
+            await Promise.race([next('loadedmetadata'), next('error')])
+          const vp9 = video.canPlayType('video/webm; codecs="vp9"')
+          const source = video.currentSrc
+          if (video.error) return done({ error: video.error.code, time: 0, duration: 0, vp9, source })
+          video.currentTime = video.duration * 0.8
+          await Promise.race([next('seeked'), next('error')])
+          done({ error: video.error?.code ?? null, time: video.currentTime, duration: video.duration, vp9, source })
+        })()
+      `)
+      assert.equal(played.error, null, JSON.stringify(played))
+      assert.ok(played.duration > 0)
+      assert.ok(played.time > played.duration * 0.7)
     } finally {
       await session.close()
     }

@@ -218,7 +218,13 @@ fn media(status: StatusCode, path: &str, bytes: Vec<u8>) -> Response<Vec<u8>> {
 /// The answer to a request of another webview than the main one, such as a
 /// page of the browser panel: it reads no file.
 pub fn refused() -> Response<Vec<u8>> {
-    plain(StatusCode::FORBIDDEN, None)
+    status(StatusCode::FORBIDDEN)
+}
+
+/// An answer with `status`, the headers of each answer of the scheme, and no
+/// body.
+pub fn status(status: StatusCode) -> Response<Vec<u8>> {
+    plain(status, None)
 }
 
 /// An answer with the headers of each answer of the scheme, and no body.
