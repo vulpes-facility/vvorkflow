@@ -74,6 +74,8 @@ test('Shift+F10 opens the menu of the focused tab, and the focus stays on a tab'
   await page.keyboard.press('Shift+F10')
   const menu = page.getByRole('menu')
   await expect(menu).toBeVisible()
+  // A key before the menu takes the focus goes to the tab.
+  await expect(menu).toBeFocused()
   await page.keyboard.press('Escape')
   await expect(menu).toBeHidden()
   await expect(shellTab(page)).toBeFocused()
