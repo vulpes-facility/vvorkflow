@@ -188,6 +188,61 @@ test(
   },
 )
 
+/** Waits for the media of the active tab, and tells how it loaded. */
+const loaded = (session: Session, tag: 'img' | 'video') =>
+  session.runAsync<{ ok: boolean; detail: string }>(
+    `
+    const done = arguments[arguments.length - 1]
+    const element = document.querySelector('.dv-active-group ' + arguments[0])
+    const deadline = Date.now() + 15000
+    const check = () => {
+      if (!element) return done({ ok: false, detail: 'no element' })
+      const ok = arguments[0] === 'img'
+        ? element.complete && element.naturalWidth > 0
+        : element.readyState >= 1 && !element.error
+      const failed = arguments[0] === 'img'
+        ? element.complete && element.naturalWidth === 0
+        : element.error !== null
+      if (ok || failed || Date.now() > deadline)
+        return done({
+          ok,
+          detail: JSON.stringify({
+            source: element.currentSrc,
+            error: element.error?.code ?? null,
+            state: element.readyState ?? null,
+          }),
+        })
+      setTimeout(check, 100)
+    }
+    check()
+    `,
+    tag,
+  )
+
+test(
+  'an image and a video of one part open from the scheme of the app',
+  { skip: !app, timeout },
+  async () => {
+    const folder = project('media')
+    const media = new URL('../fixtures/media/', import.meta.url)
+    copyFileSync(new URL('photo.jpg', media), join(folder, 'photo.jpg'))
+    copyFileSync(new URL('clip.webm', media), join(folder, 'clip.webm'))
+    const session = await Session.start(driver, app!, [folder])
+    try {
+      await openFile(session, 'photo.jpg')
+      await session.wait('.dv-active-group img')
+      const image = await loaded(session, 'img')
+      assert.ok(image.ok, `the image loads: ${image.detail}`)
+      await openFile(session, 'clip.webm')
+      await session.wait('.dv-active-group video')
+      const clip = await loaded(session, 'video')
+      assert.ok(clip.ok, `the video loads: ${clip.detail}`)
+    } finally {
+      await session.close()
+    }
+  },
+)
+
 test(
   'a video of more than one part plays and seeks from the scheme of the app',
   { skip: !app || !video, timeout },
