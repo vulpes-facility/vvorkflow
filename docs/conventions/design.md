@@ -39,7 +39,9 @@ The app MUST conform to WCAG 2.2 Level AA.
    When a change removes the focused element, hides it, or makes it inert, move the focus to a visible control, as `useFocusRescue` does for the side bar and its views.\
    A composite control, such as a tree, has one tab stop, and the arrow keys move in it.\
    A view that holds one turns off the focus of its scroll area (`contentFocusable`).\
-   F6 and Shift+F6 move the focus between the regions of the window, in this order: the activity bar, the side bar, the tabs of the editor area, the content of the editor area, and the status bar (`useRegionShortcuts`).
+   F6 and Shift+F6 move the focus between the regions of the window, in this order: the activity bar, the side bar, the tabs of the editor area, the content of the editor area, and the status bar (`useRegionShortcuts`).\
+   A terminal gives F6 to its program, so the shortcut of the Explorer is the way out of a terminal (see [Terminal](#terminal)).\
+   The shortcut of a view, such as `mod+Shift+E` for the Explorer, shows the view and moves the focus to its first tab stop, as in VS Code.
 4. Each control without visible text MUST have an accessible name.\
    When a control has visible text, its accessible name MUST contain that text.
 5. Do not show a meaning with color alone.\
@@ -50,7 +52,7 @@ The app MUST conform to WCAG 2.2 Level AA.
    The side bar width changes with the menu of its header row, or with the arrow keys on the separator.
 7. A control that is inside a tab or a row, such as the close icon of a tab, is a pointer target only.\
    Give its action a keyboard shortcut or a menu item, so that interactive controls do not nest.\
-   In a terminal on Windows and Linux, the program takes the Ctrl shortcuts, so press F6 first (see [Terminal](#terminal)).
+   In a terminal on Windows and Linux, the program takes the Ctrl shortcuts, so leave the terminal first with `mod+Shift+E` (see [Terminal](#terminal)).
 8. The window MUST reflow at 320 CSS pixels wide, as at 400 % zoom, with no horizontal scroll.\
    At `--vv-narrow-max-w` (640 px) and less the side bar closes by itself.\
    There the activity bar and `mod+B` open it as a drawer under the header row and over the editor area.\
@@ -80,7 +82,9 @@ The shell follows value 5 of the [core values](../core-values.md).
 4. When the side bar is closed on macOS, the window buttons reach into the title bar, so the title bar content starts after them.
 5. Actions open from context menus, as value 5 says.\
    A menu shows only the actions that apply now, and hides the others.\
-   When an action takes away the element that opened the menu, the focus goes to the element that is active after it.
+   When an action takes away the element that opened the menu, the focus goes to the element that is active after it.\
+   Otherwise the focus goes back to the element that had it before the menu opened.\
+   A press that opens a menu on a part that cannot take the focus, such as the side bar header, keeps the focus where it is.
 6. A question to the user, such as the name of a new project, is a modal dialog over a scrim (`--scrim`).\
    The dialog keeps the focus and its keys: the shortcuts of the window do nothing while the focus is in a dialog (`isDialogKey`).\
    Escape closes it, and the focus goes back to the control that opened it.\
@@ -123,13 +127,13 @@ An agent runs its real TUI in it (value 3).
    A program also uses those as backgrounds.\
    The terminal raises the contrast of each color to 4.5:1 at run time (`minimumContrastRatio`), so the colors that a program picks also meet SC 1.4.3.\
    A selection has its own opaque background and foreground.
-3. The program takes the keys of the terminal, also Tab and Escape.\
-   `terminalKeyTarget` decides the exceptions:
-   - On macOS, the Command shortcuts go to the workbench.
-   - On Windows and Linux, the Ctrl+Shift letters go to the workbench, as in other terminal emulators, and Ctrl+Shift+C copies the selection.
+3. The program takes each key that the terminal emulators of the system give to a program, also Tab, Escape, and the function keys, such as F6.\
+   `terminalKeyTarget` decides the exceptions, which are the keys that those terminal emulators keep for themselves:
+   - On macOS, the Command shortcuts go to the workbench, as in iTerm2 and Terminal.app.
+   - On Windows and Linux, the Ctrl+Shift letters go to the workbench, as in Windows Terminal and GNOME Terminal, and Ctrl+Shift+C copies the selection.
      The other Ctrl shortcuts, such as Ctrl+W, go to the program.
-   - F6 and Shift+F6 always go to the workbench, so that the keyboard can leave the terminal (SC 2.1.2).
-4. While a terminal has the focus, the status bar shows that F6 leaves it.\
+   - The shortcut of the Explorer (`mod+Shift+E`) is one of those keys, and it moves the focus out of the terminal (SC 2.1.2).
+4. While a terminal has the focus, the status bar shows that the shortcut of the Explorer leaves it.\
    The input of the terminal tells the same in its accessible description.
 5. The cursor does not blink (SC 2.2.2).
 6. The input of the terminal is invisible and takes the keys and the IME.\

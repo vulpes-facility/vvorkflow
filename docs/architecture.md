@@ -181,7 +181,8 @@ Kill (menu) / end of the shell ──► the session ends
    Its folder is an open worktree, or the projects root when the request names no worktree.\
    The request has no command: the program is the shell of a [profile](#profiles) of the engine, and the user types each command (value 6).\
    When the shell does not start, the request fails (`failedPrecondition`), and no session stays.
-3. The shell gets the environment that the engine started with, without the variables that hold a secret of the engine, and with `TERM=xterm-256color`, `COLORTERM=truecolor`, and `TERM_PROGRAM=vvorkflow`.
+3. The shell gets the environment that the engine started with, without the variables that hold a secret of the engine, and with `TERM=xterm-256color`, `COLORTERM=truecolor`, and `TERM_PROGRAM=vvorkflow`.\
+   When that environment names no locale (`LC_ALL`, `LC_CTYPE`, or `LANG`), as for an app that macOS starts from the Finder, the shell on macOS gets `LANG=<language>_<region>.UTF-8` from the locale of the user, as in Terminal.app and iTerm2, or `LC_CTYPE=UTF-8` when the system does not have that locale.
 4. The id of a session is 16 characters, each one an ASCII digit or a lowercase letter from `a` to `f`, from a random number.\
    So an id of an engine that stopped does not name a session of the next engine.
 5. A size has 2 to 500 columns and 1 to 200 rows; the engine refuses another size (`invalidArgument`).\

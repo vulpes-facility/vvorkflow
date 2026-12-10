@@ -10,8 +10,16 @@ export interface Activity {
 }
 
 /** The views of the side bar, in the order of the activity bar. */
+/** The shortcut of the Explorer, which is also the way out of a terminal. */
+export const EXPLORER_SHORTCUT = 'mod+shift+e'
+
 export const views = [
-  { id: 'explorer', label: 'Explorer', icon: Files, shortcut: 'mod+shift+e' },
+  {
+    id: 'explorer',
+    label: 'Explorer',
+    icon: Files,
+    shortcut: EXPLORER_SHORTCUT,
+  },
   { id: 'search', label: 'Search', icon: Search, shortcut: 'mod+shift+f' },
 ] as const satisfies readonly Activity[]
 

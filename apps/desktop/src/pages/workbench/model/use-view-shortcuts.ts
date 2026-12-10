@@ -4,12 +4,14 @@ import { isDialogKey } from './dialog-keys'
 import { views, type ViewId } from './views'
 
 /**
- * Selects a view of the side bar when the user presses its shortcut, and
- * opens or closes the side bar on `mod+B`, but not from a dialog.
+ * Shows a view of the side bar and moves the focus into it when the user
+ * presses its shortcut, as in VS Code, and opens or closes the side bar on
+ * `mod+B`, but not from a dialog. The shortcut of the Explorer is also the
+ * way out of a terminal, which gives F6 to its program.
  */
 export function useViewShortcuts(
   platform: Platform,
-  showView: (view: ViewId) => void,
+  focusView: (view: ViewId) => void,
   toggleSideBar: () => void,
 ) {
   useEffect(() => {
@@ -28,9 +30,9 @@ export function useViewShortcuts(
       )
       if (!view) return
       event.preventDefault()
-      showView(view.id)
+      focusView(view.id)
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
-  }, [platform, showView, toggleSideBar])
+  }, [platform, focusView, toggleSideBar])
 }

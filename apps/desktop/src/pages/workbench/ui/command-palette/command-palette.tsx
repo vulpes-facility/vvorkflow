@@ -81,12 +81,12 @@ function Palette({
   const current = Math.min(active, shown.length - 1)
   const input = useRef<HTMLInputElement>(null)
 
-  // Base UI focuses a popup at its next frame, and a busy window draws that
-  // frame late, so the keys typed right after the shortcut went to the
-  // element before. The combobox takes the focus when it mounts, which is
-  // before the next event for the update of a key press. Base UI then keeps
-  // the combobox as the element to give the focus back to, so the element
-  // before goes to `finalFocus`.
+  // Base UI focuses a popup only at its next frame, which a busy window draws
+  // late. The combobox takes the focus when it mounts, so that the keys typed
+  // right after the shortcut reach it: for the update of a key press, React
+  // runs this effect before the next event. Base UI then takes the combobox
+  // as the element to give the focus back to, so the palette keeps the
+  // element before for `finalFocus`.
   useEffect(() => {
     const active = document.activeElement
     onFocus(active instanceof HTMLElement ? active : null)

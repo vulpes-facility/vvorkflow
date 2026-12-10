@@ -8,6 +8,7 @@
 mod entries;
 mod files;
 mod git;
+mod locale;
 mod profiles;
 mod search;
 pub mod session;

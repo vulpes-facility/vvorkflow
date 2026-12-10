@@ -334,9 +334,11 @@ test.describe('security', () => {
       )
     }
     // The keyboard picks the item too: Enter, and Escape closes the menu.
+    // A key before the menu takes the focus goes to the link.
     await link.focus()
     await page.keyboard.press('Shift+F10')
     await expect(item).toBeVisible()
+    await expect(page.getByRole('menu')).toBeFocused()
     await page.keyboard.press('Escape')
     await expect(item).toHaveCount(0)
     await expect(link).toBeFocused()
