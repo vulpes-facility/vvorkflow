@@ -1,6 +1,8 @@
 import { ContextMenu as ContextMenuPrimitive } from '@base-ui/react/context-menu'
 import { cn } from 'cn'
 
+import { keepMovedFocus } from './final-focus'
+
 function ContextMenu({ ...props }: ContextMenuPrimitive.Root.Props) {
   return <ContextMenuPrimitive.Root data-slot="context-menu" {...props} />
 }
@@ -24,6 +26,7 @@ function ContextMenuContent({
   alignOffset = 4,
   side = 'right',
   sideOffset = 0,
+  finalFocus,
   ...props
 }: ContextMenuPrimitive.Popup.Props &
   Pick<
@@ -45,6 +48,7 @@ function ContextMenuContent({
             'z-50 max-h-(--available-height) min-w-40 origin-(--transform-origin) overflow-x-hidden overflow-y-auto rounded-md border border-border bg-popover p-1 text-ui text-popover-foreground shadow-overlay outline-none data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95 data-closed:animate-out data-closed:fade-out-0 data-closed:zoom-out-95',
             className,
           )}
+          finalFocus={keepMovedFocus(finalFocus, 'context-menu-content')}
           {...props}
         />
       </ContextMenuPrimitive.Positioner>
