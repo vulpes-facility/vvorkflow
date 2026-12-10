@@ -1,0 +1,910 @@
+//! The terminal sessions of the engine (`docs/architecture.md`, "Terminal
+//! sessions"): a pseudo-terminal, the shell of the user in it, and the state
+//! of its screen. A session continues while no client is attached, and ends
+//! when its shell ends.
+//!
+//! Each session has three threads: one reads the output of the
+//! pseudo-terminal and never waits for a client, one writes the input queue to
+//! the pseudo-terminal in order, and one waits for the end of the shell.
+//!
+//! A job that outlives the shell, such as one that the user put in the
+//! background, can keep the pseudo-terminal open after the end of the shell.
+//! The end of the session stops the reader and the writer, so that the
+//! pseudo-terminal closes, as when the user closes a terminal window: the
+//! jobs that are left get the hangup of their terminal.
+
+use std::collections::VecDeque;
+use std::hash::{BuildHasher, Hasher};
+use std::path::Path;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::mpsc;
+use std::sync::{Arc, Condvar, Mutex, MutexGuard};
+use std::time::{Duration, Instant};
+
+use portable_pty::{CommandBuilder, MasterPty, PtySize, native_pty_system};
+use vvorkflow_protocol::{EngineError, ErrorCode};
+
+use crate::terminal::{COLUMNS, ROWS, Terminal};
+
+/// The most sessions of an engine.
+pub const MAX_SESSIONS: usize = 64;
+/// The most bytes of output frames that wait for one client of one session.
+pub const OUTPUT_LIMIT: usize = 1024 * 1024;
+/// The most bytes of input that wait for the pseudo-terminal.
+pub const INPUT_LIMIT: usize = 1024 * 1024;
+/// The time that the engine reads the output that is left after the shell ends.
+const DRAIN_TIME: Duration = Duration::from_secs(1);
+/// The time between SIGHUP and SIGKILL when a session is killed.
+pub const KILL_TIME: Duration = Duration::from_secs(3);
+
+/// A client of the engine, such as one connection.
+pub type ClientId = u64;
+
+/// Tells a client that a session has something for it.
+pub type Waker = Arc<dyn Fn() + Send + Sync>;
+
+/// How a shell ended.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Exit {
+    /// The exit code, or none when a signal ended the shell.
+    pub code: Option<u32>,
+    /// The signal that ended the shell, or none. Always none on Windows.
+    pub signal: Option<i32>,
+}
+
+/// What a session has for a client, in order.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Delivery {
+    /// The screen bytes of the state, for a terminal of this size.
+    Screen {
+        columns: u16,
+        rows: u16,
+        bytes: Vec<u8>,
+    },
+    /// The next bytes of the program.
+    Output(Vec<u8>),
+    /// The size changed: the output after it is for this size.
+    Resized { columns: u16, rows: u16 },
+    /// The session ended. Nothing of the session comes after it.
+    Ended(Exit),
+}
+
+/// The values of a session for a client.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Info {
+    pub id: String,
+    /// The last title that the program set, or the name of the shell program.
+    pub title: String,
+    pub folder: String,
+    pub columns: u16,
+    pub rows: u16,
+}
+
+/// What waits for one attached client.
+struct Queue {
+    client: ClientId,
+    items: VecDeque<Delivery>,
+    bytes: usize,
+    /// The client waits for a screen: no output goes to its queue.
+    screen: bool,
+    wake: Waker,
+}
+
+struct State {
+    terminal: Terminal,
+    clients: Vec<Queue>,
+    ended: bool,
+}
+
+/// The input that waits for the pseudo-terminal.
+struct Input {
+    queue: Mutex<(VecDeque<u8>, bool)>,
+    ready: Condvar,
+}
+
+/// One terminal session.
+pub struct Session {
+    id: String,
+    folder: String,
+    shell: String,
+    state: Mutex<State>,
+    input: Arc<Input>,
+    master: Mutex<Option<Box<dyn MasterPty + Send>>>,
+    stop: port::Stop,
+    /// The shell, which gets the signals of a kill.
+    #[cfg(unix)]
+    process: Option<u32>,
+    #[cfg(windows)]
+    killer: Mutex<Box<dyn portable_pty::ChildKiller + Send + Sync>>,
+}
+
+fn refused(code: ErrorCode, message: impl Into<String>) -> EngineError {
+    EngineError {
+        code,
+        message: message.into(),
+    }
+}
+
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    // A thread that panics while it holds a lock leaves a state that the
+    // other threads can still read, so the engine goes on with it.
+    mutex
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+/// Checks a size in columns and rows.
+pub fn check_size(columns: u16, rows: u16) -> Result<(), EngineError> {
+    if COLUMNS.contains(&columns) && ROWS.contains(&rows) {
+        Ok(())
+    } else {
+        Err(refused(
+            ErrorCode::InvalidArgument,
+            format!(
+                "A size is {} to {} columns and {} to {} rows, not {columns} by {rows}.",
+                COLUMNS.start(),
+                COLUMNS.end(),
+                ROWS.start(),
+                ROWS.end()
+            ),
+        ))
+    }
+}
+
+impl Session {
+    pub fn id(&self) -> &str {
+        &self.id
+    }
+
+    pub fn info(&self) -> Info {
+        let state = lock(&self.state);
+        Info {
+            id: self.id.clone(),
+            title: state.terminal.title().unwrap_or(&self.shell).to_owned(),
+            folder: self.folder.clone(),
+            columns: state.terminal.columns(),
+            rows: state.terminal.rows(),
+        }
+    }
+
+    /// Reads output of the program: the state keeps it, and each attached
+    /// client gets it, unless it waits for a screen. A full queue becomes a
+    /// screen. While no client is attached, the engine answers the queries
+    /// for the cursor position and the device attributes.
+    fn output(&self, bytes: &[u8]) {
+        let mut state = lock(&self.state);
+        // Nothing of the session comes after its end.
+        if state.ended {
+            return;
+        }
+        let replies = state.terminal.write(bytes);
+        if state.clients.is_empty() && !replies.is_empty() {
+            let mut queue = lock(&self.input.queue);
+            if queue.0.len() + replies.len() <= INPUT_LIMIT {
+                queue.0.extend(replies);
+                self.input.ready.notify_one();
+            }
+        }
+        for queue in &mut state.clients {
+            if queue.screen {
+                continue;
+            }
+            queue.bytes += bytes.len();
+            if queue.bytes > OUTPUT_LIMIT {
+                queue.items.clear();
+                queue.bytes = 0;
+                queue.screen = true;
+            } else {
+                queue.items.push_back(Delivery::Output(bytes.to_vec()));
+            }
+            (queue.wake)();
+        }
+    }
+
+    /// Adds a client, or asks for a screen again for an attached client.
+    /// Refuses a session that ended (`notFound`).
+    ///
+    /// The screen waits for the next [`Session::take`] of the client, and
+    /// `wake` is not called for it: the caller takes it when its other
+    /// messages allow it, such as after the answer of the attach. Each
+    /// delivery after the screen calls `wake`.
+    pub fn attach(&self, client: ClientId, wake: Waker) -> Result<Info, EngineError> {
+        {
+            let mut state = lock(&self.state);
+            if state.ended {
+                return Err(self.gone());
+            }
+            match state
+                .clients
+                .iter_mut()
+                .find(|queue| queue.client == client)
+            {
+                Some(queue) => {
+                    queue
+                        .items
+                        .retain(|item| matches!(item, Delivery::Ended(_)));
+                    queue.bytes = 0;
+                    queue.screen = true;
+                    queue.wake = wake;
+                }
+                None => state.clients.push(Queue {
+                    client,
+                    items: VecDeque::new(),
+                    bytes: 0,
+                    screen: true,
+                    wake,
+                }),
+            }
+        }
+        Ok(self.info())
+    }
+
+    /// Removes a client. The session continues.
+    pub fn detach(&self, client: ClientId) {
+        lock(&self.state)
+            .clients
+            .retain(|queue| queue.client != client);
+    }
+
+    /// Takes what waits for a client: a screen, made from the state of this
+    /// moment, or the queued output and events. After [`Delivery::Ended`],
+    /// the client is no longer attached.
+    pub fn take(&self, client: ClientId) -> Vec<Delivery> {
+        let mut state = lock(&self.state);
+        let State {
+            terminal, clients, ..
+        } = &mut *state;
+        let Some(index) = clients.iter().position(|queue| queue.client == client) else {
+            return Vec::new();
+        };
+        let queue = &mut clients[index];
+        let mut out = Vec::new();
+        if queue.screen {
+            queue.screen = false;
+            out.push(Delivery::Screen {
+                columns: terminal.columns(),
+                rows: terminal.rows(),
+                bytes: terminal.screen(),
+            });
+        }
+        out.extend(queue.items.drain(..));
+        queue.bytes = 0;
+        if matches!(out.last(), Some(Delivery::Ended(_))) {
+            clients.remove(index);
+        }
+        out
+    }
+
+    /// Puts all the bytes in the input queue, or none of them
+    /// (`failedPrecondition` when the queue has no room).
+    pub fn write(&self, data: &[u8]) -> Result<(), EngineError> {
+        if lock(&self.state).ended {
+            return Err(self.gone());
+        }
+        let mut queue = lock(&self.input.queue);
+        if queue.0.len() + data.len() > INPUT_LIMIT {
+            return Err(refused(
+                ErrorCode::FailedPrecondition,
+                "The input of the session waits for the program: try again.",
+            ));
+        }
+        queue.0.extend(data);
+        self.input.ready.notify_one();
+        Ok(())
+    }
+
+    /// Changes the size of the pseudo-terminal and of the state, and tells
+    /// each attached client before the output that follows.
+    pub fn resize(&self, columns: u16, rows: u16) -> Result<(), EngineError> {
+        check_size(columns, rows)?;
+        let mut state = lock(&self.state);
+        if state.ended {
+            return Err(self.gone());
+        }
+        if let Some(master) = lock(&self.master).as_ref() {
+            let _ = master.resize(PtySize {
+                rows,
+                cols: columns,
+                pixel_width: 0,
+                pixel_height: 0,
+            });
+        }
+        state.terminal.resize(columns, rows);
+        for queue in &mut state.clients {
+            if !queue.screen {
+                queue.items.push_back(Delivery::Resized { columns, rows });
+                (queue.wake)();
+            }
+        }
+        Ok(())
+    }
+
+    /// Does what the close of a terminal window does: SIGHUP to the shell and
+    /// to the foreground job, then SIGKILL after [`KILL_TIME`] to those that
+    /// still run. On Windows, closes the ConPTY.
+    pub fn kill(self: &Arc<Self>) {
+        self.hang_up();
+        let session = Arc::clone(self);
+        std::thread::spawn(move || {
+            let deadline = Instant::now() + KILL_TIME;
+            while Instant::now() < deadline {
+                if lock(&session.state).ended {
+                    return;
+                }
+                std::thread::sleep(Duration::from_millis(50));
+            }
+            session.force();
+        });
+    }
+
+    #[cfg(unix)]
+    fn signal_targets(&self) -> Vec<rustix::process::Pid> {
+        let mut targets = Vec::new();
+        if let Some(pid) = self
+            .process
+            .and_then(|pid| rustix::process::Pid::from_raw(pid as i32))
+        {
+            targets.push(pid);
+        }
+        targets
+    }
+
+    #[cfg(unix)]
+    fn foreground(&self) -> Option<rustix::process::Pid> {
+        let group = lock(&self.master).as_ref()?.process_group_leader()?;
+        rustix::process::Pid::from_raw(group)
+    }
+
+    #[cfg(unix)]
+    pub(crate) fn hang_up(&self) {
+        use rustix::process::{Signal, kill_process, kill_process_group};
+        let foreground = self.foreground();
+        for pid in self.signal_targets() {
+            let _ = kill_process(pid, Signal::HUP);
+        }
+        if let Some(group) = foreground {
+            let _ = kill_process_group(group, Signal::HUP);
+        }
+    }
+
+    #[cfg(unix)]
+    pub(crate) fn force(&self) {
+        use rustix::process::{Signal, kill_process, kill_process_group};
+        let foreground = self.foreground();
+        for pid in self.signal_targets() {
+            let _ = kill_process(pid, Signal::KILL);
+        }
+        if let Some(group) = foreground {
+            let _ = kill_process_group(group, Signal::KILL);
+        }
+    }
+
+    #[cfg(windows)]
+    pub(crate) fn hang_up(&self) {
+        // Closing the ConPTY ends the programs in it.
+        lock(&self.master).take();
+    }
+
+    #[cfg(windows)]
+    pub(crate) fn force(&self) {
+        lock(&self.master).take();
+        let _ = lock(&self.killer).kill();
+    }
+
+    fn gone(&self) -> EngineError {
+        refused(
+            ErrorCode::NotFound,
+            format!("The session {} ended.", self.id),
+        )
+    }
+
+    /// Whether the shell ended: a client that got [`Delivery::Ended`] sees it,
+    /// because both change under one lock.
+    fn has_ended(&self) -> bool {
+        lock(&self.state).ended
+    }
+
+    /// Ends the session after its shell ended: each attached client gets
+    /// [`Delivery::Ended`] once, and the pseudo-terminal closes, also while a
+    /// job that outlives the shell keeps it open.
+    fn end(&self, exit: Exit) {
+        {
+            let mut state = lock(&self.state);
+            state.ended = true;
+            for queue in &mut state.clients {
+                queue.items.push_back(Delivery::Ended(exit));
+                (queue.wake)();
+            }
+        }
+        // The pseudo-terminal closes when the reader, the writer, and the
+        // master let go of their descriptors.
+        self.stop.stop();
+        lock(&self.master).take();
+        let mut queue = lock(&self.input.queue);
+        queue.1 = true;
+        self.input.ready.notify_all();
+    }
+}
+
+/// The sessions of one engine, in the order of their start.
+#[derive(Default)]
+pub struct Sessions {
+    list: Mutex<Vec<Arc<Session>>>,
+    changed: Condvar,
+    closed: Mutex<bool>,
+    next: AtomicU64,
+}
+
+/// A new id: 16 lowercase hexadecimal digits from a random number, so that
+/// an id of an engine that stopped does not name a session of the next one.
+fn new_id(counter: u64) -> String {
+    let mut hasher = std::hash::RandomState::new().build_hasher();
+    hasher.write_u64(counter);
+    hasher.write_u128(
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |time| time.as_nanos()),
+    );
+    format!("{:016x}", hasher.finish())
+}
+
+/// The shell of the user, and its arguments.
+fn shell() -> (String, Vec<String>) {
+    #[cfg(windows)]
+    {
+        let found = ["pwsh.exe", "powershell.exe"].into_iter().find_map(|name| {
+            let path = std::env::var_os("PATH")?;
+            std::env::split_paths(&path)
+                .map(|folder| folder.join(name))
+                .find(|candidate| candidate.is_file())
+        });
+        let program = found
+            .map(|path| path.to_string_lossy().into_owned())
+            .or_else(|| {
+                std::env::var("COMSPEC")
+                    .ok()
+                    .filter(|value| !value.is_empty())
+            })
+            .unwrap_or_else(|| "cmd.exe".to_owned());
+        (program, Vec::new())
+    }
+    #[cfg(not(windows))]
+    {
+        let program = std::env::var("SHELL")
+            .ok()
+            .filter(|value| !value.is_empty())
+            .unwrap_or_else(|| "/bin/sh".to_owned());
+        // An app on macOS does not get the environment of the profile, so the
+        // shell starts as a login shell there.
+        let arguments = if cfg!(target_os = "macos") {
+            vec!["-l".to_owned()]
+        } else {
+            Vec::new()
+        };
+        (program, arguments)
+    }
+}
+
+impl Sessions {
+    /// The number of the sessions whose shell did not end. A session that
+    /// ended does not count, also while it closes its pseudo-terminal, which
+    /// takes a moment on Windows: a client that got its end never finds it.
+    pub fn count(&self) -> usize {
+        lock(&self.list)
+            .iter()
+            .filter(|session| !session.has_ended())
+            .count()
+    }
+
+    /// The sessions whose shell did not end, as [`Sessions::count`] counts
+    /// them.
+    pub fn list(&self) -> Vec<Info> {
+        lock(&self.list)
+            .iter()
+            .filter(|session| !session.has_ended())
+            .map(|session| session.info())
+            .collect()
+    }
+
+    pub fn get(&self, id: &str) -> Result<Arc<Session>, EngineError> {
+        lock(&self.list)
+            .iter()
+            .find(|session| session.id == id)
+            .cloned()
+            .ok_or_else(|| refused(ErrorCode::NotFound, format!("No session has the id {id}.")))
+    }
+
+    /// Starts the shell of the user in a new pseudo-terminal of this size, in
+    /// `folder`. Refuses a size outside the limits (`invalidArgument`), a
+    /// session after the most sessions or after the engine began to stop,
+    /// and a shell that does not start (`failedPrecondition`): then no
+    /// session stays.
+    pub fn create(
+        self: &Arc<Self>,
+        folder: &Path,
+        columns: u16,
+        rows: u16,
+    ) -> Result<Info, EngineError> {
+        check_size(columns, rows)?;
+        if *lock(&self.closed) {
+            return Err(refused(ErrorCode::FailedPrecondition, "The engine stops."));
+        }
+        if self.count() >= MAX_SESSIONS {
+            return Err(refused(
+                ErrorCode::FailedPrecondition,
+                format!("The engine keeps at most {MAX_SESSIONS} sessions: close one first."),
+            ));
+        }
+        let failed = |error: &dyn std::fmt::Display| {
+            refused(
+                ErrorCode::FailedPrecondition,
+                format!("The shell does not start: {error}."),
+            )
+        };
+        let pair = native_pty_system()
+            .openpty(PtySize {
+                rows,
+                cols: columns,
+                pixel_width: 0,
+                pixel_height: 0,
+            })
+            .map_err(|error| failed(&error))?;
+        let (program, arguments) = shell();
+        let mut command = CommandBuilder::new(&program);
+        command.args(&arguments);
+        command.cwd(folder);
+        command.env("TERM", "xterm-256color");
+        command.env("COLORTERM", "truecolor");
+        command.env("TERM_PROGRAM", "vvorkflow");
+        let mut child = pair
+            .slave
+            .spawn_command(command)
+            .map_err(|error| failed(&error))?;
+        drop(pair.slave);
+        let (reader, mut writer, stop) = match port::open(pair.master.as_ref()) {
+            Ok(ports) => ports,
+            Err(error) => {
+                let _ = child.kill();
+                return Err(failed(&error));
+            }
+        };
+
+        let id = new_id(self.next.fetch_add(1, Ordering::Relaxed));
+        let name = Path::new(&program)
+            .file_name()
+            .map_or(program.clone(), |name| name.to_string_lossy().into_owned());
+        let session = Arc::new(Session {
+            id,
+            folder: folder.display().to_string(),
+            shell: name,
+            state: Mutex::new(State {
+                terminal: Terminal::new(columns, rows),
+                clients: Vec::new(),
+                ended: false,
+            }),
+            input: Arc::new(Input {
+                queue: Mutex::new((VecDeque::new(), false)),
+                ready: Condvar::new(),
+            }),
+            #[cfg(unix)]
+            process: child.process_id(),
+            #[cfg(windows)]
+            killer: Mutex::new(child.clone_killer()),
+            master: Mutex::new(Some(pair.master)),
+            stop,
+        });
+        let info = session.info();
+        lock(&self.list).push(Arc::clone(&session));
+
+        // The reader: it never waits for a client.
+        let (drained, drain) = mpsc::channel::<()>();
+        let reading = Arc::clone(&session);
+        std::thread::spawn(move || {
+            reader.read(|bytes| reading.output(bytes));
+            let _ = drained.send(());
+        });
+
+        // The writer of the input, in order.
+        let input = Arc::clone(&session.input);
+        std::thread::spawn(move || {
+            loop {
+                let bytes: Vec<u8> = {
+                    let mut queue = lock(&input.queue);
+                    while queue.0.is_empty() && !queue.1 {
+                        queue = input
+                            .ready
+                            .wait(queue)
+                            .unwrap_or_else(|poisoned| poisoned.into_inner());
+                    }
+                    if queue.1 {
+                        return;
+                    }
+                    queue.0.drain(..).collect()
+                };
+                if !writer.write(&bytes) {
+                    return;
+                }
+            }
+        });
+
+        // The end of the shell.
+        let sessions = Arc::clone(self);
+        let ending = Arc::clone(&session);
+        std::thread::spawn(move || {
+            let exit = wait(&mut child);
+            // Read the output that is left, for a moment.
+            let _ = drain.recv_timeout(DRAIN_TIME);
+            ending.end(exit);
+            let mut list = lock(&sessions.list);
+            list.retain(|session| !Arc::ptr_eq(session, &ending));
+            sessions.changed.notify_all();
+        });
+        Ok(info)
+    }
+
+    /// Ends each session, as [`Session::kill`] does, with one limit of
+    /// [`KILL_TIME`] for all of them, and takes no new session.
+    pub fn end_all(&self) {
+        *lock(&self.closed) = true;
+        let sessions: Vec<Arc<Session>> = lock(&self.list).clone();
+        for session in &sessions {
+            session.hang_up();
+        }
+        let deadline = Instant::now() + KILL_TIME;
+        let mut list = lock(&self.list);
+        while !list.is_empty() {
+            let left = deadline.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                break;
+            }
+            list = self
+                .changed
+                .wait_timeout(list, left)
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .0;
+        }
+        let left: Vec<Arc<Session>> = list.clone();
+        drop(list);
+        for session in left {
+            session.force();
+        }
+    }
+}
+
+/// Waits for the end of the shell, and tells how it ended.
+fn wait(child: &mut Box<dyn portable_pty::Child + Send + Sync>) -> Exit {
+    #[cfg(unix)]
+    if let Some(process) =
+        (&mut **child as &mut dyn portable_pty::Child).downcast_mut::<std::process::Child>()
+    {
+        use std::os::unix::process::ExitStatusExt;
+        return match process.wait() {
+            Ok(status) => Exit {
+                code: status.code().map(|code| code as u32),
+                signal: status.signal(),
+            },
+            Err(_) => Exit {
+                code: None,
+                signal: None,
+            },
+        };
+    }
+    match child.wait() {
+        Ok(status) => Exit {
+            code: Some(status.exit_code()),
+            signal: None,
+        },
+        Err(_) => Exit {
+            code: None,
+            signal: None,
+        },
+    }
+}
+
+/// The reader and the writer of a pseudo-terminal, and what stops them at the
+/// end of the session.
+///
+/// On Unix, each one has its own descriptor of the master, in non-blocking
+/// mode, and waits for the terminal in a poll (kqueue or epoll) that the stop
+/// also wakes: the stop then ends a wait for output that does not come, and
+/// a write that waits for a program that does not read.
+#[cfg(unix)]
+mod port {
+    use std::io;
+    use std::os::fd::{AsRawFd, BorrowedFd, OwnedFd};
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    use mio::unix::SourceFd;
+    use mio::{Events, Interest, Poll, Token, Waker};
+    use portable_pty::MasterPty;
+    use rustix::io::Errno;
+
+    const READY: Token = Token(0);
+    const STOPPED: Token = Token(1);
+
+    /// Stops the reader and the writer of one pseudo-terminal.
+    pub(super) struct Stop {
+        stopped: Arc<AtomicBool>,
+        wakers: [Waker; 2],
+    }
+
+    impl Stop {
+        pub(super) fn stop(&self) {
+            self.stopped.store(true, Ordering::Release);
+            for waker in &self.wakers {
+                let _ = waker.wake();
+            }
+        }
+    }
+
+    struct Port {
+        fd: OwnedFd,
+        poll: Poll,
+        events: Events,
+        stopped: Arc<AtomicBool>,
+    }
+
+    impl Port {
+        fn new(
+            fd: OwnedFd,
+            interest: Interest,
+            stopped: Arc<AtomicBool>,
+        ) -> io::Result<(Port, Waker)> {
+            let poll = Poll::new()?;
+            poll.registry()
+                .register(&mut SourceFd(&fd.as_raw_fd()), READY, interest)?;
+            let waker = Waker::new(poll.registry(), STOPPED)?;
+            let port = Port {
+                fd,
+                poll,
+                events: Events::with_capacity(4),
+                stopped,
+            };
+            Ok((port, waker))
+        }
+
+        fn stopped(&self) -> bool {
+            self.stopped.load(Ordering::Acquire)
+        }
+
+        /// Waits until the terminal can take the operation again. Returns
+        /// false after the stop.
+        fn wait(&mut self) -> bool {
+            loop {
+                if self.stopped() {
+                    return false;
+                }
+                match self.poll.poll(&mut self.events, None) {
+                    Ok(()) => return !self.stopped(),
+                    Err(error) if error.kind() == io::ErrorKind::Interrupted => {}
+                    Err(_) => return false,
+                }
+            }
+        }
+    }
+
+    pub(super) struct Reader(Port);
+
+    impl Reader {
+        /// Gives each output of the terminal to `output`, until the terminal
+        /// closes or the stop.
+        pub(super) fn read(mut self, mut output: impl FnMut(&[u8])) {
+            let mut buffer = vec![0; 64 * 1024];
+            // A check on each read, because a program that writes all the time
+            // does not let the read wait.
+            while !self.0.stopped() {
+                match rustix::io::read(&self.0.fd, &mut buffer[..]) {
+                    Ok(0) => return,
+                    Ok(count) => output(&buffer[..count]),
+                    Err(Errno::INTR) => {}
+                    Err(Errno::AGAIN) => {
+                        if !self.0.wait() {
+                            return;
+                        }
+                    }
+                    // EIO: no program has the terminal open any longer.
+                    Err(_) => return,
+                }
+            }
+        }
+    }
+
+    pub(super) struct Writer(Port);
+
+    impl Writer {
+        /// Writes all of `bytes`. Returns false when the terminal closed, or
+        /// after the stop.
+        pub(super) fn write(&mut self, mut bytes: &[u8]) -> bool {
+            while !bytes.is_empty() {
+                if self.0.stopped() {
+                    return false;
+                }
+                match rustix::io::write(&self.0.fd, bytes) {
+                    Ok(count) => bytes = &bytes[count..],
+                    Err(Errno::INTR) => {}
+                    Err(Errno::AGAIN) => {
+                        if !self.0.wait() {
+                            return false;
+                        }
+                    }
+                    Err(_) => return false,
+                }
+            }
+            true
+        }
+    }
+
+    pub(super) fn open(master: &dyn MasterPty) -> io::Result<(Reader, Writer, Stop)> {
+        let raw = master
+            .as_raw_fd()
+            .ok_or_else(|| io::Error::other("The pseudo-terminal has no descriptor."))?;
+        // SAFETY: the master owns the descriptor, and keeps it open while
+        // this function runs.
+        let master = unsafe { BorrowedFd::borrow_raw(raw) };
+        // The shells of the next sessions do not get these descriptors.
+        let reader = rustix::io::fcntl_dupfd_cloexec(master, 0)?;
+        let writer = rustix::io::fcntl_dupfd_cloexec(master, 0)?;
+        // The flag is on the open file, which all the descriptors of the
+        // master share; only the reader and the writer read and write it.
+        let flags = rustix::fs::fcntl_getfl(&reader)?;
+        rustix::fs::fcntl_setfl(&reader, flags | rustix::fs::OFlags::NONBLOCK)?;
+        let stopped = Arc::new(AtomicBool::new(false));
+        let (reader, read_waker) = Port::new(reader, Interest::READABLE, Arc::clone(&stopped))?;
+        let (writer, write_waker) = Port::new(writer, Interest::WRITABLE, Arc::clone(&stopped))?;
+        let stop = Stop {
+            stopped,
+            wakers: [read_waker, write_waker],
+        };
+        Ok((Reader(reader), Writer(writer), stop))
+    }
+}
+
+/// The reader and the writer of a pseudo-terminal. On Windows, the end of the
+/// session closes the ConPTY, which ends the read and the write: the stop has
+/// nothing more to do.
+#[cfg(windows)]
+mod port {
+    use std::io::{self, Read, Write};
+
+    use portable_pty::MasterPty;
+
+    pub(super) struct Stop;
+
+    impl Stop {
+        pub(super) fn stop(&self) {}
+    }
+
+    pub(super) struct Reader(Box<dyn Read + Send>);
+
+    impl Reader {
+        /// Gives each output of the terminal to `output`, until it closes.
+        pub(super) fn read(mut self, mut output: impl FnMut(&[u8])) {
+            let mut buffer = vec![0; 64 * 1024];
+            while let Ok(count) = self.0.read(&mut buffer) {
+                if count == 0 {
+                    break;
+                }
+                output(&buffer[..count]);
+            }
+        }
+    }
+
+    pub(super) struct Writer(Box<dyn Write + Send>);
+
+    impl Writer {
+        /// Writes all of `bytes`. Returns false when the terminal closed.
+        pub(super) fn write(&mut self, bytes: &[u8]) -> bool {
+            self.0
+                .write_all(bytes)
+                .and_then(|()| self.0.flush())
+                .is_ok()
+        }
+    }
+
+    pub(super) fn open(master: &dyn MasterPty) -> io::Result<(Reader, Writer, Stop)> {
+        let reader = master.try_clone_reader().map_err(io::Error::other)?;
+        let writer = master.take_writer().map_err(io::Error::other)?;
+        Ok((Reader(reader), Writer(writer), Stop))
+    }
+}

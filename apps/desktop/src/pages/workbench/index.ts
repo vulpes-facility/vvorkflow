@@ -16,7 +16,6 @@ export type {
   ExplorerSource,
   GitStatus,
 } from './model/explorer'
-export type { TerminalSession } from './model/terminal'
 export type { FileSource, FileText, WriteAnswer } from './model/files'
 export { CodeEditor } from './ui/editor/code-editor'
 export type { CodeEditorProps, EditorHandle } from './ui/editor/code-editor'

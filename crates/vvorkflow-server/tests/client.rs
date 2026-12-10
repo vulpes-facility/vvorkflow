@@ -16,6 +16,7 @@ use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
 use tokio_tungstenite::tungstenite::Message;
 use vvorkflow_engine::Engine;
+use vvorkflow_engine::terminal::Terminal;
 use vvorkflow_protocol::{
     EngineError, ErrorCode, Hello, ListProjects, MAX_OPEN_REQUESTS, OpenFolder, PROTOCOL_VERSION,
     ReadFile, Request, Shutdown, WriteFile,
@@ -87,6 +88,12 @@ fn engine(place: &Place, limits: Limits) -> JoinHandle<Result<(), String>> {
 /// An engine that knows no protocol of this client, but knows `shutdown`.
 /// It tells each `hello` that it refused.
 fn older_engine(place: &Place) -> (JoinHandle<()>, mpsc::UnboundedReceiver<()>) {
+    other_engine(place, false)
+}
+
+/// An engine of another protocol version. With `sessions`, it refuses a
+/// `shutdown` without `force`, as an engine with terminal sessions does.
+fn other_engine(place: &Place, sessions: bool) -> (JoinHandle<()>, mpsc::UnboundedReceiver<()>) {
     let older = endpoint(place);
     older.prepare().unwrap();
     let lock = older.lock().unwrap();
@@ -104,6 +111,17 @@ fn older_engine(place: &Place) -> (JoinHandle<()>, mpsc::UnboundedReceiver<()>) 
             };
             let message: Value = serde_json::from_str(&text).unwrap();
             let id = message["id"].clone();
+            let force = message["params"]["force"] == true;
+            if message["method"] == "shutdown" && sessions && !force {
+                let message = "The engine has 2 terminal sessions: close them, or stop the engine and end them.";
+                let answer =
+                    json!({"id": id, "error": {"code": "failedPrecondition", "message": message}});
+                socket
+                    .send(Message::text(answer.to_string()))
+                    .await
+                    .unwrap();
+                continue;
+            }
             if message["method"] == "shutdown" {
                 let done = json!({"id": id, "result": {}});
                 socket.send(Message::text(done.to_string())).await.unwrap();
@@ -191,7 +209,7 @@ fn hello() -> Request {
 }
 
 async fn shutdown(client: &EngineClient) {
-    let done = client.request(Request::Shutdown(Shutdown {})).await;
+    let done = client.request(Request::Shutdown(Shutdown::default())).await;
     assert_eq!(done, Ok(json!({})));
 }
 
@@ -320,6 +338,34 @@ async fn the_client_replaces_an_engine_of_another_version() {
     let welcome = client.request(hello()).await.unwrap();
     assert_eq!(welcome["protocol"], PROTOCOL_VERSION);
     older.await.unwrap();
+    shutdown(&client).await;
+}
+
+/// An engine of another version that has terminal sessions stays until the
+/// user stops it: until then, each request fails with `otherEngine`.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_user_stops_an_engine_of_another_version_that_has_sessions() {
+    let place = place();
+    let (other, mut refusals) = other_engine(&place, true);
+    let client = client(&place, &place.root);
+
+    let refused = client.request(hello()).await.unwrap_err();
+    assert_eq!(refused.code, ErrorCode::OtherEngine);
+    assert_eq!(
+        refused.message,
+        "The engine has 2 terminal sessions: close them, or stop the engine and end them."
+    );
+    refusals.recv().await.unwrap();
+    assert!(!other.is_finished());
+
+    client.stop_other_engine().await.unwrap();
+    other.await.unwrap();
+    let welcome = client.request(hello()).await.unwrap();
+    assert_eq!(welcome["protocol"], PROTOCOL_VERSION);
+
+    // The engine of this version stays.
+    client.stop_other_engine().await.unwrap();
+    hello_when_free(&client).await;
     shutdown(&client).await;
 }
 
@@ -480,4 +526,176 @@ async fn the_client_stops_an_engine_whose_caller_left() {
     waits.abort();
     assert!(waits.await.unwrap_err().is_cancelled());
     gone(&id).await;
+}
+
+/// What the stream of the web UI got: each message, as the sink got it.
+fn stream_of(client: &EngineClient) -> mpsc::UnboundedReceiver<Vec<u8>> {
+    let (sink, stream) = mpsc::unbounded_channel();
+    client.stream(move |bytes| {
+        let _ = sink.send(bytes);
+    });
+    stream
+}
+
+async fn next(stream: &mut mpsc::UnboundedReceiver<Vec<u8>>) -> Vec<u8> {
+    tokio::time::timeout(Duration::from_secs(20), stream.recv())
+        .await
+        .expect("the stream gets more")
+        .unwrap()
+}
+
+fn create_session() -> Request {
+    Request::CreateSession(vvorkflow_protocol::CreateSession {
+        columns: 80,
+        rows: 24,
+        worktree: None,
+    })
+}
+
+/// Answers the queries of the program in a frame of a session, as the
+/// terminal of the web UI does while it is attached: on Windows, the
+/// pseudo-console asks for the position of the cursor before the shell
+/// starts, and waits for the answer.
+async fn answer(client: &EngineClient, session: &str, terminal: &mut Terminal, frame: &[u8]) {
+    // The kind, the session id, and for a screen, the size.
+    let start = if frame[0] == 1 {
+        let size = |at: usize| u16::from_be_bytes([frame[at], frame[at + 1]]);
+        *terminal = Terminal::new(size(17), size(19));
+        21
+    } else {
+        17
+    };
+    let answers = terminal.write(&frame[start..]);
+    if answers.is_empty() {
+        return;
+    }
+    let data = {
+        use base64::Engine as _;
+        base64::engine::general_purpose::STANDARD.encode(answers)
+    };
+    // The session can end before the answers reach it.
+    let _ = client
+        .request(Request::WriteSession(vvorkflow_protocol::WriteSession {
+            session: session.to_owned(),
+            data,
+        }))
+        .await;
+}
+
+fn session(id: &str) -> vvorkflow_protocol::SessionRef {
+    vvorkflow_protocol::SessionRef {
+        session: id.to_owned(),
+    }
+}
+
+/// The stream of the web UI gets the frames and the events of the engine in
+/// their order, then `connection.closed` when the connection ends.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_stream_gets_the_frames_and_the_events_in_order() {
+    let place = place();
+    let engine = engine(&place, Limits::default());
+    let client = client_only(&place);
+    let mut stream = stream_of(&client);
+    hello_when_free(&client).await;
+    let created = client.request(create_session()).await.unwrap();
+    let id = created["id"].as_str().unwrap().to_owned();
+    client
+        .request(Request::AttachSession(session(&id)))
+        .await
+        .unwrap();
+    let screen = next(&mut stream).await;
+    assert_eq!(screen[0], 1);
+    assert_eq!(&screen[1..17], id.as_bytes());
+    let mut terminal = Terminal::new(80, 24);
+    answer(&client, &id, &mut terminal, &screen).await;
+
+    let input = {
+        use base64::Engine as _;
+        base64::engine::general_purpose::STANDARD.encode("exit 5\r")
+    };
+    client
+        .request(Request::WriteSession(vvorkflow_protocol::WriteSession {
+            session: id.clone(),
+            data: input,
+        }))
+        .await
+        .unwrap();
+    let ended = loop {
+        let message = next(&mut stream).await;
+        if message[0] == b'{' {
+            break serde_json::from_slice::<Value>(&message).unwrap();
+        }
+        answer(&client, &id, &mut terminal, &message).await;
+    };
+    assert_eq!(
+        ended,
+        json!({"event": "session.ended", "params": {"session": id, "exitCode": 5, "signal": null}})
+    );
+
+    shutdown(&client).await;
+    let closed = next(&mut stream).await;
+    assert_eq!(
+        serde_json::from_slice::<Value>(&closed).unwrap(),
+        json!({"event": "connection.closed", "params": {}})
+    );
+    engine.await.unwrap().unwrap();
+}
+
+/// While the web UI did not take 1 MiB of the stream, the client stops to
+/// read the connection; it reads on when the web UI tells what it took.
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread")]
+async fn the_client_stops_to_read_while_the_web_ui_takes_nothing() {
+    let place = place();
+    let _engine = engine(&place, Limits::default());
+    let client = client_only(&place);
+    let mut stream = stream_of(&client);
+    hello_when_free(&client).await;
+    let created = client.request(create_session()).await.unwrap();
+    let id = created["id"].as_str().unwrap().to_owned();
+    client
+        .request(Request::AttachSession(session(&id)))
+        .await
+        .unwrap();
+    let input = {
+        use base64::Engine as _;
+        base64::engine::general_purpose::STANDARD
+            .encode("head -c 4000000 /dev/zero | tr '\\0' x; echo; echo vv-done\r")
+    };
+    client
+        .request(Request::WriteSession(vvorkflow_protocol::WriteSession {
+            session: id.clone(),
+            data: input,
+        }))
+        .await
+        .unwrap();
+    tokio::time::sleep(Duration::from_secs(3)).await;
+    let mut taken = 0;
+    while let Ok(message) = stream.try_recv() {
+        taken += message.len();
+    }
+    // At most the limit, and the frame that went over it.
+    assert!(taken > 0);
+    assert!(
+        taken <= vvorkflow_server::STREAM_LIMIT + 64 * 1024 + 21,
+        "{taken} bytes"
+    );
+    // The web UI takes the bytes: the rest comes, up to the end of the command.
+    let mut text = Vec::new();
+    client.ack(taken);
+    loop {
+        let message = next(&mut stream).await;
+        client.ack(message.len());
+        if message[0] != b'{' {
+            let start = if message[0] == 1 { 21 } else { 17 };
+            text.extend_from_slice(&message[start..]);
+        }
+        if String::from_utf8_lossy(&text).contains("vv-done") {
+            break;
+        }
+    }
+    client
+        .request(Request::KillSession(session(&id)))
+        .await
+        .unwrap();
 }

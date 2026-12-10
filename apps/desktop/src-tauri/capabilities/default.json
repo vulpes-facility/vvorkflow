@@ -1,7 +1,7 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "The permissions of the main window: the core defaults, the window controls of the custom title bar, and the requests to the engine.",
+  "description": "The permissions of the main window: the core defaults, the window controls of the custom title bar, the requests to the engine, the stop of an engine of another version that the user decides, and the stream of its events and frames.",
   "windows": [
     "main"
   ],
@@ -15,6 +15,9 @@
     "core:window:allow-start-dragging",
     "core:window:allow-is-maximized",
     "allow-request",
+    "allow-stop-other-engine",
+    "allow-stream",
+    "allow-ack",
     "allow-startup-folders",
     "dialog:allow-open"
   ]

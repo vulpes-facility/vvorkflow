@@ -58,6 +58,37 @@
         "name"
       ]
     },
+    "create_session": {
+      "description": "Starts a terminal session: the shell of the user, in a pseudo-terminal of\nthis size.",
+      "type": "object",
+      "properties": {
+        "columns": {
+          "description": "2 to 500.",
+          "type": "integer",
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0
+        },
+        "rows": {
+          "description": "1 to 200.",
+          "type": "integer",
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0
+        },
+        "worktree": {
+          "description": "The open worktree where the shell starts. None is the projects root.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "columns",
+        "rows"
+      ]
+    },
     "delete_entry": {
       "description": "Moves a file, a folder, or a symbolic link to the trash of the machine of\nthe engine.",
       "type": "object",
@@ -105,7 +136,7 @@
       "type": "object",
       "properties": {
         "code": {
-          "description": "The kind of an error: `notFound`, the path does not exist;\n`permissionDenied`, the path is outside the roots that the engine can\nreach; `invalidArgument`, the request is not valid, for example a relative\npath; `failedPrecondition`, the state does not let the request occur, for\nexample git is missing; `conflict`, the state is not the state that the\nclient read, for example a file changed after its read; `notText`, the\nfile is not text; `tooLarge`, the file is larger than the limit of the\nrequest. The variants have no doc comments of their own, so that the\nschema keeps them as one plain enum.",
+          "description": "The kind of an error: `notFound`, the path does not exist;\n`permissionDenied`, the path is outside the roots that the engine can\nreach; `invalidArgument`, the request is not valid, for example a relative\npath; `failedPrecondition`, the state does not let the request occur, for\nexample git is missing; `conflict`, the state is not the state that the\nclient read, for example a file changed after its read; `notText`, the\nfile is not text; `tooLarge`, the file is larger than the limit of the\nrequest; `otherEngine`, an engine of another protocol version has\nterminal sessions and does not stop, so the app starts no engine until the\nuser stops that one (only the app core answers it). The variants have no\ndoc comments of their own, so that the schema keeps them as one plain\nenum.",
           "type": "string",
           "enum": [
             "notFound",
@@ -114,7 +145,8 @@
             "failedPrecondition",
             "conflict",
             "notText",
-            "tooLarge"
+            "tooLarge",
+            "otherEngine"
           ]
         },
         "message": {
@@ -125,6 +157,109 @@
       "required": [
         "code",
         "message"
+      ]
+    },
+    "event": {
+      "description": "A message that the engine sends without a request, to the clients that\nwatch its subject, as a text frame. The app core also sends\n`connection.closed` to the web UI; the engine never sends it.",
+      "oneOf": [
+        {
+          "description": "The size of a session changed. The output after it is for this size.",
+          "type": "object",
+          "properties": {
+            "event": {
+              "type": "string",
+              "const": "session.resized"
+            },
+            "params": {
+              "type": "object",
+              "properties": {
+                "columns": {
+                  "type": "integer",
+                  "format": "uint16",
+                  "maximum": 65535,
+                  "minimum": 0
+                },
+                "rows": {
+                  "type": "integer",
+                  "format": "uint16",
+                  "maximum": 65535,
+                  "minimum": 0
+                },
+                "session": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "session",
+                "columns",
+                "rows"
+              ]
+            }
+          },
+          "required": [
+            "event",
+            "params"
+          ]
+        },
+        {
+          "description": "A session ended. Nothing of the session comes after it.",
+          "type": "object",
+          "properties": {
+            "event": {
+              "type": "string",
+              "const": "session.ended"
+            },
+            "params": {
+              "type": "object",
+              "properties": {
+                "exitCode": {
+                  "description": "The exit code of the shell: 0 to 4,294,967,295, or none.",
+                  "type": [
+                    "integer",
+                    "null"
+                  ],
+                  "format": "uint32",
+                  "minimum": 0
+                },
+                "session": {
+                  "type": "string"
+                },
+                "signal": {
+                  "description": "The signal that ended the shell, or none. Always none on Windows.",
+                  "type": [
+                    "integer",
+                    "null"
+                  ],
+                  "format": "int32"
+                }
+              },
+              "required": [
+                "session"
+              ]
+            }
+          },
+          "required": [
+            "event",
+            "params"
+          ]
+        },
+        {
+          "description": "The connection of the app core to the engine ended.",
+          "type": "object",
+          "properties": {
+            "event": {
+              "type": "string",
+              "const": "connection.closed"
+            },
+            "params": {
+              "type": "object"
+            }
+          },
+          "required": [
+            "event",
+            "params"
+          ]
+        }
       ]
     },
     "file_range": {
@@ -217,6 +352,10 @@
     },
     "list_projects": {
       "description": "Lists the projects: the folders directly in the projects root.",
+      "type": "object"
+    },
+    "list_sessions": {
+      "description": "Lists the terminal sessions.",
       "type": "object"
     },
     "open_folder": {
@@ -557,6 +696,221 @@
           ]
         },
         {
+          "description": "Starts a terminal session. Answers its [`SessionInfo`].",
+          "type": "object",
+          "properties": {
+            "method": {
+              "type": "string",
+              "const": "session.create"
+            },
+            "params": {
+              "description": "Starts a terminal session: the shell of the user, in a pseudo-terminal of\nthis size.",
+              "type": "object",
+              "properties": {
+                "columns": {
+                  "description": "2 to 500.",
+                  "type": "integer",
+                  "format": "uint16",
+                  "maximum": 65535,
+                  "minimum": 0
+                },
+                "rows": {
+                  "description": "1 to 200.",
+                  "type": "integer",
+                  "format": "uint16",
+                  "maximum": 65535,
+                  "minimum": 0
+                },
+                "worktree": {
+                  "description": "The open worktree where the shell starts. None is the projects root.",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              },
+              "required": [
+                "columns",
+                "rows"
+              ]
+            }
+          },
+          "required": [
+            "method",
+            "params"
+          ]
+        },
+        {
+          "description": "Answers each [`SessionInfo`], in the order of their start.",
+          "type": "object",
+          "properties": {
+            "method": {
+              "type": "string",
+              "const": "session.list"
+            },
+            "params": {
+              "description": "Lists the terminal sessions.",
+              "type": "object"
+            }
+          },
+          "required": [
+            "method",
+            "params"
+          ]
+        },
+        {
+          "description": "Attaches the connection to a session: the screen comes, then the\noutput. Answers its [`SessionInfo`].",
+          "type": "object",
+          "properties": {
+            "method": {
+              "type": "string",
+              "const": "session.attach"
+            },
+            "params": {
+              "description": "Names a terminal session.",
+              "type": "object",
+              "properties": {
+                "session": {
+                  "description": "The id of the session: 16 lowercase hexadecimal digits.",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "session"
+              ]
+            }
+          },
+          "required": [
+            "method",
+            "params"
+          ]
+        },
+        {
+          "description": "Detaches the connection from a session, which continues. Answers [`Done`].",
+          "type": "object",
+          "properties": {
+            "method": {
+              "type": "string",
+              "const": "session.detach"
+            },
+            "params": {
+              "description": "Names a terminal session.",
+              "type": "object",
+              "properties": {
+                "session": {
+                  "description": "The id of the session: 16 lowercase hexadecimal digits.",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "session"
+              ]
+            }
+          },
+          "required": [
+            "method",
+            "params"
+          ]
+        },
+        {
+          "description": "Sends input to the program of a session. Answers [`Done`] when the\ninput is in the queue of the session.",
+          "type": "object",
+          "properties": {
+            "method": {
+              "type": "string",
+              "const": "session.write"
+            },
+            "params": {
+              "description": "Input for the program of a session.",
+              "type": "object",
+              "properties": {
+                "data": {
+                  "description": "The input bytes in Base64 (RFC 4648, with padding).",
+                  "type": "string"
+                },
+                "session": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "session",
+                "data"
+              ]
+            }
+          },
+          "required": [
+            "method",
+            "params"
+          ]
+        },
+        {
+          "description": "Changes the size of a session. Answers [`Done`].",
+          "type": "object",
+          "properties": {
+            "method": {
+              "type": "string",
+              "const": "session.resize"
+            },
+            "params": {
+              "description": "A new size of a session.",
+              "type": "object",
+              "properties": {
+                "columns": {
+                  "type": "integer",
+                  "format": "uint16",
+                  "maximum": 65535,
+                  "minimum": 0
+                },
+                "rows": {
+                  "type": "integer",
+                  "format": "uint16",
+                  "maximum": 65535,
+                  "minimum": 0
+                },
+                "session": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "session",
+                "columns",
+                "rows"
+              ]
+            }
+          },
+          "required": [
+            "method",
+            "params"
+          ]
+        },
+        {
+          "description": "Ends a session as the close of a terminal window does. Answers [`Done`].",
+          "type": "object",
+          "properties": {
+            "method": {
+              "type": "string",
+              "const": "session.kill"
+            },
+            "params": {
+              "description": "Names a terminal session.",
+              "type": "object",
+              "properties": {
+                "session": {
+                  "description": "The id of the session: 16 lowercase hexadecimal digits.",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "session"
+              ]
+            }
+          },
+          "required": [
+            "method",
+            "params"
+          ]
+        },
+        {
           "description": "Answers the [`FileText`] of a file.",
           "type": "object",
           "properties": {
@@ -826,8 +1180,16 @@
               "const": "shutdown"
             },
             "params": {
-              "description": "Stops the engine process.",
-              "type": "object"
+              "description": "Stops the engine process. An engine with sessions refuses it, unless\n`force` is true: then it ends all the sessions first.",
+              "type": "object",
+              "properties": {
+                "force": {
+                  "type": [
+                    "boolean",
+                    "null"
+                  ]
+                }
+              }
             }
           },
           "required": [
@@ -835,6 +1197,81 @@
             "params"
           ]
         }
+      ]
+    },
+    "resize_session": {
+      "description": "A new size of a session.",
+      "type": "object",
+      "properties": {
+        "columns": {
+          "type": "integer",
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0
+        },
+        "rows": {
+          "type": "integer",
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0
+        },
+        "session": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "session",
+        "columns",
+        "rows"
+      ]
+    },
+    "session_info": {
+      "description": "A terminal session.",
+      "type": "object",
+      "properties": {
+        "columns": {
+          "type": "integer",
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0
+        },
+        "folder": {
+          "description": "The absolute path of the folder where the shell started.",
+          "type": "string"
+        },
+        "id": {
+          "type": "string"
+        },
+        "rows": {
+          "type": "integer",
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0
+        },
+        "title": {
+          "description": "The last title that the program set, or the name of the shell program.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "title",
+        "folder",
+        "columns",
+        "rows"
+      ]
+    },
+    "session_ref": {
+      "description": "Names a terminal session.",
+      "type": "object",
+      "properties": {
+        "session": {
+          "description": "The id of the session: 16 lowercase hexadecimal digits.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "session"
       ]
     },
     "show_file": {
@@ -856,8 +1293,16 @@
       ]
     },
     "shutdown": {
-      "description": "Stops the engine process.",
-      "type": "object"
+      "description": "Stops the engine process. An engine with sessions refuses it, unless\n`force` is true: then it ends all the sessions first.",
+      "type": "object",
+      "properties": {
+        "force": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        }
+      }
     },
     "welcome": {
       "description": "The answer to [`Hello`] when the engine speaks the protocol of the client.",
@@ -906,6 +1351,23 @@
         "path",
         "text"
       ]
+    },
+    "write_session": {
+      "description": "Input for the program of a session.",
+      "type": "object",
+      "properties": {
+        "data": {
+          "description": "The input bytes in Base64 (RFC 4648, with padding).",
+          "type": "string"
+        },
+        "session": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "session",
+        "data"
+      ]
     }
   },
   "required": [
@@ -923,6 +1385,13 @@
     "directory_entry",
     "read_status",
     "changed_path",
+    "create_session",
+    "list_sessions",
+    "session_ref",
+    "write_session",
+    "resize_session",
+    "session_info",
+    "event",
     "read_file",
     "write_file",
     "show_file",

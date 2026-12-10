@@ -13,7 +13,7 @@ import {
   useMemo,
   useState,
 } from 'react'
-import type { WindowControls } from '@/shared/api'
+import type { TerminalSession, WindowControls } from '@/shared/api'
 import { readPixelToken, type Platform } from '@/shared/lib'
 import {
   Button,
@@ -30,6 +30,7 @@ import { ExplorerView } from './explorer/explorer-view'
 import type { EditorTabParams } from './editor-area/editor-tab'
 import { SideBar } from './side-bar/side-bar'
 import { NameDialog } from './name-dialog/name-dialog'
+import { StopEngineDialog } from './stop-engine/stop-engine-dialog'
 import { TerminalView } from './terminal/terminal-view'
 import { FileView } from './file/file-view'
 import { MarkdownFile } from './file/markdown-file'
@@ -53,7 +54,6 @@ import {
   type ExplorerSource,
 } from '../model/explorer'
 import type { FileSource } from '../model/files'
-import type { TerminalSession } from '../model/terminal'
 import { useActionShortcuts } from '../model/use-action-shortcuts'
 import { useEditorShortcuts } from '../model/use-editor-shortcuts'
 import { useFocusRescue } from '../model/use-focus-rescue'
@@ -99,6 +99,16 @@ interface WorkbenchPageProps {
   onCreateProject?: (name: string, signal: AbortSignal) => Promise<void>
   onOpenFolder?: () => void
   onAddWorktree?: () => void
+  /** Starts the shell of the user in a new terminal session. */
+  onNewTerminal?: () => void
+  /** Ends a terminal session, as the close of a terminal window does. */
+  onKillTerminal?: (sessionId: string) => void
+  /**
+   * Stops the engine of another version that keeps the engine of this app
+   * from starting, which ends its terminal sessions. The Welcome tab shows
+   * it as an action, which asks first.
+   */
+  onStopOtherEngine?: () => Promise<void>
   onOpenProject?: (project: WelcomeProject) => void
   onOpenSettings?: () => void
   /** The shortcut of the command palette, for the hint on the Welcome tab. */
@@ -110,7 +120,11 @@ interface WorkbenchPageProps {
  * for the panels of the editor area, which dockview renders.
  */
 const PageProps = createContext<
-  (WorkbenchPageProps & { onNewProject?: () => void }) | null
+  | (WorkbenchPageProps & {
+      onNewProject?: () => void
+      askStopOtherEngine?: () => void
+    })
+  | null
 >(null)
 
 /**
@@ -129,6 +143,10 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
     onOpenSettings,
   } = props
   const [newProjectOpen, setNewProjectOpen] = useState(false)
+  const [stopEngineOpen, setStopEngineOpen] = useState(false)
+  const askStopOtherEngine = props.onStopOtherEngine
+    ? () => setStopEngineOpen(true)
+    : undefined
   const onNewProject = onCreateProject
     ? () => setNewProjectOpen(true)
     : undefined
@@ -143,6 +161,7 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
   useActionShortcuts(platform, {
     onNewProject,
     onOpenFolder: props.onOpenFolder,
+    onNewTerminal: props.onNewTerminal,
     onOpenSettings,
   })
 
@@ -182,8 +201,10 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
   const [guard] = useState(() => new CloseGuard(setCloseRequest))
   useEditorShortcuts(platform, getEditor, guard)
   const canDiff = props.files?.head !== undefined
+  const onKillTerminal = props.onKillTerminal
   const tabActions = useMemo(
     () => ({
+      onKillTerminal,
       openChanges: canDiff
         ? (worktree: string, path: string) => {
             if (editor.current) openFile(editor.current, worktree, path, 'diff')
@@ -193,7 +214,7 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
         if (editor.current) openFile(editor.current, worktree, path, 'preview')
       },
     }),
-    [canDiff],
+    [canDiff, onKillTerminal],
   )
   // The window does not close over unsaved edits with no question.
   useEffect(
@@ -290,7 +311,7 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
   )
 
   return (
-    <PageProps.Provider value={{ ...props, onNewProject }}>
+    <PageProps.Provider value={{ ...props, onNewProject, askStopOtherEngine }}>
       <CloseGuardContext.Provider value={guard}>
         <TabActions.Provider value={tabActions}>
           <TooltipProvider delay={600}>
@@ -412,6 +433,14 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
                 onSubmit={onCreateProject}
               />
             )}
+            {props.onStopOtherEngine && (
+              <StopEngineDialog
+                open={stopEngineOpen}
+                onOpenChange={setStopEngineOpen}
+                message={props.engineError}
+                onStop={props.onStopOtherEngine}
+              />
+            )}
           </TooltipProvider>
           <UnsavedDialog
             request={closeRequest}
@@ -433,6 +462,8 @@ function WelcomePanel() {
       engineError={props.engineError}
       onNewProject={props.onNewProject}
       onOpenFolder={props.onOpenFolder}
+      onNewTerminal={props.onNewTerminal}
+      onStopOtherEngine={props.askStopOtherEngine}
       onAddWorktree={props.onAddWorktree}
       onOpenProject={props.onOpenProject}
       commandPaletteShortcut={props.commandPaletteShortcut}
@@ -449,14 +480,43 @@ const terminalKeysHint: StatusItem = {
     'The terminal takes the Tab key. F6 and Shift+F6 move the focus to the other parts of the window.',
 }
 
-function TerminalPanel({ params }: IDockviewPanelProps<EditorTabParams>) {
+/**
+ * The time after which a hidden terminal tab drops its terminal; when the tab
+ * shows again, the screen comes again from the session (docs/architecture.md,
+ * "Memory limits").
+ */
+const TERMINAL_DROP_TIME = 5 * 60 * 1000
+
+function TerminalPanel({ api, params }: IDockviewPanelProps<EditorTabParams>) {
   const props = useContext(PageProps)
+  const [kept, setKept] = useState(true)
+  useEffect(() => {
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const drop = () => {
+      timer = setTimeout(() => setKept(false), TERMINAL_DROP_TIME)
+    }
+    if (!api.isVisible) drop()
+    const visibility = api.onDidVisibilityChange(({ isVisible }) => {
+      clearTimeout(timer)
+      if (isVisible) setKept(true)
+      else drop()
+    })
+    return () => {
+      clearTimeout(timer)
+      visibility.dispose()
+    }
+  }, [api])
   if (!props) throw new Error('TerminalPanel renders only inside WorkbenchPage')
   const session = props.terminals?.find(
     (candidate) => candidate.id === params.sessionId,
   )
-  return session ? (
-    <TerminalView session={session} platform={props.platform} />
+  return session && kept ? (
+    <TerminalView
+      session={session}
+      platform={props.platform}
+      // The tab shows the title that the program sets.
+      onTitleChange={(title) => api.setTitle(title)}
+    />
   ) : null
 }
 

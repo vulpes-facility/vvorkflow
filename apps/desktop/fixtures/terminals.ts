@@ -1,4 +1,4 @@
-import type { TerminalSession } from '../src/pages/workbench'
+import type { TerminalSession } from '../src/shared/api'
 
 const esc = '\u001b['
 const reset = `${esc}0m`
@@ -19,8 +19,8 @@ function transcript(
   return {
     id,
     title,
-    subscribe(onData) {
-      onData(lines.join('\r\n'))
+    subscribe(sink) {
+      sink.output(lines.join('\r\n'), () => {})
       return () => {}
     },
   }

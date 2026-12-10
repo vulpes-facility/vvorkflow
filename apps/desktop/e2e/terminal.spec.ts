@@ -112,3 +112,32 @@ test('a terminal keeps its output while another tab is open', async ({
     'pnpm test',
   )
 })
+
+test('a terminal tab that stays hidden for 5 minutes drops its terminal, and gets its screen again', async ({
+  page,
+}) => {
+  await page.clock.install()
+  await openTerminal(page, 'macos')
+  const shellTab = page.getByRole('tab', { name: /^zsh · feat\/terminal-tabs/ })
+  const agentTab = page.getByRole('tab', { name: /^codex · feat\/explorer/ })
+  const probe = page.locator('[data-terminal][data-probe]')
+  await page
+    .locator('[data-terminal]')
+    .filter({ hasText: 'pnpm test' })
+    .evaluate((element) => element.setAttribute('data-probe', ''))
+
+  // Hidden for less than the time: the same terminal comes back.
+  await agentTab.click()
+  await page.clock.runFor(4 * 60 * 1000)
+  await shellTab.click()
+  await expect(probe).toBeVisible()
+
+  // Hidden for the time: a new terminal, with the screen of the session again.
+  await agentTab.click()
+  await page.clock.runFor(5 * 60 * 1000 + 1000)
+  await shellTab.click()
+  await expect(
+    page.locator('[data-terminal]').filter({ hasText: 'pnpm test' }),
+  ).toBeVisible()
+  await expect(probe).toHaveCount(0)
+})

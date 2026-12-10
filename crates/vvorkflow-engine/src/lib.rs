@@ -8,6 +8,8 @@
 mod entries;
 mod files;
 mod git;
+pub mod session;
+pub mod terminal;
 pub mod watch;
 
 use std::collections::BTreeMap;
@@ -18,13 +20,16 @@ use std::sync::{Arc, Mutex};
 use cap_std::ambient_authority;
 use cap_std::fs::Dir;
 use vvorkflow_protocol::{
-    ChangedPath, CreateDirectory, CreateProject, DeleteEntry, DirectoryEntry, Done, EngineError,
-    EntryKind, ErrorCode, FileRange, FileText, FileVersion, Hello, ListDirectory, ListProjects,
-    MAX_OFFSET, MAX_RANGE, OpenFolder, PROTOCOL_VERSION, Project, ReadFile, ReadRange, ReadStatus,
-    RenameEntry, Repository, Request, Response, ShowFile, Welcome, Worktree, WriteFile,
+    ChangedPath, CreateDirectory, CreateProject, CreateSession, DeleteEntry, DirectoryEntry, Done,
+    EngineError, EntryKind, ErrorCode, FileRange, FileText, FileVersion, Hello, ListDirectory,
+    ListProjects, ListSessions, MAX_OFFSET, MAX_RANGE, OpenFolder, PROTOCOL_VERSION, Project,
+    ReadFile, ReadRange, ReadStatus, RenameEntry, Repository, Request, Response, SessionInfo,
+    SessionRef, ShowFile, Welcome, Worktree, WriteFile,
 };
 
 pub use files::TEXT_LIMIT;
+
+use crate::session::Sessions;
 
 /// The environment variable that names the projects root.
 pub const ROOT_VARIABLE: &str = "VVORKFLOW_ROOT";
@@ -110,6 +115,7 @@ struct Root {
 pub struct Engine {
     projects: Projects,
     roots: Mutex<BTreeMap<PathBuf, Arc<Root>>>,
+    sessions: Arc<Sessions>,
     /// The watches of the worktrees.
     watches: watch::Watches,
     /// Held for each write of a file, and for the check and the open of each
@@ -143,16 +149,23 @@ impl Engine {
                 path: projects_root.to_path_buf(),
             },
             roots: Mutex::default(),
+            sessions: Arc::default(),
             watches: watch::Watches::default(),
             changes: Mutex::default(),
         })
     }
 
+    /// The terminal sessions. A connection attaches, detaches, writes, and
+    /// resizes through them, in its own order.
+    pub fn sessions(&self) -> &Arc<Sessions> {
+        &self.sessions
+    }
+
     /// Does one request.
     ///
     /// Returns the value of its method, or the error of that method. Refuses
-    /// `shutdown` (`failedPrecondition`), which the engine process does
-    /// itself.
+    /// `shutdown` and the requests of a connection to a session
+    /// (`failedPrecondition`), which the engine process does itself.
     pub fn handle(&self, request: Request) -> Result<Response, EngineError> {
         Ok(match request {
             Request::Hello(hello) => Response::Welcome(self.hello(hello)?),
@@ -161,6 +174,12 @@ impl Engine {
             Request::OpenFolder(open) => Response::Repository(self.open_folder(open)?),
             Request::ListDirectory(list) => Response::Entries(self.list_directory(list)?),
             Request::ReadStatus(read) => Response::Status(self.read_status(read)?),
+            Request::CreateSession(create) => Response::Session(self.create_session(create)?),
+            Request::ListSessions(list) => Response::Sessions(self.list_sessions(list)),
+            Request::KillSession(kill) => {
+                self.kill_session(kill)?;
+                Response::Done(Done {})
+            }
             Request::ReadFile(read) => Response::Text(self.read_file(read)?),
             Request::WriteFile(write) => Response::Version(self.write_file(write)?),
             Request::ShowFile(show) => Response::Text(self.show_file(show)?),
@@ -177,13 +196,67 @@ impl Engine {
                 self.delete_entry(delete)?;
                 Response::Done(Done {})
             }
-            Request::Shutdown(_) => {
+            Request::Shutdown(_)
+            | Request::AttachSession(_)
+            | Request::DetachSession(_)
+            | Request::WriteSession(_)
+            | Request::ResizeSession(_) => {
                 return Err(error(
                     ErrorCode::FailedPrecondition,
-                    "Only the engine process can stop.".to_owned(),
+                    "Only the engine process does this request.".to_owned(),
                 ));
             }
         })
+    }
+
+    /// Starts a terminal session in an open worktree, or in the projects root.
+    ///
+    /// Returns the session. Refuses a worktree that is not open
+    /// (`permissionDenied`), a path that no longer leads to the opened
+    /// folder (`permissionDenied`), and each refusal of
+    /// [`Sessions::create`].
+    pub fn create_session(&self, request: CreateSession) -> Result<SessionInfo, EngineError> {
+        let folder = match &request.worktree {
+            Some(worktree) => {
+                let root = self.root(worktree)?;
+                if !same_folder(&root.dir, &root.path) {
+                    return Err(error(
+                        ErrorCode::PermissionDenied,
+                        format!("{} is no longer the open folder.", root.path.display()),
+                    ));
+                }
+                root.path.clone()
+            }
+            None => {
+                if !same_folder(&self.projects.dir, &self.projects.path) {
+                    return Err(error(
+                        ErrorCode::PermissionDenied,
+                        format!(
+                            "{} is no longer the projects root.",
+                            self.projects.path.display()
+                        ),
+                    ));
+                }
+                self.projects.path.clone()
+            }
+        };
+        let info = self
+            .sessions
+            .create(&folder, request.columns, request.rows)?;
+        Ok(session_info(info))
+    }
+
+    /// Lists the terminal sessions, in the order of their start.
+    pub fn list_sessions(&self, _request: ListSessions) -> Vec<SessionInfo> {
+        self.sessions.list().into_iter().map(session_info).collect()
+    }
+
+    /// Ends a session as the close of a terminal window does.
+    ///
+    /// Refuses a session that does not exist (`notFound`).
+    pub fn kill_session(&self, request: SessionRef) -> Result<(), EngineError> {
+        self.sessions.get(&request.session)?.kill();
+        Ok(())
     }
 
     /// Checks the protocol version of a client.
@@ -694,6 +767,17 @@ impl Engine {
                 format!("{} is not an open folder.", path.display()),
             )
         })
+    }
+}
+
+/// The protocol form of a session.
+pub fn session_info(info: session::Info) -> SessionInfo {
+    SessionInfo {
+        id: info.id,
+        title: info.title,
+        folder: info.folder,
+        columns: info.columns,
+        rows: info.rows,
     }
 }
 
