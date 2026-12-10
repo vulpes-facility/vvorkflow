@@ -1,9 +1,11 @@
-// The real app on Linux through `tauri-driver` and WebKitWebDriver, with the
-// real engine (docs/conventions/tooling.md): what the screen stories cannot
-// show. CI builds the app with `tauri build --debug --no-bundle`, and runs
-// this file under Xvfb. Without `VVORKFLOW_APP`, the tests do nothing.
+// The real app through `tauri-driver`, with the real engine
+// (docs/conventions/tooling.md): what the screen stories cannot show. CI
+// builds the app with `tauri build --debug --no-bundle`, and runs this file
+// on Linux under Xvfb with WebKitWebDriver, and on Windows with the WebDriver
+// of Edge for WebView2, whose path is in `VVORKFLOW_NATIVE_DRIVER`. Without
+// `VVORKFLOW_APP`, the tests do nothing.
 import assert from 'node:assert/strict'
-import { spawn, type ChildProcess } from 'node:child_process'
+import { spawn, spawnSync, type ChildProcess } from 'node:child_process'
 import {
   copyFileSync,
   mkdirSync,
@@ -41,11 +43,13 @@ function project(name: string): string {
 }
 
 /**
- * Stops the engines that the tests started: the processes whose environment
- * has the folder of the tests. The engines keep their sessions after the
- * apps close, and no other engine stops.
+ * Stops the engines that the tests started on Linux: the processes whose
+ * environment has the folder of the tests. The engines keep their sessions
+ * after the apps close, and no other engine stops. On Windows, the engines
+ * write to their log files only, so they hold no output of the CI step.
  */
 function stopTestEngines() {
+  if (process.platform !== 'linux') return
   const mark = `XDG_RUNTIME_DIR=${runtime}`
   for (const pid of readdirSync('/proc').filter((name) => /^\d+$/.test(name))) {
     try {
@@ -69,17 +73,22 @@ before(async () => {
   // The driver, WebKitWebDriver, and the apps are one process group, which
   // the end of the tests stops: a process that stays would hold the output
   // of the CI step open.
-  tauriDriver = spawn('tauri-driver', [], {
-    detached: true,
-    stdio: ['ignore', 'inherit', 'inherit'],
-    env: {
-      ...process.env,
-      VVORKFLOW_ROOT: root,
-      XDG_RUNTIME_DIR: runtime,
-      XDG_CONFIG_HOME: join(base, 'config'),
-      XDG_DATA_HOME: join(base, 'data'),
+  const native = process.env.VVORKFLOW_NATIVE_DRIVER
+  tauriDriver = spawn(
+    'tauri-driver',
+    native ? ['--native-driver', native] : [],
+    {
+      detached: process.platform !== 'win32',
+      stdio: ['ignore', 'inherit', 'inherit'],
+      env: {
+        ...process.env,
+        VVORKFLOW_ROOT: root,
+        XDG_RUNTIME_DIR: runtime,
+        XDG_CONFIG_HOME: join(base, 'config'),
+        XDG_DATA_HOME: join(base, 'data'),
+      },
     },
-  })
+  )
   await until(
     async () => (await fetch(`${driver}/status`)).ok,
     'tauri-driver listens',
@@ -88,9 +97,12 @@ before(async () => {
 
 after(() => {
   if (!app) return
-  if (tauriDriver?.pid !== undefined) {
+  const pid = tauriDriver?.pid
+  if (pid !== undefined && process.platform === 'win32') {
+    spawnSync('taskkill', ['/T', '/F', '/PID', String(pid)])
+  } else if (pid !== undefined) {
     try {
-      process.kill(-tauriDriver.pid, 'SIGKILL')
+      process.kill(-pid, 'SIGKILL')
     } catch {
       // The group ended.
     }
@@ -119,8 +131,28 @@ const screen = (session: Session) =>
     `return document.querySelector('.dv-active-group .xterm-rows')?.textContent ?? ''`,
   )
 
-/** Starts a terminal with the shortcut, and runs `line` in it. */
-async function runInNewTerminal(session: Session, line: string, shows: string) {
+/**
+ * A line for each shell of each system that prints `<6 × 7><tail>`, a text
+ * that is not in the line itself.
+ */
+const printLine = (tail: string) => `node -e "console.log(6*7+'${tail}')"`
+
+/** The title of the active tab. */
+const activeTitle = (session: Session) =>
+  session.run<string>(
+    `return document.querySelector('.dv-active-group [role="tab"][aria-selected="true"]')?.textContent ?? ''`,
+  )
+
+/**
+ * Starts a terminal with the shortcut, and runs `line` in it.
+ *
+ * @returns The title of its tab.
+ */
+async function runInNewTerminal(
+  session: Session,
+  line: string,
+  shows: string,
+): Promise<string> {
   await ready(session)
   await session.keys([Key.control, Key.shift, 't'])
   const input = await session.wait(
@@ -135,6 +167,7 @@ async function runInNewTerminal(session: Session, line: string, shows: string) {
     async () => (await screen(session)).includes(shows),
     `${shows} shows`,
   )
+  return activeTitle(session)
 }
 
 /** Opens a file of the Explorer with the keyboard. */
@@ -158,9 +191,10 @@ test(
   async () => {
     const folder = project('restart')
     let session = await Session.start(driver, app!, [folder])
+    let title = ''
     try {
       await openFile(session, 'notes.md')
-      await runInNewTerminal(session, 'echo vv-$((40+2))', 'vv-42')
+      title = await runInNewTerminal(session, printLine('-vv'), '42-vv')
       // The state of the tabs goes to the engine at most once a second.
       await new Promise((resolve) => setTimeout(resolve, 1500))
     } finally {
@@ -174,12 +208,12 @@ test(
         'the file tab comes back',
       )
       const terminal = await until(
-        () => session.findText('[role="tab"]', 'restart'),
-        'the terminal tab comes back',
+        () => session.findText('[role="tab"]', title),
+        `the terminal tab ${title} comes back`,
       )
       await terminal.click()
       await until(
-        async () => (await screen(session)).includes('vv-42'),
+        async () => (await screen(session)).includes('42-vv'),
         'the screen of the session comes back',
       )
     } finally {
@@ -296,7 +330,7 @@ test(
         () => session.findText('[role="treeitem"]', 'update'),
         'the folder shows in the Explorer',
       )
-      await runInNewTerminal(session, 'echo vv-$((6*7))-old', 'vv-42-old')
+      await runInNewTerminal(session, printLine('-old'), '42-old')
     } finally {
       await session.close()
     }
@@ -311,7 +345,7 @@ test(
       })
       await terminal.click()
       await until(
-        async () => (await screen(session)).includes('vv-42-old'),
+        async () => (await screen(session)).includes('42-old'),
         'its screen comes back',
       )
     } finally {
