@@ -26,6 +26,7 @@ jobs:
     outputs:
       created: ${{ steps.release.outputs.release_created }}
       tag: ${{ steps.release.outputs.tag_name }}
+      release-id: ${{ steps.release.outputs.id }}
     steps:
       - id: release
         uses: googleapis/release-please-action@21a2b05a5faf3c5fea4996318c611f7d506ce848 # v5.0.1
@@ -65,6 +66,8 @@ jobs:
 
       # The updater signatures need the private key of the secrets; the
       # public key in tauri.bundle.json verifies them in the app.
+      # The id of the release, and not its tag: with a tag, tauri-action
+      # writes its empty name and body over the notes of release-please.
       - uses: tauri-apps/tauri-action@1deb371b0cd8bd54025b384f1cd735e725c4060f # action-v1.0.0
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -76,6 +79,6 @@ jobs:
           args: >-
             --config src-tauri/tauri.bundle.json
             --config {"bundle":{"createUpdaterArtifacts":true}}
-          tagName: ${{ needs.release-please.outputs.tag }}
+          releaseId: ${{ needs.release-please.outputs.release-id }}
           uploadUpdaterJson: true
           updaterJsonPreferNsis: true
