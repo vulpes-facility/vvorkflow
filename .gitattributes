@@ -1,3 +1,8 @@
 # Each text file has LF line ends, also in a Windows checkout, so that the
 # generated files compare equal on each platform.
 * text=auto eol=lf
+
+# The records and the screen bytes of the terminal test are the bytes of a
+# terminal, with CR LF and escape sequences, so git keeps them as they are.
+crates/vvorkflow-engine/tests/screens/*.out binary
+crates/vvorkflow-engine/tests/screens/*.screens binary

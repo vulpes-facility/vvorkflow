@@ -27,6 +27,7 @@ import {
   type LineSeparator,
 } from '../../model/editor-text'
 import { editorHint, type CodeEditorProps } from './code-editor'
+import { revealMatch } from './reveal'
 import { openSearchPanelQuietly } from './search-panel'
 import {
   accessExtension,
@@ -147,8 +148,19 @@ export function DiffEditor({
   })
 
   useImperativeHandle(ref, () => ({
-    revert() {
-      if (handle.current) session.current.revert(handle.current.main)
+    revert(disk) {
+      if (!handle.current) return
+      // The props bring this version later: it is applied already.
+      if (disk) applied.current = disk.version
+      session.current.revert(handle.current.main, disk)
+    },
+    take() {
+      return handle.current
+        ? session.current.take(handle.current.main)
+        : undefined
+    },
+    reveal(match) {
+      if (handle.current) revealMatch(handle.current.main, match)
     },
   }))
 
@@ -194,7 +206,7 @@ export function DiffEditor({
     // A first build takes the text. A rebuild keeps the content, and the
     // version effect below takes a text that came in the same render.
     if (!kept) {
-      current.init(first.text)
+      current.init(first.text, first.version)
       applied.current = first.version
     }
     const separator = kept?.separator ?? current.separator
@@ -379,7 +391,7 @@ export function DiffEditor({
     if (!made || applied.current === version) return
     applied.current = version
     const next = latest.current.text
-    session.current.applyDisk(made.main, next)
+    session.current.applyDisk(made.main, next, version)
     const indent = indentExtension(detectIndent(next))
     for (const view of [made.main, made.original])
       view?.dispatch({ effects: kit.current.indent.reconfigure(indent) })

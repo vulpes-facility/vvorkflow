@@ -1,0 +1,49 @@
+import AxeBuilder from '@axe-core/playwright'
+import { expect, test } from '@playwright/test'
+
+// The settings (docs/architecture.md, "Tools", "Settings").
+declare global {
+  interface Window {
+    keptSettings?: { colorTheme: string; terminalScreenReader: boolean }
+  }
+}
+
+const story = (id: string) =>
+  `/iframe.html?id=screens-workbench--${id}&viewMode=story&globals=a11y.manual:!true`
+
+test('the Settings button opens the Settings tab, and a change is kept at once', async ({
+  page,
+}) => {
+  await page.goto(story('settings-tab'))
+  await page.getByRole('button', { name: 'Settings' }).click()
+  await expect(
+    page.getByRole('tab', { name: 'Settings', exact: true }),
+  ).toBeVisible()
+  const theme = page.getByRole('group', { name: 'Color theme' })
+  await expect(theme.getByRole('radio', { name: 'System' })).toBeChecked()
+  const results = await new AxeBuilder({ page })
+    .include('.dv-content-container')
+    .withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa'])
+    .analyze()
+  expect(results.violations.map(({ id }) => id)).toEqual([])
+
+  await theme.getByRole('radio', { name: 'Light' }).check()
+  await expect
+    .poll(() => page.evaluate(() => window.keptSettings?.colorTheme))
+    .toBe('light')
+  const reader = page.getByRole('checkbox', {
+    name: 'Terminal screen reader mode',
+  })
+  await expect(reader).toHaveAccessibleDescription(/for screen readers/)
+  await reader.check()
+  await expect
+    .poll(() => page.evaluate(() => window.keptSettings?.terminalScreenReader))
+    .toBe(true)
+})
+
+test('a terminal keeps its text for screen readers when the setting is on', async ({
+  page,
+}) => {
+  await page.goto(story('terminal-screen-reader'))
+  await expect(page.locator('.xterm-accessibility').first()).toBeAttached()
+})

@@ -11,8 +11,9 @@ use tokio_tungstenite::WebSocketStream;
 use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::tungstenite::protocol::frame::coding::CloseCode;
 use vvorkflow_engine::Engine;
+use vvorkflow_engine::terminal::Terminal;
 use vvorkflow_protocol::{MAX_OPEN_REQUESTS, PROTOCOL_VERSION};
-use vvorkflow_server::{ClientStream, Endpoint, Limits, serve};
+use vvorkflow_server::{ClientStream, Endpoint, Limits, Remote, Token, serve};
 
 type Socket = WebSocketStream<ClientStream>;
 
@@ -48,7 +49,7 @@ fn limits() -> Limits {
 fn start(place: &Place, limits: Limits) -> JoinHandle<Result<(), String>> {
     let engine = Arc::new(Engine::new(&place.root).unwrap());
     let endpoint = place.endpoint.clone();
-    tokio::spawn(async move { serve(&endpoint, engine, limits).await })
+    tokio::spawn(async move { serve(&endpoint, engine, limits, None).await })
 }
 
 /// Connects when the engine listens, within two seconds.
@@ -76,7 +77,12 @@ async fn send(socket: &mut Socket, message: Value) {
 async fn receive(socket: &mut Socket) -> Option<Value> {
     loop {
         match socket.next().await? {
-            Ok(Message::Text(text)) => return Some(serde_json::from_str(&text).unwrap()),
+            Ok(Message::Text(text)) => {
+                let value: Value = serde_json::from_str(&text).unwrap();
+                if value["id"] != ANSWERS {
+                    return Some(value);
+                }
+            }
             Ok(Message::Close(_)) | Err(_) => return None,
             Ok(_) => {}
         }
@@ -566,4 +572,558 @@ async fn a_client_with_too_many_open_requests_is_closed() {
         panic!("The engine did not close the connection: {closed:?}");
     };
     assert_eq!(frame.code, CloseCode::Policy);
+}
+
+/// A message of the engine: a text frame as JSON, or a binary frame.
+enum Received {
+    Text(Value),
+    Binary(Vec<u8>),
+}
+
+/// The id of the writes that send the answers of [`receive_until`], whose
+/// answers no test reads.
+const ANSWERS: u64 = 9_999;
+
+async fn receive_any(socket: &mut Socket) -> Option<Received> {
+    loop {
+        match tokio::time::timeout(Duration::from_secs(20), socket.next())
+            .await
+            .ok()??
+        {
+            Ok(Message::Text(text)) => {
+                let value: Value = serde_json::from_str(&text).unwrap();
+                if value["id"] != ANSWERS {
+                    return Some(Received::Text(value));
+                }
+            }
+            Ok(Message::Binary(bytes)) => return Some(Received::Binary(bytes.to_vec())),
+            Ok(Message::Close(_)) | Err(_) => return None,
+            Ok(_) => {}
+        }
+    }
+}
+
+/// Reads until `done` says that the text of the output frames, or the
+/// messages, are enough, and returns the messages.
+///
+/// The client answers the queries of the program, as the terminal of the web
+/// UI does while it is attached: on Windows, the pseudo-console asks for the
+/// position of the cursor before the shell starts, and waits for the answer.
+async fn receive_until(
+    socket: &mut Socket,
+    done: impl Fn(&str, &[Value]) -> bool,
+) -> (String, Vec<Value>) {
+    let mut output = Vec::new();
+    let mut texts = Vec::new();
+    let mut terminal = Terminal::new(80, 24);
+    loop {
+        let text = String::from_utf8_lossy(&output).into_owned();
+        if done(&text, &texts) {
+            return (text, texts);
+        }
+        match receive_any(socket).await.expect("the engine sends more") {
+            Received::Text(value) => {
+                if value["event"] == "session.resized" {
+                    let size = |name: &str| value["params"][name].as_u64().unwrap() as u16;
+                    terminal.resize(size("columns"), size("rows"));
+                }
+                texts.push(value);
+            }
+            Received::Binary(frame) => {
+                // The kind, the session id, and for a screen, the size.
+                let start = if frame[0] == 1 {
+                    let size = |at: usize| u16::from_be_bytes([frame[at], frame[at + 1]]);
+                    terminal = Terminal::new(size(17), size(19));
+                    21
+                } else {
+                    17
+                };
+                let answers = terminal.write(&frame[start..]);
+                if !answers.is_empty() {
+                    let session = String::from_utf8_lossy(&frame[1..17]).into_owned();
+                    let data = base64_bytes(&answers);
+                    send(
+                        socket,
+                        json!({"id": ANSWERS, "method": "session.write", "params": {"session": session, "data": data}}),
+                    )
+                    .await;
+                }
+                output.extend_from_slice(&frame[start..]);
+            }
+        }
+    }
+}
+
+fn base64(text: &str) -> String {
+    base64_bytes(text.as_bytes())
+}
+
+fn base64_bytes(bytes: &[u8]) -> String {
+    use base64::Engine as _;
+    base64::engine::general_purpose::STANDARD.encode(bytes)
+}
+
+async fn create_session(socket: &mut Socket) -> String {
+    send(
+        socket,
+        json!({"id": 2, "method": "session.create", "params": {"columns": 80, "rows": 24}}),
+    )
+    .await;
+    let answer = receive(socket).await.unwrap();
+    answer["result"]["id"].as_str().unwrap().to_owned()
+}
+
+/// A client attaches to a session: it gets the screen, then the output of
+/// its input, the change of the size, and the end of the session.
+#[tokio::test]
+async fn a_client_attaches_to_a_session() {
+    let place = place();
+    let _server = start(&place, limits());
+    let mut socket = connect(&place.endpoint).await;
+    hello(&mut socket, PROTOCOL_VERSION).await;
+    let session = create_session(&mut socket).await;
+
+    send(
+        &mut socket,
+        json!({"id": 3, "method": "session.attach", "params": {"session": session}}),
+    )
+    .await;
+    let (_, texts) =
+        receive_until(&mut socket, |_, texts| texts.iter().any(|t| t["id"] == 3)).await;
+    assert_eq!(texts[0]["result"]["id"], session.as_str());
+    let screen = receive_any(&mut socket).await.unwrap();
+    let Received::Binary(screen) = screen else {
+        panic!("the screen comes first");
+    };
+    assert_eq!(screen[0], 1);
+    assert_eq!(&screen[1..17], session.as_bytes());
+    assert_eq!(&screen[17..21], &[0, 80, 0, 24]);
+
+    let input = base64("echo vvorkflow-check\r");
+    send(
+        &mut socket,
+        json!({"id": 4, "method": "session.write", "params": {"session": session, "data": input}}),
+    )
+    .await;
+    receive_until(&mut socket, |text, _| {
+        text.matches("vvorkflow-check").count() >= 2
+    })
+    .await;
+
+    send(
+        &mut socket,
+        json!({"id": 5, "method": "session.resize", "params": {"session": session, "columns": 100, "rows": 30}}),
+    )
+    .await;
+    let (_, texts) = receive_until(&mut socket, |_, texts| {
+        texts.iter().any(|t| t["event"] == "session.resized")
+    })
+    .await;
+    let resized = texts
+        .iter()
+        .find(|t| t["event"] == "session.resized")
+        .unwrap();
+    assert_eq!(
+        resized["params"],
+        json!({"session": session, "columns": 100, "rows": 30})
+    );
+
+    send(
+        &mut socket,
+        json!({"id": 6, "method": "session.write", "params": {"session": session, "data": base64("exit 4\r")}}),
+    )
+    .await;
+    let (_, texts) = receive_until(&mut socket, |_, texts| {
+        texts.iter().any(|t| t["event"] == "session.ended")
+    })
+    .await;
+    let ended = texts
+        .iter()
+        .find(|t| t["event"] == "session.ended")
+        .unwrap();
+    assert_eq!(
+        ended["params"],
+        json!({"session": session, "exitCode": 4, "signal": null})
+    );
+
+    send(
+        &mut socket,
+        json!({"id": 7, "method": "session.write", "params": {"session": session, "data": "!"}}),
+    )
+    .await;
+    let (_, texts) =
+        receive_until(&mut socket, |_, texts| texts.iter().any(|t| t["id"] == 7)).await;
+    assert_eq!(texts.last().unwrap()["error"]["code"], "invalidArgument");
+}
+
+/// A session continues when its client leaves: the next client gets the
+/// screen with the output so far.
+#[tokio::test]
+async fn a_session_continues_without_its_client() {
+    let place = place();
+    let _server = start(&place, limits());
+    let mut socket = connect(&place.endpoint).await;
+    hello(&mut socket, PROTOCOL_VERSION).await;
+    let session = create_session(&mut socket).await;
+    let input = base64("echo vvorkflow-kept\r");
+    send(
+        &mut socket,
+        json!({"id": 3, "method": "session.write", "params": {"session": session, "data": input}}),
+    )
+    .await;
+    receive(&mut socket).await.unwrap();
+    // Wait for the shell to run the command.
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    drop(socket);
+
+    let mut socket = connect(&place.endpoint).await;
+    hello(&mut socket, PROTOCOL_VERSION).await;
+    send(
+        &mut socket,
+        json!({"id": 2, "method": "session.list", "params": {}}),
+    )
+    .await;
+    let list = receive(&mut socket).await.unwrap();
+    assert_eq!(list["result"][0]["id"], session.as_str());
+    send(
+        &mut socket,
+        json!({"id": 3, "method": "session.attach", "params": {"session": session}}),
+    )
+    .await;
+    receive_until(&mut socket, |text, _| {
+        text.matches("vvorkflow-kept").count() >= 2
+    })
+    .await;
+    send(
+        &mut socket,
+        json!({"id": 4, "method": "session.kill", "params": {"session": session}}),
+    )
+    .await;
+    receive_until(&mut socket, |_, texts| {
+        texts.iter().any(|t| t["event"] == "session.ended")
+    })
+    .await;
+}
+
+/// An engine with sessions refuses `shutdown`, and stops with `force`, after
+/// it ends the sessions.
+#[tokio::test]
+async fn shutdown_with_sessions_needs_force() {
+    let place = place();
+    let server = start(&place, limits());
+    let mut socket = connect(&place.endpoint).await;
+    hello(&mut socket, PROTOCOL_VERSION).await;
+    create_session(&mut socket).await;
+
+    send(
+        &mut socket,
+        json!({"id": 3, "method": "shutdown", "params": {}}),
+    )
+    .await;
+    let refused = receive(&mut socket).await.unwrap();
+    assert_eq!(refused["error"]["code"], "failedPrecondition");
+    assert!(refused["error"]["message"].as_str().unwrap().contains('1'));
+    assert!(!server.is_finished());
+
+    send(
+        &mut socket,
+        json!({"id": 4, "method": "shutdown", "params": {"force": true}}),
+    )
+    .await;
+    let (_, texts) =
+        receive_until(&mut socket, |_, texts| texts.iter().any(|t| t["id"] == 4)).await;
+    assert_eq!(texts.last().unwrap(), &json!({"id": 4, "result": {}}));
+    tokio::time::timeout(Duration::from_secs(10), server)
+        .await
+        .expect("the engine stops")
+        .unwrap()
+        .unwrap();
+}
+
+/// The engine does not stop for the idle time while a session runs.
+#[tokio::test]
+async fn a_session_keeps_the_engine() {
+    let place = place();
+    let server = start(
+        &place,
+        Limits {
+            idle: Duration::from_millis(300),
+            ..limits()
+        },
+    );
+    let mut socket = connect(&place.endpoint).await;
+    hello(&mut socket, PROTOCOL_VERSION).await;
+    let session = create_session(&mut socket).await;
+    drop(socket);
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    assert!(!server.is_finished());
+
+    let mut socket = connect(&place.endpoint).await;
+    hello(&mut socket, PROTOCOL_VERSION).await;
+    send(
+        &mut socket,
+        json!({"id": 2, "method": "session.kill", "params": {"session": session}}),
+    )
+    .await;
+    receive(&mut socket).await.unwrap();
+    // Wait for the end of the shell.
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    drop(socket);
+    tokio::time::timeout(Duration::from_secs(10), server)
+        .await
+        .expect("the engine stops")
+        .unwrap()
+        .unwrap();
+}
+
+/// A connection watches a worktree: a change of a file comes as
+/// `worktree.changed` after the answer of the watch; after the unwatch, and
+/// in a connection that does not watch, nothing comes.
+#[tokio::test]
+async fn a_watched_worktree_sends_its_changes() {
+    let place = place();
+    let folder = place.root.join("app");
+    std::fs::create_dir(&folder).unwrap();
+    let worktree = folder.to_string_lossy().into_owned();
+    let server = start(&place, limits());
+    let mut socket = connect(&place.endpoint).await;
+    let mut other = connect(&place.endpoint).await;
+    hello(&mut socket, PROTOCOL_VERSION).await;
+    hello(&mut other, PROTOCOL_VERSION).await;
+
+    send(
+        &mut socket,
+        json!({"id": 2, "method": "worktree.watch", "params": {"worktree": worktree}}),
+    )
+    .await;
+    let refused = receive(&mut socket).await.unwrap();
+    assert_eq!(refused["error"]["code"], "permissionDenied");
+
+    send(
+        &mut socket,
+        json!({"id": 3, "method": "folder.open", "params": {"path": worktree}}),
+    )
+    .await;
+    assert_eq!(receive(&mut socket).await.unwrap()["id"], 3);
+    for id in [4, 5] {
+        send(
+            &mut socket,
+            json!({"id": id, "method": "worktree.watch", "params": {"worktree": worktree}}),
+        )
+        .await;
+        assert_eq!(
+            receive(&mut socket).await.unwrap(),
+            json!({"id": id, "result": {}})
+        );
+    }
+
+    std::fs::write(folder.join("notes.md"), "n\n").unwrap();
+    let (_, texts) = receive_until(&mut socket, |_, texts| !texts.is_empty()).await;
+    assert_eq!(
+        texts[0],
+        json!({"event": "worktree.changed", "params": {"worktree": worktree, "paths": ["notes.md"]}})
+    );
+
+    send(
+        &mut socket,
+        json!({"id": 6, "method": "worktree.unwatch", "params": {"worktree": worktree}}),
+    )
+    .await;
+    assert_eq!(
+        receive(&mut socket).await.unwrap(),
+        json!({"id": 6, "result": {}})
+    );
+    std::fs::write(folder.join("notes.md"), "changed\n").unwrap();
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    send(
+        &mut socket,
+        json!({"id": 7, "method": "project.list", "params": {}}),
+    )
+    .await;
+    assert_eq!(receive(&mut socket).await.unwrap()["id"], 7);
+    send(
+        &mut other,
+        json!({"id": 2, "method": "project.list", "params": {}}),
+    )
+    .await;
+    assert_eq!(receive(&mut other).await.unwrap()["id"], 2);
+
+    send(
+        &mut socket,
+        json!({"id": 8, "method": "shutdown", "params": {}}),
+    )
+    .await;
+    assert_eq!(receive(&mut socket).await.unwrap()["id"], 8);
+    server.await.unwrap().unwrap();
+}
+
+const TOKEN: &str = "0123456789abcdefghijklmnopqrstuvwxyz-_ABCDEF";
+
+/// A free port on 127.0.0.1 for the remote listener.
+fn free_port() -> u16 {
+    std::net::TcpListener::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .port()
+}
+
+fn start_remote(place: &Place, limits: Limits, port: u16) -> JoinHandle<Result<(), String>> {
+    let engine = Arc::new(Engine::new(&place.root).unwrap());
+    let endpoint = place.endpoint.clone();
+    let remote = Remote {
+        port,
+        token: Token::new(TOKEN).unwrap(),
+    };
+    tokio::spawn(async move { serve(&endpoint, engine, limits, Some(remote)).await })
+}
+
+type RemoteSocket = WebSocketStream<tokio::net::TcpStream>;
+
+/// Connects to the remote listener with this `Authorization` header, when
+/// the engine listens, within two seconds. Returns the HTTP status of a
+/// refused handshake.
+async fn connect_remote(port: u16, authorization: Option<&str>) -> Result<RemoteSocket, u16> {
+    use tokio_tungstenite::tungstenite::client::IntoClientRequest;
+    use tokio_tungstenite::tungstenite::http::header::AUTHORIZATION;
+    for _ in 0..100 {
+        let Ok(stream) = tokio::net::TcpStream::connect(("127.0.0.1", port)).await else {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+            continue;
+        };
+        let mut request = "ws://127.0.0.1/".into_client_request().unwrap();
+        if let Some(value) = authorization {
+            request
+                .headers_mut()
+                .insert(AUTHORIZATION, value.parse().unwrap());
+        }
+        return match tokio_tungstenite::client_async(request, stream).await {
+            Ok((socket, _)) => Ok(socket),
+            Err(tokio_tungstenite::tungstenite::Error::Http(response)) => {
+                Err(response.status().as_u16())
+            }
+            Err(error) => panic!("the handshake fails: {error}"),
+        };
+    }
+    panic!("the engine does not listen for remote clients");
+}
+
+async fn request(socket: &mut RemoteSocket, id: u64, method: &str, params: Value) -> Value {
+    let message = json!({"id": id, "method": method, "params": params});
+    socket
+        .send(Message::text(message.to_string()))
+        .await
+        .unwrap();
+    loop {
+        match socket.next().await.unwrap().unwrap() {
+            Message::Text(text) => return serde_json::from_str(&text).unwrap(),
+            _ => continue,
+        }
+    }
+}
+
+/// A remote client needs the token in its handshake, before any message;
+/// with it, the client says hello and stops the engine.
+#[tokio::test]
+async fn a_remote_client_needs_the_token() {
+    let place = place();
+    let port = free_port();
+    let server = start_remote(&place, limits(), port);
+
+    assert_eq!(connect_remote(port, None).await.err(), Some(401));
+    let wrong = format!("Bearer {TOKEN}x");
+    assert_eq!(connect_remote(port, Some(&wrong)).await.err(), Some(401));
+    assert_eq!(connect_remote(port, Some(TOKEN)).await.err(), Some(401));
+
+    let header = format!("Bearer {TOKEN}");
+    let mut socket = connect_remote(port, Some(&header)).await.unwrap();
+    let welcome = request(
+        &mut socket,
+        1,
+        "hello",
+        json!({"protocol": PROTOCOL_VERSION}),
+    )
+    .await;
+    assert_eq!(welcome["result"]["protocol"], PROTOCOL_VERSION);
+    let done = request(&mut socket, 2, "shutdown", json!({})).await;
+    assert_eq!(done, json!({"id": 2, "result": {}}));
+    server.await.unwrap().unwrap();
+}
+
+/// A remote client opens and reaches only the folders in the projects root,
+/// also after a symbolic link, and also when a local client opened the
+/// folder outside it.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_remote_client_reaches_only_the_projects_root() {
+    let place = place();
+    let inside = place.root.join("app");
+    std::fs::create_dir(&inside).unwrap();
+    let outside = place.root.parent().unwrap().join("outside");
+    std::fs::create_dir(&outside).unwrap();
+    std::os::unix::fs::symlink(&outside, place.root.join("link")).unwrap();
+    let port = free_port();
+    let server = start_remote(&place, limits(), port);
+    let mut local = connect(&place.endpoint).await;
+    hello(&mut local, PROTOCOL_VERSION).await;
+    let header = format!("Bearer {TOKEN}");
+    let mut remote = connect_remote(port, Some(&header)).await.unwrap();
+    request(
+        &mut remote,
+        1,
+        "hello",
+        json!({"protocol": PROTOCOL_VERSION}),
+    )
+    .await;
+
+    let open = |path: &std::path::Path| json!({"path": path.to_string_lossy()});
+    let opened = request(&mut remote, 2, "folder.open", open(&inside)).await;
+    assert!(opened["result"].is_object(), "{opened}");
+    for (id, path) in [(3, outside.clone()), (4, place.root.join("link"))] {
+        let refused = request(&mut remote, id, "folder.open", open(&path)).await;
+        assert_eq!(refused["error"]["code"], "permissionDenied", "{refused}");
+    }
+
+    // A local client opens the folder outside: the remote client still
+    // cannot reach it.
+    send(
+        &mut local,
+        json!({"id": 2, "method": "folder.open", "params": open(&outside)}),
+    )
+    .await;
+    assert!(receive(&mut local).await.unwrap()["result"].is_object());
+    let list = json!({"worktree": outside.to_string_lossy(), "path": ""});
+    let refused = request(&mut remote, 5, "directory.list", list).await;
+    assert_eq!(refused["error"]["code"], "permissionDenied", "{refused}");
+    let list = json!({"worktree": inside.to_string_lossy(), "path": ""});
+    assert!(request(&mut remote, 6, "directory.list", list).await["result"].is_array());
+
+    request(&mut remote, 7, "shutdown", json!({})).await;
+    server.await.unwrap().unwrap();
+}
+
+/// With remote access, the engine does not stop when no client is
+/// connected, because no app can start it on another machine.
+#[tokio::test]
+async fn remote_access_keeps_the_engine() {
+    let place = place();
+    let port = free_port();
+    let limits = Limits {
+        idle: Duration::from_millis(100),
+        ..Limits::default()
+    };
+    let server = start_remote(&place, limits, port);
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert!(!server.is_finished());
+    let header = format!("Bearer {TOKEN}");
+    let mut socket = connect_remote(port, Some(&header)).await.unwrap();
+    request(
+        &mut socket,
+        1,
+        "hello",
+        json!({"protocol": PROTOCOL_VERSION}),
+    )
+    .await;
+    request(&mut socket, 2, "shutdown", json!({})).await;
+    server.await.unwrap().unwrap();
 }

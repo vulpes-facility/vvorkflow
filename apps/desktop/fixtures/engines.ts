@@ -1,0 +1,65 @@
+// Sample engines of the connection manager for the stories and the screen
+// capture. It never goes into `src/`.
+import type {
+  EngineList,
+  EngineSource,
+  RemoteEngine,
+} from '../src/pages/workbench'
+
+declare global {
+  interface Window {
+    /** The engine that the connection manager of the story picked. */
+    pickedEngine?: string | null
+  }
+}
+
+/** One remote engine, through a tunnel to a build machine. */
+export const sampleEngineList: EngineList = {
+  engines: [{ id: '1', name: 'Build box', address: '127.0.0.1:7878' }],
+  current: null,
+}
+
+/**
+ * Engines in memory, with the refusals of the app core: an address that is
+ * not on the loopback interface, a wrong token, and the engine in use. A
+ * pick does not start the app again: it goes to `window.pickedEngine`.
+ */
+export function sampleEngines(start = sampleEngineList): EngineSource {
+  const list = structuredClone(start)
+  return {
+    list: () => Promise.resolve(structuredClone(list)),
+    add: (name, address, token) => {
+      if (!/^(127(\.\d{1,3}){3}|localhost|\[::1\]):\d{1,5}$/.test(address))
+        return Promise.reject(
+          new Error(
+            'The address must be a port on this computer, where the SSH tunnel starts, as 127.0.0.1:7878.',
+          ),
+        )
+      if (!/^[\w-]{32,256}$/.test(token))
+        return Promise.reject(
+          new Error(
+            'VVORKFLOW_TOKEN must have 32 to 256 characters, each a letter, a digit, - or _.',
+          ),
+        )
+      const engine: RemoteEngine = {
+        id: String(list.engines.length + 2),
+        name,
+        address,
+      }
+      list.engines.push(engine)
+      return Promise.resolve(engine)
+    },
+    remove: (id) => {
+      if (list.current === id)
+        return Promise.reject(
+          new Error('The app uses this engine: pick another engine first.'),
+        )
+      list.engines = list.engines.filter((engine) => engine.id !== id)
+      return Promise.resolve()
+    },
+    pick: (id) => {
+      window.pickedEngine = id
+      return Promise.resolve()
+    },
+  }
+}

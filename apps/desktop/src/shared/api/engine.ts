@@ -1,4 +1,4 @@
-import { invoke } from '@tauri-apps/api/core'
+import { Channel, convertFileSrc, invoke } from '@tauri-apps/api/core'
 import { z } from 'zod'
 import { protocol } from './protocol.gen.ts'
 
@@ -7,7 +7,7 @@ import { protocol } from './protocol.gen.ts'
 const types = protocol.shape
 
 /** The protocol version of this client, which `hello` sends to the engine. */
-export const PROTOCOL_VERSION = 2
+export const PROTOCOL_VERSION = 3
 
 /**
  * The params and the value of each method of the engine. The generator types
@@ -30,6 +30,29 @@ export const methods = {
     params: types.read_status,
     result: types.changed_path.array(),
   },
+  'session.create': {
+    params: types.create_session,
+    result: types.session_info,
+  },
+  'session.list': {
+    params: types.list_sessions,
+    result: types.session_info.array(),
+  },
+  'session.attach': { params: types.session_ref, result: types.session_info },
+  'session.detach': { params: types.session_ref, result: types.done },
+  'session.write': { params: types.write_session, result: types.done },
+  'session.resize': { params: types.resize_session, result: types.done },
+  'session.kill': { params: types.session_ref, result: types.done },
+  'file.read': { params: types.read_file, result: types.file_text },
+  'file.write': { params: types.write_file, result: types.file_version },
+  'git.show': { params: types.show_file, result: types.file_text },
+  'file.readRange': { params: types.read_range, result: types.file_range },
+  'directory.create': { params: types.create_directory, result: types.done },
+  'entry.rename': { params: types.rename_entry, result: types.done },
+  'entry.delete': { params: types.delete_entry, result: types.done },
+  'worktree.watch': { params: types.worktree_ref, result: types.done },
+  'worktree.unwatch': { params: types.worktree_ref, result: types.done },
+  'search.text': { params: types.search_text, result: types.search_result },
   shutdown: { params: types.shutdown, result: types.done },
 } as const
 
@@ -40,7 +63,16 @@ export type Project = z.infer<typeof types.project>
 export type Repository = z.infer<typeof types.repository>
 export type DirectoryEntry = z.infer<typeof types.directory_entry>
 export type ChangedPath = z.infer<typeof types.changed_path>
+export type FileText = z.infer<typeof types.file_text>
 export type EngineErrorCode = z.infer<typeof types.engine_error>['code']
+export type SessionInfo = z.infer<typeof types.session_info>
+export type EngineEvent = z.infer<typeof types.event>
+/** A change of a watched worktree. */
+export interface WorktreeChange {
+  worktree: string
+  /** The changed paths, or `null` when each path can be new. */
+  paths: string[] | null
+}
 
 /** A request that the engine refused or could not do. */
 export class EngineRequestError extends Error {
@@ -51,6 +83,14 @@ export class EngineRequestError extends Error {
     this.name = 'EngineRequestError'
     this.code = code
   }
+}
+
+/** The error of a command of the app core, parsed by the protocol. */
+function refusal(thrown: unknown): EngineRequestError {
+  const refused = types.engine_error.safeParse(thrown)
+  return refused.success
+    ? new EngineRequestError(refused.data.code, refused.data.message)
+    : new EngineRequestError('invalidResponse', String(thrown))
 }
 
 /**
@@ -68,10 +108,7 @@ async function request<M extends Method>(
   try {
     value = await invoke('request', { request: { method, params } })
   } catch (thrown) {
-    const refused = types.engine_error.safeParse(thrown)
-    if (refused.success)
-      throw new EngineRequestError(refused.data.code, refused.data.message)
-    throw new EngineRequestError('invalidResponse', String(thrown))
+    throw refusal(thrown)
   }
   const parsed = methods[method].result.safeParse(value)
   if (!parsed.success)
@@ -84,10 +121,156 @@ async function request<M extends Method>(
  *
  * @returns The protocol version and the projects root. Throws
  *   `failedPrecondition` when the engine uses another protocol, or did not
- *   start, for example because the projects root is not a folder.
+ *   start, for example because the projects root is not a folder; and
+ *   `otherEngine` while an engine of another protocol version has terminal
+ *   sessions and does not stop.
  */
 export function hello(): Promise<Welcome> {
   return request('hello', { protocol: PROTOCOL_VERSION })
+}
+
+/**
+ * Stops the engine of another protocol version that has terminal sessions
+ * and does not stop (`otherEngine`). The user decides it, because its
+ * sessions end with the programs in them. The next request then starts the
+ * engine of this app.
+ *
+ * @throws {EngineRequestError} With the error, when that engine does not
+ *   stop.
+ */
+export async function stopOtherEngine(): Promise<void> {
+  try {
+    await invoke('stop_other_engine')
+  } catch (thrown) {
+    throw refusal(thrown)
+  }
+}
+
+const remoteEngine = z.object({
+  id: z.string(),
+  name: z.string(),
+  address: z.string(),
+})
+const engineList = z.object({
+  engines: z.array(remoteEngine),
+  current: z.string().nullable(),
+})
+/** A remote engine of the connection manager, with no token. */
+export type RemoteEngine = z.infer<typeof remoteEngine>
+/** The remote engines, and the one that the app uses: `null` for the local engine. */
+export type EngineList = z.infer<typeof engineList>
+
+/** Calls a command of the app core, and parses its value. */
+async function command<T>(
+  name: string,
+  args: Record<string, unknown>,
+  value: z.ZodType<T>,
+): Promise<T> {
+  let answer: unknown
+  try {
+    answer = await invoke(name, args)
+  } catch (thrown) {
+    throw refusal(thrown)
+  }
+  const parsed = value.safeParse(answer)
+  if (!parsed.success)
+    throw new EngineRequestError('invalidResponse', parsed.error.message)
+  return parsed.data
+}
+
+const appSettings = z.object({
+  colorTheme: z.enum(['system', 'light', 'dark']),
+  terminalScreenReader: z.boolean(),
+})
+/** The settings of the app, which the app core keeps. */
+export type AppSettings = z.infer<typeof appSettings>
+
+/**
+ * The version of an update of the app, or `null`: also for an app with no
+ * public key of its updates.
+ */
+export function checkUpdate(): Promise<string | null> {
+  return command('check_update', {}, z.string().nullable())
+}
+
+/**
+ * Downloads and installs the update of the app, which then starts again.
+ *
+ * @throws {EngineRequestError} `failedPrecondition` when no update is
+ *   there, or when a step fails; the app then stays as it is.
+ */
+export async function installUpdate(): Promise<void> {
+  await command('install_update', {}, z.null())
+}
+
+/** The settings of the app, or their defaults. */
+export function readSettings(): Promise<AppSettings> {
+  return command('read_settings', {}, appSettings)
+}
+
+/**
+ * Keeps new settings of the app, and gives them back.
+ *
+ * @throws {EngineRequestError} `failedPrecondition` when the app cannot
+ *   write them; the old settings then stay.
+ */
+export function writeSettings(next: AppSettings): Promise<AppSettings> {
+  return command('write_settings', { next }, appSettings)
+}
+
+/** The remote engines of the connection manager, and the one in use. */
+export function listEngines(): Promise<EngineList> {
+  return command('list_engines', {}, engineList)
+}
+
+/**
+ * Adds a remote engine; the app core keeps its token in the credential
+ * store of the system, and never gives it back.
+ *
+ * @throws {EngineRequestError} `invalidArgument` for an empty name, an
+ *   address that is not a port on this computer, or a wrong token;
+ *   `failedPrecondition` when the credential store refuses.
+ */
+export function addEngine(
+  name: string,
+  address: string,
+  token: string,
+): Promise<RemoteEngine> {
+  return command('add_engine', { name, address, token }, remoteEngine)
+}
+
+/**
+ * Removes a remote engine and its token.
+ *
+ * @throws {EngineRequestError} `failedPrecondition` for the engine in use.
+ */
+export async function removeEngine(id: string): Promise<void> {
+  await command('remove_engine', { id }, z.null())
+}
+
+/**
+ * Picks the engine of the app, `null` for the local engine; the app starts
+ * again on it, so the promise does not resolve.
+ */
+export async function pickEngine(id: string | null): Promise<void> {
+  await command('use_engine', { id }, z.null())
+}
+
+/**
+ * Opens a link of the Markdown preview outside the app: a web link in the
+ * browser, and a mail link in the mail app. The app core checks the link
+ * again.
+ *
+ * @throws {EngineRequestError} `invalidArgument` for a link that is not an
+ *   absolute `http`, `https`, or `mailto` URL, or that has a user name or a
+ *   password; `failedPrecondition` when the system opens nothing.
+ */
+export async function openLink(url: string): Promise<void> {
+  try {
+    await invoke('open_link', { url })
+  } catch (thrown) {
+    throw refusal(thrown)
+  }
 }
 
 /**
@@ -133,10 +316,152 @@ export function listDirectory(
 }
 
 /**
+ * Reads the text of a file of an open worktree, byte for byte, and its
+ * version.
+ *
+ * @returns The text and the version. Throws `notText` for a file that is not
+ *   text, `tooLarge` for a file of more than 4 MiB, and `notFound` for a path
+ *   that does not exist.
+ */
+export function readFile(worktree: string, path: string): Promise<FileText> {
+  return request('file.read', { worktree, path })
+}
+
+/**
+ * Writes the text of a file of an open worktree. With `expected`, the version
+ * of the read that the edits started from, it writes only when the file has
+ * that version; with none, it makes a new file.
+ *
+ * @returns The new version. Throws `conflict` when the file changed or is
+ *   gone since that read, or when a new file has a name that is there.
+ */
+export async function writeFile(
+  worktree: string,
+  path: string,
+  text: string,
+  expected?: string,
+): Promise<string> {
+  const written = await request('file.write', {
+    worktree,
+    path,
+    text,
+    ...(expected === undefined ? {} : { expected }),
+  })
+  return written.version
+}
+
+/**
+ * Reads the text of a file in the commit `HEAD` of an open worktree, for the
+ * diff.
+ *
+ * @returns The text and the version. Throws `notFound` for a file that is
+ *   not in that commit, and the errors of {@link readFile}.
+ */
+export function showFile(worktree: string, path: string): Promise<FileText> {
+  return request('git.show', { worktree, path })
+}
+
+/**
+ * Makes the URL of an image, a video, or a sound of an open worktree, for
+ * one state of the file (`docs/architecture.md`, "Files", "Ranges", rule 3):
+ * it reads the revision first, and the app core then answers the URL with
+ * the parts of that revision only.
+ *
+ * @returns The URL of the scheme `vvfile`. A file that changes later ends
+ *   the load of this URL with an error; make a new URL then.
+ */
+export async function mediaUrl(
+  worktree: string,
+  path: string,
+): Promise<string> {
+  const { revision } = await request('file.readRange', {
+    worktree,
+    path,
+    offset: 0,
+    length: 0,
+  })
+  const query = new URLSearchParams({ worktree, path, revision })
+  return `${convertFileSrc('', 'vvfile')}?${query}`
+}
+
+/**
+ * Makes a folder in an open worktree.
+ *
+ * @throws {EngineRequestError} `conflict` for a name that is there, and
+ *   `notFound` when its folder is not there.
+ */
+export async function createDirectory(
+  worktree: string,
+  path: string,
+): Promise<void> {
+  await request('directory.create', { worktree, path })
+}
+
+/**
+ * Gives a file, a folder, or a link of an open worktree a new path in it. It
+ * never writes over an entry.
+ *
+ * @throws {EngineRequestError} `conflict` for a new path that is another
+ *   entry, and `failedPrecondition` for a new path on another file system.
+ */
+export async function renameEntry(
+  worktree: string,
+  from: string,
+  to: string,
+): Promise<void> {
+  await request('entry.rename', { worktree, from, to })
+}
+
+/**
+ * Moves a file, a folder, or a link of an open worktree to the trash of the
+ * machine of the engine. It never deletes for good.
+ *
+ * @throws {EngineRequestError} `failedPrecondition` when the trash cannot
+ *   take the entry, which then stays.
+ */
+export async function deleteEntry(
+  worktree: string,
+  path: string,
+): Promise<void> {
+  await request('entry.delete', { worktree, path })
+}
+
+/**
  * Reads the git status of an open worktree.
  *
  * @returns Each changed path; an ignored or untracked folder ends with `/`.
  */
+/** The matches of a search, and whether the engine stopped at its limit. */
+export type SearchResult = z.infer<typeof types.search_result>
+
+/**
+ * Finds a text in the files of an open worktree that git does not ignore.
+ *
+ * @returns At most 2,000 matches of at most 20,000 files. Throws
+ *   `invalidArgument` for a query that is empty, longer than 1,000
+ *   characters, or not a valid expression, with the reason.
+ */
+export function searchText(
+  worktree: string,
+  query: string,
+  options: { matchCase: boolean; wholeWord: boolean; regex: boolean },
+): Promise<SearchResult> {
+  return request('search.text', { worktree, query, ...options })
+}
+
+/**
+ * Watches an open worktree on the connection of the app core: its changes
+ * come on the stream as `worktree.changed`. It is safe to repeat.
+ *
+ * @returns When the engine watches the worktree, so a read after it loses
+ *   no change; also when the system refused the watch, which the engine
+ *   writes to its log. Throws `permissionDenied` for a worktree that is not
+ *   open.
+ */
+export async function watchWorktree(worktree: string): Promise<void> {
+  await request('worktree.watch', { worktree })
+}
+
 export function readStatus(worktree: string): Promise<ChangedPath[]> {
   return request('git.status', { worktree })
 }
@@ -151,4 +476,176 @@ export async function startupFolders(): Promise<string[]> {
   if (!parsed.success)
     throw new EngineRequestError('invalidResponse', parsed.error.message)
   return parsed.data
+}
+
+/** A binary frame of a terminal session (docs/architecture.md, "Attach, output, and input"). */
+export type SessionFrame =
+  | { kind: 'output'; session: string; bytes: Uint8Array }
+  | {
+      kind: 'screen'
+      session: string
+      columns: number
+      rows: number
+      bytes: Uint8Array
+    }
+
+/** One message of the stream of the engine, and its bytes on the stream. */
+export type StreamMessage =
+  { event: EngineEvent; size: number } | { frame: SessionFrame; size: number }
+
+/**
+ * Reads one message of the stream: a JSON event starts with `{`, and a frame
+ * starts with its kind, 0 for output and 1 for a screen.
+ *
+ * @returns The message, or undefined for bytes that are neither.
+ */
+export function readStreamMessage(
+  data: ArrayBuffer,
+): StreamMessage | undefined {
+  const bytes = new Uint8Array(data)
+  const size = bytes.byteLength
+  if (bytes[0] === 0x7b) {
+    let value: unknown
+    try {
+      value = JSON.parse(new TextDecoder().decode(bytes))
+    } catch {
+      return undefined
+    }
+    const event = types.event.safeParse(value)
+    return event.success ? { event: event.data, size } : undefined
+  }
+  if (size < 17) return undefined
+  const session = String.fromCharCode(...bytes.subarray(1, 17))
+  if (bytes[0] === 0)
+    return {
+      frame: { kind: 'output', session, bytes: bytes.subarray(17) },
+      size,
+    }
+  if (bytes[0] === 1 && size >= 21) {
+    const view = new DataView(data)
+    return {
+      frame: {
+        kind: 'screen',
+        session,
+        columns: view.getUint16(17),
+        rows: view.getUint16(19),
+        bytes: bytes.subarray(21),
+      },
+      size,
+    }
+  }
+  return undefined
+}
+
+/**
+ * Opens the stream of the engine: the app core sends each event and each
+ * frame of the connection on it, in order. A new stream replaces the last
+ * one. The caller MUST tell each message that it took with `acknowledge`,
+ * or the app core stops to read the engine after 1 MiB.
+ *
+ * @param onMessage Gets each message; bytes that are no message are taken
+ *   at once.
+ */
+export async function openStream(
+  onMessage: (message: StreamMessage) => void,
+): Promise<void> {
+  const channel = new Channel<ArrayBuffer>()
+  channel.onmessage = (data) => {
+    const message = readStreamMessage(data)
+    if (message) onMessage(message)
+    else acknowledge(data.byteLength)
+  }
+  await invoke('stream', { channel })
+}
+
+/** The bytes that the web UI took and did not tell yet. */
+let untold = 0
+let telling: ReturnType<typeof setTimeout> | undefined
+
+/**
+ * Tells the app core that the web UI took `bytes` of the stream. The calls
+ * of one moment go as one call.
+ */
+export function acknowledge(bytes: number): void {
+  untold += bytes
+  telling ??= setTimeout(() => {
+    telling = undefined
+    const taken = untold
+    untold = 0
+    void invoke('ack', { bytes: taken }).catch(() => {})
+  }, 0)
+}
+
+/**
+ * Starts a terminal session: the shell of the user, in an open worktree or
+ * in the projects root.
+ *
+ * @returns The session. Throws `invalidArgument` for a size outside 2 to 500
+ *   columns and 1 to 200 rows, `permissionDenied` for a worktree that is not
+ *   open, and `failedPrecondition` when the shell does not start or the
+ *   engine has 64 sessions.
+ */
+export function createSession(
+  columns: number,
+  rows: number,
+  worktree?: string,
+): Promise<SessionInfo> {
+  return request('session.create', { columns, rows, worktree })
+}
+
+/** Lists the terminal sessions of the engine, in the order of their start. */
+export function listSessions(): Promise<SessionInfo[]> {
+  return request('session.list', {})
+}
+
+/**
+ * Attaches the connection to a session: its screen comes on the stream, then
+ * its output. Throws `notFound` for a session that ended.
+ */
+export function attachSession(session: string): Promise<SessionInfo> {
+  return request('session.attach', { session })
+}
+
+/** Detaches the connection from a session, which continues. */
+export async function detachSession(session: string): Promise<void> {
+  await request('session.detach', { session })
+}
+
+/** The Base64 of bytes, with padding. */
+function base64(bytes: Uint8Array): string {
+  let text = ''
+  for (let at = 0; at < bytes.length; at += 0x8000)
+    text += String.fromCharCode(...bytes.subarray(at, at + 0x8000))
+  return btoa(text)
+}
+
+/**
+ * Sends input to the program of a session: the text of the keyboard as
+ * UTF-8, or, for `binary`, each character as one byte, as xterm.js gives an
+ * old mouse report. Throws `failedPrecondition` when the input queue of the
+ * session is full.
+ */
+export async function writeSession(
+  session: string,
+  data: string,
+  binary = false,
+): Promise<void> {
+  const bytes = binary
+    ? Uint8Array.from(data, (character) => character.charCodeAt(0) & 0xff)
+    : new TextEncoder().encode(data)
+  await request('session.write', { session, data: base64(bytes) })
+}
+
+/** Changes the size of a session, for each client. */
+export async function resizeSession(
+  session: string,
+  columns: number,
+  rows: number,
+): Promise<void> {
+  await request('session.resize', { session, columns, rows })
+}
+
+/** Ends a session, as the close of a terminal window does. */
+export async function killSession(session: string): Promise<void> {
+  await request('session.kill', { session })
 }

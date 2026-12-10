@@ -1,20 +1,46 @@
-import { useEffect, useMemo } from 'react'
+import { useQuery } from '@tanstack/react-query'
+import { useCallback, useEffect, useMemo } from 'react'
 import { WorkbenchPage } from '@/pages/workbench'
-import { currentWindowControls } from '@/shared/api'
+import { currentWindowControls, isTauri, openLink } from '@/shared/api'
 import {
   applyColorScheme,
   detectPlatform,
   useSystemColorScheme,
 } from '@/shared/lib'
 import { useEngineExplorer } from './engine-explorer'
+import { appSettings } from './app-settings'
+import { appUpdates } from './app-updates'
+import { browserPages } from './browser-pages'
+import { engineConnections } from './engine-connections'
+import { engineFiles } from './engine-files'
+import { worktreeWatch } from './engine-stream'
 import { useEngineProjects } from './engine-projects'
+import { useEngineTerminals } from './engine-terminals'
 
 export function App() {
   const platform = useMemo(() => detectPlatform(navigator.userAgent), [])
   const windowControls = useMemo(() => currentWindowControls(), [])
-  const colorScheme = useSystemColorScheme()
+  const systemScheme = useSystemColorScheme()
+  // The color theme of the settings, or the theme of the system.
+  const settings = useQuery({
+    queryKey: ['settings'],
+    queryFn: appSettings.read,
+    enabled: isTauri(),
+  })
+  const theme = settings.data?.colorTheme ?? 'system'
+  const colorScheme = theme === 'system' ? systemScheme : theme
   const { repositories, explorer, onOpenFolder, openPath } = useEngineExplorer()
-  const { projects, engineError, createProject } = useEngineProjects()
+  const { projects, engineError, createProject, stopOtherEngine } =
+    useEngineProjects()
+  // A new terminal starts in the worktree of the first open folder, or in the
+  // projects root.
+  const terminalFolder = useCallback(() => {
+    const worktrees = repositories?.[0]?.worktrees ?? []
+    return (worktrees.find((worktree) => worktree.current) ?? worktrees[0])
+      ?.path
+  }, [repositories])
+  const { terminals, newTerminal, killTerminal } =
+    useEngineTerminals(terminalFolder)
 
   useEffect(
     () => applyColorScheme(document.documentElement, colorScheme),
@@ -39,7 +65,20 @@ export function App() {
       }
       repositories={repositories}
       explorer={explorer}
+      files={isTauri() ? engineFiles : undefined}
+      changes={isTauri() ? worktreeWatch : undefined}
+      engines={isTauri() ? engineConnections : undefined}
+      settings={isTauri() ? appSettings : undefined}
+      browser={isTauri() ? browserPages : undefined}
+      updates={isTauri() ? appUpdates : undefined}
+      onOpenLink={
+        isTauri() ? (url) => void openLink(url).catch(() => {}) : undefined
+      }
       onOpenFolder={onOpenFolder}
+      terminals={terminals}
+      onNewTerminal={newTerminal}
+      onKillTerminal={killTerminal}
+      onStopOtherEngine={stopOtherEngine}
     />
   )
 }

@@ -16,7 +16,13 @@ export type {
   ExplorerSource,
   GitStatus,
 } from './model/explorer'
-export type { TerminalSession } from './model/terminal'
+export type { FileSource, FileText, WriteAnswer } from './model/files'
+export type { ChangeSource } from './model/changes'
+export type { Bounds, BrowserSource } from './model/browser'
+export type { UpdateSource } from './model/updates'
+export type { ColorTheme, Settings, SettingsSource } from './model/settings'
+export type { SearchMatch, SearchOptions, SearchResult } from './model/search'
+export type { EngineList, EngineSource, RemoteEngine } from './model/engines'
 export { CodeEditor } from './ui/editor/code-editor'
 export type { CodeEditorProps, EditorHandle } from './ui/editor/code-editor'
 export { DiffEditor } from './ui/editor/diff-editor'

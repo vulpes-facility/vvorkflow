@@ -16,6 +16,20 @@ export const protocol = z.object({
     .describe(
       'A path with a git status, relative to its worktree, with `/` between the\nnames. A folder that git reports as a whole, such as an ignored or an\nuntracked folder, ends with `/`.',
     ),
+  create_directory: z
+    .object({
+      path: z
+        .string()
+        .describe(
+          'The new folder, relative to the worktree, with `/` between the names.',
+        ),
+      worktree: z
+        .string()
+        .describe(
+          'The absolute path of the worktree, as `folder.open` answered it.',
+        ),
+    })
+    .describe('Makes a folder in a worktree.'),
   create_project: z
     .object({
       name: z
@@ -26,6 +40,43 @@ export const protocol = z.object({
     })
     .describe(
       'Makes a project: a new, empty folder directly in the projects root.',
+    ),
+  create_session: z
+    .object({
+      columns: z.number().int().gte(0).lte(65535).describe('2 to 500.'),
+      rows: z.number().int().gte(0).lte(65535).describe('1 to 200.'),
+      worktree: z
+        .union([
+          z
+            .string()
+            .describe(
+              'The open worktree where the shell starts. None is the projects root.',
+            ),
+          z
+            .null()
+            .describe(
+              'The open worktree where the shell starts. None is the projects root.',
+            ),
+        ])
+        .describe(
+          'The open worktree where the shell starts. None is the projects root.',
+        )
+        .optional(),
+    })
+    .describe(
+      'Starts a terminal session: the shell of the user, in a pseudo-terminal of\nthis size.',
+    ),
+  delete_entry: z
+    .object({
+      path: z.string().describe('The entry, relative to the worktree.'),
+      worktree: z
+        .string()
+        .describe(
+          'The absolute path of the worktree, as `folder.open` answered it.',
+        ),
+    })
+    .describe(
+      'Moves a file, a folder, or a symbolic link to the trash of the machine of\nthe engine.',
     ),
   directory_entry: z
     .object({ kind: z.enum(['file', 'folder']), name: z.string() })
@@ -41,13 +92,192 @@ export const protocol = z.object({
           'permissionDenied',
           'invalidArgument',
           'failedPrecondition',
+          'conflict',
+          'notText',
+          'tooLarge',
+          'otherEngine',
         ])
         .describe(
-          'The kind of an error: `notFound`, the path does not exist;\n`permissionDenied`, the path is outside the roots that the engine can\nreach; `invalidArgument`, the request is not valid, for example a relative\npath; `failedPrecondition`, the state does not let the request occur, for\nexample git is missing. The variants have no doc comments of their own,\nso that the schema keeps them as one plain enum.',
+          'The kind of an error: `notFound`, the path does not exist;\n`permissionDenied`, the path is outside the roots that the engine can\nreach; `invalidArgument`, the request is not valid, for example a relative\npath; `failedPrecondition`, the state does not let the request occur, for\nexample git is missing; `conflict`, the state is not the state that the\nclient read, for example a file changed after its read; `notText`, the\nfile is not text; `tooLarge`, the file is larger than the limit of the\nrequest; `otherEngine`, an engine of another protocol version has\nterminal sessions and does not stop, so the app starts no engine until the\nuser stops that one (only the app core answers it). The variants have no\ndoc comments of their own, so that the schema keeps them as one plain\nenum.',
         ),
       message: z.string().describe('A sentence for the user.'),
     })
     .describe('A refused or failed request.'),
+  event: z
+    .any()
+    .superRefine((x, ctx) => {
+      const schemas = [
+        z
+          .object({
+            event: z.literal('session.resized'),
+            params: z.object({
+              columns: z.number().int().gte(0).lte(65535),
+              rows: z.number().int().gte(0).lte(65535),
+              session: z.string(),
+            }),
+          })
+          .describe(
+            'The size of a session changed. The output after it is for this size.',
+          ),
+        z
+          .object({
+            event: z.literal('session.ended'),
+            params: z.object({
+              exitCode: z
+                .union([
+                  z
+                    .number()
+                    .int()
+                    .gte(0)
+                    .describe(
+                      'The exit code of the shell: 0 to 4,294,967,295, or none.',
+                    ),
+                  z
+                    .null()
+                    .describe(
+                      'The exit code of the shell: 0 to 4,294,967,295, or none.',
+                    ),
+                ])
+                .describe(
+                  'The exit code of the shell: 0 to 4,294,967,295, or none.',
+                )
+                .optional(),
+              session: z.string(),
+              signal: z
+                .union([
+                  z
+                    .number()
+                    .int()
+                    .describe(
+                      'The signal that ended the shell, or none. Always none on Windows.',
+                    ),
+                  z
+                    .null()
+                    .describe(
+                      'The signal that ended the shell, or none. Always none on Windows.',
+                    ),
+                ])
+                .describe(
+                  'The signal that ended the shell, or none. Always none on Windows.',
+                )
+                .optional(),
+            }),
+          })
+          .describe('A session ended. Nothing of the session comes after it.'),
+        z
+          .object({
+            event: z.literal('worktree.changed'),
+            params: z
+              .object({
+                paths: z
+                  .union([
+                    z
+                      .array(z.string())
+                      .describe(
+                        'At most 256 changed paths, relative to the worktree, with `/` between\nthe names; or none, when each path of the worktree can be new.',
+                      ),
+                    z
+                      .null()
+                      .describe(
+                        'At most 256 changed paths, relative to the worktree, with `/` between\nthe names; or none, when each path of the worktree can be new.',
+                      ),
+                  ])
+                  .describe(
+                    'At most 256 changed paths, relative to the worktree, with `/` between\nthe names; or none, when each path of the worktree can be new.',
+                  )
+                  .optional(),
+                worktree: z
+                  .string()
+                  .describe(
+                    'The absolute path of the worktree, as `folder.open` answered it.',
+                  ),
+              })
+              .describe(
+                'The changes of a watched worktree, in 100 ms or more.',
+              ),
+          })
+          .describe('Files of a watched worktree changed.'),
+        z
+          .object({
+            event: z.literal('connection.closed'),
+            params: z.record(z.string(), z.any()),
+          })
+          .describe('The connection of the app core to the engine ended.'),
+      ]
+      const { errors, failed } = schemas.reduce<{
+        errors: z.core.$ZodIssue[]
+        failed: number
+      }>(
+        ({ errors, failed }, schema) =>
+          ((result) =>
+            result.error
+              ? {
+                  errors: [...errors, ...result.error.issues],
+                  failed: failed + 1,
+                }
+              : { errors, failed })(schema.safeParse(x)),
+        { errors: [], failed: 0 },
+      )
+      const passed = schemas.length - failed
+      if (passed !== 1) {
+        ctx.addIssue(
+          errors.length
+            ? {
+                path: [],
+                code: 'invalid_union',
+                errors: [errors],
+                message:
+                  'Invalid input: Should pass single schema. Passed ' + passed,
+              }
+            : {
+                path: [],
+                code: 'custom',
+                errors: [errors],
+                message:
+                  'Invalid input: Should pass single schema. Passed ' + passed,
+              },
+        )
+      }
+    })
+    .describe(
+      'A message that the engine sends without a request, to the clients that\nwatch its subject, as a text frame. The app core also sends\n`connection.closed` to the web UI; the engine never sends it.',
+    ),
+  file_range: z
+    .object({
+      data: z
+        .string()
+        .describe('The bytes of the part, in Base64 (RFC 4648, with padding).'),
+      revision: z
+        .string()
+        .describe(
+          'An opaque text that changes when the file is another file, has\nanother size, or has another time of change.',
+        ),
+      size: z.number().int().gte(0).describe('The size of the file.'),
+    })
+    .describe('A part of a file, its size, and its revision.'),
+  file_text: z
+    .object({
+      text: z
+        .string()
+        .describe(
+          'The bytes of the file as UTF-8, with nothing changed: the line endings\nand a byte order mark stay.',
+        ),
+      version: z
+        .string()
+        .describe(
+          'The SHA-256 of the bytes, as 64 lowercase hexadecimal characters.',
+        ),
+    })
+    .describe('The text of a file, and its version.'),
+  file_version: z
+    .object({
+      version: z
+        .string()
+        .describe(
+          'The SHA-256 of the bytes, as 64 lowercase hexadecimal characters.',
+        ),
+    })
+    .describe('The version of a file after a write.'),
   hello: z
     .object({ protocol: z.number().int().gte(0) })
     .describe('Starts a connection with the protocol version of the client.'),
@@ -66,6 +296,9 @@ export const protocol = z.object({
   list_projects: z
     .record(z.string(), z.any())
     .describe('Lists the projects: the folders directly in the projects root.'),
+  list_sessions: z
+    .record(z.string(), z.any())
+    .describe('Lists the terminal sessions.'),
   open_folder: z
     .object({
       path: z
@@ -84,11 +317,83 @@ export const protocol = z.object({
         .describe('The absolute path, which `folder.open` takes.'),
     })
     .describe('A folder directly in the projects root.'),
+  read_file: z
+    .object({
+      path: z
+        .string()
+        .describe(
+          'The file, relative to the worktree, with `/` between the names.',
+        ),
+      worktree: z
+        .string()
+        .describe(
+          'The absolute path of the worktree, as `folder.open` answered it.',
+        ),
+    })
+    .describe('Reads a text file of a worktree.'),
+  read_range: z
+    .object({
+      length: z
+        .number()
+        .int()
+        .gte(0)
+        .describe(
+          'The largest number of bytes of the part, from 0 to 1,048,576.',
+        ),
+      offset: z
+        .number()
+        .int()
+        .gte(0)
+        .describe('The first byte of the part, at most 2^53 − 1.'),
+      path: z
+        .string()
+        .describe(
+          'The file, relative to the worktree, with `/` between the names.',
+        ),
+      revision: z
+        .union([
+          z
+            .string()
+            .describe(
+              'The revision of an earlier read. The engine refuses the read when the\nfile has another one.',
+            ),
+          z
+            .null()
+            .describe(
+              'The revision of an earlier read. The engine refuses the read when the\nfile has another one.',
+            ),
+        ])
+        .describe(
+          'The revision of an earlier read. The engine refuses the read when the\nfile has another one.',
+        )
+        .optional(),
+      worktree: z
+        .string()
+        .describe(
+          'The absolute path of the worktree, as `folder.open` answered it.',
+        ),
+    })
+    .describe(
+      'Reads a part of a regular file of a worktree, of each size, for a viewer\nof images, videos, and sounds.',
+    ),
   read_status: z
     .object({
       worktree: z.string().describe('The absolute path of the worktree.'),
     })
     .describe('Reads the git status of a worktree.'),
+  rename_entry: z
+    .object({
+      from: z.string().describe('The entry, relative to the worktree.'),
+      to: z.string().describe('The new path, relative to the worktree.'),
+      worktree: z
+        .string()
+        .describe(
+          'The absolute path of the worktree, as `folder.open` answered it.',
+        ),
+    })
+    .describe(
+      'Gives a file, a folder, or a symbolic link a new path in its worktree.',
+    ),
   repository: z
     .object({
       git: z
@@ -215,10 +520,385 @@ export const protocol = z.object({
           .describe('Answers each [`ChangedPath`] of the worktree.'),
         z
           .object({
-            method: z.literal('shutdown'),
+            method: z.literal('session.create'),
+            params: z
+              .object({
+                columns: z
+                  .number()
+                  .int()
+                  .gte(0)
+                  .lte(65535)
+                  .describe('2 to 500.'),
+                rows: z.number().int().gte(0).lte(65535).describe('1 to 200.'),
+                worktree: z
+                  .union([
+                    z
+                      .string()
+                      .describe(
+                        'The open worktree where the shell starts. None is the projects root.',
+                      ),
+                    z
+                      .null()
+                      .describe(
+                        'The open worktree where the shell starts. None is the projects root.',
+                      ),
+                  ])
+                  .describe(
+                    'The open worktree where the shell starts. None is the projects root.',
+                  )
+                  .optional(),
+              })
+              .describe(
+                'Starts a terminal session: the shell of the user, in a pseudo-terminal of\nthis size.',
+              ),
+          })
+          .describe('Starts a terminal session. Answers its [`SessionInfo`].'),
+        z
+          .object({
+            method: z.literal('session.list'),
             params: z
               .record(z.string(), z.any())
-              .describe('Stops the engine process.'),
+              .describe('Lists the terminal sessions.'),
+          })
+          .describe(
+            'Answers each [`SessionInfo`], in the order of their start.',
+          ),
+        z
+          .object({
+            method: z.literal('session.attach'),
+            params: z
+              .object({
+                session: z
+                  .string()
+                  .describe(
+                    'The id of the session: 16 lowercase hexadecimal digits.',
+                  ),
+              })
+              .describe('Names a terminal session.'),
+          })
+          .describe(
+            'Attaches the connection to a session: the screen comes, then the\noutput. Answers its [`SessionInfo`].',
+          ),
+        z
+          .object({
+            method: z.literal('session.detach'),
+            params: z
+              .object({
+                session: z
+                  .string()
+                  .describe(
+                    'The id of the session: 16 lowercase hexadecimal digits.',
+                  ),
+              })
+              .describe('Names a terminal session.'),
+          })
+          .describe(
+            'Detaches the connection from a session, which continues. Answers [`Done`].',
+          ),
+        z
+          .object({
+            method: z.literal('session.write'),
+            params: z
+              .object({
+                data: z
+                  .string()
+                  .describe(
+                    'The input bytes in Base64 (RFC 4648, with padding).',
+                  ),
+                session: z.string(),
+              })
+              .describe('Input for the program of a session.'),
+          })
+          .describe(
+            'Sends input to the program of a session. Answers [`Done`] when the\ninput is in the queue of the session.',
+          ),
+        z
+          .object({
+            method: z.literal('session.resize'),
+            params: z
+              .object({
+                columns: z.number().int().gte(0).lte(65535),
+                rows: z.number().int().gte(0).lte(65535),
+                session: z.string(),
+              })
+              .describe('A new size of a session.'),
+          })
+          .describe('Changes the size of a session. Answers [`Done`].'),
+        z
+          .object({
+            method: z.literal('session.kill'),
+            params: z
+              .object({
+                session: z
+                  .string()
+                  .describe(
+                    'The id of the session: 16 lowercase hexadecimal digits.',
+                  ),
+              })
+              .describe('Names a terminal session.'),
+          })
+          .describe(
+            'Ends a session as the close of a terminal window does. Answers [`Done`].',
+          ),
+        z
+          .object({
+            method: z.literal('file.read'),
+            params: z
+              .object({
+                path: z
+                  .string()
+                  .describe(
+                    'The file, relative to the worktree, with `/` between the names.',
+                  ),
+                worktree: z
+                  .string()
+                  .describe(
+                    'The absolute path of the worktree, as `folder.open` answered it.',
+                  ),
+              })
+              .describe('Reads a text file of a worktree.'),
+          })
+          .describe('Answers the [`FileText`] of a file.'),
+        z
+          .object({
+            method: z.literal('file.write'),
+            params: z
+              .object({
+                expected: z
+                  .union([
+                    z
+                      .string()
+                      .describe(
+                        'The version of the file that the text replaces. With none, the engine\nmakes a new file, and refuses a name that is there.',
+                      ),
+                    z
+                      .null()
+                      .describe(
+                        'The version of the file that the text replaces. With none, the engine\nmakes a new file, and refuses a name that is there.',
+                      ),
+                  ])
+                  .describe(
+                    'The version of the file that the text replaces. With none, the engine\nmakes a new file, and refuses a name that is there.',
+                  )
+                  .optional(),
+                path: z
+                  .string()
+                  .describe(
+                    'The file, relative to the worktree, with `/` between the names.',
+                  ),
+                text: z.string(),
+                worktree: z
+                  .string()
+                  .describe(
+                    'The absolute path of the worktree, as `folder.open` answered it.',
+                  ),
+              })
+              .describe('Writes the text of a file of a worktree.'),
+          })
+          .describe('Writes a file. Answers its new [`FileVersion`].'),
+        z
+          .object({
+            method: z.literal('git.show'),
+            params: z
+              .object({
+                path: z
+                  .string()
+                  .describe(
+                    'The file, relative to the worktree, with `/` between the names.',
+                  ),
+                worktree: z
+                  .string()
+                  .describe(
+                    'The absolute path of the worktree, as `folder.open` answered it.',
+                  ),
+              })
+              .describe(
+                'Reads the text of a file in the commit `HEAD` of its worktree, for the\ndiff.',
+              ),
+          })
+          .describe('Answers the [`FileText`] of a file in the commit `HEAD`.'),
+        z
+          .object({
+            method: z.literal('file.readRange'),
+            params: z
+              .object({
+                length: z
+                  .number()
+                  .int()
+                  .gte(0)
+                  .describe(
+                    'The largest number of bytes of the part, from 0 to 1,048,576.',
+                  ),
+                offset: z
+                  .number()
+                  .int()
+                  .gte(0)
+                  .describe('The first byte of the part, at most 2^53 − 1.'),
+                path: z
+                  .string()
+                  .describe(
+                    'The file, relative to the worktree, with `/` between the names.',
+                  ),
+                revision: z
+                  .union([
+                    z
+                      .string()
+                      .describe(
+                        'The revision of an earlier read. The engine refuses the read when the\nfile has another one.',
+                      ),
+                    z
+                      .null()
+                      .describe(
+                        'The revision of an earlier read. The engine refuses the read when the\nfile has another one.',
+                      ),
+                  ])
+                  .describe(
+                    'The revision of an earlier read. The engine refuses the read when the\nfile has another one.',
+                  )
+                  .optional(),
+                worktree: z
+                  .string()
+                  .describe(
+                    'The absolute path of the worktree, as `folder.open` answered it.',
+                  ),
+              })
+              .describe(
+                'Reads a part of a regular file of a worktree, of each size, for a viewer\nof images, videos, and sounds.',
+              ),
+          })
+          .describe('Answers a [`FileRange`]: a part of a file of each size.'),
+        z
+          .object({
+            method: z.literal('directory.create'),
+            params: z
+              .object({
+                path: z
+                  .string()
+                  .describe(
+                    'The new folder, relative to the worktree, with `/` between the names.',
+                  ),
+                worktree: z
+                  .string()
+                  .describe(
+                    'The absolute path of the worktree, as `folder.open` answered it.',
+                  ),
+              })
+              .describe('Makes a folder in a worktree.'),
+          })
+          .describe('Makes a folder. Answers [`Done`].'),
+        z
+          .object({
+            method: z.literal('entry.rename'),
+            params: z
+              .object({
+                from: z
+                  .string()
+                  .describe('The entry, relative to the worktree.'),
+                to: z
+                  .string()
+                  .describe('The new path, relative to the worktree.'),
+                worktree: z
+                  .string()
+                  .describe(
+                    'The absolute path of the worktree, as `folder.open` answered it.',
+                  ),
+              })
+              .describe(
+                'Gives a file, a folder, or a symbolic link a new path in its worktree.',
+              ),
+          })
+          .describe(
+            'Gives an entry a new path in its worktree. Answers [`Done`].',
+          ),
+        z
+          .object({
+            method: z.literal('entry.delete'),
+            params: z
+              .object({
+                path: z
+                  .string()
+                  .describe('The entry, relative to the worktree.'),
+                worktree: z
+                  .string()
+                  .describe(
+                    'The absolute path of the worktree, as `folder.open` answered it.',
+                  ),
+              })
+              .describe(
+                'Moves a file, a folder, or a symbolic link to the trash of the machine of\nthe engine.',
+              ),
+          })
+          .describe('Moves an entry to the trash. Answers [`Done`].'),
+        z
+          .object({
+            method: z.literal('worktree.watch'),
+            params: z
+              .object({
+                worktree: z
+                  .string()
+                  .describe(
+                    'The absolute path of the worktree, as `folder.open` answered it.',
+                  ),
+              })
+              .describe('Names an open worktree.'),
+          })
+          .describe(
+            'The connection watches an open worktree: each change of it comes as\nthe event `worktree.changed`. Answers [`Done`] when the engine\nwatches it, so a read after the answer loses no change.',
+          ),
+        z
+          .object({
+            method: z.literal('worktree.unwatch'),
+            params: z
+              .object({
+                worktree: z
+                  .string()
+                  .describe(
+                    'The absolute path of the worktree, as `folder.open` answered it.',
+                  ),
+              })
+              .describe('Names an open worktree.'),
+          })
+          .describe(
+            'The connection no longer watches a worktree. Answers [`Done`].',
+          ),
+        z
+          .object({
+            method: z.literal('search.text'),
+            params: z
+              .object({
+                matchCase: z
+                  .boolean()
+                  .describe('Whether the letter case counts.'),
+                query: z.string().describe('1 to 1,000 characters.'),
+                regex: z
+                  .boolean()
+                  .describe(
+                    'Whether the query is a regular expression of the Rust crate `regex`.',
+                  ),
+                wholeWord: z
+                  .boolean()
+                  .describe('Whether a match is a whole word.'),
+                worktree: z
+                  .string()
+                  .describe(
+                    'The absolute path of the worktree, as `folder.open` answered it.',
+                  ),
+              })
+              .describe(
+                'Finds a text in the files of an open worktree that git does not ignore.',
+              ),
+          })
+          .describe(
+            'Finds a text in the files of a worktree. Answers a [`SearchResult`].',
+          ),
+        z
+          .object({
+            method: z.literal('shutdown'),
+            params: z
+              .object({ force: z.union([z.boolean(), z.null()]).optional() })
+              .describe(
+                'Stops the engine process. An engine with sessions refuses it, unless\n`force` is true: then it ends all the sessions first.',
+              ),
           })
           .describe(
             'Stops the engine process. Answers [`Done`], then the process stops.\nIt is valid before `hello`, and its shape never changes, so that each\napp can stop an engine of an older version.',
@@ -260,7 +940,116 @@ export const protocol = z.object({
       }
     })
     .describe('A request to the engine: its method, and its params.'),
-  shutdown: z.record(z.string(), z.any()).describe('Stops the engine process.'),
+  resize_session: z
+    .object({
+      columns: z.number().int().gte(0).lte(65535),
+      rows: z.number().int().gte(0).lte(65535),
+      session: z.string(),
+    })
+    .describe('A new size of a session.'),
+  search_result: z
+    .object({
+      matches: z.array(
+        z
+          .object({
+            column: z
+              .number()
+              .int()
+              .gte(0)
+              .describe('The column of the match in the line, from 0.'),
+            length: z.number().int().gte(0),
+            line: z.number().int().gte(0).describe('The line, from 1.'),
+            path: z
+              .string()
+              .describe(
+                'The file, relative to the worktree, with `/` between the names.',
+              ),
+            preview: z
+              .string()
+              .describe(
+                'A part of the line, with at most 200 characters on each side of the\nmatch.',
+              ),
+            start: z
+              .number()
+              .int()
+              .gte(0)
+              .describe('The start of the match in the preview.'),
+          })
+          .describe(
+            'One match of a search. Each column, start, and length counts UTF-16 code\nunits.',
+          ),
+      ),
+      truncated: z
+        .boolean()
+        .describe(
+          'Whether the engine stopped at its limit of matches or of files.',
+        ),
+    })
+    .describe(
+      'The matches of a search, in the order of the paths and the lines.',
+    ),
+  search_text: z
+    .object({
+      matchCase: z.boolean().describe('Whether the letter case counts.'),
+      query: z.string().describe('1 to 1,000 characters.'),
+      regex: z
+        .boolean()
+        .describe(
+          'Whether the query is a regular expression of the Rust crate `regex`.',
+        ),
+      wholeWord: z.boolean().describe('Whether a match is a whole word.'),
+      worktree: z
+        .string()
+        .describe(
+          'The absolute path of the worktree, as `folder.open` answered it.',
+        ),
+    })
+    .describe(
+      'Finds a text in the files of an open worktree that git does not ignore.',
+    ),
+  session_info: z
+    .object({
+      columns: z.number().int().gte(0).lte(65535),
+      folder: z
+        .string()
+        .describe('The absolute path of the folder where the shell started.'),
+      id: z.string(),
+      rows: z.number().int().gte(0).lte(65535),
+      title: z
+        .string()
+        .describe(
+          'The last title that the program set, or the name of the shell program.',
+        ),
+    })
+    .describe('A terminal session.'),
+  session_ref: z
+    .object({
+      session: z
+        .string()
+        .describe('The id of the session: 16 lowercase hexadecimal digits.'),
+    })
+    .describe('Names a terminal session.'),
+  show_file: z
+    .object({
+      path: z
+        .string()
+        .describe(
+          'The file, relative to the worktree, with `/` between the names.',
+        ),
+      worktree: z
+        .string()
+        .describe(
+          'The absolute path of the worktree, as `folder.open` answered it.',
+        ),
+    })
+    .describe(
+      'Reads the text of a file in the commit `HEAD` of its worktree, for the\ndiff.',
+    ),
+  shutdown: z
+    .object({ force: z.union([z.boolean(), z.null()]).optional() })
+    .describe(
+      'Stops the engine process. An engine with sessions refuses it, unless\n`force` is true: then it ends all the sessions first.',
+    ),
   welcome: z
     .object({
       protocol: z.number().int().gte(0),
@@ -269,4 +1058,53 @@ export const protocol = z.object({
     .describe(
       'The answer to [`Hello`] when the engine speaks the protocol of the client.',
     ),
+  worktree_ref: z
+    .object({
+      worktree: z
+        .string()
+        .describe(
+          'The absolute path of the worktree, as `folder.open` answered it.',
+        ),
+    })
+    .describe('Names an open worktree.'),
+  write_file: z
+    .object({
+      expected: z
+        .union([
+          z
+            .string()
+            .describe(
+              'The version of the file that the text replaces. With none, the engine\nmakes a new file, and refuses a name that is there.',
+            ),
+          z
+            .null()
+            .describe(
+              'The version of the file that the text replaces. With none, the engine\nmakes a new file, and refuses a name that is there.',
+            ),
+        ])
+        .describe(
+          'The version of the file that the text replaces. With none, the engine\nmakes a new file, and refuses a name that is there.',
+        )
+        .optional(),
+      path: z
+        .string()
+        .describe(
+          'The file, relative to the worktree, with `/` between the names.',
+        ),
+      text: z.string(),
+      worktree: z
+        .string()
+        .describe(
+          'The absolute path of the worktree, as `folder.open` answered it.',
+        ),
+    })
+    .describe('Writes the text of a file of a worktree.'),
+  write_session: z
+    .object({
+      data: z
+        .string()
+        .describe('The input bytes in Base64 (RFC 4648, with padding).'),
+      session: z.string(),
+    })
+    .describe('Input for the program of a session.'),
 })

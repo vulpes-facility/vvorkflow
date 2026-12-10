@@ -6,19 +6,26 @@
 mod client;
 mod connection;
 mod endpoint;
+mod remote;
 
+use std::net::Ipv4Addr;
 use std::sync::Arc;
 use std::time::Duration;
 
+use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::{Notify, Semaphore, watch};
 use vvorkflow_engine::Engine;
 
-pub use client::EngineClient;
+pub use client::{EngineClient, STREAM_LIMIT};
 pub use endpoint::{ClientStream, Endpoint, Listener, ServerStream};
+pub use remote::{Remote, Token};
 
-/// The largest message that the engine reads, which is far more than a
-/// request needs.
-pub const MAX_MESSAGE: usize = 1 << 20;
+use crate::connection::Origin;
+
+/// The largest message that each reader of a connection takes, the engine
+/// and the app core: 32 MiB, because the JSON of a text of 4 MiB, in
+/// `file.write` and in the answer of `file.read`, can have 24 MiB.
+pub const MAX_MESSAGE: usize = 32 * 1024 * 1024;
 
 /// The limits of an engine process, so that it does not keep memory for
 /// nobody, and no client can take all of it.
@@ -50,12 +57,19 @@ impl Default for Limits {
 }
 
 /// Serves the engine on the endpoint until a client sends `shutdown`, or
-/// until no client is connected for the idle time of the `limits`.
+/// until no client is connected and no session runs for the idle time of the
+/// `limits`. With `remote`, it also serves the remote clients on
+/// `127.0.0.1`, and does not stop for the idle time.
 ///
 /// Returns after the last answer is sent, and removes the socket. Refuses an
-/// endpoint whose folder is not safe, and an endpoint where another engine
-/// listens.
-pub async fn serve(endpoint: &Endpoint, engine: Arc<Engine>, limits: Limits) -> Result<(), String> {
+/// endpoint whose folder is not safe, an endpoint where another engine
+/// listens, and a remote port where it cannot listen.
+pub async fn serve(
+    endpoint: &Endpoint,
+    engine: Arc<Engine>,
+    limits: Limits,
+    remote: Option<Remote>,
+) -> Result<(), String> {
     endpoint.prepare()?;
     // The lock stays held until this function returns, after the listener
     // removes the socket.
@@ -66,7 +80,18 @@ pub async fn serve(endpoint: &Endpoint, engine: Arc<Engine>, limits: Limits) -> 
             endpoint.folder().display()
         )
     })?;
-    // The listener goes away when a client sends `shutdown`, so that no new
+    let mut remote = match remote {
+        Some(Remote { port, token }) => {
+            let address = (Ipv4Addr::LOCALHOST, port);
+            let listener = TcpListener::bind(address).await.map_err(|error| {
+                format!("The engine cannot listen on 127.0.0.1:{port}: {error}.")
+            })?;
+            Some((listener, token))
+        }
+        None => None,
+    };
+    let remote_access = remote.is_some();
+    // The listeners go away when a client sends `shutdown`, so that no new
     // client reaches an engine that stops.
     let mut listener = Some(listener);
     let stop = Arc::new(Stop::default());
@@ -84,7 +109,7 @@ pub async fn serve(endpoint: &Endpoint, engine: Arc<Engine>, limits: Limits) -> 
             accepted = accept(&mut listener) => match accepted {
                 Ok(stream) if *clients.borrow() < limits.clients => {
                     let client = Client::join(&clients);
-                    tokio::spawn(connection::serve(stream, Arc::clone(&shared), client));
+                    tokio::spawn(connection::serve(stream, Arc::clone(&shared), client, Origin::Local));
                 }
                 // Too many clients: the stream closes when it drops.
                 Ok(_) => {}
@@ -93,13 +118,31 @@ pub async fn serve(endpoint: &Endpoint, engine: Arc<Engine>, limits: Limits) -> 
                 // repeats from taking a whole core.
                 Err(_) => tokio::time::sleep(Duration::from_millis(100)).await,
             },
+            accepted = accept_remote(&remote) => match accepted {
+                Ok((stream, token)) if *clients.borrow() < limits.clients => {
+                    // A terminal sends each key in a small frame.
+                    let _ = stream.set_nodelay(true);
+                    let client = Client::join(&clients);
+                    let origin = Origin::Remote(token);
+                    tokio::spawn(connection::serve(stream, Arc::clone(&shared), client, origin));
+                }
+                Ok(_) => {}
+                Err(_) => tokio::time::sleep(Duration::from_millis(100)).await,
+            },
             _ = count.changed() => {}
             () = stop.closing.notified() => {
                 listener = None;
+                remote = None;
                 stop.closed.notify_one();
             }
             () = stop.done.notified() => return Ok(()),
-            () = tokio::time::sleep(limits.idle), if alone => return Ok(()),
+            // The engine does not stop for the idle time while a session runs,
+            // and with remote access, which no app can start again.
+            () = tokio::time::sleep(limits.idle), if alone && !remote_access => {
+                if shared.engine.sessions().count() == 0 {
+                    return Ok(());
+                }
+            }
         }
     }
 }
@@ -130,6 +173,20 @@ impl Stop {
 async fn accept(listener: &mut Option<Listener>) -> std::io::Result<ServerStream> {
     match listener {
         Some(listener) => listener.accept().await,
+        None => std::future::pending().await,
+    }
+}
+
+/// The next remote connection, with the token that it needs, or none while
+/// the engine does not listen for remote clients.
+async fn accept_remote(
+    remote: &Option<(TcpListener, Token)>,
+) -> std::io::Result<(TcpStream, Token)> {
+    match remote {
+        Some((listener, token)) => {
+            let (stream, _) = listener.accept().await?;
+            Ok((stream, token.clone()))
+        }
         None => std::future::pending().await,
     }
 }

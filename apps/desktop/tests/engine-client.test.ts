@@ -26,13 +26,13 @@ describe('the engine client', () => {
   })
 
   it('starts with the protocol version, and lists the projects', async () => {
-    invoke.mockResolvedValueOnce({ protocol: 2, root: '/home/me/vvorkflow' })
+    invoke.mockResolvedValueOnce({ protocol: 3, root: '/home/me/vvorkflow' })
     await expect(hello()).resolves.toEqual({
-      protocol: 2,
+      protocol: 3,
       root: '/home/me/vvorkflow',
     })
     expect(invoke).toHaveBeenLastCalledWith('request', {
-      request: { method: 'hello', params: { protocol: 2 } },
+      request: { method: 'hello', params: { protocol: 3 } },
     })
     const project = { name: 'app', path: '/home/me/vvorkflow/app', git: true }
     invoke.mockResolvedValueOnce([project])
@@ -65,5 +65,62 @@ describe('the engine client', () => {
     expect((error as InstanceType<typeof EngineRequestError>).code).toBe(
       'invalidResponse',
     )
+  })
+})
+
+describe('the stream of the engine', () => {
+  it('reads an event, an output frame, and a screen frame', async () => {
+    const { readStreamMessage } = await import('../src/shared/api/engine.ts')
+    const json = new TextEncoder().encode(
+      JSON.stringify({
+        event: 'session.ended',
+        params: { session: '5f0c2a9e41b7d386', exitCode: 0, signal: null },
+      }),
+    )
+    expect(readStreamMessage(json.buffer)).toEqual({
+      event: {
+        event: 'session.ended',
+        params: { session: '5f0c2a9e41b7d386', exitCode: 0, signal: null },
+      },
+      size: json.byteLength,
+    })
+    const id = new TextEncoder().encode('5f0c2a9e41b7d386')
+    const output = new Uint8Array([0, ...id, 0x6c, 0x73])
+    expect(readStreamMessage(output.buffer)).toEqual({
+      frame: {
+        kind: 'output',
+        session: '5f0c2a9e41b7d386',
+        bytes: new Uint8Array([0x6c, 0x73]),
+      },
+      size: 19,
+    })
+    const screen = new Uint8Array([1, ...id, 1, 44, 0, 2, 0x78])
+    expect(readStreamMessage(screen.buffer)).toMatchObject({
+      frame: { kind: 'screen', columns: 300, rows: 2 },
+      size: 22,
+    })
+    expect(readStreamMessage(new Uint8Array([7, 1]).buffer)).toBeUndefined()
+  })
+
+  it('sends input as Base64 of UTF-8, or of bytes for binary input', async () => {
+    const { writeSession } = await import('../src/shared/api/engine.ts')
+    invoke.mockResolvedValue({})
+    await writeSession('5f0c2a9e41b7d386', '가\r')
+    await writeSession('5f0c2a9e41b7d386', '\x1b[M\xff!', true)
+    expect(
+      invoke.mock.calls.map(([, args]) => args.request.params.data),
+    ).toEqual([btoa('\xea\xb0\x80\r'), btoa('\x1b[M\xff!')])
+  })
+
+  it('tells the bytes that the web UI took in one call', async () => {
+    vi.useFakeTimers()
+    const { acknowledge } = await import('../src/shared/api/engine.ts')
+    invoke.mockResolvedValue(undefined)
+    acknowledge(100)
+    acknowledge(20)
+    expect(invoke).not.toHaveBeenCalled()
+    await vi.runAllTimersAsync()
+    expect(invoke).toHaveBeenCalledWith('ack', { bytes: 120 })
+    vi.useRealTimers()
   })
 })

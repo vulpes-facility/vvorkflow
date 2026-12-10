@@ -1,0 +1,813 @@
+0 40 12 51
+7
+
+
+
+
+
+
+
+
+
+
+[1;1H[20l[?12l[?25h[0m
+8 40 12 66
+7normal s
+
+
+
+
+
+
+
+
+
+
+[1;9H[20l[?12l[?25h[0m[1;8Hs
+16 40 12 76
+7normal screen te
+
+
+
+
+
+
+
+
+
+
+[1;17H[20l[?12l[?25h[0m[1;16He
+24 40 12 84
+7normal screen text that 
+
+
+
+
+
+
+
+
+
+
+[1;25H[20l[?12l[?25h[0m[1;24H 
+32 40 12 92
+7normal screen text that is long 
+
+
+
+
+
+
+
+
+
+
+[1;33H[20l[?12l[?25h[0m[1;32H 
+40 40 12 101
+7normal screen text that is long enough t
+
+
+
+
+
+
+
+
+
+
+[1;40Ht[20l[?12l[?25h[0m[1;40Ht
+48 40 12 104
+7normal screen text that is long enough to wrap a
+
+
+
+
+
+
+
+
+
+[2;9H[20l[?12l[?25h[0m[2;8Ha
+56 40 12 114
+7normal screen text that is long enough to wrap at the wi
+
+
+
+
+
+
+
+
+
+[2;17H[20l[?12l[?25h[0m[2;16Hi
+62 40 12 109
+7normal screen text that is long enough to wrap at the width
+
+
+
+
+
+
+
+
+
+[3;1H[20l[?12l[?25h[0m
+63 40 12 110
+7normal screen text that is long enough to wrap at the width
+
+
+
+
+
+
+
+
+
+[3;1H[20l[?12l[?25h[0m[
+64 40 12 111
+7normal screen text that is long enough to wrap at the width
+
+
+
+
+
+
+
+
+
+[3;1H[20l[?12l[?25h[0m[?
+70 40 12 197
+normal screen text that is long enough to wrap at the width
+7
+
+
+
+
+
+
+
+
+[?1047h[H[2;1H[3;1H[4;1H[5;1H[6;1H[7;1H[8;1H[9;1H[10;1H[11;1H[12;1H[1;1H7[3;1H[20l[?12l[?25h[0m
+71 40 12 198
+normal screen text that is long enough to wrap at the width
+7
+
+
+
+
+
+
+
+
+[?1047h[H[2;1H[3;1H[4;1H[5;1H[6;1H[7;1H[8;1H[9;1H[10;1H[11;1H[12;1H[1;1H7[3;1H[20l[?12l[?25h[0m[
+72 40 12 196
+normal screen text that is long enough to wrap at the width
+7
+
+
+
+
+
+
+
+
+[?1047h[H[2;1H[3;1H[4;1H[5;1H[6;1H[7;1H[8;1H[9;1H[10;1H[11;1H[12;1H[1;1H7[1;1H[20l[?12l[?25h[0m
+73 40 12 197
+normal screen text that is long enough to wrap at the width
+7
+
+
+
+
+
+
+
+
+[?1047h[H[2;1H[3;1H[4;1H[5;1H[6;1H[7;1H[8;1H[9;1H[10;1H[11;1H[12;1H[1;1H7[1;1H[20l[?12l[?25h[0m
+74 40 12 198
+normal screen text that is long enough to wrap at the width
+7
+
+
+
+
+
+
+
+
+[?1047h[H[2;1H[3;1H[4;1H[5;1H[6;1H[7;1H[8;1H[9;1H[10;1H[11;1H[12;1H[1;1H7[1;1H[20l[?12l[?25h[0m[
+75 40 12 199
+normal screen text that is long enough to wrap at the width
+7
+
+
+
+
+
+
+
+
+[?1047h[H[2;1H[3;1H[4;1H[5;1H[6;1H[7;1H[8;1H[9;1H[10;1H[11;1H[12;1H[1;1H7[1;1H[20l[?12l[?25h[0m[2
+77 40 12 197
+normal screen text that is long enough to wrap at the width
+7
+
+
+
+
+
+
+
+
+[?1047h[H[2;1H[3;1H[4;1H[5;1H[6;1H[7;1H[8;1H[9;1H[10;1H[11;1H[12;1H[1;1H7[1;1H[20l[?12l[?25h[0m
+78 40 12 198
+normal screen text that is long enough to wrap at the width
+7
+
+
+
+
+
+
+
+
+[?1047h[H[2;1H[3;1H[4;1H[5;1H[6;1H[7;1H[8;1H[9;1H[10;1H[11;1H[12;1H[1;1H7[1;1H[20l[?12l[?25h[0m[
+79 40 12 199
+normal screen text that is long enough to wrap at the width
+7
+
+
+
+
+
+
+
+
+[?1047h[H[2;1H[3;1H[4;1H[5;1H[6;1H[7;1H[8;1H[9;1H[10;1H[11;1H[12;1H[1;1H7[1;1H[20l[?12l[?25h[0m[1
+80 40 12 200
+normal screen text that is long enough to wrap at the width
+7
+
+
+
+
+
+
+
+
+[?1047h[H[2;1H[3;1H[4;1H[5;1H[6;1H[7;1H[8;1H[9;1H[10;1H[11;1H[12;1H[1;1H7[1;1H[20l[?12l[?25h[0m[1;
+88 40 12 209
+normal screen text that is long enough to wrap at the width
+7
+
+
+
+
+
+
+
+
+[?1047h[Halt 1[2;1H[3;1H[4;1H[5;1H[6;1H[7;1H[8;1H[9;1H[10;1H[11;1H[12;1H[1;1H7[1;6H[20l[?12l[?25h[0m[1;5H1
+89 40 12 210
+normal screen text that is long enough to wrap at the width
+7
+
+
+
+
+
+
+
+
+[?1047h[Halt 1[2;1H[3;1H[4;1H[5;1H[6;1H[7;1H[8;1H[9;1H[10;1H[11;1H[12;1H[1;1H7[1;6H[20l[?12l[?25h[0m[1;5H1[
+90 40 12 211
+normal screen text that is long enough to wrap at the width
+7
+
+
+
+
+
+
+
+
+[?1047h[Halt 1[2;1H[3;1H[4;1H[5;1H[6;1H[7;1H[8;1H[9;1H[10;1H[11;1H[12;1H[1;1H7[1;6H[20l[?12l[?25h[0m[1;5H1[2
+96 40 12 211
+normal screen text that is long enough to wrap at the width
+7
+
+
+
+
+
+
+
+
+[?1047h[Halt 1[2;1Halt[3;1H[4;1H[5;1H[6;1H[7;1H[8;1H[9;1H[10;1H[11;1H[12;1H[1;1H7[2;4H[20l[?12l[?25h[0m[2;3Ht
+99 40 12 214
+normal screen text that is long enough to wrap at the width
+7
+
+
+
+
+
+
+
+
+[?1047h[Halt 1[2;1Halt 2[3;1H[4;1H[5;1H[6;1H[7;1H[8;1H[9;1H[10;1H[11;1H[12;1H[1;1H7[2;6H[20l[?12l[?25h[0m[2;5H2
+100 40 12 215
+normal screen text that is long enough to wrap at the width
+7
+
+
+
+
+
+
+
+
+[?1047h[Halt 1[2;1Halt 2[3;1H[4;1H[5;1H[6;1H[7;1H[8;1H[9;1H[10;1H[11;1H[12;1H[1;1H7[2;6H[20l[?12l[?25h[0m[2;5H2[
+101 40 12 216
+normal screen text that is long enough to wrap at the width
+7
+
+
+
+
+
+
+
+
+[?1047h[Halt 1[2;1Halt 2[3;1H[4;1H[5;1H[6;1H[7;1H[8;1H[9;1H[10;1H[11;1H[12;1H[1;1H7[2;6H[20l[?12l[?25h[0m[2;5H2[3
+104 40 12 206
+normal screen text that is long enough to wrap at the width
+7
+
+
+
+
+
+
+
+
+[?1047h[Halt 1[2;1Halt 2[3;1H[4;1H[5;1H[6;1H[7;1H[8;1H[9;1H[10;1H[11;1H[12;1H[1;1H7[3;1H[20l[?12l[?25h[0m
+110 40 12 219
+normal screen text that is long enough to wrap at the width
+7
+
+
+
+
+
+
+
+
+[?1047h[Halt 1[2;1Halt 2[3;1Halt 3[4;1H[5;1H[6;1H[7;1H[8;1H[9;1H[10;1H[11;1H[12;1H[1;1H7[3;6H[20l[?12l[?25h[0m[3;5H3
+111 40 12 220
+normal screen text that is long enough to wrap at the width
+7
+
+
+
+
+
+
+
+
+[?1047h[Halt 1[2;1Halt 2[3;1Halt 3[4;1H[5;1H[6;1H[7;1H[8;1H[9;1H[10;1H[11;1H[12;1H[1;1H7[3;6H[20l[?12l[?25h[0m[3;5H3[
+112 40 12 221
+normal screen text that is long enough to wrap at the width
+7
+
+
+
+
+
+
+
+
+[?1047h[Halt 1[2;1Halt 2[3;1Halt 3[4;1H[5;1H[6;1H[7;1H[8;1H[9;1H[10;1H[11;1H[12;1H[1;1H7[3;6H[20l[?12l[?25h[0m[3;5H3[4
+120 40 12 223
+normal screen text that is long enough to wrap at the width
+7
+
+
+
+
+
+
+
+
+[?1047h[Halt 1[2;1Halt 2[3;1Halt 3[4;1Halt 4[5;1H[6;1H[7;1H[8;1H[9;1H[10;1H[11;1H[12;1H[1;1H7[4;6H[20l[?12l[?25h[0m[4;5H4
+121 40 12 224
+normal screen text that is long enough to wrap at the width
+7
+
+
+
+
+
+
+
+
+[?1047h[Halt 1[2;1Halt 2[3;1Halt 3[4;1Halt 4[5;1H[6;1H[7;1H[8;1H[9;1H[10;1H[11;1H[12;1H[1;1H7[4;6H[20l[?12l[?25h[0m[4;5H4
+122 40 12 225
+normal screen text that is long enough to wrap at the width
+7
+
+
+
+
+
+
+
+
+[?1047h[Halt 1[2;1Halt 2[3;1Halt 3[4;1Halt 4[5;1H[6;1H[7;1H[8;1H[9;1H[10;1H[11;1H[12;1H[1;1H7[4;6H[20l[?12l[?25h[0m[4;5H4[
+123 40 12 226
+normal screen text that is long enough to wrap at the width
+7
+
+
+
+
+
+
+
+
+[?1047h[Halt 1[2;1Halt 2[3;1Halt 3[4;1Halt 4[5;1H[6;1H[7;1H[8;1H[9;1H[10;1H[11;1H[12;1H[1;1H7[4;6H[20l[?12l[?25h[0m[4;5H4[5
+128 40 12 225
+normal screen text that is long enough to wrap at the width
+7
+
+
+
+
+
+
+
+
+[?1047h[Halt 1[2;1Halt 2[3;1Halt 3[4;1Halt 4[5;1Hal[6;1H[7;1H[8;1H[9;1H[10;1H[11;1H[12;1H[1;1H7[5;3H[20l[?12l[?25h[0m[5;2Hl
+132 40 12 229
+normal screen text that is long enough to wrap at the width
+7
+
+
+
+
+
+
+
+
+[?1047h[Halt 1[2;1Halt 2[3;1Halt 3[4;1Halt 4[5;1Halt 5[6;1H[7;1H[8;1H[9;1H[10;1H[11;1H[12;1H[1;1H7[5;6H[20l[?12l[?25h[0m[5;5H5
+133 40 12 230
+normal screen text that is long enough to wrap at the width
+7
+
+
+
+
+
+
+
+
+[?1047h[Halt 1[2;1Halt 2[3;1Halt 3[4;1Halt 4[5;1Halt 5[6;1H[7;1H[8;1H[9;1H[10;1H[11;1H[12;1H[1;1H7[5;6H[20l[?12l[?25h[0m[5;5H5[
+134 40 12 231
+normal screen text that is long enough to wrap at the width
+7
+
+
+
+
+
+
+
+
+[?1047h[Halt 1[2;1Halt 2[3;1Halt 3[4;1Halt 4[5;1Halt 5[6;1H[7;1H[8;1H[9;1H[10;1H[11;1H[12;1H[1;1H7[5;6H[20l[?12l[?25h[0m[5;5H5[6
+136 40 12 233
+normal screen text that is long enough to wrap at the width
+7
+
+
+
+
+
+
+
+
+[?1047h[Halt 1[2;1Halt 2[3;1Halt 3[4;1Halt 4[5;1Halt 5[6;1H[7;1H[8;1H[9;1H[10;1H[11;1H[12;1H[1;1H7[5;6H[20l[?12l[?25h[0m[5;5H5[6;1
+143 40 12 234
+normal screen text that is long enough to wrap at the width
+7
+
+
+
+
+
+
+
+
+[?1047h[Halt 1[2;1Halt 2[3;1Halt 3[4;1Halt 4[5;1Halt 5[6;1Halt 6[7;1H[8;1H[9;1H[10;1H[11;1H[12;1H[1;1H7[6;6H[20l[?12l[?25h[0m[6;5H6
+144 40 12 235
+normal screen text that is long enough to wrap at the width
+7
+
+
+
+
+
+
+
+
+[?1047h[Halt 1[2;1Halt 2[3;1Halt 3[4;1Halt 4[5;1Halt 5[6;1Halt 6[7;1H[8;1H[9;1H[10;1H[11;1H[12;1H[1;1H7[6;6H[20l[?12l[?25h[0m[6;5H6[
+145 40 12 236
+normal screen text that is long enough to wrap at the width
+7
+
+
+
+
+
+
+
+
+[?1047h[Halt 1[2;1Halt 2[3;1Halt 3[4;1Halt 4[5;1Halt 5[6;1Halt 6[7;1H[8;1H[9;1H[10;1H[11;1H[12;1H[1;1H7[6;6H[20l[?12l[?25h[0m[6;5H6[7
+152 40 12 237
+normal screen text that is long enough to wrap at the width
+7
+
+
+
+
+
+
+
+
+[?1047h[Halt 1[2;1Halt 2[3;1Halt 3[4;1Halt 4[5;1Halt 5[6;1Halt 6[7;1Halt [8;1H[9;1H[10;1H[11;1H[12;1H[1;1H7[7;5H[20l[?12l[?25h[0m[7;4H 
+154 40 12 239
+normal screen text that is long enough to wrap at the width
+7
+
+
+
+
+
+
+
+
+[?1047h[Halt 1[2;1Halt 2[3;1Halt 3[4;1Halt 4[5;1Halt 5[6;1Halt 6[7;1Halt 7[8;1H[9;1H[10;1H[11;1H[12;1H[1;1H7[7;6H[20l[?12l[?25h[0m[7;5H7
+155 40 12 240
+normal screen text that is long enough to wrap at the width
+7
+
+
+
+
+
+
+
+
+[?1047h[Halt 1[2;1Halt 2[3;1Halt 3[4;1Halt 4[5;1Halt 5[6;1Halt 6[7;1Halt 7[8;1H[9;1H[10;1H[11;1H[12;1H[1;1H7[7;6H[20l[?12l[?25h[0m[7;5H7[
+156 40 12 241
+normal screen text that is long enough to wrap at the width
+7
+
+
+
+
+
+
+
+
+[?1047h[Halt 1[2;1Halt 2[3;1Halt 3[4;1Halt 4[5;1Halt 5[6;1Halt 6[7;1Halt 7[8;1H[9;1H[10;1H[11;1H[12;1H[1;1H7[7;6H[20l[?12l[?25h[0m[7;5H7[8
+160 40 12 239
+normal screen text that is long enough to wrap at the width
+7
+
+
+
+
+
+
+
+
+[?1047h[Halt 1[2;1Halt 2[3;1Halt 3[4;1Halt 4[5;1Halt 5[6;1Halt 6[7;1Halt 7[8;1Ha[9;1H[10;1H[11;1H[12;1H[1;1H7[8;2H[20l[?12l[?25h[0m[8;1Ha
+165 40 12 244
+normal screen text that is long enough to wrap at the width
+7
+
+
+
+
+
+
+
+
+[?1047h[Halt 1[2;1Halt 2[3;1Halt 3[4;1Halt 4[5;1Halt 5[6;1Halt 6[7;1Halt 7[8;1Halt 8[9;1H[10;1H[11;1H[12;1H[1;1H7[8;6H[20l[?12l[?25h[0m[8;5H8
+166 40 12 245
+normal screen text that is long enough to wrap at the width
+7
+
+
+
+
+
+
+
+
+[?1047h[Halt 1[2;1Halt 2[3;1Halt 3[4;1Halt 4[5;1Halt 5[6;1Halt 6[7;1Halt 7[8;1Halt 8[9;1H[10;1H[11;1H[12;1H[1;1H7[8;6H[20l[?12l[?25h[0m[8;5H8[
+167 40 12 246
+normal screen text that is long enough to wrap at the width
+7
+
+
+
+
+
+
+
+
+[?1047h[Halt 1[2;1Halt 2[3;1Halt 3[4;1Halt 4[5;1Halt 5[6;1Halt 6[7;1Halt 7[8;1Halt 8[9;1H[10;1H[11;1H[12;1H[1;1H7[8;6H[20l[?12l[?25h[0m[8;5H8[9
+168 40 12 247
+normal screen text that is long enough to wrap at the width
+7
+
+
+
+
+
+
+
+
+[?1047h[Halt 1[2;1Halt 2[3;1Halt 3[4;1Halt 4[5;1Halt 5[6;1Halt 6[7;1Halt 7[8;1Halt 8[9;1H[10;1H[11;1H[12;1H[1;1H7[8;6H[20l[?12l[?25h[0m[8;5H8[9;
+176 40 12 249
+normal screen text that is long enough to wrap at the width
+7
+
+
+
+
+
+
+
+
+[?1047h[Halt 1[2;1Halt 2[3;1Halt 3[4;1Halt 4[5;1Halt 5[6;1Halt 6[7;1Halt 7[8;1Halt 8[9;1Halt 9[10;1H[11;1H[12;1H[1;1H7[9;6H[20l[?12l[?25h[0m[9;5H9
+184 40 12 252
+normal screen text that is long enough to wrap at the width
+7
+
+
+
+
+
+
+
+
+[?1047h[Halt 1[2;1Halt 2[3;1Halt 3[4;1Halt 4[5;1Halt 5[6;1Halt 6[7;1Halt 7[8;1Halt 8[9;1Halt 9[10;1Hal[11;1H[12;1H[1;1H7[10;3H[20l[?12l[?25h[0m[10;2Hl
+188 25 8 207
+normal screen text that is long enough to wrap at the width
+7
+
+
+
+[?1047h[Halt 3[2;1Halt 4[3;1Halt 5[4;1Halt 6[5;1Halt 7[6;1Halt 8[7;1Halt 9[8;1Halt 10[1;1H7[8;7H[20l[?12l[?25h[0m[8;6H0
+192 25 8 211
+normal screen text that is long enough to wrap at the width
+7
+
+
+
+[?1047h[Halt 3[2;1Halt 4[3;1Halt 5[4;1Halt 6[5;1Halt 7[6;1Halt 8[7;1Halt 9[8;1Halt 10[1;1H7[8;7H[20l[?12l[?25h[0m[8;6H0[5;
+200 25 8 214
+normal screen text that is long enough to wrap at the width
+7
+
+
+
+[?1047h[Halt 3[2;1Halt 4[3;1Halt 5[4;1Halt 6[5;1Halt after [6;1Halt 8[7;1Halt 9[8;1Halt 10[1;1H7[5;11H[20l[?12l[?25h[0m[5;10H 
+208 25 8 222
+normal screen text that is long enough to wrap at the width
+7
+
+
+
+[?1047h[Halt 3[2;1Halt 4[3;1Halt 5[4;1Halt 6[5;1Halt after resize i[6;1Halt 8[7;1Halt 9[8;1Halt 10[1;1H7[5;19H[20l[?12l[?25h[0m[5;18Hi
+216 25 8 221
+normal screen text that is long enough to wrap at the width
+7
+
+
+
+[?1047h[Halt 3[2;1Halt 4[3;1Halt 5[4;1Halt 6[5;1Halt after resize in the allt 8[7;1Halt 9[8;1Halt 10[1;1H7[6;2H[20l[?12l[?25h[0m[6;1Hl
+224 25 8 226
+normal screen text that is long enough to wrap at the width
+7
+
+
+
+[?1047h[Halt 3[2;1Halt 4[3;1Halt 5[4;1Halt 6[5;1Halt after resize in the alternate [7;1Halt 9[8;1Halt 10[1;1H7[6;10H[20l[?12l[?25h[0m[6;9H 
+230 60 14 345
+normal screen text that is long enough to wrap at the width
+7
+
+
+
+
+
+
+
+
+
+
+
+[?1047h[Halt 3[2;1Halt 4[3;1Halt 5[4;1Halt 6[5;1Halt after resize in the a                                   l[A[26G[35X[B[2Gternate screen[7;1Halt 9[8;1Halt 10[9;1H[10;1H[11;1H[12;1H[13;1H[14;1H[1;1H7[6;16H[20l[?12l[?25h[0m[6;15Hn
+232 60 14 347
+normal screen text that is long enough to wrap at the width
+7
+
+
+
+
+
+
+
+
+
+
+
+[?1047h[Halt 3[2;1Halt 4[3;1Halt 5[4;1Halt 6[5;1Halt after resize in the a                                   l[A[26G[35X[B[2Gternate screen[7;1Halt 9[8;1Halt 10[9;1H[10;1H[11;1H[12;1H[13;1H[14;1H[1;1H7[6;16H[20l[?12l[?25h[0m[6;15Hn[
+240 60 14 123
+normal screen text that is long enough to wrap at the width
+7ba
+
+
+
+
+
+
+
+
+
+
+
+[2;3H[20l[?12l[?25h[0m[2;2Ha
+248 60 14 133
+normal screen text that is long enough to wrap at the width
+7back in th
+
+
+
+
+
+
+
+
+
+
+
+[2;11H[20l[?12l[?25h[0m[2;10Hh
+256 60 14 141
+normal screen text that is long enough to wrap at the width
+7back in the normal
+
+
+
+
+
+
+
+
+
+
+
+[2;19H[20l[?12l[?25h[0m[2;18Hl
+264 60 14 139
+normal screen text that is long enough to wrap at the width
+7back in the normal screen
+
+
+
+
+
+
+
+
+
+
+
+[2;1H[20l[?12l[?25h[0m
+265 60 14 139
+normal screen text that is long enough to wrap at the width
+7back in the normal screen
+
+
+
+
+
+
+
+
+
+
+
+[3;1H[20l[?12l[?25h[0m

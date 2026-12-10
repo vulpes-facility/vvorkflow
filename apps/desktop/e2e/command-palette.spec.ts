@@ -1,0 +1,65 @@
+import AxeBuilder from '@axe-core/playwright'
+import { expect, test } from '@playwright/test'
+
+// The command palette (docs/architecture.md, "Tools", "Command palette").
+const story =
+  '/iframe.html?id=screens-workbench--command-palette&viewMode=story&globals=a11y.manual:!true'
+
+test('F1 opens the palette, the words filter the commands, and Enter runs one', async ({
+  page,
+}) => {
+  await page.goto(story)
+  const explorer = page.getByRole('tab', { name: 'Explorer' })
+  await explorer.focus()
+  await page.keyboard.press('F1')
+  const combobox = page.getByRole('combobox', { name: 'Command' })
+  await expect(combobox).toBeFocused()
+  const options = page
+    .getByRole('listbox', { name: 'Commands' })
+    .getByRole('option')
+  await expect(options.filter({ hasText: 'Show Search' })).toHaveCount(1)
+  const results = await new AxeBuilder({ page })
+    .include('[data-slot="dialog-content"]')
+    .withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa'])
+    .analyze()
+  expect(results.violations.map(({ id }) => id)).toEqual([])
+
+  // Each word is the start of a word of the name.
+  await combobox.fill('sh sea')
+  await expect(options).toHaveText([/^Show Search/])
+  await expect(combobox).toHaveAttribute(
+    'aria-activedescendant',
+    (await options.first().getAttribute('id'))!,
+  )
+  await page.keyboard.press('Enter')
+  await expect(page.getByRole('dialog')).toBeHidden()
+  await expect(page.getByRole('tabpanel', { name: 'Search' })).toBeVisible()
+})
+
+test('the arrow keys move in the list, no match says so, and Escape gives the focus back', async ({
+  page,
+}) => {
+  await page.goto(story)
+  const explorer = page.getByRole('tab', { name: 'Explorer' })
+  await explorer.focus()
+  await page.keyboard.press('F1')
+  const combobox = page.getByRole('combobox', { name: 'Command' })
+  const options = page
+    .getByRole('listbox', { name: 'Commands' })
+    .getByRole('option')
+  await expect(options.first()).toHaveAttribute('aria-selected', 'true')
+  await page.keyboard.press('ArrowDown')
+  await expect(options.nth(1)).toHaveAttribute('aria-selected', 'true')
+  await page.keyboard.press('ArrowUp')
+  await page.keyboard.press('ArrowUp')
+  await expect(options.last()).toHaveAttribute('aria-selected', 'true')
+
+  await combobox.fill('zzz')
+  await expect(options).toHaveCount(0)
+  await expect(
+    page.getByRole('status').filter({ hasText: 'No command has this name.' }),
+  ).toBeVisible()
+  await page.keyboard.press('Escape')
+  await expect(page.getByRole('dialog')).toBeHidden()
+  await expect(explorer).toBeFocused()
+})

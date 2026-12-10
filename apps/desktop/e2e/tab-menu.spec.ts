@@ -26,6 +26,7 @@ test('a right-click on a tab opens its menu, which splits and moves the tab', as
     'Close',
     'Close others',
     'Split right',
+    'Kill',
   ])
 
   // The menu passes the WCAG 2.2 A and AA rules, and each item is 24 px high or more.
@@ -53,6 +54,7 @@ test('a right-click on a tab opens its menu, which splits and moves the tab', as
   await expect(menu.getByRole('menuitem')).toHaveText([
     'Close',
     'Move to previous group',
+    'Kill',
   ])
   await menu.getByRole('menuitem', { name: 'Move to previous group' }).click()
   await expect(page.locator('.dv-groupview')).toHaveCount(1)
@@ -71,7 +73,9 @@ test('Shift+F10 opens the menu of the focused tab, and the focus stays on a tab'
   await expect(shellTab(page)).toBeFocused()
 
   // Close takes the tab away, so the focus goes to the tab that is active next.
+  // A key before the menu takes the focus goes to the tab.
   await page.keyboard.press('Shift+F10')
+  await expect(menu).toBeFocused()
   await page.keyboard.press('ArrowDown')
   const close = menu.getByRole('menuitem', { name: 'Close', exact: true })
   await expect(close).toBeFocused()

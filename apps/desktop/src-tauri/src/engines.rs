@@ -1,0 +1,402 @@
+//! The engines of the connection manager (`docs/architecture.md`, "Remote
+//! access", "Connection manager"): the remote engines that the user added,
+//! in a file of the app, and their tokens, in the credential store of the
+//! system. The web UI never gets a token back.
+
+use std::net::SocketAddr;
+use std::path::PathBuf;
+use std::sync::Mutex;
+
+use serde::{Deserialize, Serialize};
+use vvorkflow_protocol::{EngineError, ErrorCode};
+use vvorkflow_server::Token;
+
+/// The service of the tokens in the credential store.
+const SERVICE: &str = "vvorkflow";
+
+/// A remote engine that the user added. Its token is not here.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RemoteEngine {
+    pub id: String,
+    pub name: String,
+    /// A host and a port on the loopback interface, where an SSH tunnel
+    /// starts.
+    pub address: String,
+}
+
+/// The remote engines, and the one that the app uses: none for the local
+/// engine.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EngineList {
+    pub engines: Vec<RemoteEngine>,
+    pub current: Option<String>,
+}
+
+/// Where the tokens are kept.
+pub trait Secrets: Send + Sync {
+    fn set(&self, id: &str, token: &str) -> Result<(), String>;
+    fn get(&self, id: &str) -> Result<String, String>;
+    fn delete(&self, id: &str) -> Result<(), String>;
+}
+
+/// The credential store of the system: the Keychain on macOS, the Credential
+/// Manager on Windows, and the Secret Service on Linux.
+pub struct SystemSecrets;
+
+impl Secrets for SystemSecrets {
+    fn set(&self, id: &str, token: &str) -> Result<(), String> {
+        keyring::Entry::new(SERVICE, id)
+            .and_then(|entry| entry.set_password(token))
+            .map_err(|error| error.to_string())
+    }
+
+    fn get(&self, id: &str) -> Result<String, String> {
+        keyring::Entry::new(SERVICE, id)
+            .and_then(|entry| entry.get_password())
+            .map_err(|error| error.to_string())
+    }
+
+    fn delete(&self, id: &str) -> Result<(), String> {
+        keyring::Entry::new(SERVICE, id)
+            .and_then(|entry| entry.delete_credential())
+            .map_err(|error| error.to_string())
+    }
+}
+
+/// The engines of the connection manager, and the file that keeps them.
+pub struct Engines {
+    file: PathBuf,
+    list: Mutex<EngineList>,
+    secrets: Box<dyn Secrets>,
+}
+
+fn error(code: ErrorCode, message: String) -> EngineError {
+    EngineError { code, message }
+}
+
+impl Engines {
+    /// The engines of `file`. A file that is missing or that the app cannot
+    /// read gives no remote engine, and the local engine.
+    pub fn load(file: PathBuf, secrets: Box<dyn Secrets>) -> Engines {
+        let list = std::fs::read(&file)
+            .ok()
+            .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+            .unwrap_or_default();
+        Engines {
+            file,
+            list: Mutex::new(list),
+            secrets,
+        }
+    }
+
+    fn lock(&self) -> std::sync::MutexGuard<'_, EngineList> {
+        self.list
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    pub fn list(&self) -> EngineList {
+        self.lock().clone()
+    }
+
+    /// Adds a remote engine, with its token in the credential store.
+    ///
+    /// Refuses an empty name or a name of more than 64 characters, an
+    /// address that is not on the loopback interface ([`loopback_address`]),
+    /// and a token that is not correct (`invalidArgument`). Fails when the
+    /// credential store or the file refuses (`failedPrecondition`).
+    pub fn add(&self, name: &str, address: &str, token: &str) -> Result<RemoteEngine, EngineError> {
+        let name = name.trim();
+        if name.is_empty() || name.chars().count() > 64 {
+            return Err(error(
+                ErrorCode::InvalidArgument,
+                "The name must have 1 to 64 characters.".to_owned(),
+            ));
+        }
+        let address = loopback_address(address)?;
+        Token::new(token).map_err(|message| error(ErrorCode::InvalidArgument, message))?;
+        let mut list = self.lock();
+        let id = (1..)
+            .map(|number: u64| number.to_string())
+            .find(|id| list.engines.iter().all(|engine| &engine.id != id))
+            .unwrap_or_default();
+        self.secrets.set(&id, token).map_err(|message| {
+            error(
+                ErrorCode::FailedPrecondition,
+                format!("The credential store refuses the token: {message}"),
+            )
+        })?;
+        let engine = RemoteEngine {
+            id,
+            name: name.to_owned(),
+            address,
+        };
+        let mut next = list.clone();
+        next.engines.push(engine.clone());
+        if let Err(failure) = self.save(&next) {
+            let _ = self.secrets.delete(&engine.id);
+            return Err(failure);
+        }
+        *list = next;
+        Ok(engine)
+    }
+
+    /// Removes a remote engine and its token.
+    ///
+    /// Refuses the engine that the app uses (`failedPrecondition`): the user
+    /// first picks another one. Refuses an unknown engine (`notFound`).
+    pub fn remove(&self, id: &str) -> Result<(), EngineError> {
+        let mut list = self.lock();
+        if list.current.as_deref() == Some(id) {
+            return Err(error(
+                ErrorCode::FailedPrecondition,
+                "The app uses this engine: pick another engine first.".to_owned(),
+            ));
+        }
+        let mut next = list.clone();
+        next.engines.retain(|engine| engine.id != id);
+        if next.engines.len() == list.engines.len() {
+            return Err(error(
+                ErrorCode::NotFound,
+                format!("No engine has the id {id}."),
+            ));
+        }
+        self.save(&next)?;
+        *list = next;
+        // A token that stays in the store is no risk, and the next engine
+        // with this id replaces it.
+        let _ = self.secrets.delete(id);
+        Ok(())
+    }
+
+    /// Picks the engine that the app uses from its next start: a remote
+    /// engine, or none for the local engine. Refuses an unknown engine
+    /// (`notFound`).
+    pub fn select(&self, id: Option<&str>) -> Result<(), EngineError> {
+        let mut list = self.lock();
+        if let Some(id) = id
+            && list.engines.iter().all(|engine| engine.id != id)
+        {
+            return Err(error(
+                ErrorCode::NotFound,
+                format!("No engine has the id {id}."),
+            ));
+        }
+        let mut next = list.clone();
+        next.current = id.map(str::to_owned);
+        self.save(&next)?;
+        *list = next;
+        Ok(())
+    }
+
+    /// The address and the token of the engine that the app uses, or none
+    /// for the local engine.
+    ///
+    /// Fails when the credential store has no correct token for it
+    /// (`failedPrecondition`).
+    pub fn current(&self) -> Result<Option<(String, Token)>, EngineError> {
+        let list = self.lock();
+        let Some(engine) = list
+            .current
+            .as_ref()
+            .and_then(|id| list.engines.iter().find(|engine| &engine.id == id))
+        else {
+            return Ok(None);
+        };
+        let missing = |message: String| {
+            error(
+                ErrorCode::FailedPrecondition,
+                format!(
+                    "The token of {} is not in the credential store ({message}): remove the engine, and add it again.",
+                    engine.name
+                ),
+            )
+        };
+        let token = self.secrets.get(&engine.id).map_err(missing)?;
+        let token = Token::new(&token).map_err(missing)?;
+        Ok(Some((engine.address.clone(), token)))
+    }
+
+    /// Writes the list to a new file, and then puts it in the place of the
+    /// file, so that a stop of the app leaves the old list or the new one.
+    fn save(&self, list: &EngineList) -> Result<(), EngineError> {
+        let failed = |message: std::io::Error| {
+            error(
+                ErrorCode::FailedPrecondition,
+                format!(
+                    "The app cannot keep the engines in {}: {message}.",
+                    self.file.display()
+                ),
+            )
+        };
+        if let Some(folder) = self.file.parent() {
+            std::fs::create_dir_all(folder).map_err(failed)?;
+        }
+        let next = self.file.with_extension("json.new");
+        let bytes = serde_json::to_vec_pretty(list)
+            .map_err(std::io::Error::other)
+            .map_err(failed)?;
+        std::fs::write(&next, bytes).map_err(failed)?;
+        std::fs::rename(&next, &self.file).map_err(failed)
+    }
+}
+
+/// The address of a remote engine: a port on the loopback interface, where
+/// an SSH tunnel starts, as `127.0.0.1:7878`, `[::1]:7878`, or
+/// `localhost:7878`.
+///
+/// Refuses each other address (`invalidArgument`), because the token and the
+/// data go to it with no encryption.
+pub fn loopback_address(text: &str) -> Result<String, EngineError> {
+    let text = text.trim();
+    let port_of = |port: &str| port.parse::<u16>().ok().filter(|port| *port != 0);
+    let valid = match text.parse::<SocketAddr>() {
+        Ok(address) => address.ip().is_loopback() && address.port() != 0,
+        Err(_) => text.strip_prefix("localhost:").and_then(port_of).is_some(),
+    };
+    if valid {
+        Ok(text.to_owned())
+    } else {
+        Err(error(
+            ErrorCode::InvalidArgument,
+            "The address must be a port on this computer, where the SSH tunnel starts, as 127.0.0.1:7878.".to_owned(),
+        ))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::HashMap;
+    use std::sync::Mutex;
+
+    use super::{EngineList, Engines, Secrets, loopback_address};
+
+    /// The tokens in memory, for a test.
+    #[derive(Default)]
+    struct MemorySecrets(Mutex<HashMap<String, String>>);
+
+    impl Secrets for MemorySecrets {
+        fn set(&self, id: &str, token: &str) -> Result<(), String> {
+            self.map().insert(id.to_owned(), token.to_owned());
+            Ok(())
+        }
+
+        fn get(&self, id: &str) -> Result<String, String> {
+            self.map()
+                .get(id)
+                .cloned()
+                .ok_or_else(|| "No token.".to_owned())
+        }
+
+        fn delete(&self, id: &str) -> Result<(), String> {
+            self.map().remove(id);
+            Ok(())
+        }
+    }
+
+    impl MemorySecrets {
+        fn map(&self) -> std::sync::MutexGuard<'_, HashMap<String, String>> {
+            self.0
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+        }
+    }
+
+    const TOKEN: &str = "0123456789abcdefghijklmnopqrstuvwxyz-_ABCDEF";
+
+    fn engines(folder: &tempfile::TempDir) -> Engines {
+        Engines::load(
+            folder.path().join("config").join("engines.json"),
+            Box::new(MemorySecrets::default()),
+        )
+    }
+
+    #[test]
+    fn only_a_port_on_the_loopback_interface_is_an_address() {
+        for address in [
+            "127.0.0.1:7878",
+            "127.0.0.2:7878",
+            "[::1]:7878",
+            "localhost:7878",
+        ] {
+            assert_eq!(loopback_address(address).unwrap(), address);
+        }
+        for address in [
+            "192.168.0.10:7878",
+            "example.com:7878",
+            "0.0.0.0:7878",
+            "127.0.0.1",
+            "127.0.0.1:0",
+            "localhost:x",
+            "[::]:7878",
+        ] {
+            assert!(loopback_address(address).is_err(), "{address}");
+        }
+    }
+
+    #[test]
+    fn an_engine_keeps_its_token_apart_and_stays_after_a_start() {
+        let folder = tempfile::tempdir().unwrap();
+        let first = engines(&folder);
+        let engine = first.add(" Build box ", "127.0.0.1:7878", TOKEN).unwrap();
+        assert_eq!(engine.name, "Build box");
+        assert_eq!(first.current().unwrap().map(|(address, _)| address), None);
+        first.select(Some(&engine.id)).unwrap();
+        let (address, token) = first.current().unwrap().unwrap();
+        assert_eq!(
+            (address.as_str(), token.header()),
+            ("127.0.0.1:7878", format!("Bearer {TOKEN}"))
+        );
+
+        // The file has no token, and a new start reads the same list.
+        let file =
+            std::fs::read_to_string(folder.path().join("config").join("engines.json")).unwrap();
+        assert!(!file.contains(TOKEN));
+        let again = Engines::load(
+            folder.path().join("config").join("engines.json"),
+            Box::new(MemorySecrets::default()),
+        );
+        assert_eq!(again.list(), first.list());
+        // Without its token in the store, the engine is an error.
+        assert!(again.current().is_err());
+    }
+
+    #[test]
+    fn the_engine_in_use_stays_until_the_user_picks_another() {
+        let folder = tempfile::tempdir().unwrap();
+        let engines = engines(&folder);
+        let engine = engines.add("Build box", "localhost:7878", TOKEN).unwrap();
+        let other = engines.add("Lab", "[::1]:9000", TOKEN).unwrap();
+        assert_ne!(engine.id, other.id);
+        engines.select(Some(&engine.id)).unwrap();
+        assert!(engines.remove(&engine.id).is_err());
+        assert!(engines.select(Some("unknown")).is_err());
+        engines.select(None).unwrap();
+        engines.remove(&engine.id).unwrap();
+        assert_eq!(
+            engines.list(),
+            EngineList {
+                engines: vec![other],
+                current: None
+            }
+        );
+        assert!(engines.remove(&engine.id).is_err());
+    }
+
+    #[test]
+    fn a_wrong_name_address_or_token_is_refused() {
+        let folder = tempfile::tempdir().unwrap();
+        let engines = engines(&folder);
+        assert!(engines.add(" ", "127.0.0.1:7878", TOKEN).is_err());
+        assert!(
+            engines
+                .add(&"x".repeat(65), "127.0.0.1:7878", TOKEN)
+                .is_err()
+        );
+        assert!(engines.add("Box", "10.0.0.1:7878", TOKEN).is_err());
+        assert!(engines.add("Box", "127.0.0.1:7878", "short").is_err());
+        assert!(engines.list().engines.is_empty());
+    }
+}

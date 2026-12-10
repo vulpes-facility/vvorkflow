@@ -12,12 +12,12 @@ web UI (React) ──Tauri IPC──► app core (Rust) ──local socket──
                                                  (SSH tunnel)
 ```
 
-| Part     | What it does                                                                                                                                                                              | Status                                                                                                                                    |
-| -------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
-| Web UI   | Shows the folders, the files, and the terminals, and sends requests. It does not know if the engine is local or remote.                                                                   | Done for the shell, the Explorer, and the projects on the Welcome tab; the terminal tabs, the editor, and the viewers work on sample data |
-| App core | The Rust part of the Tauri app. It connects to one engine, and sends the requests, the responses, and the events between the web UI and the engine. It keeps the token out of the web UI. | Done for the local engine (M3); the remote engine and the token come in M6                                                                |
-| Engine   | One Rust process. It owns the projects root, the files, git, and the terminal sessions. On the desktop, the app starts it as a daemon. On a remote machine, it runs headless.             | Done as the process `vvorkflow-server` (M3)                                                                                               |
-| Protocol | The Rust types of `crates/vvorkflow-protocol`, their JSON Schema, and the TypeScript client that the schema makes.                                                                        | Done for `hello`, the projects, the folders, and git                                                                                      |
+| Part     | What it does                                                                                                                                                                              | Status                                                                                                                                                                                                   |
+| -------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Web UI   | Shows the folders, the files, and the terminals, and sends requests. It does not know if the engine is local or remote.                                                                   | Done for the shell, the Explorer, the projects on the Welcome tab, and the terminal tabs (M4); the file tabs (M5), the connection manager (M6), and the tools (M7) wait for their checks in the real app |
+| App core | The Rust part of the Tauri app. It connects to one engine, and sends the requests, the responses, and the events between the web UI and the engine. It keeps the token out of the web UI. | Done for the local engine (M3) and the terminal sessions (M4); the remote engines with their tokens (M6), the browser panel (M7), and the updates (M8) wait for their checks in the real app             |
+| Engine   | One Rust process. It owns the projects root, the files, git, and the terminal sessions. On the desktop, the app starts it as a daemon. On a remote machine, it runs headless.             | Done as the process `vvorkflow-server` (M3), with the terminal sessions (M4); the files and their watch (M5), WebSocket with the token (M6), and the search (M7) wait for their checks in the real app   |
+| Protocol | The Rust types of `crates/vvorkflow-protocol`, their JSON Schema, and the TypeScript client that the schema makes.                                                                        | Done for `hello`, the projects, the folders, git, the terminal sessions, the files and their entries, the watch of the worktrees, and the search                                                         |
 
 The engine continues when the app closes, so its terminal sessions continue.
 
@@ -84,7 +84,7 @@ The receiver checks each message against the schema, at run time.
     The engine never sends this event.
 
 Status: the methods, the version check, `shutdown`, and the envelope with the `id` are done (M3).\
-The events and the binary frames are next, with the terminal sessions (M4).
+The events and the binary frames of the engine, the channel of the Tauri IPC with its limit of 1 MiB, and the event `connection.closed` of the app core are done (M4).
 
 ## Projects root
 
@@ -219,9 +219,12 @@ Kill (menu) / end of the shell ──► the session ends
    A test makes the screen bytes of that largest state.
 5. Known limits of the state:\
    a cell keeps the combining characters only up to its 32 bytes;\
-   the tab stops and the character sets come back at their defaults;\
-   links (OSC 8) and images are not kept.\
-   M4 names each other part that the engine cannot bring back, here.
+   an empty cell keeps only its background color;\
+   after DECRC, the charset in use comes back as the charset of its G set;\
+   links (OSC 8) and images are not kept, but the text of a link keeps the dashed underline that xterm.js shows;\
+   the colors that OSC 4, 10, 11, and 12 set are not kept;\
+   a saved cursor on a line that left the screen bytes comes back on the first line;\
+   with one row, the empty end of a line that wraps comes back as spaces.
 6. A query of the program, such as the cursor position or the colors, gets its answer from the terminal of an attached client, because that terminal has the keyboard and the colors that the answer tells.\
    While no client is attached, the engine answers the queries for the cursor position and the device attributes, and no other query.\
    Known limits: when two clients are attached to one session, the program gets two answers; and a query in output that the engine discarded gets no answer.
@@ -231,7 +234,8 @@ Kill (menu) / end of the shell ──► the session ends
 1. `session.attach` adds the connection to the attached clients of the session, asks for a screen for that client, and answers the session.\
    A screen that a client waits for is a mark, not bytes: while the mark is set, the engine queues no output of that session for that client.\
    When the writer of the connection is ready for it, the engine makes the screen frame from the state of that moment and takes the mark away, in one step under the lock of the session; the output after that moment goes to the queue.\
-   So the client gets the screen, then each byte of output after it, with no byte lost and no byte twice, and the engine keeps at most one screen frame for a client at a time.\
+   So the client gets the answer, then the screen, then each byte of output after it, with no byte lost and no byte twice, and the engine keeps at most one screen frame for a client at a time.\
+   The writer of the connection sends the answers before the frames that are ready at the same time, so that the answer of a request comes before the frames that it causes.\
    `session.attach` on an attached session asks for the screen again.\
    A session that ended answers `notFound`, and sends nothing.
 2. `session.detach`, and the end of the connection, remove the client; the session continues.
@@ -259,7 +263,7 @@ Kill (menu) / end of the shell ──► the session ends
 8. The session ends when its shell ends.\
    The engine then reads the output that is left, for at most 1 second, and sends it.\
    After it, each attached client gets the event `session.ended` once, with the exit code (a number from 0 to 4,294,967,295, or none) and the signal that ended the shell (a number, or none; always none on Windows), and no frame of that session after it.\
-   Then the engine removes the session and closes the pseudo-terminal.
+   Then the engine removes the session and closes the pseudo-terminal, also while a job that outlives the shell keeps it open: the engine stops the read and the write of the pseudo-terminal, and the jobs that are left get the hangup of their terminal, as when the user closes a terminal window.
 9. `session.kill` does what the close of a terminal window does: the engine sends SIGHUP to the shell and to the foreground job, and closes the pseudo-terminal when the shell ends.\
    After 3 seconds, it sends SIGKILL to the shell and to the foreground job that still run.\
    On Windows, it closes the ConPTY, which ends the programs in it; the read of the output continues on its own thread until the end.\
@@ -275,7 +279,10 @@ Kill (menu) / end of the shell ──► the session ends
    The app sends `shutdown` without `force` to an engine of another version.\
    When that engine refuses, the app starts no engine, and shows the refusal; the user can then stop that engine, and the app sends `shutdown` with `force` on a new connection, before `hello`.
 
-Status: next (M4).
+Status: the sessions of the engine are done (M4), in `crates/vvorkflow-engine/src/session.rs`, with the methods, the frames, the events, and `shutdown` with `force`.\
+The screen state is done, in `crates/vvorkflow-engine/src/terminal/`: the engine reads the output as xterm.js 6.0.0 reads it, with the options of the web UI, and also wraps the long lines again as xterm.js does at a change of the size.\
+The terminal tabs show the real sessions: New terminal on the Welcome tab (`mod+Shift+T`) starts a session in the first open worktree, a closed tab detaches, a tab that stays hidden for 5 minutes drops its terminal, and Kill in the menu of a terminal tab ends the session.\
+A refusal of `shutdown` shows as the error of the engine on the Welcome tab (`otherEngine`), with the action Stop other engine, which asks first and then sends `shutdown` with `force` from the app core.
 
 ## Files
 
@@ -410,7 +417,7 @@ M5 adds three error codes: `conflict`, the state is not the state that the clien
 1. `directory.create` makes a folder, and `file.write` with no `expected` makes a file.\
    Each one refuses a name that is there (`conflict`).
 2. `entry.rename` gives a file, a folder, or a symbolic link a new path in the same worktree.\
-   It uses an operation of the system that cannot write over an entry, and refuses a new path that is another entry (`conflict`).\
+   It uses an operation of the system that cannot write over an entry, and refuses a new path that is another entry (`conflict`), and a folder that moves into itself (`invalidArgument`).\
    A change of only the letter case of a name works.\
    A new path on another file system is refused (`failedPrecondition`); the engine does not copy and delete.
 3. `entry.delete` moves a file, a folder, or a symbolic link to the trash of the machine of the engine: the freedesktop trash on Linux, also with no desktop, the Trash on macOS, and the Recycle Bin on Windows.\
@@ -419,7 +426,113 @@ M5 adds three error codes: `conflict`, the state is not the state that the clien
 4. A rename and a delete act on the entry itself: for a symbolic link, on the link and not on its target.\
    No request renames or deletes the worktree itself.
 
-Status: planned (M5).
+Status: `file.read`, `file.write`, and `git.show` are done (M5), in `crates/vvorkflow-engine/src/files.rs`, with the three error codes and the messages of 32 MiB.\
+The web UI opens a text file of the Explorer in a tab, saves it with `mod+S` from the version that its edits started from, asks after a `conflict`, asks before a tab with unsaved edits closes, and reads an open file again when the window gets the focus and when its tab shows (Text, rules 6 to 8, and Changes, rule 8).\
+Open changes in the menu of a file tab opens its diff with the text of `HEAD` (Text, rule 10), and Open preview opens the preview of a Markdown file, with its local images.\
+`file.readRange` and the scheme `vvfile` are done (Ranges, rules 1 to 6): an image, a video, or a sound of the Explorer opens in the media viewer.\
+`directory.create`, `entry.rename`, and `entry.delete` are done (Entries), in `crates/vvorkflow-engine/src/entries.rs`: the menu of a row of the Explorer makes a file or a folder, renames an entry, and moves it to the trash, after a question.\
+The watch is done (Changes): the engine watches in `crates/vvorkflow-engine/src/watch.rs`, the connection sends `worktree.changed`, and the web UI watches each worktree before its first read, in `apps/desktop/src/shared/api/worktrees.ts`, and reads again after each change, in `apps/desktop/src/pages/workbench/model/changes.ts`.\
+A link of the Markdown preview with the scheme `http`, `https`, or `mailto` opens outside the app, through the command `open_link` of the app core, which checks the link again (`apps/desktop/src-tauri/src/links.rs`); the web UI has no permission of the opener plugin.\
+Next (M5): the check of rule 7 of Ranges on each webview.
+
+## Remote access
+
+A headless engine on a remote machine is the same process, `vvorkflow-server`, with remote access on.\
+The user opens an SSH tunnel to it, and the app takes only the address and the token ([Decisions](core-values.md#decisions)).
+
+```text
+app core ──WebSocket──► 127.0.0.1:7878 ══SSH tunnel══► 127.0.0.1:7878 of the remote machine ──► engine
+```
+
+### Remote engine
+
+1. Remote access is off by default.\
+   It is on when the environment variable `VVORKFLOW_REMOTE_PORT` has a port from 1024 to 65535.\
+   The engine then listens on `127.0.0.1` at that port, in addition to its local endpoint, and on no other address.
+2. Remote access needs the token in the environment variable `VVORKFLOW_TOKEN`: 32 to 256 characters, each a letter, a digit, `-`, or `_`.\
+   For example, `openssl rand -base64 32 | tr '+/' '-_' | tr -d '='` makes one.\
+   When the port is not correct, or when the token is missing or not correct, the engine writes the message to stderr and stops with exit code 1.\
+   Without the port, the engine does not read the token, and it never writes the token to its log.
+3. A remote client sends the token in the WebSocket handshake, in the header `Authorization: Bearer <token>`.\
+   The engine compares it in constant time.\
+   When the header is missing or the token is different, the engine refuses the handshake with the HTTP status 401.\
+   So no message, also no `hello` and no `shutdown`, comes before the check.
+4. A remote client has the limits of a local client ([Engine process](#engine-process), rule 7), and the 32 clients are the clients of both listeners.
+5. A remote client can open and reach only the folders in the projects root, also after a symbolic link (`permissionDenied`).\
+   A local client can open each folder of its computer, as in VS Code.
+6. With remote access on, the engine does not stop when no client is connected, because no app can start an engine on another machine: only `shutdown` stops it.
+
+### Connection manager
+
+1. The connection manager of the app lists the engines: the local engine, and each remote engine that the user added with a name, an address, and a token.
+2. The address is a port on the loopback interface, where the tunnel starts: `127.0.0.1`, `[::1]`, or `localhost`, with the port.\
+   The app refuses each other address, because the token and the data go to it with no encryption.
+3. The app core keeps each token in the credential store of the system: the Keychain on macOS, the Credential Manager on Windows, and the Secret Service on Linux.\
+   The web UI sends a token once, when the user adds the engine, and never gets it back.
+4. The app connects to one engine at a time.\
+   When the user picks another engine, the window starts again on it, so that no state of the last engine stays.
+5. The app does not start, stop, or replace a remote engine.\
+   When the protocol version of a remote engine differs, the app shows the error, and the user updates the engine on that machine.
+
+Status: done (M6): the remote engine in `crates/vvorkflow-server/src/remote.rs`, the remote client in `crates/vvorkflow-server/src/client.rs`, the engines and their tokens in `apps/desktop/src-tauri/src/engines.rs`, and the connection manager, which the engine in the status bar opens, in `apps/desktop/src/pages/workbench/ui/engines/`.\
+Next (M6): the check of the credential store and of a real SSH tunnel in the desktop app on each platform.
+
+## Tools
+
+### Search
+
+1. The Search view of the side bar finds a text in the files of each open worktree, with the request `search.text`.\
+   Its params are `{worktree, query, matchCase, wholeWord, regex}`, and its answer is `{matches, truncated}`.\
+   Each match has `{path, line, column, preview, start, length}`: the line from 1, the column of the match in the line from 0, and the match in `preview`, a part of the line of at most 200 characters on each side of the match.\
+   Each column, start, and length counts UTF-16 code units, as the web UI does.
+2. The query has 1 to 1,000 characters.\
+   As a regular expression, it uses the syntax of the Rust crate `regex`, which takes linear time, so no query can stop the engine.\
+   A query that is not a valid expression is refused (`invalidArgument`), with the reason.\
+   A match never goes over the end of a line.
+3. The files of a worktree of git are those that `git ls-files --cached --others --exclude-standard` lists, so the folders that git ignores are left out.\
+   The files of a plain folder are each file of the folder, with no `.git` entry.\
+   The engine reads each file through the handle of the root, follows no symbolic link, and reads only a regular file of at most 1 MiB.\
+   It leaves out a file that has a NUL byte in its first 8 KiB, and it decodes the rest as UTF-8, with a replacement for each byte that is not.
+4. The engine stops at 2,000 matches or after 20,000 files, and then sets `truncated`.
+5. The web UI searches the open worktrees one after the other, and shows the matches in a tree, by worktree and by file.\
+   A new search makes the answers of the last one stale.\
+   A match opens its file in a tab, with the match selected.
+
+### Command palette
+
+1. `mod+Shift+P` and `F1` open the command palette: a dialog with a combobox and the list of the commands of the window, each with its shortcut.
+2. The commands are the actions of the window that have a handler: the same actions as its menus and its shortcuts.\
+   A command that the window cannot do now, for example New terminal with no engine, is not in the list.
+3. The text of the combobox filters the commands: each word of the text is the start of a word of the name of the command.\
+   The arrow keys move in the list, Enter runs the command, and Escape closes the palette and gives the focus back.
+4. The palette follows the combobox pattern of the WAI-ARIA Authoring Practices, with `aria-activedescendant`, and the focus stays in the combobox.
+
+### Settings
+
+1. The app core keeps the settings of the app in `settings.json` in the config folder of the app, and the web UI reads and changes them through it.\
+   A file that is missing or that the app cannot read gives the defaults.
+2. The Settings tab is a tab of the editor area, which `mod+,` and the Settings button of the activity bar open.\
+   Each setting has a name, a description, and one control.
+3. The settings are the color theme (System, Light, or Dark; System by default) and the screen reader mode of the terminals (off by default).\
+   A change applies at once, and stays after a new start.
+
+### Browser panel
+
+The browser panel is a child webview of Tauri 2 multiwebview, with the `unstable` feature of the `tauri` crate ([Decisions](core-values.md#decisions)).
+
+1. A browser tab is a tab of the editor area, which the command New browser tab opens.\
+   It has an address bar, with the address, Back, Forward, and Reload, and under it the page: a child webview of the window, which the app core places over the area of the tab.
+2. A webview stays over the web UI, so the app core hides the page while its tab does not show, and while a dialog or a menu of the window is open.
+3. The address is a URL with `http` or `https`.\
+   A text with no scheme gets `http` for `localhost`, `127.0.0.1`, and `[::1]`, and `https` for each other host.\
+   The app core refuses each other scheme, also for a navigation in the page, because the system gives another scheme to another app.
+4. The page gets no permission of the app: each capability names only the webview `main` of the web UI, and not the window, whose capabilities each webview in it would get.\
+   The scheme `vvfile` answers only the webview `main`, so a page cannot read a file of a worktree.
+5. The app core tells the web UI each new address of a page, and the address bar shows it.\
+   The close of a tab closes its page.
+
+Status: the search (`crates/vvorkflow-engine/src/search.rs`, `apps/desktop/src/pages/workbench/ui/search/`) the command palette (`apps/desktop/src/pages/workbench/ui/command-palette/`), the settings (`apps/desktop/src-tauri/src/settings.rs`, `apps/desktop/src/pages/workbench/ui/settings/`), and the browser panel (`apps/desktop/src-tauri/src/browser.rs`, `apps/desktop/src/pages/workbench/ui/browser/`) are done (M7).\
+Next (M7): the check of the pages of the browser panel in the desktop app on each platform: their place over the tab, and their hiding under a dialog.
 
 ## Memory limits
 
@@ -427,45 +540,47 @@ Each part keeps its memory in a limit.\
 The defaults are proposals.\
 A setting changes each one.
 
-| Part                | Rule                                                                                                                                                                                                                      | Default                         |
-| ------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------- |
-| Engine process      | The engine process stops when no client is connected for a time. From M4, it does not stop while a session runs.                                                                                                          | 5 minutes                       |
-| Requests            | At most 32 clients; at most 8 requests of all clients run at a time; at most 16 open requests on each connection; a message to the engine has at most 1 MiB, and from M5 at most 32 MiB.                                  | -                               |
-| Text files          | The engine reads and writes the text of a file up to a limit.                                                                                                                                                             | 4 MiB                           |
-| Sessions            | The engine keeps a limited number of sessions.                                                                                                                                                                            | 64 sessions                     |
-| Session screen      | The engine keeps the screen and the scrollback of each session. Its title, and the part of an escape sequence that is not complete, have a limit too.                                                                     | 5,000 lines; 1,024 bytes; 4 KiB |
-| Screen frame        | The engine leaves the oldest lines of the scrollback out of a screen frame that would be larger than the limit. A cell keeps a limited number of bytes of text.                                                           | 32 MiB; 32 bytes                |
-| Engine output       | The engine sends output only for attached sessions. Each client has an output queue for each session, with a limit. When the queue is full, the engine discards the queued output and sends the current screen again.     | 1 MiB                           |
-| Session input       | The input of a session waits in a queue with a limit. The engine refuses a write to a full queue.                                                                                                                         | 1 MiB                           |
-| App terminal output | The app core stops to read the connection when the bytes that the terminal of the web UI did not take yet reach the limit. One frame can go above it.                                                                     | 1 MiB                           |
-| App terminals       | The web UI drops the terminal of a hidden tab after a time, and gets the screen again from the engine when the tab shows.                                                                                                 | 5 minutes                       |
-| Media and previews  | The engine reads a large file in ranges, not all at once. The app core keeps a whole file in memory only for a request with no range. A hidden media tab stops playback and decoding.                                     | 1 MiB ranges; 64 MiB            |
-| Explorer            | The web UI reads only the open folders, and drops the folders that it does not use. A large folder scrolls virtually.                                                                                                     | 5 minutes                       |
-| File watch          | The engine watches only the worktrees that a connection watches, not the ignored folders, and sends the changes in batches. A connection has at most one event that waits for a worktree, with a limited number of paths. | 100 ms; 256 paths               |
-| Git status          | The web UI reads the status again after the last batch of changes. An ignored folder is one line.                                                                                                                         | 300 ms                          |
+| Part                | Rule                                                                                                                                                                                                                      | Default                            |
+| ------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------- |
+| Engine process      | The engine process stops when no client is connected for a time. From M4, it does not stop while a session runs, and from M6, not with remote access on.                                                                  | 5 minutes                          |
+| Requests            | At most 32 clients; at most 8 requests of all clients run at a time; at most 16 open requests on each connection; a message to the engine has at most 1 MiB, and from M5 at most 32 MiB.                                  | -                                  |
+| Text files          | The engine reads and writes the text of a file up to a limit.                                                                                                                                                             | 4 MiB                              |
+| Sessions            | The engine keeps a limited number of sessions.                                                                                                                                                                            | 64 sessions                        |
+| Session screen      | The engine keeps the screen and the scrollback of each session. Its title, and the part of an escape sequence that is not complete, have a limit too.                                                                     | 5,000 lines; 1,024 bytes; 4 KiB    |
+| Screen frame        | The engine leaves the oldest lines of the scrollback out of a screen frame that would be larger than the limit. A cell keeps a limited number of bytes of text.                                                           | 32 MiB; 32 bytes                   |
+| Engine output       | The engine sends output only for attached sessions. Each client has an output queue for each session, with a limit. When the queue is full, the engine discards the queued output and sends the current screen again.     | 1 MiB                              |
+| Session input       | The input of a session waits in a queue with a limit. The engine refuses a write to a full queue.                                                                                                                         | 1 MiB                              |
+| App terminal output | The app core stops to read the connection when the bytes that the terminal of the web UI did not take yet reach the limit. One frame can go above it.                                                                     | 1 MiB                              |
+| App terminals       | The web UI drops the terminal of a hidden tab after a time, and gets the screen again from the engine when the tab shows.                                                                                                 | 5 minutes                          |
+| Media and previews  | The engine reads a large file in ranges, not all at once. The app core keeps a whole file in memory only for a request with no range. A hidden media tab stops playback and decoding.                                     | 1 MiB ranges; 64 MiB               |
+| Explorer            | The web UI reads only the open folders, and drops the folders that it does not use. A large folder scrolls virtually.                                                                                                     | 5 minutes                          |
+| File watch          | The engine watches only the worktrees that a connection watches, not the ignored folders, and sends the changes in batches. A connection has at most one event that waits for a worktree, with a limited number of paths. | 100 ms; 256 paths                  |
+| Git status          | The web UI reads the status again after the last batch of changes. An ignored folder is one line.                                                                                                                         | 300 ms                             |
+| Search              | The engine reads only text files up to a size, and stops after a number of matches or of files.                                                                                                                           | 1 MiB; 2,000 matches; 20,000 files |
 
 ## Security
 
-| Subject       | Rule                                                                                                                                                                                                                                                                                                                                 | Status                                             |
-| ------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | -------------------------------------------------- |
-| Access        | Remote access is off by default. When it is on, the engine listens only on 127.0.0.1 and requires a token. A remote client comes through an SSH tunnel. The engine checks the token in the WebSocket handshake, before each request, also before `shutdown`.                                                                         | Planned (M6)                                       |
-| Paths         | A request can reach only the folders that the user opened, and the worktrees of their repositories. The engine reads the folders through directory handles, and runs git only with the git directory that it found when the folder opened.                                                                                           | Done                                               |
-| Projects root | The engine also lists the [projects root](#projects-root) and makes new projects in it, through a directory handle. A remote client can open only the projects in it.                                                                                                                                                                | Done for the root; planned (M6) for remote clients |
-| Installs      | The app does not run installs for the user.                                                                                                                                                                                                                                                                                          | Done                                               |
-| Commands      | The app types a command in the terminal, and the user presses Enter. A session has no command of its own: its program is the shell of the user.                                                                                                                                                                                      | Next (M4)                                          |
-| Previews      | The Markdown preview removes HTML and scripts from the document. It blocks remote images by default, and the user can allow them for each document.                                                                                                                                                                                  | Planned (M5)                                       |
-| Files         | A request reads and writes only in the open worktrees, through their handles, and never in a `.git` folder; a write also refuses a file with a second name. A write needs the version that the client read. A delete goes to the trash. A file from the file scheme of the app core is only an image or media, and never a document. | Planned (M5)                                       |
-| Sessions      | A session runs as the user that runs the engine. Each client of the engine is the same owner and can use each session. So the token of a remote engine gives a shell as that user: the roots limit the requests for files and the folder where a session starts, not the commands in a shell.                                        | Next (M4)                                          |
+| Subject       | Rule                                                                                                                                                                                                                                                                                                                                 | Status                   |
+| ------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------ |
+| Access        | Remote access is off by default. When it is on, the engine listens only on 127.0.0.1 and requires a token. A remote client comes through an SSH tunnel. The engine checks the token in the WebSocket handshake, before each request, also before `shutdown`.                                                                         | Done for the engine (M6) |
+| Paths         | A request can reach only the folders that the user opened, and the worktrees of their repositories. The engine reads the folders through directory handles, and runs git only with the git directory that it found when the folder opened.                                                                                           | Done                     |
+| Projects root | The engine also lists the [projects root](#projects-root) and makes new projects in it, through a directory handle. A remote client can open only the projects in it.                                                                                                                                                                | Done                     |
+| Installs      | The app does not run installs for the user.                                                                                                                                                                                                                                                                                          | Done                     |
+| Commands      | The app types a command in the terminal, and the user presses Enter. A session has no command of its own: its program is the shell of the user.                                                                                                                                                                                      | Done for the engine (M4) |
+| Previews      | The Markdown preview removes HTML and scripts from the document. It blocks remote images by default, and the user can allow them for each document. A link opens outside the app only with `http`, `https`, or `mailto`, and the app core checks it again.                                                                           | Done                     |
+| Files         | A request reads and writes only in the open worktrees, through their handles, and never in a `.git` folder; a write also refuses a file with a second name. A write needs the version that the client read. A delete goes to the trash. A file from the file scheme of the app core is only an image or media, and never a document. | Done                     |
+| Sessions      | A session runs as the user that runs the engine. Each client of the engine is the same owner and can use each session. So the token of a remote engine gives a shell as that user: the roots limit the requests for files and the folder where a session starts, not the commands in a shell.                                        | Done (M4)                |
+| Updates       | The app installs only an update that comes over HTTPS from GitHub Releases, and whose signature the public key in the app verifies. Without that key, the app does not check for updates ([`release.md`](conventions/release.md)).                                                                                                   | Done (M8)                |
 
 ## Roadmap
 
-| Step                  | Scope                                                                                                                               | Status  |
-| --------------------- | ----------------------------------------------------------------------------------------------------------------------------------- | ------- |
-| M1 Shell              | The design tokens, the window shell, accessibility, the tabs and the menus, and the icon.                                           | Done    |
-| M2 Engine base        | The protocol, the roots, the folders, git, and the Explorer on real folders.                                                        | Done    |
-| M3 Engine process     | The protocol envelope with the version check, the projects root and the project list, the engine as a daemon, and the local socket. | Done    |
-| M4 Terminals          | The sessions of the engine: the pseudo-terminal, the screen state, attach and detach, and the terminal tabs on real sessions.       | Next    |
-| M5 Editor and viewers | Open, edit, and save files, the diff, the Markdown preview, the media viewer, the file watch, and the Explorer menus.               | Planned |
-| M6 Remote             | The headless install of `vvorkflow-server`, WebSocket, the token, and the connection manager.                                       | Planned |
-| M7 Tools              | Search, the command palette, the settings, and the browser panel.                                                                   | Planned |
-| M8 Release            | Signing, updates, the packages of each platform, and the checks on macOS and Windows.                                               | Planned |
+| Step                  | Scope                                                                                                                               | Status |
+| --------------------- | ----------------------------------------------------------------------------------------------------------------------------------- | ------ |
+| M1 Shell              | The design tokens, the window shell, accessibility, the tabs and the menus, and the icon.                                           | Done   |
+| M2 Engine base        | The protocol, the roots, the folders, git, and the Explorer on real folders.                                                        | Done   |
+| M3 Engine process     | The protocol envelope with the version check, the projects root and the project list, the engine as a daemon, and the local socket. | Done   |
+| M4 Terminals          | The sessions of the engine: the pseudo-terminal, the screen state, attach and detach, and the terminal tabs on real sessions.       | Done   |
+| M5 Editor and viewers | Open, edit, and save files, the diff, the Markdown preview, the media viewer, the file watch, and the Explorer menus.               | Next   |
+| M6 Remote             | The headless install of `vvorkflow-server`, WebSocket, the token, and the connection manager.                                       | Next   |
+| M7 Tools              | Search, the command palette, the settings, and the browser panel.                                                                   | Next   |
+| M8 Release            | Signing, updates, the packages of each platform, and the checks on macOS and Windows.                                               | Next   |

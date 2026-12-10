@@ -1,10 +1,28 @@
 fn main() {
     // The app manifest makes each command of the app a permission, so that a
     // capability file allows it (`allow-<command>`), as the plugin commands.
-    tauri_build::try_build(
-        tauri_build::Attributes::new().app_manifest(
-            tauri_build::AppManifest::new().commands(&["request", "startup_folders"]),
-        ),
-    )
+    tauri_build::try_build(tauri_build::Attributes::new().app_manifest(
+        tauri_build::AppManifest::new().commands(&[
+            "request",
+            "stop_other_engine",
+            "stream",
+            "ack",
+            "startup_folders",
+            "open_link",
+            "list_engines",
+            "add_engine",
+            "remove_engine",
+            "use_engine",
+            "read_settings",
+            "write_settings",
+            "browser_open",
+            "browser_place",
+            "browser_navigate",
+            "browser_history",
+            "browser_close",
+            "check_update",
+            "install_update",
+        ]),
+    ))
     .expect("the Tauri build step runs");
 }

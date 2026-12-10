@@ -1,0 +1,17 @@
+shell 80 24
+colors 80 24
+wrap 40 12
+scrollback 60 20
+alternate 80 24
+alternate-exit 80 24
+modes 80 24
+titles 80 24
+progress 50 16
+charsets 40 10
+edits 50 16
+reset 50 16
+regions 40 20
+resize 40 12 @2515:30x10 @2608:70x16 @2757:70x8 @2784:50x20
+resize-alternate 40 12 @188:25x8 @230:60x14
+vim 80 24
+less 80 24

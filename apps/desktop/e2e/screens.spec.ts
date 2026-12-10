@@ -21,6 +21,20 @@ const screens = [
   'screens-workbench--new-project-light',
   'screens-workbench--new-project-error',
   'screens-workbench--new-project-error-reflow-320',
+  'screens-workbench--other-engine',
+  'screens-workbench--settings-tab',
+  'screens-workbench--settings-tab-light',
+  'screens-workbench--command-palette',
+  'screens-workbench--command-palette-light',
+  'screens-workbench--search',
+  'screens-workbench--search-light',
+  'screens-workbench--engines',
+  'screens-workbench--engines-light',
+  'screens-workbench--engines-error',
+  'screens-workbench--engines-error-reflow-320',
+  'screens-workbench--stop-other-engine',
+  'screens-workbench--stop-other-engine-light',
+  'screens-workbench--stop-other-engine-error',
   'screens-editor--type-script-dark',
   'screens-editor--type-script-light',
   'screens-editor--markdown',
@@ -64,6 +78,7 @@ const viewports: Record<string, { width: number; height: number }> = {
   'screens-workbench--root-error-reflow-320': { width: 320, height: 256 },
   'screens-editor--reflow-320': { width: 320, height: 256 },
   'screens-editor--search-reflow-320': { width: 320, height: 320 },
+  'screens-workbench--engines-error-reflow-320': { width: 320, height: 640 },
   'screens-workbench--new-project-error-reflow-320': {
     width: 320,
     height: 256,
@@ -161,6 +176,66 @@ for (const id of screens) {
       }
       // The dialog fades in, and the Create button fades to its enabled
       // state. An animation that stops early does not end the wait.
+      await page.evaluate(() =>
+        Promise.allSettled(
+          document.getAnimations().map((animation) => animation.finished),
+        ),
+      )
+    }
+
+    // The Stop other engine screens show the question, and the error screen
+    // the error after the stop.
+    if (id.startsWith('screens-workbench--settings-tab')) {
+      await page.getByRole('button', { name: 'Settings' }).click()
+      await page.getByRole('heading', { name: 'Settings' }).waitFor()
+    }
+    if (id.startsWith('screens-workbench--command-palette')) {
+      await page.locator('body').press('F1')
+      await page.getByRole('combobox', { name: 'Command' }).fill('show')
+      await page.evaluate(() =>
+        Promise.allSettled(
+          document.getAnimations().map((animation) => animation.finished),
+        ),
+      )
+    }
+    if (id.startsWith('screens-workbench--search')) {
+      await page.getByRole('tab', { name: 'Search' }).click()
+      const field = page.getByRole('searchbox', { name: 'Search text' })
+      await field.fill('retry')
+      await field.press('Enter')
+      await page.getByRole('tree', { name: 'Results' }).waitFor()
+    }
+    if (id.startsWith('screens-workbench--engines')) {
+      await page.getByRole('button', { name: /^Local engine/ }).click()
+      await page
+        .getByRole('listitem')
+        .filter({ hasText: 'Build box' })
+        .waitFor()
+      if (id.includes('error')) {
+        await page.getByRole('textbox', { name: 'Name' }).fill('Lab')
+        await page
+          .getByRole('textbox', { name: 'Address' })
+          .fill('10.0.0.5:7878')
+        await page
+          .getByRole('textbox', { name: 'Token' })
+          .fill('0123456789abcdefghijklmnopqrstuvwxyz')
+        await page.getByRole('button', { name: 'Add' }).click()
+        // The tooltip also opens on hover, which each browser does the same.
+        await page.getByRole('button', { name: 'Engine error' }).hover()
+        await page.locator('[data-slot="tooltip-content"]').waitFor()
+      }
+      await page.evaluate(() =>
+        Promise.allSettled(
+          document.getAnimations().map((animation) => animation.finished),
+        ),
+      )
+    }
+    if (id.startsWith('screens-workbench--stop-other-engine')) {
+      await page.getByRole('button', { name: 'Stop other engine…' }).click()
+      if (id.includes('error')) {
+        await page.getByRole('button', { name: 'Stop engine' }).click()
+        await page.getByRole('dialog').getByRole('alert').waitFor()
+      }
       await page.evaluate(() =>
         Promise.allSettled(
           document.getAnimations().map((animation) => animation.finished),

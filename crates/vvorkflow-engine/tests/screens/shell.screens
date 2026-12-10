@@ -1,0 +1,2258 @@
+0 80 24 75
+7
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+[1;1H[20l[?12l[?25h[0m
+1 80 24 76
+7
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+[1;1H[20l[?12l[?25h[0m
+2 80 24 77
+7
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+[1;1H[20l[?12l[?25h[0m[
+3 80 24 78
+7
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+[1;1H[20l[?12l[?25h[0m[1
+14 80 24 107
+7[0;1;32mme@box[0m
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+[1;7H[20l[?12l[?25h[0;1;32m[1;6Hx
+15 80 24 108
+7[0;1;32mme@box[0m
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+[1;7H[20l[?12l[?25h[0;1;32m[1;6Hx[
+16 80 24 109
+7[0;1;32mme@box[0m
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+[1;7H[20l[?12l[?25h[0;1;32m[1;6Hx[0
+19 80 24 103
+7[0;1;32mme@box[0m:
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+[1;8H[20l[?12l[?25h[0m[1;7H:
+20 80 24 104
+7[0;1;32mme@box[0m:
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+[1;8H[20l[?12l[?25h[0m[1;7H:[
+21 80 24 105
+7[0;1;32mme@box[0m:
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+[1;8H[20l[?12l[?25h[0m[1;7H:[1
+31 80 24 128
+7[0;1;32mme@box[0m:[0;1;34m~/app[0m
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+[1;13H[20l[?12l[?25h[0;1;34m[1;12Hp
+32 80 24 129
+7[0;1;32mme@box[0m:[0;1;34m~/app[0m
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+[1;13H[20l[?12l[?25h[0;1;34m[1;12Hp[
+33 80 24 130
+7[0;1;32mme@box[0m:[0;1;34m~/app[0m
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+[1;13H[20l[?12l[?25h[0;1;34m[1;12Hp[0
+64 80 24 150
+7[0;1;32mme@box[0m:[0;1;34m~/app[0m$ ls
+Cargo.toml  README.md  
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+[2;24H[20l[?12l[?25h[0m[2;23H 
+65 80 24 151
+7[0;1;32mme@box[0m:[0;1;34m~/app[0m$ ls
+Cargo.toml  README.md  
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+[2;24H[20l[?12l[?25h[0m[2;23H [
+66 80 24 152
+7[0;1;32mme@box[0m:[0;1;34m~/app[0m$ ls
+Cargo.toml  README.md  
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+[2;24H[20l[?12l[?25h[0m[2;23H [0
+75 80 24 171
+7[0;1;32mme@box[0m:[0;1;34m~/app[0m$ ls
+Cargo.toml  README.md  [0;1;34msrc[0m
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+[2;27H[20l[?12l[?25h[0;1;34m[2;26Hc
+76 80 24 172
+7[0;1;32mme@box[0m:[0;1;34m~/app[0m$ ls
+Cargo.toml  README.md  [0;1;34msrc[0m
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+[2;27H[20l[?12l[?25h[0;1;34m[2;26Hc[
+77 80 24 173
+7[0;1;32mme@box[0m:[0;1;34m~/app[0m$ ls
+Cargo.toml  README.md  [0;1;34msrc[0m
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+[2;27H[20l[?12l[?25h[0;1;34m[2;26Hc[0
+81 80 24 168
+7[0;1;32mme@box[0m:[0;1;34m~/app[0m$ ls
+Cargo.toml  README.md  [0;1;34msrc[0m  
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+[2;29H[20l[?12l[?25h[0m[2;28H 
+82 80 24 169
+7[0;1;32mme@box[0m:[0;1;34m~/app[0m$ ls
+Cargo.toml  README.md  [0;1;34msrc[0m  
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+[2;29H[20l[?12l[?25h[0m[2;28H [
+83 80 24 170
+7[0;1;32mme@box[0m:[0;1;34m~/app[0m$ ls
+Cargo.toml  README.md  [0;1;34msrc[0m  
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+[2;29H[20l[?12l[?25h[0m[2;28H [0
+95 80 24 192
+7[0;1;32mme@box[0m:[0;1;34m~/app[0m$ ls
+Cargo.toml  README.md  [0;1;34msrc[0m  [0;1;34mtarget[0m
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+[2;35H[20l[?12l[?25h[0;1;34m[2;34Ht
+96 80 24 193
+7[0;1;32mme@box[0m:[0;1;34m~/app[0m$ ls
+Cargo.toml  README.md  [0;1;34msrc[0m  [0;1;34mtarget[0m
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+[2;35H[20l[?12l[?25h[0;1;34m[2;34Ht[
+97 80 24 194
+7[0;1;32mme@box[0m:[0;1;34m~/app[0m$ ls
+Cargo.toml  README.md  [0;1;34msrc[0m  [0;1;34mtarget[0m
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+[2;35H[20l[?12l[?25h[0;1;34m[2;34Ht[0
+101 80 24 189
+7[0;1;32mme@box[0m:[0;1;34m~/app[0m$ ls
+Cargo.toml  README.md  [0;1;34msrc[0m  [0;1;34mtarget[0m  
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+[2;37H[20l[?12l[?25h[0m[2;36H 
+102 80 24 190
+7[0;1;32mme@box[0m:[0;1;34m~/app[0m$ ls
+Cargo.toml  README.md  [0;1;34msrc[0m  [0;1;34mtarget[0m  
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+[2;37H[20l[?12l[?25h[0m[2;36H [
+103 80 24 191
+7[0;1;32mme@box[0m:[0;1;34m~/app[0m$ ls
+Cargo.toml  README.md  [0;1;34msrc[0m  [0;1;34mtarget[0m  
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+[2;37H[20l[?12l[?25h[0m[2;36H [0
+114 80 24 212
+7[0;1;32mme@box[0m:[0;1;34m~/app[0m$ ls
+Cargo.toml  README.md  [0;1;34msrc[0m  [0;1;34mtarget[0m  [0;1;34mtests[0m
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+[2;42H[20l[?12l[?25h[0;1;34m[2;41Hs
+115 80 24 213
+7[0;1;32mme@box[0m:[0;1;34m~/app[0m$ ls
+Cargo.toml  README.md  [0;1;34msrc[0m  [0;1;34mtarget[0m  [0;1;34mtests[0m
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+[2;42H[20l[?12l[?25h[0;1;34m[2;41Hs[
+116 80 24 214
+7[0;1;32mme@box[0m:[0;1;34m~/app[0m$ ls
+Cargo.toml  README.md  [0;1;34msrc[0m  [0;1;34mtarget[0m  [0;1;34mtests[0m
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+[2;42H[20l[?12l[?25h[0;1;34m[2;41Hs[0
+130 80 24 219
+7[0;1;32mme@box[0m:[0;1;34m~/app[0m$ ls
+Cargo.toml  README.md  [0;1;34msrc[0m  [0;1;34mtarget[0m  [0;1;34mtests[0m  notes.txt  
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+[2;55H[20l[?12l[?25h[0m[2;54H 
+131 80 24 220
+7[0;1;32mme@box[0m:[0;1;34m~/app[0m$ ls
+Cargo.toml  README.md  [0;1;34msrc[0m  [0;1;34mtarget[0m  [0;1;34mtests[0m  notes.txt  
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+[2;55H[20l[?12l[?25h[0m[2;54H 
+132 80 24 221
+7[0;1;32mme@box[0m:[0;1;34m~/app[0m$ ls
+Cargo.toml  README.md  [0;1;34msrc[0m  [0;1;34mtarget[0m  [0;1;34mtests[0m  notes.txt  
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+[2;55H[20l[?12l[?25h[0m[2;54H [
+133 80 24 222
+7[0;1;32mme@box[0m:[0;1;34m~/app[0m$ ls
+Cargo.toml  README.md  [0;1;34msrc[0m  [0;1;34mtarget[0m  [0;1;34mtests[0m  notes.txt  
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+[2;55H[20l[?12l[?25h[0m[2;54H [0
+145 80 24 244
+7[0;1;32mme@box[0m:[0;1;34m~/app[0m$ ls
+Cargo.toml  README.md  [0;1;34msrc[0m  [0;1;34mtarget[0m  [0;1;34mtests[0m  notes.txt  [0;1;32mrun.sh[0m
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+[2;61H[20l[?12l[?25h[0;1;32m[2;60Hh
+146 80 24 245
+7[0;1;32mme@box[0m:[0;1;34m~/app[0m$ ls
+Cargo.toml  README.md  [0;1;34msrc[0m  [0;1;34mtarget[0m  [0;1;34mtests[0m  notes.txt  [0;1;32mrun.sh[0m
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+[2;61H[20l[?12l[?25h[0;1;32m[2;60Hh[
+147 80 24 246
+7[0;1;32mme@box[0m:[0;1;34m~/app[0m$ ls
+Cargo.toml  README.md  [0;1;34msrc[0m  [0;1;34mtarget[0m  [0;1;34mtests[0m  notes.txt  [0;1;32mrun.sh[0m
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+[2;61H[20l[?12l[?25h[0;1;32m[2;60Hh[0
+195 80 24 287
+7[0;1;32mme@box[0m:[0;1;34m~/app[0m$ ls
+Cargo.toml  README.md  [0;1;34msrc[0m  [0;1;34mtarget[0m  [0;1;34mtests[0m  notes.txt  [0;1;32mrun.sh[0m
+[0;1;32mme@box[0m:[0;1;34m~/app[0m$ cat notes
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+[3;24H[20l[?12l[?25h[0m[3;23Hs
+260 80 24 346
+7[0;1;32mme@box[0m:[0;1;34m~/app[0m$ ls
+Cargo.toml  README.md  [0;1;34msrc[0m  [0;1;34mtarget[0m  [0;1;34mtests[0m  notes.txt  [0;1;32mrun.sh[0m
+[0;1;32mme@box[0m:[0;1;34m~/app[0m$ cat notes.txt
+line 1: the quick brown fox jumps over the lazy dog
+line 2
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+[5;7H[20l[?12l[?25h[0m[5;6H2
+325 80 24 411
+7[0;1;32mme@box[0m:[0;1;34m~/app[0m$ ls
+Cargo.toml  README.md  [0;1;34msrc[0m  [0;1;34mtarget[0m  [0;1;34mtests[0m  notes.txt  [0;1;32mrun.sh[0m
+[0;1;32mme@box[0m:[0;1;34m~/app[0m$ cat notes.txt
+line 1: the quick brown fox jumps over the lazy dog
+line 2: the quick brown fox jumps over the lazy dog
+line 3: the quick 
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+[6;19H[20l[?12l[?25h[0m[6;18H 
+390 80 24 474
+7[0;1;32mme@box[0m:[0;1;34m~/app[0m$ ls
+Cargo.toml  README.md  [0;1;34msrc[0m  [0;1;34mtarget[0m  [0;1;34mtests[0m  notes.txt  [0;1;32mrun.sh[0m
+[0;1;32mme@box[0m:[0;1;34m~/app[0m$ cat notes.txt
+line 1: the quick brown fox jumps over the lazy dog
+line 2: the quick brown fox jumps over the lazy dog
+line 3: the quick brown fox jumps over the lazy dog
+line 4: the quick brown fox ju
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+[7;31H[20l[?12l[?25h[0m[7;30Hu
+455 80 24 537
+7[0;1;32mme@box[0m:[0;1;34m~/app[0m$ ls
+Cargo.toml  README.md  [0;1;34msrc[0m  [0;1;34mtarget[0m  [0;1;34mtests[0m  notes.txt  [0;1;32mrun.sh[0m
+[0;1;32mme@box[0m:[0;1;34m~/app[0m$ cat notes.txt
+line 1: the quick brown fox jumps over the lazy dog
+line 2: the quick brown fox jumps over the lazy dog
+line 3: the quick brown fox jumps over the lazy dog
+line 4: the quick brown fox jumps over the lazy dog
+line 5: the quick brown fox jumps over the
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+[8;43H[20l[?12l[?25h[0m[8;42He
+520 80 24 598
+7[0;1;32mme@box[0m:[0;1;34m~/app[0m$ ls
+Cargo.toml  README.md  [0;1;34msrc[0m  [0;1;34mtarget[0m  [0;1;34mtests[0m  notes.txt  [0;1;32mrun.sh[0m
+[0;1;32mme@box[0m:[0;1;34m~/app[0m$ cat notes.txt
+line 1: the quick brown fox jumps over the lazy dog
+line 2: the quick brown fox jumps over the lazy dog
+line 3: the quick brown fox jumps over the lazy dog
+line 4: the quick brown fox jumps over the lazy dog
+line 5: the quick brown fox jumps over the lazy dog
+line 6: the quick brown fox jumps over the lazy dog
+l
+
+
+
+
+
+
+
+
+
+
+
+
+
+[10;2H[20l[?12l[?25h[0m[10;1Hl
+585 80 24 663
+7[0;1;32mme@box[0m:[0;1;34m~/app[0m$ ls
+Cargo.toml  README.md  [0;1;34msrc[0m  [0;1;34mtarget[0m  [0;1;34mtests[0m  notes.txt  [0;1;32mrun.sh[0m
+[0;1;32mme@box[0m:[0;1;34m~/app[0m$ cat notes.txt
+line 1: the quick brown fox jumps over the lazy dog
+line 2: the quick brown fox jumps over the lazy dog
+line 3: the quick brown fox jumps over the lazy dog
+line 4: the quick brown fox jumps over the lazy dog
+line 5: the quick brown fox jumps over the lazy dog
+line 6: the quick brown fox jumps over the lazy dog
+line 7: the quick brown fox jumps over the lazy dog
+line 8: the q
+
+
+
+
+
+
+
+
+
+
+
+
+[11;14H[20l[?12l[?25h[0m[11;13Hq
+650 80 24 726
+7[0;1;32mme@box[0m:[0;1;34m~/app[0m$ ls
+Cargo.toml  README.md  [0;1;34msrc[0m  [0;1;34mtarget[0m  [0;1;34mtests[0m  notes.txt  [0;1;32mrun.sh[0m
+[0;1;32mme@box[0m:[0;1;34m~/app[0m$ cat notes.txt
+line 1: the quick brown fox jumps over the lazy dog
+line 2: the quick brown fox jumps over the lazy dog
+line 3: the quick brown fox jumps over the lazy dog
+line 4: the quick brown fox jumps over the lazy dog
+line 5: the quick brown fox jumps over the lazy dog
+line 6: the quick brown fox jumps over the lazy dog
+line 7: the quick brown fox jumps over the lazy dog
+line 8: the quick brown fox jumps over the lazy dog
+line 9: the quick brown f
+
+
+
+
+
+
+
+
+
+
+
+[12;26H[20l[?12l[?25h[0m[12;25Hf
+715 80 24 789
+7[0;1;32mme@box[0m:[0;1;34m~/app[0m$ ls
+Cargo.toml  README.md  [0;1;34msrc[0m  [0;1;34mtarget[0m  [0;1;34mtests[0m  notes.txt  [0;1;32mrun.sh[0m
+[0;1;32mme@box[0m:[0;1;34m~/app[0m$ cat notes.txt
+line 1: the quick brown fox jumps over the lazy dog
+line 2: the quick brown fox jumps over the lazy dog
+line 3: the quick brown fox jumps over the lazy dog
+line 4: the quick brown fox jumps over the lazy dog
+line 5: the quick brown fox jumps over the lazy dog
+line 6: the quick brown fox jumps over the lazy dog
+line 7: the quick brown fox jumps over the lazy dog
+line 8: the quick brown fox jumps over the lazy dog
+line 9: the quick brown fox jumps over the lazy dog
+line 10: the quick brown fox jumps ov
+
+
+
+
+
+
+
+
+
+
+[13;38H[20l[?12l[?25h[0m[13;37Hv
+780 80 24 852
+7[0;1;32mme@box[0m:[0;1;34m~/app[0m$ ls
+Cargo.toml  README.md  [0;1;34msrc[0m  [0;1;34mtarget[0m  [0;1;34mtests[0m  notes.txt  [0;1;32mrun.sh[0m
+[0;1;32mme@box[0m:[0;1;34m~/app[0m$ cat notes.txt
+line 1: the quick brown fox jumps over the lazy dog
+line 2: the quick brown fox jumps over the lazy dog
+line 3: the quick brown fox jumps over the lazy dog
+line 4: the quick brown fox jumps over the lazy dog
+line 5: the quick brown fox jumps over the lazy dog
+line 6: the quick brown fox jumps over the lazy dog
+line 7: the quick brown fox jumps over the lazy dog
+line 8: the quick brown fox jumps over the lazy dog
+line 9: the quick brown fox jumps over the lazy dog
+line 10: the quick brown fox jumps over the lazy dog
+line 11: the quick brown fox jumps over the lazy
+
+
+
+
+
+
+
+
+
+[14;49H[20l[?12l[?25h[0m[14;48Hy
+845 80 24 911
+7[0;1;32mme@box[0m:[0;1;34m~/app[0m$ ls
+Cargo.toml  README.md  [0;1;34msrc[0m  [0;1;34mtarget[0m  [0;1;34mtests[0m  notes.txt  [0;1;32mrun.sh[0m
+[0;1;32mme@box[0m:[0;1;34m~/app[0m$ cat notes.txt
+line 1: the quick brown fox jumps over the lazy dog
+line 2: the quick brown fox jumps over the lazy dog
+line 3: the quick brown fox jumps over the lazy dog
+line 4: the quick brown fox jumps over the lazy dog
+line 5: the quick brown fox jumps over the lazy dog
+line 6: the quick brown fox jumps over the lazy dog
+line 7: the quick brown fox jumps over the lazy dog
+line 8: the quick brown fox jumps over the lazy dog
+line 9: the quick brown fox jumps over the lazy dog
+line 10: the quick brown fox jumps over the lazy dog
+line 11: the quick brown fox jumps over the lazy dog
+line 12: the quick brown fox jumps over the lazy dog
+line 
+
+
+
+
+
+
+
+[16;6H[20l[?12l[?25h[0m[16;5H 
+910 80 24 976
+7[0;1;32mme@box[0m:[0;1;34m~/app[0m$ ls
+Cargo.toml  README.md  [0;1;34msrc[0m  [0;1;34mtarget[0m  [0;1;34mtests[0m  notes.txt  [0;1;32mrun.sh[0m
+[0;1;32mme@box[0m:[0;1;34m~/app[0m$ cat notes.txt
+line 1: the quick brown fox jumps over the lazy dog
+line 2: the quick brown fox jumps over the lazy dog
+line 3: the quick brown fox jumps over the lazy dog
+line 4: the quick brown fox jumps over the lazy dog
+line 5: the quick brown fox jumps over the lazy dog
+line 6: the quick brown fox jumps over the lazy dog
+line 7: the quick brown fox jumps over the lazy dog
+line 8: the quick brown fox jumps over the lazy dog
+line 9: the quick brown fox jumps over the lazy dog
+line 10: the quick brown fox jumps over the lazy dog
+line 11: the quick brown fox jumps over the lazy dog
+line 12: the quick brown fox jumps over the lazy dog
+line 13: the quick brown fox jumps over the lazy dog
+line 14: the qui
+
+
+
+
+
+
+[17;17H[20l[?12l[?25h[0m[17;16Hi
+975 80 24 1039
+7[0;1;32mme@box[0m:[0;1;34m~/app[0m$ ls
+Cargo.toml  README.md  [0;1;34msrc[0m  [0;1;34mtarget[0m  [0;1;34mtests[0m  notes.txt  [0;1;32mrun.sh[0m
+[0;1;32mme@box[0m:[0;1;34m~/app[0m$ cat notes.txt
+line 1: the quick brown fox jumps over the lazy dog
+line 2: the quick brown fox jumps over the lazy dog
+line 3: the quick brown fox jumps over the lazy dog
+line 4: the quick brown fox jumps over the lazy dog
+line 5: the quick brown fox jumps over the lazy dog
+line 6: the quick brown fox jumps over the lazy dog
+line 7: the quick brown fox jumps over the lazy dog
+line 8: the quick brown fox jumps over the lazy dog
+line 9: the quick brown fox jumps over the lazy dog
+line 10: the quick brown fox jumps over the lazy dog
+line 11: the quick brown fox jumps over the lazy dog
+line 12: the quick brown fox jumps over the lazy dog
+line 13: the quick brown fox jumps over the lazy dog
+line 14: the quick brown fox jumps over the lazy dog
+line 15: the quick brown fo
+
+
+
+
+
+[18;28H[20l[?12l[?25h[0m[18;27Ho
+1040 80 24 1102
+7[0;1;32mme@box[0m:[0;1;34m~/app[0m$ ls
+Cargo.toml  README.md  [0;1;34msrc[0m  [0;1;34mtarget[0m  [0;1;34mtests[0m  notes.txt  [0;1;32mrun.sh[0m
+[0;1;32mme@box[0m:[0;1;34m~/app[0m$ cat notes.txt
+line 1: the quick brown fox jumps over the lazy dog
+line 2: the quick brown fox jumps over the lazy dog
+line 3: the quick brown fox jumps over the lazy dog
+line 4: the quick brown fox jumps over the lazy dog
+line 5: the quick brown fox jumps over the lazy dog
+line 6: the quick brown fox jumps over the lazy dog
+line 7: the quick brown fox jumps over the lazy dog
+line 8: the quick brown fox jumps over the lazy dog
+line 9: the quick brown fox jumps over the lazy dog
+line 10: the quick brown fox jumps over the lazy dog
+line 11: the quick brown fox jumps over the lazy dog
+line 12: the quick brown fox jumps over the lazy dog
+line 13: the quick brown fox jumps over the lazy dog
+line 14: the quick brown fox jumps over the lazy dog
+line 15: the quick brown fox jumps over the lazy dog
+line 16: the quick brown fox jumps ove
+
+
+
+
+[19;39H[20l[?12l[?25h[0m[19;38He
+1105 80 24 1165
+7[0;1;32mme@box[0m:[0;1;34m~/app[0m$ ls
+Cargo.toml  README.md  [0;1;34msrc[0m  [0;1;34mtarget[0m  [0;1;34mtests[0m  notes.txt  [0;1;32mrun.sh[0m
+[0;1;32mme@box[0m:[0;1;34m~/app[0m$ cat notes.txt
+line 1: the quick brown fox jumps over the lazy dog
+line 2: the quick brown fox jumps over the lazy dog
+line 3: the quick brown fox jumps over the lazy dog
+line 4: the quick brown fox jumps over the lazy dog
+line 5: the quick brown fox jumps over the lazy dog
+line 6: the quick brown fox jumps over the lazy dog
+line 7: the quick brown fox jumps over the lazy dog
+line 8: the quick brown fox jumps over the lazy dog
+line 9: the quick brown fox jumps over the lazy dog
+line 10: the quick brown fox jumps over the lazy dog
+line 11: the quick brown fox jumps over the lazy dog
+line 12: the quick brown fox jumps over the lazy dog
+line 13: the quick brown fox jumps over the lazy dog
+line 14: the quick brown fox jumps over the lazy dog
+line 15: the quick brown fox jumps over the lazy dog
+line 16: the quick brown fox jumps over the lazy dog
+line 17: the quick brown fox jumps over the lazy 
+
+
+
+[20;50H[20l[?12l[?25h[0m[20;49H 
+1170 80 24 1224
+7[0;1;32mme@box[0m:[0;1;34m~/app[0m$ ls
+Cargo.toml  README.md  [0;1;34msrc[0m  [0;1;34mtarget[0m  [0;1;34mtests[0m  notes.txt  [0;1;32mrun.sh[0m
+[0;1;32mme@box[0m:[0;1;34m~/app[0m$ cat notes.txt
+line 1: the quick brown fox jumps over the lazy dog
+line 2: the quick brown fox jumps over the lazy dog
+line 3: the quick brown fox jumps over the lazy dog
+line 4: the quick brown fox jumps over the lazy dog
+line 5: the quick brown fox jumps over the lazy dog
+line 6: the quick brown fox jumps over the lazy dog
+line 7: the quick brown fox jumps over the lazy dog
+line 8: the quick brown fox jumps over the lazy dog
+line 9: the quick brown fox jumps over the lazy dog
+line 10: the quick brown fox jumps over the lazy dog
+line 11: the quick brown fox jumps over the lazy dog
+line 12: the quick brown fox jumps over the lazy dog
+line 13: the quick brown fox jumps over the lazy dog
+line 14: the quick brown fox jumps over the lazy dog
+line 15: the quick brown fox jumps over the lazy dog
+line 16: the quick brown fox jumps over the lazy dog
+line 17: the quick brown fox jumps over the lazy dog
+line 18: the quick brown fox jumps over the lazy dog
+line 1
+
+[22;7H[20l[?12l[?25h[0m[22;6H1
+1235 80 24 1289
+7[0;1;32mme@box[0m:[0;1;34m~/app[0m$ ls
+Cargo.toml  README.md  [0;1;34msrc[0m  [0;1;34mtarget[0m  [0;1;34mtests[0m  notes.txt  [0;1;32mrun.sh[0m
+[0;1;32mme@box[0m:[0;1;34m~/app[0m$ cat notes.txt
+line 1: the quick brown fox jumps over the lazy dog
+line 2: the quick brown fox jumps over the lazy dog
+line 3: the quick brown fox jumps over the lazy dog
+line 4: the quick brown fox jumps over the lazy dog
+line 5: the quick brown fox jumps over the lazy dog
+line 6: the quick brown fox jumps over the lazy dog
+line 7: the quick brown fox jumps over the lazy dog
+line 8: the quick brown fox jumps over the lazy dog
+line 9: the quick brown fox jumps over the lazy dog
+line 10: the quick brown fox jumps over the lazy dog
+line 11: the quick brown fox jumps over the lazy dog
+line 12: the quick brown fox jumps over the lazy dog
+line 13: the quick brown fox jumps over the lazy dog
+line 14: the quick brown fox jumps over the lazy dog
+line 15: the quick brown fox jumps over the lazy dog
+line 16: the quick brown fox jumps over the lazy dog
+line 17: the quick brown fox jumps over the lazy dog
+line 18: the quick brown fox jumps over the lazy dog
+line 19: the quick brown fox jumps over the lazy dog
+line 20: the quic
+[23;18H[20l[?12l[?25h[0m[23;17Hc
+1300 80 24 1352
+7[0;1;32mme@box[0m:[0;1;34m~/app[0m$ ls
+Cargo.toml  README.md  [0;1;34msrc[0m  [0;1;34mtarget[0m  [0;1;34mtests[0m  notes.txt  [0;1;32mrun.sh[0m
+[0;1;32mme@box[0m:[0;1;34m~/app[0m$ cat notes.txt
+line 1: the quick brown fox jumps over the lazy dog
+line 2: the quick brown fox jumps over the lazy dog
+line 3: the quick brown fox jumps over the lazy dog
+line 4: the quick brown fox jumps over the lazy dog
+line 5: the quick brown fox jumps over the lazy dog
+line 6: the quick brown fox jumps over the lazy dog
+line 7: the quick brown fox jumps over the lazy dog
+line 8: the quick brown fox jumps over the lazy dog
+line 9: the quick brown fox jumps over the lazy dog
+line 10: the quick brown fox jumps over the lazy dog
+line 11: the quick brown fox jumps over the lazy dog
+line 12: the quick brown fox jumps over the lazy dog
+line 13: the quick brown fox jumps over the lazy dog
+line 14: the quick brown fox jumps over the lazy dog
+line 15: the quick brown fox jumps over the lazy dog
+line 16: the quick brown fox jumps over the lazy dog
+line 17: the quick brown fox jumps over the lazy dog
+line 18: the quick brown fox jumps over the lazy dog
+line 19: the quick brown fox jumps over the lazy dog
+line 20: the quick brown fox jumps over the lazy dog
+line 21: the quick brown fox[24;29H[20l[?12l[?25h[0m[24;28Hx
+1365 80 24 1417
+7[0;1;32mme@box[0m:[0;1;34m~/app[0m$ ls
+Cargo.toml  README.md  [0;1;34msrc[0m  [0;1;34mtarget[0m  [0;1;34mtests[0m  notes.txt  [0;1;32mrun.sh[0m
+[0;1;32mme@box[0m:[0;1;34m~/app[0m$ cat notes.txt
+line 1: the quick brown fox jumps over the lazy dog
+line 2: the quick brown fox jumps over the lazy dog
+line 3: the quick brown fox jumps over the lazy dog
+line 4: the quick brown fox jumps over the lazy dog
+line 5: the quick brown fox jumps over the lazy dog
+line 6: the quick brown fox jumps over the lazy dog
+line 7: the quick brown fox jumps over the lazy dog
+line 8: the quick brown fox jumps over the lazy dog
+line 9: the quick brown fox jumps over the lazy dog
+line 10: the quick brown fox jumps over the lazy dog
+line 11: the quick brown fox jumps over the lazy dog
+line 12: the quick brown fox jumps over the lazy dog
+line 13: the quick brown fox jumps over the lazy dog
+line 14: the quick brown fox jumps over the lazy dog
+line 15: the quick brown fox jumps over the lazy dog
+line 16: the quick brown fox jumps over the lazy dog
+line 17: the quick brown fox jumps over the lazy dog
+line 18: the quick brown fox jumps over the lazy dog
+line 19: the quick brown fox jumps over the lazy dog
+line 20: the quick brown fox jumps over the lazy dog
+line 21: the quick brown fox jumps over the lazy dog
+line 22: the quick brown fox jumps over[24;40H[20l[?12l[?25h[0m[24;39Hr
+1430 80 24 1482
+7[0;1;32mme@box[0m:[0;1;34m~/app[0m$ ls
+Cargo.toml  README.md  [0;1;34msrc[0m  [0;1;34mtarget[0m  [0;1;34mtests[0m  notes.txt  [0;1;32mrun.sh[0m
+[0;1;32mme@box[0m:[0;1;34m~/app[0m$ cat notes.txt
+line 1: the quick brown fox jumps over the lazy dog
+line 2: the quick brown fox jumps over the lazy dog
+line 3: the quick brown fox jumps over the lazy dog
+line 4: the quick brown fox jumps over the lazy dog
+line 5: the quick brown fox jumps over the lazy dog
+line 6: the quick brown fox jumps over the lazy dog
+line 7: the quick brown fox jumps over the lazy dog
+line 8: the quick brown fox jumps over the lazy dog
+line 9: the quick brown fox jumps over the lazy dog
+line 10: the quick brown fox jumps over the lazy dog
+line 11: the quick brown fox jumps over the lazy dog
+line 12: the quick brown fox jumps over the lazy dog
+line 13: the quick brown fox jumps over the lazy dog
+line 14: the quick brown fox jumps over the lazy dog
+line 15: the quick brown fox jumps over the lazy dog
+line 16: the quick brown fox jumps over the lazy dog
+line 17: the quick brown fox jumps over the lazy dog
+line 18: the quick brown fox jumps over the lazy dog
+line 19: the quick brown fox jumps over the lazy dog
+line 20: the quick brown fox jumps over the lazy dog
+line 21: the quick brown fox jumps over the lazy dog
+line 22: the quick brown fox jumps over the lazy dog
+line 23: the quick brown fox jumps over the lazy d[24;51H[20l[?12l[?25h[0m[24;50Hd
+1495 80 24 1545
+7[0;1;32mme@box[0m:[0;1;34m~/app[0m$ ls
+Cargo.toml  README.md  [0;1;34msrc[0m  [0;1;34mtarget[0m  [0;1;34mtests[0m  notes.txt  [0;1;32mrun.sh[0m
+[0;1;32mme@box[0m:[0;1;34m~/app[0m$ cat notes.txt
+line 1: the quick brown fox jumps over the lazy dog
+line 2: the quick brown fox jumps over the lazy dog
+line 3: the quick brown fox jumps over the lazy dog
+line 4: the quick brown fox jumps over the lazy dog
+line 5: the quick brown fox jumps over the lazy dog
+line 6: the quick brown fox jumps over the lazy dog
+line 7: the quick brown fox jumps over the lazy dog
+line 8: the quick brown fox jumps over the lazy dog
+line 9: the quick brown fox jumps over the lazy dog
+line 10: the quick brown fox jumps over the lazy dog
+line 11: the quick brown fox jumps over the lazy dog
+line 12: the quick brown fox jumps over the lazy dog
+line 13: the quick brown fox jumps over the lazy dog
+line 14: the quick brown fox jumps over the lazy dog
+line 15: the quick brown fox jumps over the lazy dog
+line 16: the quick brown fox jumps over the lazy dog
+line 17: the quick brown fox jumps over the lazy dog
+line 18: the quick brown fox jumps over the lazy dog
+line 19: the quick brown fox jumps over the lazy dog
+line 20: the quick brown fox jumps over the lazy dog
+line 21: the quick brown fox jumps over the lazy dog
+line 22: the quick brown fox jumps over the lazy dog
+line 23: the quick brown fox jumps over the lazy dog
+line 24: the quick brown fox jumps over the lazy dog
+line 25[24;8H[20l[?12l[?25h[0m[24;7H5
+1560 80 24 1612
+7[0;1;32mme@box[0m:[0;1;34m~/app[0m$ ls
+Cargo.toml  README.md  [0;1;34msrc[0m  [0;1;34mtarget[0m  [0;1;34mtests[0m  notes.txt  [0;1;32mrun.sh[0m
+[0;1;32mme@box[0m:[0;1;34m~/app[0m$ cat notes.txt
+line 1: the quick brown fox jumps over the lazy dog
+line 2: the quick brown fox jumps over the lazy dog
+line 3: the quick brown fox jumps over the lazy dog
+line 4: the quick brown fox jumps over the lazy dog
+line 5: the quick brown fox jumps over the lazy dog
+line 6: the quick brown fox jumps over the lazy dog
+line 7: the quick brown fox jumps over the lazy dog
+line 8: the quick brown fox jumps over the lazy dog
+line 9: the quick brown fox jumps over the lazy dog
+line 10: the quick brown fox jumps over the lazy dog
+line 11: the quick brown fox jumps over the lazy dog
+line 12: the quick brown fox jumps over the lazy dog
+line 13: the quick brown fox jumps over the lazy dog
+line 14: the quick brown fox jumps over the lazy dog
+line 15: the quick brown fox jumps over the lazy dog
+line 16: the quick brown fox jumps over the lazy dog
+line 17: the quick brown fox jumps over the lazy dog
+line 18: the quick brown fox jumps over the lazy dog
+line 19: the quick brown fox jumps over the lazy dog
+line 20: the quick brown fox jumps over the lazy dog
+line 21: the quick brown fox jumps over the lazy dog
+line 22: the quick brown fox jumps over the lazy dog
+line 23: the quick brown fox jumps over the lazy dog
+line 24: the quick brown fox jumps over the lazy dog
+line 25: the quick brown fox jumps over the lazy dog
+line 26: the quick[24;19H[20l[?12l[?25h[0m[24;18Hk
+1625 80 24 1677
+7[0;1;32mme@box[0m:[0;1;34m~/app[0m$ ls
+Cargo.toml  README.md  [0;1;34msrc[0m  [0;1;34mtarget[0m  [0;1;34mtests[0m  notes.txt  [0;1;32mrun.sh[0m
+[0;1;32mme@box[0m:[0;1;34m~/app[0m$ cat notes.txt
+line 1: the quick brown fox jumps over the lazy dog
+line 2: the quick brown fox jumps over the lazy dog
+line 3: the quick brown fox jumps over the lazy dog
+line 4: the quick brown fox jumps over the lazy dog
+line 5: the quick brown fox jumps over the lazy dog
+line 6: the quick brown fox jumps over the lazy dog
+line 7: the quick brown fox jumps over the lazy dog
+line 8: the quick brown fox jumps over the lazy dog
+line 9: the quick brown fox jumps over the lazy dog
+line 10: the quick brown fox jumps over the lazy dog
+line 11: the quick brown fox jumps over the lazy dog
+line 12: the quick brown fox jumps over the lazy dog
+line 13: the quick brown fox jumps over the lazy dog
+line 14: the quick brown fox jumps over the lazy dog
+line 15: the quick brown fox jumps over the lazy dog
+line 16: the quick brown fox jumps over the lazy dog
+line 17: the quick brown fox jumps over the lazy dog
+line 18: the quick brown fox jumps over the lazy dog
+line 19: the quick brown fox jumps over the lazy dog
+line 20: the quick brown fox jumps over the lazy dog
+line 21: the quick brown fox jumps over the lazy dog
+line 22: the quick brown fox jumps over the lazy dog
+line 23: the quick brown fox jumps over the lazy dog
+line 24: the quick brown fox jumps over the lazy dog
+line 25: the quick brown fox jumps over the lazy dog
+line 26: the quick brown fox jumps over the lazy dog
+line 27: the quick brown fox [24;30H[20l[?12l[?25h[0m[24;29H 
+1690 80 24 1742
+7[0;1;32mme@box[0m:[0;1;34m~/app[0m$ ls
+Cargo.toml  README.md  [0;1;34msrc[0m  [0;1;34mtarget[0m  [0;1;34mtests[0m  notes.txt  [0;1;32mrun.sh[0m
+[0;1;32mme@box[0m:[0;1;34m~/app[0m$ cat notes.txt
+line 1: the quick brown fox jumps over the lazy dog
+line 2: the quick brown fox jumps over the lazy dog
+line 3: the quick brown fox jumps over the lazy dog
+line 4: the quick brown fox jumps over the lazy dog
+line 5: the quick brown fox jumps over the lazy dog
+line 6: the quick brown fox jumps over the lazy dog
+line 7: the quick brown fox jumps over the lazy dog
+line 8: the quick brown fox jumps over the lazy dog
+line 9: the quick brown fox jumps over the lazy dog
+line 10: the quick brown fox jumps over the lazy dog
+line 11: the quick brown fox jumps over the lazy dog
+line 12: the quick brown fox jumps over the lazy dog
+line 13: the quick brown fox jumps over the lazy dog
+line 14: the quick brown fox jumps over the lazy dog
+line 15: the quick brown fox jumps over the lazy dog
+line 16: the quick brown fox jumps over the lazy dog
+line 17: the quick brown fox jumps over the lazy dog
+line 18: the quick brown fox jumps over the lazy dog
+line 19: the quick brown fox jumps over the lazy dog
+line 20: the quick brown fox jumps over the lazy dog
+line 21: the quick brown fox jumps over the lazy dog
+line 22: the quick brown fox jumps over the lazy dog
+line 23: the quick brown fox jumps over the lazy dog
+line 24: the quick brown fox jumps over the lazy dog
+line 25: the quick brown fox jumps over the lazy dog
+line 26: the quick brown fox jumps over the lazy dog
+line 27: the quick brown fox jumps over the lazy dog
+line 28: the quick brown fox jumps over [24;41H[20l[?12l[?25h[0m[24;40H 
+1755 80 24 1807
+7[0;1;32mme@box[0m:[0;1;34m~/app[0m$ ls
+Cargo.toml  README.md  [0;1;34msrc[0m  [0;1;34mtarget[0m  [0;1;34mtests[0m  notes.txt  [0;1;32mrun.sh[0m
+[0;1;32mme@box[0m:[0;1;34m~/app[0m$ cat notes.txt
+line 1: the quick brown fox jumps over the lazy dog
+line 2: the quick brown fox jumps over the lazy dog
+line 3: the quick brown fox jumps over the lazy dog
+line 4: the quick brown fox jumps over the lazy dog
+line 5: the quick brown fox jumps over the lazy dog
+line 6: the quick brown fox jumps over the lazy dog
+line 7: the quick brown fox jumps over the lazy dog
+line 8: the quick brown fox jumps over the lazy dog
+line 9: the quick brown fox jumps over the lazy dog
+line 10: the quick brown fox jumps over the lazy dog
+line 11: the quick brown fox jumps over the lazy dog
+line 12: the quick brown fox jumps over the lazy dog
+line 13: the quick brown fox jumps over the lazy dog
+line 14: the quick brown fox jumps over the lazy dog
+line 15: the quick brown fox jumps over the lazy dog
+line 16: the quick brown fox jumps over the lazy dog
+line 17: the quick brown fox jumps over the lazy dog
+line 18: the quick brown fox jumps over the lazy dog
+line 19: the quick brown fox jumps over the lazy dog
+line 20: the quick brown fox jumps over the lazy dog
+line 21: the quick brown fox jumps over the lazy dog
+line 22: the quick brown fox jumps over the lazy dog
+line 23: the quick brown fox jumps over the lazy dog
+line 24: the quick brown fox jumps over the lazy dog
+line 25: the quick brown fox jumps over the lazy dog
+line 26: the quick brown fox jumps over the lazy dog
+line 27: the quick brown fox jumps over the lazy dog
+line 28: the quick brown fox jumps over the lazy dog
+line 29: the quick brown fox jumps over the lazy do[24;52H[20l[?12l[?25h[0m[24;51Ho
+1820 80 24 1877
+7[0;1;32mme@box[0m:[0;1;34m~/app[0m$ ls
+Cargo.toml  README.md  [0;1;34msrc[0m  [0;1;34mtarget[0m  [0;1;34mtests[0m  notes.txt  [0;1;32mrun.sh[0m
+[0;1;32mme@box[0m:[0;1;34m~/app[0m$ cat notes.txt
+line 1: the quick brown fox jumps over the lazy dog
+line 2: the quick brown fox jumps over the lazy dog
+line 3: the quick brown fox jumps over the lazy dog
+line 4: the quick brown fox jumps over the lazy dog
+line 5: the quick brown fox jumps over the lazy dog
+line 6: the quick brown fox jumps over the lazy dog
+line 7: the quick brown fox jumps over the lazy dog
+line 8: the quick brown fox jumps over the lazy dog
+line 9: the quick brown fox jumps over the lazy dog
+line 10: the quick brown fox jumps over the lazy dog
+line 11: the quick brown fox jumps over the lazy dog
+line 12: the quick brown fox jumps over the lazy dog
+line 13: the quick brown fox jumps over the lazy dog
+line 14: the quick brown fox jumps over the lazy dog
+line 15: the quick brown fox jumps over the lazy dog
+line 16: the quick brown fox jumps over the lazy dog
+line 17: the quick brown fox jumps over the lazy dog
+line 18: the quick brown fox jumps over the lazy dog
+line 19: the quick brown fox jumps over the lazy dog
+line 20: the quick brown fox jumps over the lazy dog
+line 21: the quick brown fox jumps over the lazy dog
+line 22: the quick brown fox jumps over the lazy dog
+line 23: the quick brown fox jumps over the lazy dog
+line 24: the quick brown fox jumps over the lazy dog
+line 25: the quick brown fox jumps over the lazy dog
+line 26: the quick brown fox jumps over the lazy dog
+line 27: the quick brown fox jumps over the lazy dog
+line 28: the quick brown fox jumps over the lazy dog
+line 29: the quick brown fox jumps over the lazy dog
+line 30: the quick brown fox jumps over the lazy dog
+[0;1;32mm[24;2H[20l[?12l[?25h[0;1;32m[24;1Hm
+1855 80 24 1911
+7[0;1;32mme@box[0m:[0;1;34m~/app[0m$ ls
+Cargo.toml  README.md  [0;1;34msrc[0m  [0;1;34mtarget[0m  [0;1;34mtests[0m  notes.txt  [0;1;32mrun.sh[0m
+[0;1;32mme@box[0m:[0;1;34m~/app[0m$ cat notes.txt
+line 1: the quick brown fox jumps over the lazy dog
+line 2: the quick brown fox jumps over the lazy dog
+line 3: the quick brown fox jumps over the lazy dog
+line 4: the quick brown fox jumps over the lazy dog
+line 5: the quick brown fox jumps over the lazy dog
+line 6: the quick brown fox jumps over the lazy dog
+line 7: the quick brown fox jumps over the lazy dog
+line 8: the quick brown fox jumps over the lazy dog
+line 9: the quick brown fox jumps over the lazy dog
+line 10: the quick brown fox jumps over the lazy dog
+line 11: the quick brown fox jumps over the lazy dog
+line 12: the quick brown fox jumps over the lazy dog
+line 13: the quick brown fox jumps over the lazy dog
+line 14: the quick brown fox jumps over the lazy dog
+line 15: the quick brown fox jumps over the lazy dog
+line 16: the quick brown fox jumps over the lazy dog
+line 17: the quick brown fox jumps over the lazy dog
+line 18: the quick brown fox jumps over the lazy dog
+line 19: the quick brown fox jumps over the lazy dog
+line 20: the quick brown fox jumps over the lazy dog
+line 21: the quick brown fox jumps over the lazy dog
+line 22: the quick brown fox jumps over the lazy dog
+line 23: the quick brown fox jumps over the lazy dog
+line 24: the quick brown fox jumps over the lazy dog
+line 25: the quick brown fox jumps over the lazy dog
+line 26: the quick brown fox jumps over the lazy dog
+line 27: the quick brown fox jumps over the lazy dog
+line 28: the quick brown fox jumps over the lazy dog
+line 29: the quick brown fox jumps over the lazy dog
+line 30: the quick brown fox jumps over the lazy dog
+[0;1;32mme@box[0m:[0;1;34m~/app[0m$ echo "[24;21H[20l[?12l[?25h[0m[24;20H"�
+1856 80 24 1912
+7[0;1;32mme@box[0m:[0;1;34m~/app[0m$ ls
+Cargo.toml  README.md  [0;1;34msrc[0m  [0;1;34mtarget[0m  [0;1;34mtests[0m  notes.txt  [0;1;32mrun.sh[0m
+[0;1;32mme@box[0m:[0;1;34m~/app[0m$ cat notes.txt
+line 1: the quick brown fox jumps over the lazy dog
+line 2: the quick brown fox jumps over the lazy dog
+line 3: the quick brown fox jumps over the lazy dog
+line 4: the quick brown fox jumps over the lazy dog
+line 5: the quick brown fox jumps over the lazy dog
+line 6: the quick brown fox jumps over the lazy dog
+line 7: the quick brown fox jumps over the lazy dog
+line 8: the quick brown fox jumps over the lazy dog
+line 9: the quick brown fox jumps over the lazy dog
+line 10: the quick brown fox jumps over the lazy dog
+line 11: the quick brown fox jumps over the lazy dog
+line 12: the quick brown fox jumps over the lazy dog
+line 13: the quick brown fox jumps over the lazy dog
+line 14: the quick brown fox jumps over the lazy dog
+line 15: the quick brown fox jumps over the lazy dog
+line 16: the quick brown fox jumps over the lazy dog
+line 17: the quick brown fox jumps over the lazy dog
+line 18: the quick brown fox jumps over the lazy dog
+line 19: the quick brown fox jumps over the lazy dog
+line 20: the quick brown fox jumps over the lazy dog
+line 21: the quick brown fox jumps over the lazy dog
+line 22: the quick brown fox jumps over the lazy dog
+line 23: the quick brown fox jumps over the lazy dog
+line 24: the quick brown fox jumps over the lazy dog
+line 25: the quick brown fox jumps over the lazy dog
+line 26: the quick brown fox jumps over the lazy dog
+line 27: the quick brown fox jumps over the lazy dog
+line 28: the quick brown fox jumps over the lazy dog
+line 29: the quick brown fox jumps over the lazy dog
+line 30: the quick brown fox jumps over the lazy dog
+[0;1;32mme@box[0m:[0;1;34m~/app[0m$ echo "[24;21H[20l[?12l[?25h[0m[24;20H"�
+1858 80 24 1916
+7[0;1;32mme@box[0m:[0;1;34m~/app[0m$ ls
+Cargo.toml  README.md  [0;1;34msrc[0m  [0;1;34mtarget[0m  [0;1;34mtests[0m  notes.txt  [0;1;32mrun.sh[0m
+[0;1;32mme@box[0m:[0;1;34m~/app[0m$ cat notes.txt
+line 1: the quick brown fox jumps over the lazy dog
+line 2: the quick brown fox jumps over the lazy dog
+line 3: the quick brown fox jumps over the lazy dog
+line 4: the quick brown fox jumps over the lazy dog
+line 5: the quick brown fox jumps over the lazy dog
+line 6: the quick brown fox jumps over the lazy dog
+line 7: the quick brown fox jumps over the lazy dog
+line 8: the quick brown fox jumps over the lazy dog
+line 9: the quick brown fox jumps over the lazy dog
+line 10: the quick brown fox jumps over the lazy dog
+line 11: the quick brown fox jumps over the lazy dog
+line 12: the quick brown fox jumps over the lazy dog
+line 13: the quick brown fox jumps over the lazy dog
+line 14: the quick brown fox jumps over the lazy dog
+line 15: the quick brown fox jumps over the lazy dog
+line 16: the quick brown fox jumps over the lazy dog
+line 17: the quick brown fox jumps over the lazy dog
+line 18: the quick brown fox jumps over the lazy dog
+line 19: the quick brown fox jumps over the lazy dog
+line 20: the quick brown fox jumps over the lazy dog
+line 21: the quick brown fox jumps over the lazy dog
+line 22: the quick brown fox jumps over the lazy dog
+line 23: the quick brown fox jumps over the lazy dog
+line 24: the quick brown fox jumps over the lazy dog
+line 25: the quick brown fox jumps over the lazy dog
+line 26: the quick brown fox jumps over the lazy dog
+line 27: the quick brown fox jumps over the lazy dog
+line 28: the quick brown fox jumps over the lazy dog
+line 29: the quick brown fox jumps over the lazy dog
+line 30: the quick brown fox jumps over the lazy dog
+[0;1;32mme@box[0m:[0;1;34m~/app[0m$ echo "가[24;23H[20l[?12l[?25h[0m[24;21H가�
+1859 80 24 1917
+7[0;1;32mme@box[0m:[0;1;34m~/app[0m$ ls
+Cargo.toml  README.md  [0;1;34msrc[0m  [0;1;34mtarget[0m  [0;1;34mtests[0m  notes.txt  [0;1;32mrun.sh[0m
+[0;1;32mme@box[0m:[0;1;34m~/app[0m$ cat notes.txt
+line 1: the quick brown fox jumps over the lazy dog
+line 2: the quick brown fox jumps over the lazy dog
+line 3: the quick brown fox jumps over the lazy dog
+line 4: the quick brown fox jumps over the lazy dog
+line 5: the quick brown fox jumps over the lazy dog
+line 6: the quick brown fox jumps over the lazy dog
+line 7: the quick brown fox jumps over the lazy dog
+line 8: the quick brown fox jumps over the lazy dog
+line 9: the quick brown fox jumps over the lazy dog
+line 10: the quick brown fox jumps over the lazy dog
+line 11: the quick brown fox jumps over the lazy dog
+line 12: the quick brown fox jumps over the lazy dog
+line 13: the quick brown fox jumps over the lazy dog
+line 14: the quick brown fox jumps over the lazy dog
+line 15: the quick brown fox jumps over the lazy dog
+line 16: the quick brown fox jumps over the lazy dog
+line 17: the quick brown fox jumps over the lazy dog
+line 18: the quick brown fox jumps over the lazy dog
+line 19: the quick brown fox jumps over the lazy dog
+line 20: the quick brown fox jumps over the lazy dog
+line 21: the quick brown fox jumps over the lazy dog
+line 22: the quick brown fox jumps over the lazy dog
+line 23: the quick brown fox jumps over the lazy dog
+line 24: the quick brown fox jumps over the lazy dog
+line 25: the quick brown fox jumps over the lazy dog
+line 26: the quick brown fox jumps over the lazy dog
+line 27: the quick brown fox jumps over the lazy dog
+line 28: the quick brown fox jumps over the lazy dog
+line 29: the quick brown fox jumps over the lazy dog
+line 30: the quick brown fox jumps over the lazy dog
+[0;1;32mme@box[0m:[0;1;34m~/app[0m$ echo "가[24;23H[20l[?12l[?25h[0m[24;21H가�
+1861 80 24 1919
+7[0;1;32mme@box[0m:[0;1;34m~/app[0m$ ls
+Cargo.toml  README.md  [0;1;34msrc[0m  [0;1;34mtarget[0m  [0;1;34mtests[0m  notes.txt  [0;1;32mrun.sh[0m
+[0;1;32mme@box[0m:[0;1;34m~/app[0m$ cat notes.txt
+line 1: the quick brown fox jumps over the lazy dog
+line 2: the quick brown fox jumps over the lazy dog
+line 3: the quick brown fox jumps over the lazy dog
+line 4: the quick brown fox jumps over the lazy dog
+line 5: the quick brown fox jumps over the lazy dog
+line 6: the quick brown fox jumps over the lazy dog
+line 7: the quick brown fox jumps over the lazy dog
+line 8: the quick brown fox jumps over the lazy dog
+line 9: the quick brown fox jumps over the lazy dog
+line 10: the quick brown fox jumps over the lazy dog
+line 11: the quick brown fox jumps over the lazy dog
+line 12: the quick brown fox jumps over the lazy dog
+line 13: the quick brown fox jumps over the lazy dog
+line 14: the quick brown fox jumps over the lazy dog
+line 15: the quick brown fox jumps over the lazy dog
+line 16: the quick brown fox jumps over the lazy dog
+line 17: the quick brown fox jumps over the lazy dog
+line 18: the quick brown fox jumps over the lazy dog
+line 19: the quick brown fox jumps over the lazy dog
+line 20: the quick brown fox jumps over the lazy dog
+line 21: the quick brown fox jumps over the lazy dog
+line 22: the quick brown fox jumps over the lazy dog
+line 23: the quick brown fox jumps over the lazy dog
+line 24: the quick brown fox jumps over the lazy dog
+line 25: the quick brown fox jumps over the lazy dog
+line 26: the quick brown fox jumps over the lazy dog
+line 27: the quick brown fox jumps over the lazy dog
+line 28: the quick brown fox jumps over the lazy dog
+line 29: the quick brown fox jumps over the lazy dog
+line 30: the quick brown fox jumps over the lazy dog
+[0;1;32mme@box[0m:[0;1;34m~/app[0m$ echo "가나[24;25H[20l[?12l[?25h[0m[24;23H나�
+1862 80 24 1920
+7[0;1;32mme@box[0m:[0;1;34m~/app[0m$ ls
+Cargo.toml  README.md  [0;1;34msrc[0m  [0;1;34mtarget[0m  [0;1;34mtests[0m  notes.txt  [0;1;32mrun.sh[0m
+[0;1;32mme@box[0m:[0;1;34m~/app[0m$ cat notes.txt
+line 1: the quick brown fox jumps over the lazy dog
+line 2: the quick brown fox jumps over the lazy dog
+line 3: the quick brown fox jumps over the lazy dog
+line 4: the quick brown fox jumps over the lazy dog
+line 5: the quick brown fox jumps over the lazy dog
+line 6: the quick brown fox jumps over the lazy dog
+line 7: the quick brown fox jumps over the lazy dog
+line 8: the quick brown fox jumps over the lazy dog
+line 9: the quick brown fox jumps over the lazy dog
+line 10: the quick brown fox jumps over the lazy dog
+line 11: the quick brown fox jumps over the lazy dog
+line 12: the quick brown fox jumps over the lazy dog
+line 13: the quick brown fox jumps over the lazy dog
+line 14: the quick brown fox jumps over the lazy dog
+line 15: the quick brown fox jumps over the lazy dog
+line 16: the quick brown fox jumps over the lazy dog
+line 17: the quick brown fox jumps over the lazy dog
+line 18: the quick brown fox jumps over the lazy dog
+line 19: the quick brown fox jumps over the lazy dog
+line 20: the quick brown fox jumps over the lazy dog
+line 21: the quick brown fox jumps over the lazy dog
+line 22: the quick brown fox jumps over the lazy dog
+line 23: the quick brown fox jumps over the lazy dog
+line 24: the quick brown fox jumps over the lazy dog
+line 25: the quick brown fox jumps over the lazy dog
+line 26: the quick brown fox jumps over the lazy dog
+line 27: the quick brown fox jumps over the lazy dog
+line 28: the quick brown fox jumps over the lazy dog
+line 29: the quick brown fox jumps over the lazy dog
+line 30: the quick brown fox jumps over the lazy dog
+[0;1;32mme@box[0m:[0;1;34m~/app[0m$ echo "가나[24;25H[20l[?12l[?25h[0m[24;23H나�
+1865 80 24 1921
+7[0;1;32mme@box[0m:[0;1;34m~/app[0m$ ls
+Cargo.toml  README.md  [0;1;34msrc[0m  [0;1;34mtarget[0m  [0;1;34mtests[0m  notes.txt  [0;1;32mrun.sh[0m
+[0;1;32mme@box[0m:[0;1;34m~/app[0m$ cat notes.txt
+line 1: the quick brown fox jumps over the lazy dog
+line 2: the quick brown fox jumps over the lazy dog
+line 3: the quick brown fox jumps over the lazy dog
+line 4: the quick brown fox jumps over the lazy dog
+line 5: the quick brown fox jumps over the lazy dog
+line 6: the quick brown fox jumps over the lazy dog
+line 7: the quick brown fox jumps over the lazy dog
+line 8: the quick brown fox jumps over the lazy dog
+line 9: the quick brown fox jumps over the lazy dog
+line 10: the quick brown fox jumps over the lazy dog
+line 11: the quick brown fox jumps over the lazy dog
+line 12: the quick brown fox jumps over the lazy dog
+line 13: the quick brown fox jumps over the lazy dog
+line 14: the quick brown fox jumps over the lazy dog
+line 15: the quick brown fox jumps over the lazy dog
+line 16: the quick brown fox jumps over the lazy dog
+line 17: the quick brown fox jumps over the lazy dog
+line 18: the quick brown fox jumps over the lazy dog
+line 19: the quick brown fox jumps over the lazy dog
+line 20: the quick brown fox jumps over the lazy dog
+line 21: the quick brown fox jumps over the lazy dog
+line 22: the quick brown fox jumps over the lazy dog
+line 23: the quick brown fox jumps over the lazy dog
+line 24: the quick brown fox jumps over the lazy dog
+line 25: the quick brown fox jumps over the lazy dog
+line 26: the quick brown fox jumps over the lazy dog
+line 27: the quick brown fox jumps over the lazy dog
+line 28: the quick brown fox jumps over the lazy dog
+line 29: the quick brown fox jumps over the lazy dog
+line 30: the quick brown fox jumps over the lazy dog
+[0;1;32mme@box[0m:[0;1;34m~/app[0m$ echo "가나다 [24;28H[20l[?12l[?25h[0m[24;27H �
+1866 80 24 1922
+7[0;1;32mme@box[0m:[0;1;34m~/app[0m$ ls
+Cargo.toml  README.md  [0;1;34msrc[0m  [0;1;34mtarget[0m  [0;1;34mtests[0m  notes.txt  [0;1;32mrun.sh[0m
+[0;1;32mme@box[0m:[0;1;34m~/app[0m$ cat notes.txt
+line 1: the quick brown fox jumps over the lazy dog
+line 2: the quick brown fox jumps over the lazy dog
+line 3: the quick brown fox jumps over the lazy dog
+line 4: the quick brown fox jumps over the lazy dog
+line 5: the quick brown fox jumps over the lazy dog
+line 6: the quick brown fox jumps over the lazy dog
+line 7: the quick brown fox jumps over the lazy dog
+line 8: the quick brown fox jumps over the lazy dog
+line 9: the quick brown fox jumps over the lazy dog
+line 10: the quick brown fox jumps over the lazy dog
+line 11: the quick brown fox jumps over the lazy dog
+line 12: the quick brown fox jumps over the lazy dog
+line 13: the quick brown fox jumps over the lazy dog
+line 14: the quick brown fox jumps over the lazy dog
+line 15: the quick brown fox jumps over the lazy dog
+line 16: the quick brown fox jumps over the lazy dog
+line 17: the quick brown fox jumps over the lazy dog
+line 18: the quick brown fox jumps over the lazy dog
+line 19: the quick brown fox jumps over the lazy dog
+line 20: the quick brown fox jumps over the lazy dog
+line 21: the quick brown fox jumps over the lazy dog
+line 22: the quick brown fox jumps over the lazy dog
+line 23: the quick brown fox jumps over the lazy dog
+line 24: the quick brown fox jumps over the lazy dog
+line 25: the quick brown fox jumps over the lazy dog
+line 26: the quick brown fox jumps over the lazy dog
+line 27: the quick brown fox jumps over the lazy dog
+line 28: the quick brown fox jumps over the lazy dog
+line 29: the quick brown fox jumps over the lazy dog
+line 30: the quick brown fox jumps over the lazy dog
+[0;1;32mme@box[0m:[0;1;34m~/app[0m$ echo "가나다 [24;28H[20l[?12l[?25h[0m[24;27H �
+1868 80 24 1926
+7[0;1;32mme@box[0m:[0;1;34m~/app[0m$ ls
+Cargo.toml  README.md  [0;1;34msrc[0m  [0;1;34mtarget[0m  [0;1;34mtests[0m  notes.txt  [0;1;32mrun.sh[0m
+[0;1;32mme@box[0m:[0;1;34m~/app[0m$ cat notes.txt
+line 1: the quick brown fox jumps over the lazy dog
+line 2: the quick brown fox jumps over the lazy dog
+line 3: the quick brown fox jumps over the lazy dog
+line 4: the quick brown fox jumps over the lazy dog
+line 5: the quick brown fox jumps over the lazy dog
+line 6: the quick brown fox jumps over the lazy dog
+line 7: the quick brown fox jumps over the lazy dog
+line 8: the quick brown fox jumps over the lazy dog
+line 9: the quick brown fox jumps over the lazy dog
+line 10: the quick brown fox jumps over the lazy dog
+line 11: the quick brown fox jumps over the lazy dog
+line 12: the quick brown fox jumps over the lazy dog
+line 13: the quick brown fox jumps over the lazy dog
+line 14: the quick brown fox jumps over the lazy dog
+line 15: the quick brown fox jumps over the lazy dog
+line 16: the quick brown fox jumps over the lazy dog
+line 17: the quick brown fox jumps over the lazy dog
+line 18: the quick brown fox jumps over the lazy dog
+line 19: the quick brown fox jumps over the lazy dog
+line 20: the quick brown fox jumps over the lazy dog
+line 21: the quick brown fox jumps over the lazy dog
+line 22: the quick brown fox jumps over the lazy dog
+line 23: the quick brown fox jumps over the lazy dog
+line 24: the quick brown fox jumps over the lazy dog
+line 25: the quick brown fox jumps over the lazy dog
+line 26: the quick brown fox jumps over the lazy dog
+line 27: the quick brown fox jumps over the lazy dog
+line 28: the quick brown fox jumps over the lazy dog
+line 29: the quick brown fox jumps over the lazy dog
+line 30: the quick brown fox jumps over the lazy dog
+[0;1;32mme@box[0m:[0;1;34m~/app[0m$ echo "가나다 한[24;30H[20l[?12l[?25h[0m[24;28H한�
+1869 80 24 1927
+7[0;1;32mme@box[0m:[0;1;34m~/app[0m$ ls
+Cargo.toml  README.md  [0;1;34msrc[0m  [0;1;34mtarget[0m  [0;1;34mtests[0m  notes.txt  [0;1;32mrun.sh[0m
+[0;1;32mme@box[0m:[0;1;34m~/app[0m$ cat notes.txt
+line 1: the quick brown fox jumps over the lazy dog
+line 2: the quick brown fox jumps over the lazy dog
+line 3: the quick brown fox jumps over the lazy dog
+line 4: the quick brown fox jumps over the lazy dog
+line 5: the quick brown fox jumps over the lazy dog
+line 6: the quick brown fox jumps over the lazy dog
+line 7: the quick brown fox jumps over the lazy dog
+line 8: the quick brown fox jumps over the lazy dog
+line 9: the quick brown fox jumps over the lazy dog
+line 10: the quick brown fox jumps over the lazy dog
+line 11: the quick brown fox jumps over the lazy dog
+line 12: the quick brown fox jumps over the lazy dog
+line 13: the quick brown fox jumps over the lazy dog
+line 14: the quick brown fox jumps over the lazy dog
+line 15: the quick brown fox jumps over the lazy dog
+line 16: the quick brown fox jumps over the lazy dog
+line 17: the quick brown fox jumps over the lazy dog
+line 18: the quick brown fox jumps over the lazy dog
+line 19: the quick brown fox jumps over the lazy dog
+line 20: the quick brown fox jumps over the lazy dog
+line 21: the quick brown fox jumps over the lazy dog
+line 22: the quick brown fox jumps over the lazy dog
+line 23: the quick brown fox jumps over the lazy dog
+line 24: the quick brown fox jumps over the lazy dog
+line 25: the quick brown fox jumps over the lazy dog
+line 26: the quick brown fox jumps over the lazy dog
+line 27: the quick brown fox jumps over the lazy dog
+line 28: the quick brown fox jumps over the lazy dog
+line 29: the quick brown fox jumps over the lazy dog
+line 30: the quick brown fox jumps over the lazy dog
+[0;1;32mme@box[0m:[0;1;34m~/app[0m$ echo "가나다 한[24;30H[20l[?12l[?25h[0m[24;28H한�
+1872 80 24 1928
+7[0;1;32mme@box[0m:[0;1;34m~/app[0m$ ls
+Cargo.toml  README.md  [0;1;34msrc[0m  [0;1;34mtarget[0m  [0;1;34mtests[0m  notes.txt  [0;1;32mrun.sh[0m
+[0;1;32mme@box[0m:[0;1;34m~/app[0m$ cat notes.txt
+line 1: the quick brown fox jumps over the lazy dog
+line 2: the quick brown fox jumps over the lazy dog
+line 3: the quick brown fox jumps over the lazy dog
+line 4: the quick brown fox jumps over the lazy dog
+line 5: the quick brown fox jumps over the lazy dog
+line 6: the quick brown fox jumps over the lazy dog
+line 7: the quick brown fox jumps over the lazy dog
+line 8: the quick brown fox jumps over the lazy dog
+line 9: the quick brown fox jumps over the lazy dog
+line 10: the quick brown fox jumps over the lazy dog
+line 11: the quick brown fox jumps over the lazy dog
+line 12: the quick brown fox jumps over the lazy dog
+line 13: the quick brown fox jumps over the lazy dog
+line 14: the quick brown fox jumps over the lazy dog
+line 15: the quick brown fox jumps over the lazy dog
+line 16: the quick brown fox jumps over the lazy dog
+line 17: the quick brown fox jumps over the lazy dog
+line 18: the quick brown fox jumps over the lazy dog
+line 19: the quick brown fox jumps over the lazy dog
+line 20: the quick brown fox jumps over the lazy dog
+line 21: the quick brown fox jumps over the lazy dog
+line 22: the quick brown fox jumps over the lazy dog
+line 23: the quick brown fox jumps over the lazy dog
+line 24: the quick brown fox jumps over the lazy dog
+line 25: the quick brown fox jumps over the lazy dog
+line 26: the quick brown fox jumps over the lazy dog
+line 27: the quick brown fox jumps over the lazy dog
+line 28: the quick brown fox jumps over the lazy dog
+line 29: the quick brown fox jumps over the lazy dog
+line 30: the quick brown fox jumps over the lazy dog
+[0;1;32mme@box[0m:[0;1;34m~/app[0m$ echo "가나다 한글 [24;33H[20l[?12l[?25h[0m[24;32H �
+1873 80 24 1929
+7[0;1;32mme@box[0m:[0;1;34m~/app[0m$ ls
+Cargo.toml  README.md  [0;1;34msrc[0m  [0;1;34mtarget[0m  [0;1;34mtests[0m  notes.txt  [0;1;32mrun.sh[0m
+[0;1;32mme@box[0m:[0;1;34m~/app[0m$ cat notes.txt
+line 1: the quick brown fox jumps over the lazy dog
+line 2: the quick brown fox jumps over the lazy dog
+line 3: the quick brown fox jumps over the lazy dog
+line 4: the quick brown fox jumps over the lazy dog
+line 5: the quick brown fox jumps over the lazy dog
+line 6: the quick brown fox jumps over the lazy dog
+line 7: the quick brown fox jumps over the lazy dog
+line 8: the quick brown fox jumps over the lazy dog
+line 9: the quick brown fox jumps over the lazy dog
+line 10: the quick brown fox jumps over the lazy dog
+line 11: the quick brown fox jumps over the lazy dog
+line 12: the quick brown fox jumps over the lazy dog
+line 13: the quick brown fox jumps over the lazy dog
+line 14: the quick brown fox jumps over the lazy dog
+line 15: the quick brown fox jumps over the lazy dog
+line 16: the quick brown fox jumps over the lazy dog
+line 17: the quick brown fox jumps over the lazy dog
+line 18: the quick brown fox jumps over the lazy dog
+line 19: the quick brown fox jumps over the lazy dog
+line 20: the quick brown fox jumps over the lazy dog
+line 21: the quick brown fox jumps over the lazy dog
+line 22: the quick brown fox jumps over the lazy dog
+line 23: the quick brown fox jumps over the lazy dog
+line 24: the quick brown fox jumps over the lazy dog
+line 25: the quick brown fox jumps over the lazy dog
+line 26: the quick brown fox jumps over the lazy dog
+line 27: the quick brown fox jumps over the lazy dog
+line 28: the quick brown fox jumps over the lazy dog
+line 29: the quick brown fox jumps over the lazy dog
+line 30: the quick brown fox jumps over the lazy dog
+[0;1;32mme@box[0m:[0;1;34m~/app[0m$ echo "가나다 한글 [24;33H[20l[?12l[?25h[0m[24;32H �
+1885 80 24 1944
+7[0;1;32mme@box[0m:[0;1;34m~/app[0m$ ls
+Cargo.toml  README.md  [0;1;34msrc[0m  [0;1;34mtarget[0m  [0;1;34mtests[0m  notes.txt  [0;1;32mrun.sh[0m
+[0;1;32mme@box[0m:[0;1;34m~/app[0m$ cat notes.txt
+line 1: the quick brown fox jumps over the lazy dog
+line 2: the quick brown fox jumps over the lazy dog
+line 3: the quick brown fox jumps over the lazy dog
+line 4: the quick brown fox jumps over the lazy dog
+line 5: the quick brown fox jumps over the lazy dog
+line 6: the quick brown fox jumps over the lazy dog
+line 7: the quick brown fox jumps over the lazy dog
+line 8: the quick brown fox jumps over the lazy dog
+line 9: the quick brown fox jumps over the lazy dog
+line 10: the quick brown fox jumps over the lazy dog
+line 11: the quick brown fox jumps over the lazy dog
+line 12: the quick brown fox jumps over the lazy dog
+line 13: the quick brown fox jumps over the lazy dog
+line 14: the quick brown fox jumps over the lazy dog
+line 15: the quick brown fox jumps over the lazy dog
+line 16: the quick brown fox jumps over the lazy dog
+line 17: the quick brown fox jumps over the lazy dog
+line 18: the quick brown fox jumps over the lazy dog
+line 19: the quick brown fox jumps over the lazy dog
+line 20: the quick brown fox jumps over the lazy dog
+line 21: the quick brown fox jumps over the lazy dog
+line 22: the quick brown fox jumps over the lazy dog
+line 23: the quick brown fox jumps over the lazy dog
+line 24: the quick brown fox jumps over the lazy dog
+line 25: the quick brown fox jumps over the lazy dog
+line 26: the quick brown fox jumps over the lazy dog
+line 27: the quick brown fox jumps over the lazy dog
+line 28: the quick brown fox jumps over the lazy dog
+line 29: the quick brown fox jumps over the lazy dog
+line 30: the quick brown fox jumps over the lazy dog
+[0;1;32mme@box[0m:[0;1;34m~/app[0m$ echo "가나다 한글 테스트 😀[24;42H[20l[?12l[?25h[0m[24;40H😀
+1950 80 24 2006
+7[0;1;32mme@box[0m:[0;1;34m~/app[0m$ ls
+Cargo.toml  README.md  [0;1;34msrc[0m  [0;1;34mtarget[0m  [0;1;34mtests[0m  notes.txt  [0;1;32mrun.sh[0m
+[0;1;32mme@box[0m:[0;1;34m~/app[0m$ cat notes.txt
+line 1: the quick brown fox jumps over the lazy dog
+line 2: the quick brown fox jumps over the lazy dog
+line 3: the quick brown fox jumps over the lazy dog
+line 4: the quick brown fox jumps over the lazy dog
+line 5: the quick brown fox jumps over the lazy dog
+line 6: the quick brown fox jumps over the lazy dog
+line 7: the quick brown fox jumps over the lazy dog
+line 8: the quick brown fox jumps over the lazy dog
+line 9: the quick brown fox jumps over the lazy dog
+line 10: the quick brown fox jumps over the lazy dog
+line 11: the quick brown fox jumps over the lazy dog
+line 12: the quick brown fox jumps over the lazy dog
+line 13: the quick brown fox jumps over the lazy dog
+line 14: the quick brown fox jumps over the lazy dog
+line 15: the quick brown fox jumps over the lazy dog
+line 16: the quick brown fox jumps over the lazy dog
+line 17: the quick brown fox jumps over the lazy dog
+line 18: the quick brown fox jumps over the lazy dog
+line 19: the quick brown fox jumps over the lazy dog
+line 20: the quick brown fox jumps over the lazy dog
+line 21: the quick brown fox jumps over the lazy dog
+line 22: the quick brown fox jumps over the lazy dog
+line 23: the quick brown fox jumps over the lazy dog
+line 24: the quick brown fox jumps over the lazy dog
+line 25: the quick brown fox jumps over the lazy dog
+line 26: the quick brown fox jumps over the lazy dog
+line 27: the quick brown fox jumps over the lazy dog
+line 28: the quick brown fox jumps over the lazy dog
+line 29: the quick brown fox jumps over the lazy dog
+line 30: the quick brown fox jumps over the lazy dog
+[0;1;32mme@box[0m:[0;1;34m~/app[0m$ echo "가나다 한글 테스트 😀 done"
+가나다 한글 테스트 😀 done
+[0;1;32mme@box[0m:[24;8H[20l[?12l[?25h[0m[24;7H:
+2015 80 24 2075
+7[0;1;32mme@box[0m:[0;1;34m~/app[0m$ ls
+Cargo.toml  README.md  [0;1;34msrc[0m  [0;1;34mtarget[0m  [0;1;34mtests[0m  notes.txt  [0;1;32mrun.sh[0m
+[0;1;32mme@box[0m:[0;1;34m~/app[0m$ cat notes.txt
+line 1: the quick brown fox jumps over the lazy dog
+line 2: the quick brown fox jumps over the lazy dog
+line 3: the quick brown fox jumps over the lazy dog
+line 4: the quick brown fox jumps over the lazy dog
+line 5: the quick brown fox jumps over the lazy dog
+line 6: the quick brown fox jumps over the lazy dog
+line 7: the quick brown fox jumps over the lazy dog
+line 8: the quick brown fox jumps over the lazy dog
+line 9: the quick brown fox jumps over the lazy dog
+line 10: the quick brown fox jumps over the lazy dog
+line 11: the quick brown fox jumps over the lazy dog
+line 12: the quick brown fox jumps over the lazy dog
+line 13: the quick brown fox jumps over the lazy dog
+line 14: the quick brown fox jumps over the lazy dog
+line 15: the quick brown fox jumps over the lazy dog
+line 16: the quick brown fox jumps over the lazy dog
+line 17: the quick brown fox jumps over the lazy dog
+line 18: the quick brown fox jumps over the lazy dog
+line 19: the quick brown fox jumps over the lazy dog
+line 20: the quick brown fox jumps over the lazy dog
+line 21: the quick brown fox jumps over the lazy dog
+line 22: the quick brown fox jumps over the lazy dog
+line 23: the quick brown fox jumps over the lazy dog
+line 24: the quick brown fox jumps over the lazy dog
+line 25: the quick brown fox jumps over the lazy dog
+line 26: the quick brown fox jumps over the lazy dog
+line 27: the quick brown fox jumps over the lazy dog
+line 28: the quick brown fox jumps over the lazy dog
+line 29: the quick brown fox jumps over the lazy dog
+line 30: the quick brown fox jumps over the lazy dog
+[0;1;32mme@box[0m:[0;1;34m~/app[0m$ echo "가나다 한글 테스트 😀 done"
+가나다 한글 테스트 😀 done
+[0;1;32mme@box[0m:[0;1;34m~/app[0m$ git status
+On branch main
+Changes not staged f[24;21H[20l[?12l[?25h[0m[24;20Hf
+2080 80 24 2134
+7[0;1;32mme@box[0m:[0;1;34m~/app[0m$ ls
+Cargo.toml  README.md  [0;1;34msrc[0m  [0;1;34mtarget[0m  [0;1;34mtests[0m  notes.txt  [0;1;32mrun.sh[0m
+[0;1;32mme@box[0m:[0;1;34m~/app[0m$ cat notes.txt
+line 1: the quick brown fox jumps over the lazy dog
+line 2: the quick brown fox jumps over the lazy dog
+line 3: the quick brown fox jumps over the lazy dog
+line 4: the quick brown fox jumps over the lazy dog
+line 5: the quick brown fox jumps over the lazy dog
+line 6: the quick brown fox jumps over the lazy dog
+line 7: the quick brown fox jumps over the lazy dog
+line 8: the quick brown fox jumps over the lazy dog
+line 9: the quick brown fox jumps over the lazy dog
+line 10: the quick brown fox jumps over the lazy dog
+line 11: the quick brown fox jumps over the lazy dog
+line 12: the quick brown fox jumps over the lazy dog
+line 13: the quick brown fox jumps over the lazy dog
+line 14: the quick brown fox jumps over the lazy dog
+line 15: the quick brown fox jumps over the lazy dog
+line 16: the quick brown fox jumps over the lazy dog
+line 17: the quick brown fox jumps over the lazy dog
+line 18: the quick brown fox jumps over the lazy dog
+line 19: the quick brown fox jumps over the lazy dog
+line 20: the quick brown fox jumps over the lazy dog
+line 21: the quick brown fox jumps over the lazy dog
+line 22: the quick brown fox jumps over the lazy dog
+line 23: the quick brown fox jumps over the lazy dog
+line 24: the quick brown fox jumps over the lazy dog
+line 25: the quick brown fox jumps over the lazy dog
+line 26: the quick brown fox jumps over the lazy dog
+line 27: the quick brown fox jumps over the lazy dog
+line 28: the quick brown fox jumps over the lazy dog
+line 29: the quick brown fox jumps over the lazy dog
+line 30: the quick brown fox jumps over the lazy dog
+[0;1;32mme@box[0m:[0;1;34m~/app[0m$ echo "가나다 한글 테스트 😀 done"
+가나다 한글 테스트 😀 done
+[0;1;32mme@box[0m:[0;1;34m~/app[0m$ git status
+On branch main
+Changes not staged for commit:
+[9G[0;31mmodified:   src/main.rs[0m
+
+[0;1;32mme@box[24;7H[20l[?12l[?25h[0m
+2099 80 24 2169
+7[0;1;32mme@box[0m:[0;1;34m~/app[0m$ ls
+Cargo.toml  README.md  [0;1;34msrc[0m  [0;1;34mtarget[0m  [0;1;34mtests[0m  notes.txt  [0;1;32mrun.sh[0m
+[0;1;32mme@box[0m:[0;1;34m~/app[0m$ cat notes.txt
+line 1: the quick brown fox jumps over the lazy dog
+line 2: the quick brown fox jumps over the lazy dog
+line 3: the quick brown fox jumps over the lazy dog
+line 4: the quick brown fox jumps over the lazy dog
+line 5: the quick brown fox jumps over the lazy dog
+line 6: the quick brown fox jumps over the lazy dog
+line 7: the quick brown fox jumps over the lazy dog
+line 8: the quick brown fox jumps over the lazy dog
+line 9: the quick brown fox jumps over the lazy dog
+line 10: the quick brown fox jumps over the lazy dog
+line 11: the quick brown fox jumps over the lazy dog
+line 12: the quick brown fox jumps over the lazy dog
+line 13: the quick brown fox jumps over the lazy dog
+line 14: the quick brown fox jumps over the lazy dog
+line 15: the quick brown fox jumps over the lazy dog
+line 16: the quick brown fox jumps over the lazy dog
+line 17: the quick brown fox jumps over the lazy dog
+line 18: the quick brown fox jumps over the lazy dog
+line 19: the quick brown fox jumps over the lazy dog
+line 20: the quick brown fox jumps over the lazy dog
+line 21: the quick brown fox jumps over the lazy dog
+line 22: the quick brown fox jumps over the lazy dog
+line 23: the quick brown fox jumps over the lazy dog
+line 24: the quick brown fox jumps over the lazy dog
+line 25: the quick brown fox jumps over the lazy dog
+line 26: the quick brown fox jumps over the lazy dog
+line 27: the quick brown fox jumps over the lazy dog
+line 28: the quick brown fox jumps over the lazy dog
+line 29: the quick brown fox jumps over the lazy dog
+line 30: the quick brown fox jumps over the lazy dog
+[0;1;32mme@box[0m:[0;1;34m~/app[0m$ echo "가나다 한글 테스트 😀 done"
+가나다 한글 테스트 😀 done
+[0;1;32mme@box[0m:[0;1;34m~/app[0m$ git status
+On branch main
+Changes not staged for commit:
+[9G[0;31mmodified:   src/main.rs[0m
+
+[0;1;32mme@box[0m:[0;1;34m~/app[0m$ [24;15H[20l[?12l[?25h[0m[24;14H 
