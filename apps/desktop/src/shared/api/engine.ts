@@ -1,4 +1,4 @@
-import { Channel, invoke } from '@tauri-apps/api/core'
+import { Channel, convertFileSrc, invoke } from '@tauri-apps/api/core'
 import { z } from 'zod'
 import { protocol } from './protocol.gen.ts'
 
@@ -43,6 +43,13 @@ export const methods = {
   'session.write': { params: types.write_session, result: types.done },
   'session.resize': { params: types.resize_session, result: types.done },
   'session.kill': { params: types.session_ref, result: types.done },
+  'file.read': { params: types.read_file, result: types.file_text },
+  'file.write': { params: types.write_file, result: types.file_version },
+  'git.show': { params: types.show_file, result: types.file_text },
+  'file.readRange': { params: types.read_range, result: types.file_range },
+  'directory.create': { params: types.create_directory, result: types.done },
+  'entry.rename': { params: types.rename_entry, result: types.done },
+  'entry.delete': { params: types.delete_entry, result: types.done },
   shutdown: { params: types.shutdown, result: types.done },
 } as const
 
@@ -53,6 +60,7 @@ export type Project = z.infer<typeof types.project>
 export type Repository = z.infer<typeof types.repository>
 export type DirectoryEntry = z.infer<typeof types.directory_entry>
 export type ChangedPath = z.infer<typeof types.changed_path>
+export type FileText = z.infer<typeof types.file_text>
 export type EngineErrorCode = z.infer<typeof types.engine_error>['code']
 export type SessionInfo = z.infer<typeof types.session_info>
 export type EngineEvent = z.infer<typeof types.event>
@@ -169,6 +177,117 @@ export function listDirectory(
   path: string,
 ): Promise<DirectoryEntry[]> {
   return request('directory.list', { worktree, path })
+}
+
+/**
+ * Reads the text of a file of an open worktree, byte for byte, and its
+ * version.
+ *
+ * @returns The text and the version. Throws `notText` for a file that is not
+ *   text, `tooLarge` for a file of more than 4 MiB, and `notFound` for a path
+ *   that does not exist.
+ */
+export function readFile(worktree: string, path: string): Promise<FileText> {
+  return request('file.read', { worktree, path })
+}
+
+/**
+ * Writes the text of a file of an open worktree. With `expected`, the version
+ * of the read that the edits started from, it writes only when the file has
+ * that version; with none, it makes a new file.
+ *
+ * @returns The new version. Throws `conflict` when the file changed or is
+ *   gone since that read, or when a new file has a name that is there.
+ */
+export async function writeFile(
+  worktree: string,
+  path: string,
+  text: string,
+  expected?: string,
+): Promise<string> {
+  const written = await request('file.write', {
+    worktree,
+    path,
+    text,
+    ...(expected === undefined ? {} : { expected }),
+  })
+  return written.version
+}
+
+/**
+ * Reads the text of a file in the commit `HEAD` of an open worktree, for the
+ * diff.
+ *
+ * @returns The text and the version. Throws `notFound` for a file that is
+ *   not in that commit, and the errors of {@link readFile}.
+ */
+export function showFile(worktree: string, path: string): Promise<FileText> {
+  return request('git.show', { worktree, path })
+}
+
+/**
+ * Makes the URL of an image, a video, or a sound of an open worktree, for
+ * one state of the file (`docs/architecture.md`, "Files", "Ranges", rule 3):
+ * it reads the revision first, and the app core then answers the URL with
+ * the parts of that revision only.
+ *
+ * @returns The URL of the scheme `vvfile`. A file that changes later ends
+ *   the load of this URL with an error; make a new URL then.
+ */
+export async function mediaUrl(
+  worktree: string,
+  path: string,
+): Promise<string> {
+  const { revision } = await request('file.readRange', {
+    worktree,
+    path,
+    offset: 0,
+    length: 0,
+  })
+  const query = new URLSearchParams({ worktree, path, revision })
+  return `${convertFileSrc('', 'vvfile')}?${query}`
+}
+
+/**
+ * Makes a folder in an open worktree.
+ *
+ * @throws {EngineRequestError} `conflict` for a name that is there, and
+ *   `notFound` when its folder is not there.
+ */
+export async function createDirectory(
+  worktree: string,
+  path: string,
+): Promise<void> {
+  await request('directory.create', { worktree, path })
+}
+
+/**
+ * Gives a file, a folder, or a link of an open worktree a new path in it. It
+ * never writes over an entry.
+ *
+ * @throws {EngineRequestError} `conflict` for a new path that is another
+ *   entry, and `failedPrecondition` for a new path on another file system.
+ */
+export async function renameEntry(
+  worktree: string,
+  from: string,
+  to: string,
+): Promise<void> {
+  await request('entry.rename', { worktree, from, to })
+}
+
+/**
+ * Moves a file, a folder, or a link of an open worktree to the trash of the
+ * machine of the engine. It never deletes for good.
+ *
+ * @throws {EngineRequestError} `failedPrecondition` when the trash cannot
+ *   take the entry, which then stays.
+ */
+export async function deleteEntry(
+  worktree: string,
+  path: string,
+): Promise<void> {
+  await request('entry.delete', { worktree, path })
 }
 
 /**

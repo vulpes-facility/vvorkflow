@@ -10,10 +10,19 @@ import {
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { cn } from '@/shared/lib'
 import {
+  ContextMenu,
+  ContextMenuContent,
+  ContextMenuItem,
+  ContextMenuSeparator,
+  ContextMenuTrigger,
+} from '@/shared/ui'
+import {
   gitStatusNames,
+  placeOf,
   survivingRow,
   visibleRows,
   type GitStatus,
+  type RowPlace,
   type TreeNode,
 } from '../../model/explorer'
 import { GitStatusMark } from './git-status-mark'
@@ -28,6 +37,19 @@ interface ExplorerTreeProps {
   onExpandedChange: (expanded: ReadonlySet<string>) => void
   /** Opens a file, on a click or on Enter. */
   onOpenFile?: (id: string) => void
+  /**
+   * The actions of the menu of a row, which shows each one that is there:
+   * on a right click, Shift+F10, or the Menu key.
+   */
+  actions?: RowActions
+}
+
+/** The actions of the menu of a row of the Explorer. */
+export interface RowActions {
+  newFile?: (place: RowPlace) => void
+  newFolder?: (place: RowPlace) => void
+  rename?: (place: RowPlace) => void
+  trash?: (place: RowPlace) => void
 }
 
 const statusText: Record<GitStatus, string> = {
@@ -51,7 +73,10 @@ export function ExplorerTree({
   expanded,
   onExpandedChange,
   onOpenFile,
+  actions = {},
 }: ExplorerTreeProps) {
+  /** The place of the row of the open menu, and the id of that row. */
+  const [menu, setMenu] = useState<{ id: string; place: RowPlace }>()
   const [selectedId, setSelectedId] = useState<string | undefined>()
   const [focusedId, setFocusedId] = useState<string | undefined>()
   const items = useRef(new Map<string, HTMLLIElement>())
@@ -142,6 +167,27 @@ export function ExplorerTree({
       case ' ':
         setSelectedId(node.id)
         break
+      case 'ContextMenu':
+      case 'F10': {
+        if (event.key === 'F10' && !event.shiftKey) {
+          handled = false
+          break
+        }
+        // WebKit sends no contextmenu event for these keys: open the menu
+        // at the row, as a right click there would.
+        const item = items.current.get(node.id)
+        if (!item) break
+        const { left, bottom } = item.getBoundingClientRect()
+        item.dispatchEvent(
+          new MouseEvent('contextmenu', {
+            bubbles: true,
+            cancelable: true,
+            clientX: left + 16,
+            clientY: bottom,
+          }),
+        )
+        break
+      }
       default:
         handled = false
     }
@@ -150,7 +196,11 @@ export function ExplorerTree({
 
   // The rows are one flat list; aria-level, aria-setsize, and aria-posinset
   // tell the hierarchy. So each item takes its name from its own row only.
-  return (
+  const place = menu?.place
+  const canMake = place && (actions.newFile || actions.newFolder)
+  const canChange =
+    place && place.kind !== 'worktree' && (actions.rename || actions.trash)
+  const tree = (
     <ul
       role="tree"
       aria-label={label}
@@ -169,6 +219,7 @@ export function ExplorerTree({
               else items.current.delete(node.id)
             }}
             role="treeitem"
+            data-node-id={node.id}
             aria-level={level}
             aria-setsize={siblings}
             aria-posinset={position}
@@ -204,6 +255,71 @@ export function ExplorerTree({
         )
       })}
     </ul>
+  )
+  if (
+    !actions.newFile &&
+    !actions.newFolder &&
+    !actions.rename &&
+    !actions.trash
+  )
+    return tree
+
+  return (
+    <ContextMenu>
+      <ContextMenuTrigger
+        // The menu is about the row under the pointer, or the row with the
+        // focus for the keys; a row with no action opens no menu.
+        onContextMenuCapture={(event) => {
+          const item = (event.target as Element).closest<HTMLElement>(
+            '[role="treeitem"]',
+          )
+          const node = rows.find(
+            (row) => row.node.id === item?.dataset.nodeId,
+          )?.node
+          const found = node && placeOf(node)
+          if (!node || !found) {
+            event.stopPropagation()
+            event.preventDefault()
+            return
+          }
+          focus(node.id)
+          setMenu({ id: node.id, place: found })
+        }}
+      >
+        {tree}
+      </ContextMenuTrigger>
+      <ContextMenuContent
+        // The focus goes back to the row of the menu, or to the row in its
+        // place when the action took it away.
+        finalFocus={() =>
+          (menu && items.current.get(menu.id)) ??
+          (activeId ? items.current.get(activeId) : undefined) ??
+          null
+        }
+      >
+        {canMake && actions.newFile && (
+          <ContextMenuItem onClick={() => actions.newFile?.(place)}>
+            New file…
+          </ContextMenuItem>
+        )}
+        {canMake && actions.newFolder && (
+          <ContextMenuItem onClick={() => actions.newFolder?.(place)}>
+            New folder…
+          </ContextMenuItem>
+        )}
+        {canMake && canChange && <ContextMenuSeparator />}
+        {canChange && actions.rename && (
+          <ContextMenuItem onClick={() => actions.rename?.(place)}>
+            Rename…
+          </ContextMenuItem>
+        )}
+        {canChange && actions.trash && (
+          <ContextMenuItem onClick={() => actions.trash?.(place)}>
+            Move to trash
+          </ContextMenuItem>
+        )}
+      </ContextMenuContent>
+    </ContextMenu>
   )
 }
 

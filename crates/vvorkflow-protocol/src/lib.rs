@@ -57,6 +57,27 @@ pub enum Request {
     /// Ends a session as the close of a terminal window does. Answers [`Done`].
     #[serde(rename = "session.kill")]
     KillSession(SessionRef),
+    /// Answers the [`FileText`] of a file.
+    #[serde(rename = "file.read")]
+    ReadFile(ReadFile),
+    /// Writes a file. Answers its new [`FileVersion`].
+    #[serde(rename = "file.write")]
+    WriteFile(WriteFile),
+    /// Answers the [`FileText`] of a file in the commit `HEAD`.
+    #[serde(rename = "git.show")]
+    ShowFile(ShowFile),
+    /// Answers a [`FileRange`]: a part of a file of each size.
+    #[serde(rename = "file.readRange")]
+    ReadRange(ReadRange),
+    /// Makes a folder. Answers [`Done`].
+    #[serde(rename = "directory.create")]
+    CreateDirectory(CreateDirectory),
+    /// Gives an entry a new path in its worktree. Answers [`Done`].
+    #[serde(rename = "entry.rename")]
+    RenameEntry(RenameEntry),
+    /// Moves an entry to the trash. Answers [`Done`].
+    #[serde(rename = "entry.delete")]
+    DeleteEntry(DeleteEntry),
     /// Stops the engine process. Answers [`Done`], then the process stops.
     /// It is valid before `hello`, and its shape never changes, so that each
     /// app can stop an engine of an older version.
@@ -100,6 +121,9 @@ pub enum Response {
     Status(Vec<ChangedPath>),
     Session(SessionInfo),
     Sessions(Vec<SessionInfo>),
+    Text(FileText),
+    Version(FileVersion),
+    Range(FileRange),
     Done(Done),
 }
 
@@ -411,6 +435,133 @@ impl<'a> Frame<'a> {
     }
 }
 
+/// Reads a text file of a worktree.
+#[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct ReadFile {
+    /// The absolute path of the worktree, as `folder.open` answered it.
+    pub worktree: String,
+    /// The file, relative to the worktree, with `/` between the names.
+    pub path: String,
+}
+
+/// The text of a file, and its version.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct FileText {
+    /// The bytes of the file as UTF-8, with nothing changed: the line endings
+    /// and a byte order mark stay.
+    pub text: String,
+    /// The SHA-256 of the bytes, as 64 lowercase hexadecimal characters.
+    pub version: String,
+}
+
+/// Writes the text of a file of a worktree.
+#[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct WriteFile {
+    /// The absolute path of the worktree, as `folder.open` answered it.
+    pub worktree: String,
+    /// The file, relative to the worktree, with `/` between the names.
+    pub path: String,
+    pub text: String,
+    /// The version of the file that the text replaces. With none, the engine
+    /// makes a new file, and refuses a name that is there.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expected: Option<String>,
+}
+
+/// The version of a file after a write.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct FileVersion {
+    /// The SHA-256 of the bytes, as 64 lowercase hexadecimal characters.
+    pub version: String,
+}
+
+/// Reads the text of a file in the commit `HEAD` of its worktree, for the
+/// diff.
+#[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct ShowFile {
+    /// The absolute path of the worktree, as `folder.open` answered it.
+    pub worktree: String,
+    /// The file, relative to the worktree, with `/` between the names.
+    pub path: String,
+}
+
+/// The largest part of a file that one `file.readRange` answers: 1 MiB.
+pub const MAX_RANGE: u32 = 1024 * 1024;
+
+/// The largest offset and size of a file in the protocol, which a number of
+/// JSON keeps exact: 2^53 − 1.
+pub const MAX_OFFSET: u64 = (1 << 53) - 1;
+
+/// Reads a part of a regular file of a worktree, of each size, for a viewer
+/// of images, videos, and sounds.
+#[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct ReadRange {
+    /// The absolute path of the worktree, as `folder.open` answered it.
+    pub worktree: String,
+    /// The file, relative to the worktree, with `/` between the names.
+    pub path: String,
+    /// The first byte of the part, at most 2^53 − 1.
+    pub offset: u64,
+    /// The largest number of bytes of the part, from 0 to 1,048,576.
+    pub length: u32,
+    /// The revision of an earlier read. The engine refuses the read when the
+    /// file has another one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub revision: Option<String>,
+}
+
+/// A part of a file, its size, and its revision.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct FileRange {
+    /// The bytes of the part, in Base64 (RFC 4648, with padding).
+    pub data: String,
+    /// The size of the file.
+    pub size: u64,
+    /// An opaque text that changes when the file is another file, has
+    /// another size, or has another time of change.
+    pub revision: String,
+}
+
+/// Makes a folder in a worktree.
+#[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct CreateDirectory {
+    /// The absolute path of the worktree, as `folder.open` answered it.
+    pub worktree: String,
+    /// The new folder, relative to the worktree, with `/` between the names.
+    pub path: String,
+}
+
+/// Gives a file, a folder, or a symbolic link a new path in its worktree.
+#[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct RenameEntry {
+    /// The absolute path of the worktree, as `folder.open` answered it.
+    pub worktree: String,
+    /// The entry, relative to the worktree.
+    pub from: String,
+    /// The new path, relative to the worktree.
+    pub to: String,
+}
+
+/// Moves a file, a folder, or a symbolic link to the trash of the machine of
+/// the engine.
+#[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct DeleteEntry {
+    /// The absolute path of the worktree, as `folder.open` answered it.
+    pub worktree: String,
+    /// The entry, relative to the worktree.
+    pub path: String,
+}
+
 /// A refused or failed request.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
@@ -424,11 +575,14 @@ pub struct EngineError {
 /// `permissionDenied`, the path is outside the roots that the engine can
 /// reach; `invalidArgument`, the request is not valid, for example a relative
 /// path; `failedPrecondition`, the state does not let the request occur, for
-/// example git is missing; `otherEngine`, an engine of another protocol
-/// version has terminal sessions and does not stop, so the app starts no
-/// engine until the user stops that one (only the app core answers it). The
-/// variants have no doc comments of their own, so that the schema keeps them
-/// as one plain enum.
+/// example git is missing; `conflict`, the state is not the state that the
+/// client read, for example a file changed after its read; `notText`, the
+/// file is not text; `tooLarge`, the file is larger than the limit of the
+/// request; `otherEngine`, an engine of another protocol version has
+/// terminal sessions and does not stop, so the app starts no engine until the
+/// user stops that one (only the app core answers it). The variants have no
+/// doc comments of their own, so that the schema keeps them as one plain
+/// enum.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub enum ErrorCode {
@@ -436,6 +590,9 @@ pub enum ErrorCode {
     PermissionDenied,
     InvalidArgument,
     FailedPrecondition,
+    Conflict,
+    NotText,
+    TooLarge,
     OtherEngine,
 }
 
@@ -470,6 +627,16 @@ pub fn schema() -> schemars::Schema {
         resize_session: ResizeSession,
         session_info: SessionInfo,
         event: Event,
+        read_file: ReadFile,
+        write_file: WriteFile,
+        show_file: ShowFile,
+        file_text: FileText,
+        file_version: FileVersion,
+        read_range: ReadRange,
+        file_range: FileRange,
+        create_directory: CreateDirectory,
+        rename_entry: RenameEntry,
+        delete_entry: DeleteEntry,
         engine_error: EngineError,
     }
     let mut schema = schemars::generate::SchemaSettings::draft2020_12()

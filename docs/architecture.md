@@ -417,7 +417,7 @@ M5 adds three error codes: `conflict`, the state is not the state that the clien
 1. `directory.create` makes a folder, and `file.write` with no `expected` makes a file.\
    Each one refuses a name that is there (`conflict`).
 2. `entry.rename` gives a file, a folder, or a symbolic link a new path in the same worktree.\
-   It uses an operation of the system that cannot write over an entry, and refuses a new path that is another entry (`conflict`).\
+   It uses an operation of the system that cannot write over an entry, and refuses a new path that is another entry (`conflict`), and a folder that moves into itself (`invalidArgument`).\
    A change of only the letter case of a name works.\
    A new path on another file system is refused (`failedPrecondition`); the engine does not copy and delete.
 3. `entry.delete` moves a file, a folder, or a symbolic link to the trash of the machine of the engine: the freedesktop trash on Linux, also with no desktop, the Trash on macOS, and the Recycle Bin on Windows.\
@@ -426,7 +426,13 @@ M5 adds three error codes: `conflict`, the state is not the state that the clien
 4. A rename and a delete act on the entry itself: for a symbolic link, on the link and not on its target.\
    No request renames or deletes the worktree itself.
 
-Status: planned (M5).
+Status: `file.read`, `file.write`, and `git.show` are done (M5), in `crates/vvorkflow-engine/src/files.rs`, with the three error codes and the messages of 32 MiB.\
+The web UI opens a text file of the Explorer in a tab, saves it with `mod+S` from the version that its edits started from, asks after a `conflict`, asks before a tab with unsaved edits closes, and reads an open file again when the window gets the focus and when its tab shows (Text, rules 6 to 8, and Changes, rule 8).\
+Open changes in the menu of a file tab opens its diff with the text of `HEAD` (Text, rule 10), and Open preview opens the preview of a Markdown file, with its local images.\
+`file.readRange` and the scheme `vvfile` are done (Ranges, rules 1 to 6): an image, a video, or a sound of the Explorer opens in the media viewer.\
+`directory.create`, `entry.rename`, and `entry.delete` are done (Entries), in `crates/vvorkflow-engine/src/entries.rs`: the menu of a row of the Explorer makes a file or a folder, renames an entry, and moves it to the trash, after a question.\
+The watch of the engine is done (Changes, rules 2 to 5), in `crates/vvorkflow-engine/src/watch.rs`, as a Rust interface: a client watches a worktree, and takes its changes when the engine wakes it.\
+Next (M5): `worktree.watch`, `worktree.unwatch`, and the event `worktree.changed` in the protocol, which need the events of M4, and the reads of the web UI after them (Changes, rules 1, 6, and 7); the check of rule 7 of Ranges on each webview; a link with a scheme in the preview does not open yet.
 
 ## Memory limits
 
@@ -460,8 +466,8 @@ A setting changes each one.
 | Projects root | The engine also lists the [projects root](#projects-root) and makes new projects in it, through a directory handle. A remote client can open only the projects in it.                                                                                                                                                                | Done for the root; planned (M6) for remote clients |
 | Installs      | The app does not run installs for the user.                                                                                                                                                                                                                                                                                          | Done                                               |
 | Commands      | The app types a command in the terminal, and the user presses Enter. A session has no command of its own: its program is the shell of the user.                                                                                                                                                                                      | Done for the engine (M4)                           |
-| Previews      | The Markdown preview removes HTML and scripts from the document. It blocks remote images by default, and the user can allow them for each document.                                                                                                                                                                                  | Planned (M5)                                       |
-| Files         | A request reads and writes only in the open worktrees, through their handles, and never in a `.git` folder; a write also refuses a file with a second name. A write needs the version that the client read. A delete goes to the trash. A file from the file scheme of the app core is only an image or media, and never a document. | Planned (M5)                                       |
+| Previews      | The Markdown preview removes HTML and scripts from the document. It blocks remote images by default, and the user can allow them for each document.                                                                                                                                                                                  | Done                                               |
+| Files         | A request reads and writes only in the open worktrees, through their handles, and never in a `.git` folder; a write also refuses a file with a second name. A write needs the version that the client read. A delete goes to the trash. A file from the file scheme of the app core is only an image or media, and never a document. | Done                                               |
 | Sessions      | A session runs as the user that runs the engine. Each client of the engine is the same owner and can use each session. So the token of a remote engine gives a shell as that user: the roots limit the requests for files and the folder where a session starts, not the commands in a shell.                                        | Done (M4)                                          |
 
 ## Roadmap

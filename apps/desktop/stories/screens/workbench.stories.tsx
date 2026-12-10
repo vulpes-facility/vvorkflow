@@ -1,7 +1,9 @@
 import type { Meta, StoryObj } from '@storybook/react-vite'
+import { useState } from 'react'
 import { fn } from 'storybook/test'
 import { MacTrafficLights } from '../../fixtures/mac-traffic-lights'
 import { expandedPaths, repositories } from '../../fixtures/repositories'
+import { fileRepositories, sampleFiles } from '../../fixtures/files'
 import { terminals } from '../../fixtures/terminals'
 import {
   createProject,
@@ -175,6 +177,23 @@ export const Reflow320: Story = {}
  * worktree is open down to a deep folder, and it shows every git status.
  */
 export const Explorer: Story = { args: { repositories, expandedPaths } }
+
+/**
+ * The Explorer with the sample text files: a file opens in a tab, where the
+ * user edits and saves it. A story test changes a file through
+ * `window.sampleFiles`, as another program does.
+ */
+export const Files: Story = {
+  args: { repositories: fileRepositories, expandedPaths },
+  render: function Render(args) {
+    const [files] = useState(() => {
+      const created = sampleFiles()
+      window.sampleFiles = created
+      return created
+    })
+    return <SampleWorkbench {...args} files={files} />
+  },
+}
 
 /** The same Explorer in the light theme. */
 export const ExplorerLight: Story = {

@@ -1,10 +1,17 @@
 import type {
   DockviewApi,
   DockviewPanelApi,
+  IDockviewPanel,
   IDockviewPanelHeaderProps,
 } from 'dockview-react'
-import { SquareTerminal, X } from 'lucide-react'
-import { useContext, useEffect, useRef, useState } from 'react'
+import { Circle, Eye, File, GitCompare, SquareTerminal, X } from 'lucide-react'
+import {
+  useContext,
+  useEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from 'react'
 import { cn } from '@/shared/lib'
 import {
   ContextMenu,
@@ -14,14 +21,19 @@ import {
   ContextMenuTrigger,
   LogoMark,
 } from '@/shared/ui'
+import { CloseGuardContext } from '../../model/close-guard'
 import { TabActions } from '../../model/tab-actions'
 
 /** The parameters of an editor panel that its tab reads. */
 export interface EditorTabParams {
   /** The kind of the panel, which selects the icon of the tab. */
-  kind?: 'welcome' | 'terminal'
+  kind?: 'welcome' | 'terminal' | 'file' | 'diff' | 'preview'
   /** The terminal session of a terminal panel. */
   sessionId?: string
+  /** The worktree of a file or a diff panel, as the engine opened it. */
+  worktree?: string
+  /** The path of a file or a diff panel, relative to its worktree. */
+  path?: string
 }
 
 /** A tab of the editor area: the icon, the title, and a close icon for the pointer. */
@@ -31,6 +43,18 @@ export function EditorTab({
   params,
 }: IDockviewPanelHeaderProps<EditorTabParams>) {
   const trigger = useRef<HTMLDivElement>(null)
+  const guard = useContext(CloseGuardContext)
+  const unsaved = useSyncExternalStore(guard.subscribe, () => guard.has(api.id))
+  const close = () => {
+    const panel = containerApi.getPanel(api.id)
+    if (panel) guard.close([panel])
+  }
+  // Dockview names the tab with its title, so the state is its description.
+  useEffect(() => {
+    const tab = trigger.current?.closest('[role="tab"]')
+    if (unsaved) tab?.setAttribute('aria-description', 'Unsaved changes')
+    else tab?.removeAttribute('aria-description')
+  }, [unsaved])
   const [title, setTitle] = useState(api.title ?? '')
   useEffect(() => {
     const subscription = api.onDidTitleChange((event) => setTitle(event.title))
@@ -44,11 +68,32 @@ export function EditorTab({
         className="group flex h-full min-w-0 items-center gap-2 pr-1.5 pl-3 text-ui"
         onAuxClick={(event) => {
           // The middle button closes the tab, as in browsers.
-          if (event.button === 1) api.close()
+          if (event.button === 1) close()
         }}
       >
         {params.kind === 'welcome' && (
           <LogoMark className="size-icon-sm shrink-0 text-foreground" />
+        )}
+        {params.kind === 'file' && (
+          <File
+            aria-hidden
+            strokeWidth={1.75}
+            className="size-icon-sm shrink-0 text-subtle-foreground"
+          />
+        )}
+        {params.kind === 'diff' && (
+          <GitCompare
+            aria-hidden
+            strokeWidth={1.75}
+            className="size-icon-sm shrink-0 text-subtle-foreground"
+          />
+        )}
+        {params.kind === 'preview' && (
+          <Eye
+            aria-hidden
+            strokeWidth={1.75}
+            className="size-icon-sm shrink-0 text-subtle-foreground"
+          />
         )}
         {params.kind === 'terminal' && (
           <SquareTerminal
@@ -57,7 +102,9 @@ export function EditorTab({
             className="size-icon-sm shrink-0 text-subtle-foreground"
           />
         )}
-        <span className="truncate">{title}</span>
+        <span className="truncate" title={params.path}>
+          {title}
+        </span>
         {/*
         The tab itself is the focusable control (role="tab"), so the close
         icon is a pointer target only. Keyboard users close the active tab
@@ -70,15 +117,30 @@ export function EditorTab({
           onPointerDown={(event) => event.stopPropagation()}
           onClick={(event) => {
             event.stopPropagation()
-            api.close()
+            close()
           }}
           className={cn(
-            'flex size-6 shrink-0 items-center justify-center rounded-md text-muted-foreground',
+            'group/close flex size-6 shrink-0 items-center justify-center rounded-md text-muted-foreground',
             'hover:bg-hover hover:text-foreground',
-            'opacity-0 group-hover:opacity-100 [.dv-active-tab_&]:opacity-100',
+            // An unsaved tab always shows its mark, and the close icon on hover.
+            unsaved
+              ? 'opacity-100'
+              : 'opacity-0 group-hover:opacity-100 [.dv-active-tab_&]:opacity-100',
           )}
         >
-          <X className="size-icon-sm" strokeWidth={1.75} />
+          {unsaved && (
+            <Circle
+              className="size-2.5 fill-current group-hover/close:hidden"
+              strokeWidth={0}
+            />
+          )}
+          <X
+            className={cn(
+              'size-icon-sm',
+              unsaved && 'hidden group-hover/close:block',
+            )}
+            strokeWidth={1.75}
+          />
         </span>
       </ContextMenuTrigger>
       <ContextMenuContent
@@ -98,7 +160,12 @@ export function EditorTab({
           )
         }}
       >
-        <TabMenuItems api={api} editor={containerApi} params={params} />
+        <TabMenuItems
+          api={api}
+          editor={containerApi}
+          params={params}
+          close={guard.close.bind(guard)}
+        />
       </ContextMenuContent>
     </ContextMenu>
   )
@@ -113,13 +180,18 @@ function TabMenuItems({
   api,
   editor,
   params,
+  close,
 }: {
   api: DockviewPanelApi
   editor: DockviewApi
   params: EditorTabParams
+  /** Closes panels, after the question for unsaved edits. */
+  close: (panels: IDockviewPanel[]) => void
 }) {
-  const { onKillTerminal } = useContext(TabActions)
+  const { onKillTerminal, openChanges, openPreview } = useContext(TabActions)
   const session = params.kind === 'terminal' ? params.sessionId : undefined
+  const { worktree, path } = params
+  const markdown = path !== undefined && /\.(md|markdown)$/i.test(path)
   const groups = editor.groups
   const index = groups.indexOf(api.group)
   const others = api.group.panels.filter((panel) => panel.api !== api)
@@ -127,13 +199,16 @@ function TabMenuItems({
   const previous = groups[index - 1]
   return (
     <>
-      <ContextMenuItem onClick={() => api.close()}>Close</ContextMenuItem>
+      <ContextMenuItem
+        onClick={() => {
+          const panel = editor.getPanel(api.id)
+          if (panel) close([panel])
+        }}
+      >
+        Close
+      </ContextMenuItem>
       {others.length > 0 && (
-        <ContextMenuItem
-          onClick={() => {
-            for (const panel of others) panel.api.close()
-          }}
-        >
+        <ContextMenuItem onClick={() => close(others)}>
           Close others
         </ContextMenuItem>
       )}
@@ -167,6 +242,26 @@ function TabMenuItems({
           </ContextMenuItem>
         </>
       )}
+      {openChanges &&
+        params.kind === 'file' &&
+        worktree !== undefined &&
+        path && (
+          <>
+            <ContextMenuSeparator />
+            <ContextMenuItem onClick={() => openChanges(worktree, path)}>
+              Open changes
+            </ContextMenuItem>
+          </>
+        )}
+      {openPreview &&
+        params.kind === 'file' &&
+        markdown &&
+        worktree !== undefined &&
+        path && (
+          <ContextMenuItem onClick={() => openPreview(worktree, path)}>
+            Open preview
+          </ContextMenuItem>
+        )}
     </>
   )
 }

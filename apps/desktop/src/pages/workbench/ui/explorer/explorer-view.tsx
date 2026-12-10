@@ -1,15 +1,21 @@
 import { useQueries, useQueryClient } from '@tanstack/react-query'
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import {
   buildTree,
+  entryNodeId,
+  folderOf,
+  joinPath,
   repositoryNodeId,
   worktreeNodeId,
   type DirectoryItem,
   type ExplorerRepository,
   type ExplorerSource,
   type FolderToRead,
+  type RowPlace,
 } from '../../model/explorer'
-import { ExplorerTree } from './explorer-tree'
+import { NameDialog } from '../name-dialog/name-dialog'
+import { ExplorerTree, type RowActions } from './explorer-tree'
+import { TrashDialog } from './trash-dialog'
 
 interface ExplorerViewProps {
   /** The accessible name of the tree. */
@@ -35,6 +41,23 @@ function opened(repository: ExplorerRepository) {
 }
 
 const folderKey = ({ worktree, path }: FolderToRead) => `${worktree}\0${path}`
+
+/** The question of an action of the menu of a row. */
+type Asked =
+  | { kind: 'new-file' | 'new-folder' | 'rename'; place: RowPlace }
+  | { kind: 'trash'; place: RowPlace }
+
+const nameOf = (path: string) => path.split('/').at(-1) ?? path
+
+/** The id of the row of a folder of a worktree, or of the worktree itself. */
+const folderNodeId = (worktree: string, folder: string) =>
+  folder ? entryNodeId(worktree, folder) : worktreeNodeId(worktree)
+
+/** Refuses a name with a separator: the dialogs ask for one name. */
+function oneName(name: string) {
+  if (/[/\\]/.test(name)) throw new Error('A name cannot contain / or \\.')
+  return name
+}
 
 /**
  * The Explorer: the tree of the open repositories. It reads a folder only
@@ -116,13 +139,97 @@ export function ExplorerView({
   const reachedKeys = reached.map(folderKey).join('\0')
   if (reachedKeys !== wanted.map(folderKey).join('\0')) setWanted(reached)
 
+  // The menu of a row: each action asks first, and the Explorer reads again
+  // after it.
+  const [asked, setAsked] = useState<Asked>()
+  const ask = (kind: Asked['kind']) => (place: RowPlace) =>
+    setAsked({ kind, place })
+  const actions: RowActions = {
+    newFile: source.createFile && ask('new-file'),
+    newFolder: source.createDirectory && ask('new-folder'),
+    rename: source.renameEntry && ask('rename'),
+    trash: source.deleteEntry && ask('trash'),
+  }
+  const readAgain = () =>
+    queryClient.invalidateQueries({ queryKey: ['explorer', source.id] })
+  // After an action, the focus goes to its row, or to the row with the tab
+  // stop of the tree when the row is gone.
+  const area = useRef<HTMLDivElement>(null)
+  const target = useRef<string | undefined>(undefined)
+  const rowFocus = () => {
+    const rows = [
+      ...(area.current?.querySelectorAll<HTMLElement>('[role="treeitem"]') ??
+        []),
+    ]
+    return (
+      rows.find((row) => row.dataset.nodeId === target.current) ??
+      rows.find((row) => row.tabIndex === 0)
+    )
+  }
+  /** Shows a folder open, so that its new entry shows. */
+  const open = (worktree: string, folder: string) =>
+    setExpanded(new Set([...expanded, folderNodeId(worktree, folder)]))
+
+  async function submit(name: string) {
+    if (!asked || asked.kind === 'trash') return
+    const { place } = asked
+    const { worktree } = place
+    const folder =
+      asked.kind === 'rename'
+        ? folderOf({ ...place, kind: 'file' })
+        : folderOf(place)
+    const path = joinPath(folder, oneName(name))
+    if (asked.kind === 'new-file') await source.createFile?.(worktree, path)
+    else if (asked.kind === 'new-folder')
+      await source.createDirectory?.(worktree, path)
+    else await source.renameEntry?.(worktree, place.path, path)
+    if (asked.kind !== 'rename') open(worktree, folder)
+    await readAgain()
+    target.current = entryNodeId(worktree, path)
+    if (asked.kind === 'new-file') onOpenFile?.(target.current)
+  }
+
+  const naming = asked && asked.kind !== 'trash' ? asked : undefined
   return (
-    <ExplorerTree
-      label={label}
-      nodes={nodes}
-      expanded={expanded}
-      onExpandedChange={setExpanded}
-      onOpenFile={onOpenFile}
-    />
+    <>
+      <div ref={area} className="contents">
+        <ExplorerTree
+          label={label}
+          nodes={nodes}
+          expanded={expanded}
+          onExpandedChange={setExpanded}
+          onOpenFile={onOpenFile}
+          actions={actions}
+        />
+      </div>
+      <NameDialog
+        open={naming !== undefined}
+        onOpenChange={(next) => {
+          if (!next) setAsked(undefined)
+        }}
+        title={
+          naming?.kind === 'new-file'
+            ? 'New file'
+            : naming?.kind === 'new-folder'
+              ? 'New folder'
+              : `Rename ${naming ? nameOf(naming.place.path) : ''}`
+        }
+        action={naming?.kind === 'rename' ? 'Rename' : 'Create'}
+        initialName={naming?.kind === 'rename' ? nameOf(naming.place.path) : ''}
+        onSubmit={submit}
+        finalFocus={rowFocus}
+      />
+      <TrashDialog
+        name={asked?.kind === 'trash' ? nameOf(asked.place.path) : undefined}
+        onConfirm={async () => {
+          if (asked?.kind !== 'trash') return
+          await source.deleteEntry?.(asked.place.worktree, asked.place.path)
+          target.current = undefined
+          await readAgain()
+        }}
+        onDone={() => setAsked(undefined)}
+        finalFocus={rowFocus}
+      />
+    </>
   )
 }
