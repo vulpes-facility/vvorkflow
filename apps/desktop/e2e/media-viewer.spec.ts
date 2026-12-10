@@ -128,6 +128,18 @@ test.describe('image', () => {
 })
 
 test('a transparent image sits on the checkerboard', async ({ page }) => {
+  // A busy machine calls the observers of the sizes late, after the image
+  // loads: the image fits the view all the same, from the first paint.
+  await page.addInitScript(() => {
+    const Original = window.ResizeObserver
+    window.ResizeObserver = class extends Original {
+      constructor(callback: ResizeObserverCallback) {
+        super((entries, observer) =>
+          setTimeout(() => callback(entries, observer), 1000),
+        )
+      }
+    }
+  })
   await page.goto(story('transparent'))
   const image = page.getByRole('img', { name: 'transparent.png' })
   await image.waitFor()
