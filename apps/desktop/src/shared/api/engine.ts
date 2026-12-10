@@ -391,13 +391,31 @@ export function showFile(worktree: string, path: string): Promise<FileText> {
 }
 
 /**
+ * The base of the URLs of the media: the listener of the app core on
+ * `127.0.0.1` on WebKitGTK, which plays no video from a custom scheme, or the
+ * scheme `vvfile` (`docs/architecture.md`, "Files", "Ranges", rule 7). The
+ * app core gives it once for each start.
+ */
+let mediaBase: Promise<string> | undefined
+
+function baseOfMedia(): Promise<string> {
+  const scheme = () => convertFileSrc('', 'vvfile')
+  mediaBase ??= invoke<string | null>('media_base').then(
+    (base) => base ?? scheme(),
+    scheme,
+  )
+  return mediaBase
+}
+
+/**
  * Makes the URL of an image, a video, or a sound of an open worktree, for
  * one state of the file (`docs/architecture.md`, "Files", "Ranges", rule 3):
  * it reads the revision first, and the app core then answers the URL with
  * the parts of that revision only.
  *
- * @returns The URL of the scheme `vvfile`. A file that changes later ends
- *   the load of this URL with an error; make a new URL then.
+ * @returns The URL of the scheme `vvfile`, or of the listener of the app
+ *   core on WebKitGTK. A file that changes later ends the load of this URL
+ *   with an error; make a new URL then.
  */
 export async function mediaUrl(
   worktree: string,
@@ -410,7 +428,7 @@ export async function mediaUrl(
     length: 0,
   })
   const query = new URLSearchParams({ worktree, path, revision })
-  return `${convertFileSrc('', 'vvfile')}?${query}`
+  return `${await baseOfMedia()}?${query}`
 }
 
 /**

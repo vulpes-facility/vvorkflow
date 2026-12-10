@@ -513,7 +513,8 @@ M5 adds three error codes: `conflict`, the state is not the state that the clien
 6. The policy of the app also lets in images from `https:`, for the remote images of a Markdown document; the preview decides for each document if it loads them.\
    An image from `http:` stays blocked.
 7. M5 checks on WebKitGTK, WKWebView, and WebView2 that a video larger than one part starts and seeks from this scheme.\
-   On a webview that cannot do it, the app core gives the same answers from a listener on `127.0.0.1` with a random port and a random secret in each URL; the protocol of the engine stays the same.
+   On a webview that cannot do it, the app core gives the same answers from a listener on `127.0.0.1` with a random port and a random secret in each URL; the protocol of the engine stays the same.\
+   WebKitGTK plays no video from the scheme, also a video of one part, and shows its images: on Linux, the web UI gets each image, video, and sound from the listener, with the secret of the start of the app as the path of the URL, and the content security policy of Linux lets in `http://127.0.0.1:*` only for images and media.
 
 ### Changes
 
@@ -560,7 +561,8 @@ Open changes in the menu of a file tab opens its diff with the text of `HEAD` (T
 `directory.create`, `entry.rename`, and `entry.delete` are done (Entries), in `crates/vvorkflow-engine/src/entries.rs`: the menu of a row of the Explorer makes a file or a folder, renames an entry, and moves it to the trash, after a question.\
 The watch is done (Changes): the engine watches in `crates/vvorkflow-engine/src/watch.rs`, the connection sends `worktree.changed`, and the web UI watches each worktree before its first read, in `apps/desktop/src/shared/api/worktrees.ts`, and reads again after each change, in `apps/desktop/src/pages/workbench/model/changes.ts`.\
 A link of the Markdown preview with the scheme `http`, `https`, or `mailto` opens outside the app, through the command `open_link` of the app core, which checks the link again (`apps/desktop/src-tauri/src/links.rs`); the web UI has no permission of the opener plugin.\
-Next (M5): the check of rule 7 of Ranges on each webview.
+The listener of rule 7 of Ranges is done for WebKitGTK, in `apps/desktop/src-tauri/src/media_listener.rs`, and the `app` job of CI checks an image, a video of one part, and a video of more than one part in the real app on Linux.\
+Next (M5): the check of rule 7 of Ranges on WKWebView and WebView2.
 
 ## Remote access
 

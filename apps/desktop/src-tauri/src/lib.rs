@@ -3,6 +3,7 @@ mod engines;
 mod external_terminal;
 mod links;
 mod media;
+mod media_listener;
 mod settings;
 
 use std::path::PathBuf;
@@ -10,7 +11,7 @@ use std::process::Command;
 
 use tauri::ipc::{Channel, InvokeResponseBody};
 use tauri::{AppHandle, Manager, State};
-use vvorkflow_protocol::{EngineError, ErrorCode, FileRange, Request};
+use vvorkflow_protocol::{EngineError, ErrorCode, FileRange, ReadRange, Request};
 use vvorkflow_server::{Endpoint, EngineRouter};
 
 use crate::engines::{EngineList, Engines, RemoteEngine, SystemSecrets};
@@ -21,6 +22,32 @@ const MAIN_WEBVIEW: &str = "main";
 
 /// The folders of the command line, which the app opens at start.
 struct StartupFolders(Vec<String>);
+
+/// The base of the URLs of the media for the web UI: the listener on
+/// `127.0.0.1` on a webview that plays no video from the scheme `vvfile`, or
+/// none for the scheme.
+struct MediaBase(Option<String>);
+
+/// Reads a part of a file of a worktree through the engine of the app, for
+/// the scheme `vvfile` and its listener.
+async fn read_range(app: &AppHandle, read: ReadRange) -> Result<FileRange, EngineError> {
+    let engine = app.state::<EngineState>();
+    let client = engine.inner().as_ref().map_err(Clone::clone)?;
+    let value = client.request(Request::ReadRange(read)).await?;
+    serde_json::from_value::<FileRange>(value).map_err(|error| EngineError {
+        code: ErrorCode::FailedPrecondition,
+        message: format!("The engine answered no part of a file: {error}."),
+    })
+}
+
+/// The base of the URLs of the images, the videos, and the sounds of the
+/// worktrees: `http://127.0.0.1:<port>/<secret>` on WebKitGTK, which plays
+/// no video from a custom scheme (`docs/architecture.md`, "Files",
+/// "Ranges", rule 7), or none for the scheme `vvfile`.
+#[tauri::command]
+fn media_base(base: State<'_, MediaBase>) -> Option<String> {
+    base.0.clone()
+}
 
 /// The engines of the app, or the reason why the app has none. Each request
 /// then answers that reason.
@@ -358,6 +385,7 @@ pub fn run() {
             stream,
             ack,
             startup_folders,
+            media_base,
             open_link,
             external_terminals,
             open_external_terminal,
@@ -386,16 +414,7 @@ pub fn run() {
             }
             let app = context.app_handle().clone();
             tauri::async_runtime::spawn(async move {
-                let engine = app.state::<EngineState>();
-                let answer = media::answer(&request, |read| async {
-                    let client = engine.inner().as_ref().map_err(Clone::clone)?;
-                    let value = client.request(Request::ReadRange(read)).await?;
-                    serde_json::from_value::<FileRange>(value).map_err(|error| EngineError {
-                        code: ErrorCode::FailedPrecondition,
-                        message: format!("The engine answered no part of a file: {error}."),
-                    })
-                })
-                .await;
+                let answer = media::answer(&request, |read| read_range(&app, read)).await;
                 responder.respond(answer);
             });
         })
@@ -410,6 +429,18 @@ pub fn run() {
                     .plugin(tauri_plugin_updater::Builder::new().build())?;
             }
             app.manage(Updates(updates));
+            // The media player of WebKitGTK reads no custom scheme.
+            let base = if cfg!(target_os = "linux") {
+                let handle = app.handle().clone();
+                let listener = media_listener::start(move |read| {
+                    let handle = handle.clone();
+                    async move { read_range(&handle, read).await }
+                })?;
+                Some(listener.base)
+            } else {
+                None
+            };
+            app.manage(MediaBase(base));
             let config = app.path().app_config_dir()?;
             app.manage(SettingsFile::load(config.join("settings.json")));
             let engines = Engines::load(config.join("engines.json"), Box::new(SystemSecrets));
