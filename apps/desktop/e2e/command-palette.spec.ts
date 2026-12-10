@@ -42,6 +42,23 @@ test('F1 opens the palette, the words filter the commands, and Enter runs one', 
   await expect(page.getByRole('tabpanel', { name: 'Search' })).toBeVisible()
 })
 
+test('the keys right after the shortcut go to the palette', async ({
+  page,
+}) => {
+  await page.goto(story)
+  await page.getByRole('tab', { name: 'Explorer' }).focus()
+  // A busy window draws its next frame late. With no frame at all, only a
+  // focus in the same task as the shortcut reaches the combobox.
+  await page.evaluate(() => {
+    window.requestAnimationFrame = () => 0
+  })
+  await page.keyboard.press('F1')
+  await page.keyboard.type('show')
+  await expect(page.getByRole('combobox', { name: 'Command' })).toHaveValue(
+    'show',
+  )
+})
+
 test('the arrow keys move in the list, no match says so, and Escape gives the focus back', async ({
   page,
 }) => {
