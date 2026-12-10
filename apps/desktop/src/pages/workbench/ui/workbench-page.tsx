@@ -1,6 +1,9 @@
 import type {
+  AddPanelPositionOptions,
   DockviewApi,
+  DockviewGroupPanel,
   DockviewReadyEvent,
+  IDockviewPanel,
   IDockviewPanelProps,
 } from 'dockview-react'
 import { useQuery } from '@tanstack/react-query'
@@ -27,6 +30,7 @@ import { formatShortcut, readPixelToken, type Platform } from '@/shared/lib'
 import {
   Button,
   EmptyState,
+  ErrorMark,
   ResizableHandle,
   ResizablePanel,
   ResizablePanelGroup,
@@ -43,7 +47,7 @@ import { EnginesDialog } from './engines/engines-dialog'
 import { SearchView } from './search/search-view'
 import { SettingsView } from './settings/settings-view'
 import { BrowserView } from './browser/browser-view'
-import type { BrowserSource } from '../model/browser'
+import { hostOf, type BrowserSource } from '../model/browser'
 import type { UpdateSource } from '../model/updates'
 import type { ExternalTerminalApp, SettingsSource } from '../model/settings'
 import { CommandPalette } from './command-palette/command-palette'
@@ -58,7 +62,11 @@ import { mediaKind } from '../model/media'
 import { UnsavedDialog } from './file/unsaved-dialog'
 import { StatusBar, type StatusItem } from './status-bar/status-bar'
 import { TitleBar, type WindowContext } from './title-bar/title-bar'
-import { Welcome, type WelcomeProject } from './welcome/welcome'
+import {
+  Welcome,
+  type WelcomeProject,
+  type WelcomeWorkspace,
+} from './welcome/welcome'
 import { isDialogKey } from '../model/dialog-keys'
 import { useLayout } from '../model/layout'
 import {
@@ -86,6 +94,14 @@ import { useRegionShortcuts } from '../model/use-region-shortcuts'
 import { useTabMenuKeys } from '../model/use-tab-menu-keys'
 import { useViewShortcuts } from '../model/use-view-shortcuts'
 import { EXPLORER_SHORTCUT, views } from '../model/views'
+import {
+  captureTabs,
+  parseTabs,
+  tabOf,
+  type WorkspaceTab,
+  type WorkspaceTabs,
+  type WorkspaceView,
+} from '../model/workspace-tabs'
 
 const sideBarId = 'workbench-side-bar'
 
@@ -106,8 +122,38 @@ interface WorkbenchPageProps {
   explorer?: ExplorerSource
   /** The worktree and folder ids that the Explorer shows open at the start. */
   expandedPaths?: string[]
-  /** The terminal sessions, such as agents. Each one opens as a tab of the editor area. */
+  /**
+   * The terminal sessions of the current workspace, such as agents. Each one
+   * opens as a tab of the editor area once in the workspace; the command
+   * palette shows again a session whose tab the user closed.
+   */
   terminals?: TerminalSession[]
+  /**
+   * The current workspace (`docs/architecture.md`, "Workspaces"). When its
+   * key changes, the tabs of the last workspace close in the window, and
+   * those of this one come back from its state. Without it, the tabs belong
+   * to no workspace.
+   */
+  workspace?: WorkspaceView
+  /** The recent workspaces of the engine, on the Welcome tab. */
+  recentWorkspaces?: WelcomeWorkspace[]
+  /** Opens a recent workspace. */
+  onOpenRecentWorkspace?: (workspace: WelcomeWorkspace) => void
+  /** Asks for a workspace file, and opens it. */
+  onOpenWorkspace?: () => void
+  /** Asks for a folder, and adds it to the current workspace. */
+  onAddProject?: () => void
+  /**
+   * Takes the project of a repository of the Explorer away from the current
+   * workspace. Without it, the Explorer has no Remove from workspace.
+   */
+  onRemoveProject?: (repository: ExplorerRepository) => void
+  /** The projects of the current workspace that did not open, with why. */
+  projectErrors?: { project: string; message: string }[]
+  /** The terminal sessions of no workspace, on the Welcome tab. */
+  otherTerminals?: TerminalSession[]
+  /** Shows a terminal session of no workspace in the current workspace. */
+  onShowTerminal?: (session: TerminalSession) => void
   /**
    * The text files of the open worktrees. With it, a file of the Explorer
    * opens in a tab of the editor area, where the user edits and saves it.
@@ -199,15 +245,30 @@ const PageProps = createContext<
  * and the title bar, the editor area, and the status bar at their right.
  */
 export function WorkbenchPage(props: WorkbenchPageProps) {
-  const {
-    platform,
-    windowControls,
-    context,
-    status,
-    repositories,
-    onCreateProject,
-    onOpenFolder,
-  } = props
+  const { platform, windowControls, context, status, repositories } = props
+  // Each close of a panel asks first when the panel has unsaved edits, and so
+  // does each change of the current workspace, which closes its tabs.
+  const [closeRequest, setCloseRequest] = useState<CloseRequest>()
+  const [guard] = useState(() => new CloseGuard(setCloseRequest))
+  // The ids of the panels of the editor area.
+  const [tabIds, setTabIds] = useState<ReadonlySet<string>>(new Set())
+  const confirmed =
+    <T extends unknown[]>(run: ((...args: T) => void) | undefined) =>
+    (...args: T) =>
+      void guard.confirmAll().then((yes) => {
+        if (yes) run?.(...args)
+      })
+  const onOpenFolder = props.onOpenFolder && confirmed(props.onOpenFolder)
+  const onOpenProject = props.onOpenProject && confirmed(props.onOpenProject)
+  const onOpenWorkspace =
+    props.onOpenWorkspace && confirmed(props.onOpenWorkspace)
+  const onOpenRecentWorkspace =
+    props.onOpenRecentWorkspace && confirmed(props.onOpenRecentWorkspace)
+  const onCreateProject =
+    props.onCreateProject &&
+    (async (name: string, signal: AbortSignal) => {
+      if (await guard.confirmAll()) await props.onCreateProject?.(name, signal)
+    })
   // The Settings tab, when the page has the settings; else the handler of
   // the props.
   const settings = useQuery({
@@ -218,6 +279,9 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
   // A request opens the tab in an effect, which reaches the editor area.
   const [settingsAsked, setSettingsAsked] = useState(0)
   const [browserAsked, setBrowserAsked] = useState(0)
+  const [terminalAsked, setTerminalAsked] = useState<{
+    session: TerminalSession
+  }>()
   const onOpenSettings =
     props.onOpenSettings ??
     (props.settings ? () => setSettingsAsked((count) => count + 1) : undefined)
@@ -272,7 +336,7 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
   const [paletteOpen, setPaletteOpen] = useState(false)
   useActionShortcuts(platform, {
     onNewProject,
-    onOpenFolder: props.onOpenFolder,
+    onOpenFolder,
     onNewTerminal: props.onNewTerminal,
     onOpenSettings,
     onCommandPalette: () => setPaletteOpen(true),
@@ -287,7 +351,9 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
   ): Command[] => (run ? [{ id, name, run, shortcut }] : [])
   const commands = [
     ...command('new-project', 'New project…', onNewProject, 'mod+n'),
-    ...command('open-folder', 'Open folder…', props.onOpenFolder, 'mod+o'),
+    ...command('open-folder', 'Open folder…', onOpenFolder, 'mod+o'),
+    ...command('open-workspace', 'Open workspace…', onOpenWorkspace),
+    ...command('add-project', 'Add project to workspace…', props.onAddProject),
     ...command(
       'new-terminal',
       'New terminal',
@@ -304,6 +370,15 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
           ),
         )
       : []),
+    ...(props.terminals ?? [])
+      .filter((session) => !tabIds.has(terminalPanelId(session.id)))
+      .flatMap((session) =>
+        command(
+          `show-terminal-${session.id}`,
+          `Show terminal: ${session.title}`,
+          () => setTerminalAsked({ session }),
+        ),
+      ),
     ...views.flatMap(({ id, label, shortcut }) =>
       command(`show-${id}`, `Show ${label}`, () => focusView(id), shortcut),
     ),
@@ -367,10 +442,11 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
   useEffect(() => {
     if (browserAsked > 0 && editor.current) openBrowser(editor.current)
   }, [browserAsked])
+  useEffect(() => {
+    if (terminalAsked && editor.current)
+      openTerminals(editor.current, [terminalAsked.session])
+  }, [terminalAsked])
   const getEditor = useCallback(() => editor.current, [])
-  // Each close of a panel asks first when the panel has unsaved edits.
-  const [closeRequest, setCloseRequest] = useState<CloseRequest>()
-  const [guard] = useState(() => new CloseGuard(setCloseRequest))
   const updateItem: StatusItem[] = update.data
     ? [
         {
@@ -417,19 +493,83 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
   )
   useTabMenuKeys()
   useRegionShortcuts(root, getEditor)
-  // Each session opens as a tab once; the last one is the active tab.
+  // The tabs of the current workspace: they come back from its state when
+  // it becomes current, and each change of them goes to the engine, at most
+  // once a second (docs/architecture.md, "Workspaces", "Tabs").
   const terminals = props.terminals
+  const workspace = props.workspace
   const latestTerminals = useRef(terminals)
-  const onEditorReady = useCallback((event: DockviewReadyEvent) => {
-    editor.current = event.api
-    openWelcome(event)
-    openTerminals(event.api, latestTerminals.current ?? [])
+  const latestWorkspace = useRef(workspace)
+  const shownKey = useRef<string | undefined>(undefined)
+  // The sessions that had a tab in the current workspace: a session whose
+  // tab the user closed does not open again by itself.
+  const shownTerminals = useRef(new Set<string>())
+  const saveTimer = useRef<ReturnType<typeof setTimeout>>(undefined)
+  const openNewTerminals = useCallback((api: DockviewApi) => {
+    const fresh = (latestTerminals.current ?? []).filter(
+      (session) => !shownTerminals.current.has(session.id),
+    )
+    for (const session of fresh) shownTerminals.current.add(session.id)
+    openTerminals(api, fresh)
   }, [])
+  const showWorkspace = useCallback(
+    (api: DockviewApi) => {
+      const next = latestWorkspace.current
+      const last = shownKey.current
+      if (last === next?.key) return
+      clearTimeout(saveTimer.current)
+      saveTimer.current = undefined
+      const tabs = captureTabs(api.groups)
+      if (last !== undefined) next?.save(last, tabs)
+      shownKey.current = next?.key
+      if (next?.continues) {
+        next.save(next.key, tabs)
+      } else {
+        // The first workspace keeps the tabs that opened before it.
+        if (last !== undefined) closeWorkspaceTabs(api, guard)
+        shownTerminals.current = new Set()
+        restoreTabs(
+          api,
+          parseTabs(next?.state),
+          latestTerminals.current ?? [],
+          shownTerminals.current,
+        )
+      }
+      openNewTerminals(api)
+    },
+    [guard, openNewTerminals],
+  )
+  const onEditorReady = useCallback(
+    (event: DockviewReadyEvent) => {
+      editor.current = event.api
+      const { api } = event
+      openWelcome(event)
+      showWorkspace(api)
+      openNewTerminals(api)
+      const panels = () => setTabIds(new Set(api.panels.map(({ id }) => id)))
+      panels()
+      api.onDidAddPanel(panels)
+      api.onDidRemovePanel(panels)
+      api.onDidLayoutChange(() => {
+        if (saveTimer.current !== undefined) return
+        saveTimer.current = setTimeout(() => {
+          saveTimer.current = undefined
+          const current = latestWorkspace.current
+          if (current && shownKey.current === current.key)
+            current.save(current.key, captureTabs(api.groups))
+        }, 1000)
+      })
+    },
+    [showWorkspace, openNewTerminals],
+  )
   useEffect(() => {
     latestTerminals.current = terminals
+    latestWorkspace.current = workspace
     const api = editor.current
-    if (api) openTerminals(api, terminals ?? [])
-  }, [terminals])
+    if (!api) return
+    showWorkspace(api)
+    openNewTerminals(api)
+  }, [terminals, workspace, showWorkspace, openNewTerminals])
 
   const activeView =
     views.find((candidate) => candidate.id === view) ?? views[0]
@@ -445,8 +585,27 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
   useFocusRescue(root, { sideBarOpen, drawer, view, contentFocusable })
   // While a terminal has the focus, the status bar tells the way out of it.
   const [terminalFocused, setTerminalFocused] = useState(false)
+  const projectErrors = props.projectErrors ?? []
   const sideBarContent = (
     <>
+      {view === 'explorer' && projectErrors.length > 0 && (
+        <ul aria-label="Projects that did not open" className="py-1">
+          {projectErrors.map(({ project, message }) => {
+            const name = project.split(/[\\/]/).at(-1) ?? project
+            return (
+              <li
+                key={project}
+                className="flex min-h-6 items-center gap-1 px-3 text-ui text-muted-foreground"
+              >
+                <span className="min-w-0 truncate" title={project}>
+                  {name}
+                </span>
+                <ErrorMark label={`${name} did not open`} message={message} />
+              </li>
+            )
+          })}
+        </ul>
+      )}
       {view === 'explorer' &&
         (explorer && hasTree ? (
           <ExplorerView
@@ -454,6 +613,7 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
             repositories={repositories ?? []}
             source={explorer}
             defaultExpanded={props.expandedPaths}
+            onRemoveRepository={props.onRemoveProject}
             onOpenInTerminal={openExternalTerminal}
             onOpenFile={(id) => {
               const entry = entryOfNodeId(id)
@@ -536,6 +696,10 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
     <PageProps.Provider
       value={{
         ...props,
+        onOpenFolder,
+        onOpenProject,
+        onOpenWorkspace,
+        onOpenRecentWorkspace,
         onNewProject,
         terminalScreenReader: settings.data?.terminalScreenReader ?? false,
       }}
@@ -699,6 +863,19 @@ function WelcomePanel() {
       engineError={props.engineError}
       onNewProject={props.onNewProject}
       onOpenFolder={props.onOpenFolder}
+      onOpenWorkspace={props.onOpenWorkspace}
+      workspaces={props.recentWorkspaces}
+      onOpenRecentWorkspace={props.onOpenRecentWorkspace}
+      terminals={props.otherTerminals}
+      onShowTerminal={
+        props.onShowTerminal &&
+        ((terminal) => {
+          const session = props.otherTerminals?.find(
+            ({ id }) => id === terminal.id,
+          )
+          if (session) props.onShowTerminal?.(session)
+        })
+      }
       onNewTerminal={props.onNewTerminal}
       onAddWorktree={props.onAddWorktree}
       onOpenProject={props.onOpenProject}
@@ -834,17 +1011,31 @@ function openFile(
   kind: 'file' | 'diff' | 'preview' = 'file',
   reveal?: Reveal,
 ) {
-  const id = `${kind}\0${worktree}\0${path}`
-  const open = api.getPanel(id)
+  const open = api.getPanel(filePanelId(kind, worktree, path))
   if (open) {
     if (reveal) open.api.updateParameters({ reveal })
     open.api.setActive()
     return
   }
+  addFile(api, kind, worktree, path, reveal)
+}
+
+function filePanelId(kind: string, worktree: string, path: string): string {
+  return `${kind}\0${worktree}\0${path}`
+}
+
+function addFile(
+  api: DockviewApi,
+  kind: 'file' | 'diff' | 'preview',
+  worktree: string,
+  path: string,
+  reveal?: Reveal,
+  position?: AddPanelPositionOptions,
+): IDockviewPanel {
   const name = path.split('/').at(-1) ?? path
   const params: EditorTabParams = { kind, worktree, path, reveal }
-  api.addPanel({
-    id,
+  return api.addPanel({
+    id: filePanelId(kind, worktree, path),
     component: kind,
     title:
       kind === 'diff'
@@ -853,21 +1044,116 @@ function openFile(
           ? `${name} (preview)`
           : name,
     params,
+    position,
   })
 }
 
+function terminalPanelId(session: string): string {
+  return `terminal:${session}`
+}
+
+function addTerminal(
+  api: DockviewApi,
+  session: TerminalSession,
+  position?: AddPanelPositionOptions,
+): IDockviewPanel {
+  const params: EditorTabParams = { kind: 'terminal', sessionId: session.id }
+  return api.addPanel({
+    id: terminalPanelId(session.id),
+    component: 'terminal',
+    title: session.title,
+    params,
+    position,
+  })
+}
+
+/** Opens a tab for each session with none; the last one is the active tab. */
 function openTerminals(api: DockviewApi, sessions: TerminalSession[]) {
   for (const session of sessions) {
-    const id = `terminal:${session.id}`
-    if (api.getPanel(id)) continue
-    const params: EditorTabParams = { kind: 'terminal', sessionId: session.id }
-    api.addPanel({
+    const open = api.getPanel(terminalPanelId(session.id))
+    if (open) open.api.setActive()
+    else addTerminal(api, session)
+  }
+}
+
+/**
+ * Closes the tabs of a workspace with no question: the window asked about
+ * their unsaved edits before the change. The Welcome tab and the Settings
+ * tab stay.
+ */
+function closeWorkspaceTabs(api: DockviewApi, guard: CloseGuard) {
+  for (const panel of [...api.panels]) {
+    if (!tabOf(panel.params)) continue
+    guard.mark(panel.id, undefined)
+    panel.api.close()
+  }
+}
+
+/**
+ * Opens the tabs of the state of a workspace, each group to the right of the
+ * last, with the active tab of each group. A terminal tab comes back only
+ * for a session of `sessions`, which goes into `shown`.
+ */
+function restoreTabs(
+  api: DockviewApi,
+  state: WorkspaceTabs | undefined,
+  sessions: TerminalSession[],
+  shown: Set<string>,
+) {
+  let previous: DockviewGroupPanel | undefined
+  const actives: IDockviewPanel[] = []
+  for (const group of state?.groups ?? []) {
+    let target: DockviewGroupPanel | undefined
+    let active: IDockviewPanel | undefined
+    group.tabs.forEach((kept, index) => {
+      const position: AddPanelPositionOptions | undefined = target
+        ? { referenceGroup: target, direction: 'within' }
+        : previous
+          ? { referenceGroup: previous, direction: 'right' }
+          : undefined
+      const panel = addTab(api, kept, sessions, shown, position)
+      if (!panel) return
+      target = panel.group
+      if (index === group.active) active = panel
+    })
+    if (target) previous = target
+    if (active) actives.push(active)
+  }
+  // The active tab of the first group is the last to become active.
+  for (const panel of actives.reverse()) panel.api.setActive()
+}
+
+function addTab(
+  api: DockviewApi,
+  kept: WorkspaceTab,
+  sessions: TerminalSession[],
+  shown: Set<string>,
+  position: AddPanelPositionOptions | undefined,
+): IDockviewPanel | undefined {
+  if (kept.kind === 'terminal') {
+    const session = sessions.find(({ id }) => id === kept.sessionId)
+    if (!session || api.getPanel(terminalPanelId(session.id))) return
+    shown.add(session.id)
+    return addTerminal(api, session, position)
+  }
+  if (kept.kind === 'browser') {
+    const id = `browser\0${kept.browserId}`
+    if (api.getPanel(id)) return
+    const params: EditorTabParams = {
+      kind: 'browser',
+      browserId: kept.browserId,
+      url: kept.url,
+    }
+    return api.addPanel({
       id,
-      component: 'terminal',
-      title: session.title,
+      component: 'browser',
+      title: kept.url ? hostOf(kept.url) : 'Browser',
       params,
+      position,
     })
   }
+  if (api.getPanel(filePanelId(kept.kind, kept.worktree, kept.path))) return
+  return addFile(api, kept.kind, kept.worktree, kept.path, undefined, position)
 }
 
 /** Opens the Settings tab, or shows the one that is open. */
@@ -905,7 +1191,12 @@ function BrowserPanel({ api, params }: IDockviewPanelProps<EditorTabParams>) {
       'BrowserPanel renders only inside WorkbenchPage with a browser',
     )
   return (
-    <BrowserView id={params.browserId} source={props.browser} panel={api} />
+    <BrowserView
+      id={params.browserId}
+      url={params.url}
+      source={props.browser}
+      panel={api}
+    />
   )
 }
 

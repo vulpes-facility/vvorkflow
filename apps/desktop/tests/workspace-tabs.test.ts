@@ -1,0 +1,79 @@
+import { describe, expect, it } from 'vitest'
+import {
+  captureTabs,
+  parseTabs,
+  terminalsOf,
+  type TabGroup,
+} from '../src/pages/workbench/model/workspace-tabs.ts'
+
+const welcome = { params: { kind: 'welcome' } }
+const settings = { params: { kind: 'settings' } }
+const readme = {
+  params: { kind: 'file', worktree: '/code/app', path: 'README.md' },
+}
+const diff = {
+  params: { kind: 'diff', worktree: '/code/app', path: 'src/a.ts' },
+}
+const shell = { params: { kind: 'terminal', sessionId: '5f0c2a9e41b7d386' } }
+const page = {
+  params: { kind: 'browser', browserId: 'b-1', url: 'https://example.com/' },
+}
+
+describe('the tabs of a workspace', () => {
+  it('keeps the tabs of each group in their order, with the active tab', () => {
+    const groups: TabGroup[] = [
+      { panels: [welcome, readme, shell], activePanel: shell },
+      { panels: [diff, page], activePanel: diff },
+    ]
+    expect(captureTabs(groups)).toEqual({
+      groups: [
+        {
+          tabs: [
+            { kind: 'file', worktree: '/code/app', path: 'README.md' },
+            { kind: 'terminal', sessionId: '5f0c2a9e41b7d386' },
+          ],
+          active: 1,
+        },
+        {
+          tabs: [
+            { kind: 'diff', worktree: '/code/app', path: 'src/a.ts' },
+            { kind: 'browser', browserId: 'b-1', url: 'https://example.com/' },
+          ],
+          active: 0,
+        },
+      ],
+    })
+  })
+
+  it('leaves out the tabs and the groups of no workspace', () => {
+    const groups: TabGroup[] = [
+      { panels: [welcome, settings], activePanel: welcome },
+      { panels: [readme, settings], activePanel: settings },
+    ]
+    expect(captureTabs(groups)).toEqual({
+      groups: [
+        { tabs: [{ kind: 'file', worktree: '/code/app', path: 'README.md' }] },
+      ],
+    })
+  })
+
+  it('reads back a state that it wrote, and no other value', () => {
+    const state = captureTabs([
+      { panels: [readme, shell], activePanel: readme },
+    ])
+    expect(parseTabs(JSON.parse(JSON.stringify(state)))).toEqual(state)
+    expect(parseTabs(undefined)).toBeUndefined()
+    expect(
+      parseTabs({ groups: [{ tabs: [{ kind: 'welcome' }] }] }),
+    ).toBeUndefined()
+    expect(parseTabs({ layout: {} })).toBeUndefined()
+  })
+
+  it('names the terminal sessions of a state', () => {
+    const state = captureTabs([
+      { panels: [readme, shell], activePanel: readme },
+    ])
+    expect(terminalsOf(state)).toEqual(['5f0c2a9e41b7d386'])
+    expect(terminalsOf('not a state')).toEqual([])
+  })
+})

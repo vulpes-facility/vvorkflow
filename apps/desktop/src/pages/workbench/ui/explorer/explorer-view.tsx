@@ -31,6 +31,8 @@ interface ExplorerViewProps {
   onOpenFile?: (id: string) => void
   /** Opens a folder in the external terminal, from the menu of its row. */
   onOpenInTerminal?: (folder: string) => void
+  /** Takes a repository away from the workspace, from the menu of its row. */
+  onRemoveRepository?: (repository: ExplorerRepository) => void
 }
 
 /** The ids that open by default for a repository that appears. */
@@ -74,6 +76,7 @@ export function ExplorerView({
   defaultExpanded,
   onOpenFile,
   onOpenInTerminal,
+  onRemoveRepository,
 }: ExplorerViewProps) {
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(
     () => new Set(defaultExpanded ?? repositories.flatMap(opened)),
@@ -167,6 +170,14 @@ export function ExplorerView({
         onOpenInTerminal(
           place.path ? `${place.worktree}/${place.path}` : place.worktree,
         )),
+    removeRepository:
+      onRemoveRepository &&
+      ((id) => {
+        const repository = repositories.find(
+          (candidate) => repositoryNodeId(candidate) === id,
+        )
+        if (repository) onRemoveRepository(repository)
+      }),
   }
   const readAgain = () =>
     queryClient.invalidateQueries({ queryKey: ['explorer', source.id] })

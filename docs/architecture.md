@@ -180,8 +180,9 @@ open another one ──► its tabs take the place of the last tabs; the termina
 3. A session with no key, such as a session of an engine of protocol 4, shows in the current workspace when a project of that workspace holds the folder of the session.\
    A session with no key and no such project shows in the list of terminals of the Welcome tab, which shows it in the current workspace.
 
-Status: the engine part is done (M9), in `crates/vvorkflow-engine/src/workspaces.rs`: the requests `workspace.open`, `workspace.write`, `workspace.recent`, and `workspace.saveState`, the state in `.vvorkflow/state/`, and the key of the workspace of each session.\
-The web UI part is not done: the window opens folders in a list that it does not keep, and shows each session of the engine as a terminal tab.
+Status: done (M9).\
+The engine part is in `crates/vvorkflow-engine/src/workspaces.rs`: the requests `workspace.open`, `workspace.write`, `workspace.recent`, and `workspace.saveState`, the state in `.vvorkflow/state/`, and the key of the workspace of each session.\
+The web UI part is in `apps/desktop/src/app/engine-workspace.ts` and `apps/desktop/src/pages/workbench/model/workspace-tabs.ts`: the dialogs of Open workspace and Add project to workspace are dialogs of the computer of the app, so they pick the paths of a remote engine only when the two computers have the same paths.
 
 ## Engine process
 

@@ -7,6 +7,11 @@ import { hostOf, type Bounds, type BrowserSource } from '../../model/browser'
 interface BrowserViewProps {
   /** The id of the tab, which names its page. */
   id: string
+  /**
+   * The address that the page opens at once, as in a tab that comes back
+   * with its workspace. Without it, the tab waits for an address.
+   */
+  url?: string
   source: BrowserSource
   panel: DockviewPanelApi
 }
@@ -19,18 +24,33 @@ const covered = () =>
 /**
  * A browser tab: the address bar, and the area that the page covers. The
  * page opens at the first address; it shows only while the tab shows and
- * no dialog or menu is open, because a webview stays over the web UI.
+ * no dialog or menu is open, because a webview stays over the web UI. The
+ * parameters of the panel keep the address of the page.
  */
-export function BrowserView({ id, source, panel }: BrowserViewProps) {
-  const [address, setAddress] = useState('')
+export function BrowserView({ id, url, source, panel }: BrowserViewProps) {
+  const [address, setAddress] = useState(url ?? '')
   const [opened, setOpened] = useState(false)
   const [error, setError] = useState<string>()
   const area = useRef<HTMLDivElement>(null)
   const field = useRef<HTMLInputElement>(null)
   const alert = useId()
 
-  // A new tab waits for an address.
-  useEffect(() => field.current?.focus(), [])
+  // A new tab waits for an address; a tab with an address opens it.
+  const first = useRef(url)
+  useEffect(() => {
+    const element = area.current
+    const start = first.current
+    if (!start || !element) {
+      field.current?.focus()
+      return
+    }
+    const { x, y, width, height } = element.getBoundingClientRect()
+    source.open(id, start, { x, y, width, height }).then(
+      () => setOpened(true),
+      (thrown: unknown) =>
+        setError(thrown instanceof Error ? thrown.message : String(thrown)),
+    )
+  }, [id, source])
 
   // The address bar and the title of the tab follow the page.
   useEffect(
@@ -39,6 +59,7 @@ export function BrowserView({ id, source, panel }: BrowserViewProps) {
         if (page !== id) return
         setAddress(url)
         panel.setTitle(hostOf(url))
+        panel.updateParameters({ url })
       }),
     [source, id, panel],
   )

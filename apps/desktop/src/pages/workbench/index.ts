@@ -1,6 +1,8 @@
 export { WorkbenchPage } from './ui/workbench-page'
 export { GitStatusMark } from './ui/explorer/git-status-mark'
-export type { WelcomeProject } from './ui/welcome/welcome'
+export type { WelcomeProject, WelcomeWorkspace } from './ui/welcome/welcome'
+export { parseTabs, terminalsOf } from './model/workspace-tabs'
+export type { WorkspaceTabs, WorkspaceView } from './model/workspace-tabs'
 export type { StatusItem } from './ui/status-bar/status-bar'
 export type { WindowContext } from './ui/title-bar/title-bar'
 export {

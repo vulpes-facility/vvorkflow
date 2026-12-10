@@ -52,6 +52,8 @@ export interface RowActions {
   trash?: (place: RowPlace) => void
   /** Opens a worktree or a folder in the external terminal. */
   openInTerminal?: (place: RowPlace) => void
+  /** Takes the repository of a row away from the workspace, by its node id. */
+  removeRepository?: (id: string) => void
 }
 
 const statusText: Record<GitStatus, string> = {
@@ -78,7 +80,8 @@ export function ExplorerTree({
   actions = {},
 }: ExplorerTreeProps) {
   /** The place of the row of the open menu, and the id of that row. */
-  const [menu, setMenu] = useState<{ id: string; place: RowPlace }>()
+  // The row of the menu, with its place; a repository row has no place.
+  const [menu, setMenu] = useState<{ id: string; place?: RowPlace }>()
   const [selectedId, setSelectedId] = useState<string | undefined>()
   const [focusedId, setFocusedId] = useState<string | undefined>()
   const items = useRef(new Map<string, HTMLLIElement>())
@@ -264,7 +267,8 @@ export function ExplorerTree({
     !actions.newFolder &&
     !actions.rename &&
     !actions.trash &&
-    !actions.openInTerminal
+    !actions.openInTerminal &&
+    !actions.removeRepository
   )
     return tree
 
@@ -281,7 +285,9 @@ export function ExplorerTree({
             (row) => row.node.id === item?.dataset.nodeId,
           )?.node
           const found = node && placeOf(node)
-          if (!node || !found) {
+          const repository =
+            node?.kind === 'repository' && actions.removeRepository
+          if (!node || (!found && !repository)) {
             event.stopPropagation()
             event.preventDefault()
             return
@@ -326,6 +332,11 @@ export function ExplorerTree({
         {canOpen && (
           <ContextMenuItem onClick={() => actions.openInTerminal?.(place)}>
             Open in external terminal
+          </ContextMenuItem>
+        )}
+        {menu && !place && actions.removeRepository && (
+          <ContextMenuItem onClick={() => actions.removeRepository?.(menu.id)}>
+            Remove from workspace
           </ContextMenuItem>
         )}
       </ContextMenuContent>

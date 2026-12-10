@@ -16,6 +16,8 @@ export interface ExplorerWorktree {
 /** An open folder: a repository and its worktrees, or a plain folder. */
 export interface ExplorerRepository {
   name: string
+  /** The path of the project of the workspace that opened it. */
+  project?: string
   /** False for a plain folder, which has no git status. */
   git: boolean
   worktrees: ExplorerWorktree[]

@@ -1,6 +1,7 @@
 import type { Meta, StoryObj } from '@storybook/react-vite'
-import { useState } from 'react'
+import { useMemo, useRef, useState } from 'react'
 import { fn } from 'storybook/test'
+import type { WorkspaceTabs } from '../../src/pages/workbench'
 import { MacTrafficLights } from '../../fixtures/mac-traffic-lights'
 import { expandedPaths, repositories } from '../../fixtures/repositories'
 import { fileRepositories, sampleFiles } from '../../fixtures/files'
@@ -25,6 +26,14 @@ import {
   windowControls,
 } from '../../fixtures/workbench'
 import { SampleWorkbench } from '../../fixtures/sample-workbench'
+import {
+  otherTerminals,
+  recentWorkspaces,
+  removeProject,
+  showTerminal,
+  workspaceStates,
+  workspaceTerminals,
+} from '../../fixtures/workspaces'
 
 const meta = {
   title: 'Screens/Workbench',
@@ -315,4 +324,69 @@ export const Terminal: Story = {
 export const TerminalLight: Story = {
   args: { repositories, expandedPaths, terminals },
   globals: { colorScheme: 'light' },
+}
+
+/**
+ * The Welcome tab with the recent workspaces of the engine, and a terminal
+ * session of no workspace, from an engine of an earlier version.
+ */
+export const RecentWorkspaces: Story = {
+  args: {
+    recentWorkspaces,
+    onOpenRecentWorkspace: fn(),
+    onOpenWorkspace: fn(),
+    otherTerminals,
+    onShowTerminal: showTerminal,
+  },
+}
+
+/** The same Welcome tab in the light theme. */
+export const RecentWorkspacesLight: Story = {
+  args: RecentWorkspaces.args,
+  globals: { colorScheme: 'light' },
+}
+
+/**
+ * Two workspaces with their tabs: Recent on the Welcome tab opens the other
+ * one, whose tabs take the place of the tabs of the first. The kept states
+ * are in `window.savedWorkspaces`.
+ */
+export const Workspaces: Story = {
+  args: {
+    repositories: fileRepositories,
+    expandedPaths,
+    recentWorkspaces,
+    onRemoveProject: removeProject,
+    onAddProject: fn(),
+  },
+  render: function Render(args) {
+    const [files] = useState(() => {
+      const created = sampleFiles()
+      window.sampleFiles = created
+      return created
+    })
+    const kept = useRef(workspaceStates())
+    const [key, setKey] = useState(recentWorkspaces[0]!.id)
+    const workspace = useMemo(
+      () => ({
+        key,
+        state: kept.current[key],
+        save: (saved: string, state: WorkspaceTabs) => {
+          kept.current[saved] = state
+          window.savedWorkspaces = { ...kept.current }
+        },
+      }),
+      [key],
+    )
+    return (
+      <SampleWorkbench
+        {...args}
+        files={files}
+        changes={files.changes}
+        workspace={workspace}
+        terminals={workspaceTerminals[key]}
+        onOpenRecentWorkspace={(next) => setKey(next.id)}
+      />
+    )
+  },
 }

@@ -3,6 +3,7 @@ import {
   FolderGit2,
   FolderOpen,
   GitBranchPlus,
+  Layers,
   Plus,
   SquareTerminal,
   type LucideIcon,
@@ -18,6 +19,23 @@ export interface WelcomeProject {
   name: string
   /** True for a git repository, which has its own icon. */
   git: boolean
+}
+
+/** A workspace that opened before. */
+export interface WelcomeWorkspace {
+  /** The key of the workspace in the engine. */
+  id: string
+  name: string
+  /** The path of its workspace file, or of its one project. */
+  detail: string
+  /** True for a workspace file, which has its own icon. */
+  file: boolean
+}
+
+/** A terminal session of no workspace. */
+export interface WelcomeTerminal {
+  id: string
+  title: string
 }
 
 /** The id of the error icon of the Projects section, among the project ids. */
@@ -37,6 +55,15 @@ interface WelcomeProps {
   engineError?: string
   onNewProject?: () => void
   onOpenFolder?: () => void
+  /** Asks for a workspace file, and opens it. */
+  onOpenWorkspace?: () => void
+  /** The recent workspaces, in the Recent section. */
+  workspaces?: WelcomeWorkspace[]
+  onOpenRecentWorkspace?: (workspace: WelcomeWorkspace) => void
+  /** The terminal sessions of no workspace, in the Terminals section. */
+  terminals?: WelcomeTerminal[]
+  /** Shows a session of the Terminals section in the current workspace. */
+  onShowTerminal?: (terminal: WelcomeTerminal) => void
   /** Starts the shell of the user in a new terminal tab. */
   onNewTerminal?: () => void
   onAddWorktree?: () => void
@@ -46,9 +73,10 @@ interface WelcomeProps {
 }
 
 /**
- * The landing tab of the editor area: the start actions and the projects of
- * the projects root. It shows only the actions that have a handler, and no
- * Projects section when the root has no project. When an update removes the
+ * The landing tab of the editor area: the start actions, the terminal
+ * sessions of no workspace, the recent workspaces, and the projects of the
+ * projects root. It shows only the actions that have a handler, and no
+ * section with no item. When an update removes the
  * focused project, the focus moves to the project in its place, or to the tab
  * when no project is left; when it removes the focused error icon, the focus
  * moves to the first project, or to the tab (WCAG 2.2 SC 2.4.3).
@@ -59,6 +87,11 @@ export function Welcome({
   engineError,
   onNewProject,
   onOpenFolder,
+  onOpenWorkspace,
+  workspaces = [],
+  onOpenRecentWorkspace,
+  terminals = [],
+  onShowTerminal,
   onNewTerminal,
   onAddWorktree,
   onOpenProject,
@@ -76,6 +109,11 @@ export function Welcome({
       icon: FolderOpen,
       shortcut: 'mod+o',
       onSelect: onOpenFolder,
+    },
+    onOpenWorkspace && {
+      label: 'Open workspace…',
+      icon: Layers,
+      onSelect: onOpenWorkspace,
     },
     onNewTerminal && {
       label: 'New terminal',
@@ -141,81 +179,128 @@ export function Welcome({
         </header>
 
         <div className="grid grid-cols-1 gap-8 @2xl:grid-cols-[minmax(0,2fr)_minmax(0,3fr)] @2xl:gap-10">
-          {actions.length > 0 && (
-            <section
-              aria-labelledby="welcome-start"
-              className="flex flex-col gap-2"
-            >
-              <h2
-                id="welcome-start"
-                className="px-2 text-xs font-medium text-muted-foreground"
-              >
-                Start
-              </h2>
-              <ul className="flex flex-col">
-                {actions.map((action) => (
-                  <li key={action.label}>
-                    <button
-                      type="button"
-                      onClick={action.onSelect}
-                      className="group flex min-h-8 w-full items-center gap-2.5 rounded-md px-2 py-1 text-left text-ui text-foreground outline-none hover:bg-hover focus-visible:ring-1 focus-visible:ring-ring"
-                    >
-                      <action.icon
-                        className="size-icon text-link"
-                        strokeWidth={1.75}
-                        aria-hidden
-                      />
-                      <span className="min-w-0 flex-1">{action.label}</span>
-                      {action.shortcut && (
-                        <Shortcut keys={action.shortcut} platform={platform} />
-                      )}
-                    </button>
-                  </li>
-                ))}
-              </ul>
-            </section>
-          )}
-
-          {(projects.length > 0 || engineError) && (
-            <section
-              aria-labelledby="welcome-projects"
-              className={
-                actions.length > 0
-                  ? 'flex flex-col gap-2'
-                  : 'flex flex-col gap-2 @2xl:col-span-2'
-              }
-            >
-              <div className="flex items-center gap-1 px-2">
-                <h2
-                  id="welcome-projects"
-                  className="text-xs font-medium text-muted-foreground"
+          {(actions.length > 0 || terminals.length > 0) && (
+            <div className="flex flex-col gap-8">
+              {actions.length > 0 && (
+                <section
+                  aria-labelledby="welcome-start"
+                  className="flex flex-col gap-2"
                 >
-                  Projects
-                </h2>
-                {engineError && (
-                  <ErrorMark
-                    label="Engine error"
-                    message={engineError}
-                    onFocus={() => (focusedProject.current = ERROR_MARK)}
-                    onBlur={leave}
-                  />
-                )}
-              </div>
-              {engineError ? null : (
-                <ul className="flex flex-col">
-                  {projects.map((project) => (
-                    <li key={project.id}>
-                      <ProjectRow
-                        project={project}
-                        onOpen={onOpenProject}
-                        onFocus={() => (focusedProject.current = project.id)}
-                        onBlur={leave}
+                  <h2
+                    id="welcome-start"
+                    className="px-2 text-xs font-medium text-muted-foreground"
+                  >
+                    Start
+                  </h2>
+                  <ul className="flex flex-col">
+                    {actions.map((action) => (
+                      <li key={action.label}>
+                        <button
+                          type="button"
+                          onClick={action.onSelect}
+                          className="group flex min-h-8 w-full items-center gap-2.5 rounded-md px-2 py-1 text-left text-ui text-foreground outline-none hover:bg-hover focus-visible:ring-1 focus-visible:ring-ring"
+                        >
+                          <action.icon
+                            className="size-icon text-link"
+                            strokeWidth={1.75}
+                            aria-hidden
+                          />
+                          <span className="min-w-0 flex-1">{action.label}</span>
+                          {action.shortcut && (
+                            <Shortcut
+                              keys={action.shortcut}
+                              platform={platform}
+                            />
+                          )}
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                </section>
+              )}
+              {terminals.length > 0 && (
+                <ListSection id="welcome-terminals" title="Terminals">
+                  {terminals.map((terminal) => (
+                    <li key={terminal.id}>
+                      <ItemRow
+                        icon={SquareTerminal}
+                        name={terminal.title}
+                        onSelect={
+                          onShowTerminal && (() => onShowTerminal(terminal))
+                        }
                       />
                     </li>
                   ))}
-                </ul>
+                </ListSection>
               )}
-            </section>
+            </div>
+          )}
+
+          {(workspaces.length > 0 || projects.length > 0 || engineError) && (
+            <div
+              className={
+                actions.length > 0 || terminals.length > 0
+                  ? 'flex flex-col gap-8'
+                  : 'flex flex-col gap-8 @2xl:col-span-2'
+              }
+            >
+              {workspaces.length > 0 && (
+                <ListSection id="welcome-recent" title="Recent">
+                  {workspaces.map((workspace) => (
+                    <li key={workspace.id}>
+                      <ItemRow
+                        icon={workspace.file ? Layers : Folder}
+                        name={workspace.name}
+                        detail={workspace.detail}
+                        onSelect={
+                          onOpenRecentWorkspace &&
+                          (() => onOpenRecentWorkspace(workspace))
+                        }
+                      />
+                    </li>
+                  ))}
+                </ListSection>
+              )}
+              {(projects.length > 0 || engineError) && (
+                <section
+                  aria-labelledby="welcome-projects"
+                  className="flex flex-col gap-2"
+                >
+                  <div className="flex items-center gap-1 px-2">
+                    <h2
+                      id="welcome-projects"
+                      className="text-xs font-medium text-muted-foreground"
+                    >
+                      Projects
+                    </h2>
+                    {engineError && (
+                      <ErrorMark
+                        label="Engine error"
+                        message={engineError}
+                        onFocus={() => (focusedProject.current = ERROR_MARK)}
+                        onBlur={leave}
+                      />
+                    )}
+                  </div>
+                  {engineError ? null : (
+                    <ul className="flex flex-col">
+                      {projects.map((project) => (
+                        <li key={project.id}>
+                          <ProjectRow
+                            project={project}
+                            onOpen={onOpenProject}
+                            onFocus={() =>
+                              (focusedProject.current = project.id)
+                            }
+                            onBlur={leave}
+                          />
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </section>
+              )}
+            </div>
           )}
         </div>
 
@@ -265,6 +350,67 @@ function ProjectRow({
       onClick={() => onOpen(project)}
       onFocus={onFocus}
       onBlur={onBlur}
+      className={`${className} outline-none hover:bg-hover focus-visible:ring-1 focus-visible:ring-ring`}
+    >
+      {content}
+    </button>
+  )
+}
+
+/** A titled section with a list of rows. */
+function ListSection({
+  id,
+  title,
+  children,
+}: {
+  id: string
+  title: string
+  children: React.ReactNode
+}) {
+  return (
+    <section aria-labelledby={id} className="flex flex-col gap-2">
+      <h2 id={id} className="px-2 text-xs font-medium text-muted-foreground">
+        {title}
+      </h2>
+      <ul className="flex flex-col">{children}</ul>
+    </section>
+  )
+}
+
+/** A row with an icon, a name, and a muted detail, which runs its action. */
+function ItemRow({
+  icon: Icon,
+  name,
+  detail,
+  onSelect,
+}: {
+  icon: LucideIcon
+  name: string
+  detail?: string
+  onSelect?: () => void
+}) {
+  const content = (
+    <>
+      <Icon
+        className="size-icon shrink-0 text-subtle-foreground"
+        strokeWidth={1.75}
+        aria-hidden
+      />
+      <span className="min-w-0 truncate text-ui text-foreground">{name}</span>
+      {detail && (
+        <span className="min-w-0 flex-1 truncate text-xs text-muted-foreground">
+          {detail}
+        </span>
+      )}
+    </>
+  )
+  const className =
+    'flex min-h-8 w-full items-center gap-2.5 rounded-md px-2 py-1 text-left'
+  if (!onSelect) return <div className={className}>{content}</div>
+  return (
+    <button
+      type="button"
+      onClick={onSelect}
       className={`${className} outline-none hover:bg-hover focus-visible:ring-1 focus-visible:ring-ring`}
     >
       {content}
