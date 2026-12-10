@@ -291,6 +291,11 @@ test(
     const folder = project('update')
     let session = await Session.start(driver, earlierApp!, [folder])
     try {
+      // A new terminal starts in the first open folder, once it is open.
+      await until(
+        () => session.findText('[role="treeitem"]', 'update'),
+        'the folder shows in the Explorer',
+      )
       await runInNewTerminal(session, 'echo vv-$((6*7))-old', 'vv-42-old')
     } finally {
       await session.close()
