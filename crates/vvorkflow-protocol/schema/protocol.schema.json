@@ -814,7 +814,7 @@
           ]
         },
         {
-          "description": "Answers each [`TerminalProfile`] of the engine, with the default\nprofile first.",
+          "description": "Answers each [`TerminalProfile`] of the engine, with the default\nprofile first when the operating system names one.",
           "type": "object",
           "properties": {
             "method": {
@@ -1584,6 +1584,10 @@
             "type": "string"
           }
         },
+        "default": {
+          "description": "Whether the operating system names this shell as the shell of the\nuser. At most one profile is the default.",
+          "type": "boolean"
+        },
         "name": {
           "description": "The name, which `session.create` takes: one name for each profile.",
           "type": "string"
@@ -1596,7 +1600,8 @@
       "required": [
         "name",
         "program",
-        "arguments"
+        "arguments",
+        "default"
       ]
     },
     "welcome": {

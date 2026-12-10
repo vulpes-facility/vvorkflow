@@ -30,14 +30,15 @@ async function profileOf(named?: string): Promise<string | undefined> {
 /**
  * The terminal sessions of the engine: the sessions that run at start, each
  * session that the user starts, with the profile of the settings or a named
- * one, the kill of a session, and the names of the profiles of the engine.
+ * one, the kill of a session, the names of the profiles of the engine, and
+ * the name of the profile that the operating system names as the default.
  */
 export function useEngineTerminals(folder: TerminalFolder) {
   const [terminals, setTerminals] = useState<TerminalSession[]>([])
   const available = isTauri()
   const profiles = useQuery({
     queryKey: ['terminal-profiles'],
-    queryFn: async () => (await listProfiles()).map((profile) => profile.name),
+    queryFn: listProfiles,
     enabled: available,
   }).data
   useEffect(() => {
@@ -71,10 +72,18 @@ export function useEngineTerminals(folder: TerminalFolder) {
     void killSession(session).catch(() => {})
   }, [])
   return available
-    ? { terminals, profiles, newTerminal, newTerminalWith, killTerminal }
+    ? {
+        terminals,
+        profiles: profiles?.map((profile) => profile.name),
+        defaultProfile: profiles?.find((profile) => profile.default)?.name,
+        newTerminal,
+        newTerminalWith,
+        killTerminal,
+      }
     : {
         terminals,
         profiles: undefined,
+        defaultProfile: undefined,
         newTerminal: undefined,
         newTerminalWith: undefined,
         killTerminal: undefined,

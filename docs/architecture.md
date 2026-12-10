@@ -196,18 +196,18 @@ Kill (menu) / end of the shell ──► the session ends
 ### Profiles
 
 1. A profile is a shell that the engine can start: its name, the absolute path of its program, and its arguments.
-2. `session.profiles` answers the profiles of the engine, with the default profile first.
-   - On macOS and Linux, the default profile is the shell that `$SHELL` names, or `/bin/sh` when the variable is not set or is empty.
+2. The engine takes the profiles and the default profile from the operating system, and never from a list of its own.\
+   `session.profiles` answers them, with the default profile first.
+   - On macOS and Linux, the default profile is the login shell of the user in the user database (Directory Services on macOS), or the shell that `$SHELL` names when the database has none.
      The other profiles are the shells of `/etc/shells` that are executable files, in the order of that file.
-   - On Windows, the profiles are PowerShell (`pwsh.exe`), Windows PowerShell (`powershell.exe`), Command Prompt (the program that `%COMSPEC%` names, or `cmd.exe`), and Git Bash (`Git\bin\bash.exe` in the program files folder), each one that the engine finds, in this order.
-     The default profile is the first.
+   - On Windows, the profile is the command interpreter that `%COMSPEC%` names, and it is the default profile.
+   - When the operating system names no shell for the user, no profile is the default.
    - A program has one profile, also when two paths lead to the same file.
-3. The name of a profile on macOS and Linux is the file name of its program, such as `zsh`.\
+3. The name of a profile is the file name of its program, such as `zsh`, without `.exe` on Windows.\
    When two profiles have the same name, the later one has its path in parentheses after the name.
-4. On macOS each profile starts as a login shell (`-l`), because an app there does not get the environment of the login.\
-   Git Bash starts with `--login -i`.
+4. On macOS each profile starts as a login shell (`-l`), as in Terminal.app, because an app there does not get the environment of the login.
 5. `session.create` takes the name of a profile, and starts its program.\
-   With no name, it starts the default profile.\
+   With no name, it starts the default profile, and with no default profile it refuses the request (`failedPrecondition`).\
    The engine refuses a name that it does not have (`invalidArgument`).\
    The client never sends a program: the engine starts only the shells of its own profiles (value 6).
 6. The engine reads the profiles at each request, so a shell that the user installs shows without a new start of the engine.

@@ -41,7 +41,7 @@ pub enum Request {
     #[serde(rename = "session.list")]
     ListSessions(ListSessions),
     /// Answers each [`TerminalProfile`] of the engine, with the default
-    /// profile first.
+    /// profile first when the operating system names one.
     #[serde(rename = "session.profiles")]
     ListProfiles(ListProfiles),
     /// Attaches the connection to a session: the screen comes, then the
@@ -321,6 +321,9 @@ pub struct TerminalProfile {
     pub program: String,
     /// The arguments of the program.
     pub arguments: Vec<String>,
+    /// Whether the operating system names this shell as the shell of the
+    /// user. At most one profile is the default.
+    pub default: bool,
 }
 
 /// Lists the terminal sessions.

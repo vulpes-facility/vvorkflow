@@ -17,15 +17,19 @@ const themes: { value: ColorTheme; label: string }[] = [
  * The Settings tab: each setting with its name, its description, and one
  * control. A change applies at once, and the source keeps it.
  *
- * @param profiles The names of the terminal profiles of the engine, with the
- *   default profile first, for the setting of the terminal profile.
+ * @param profiles The names of the terminal profiles of the engine, for the
+ *   setting of the terminal profile.
+ * @param defaultProfile The profile that the operating system names as the
+ *   shell of the user, which the Default choice starts.
  */
 export function SettingsView({
   source,
   profiles = [],
+  defaultProfile,
 }: {
   source: SettingsSource
   profiles?: string[]
+  defaultProfile?: string
 }) {
   const queryClient = useQueryClient()
   const read = useQuery({ queryKey: ['settings'], queryFn: source.read }).data
@@ -119,8 +123,8 @@ export function SettingsView({
             Terminal profile
           </label>
           <p id={ids.profileHint} className="text-xs text-muted-foreground">
-            The shell of a new terminal. Default is the default shell of the
-            engine.
+            The shell of a new terminal. Default is the shell that the operating
+            system names for the user.
           </p>
           <select
             id={ids.profile}
@@ -135,7 +139,7 @@ export function SettingsView({
             className="h-8 w-full max-w-xs min-w-0 rounded-md border border-input bg-transparent px-2.5 text-ui text-foreground outline-none focus-visible:border-ring focus-visible:ring-1 focus-visible:ring-ring"
           >
             <option value="">
-              {profiles[0] ? `Default (${profiles[0]})` : 'Default'}
+              {defaultProfile ? `Default (${defaultProfile})` : 'Default'}
             </option>
             {profiles.map((name) => (
               <option key={name} value={name}>

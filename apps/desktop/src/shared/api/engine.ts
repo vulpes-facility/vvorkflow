@@ -601,7 +601,10 @@ export function createSession(
   return request('session.create', { columns, rows, worktree, profile })
 }
 
-/** Lists the terminal profiles of the engine, with the default profile first. */
+/**
+ * Lists the terminal profiles of the engine, with the default profile first
+ * when the operating system names one.
+ */
 export function listProfiles(): Promise<TerminalProfile[]> {
   return request('session.profiles', {})
 }

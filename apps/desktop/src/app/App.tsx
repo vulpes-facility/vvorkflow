@@ -39,8 +39,14 @@ export function App() {
     return (worktrees.find((worktree) => worktree.current) ?? worktrees[0])
       ?.path
   }, [repositories])
-  const { terminals, profiles, newTerminal, newTerminalWith, killTerminal } =
-    useEngineTerminals(terminalFolder)
+  const {
+    terminals,
+    profiles,
+    defaultProfile,
+    newTerminal,
+    newTerminalWith,
+    killTerminal,
+  } = useEngineTerminals(terminalFolder)
 
   useEffect(
     () => applyColorScheme(document.documentElement, colorScheme),
@@ -77,6 +83,7 @@ export function App() {
       onOpenFolder={onOpenFolder}
       terminals={terminals}
       terminalProfiles={profiles}
+      defaultTerminalProfile={defaultProfile}
       onNewTerminal={newTerminal}
       onNewTerminalWith={newTerminalWith}
       onKillTerminal={killTerminal}

@@ -7,8 +7,11 @@ declare global {
   }
 }
 
-/** The terminal profiles of a sample engine, with the default profile first. */
+/** The terminal profiles of a sample engine. */
 export const terminalProfiles = ['zsh', 'bash', 'sh']
+
+/** The profile that the operating system of the sample engine names. */
+export const defaultTerminalProfile = 'zsh'
 
 /** Starts a terminal with a profile: the stories only record it. */
 export function startProfile(profile: string) {

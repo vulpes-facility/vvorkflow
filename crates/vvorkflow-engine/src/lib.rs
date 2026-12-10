@@ -286,8 +286,9 @@ impl Engine {
     /// Returns the session. Refuses a worktree that is not open
     /// (`permissionDenied`), a path that no longer leads to the opened
     /// folder (`permissionDenied`), a profile name that the engine does not
-    /// have (`invalidArgument`), a computer with no shell
-    /// (`failedPrecondition`), and each refusal of [`Sessions::create`].
+    /// have (`invalidArgument`), no name when the operating system names no
+    /// shell for the user (`failedPrecondition`), and each refusal of
+    /// [`Sessions::create`].
     pub fn create_session(&self, request: CreateSession) -> Result<SessionInfo, EngineError> {
         let folder = match &request.worktree {
             Some(worktree) => {
@@ -315,10 +316,10 @@ impl Engine {
         };
         let mut found = profiles::profiles().into_iter();
         let profile = match &request.profile {
-            None => found.next().ok_or_else(|| {
+            None => found.find(|profile| profile.default).ok_or_else(|| {
                 error(
                     ErrorCode::FailedPrecondition,
-                    "The engine finds no shell to start.".to_owned(),
+                    "The computer names no shell for the user: pick a terminal profile.".to_owned(),
                 )
             })?,
             Some(name) => found.find(|profile| &profile.name == name).ok_or_else(|| {
@@ -335,7 +336,7 @@ impl Engine {
     }
 
     /// Lists the terminal profiles of this computer, read now, with the
-    /// default profile first.
+    /// default profile first when the operating system names one.
     pub fn list_profiles(&self, _request: ListProfiles) -> Vec<TerminalProfile> {
         profiles::profiles()
     }

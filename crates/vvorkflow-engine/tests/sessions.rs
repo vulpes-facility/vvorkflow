@@ -142,6 +142,13 @@ fn a_session_starts_the_shell_of_a_profile() {
         profiles.len(),
         "each name is once in {profiles:?}"
     );
+    let defaults: Vec<usize> = (0..profiles.len())
+        .filter(|at| profiles[*at].default)
+        .collect();
+    assert!(
+        defaults.is_empty() || defaults == [0],
+        "at most one default, and it is first: {profiles:?}"
+    );
 
     // The last profile is another shell than the default one, where the
     // computer has more than one.

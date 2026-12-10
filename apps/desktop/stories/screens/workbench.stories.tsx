@@ -9,6 +9,7 @@ import { sampleSettings } from '../../fixtures/settings'
 import { sampleBrowser } from '../../fixtures/browser'
 import { sampleUpdates } from '../../fixtures/updates'
 import {
+  defaultTerminalProfile,
   startProfile,
   terminalProfiles,
   terminals,
@@ -47,6 +48,7 @@ const meta = {
     onOpenFolder: fn(),
     onNewTerminal: fn(),
     terminalProfiles,
+    defaultTerminalProfile,
     onNewTerminalWith: startProfile,
     onKillTerminal: fn(),
     onAddWorktree: fn(),
