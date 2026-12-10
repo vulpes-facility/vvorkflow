@@ -141,6 +141,8 @@ An agent runs its real TUI in it (value 3).
 7. A syllable of an IME shows at the cursor while it changes, and goes to the program once, when it is complete.\
    The Korean IME of WebKit fires no composition events: it inserts each syllable and edits it in place.\
    `bridgeHangulComposition` gives xterm.js the composition events of those edits.
+8. A hyperlink that a program writes (OSC 8) opens in the browser on Command+click on macOS, as in iTerm2, and on Ctrl+click on Windows and Linux.\
+   A click without the key does what it does in the terminal, such as a selection.
 
 Known gaps:
 

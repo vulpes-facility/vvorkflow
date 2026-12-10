@@ -137,8 +137,8 @@ interface WorkbenchPageProps {
    */
   updates?: UpdateSource
   /**
-   * Opens a link of a Markdown preview outside the app, such as in the
-   * browser. Without it, such a link does nothing.
+   * Opens a link of a Markdown preview or a hyperlink of a terminal outside
+   * the app, such as in the browser. Without it, such a link does nothing.
    */
   onOpenLink?: (url: string) => void
   onOpenFile?: (id: string) => void
@@ -785,6 +785,7 @@ function TerminalPanel({ api, params }: IDockviewPanelProps<EditorTabParams>) {
       // The tab shows the title that the program sets.
       onTitleChange={(title) => api.setTitle(title)}
       screenReaderMode={props.terminalScreenReader}
+      onOpenLink={props.onOpenLink}
     />
   ) : null
 }
