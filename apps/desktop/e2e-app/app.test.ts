@@ -1,9 +1,9 @@
 // The real app through `tauri-driver`, with the real engine
 // (docs/conventions/tooling.md): what the screen stories cannot show. CI
 // builds the app with `tauri build --debug --no-bundle`, and runs this file
-// on Linux under Xvfb with WebKitWebDriver, and on Windows with the WebDriver
-// of Edge for WebView2, whose path is in `VVORKFLOW_NATIVE_DRIVER`. Without
-// `VVORKFLOW_APP`, the tests do nothing.
+// on Linux under Xvfb with WebKitWebDriver through `tauri-driver`, and on
+// Windows with the WebDriver of Edge for WebView2, whose path is in
+// `VVORKFLOW_NATIVE_DRIVER`. Without `VVORKFLOW_APP`, the tests do nothing.
 import assert from 'node:assert/strict'
 import { spawn, spawnSync, type ChildProcess } from 'node:child_process'
 import {
@@ -74,9 +74,16 @@ before(async () => {
   // the end of the tests stops: a process that stays would hold the output
   // of the CI step open.
   const native = process.env.VVORKFLOW_NATIVE_DRIVER
+  // On Windows, the WebDriver of Edge listens itself, with its log.
   tauriDriver = spawn(
-    'tauri-driver',
-    native ? ['--native-driver', native] : [],
+    native ?? 'tauri-driver',
+    native
+      ? [
+          '--port=4444',
+          '--verbose',
+          `--log-path=${join(base, 'native-driver.log')}`,
+        ]
+      : [],
     {
       detached: process.platform !== 'win32',
       stdio: ['ignore', 'inherit', 'inherit'],
@@ -97,6 +104,14 @@ before(async () => {
 
 after(() => {
   if (!app) return
+  if (process.env.VVORKFLOW_NATIVE_DRIVER) {
+    try {
+      const log = readFileSync(join(base, 'native-driver.log'), 'utf8')
+      console.log(log.split('\n').slice(-80).join('\n'))
+    } catch {
+      // The driver wrote no log.
+    }
+  }
   const pid = tauriDriver?.pid
   if (pid !== undefined && process.platform === 'win32') {
     spawnSync('taskkill', ['/T', '/F', '/PID', String(pid)])

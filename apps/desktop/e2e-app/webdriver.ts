@@ -87,17 +87,19 @@ export class Session {
     application: string,
     args: string[] = [],
   ): Promise<Session> {
+    // The WebDriver of Edge drives WebView2 itself; `tauri-driver` takes the
+    // options of Tauri on Linux.
+    const alwaysMatch =
+      process.platform === 'win32'
+        ? {
+            browserName: 'webview2',
+            'ms:edgeOptions': { binary: application, args, webviewOptions: {} },
+          }
+        : { browserName: 'wry', 'tauri:options': { application, args } }
     const started = await command<{ sessionId: string }>(
       `${driver}/session`,
       'POST',
-      {
-        capabilities: {
-          alwaysMatch: {
-            browserName: 'wry',
-            'tauri:options': { application, args },
-          },
-        },
-      },
+      { capabilities: { alwaysMatch } },
     )
     return new Session(`${driver}/session/${started.sessionId}`)
   }
