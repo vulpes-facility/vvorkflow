@@ -1,0 +1,37 @@
+# Changelog
+
+## [0.2.0](https://github.com/vulpes-facility/vvorkflow/compare/v0.1.0...v0.2.0) (2026-12-10)
+
+
+### Features
+
+* add one request method, the version check, and the projects root ([#16](https://github.com/vulpes-facility/vvorkflow/issues/16)) ([4d98c97](https://github.com/vulpes-facility/vvorkflow/commit/4d98c9721fc1f9e3b672861aacda54fec13f5ebe))
+* add the engine and show real folders in the Explorer ([#12](https://github.com/vulpes-facility/vvorkflow/issues/12)) ([29627dc](https://github.com/vulpes-facility/vvorkflow/commit/29627dce57d7d8a62c834f99523fecebf6c9f3e8))
+* add the engine process on a local socket ([#18](https://github.com/vulpes-facility/vvorkflow/issues/18)) ([1a5ebfc](https://github.com/vulpes-facility/vvorkflow/commit/1a5ebfcf61da2f390cf676fa74be2ede40c00d42))
+* add the search, the command palette, the settings, and the browser panel ([#35](https://github.com/vulpes-facility/vvorkflow/issues/35)) ([58ce139](https://github.com/vulpes-facility/vvorkflow/commit/58ce1398dd7607e16fc968002bb9c58390c6894b))
+* **desktop:** add the app icon ([#10](https://github.com/vulpes-facility/vvorkflow/issues/10)) ([352177f](https://github.com/vulpes-facility/vvorkflow/commit/352177fbdc9c7c7289057688e06ab2f04eda2634))
+* **desktop:** add the code editor and the diff editor ([#25](https://github.com/vulpes-facility/vvorkflow/issues/25)) ([1f1986e](https://github.com/vulpes-facility/vvorkflow/commit/1f1986e95de6d02a0ee94891793b6945a3ece812))
+* **desktop:** add the design tokens, the app shell, and the Welcome tab ([#3](https://github.com/vulpes-facility/vvorkflow/issues/3)) ([4adf5b8](https://github.com/vulpes-facility/vvorkflow/commit/4adf5b860b5ffd5b2d9089034439351dd68c1720))
+* **desktop:** add the Explorer tree ([#5](https://github.com/vulpes-facility/vvorkflow/issues/5)) ([94331de](https://github.com/vulpes-facility/vvorkflow/commit/94331de90f3689646d2893228d17d5bef70fb991))
+* **desktop:** add the Markdown preview and the media viewer ([#24](https://github.com/vulpes-facility/vvorkflow/issues/24)) ([d726382](https://github.com/vulpes-facility/vvorkflow/commit/d7263828f845bddb846fcce378936254308180cc))
+* **desktop:** add the menus of the editor tabs and the side bar header ([#9](https://github.com/vulpes-facility/vvorkflow/issues/9)) ([f1aacd8](https://github.com/vulpes-facility/vvorkflow/commit/f1aacd8ae0fd19dec5655224cb0eaf60b826e14f))
+* **desktop:** add the terminal tabs ([#6](https://github.com/vulpes-facility/vvorkflow/issues/6)) ([f20bbae](https://github.com/vulpes-facility/vvorkflow/commit/f20bbaee5c1b7d407c2241c19bba105a7f7e671f))
+* **desktop:** make a project from the Welcome tab ([#22](https://github.com/vulpes-facility/vvorkflow/issues/22)) ([22422d4](https://github.com/vulpes-facility/vvorkflow/commit/22422d4440262cd05dc8e36c0c6f295ecfd2b034))
+* **desktop:** show the projects of the projects root on the Welcome tab ([#17](https://github.com/vulpes-facility/vvorkflow/issues/17)) ([7db5d99](https://github.com/vulpes-facility/vvorkflow/commit/7db5d99bc36c1b9e9a7da8af59a0676f8da1bda2))
+* **desktop:** start the engine process from the app, and relay each request to it ([#20](https://github.com/vulpes-facility/vvorkflow/issues/20)) ([ca94b3d](https://github.com/vulpes-facility/vvorkflow/commit/ca94b3d4e5f906e5a70c654b7bbe1b3675cd1b84))
+* keep the screen state of a terminal in the engine ([#30](https://github.com/vulpes-facility/vvorkflow/issues/30)) ([17a6582](https://github.com/vulpes-facility/vvorkflow/commit/17a6582ba7b6388631e5da2ffdf8b437c5595cad))
+* reach a remote engine through an SSH tunnel with a token ([#34](https://github.com/vulpes-facility/vvorkflow/issues/34)) ([22bbac7](https://github.com/vulpes-facility/vvorkflow/commit/22bbac7f3d5f17789fbc5215163c0112ed3cb6cc))
+* read the files again when a worktree changes ([#33](https://github.com/vulpes-facility/vvorkflow/issues/33)) ([d3b4092](https://github.com/vulpes-facility/vvorkflow/commit/d3b4092afcbc416ae154110c86f702be10b8d52a))
+* read, edit, and watch the files of the worktrees ([#32](https://github.com/vulpes-facility/vvorkflow/issues/32)) ([2fee293](https://github.com/vulpes-facility/vvorkflow/commit/2fee293088f76d3f7c54fa02ea5c3161278388d4))
+* release the packages of each system with signed updates ([#36](https://github.com/vulpes-facility/vvorkflow/issues/36)) ([41c9599](https://github.com/vulpes-facility/vvorkflow/commit/41c959946ed0b5d64bad5a6ab5a87dba2655e37e))
+* run the terminal sessions of the engine in the terminal tabs ([#31](https://github.com/vulpes-facility/vvorkflow/issues/31)) ([29ccb1c](https://github.com/vulpes-facility/vvorkflow/commit/29ccb1c8b334780915210c35d0296d9372e7224d))
+
+
+### Bug Fixes
+
+* **desktop:** bound the hidden terminal output and token the status stroke ([#8](https://github.com/vulpes-facility/vvorkflow/issues/8)) ([061f648](https://github.com/vulpes-facility/vvorkflow/commit/061f6483b36b260c0490e5a45fe2660335d5ee95))
+* **desktop:** calm the git status decorations ([#7](https://github.com/vulpes-facility/vvorkflow/issues/7)) ([acd04b2](https://github.com/vulpes-facility/vvorkflow/commit/acd04b26d699ec6cdf202f153e46364f14880a49))
+* **desktop:** keep the focus that the user moves while a popup closes ([#37](https://github.com/vulpes-facility/vvorkflow/issues/37)) ([35cb1c4](https://github.com/vulpes-facility/vvorkflow/commit/35cb1c49390b79bdb7905337c201a2938ea6e10b))
+* **desktop:** keep the focus when the side bar opens or closes ([#4](https://github.com/vulpes-facility/vvorkflow/issues/4)) ([c05388e](https://github.com/vulpes-facility/vvorkflow/commit/c05388e57908f26cac2e8f9bc2da335162b3169f))
+* **desktop:** show the engine error as an icon with a tooltip ([#19](https://github.com/vulpes-facility/vvorkflow/issues/19)) ([6f6435d](https://github.com/vulpes-facility/vvorkflow/commit/6f6435dbaef553a5922ff494089dd1ff2c5f068c))
+* end the connection of an engine that sends no valid answer ([#21](https://github.com/vulpes-facility/vvorkflow/issues/21)) ([28ae1f6](https://github.com/vulpes-facility/vvorkflow/commit/28ae1f6a1d493a9b7090fb94a7b100660455873f))
