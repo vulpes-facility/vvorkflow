@@ -187,6 +187,7 @@ const appSettings = z.object({
   colorTheme: z.enum(['system', 'light', 'dark']),
   terminalScreenReader: z.boolean(),
   terminalProfile: z.string().nullable(),
+  externalTerminal: z.string().nullable(),
 })
 /** The settings of the app, which the app core keeps. */
 export type AppSettings = z.infer<typeof appSettings>
@@ -222,6 +223,34 @@ export function readSettings(): Promise<AppSettings> {
  */
 export function writeSettings(next: AppSettings): Promise<AppSettings> {
   return command('write_settings', { next }, appSettings)
+}
+
+const externalTerminal = z.object({
+  id: z.string(),
+  name: z.string(),
+  default: z.boolean(),
+})
+/** A terminal app of the computer, which opens a folder outside the app. */
+export type ExternalTerminal = z.infer<typeof externalTerminal>
+
+/**
+ * The terminal apps of the computer, and the default one, as the operating
+ * system names them.
+ */
+export function listExternalTerminals(): Promise<ExternalTerminal[]> {
+  return command('external_terminals', {}, externalTerminal.array())
+}
+
+/**
+ * Opens a folder of the local engine in the terminal app of the settings, or
+ * in the default app of the operating system.
+ *
+ * @throws {EngineRequestError} `invalidArgument` for a path that is not a
+ *   folder, and `failedPrecondition` when no app is there to open it, or the
+ *   app does not start.
+ */
+export async function openExternalTerminal(folder: string): Promise<void> {
+  await command('open_external_terminal', { folder }, z.null())
 }
 
 /** The remote engines of the connection manager, and the one in use. */

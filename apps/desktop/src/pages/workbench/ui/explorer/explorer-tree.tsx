@@ -50,6 +50,8 @@ export interface RowActions {
   newFolder?: (place: RowPlace) => void
   rename?: (place: RowPlace) => void
   trash?: (place: RowPlace) => void
+  /** Opens a worktree or a folder in the external terminal. */
+  openInTerminal?: (place: RowPlace) => void
 }
 
 const statusText: Record<GitStatus, string> = {
@@ -200,6 +202,7 @@ export function ExplorerTree({
   const canMake = place && (actions.newFile || actions.newFolder)
   const canChange =
     place && place.kind !== 'worktree' && (actions.rename || actions.trash)
+  const canOpen = place && place.kind !== 'file' && actions.openInTerminal
   const tree = (
     <ul
       role="tree"
@@ -260,7 +263,8 @@ export function ExplorerTree({
     !actions.newFile &&
     !actions.newFolder &&
     !actions.rename &&
-    !actions.trash
+    !actions.trash &&
+    !actions.openInTerminal
   )
     return tree
 
@@ -316,6 +320,12 @@ export function ExplorerTree({
         {canChange && actions.trash && (
           <ContextMenuItem onClick={() => actions.trash?.(place)}>
             Move to trash
+          </ContextMenuItem>
+        )}
+        {canOpen && (canMake || canChange) && <ContextMenuSeparator />}
+        {canOpen && (
+          <ContextMenuItem onClick={() => actions.openInTerminal?.(place)}>
+            Open in external terminal
           </ContextMenuItem>
         )}
       </ContextMenuContent>

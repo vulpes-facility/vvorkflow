@@ -3,6 +3,7 @@ import { useId, useState } from 'react'
 import {
   DEFAULT_SETTINGS,
   type ColorTheme,
+  type ExternalTerminalApp,
   type Settings,
   type SettingsSource,
 } from '../../model/settings'
@@ -21,15 +22,20 @@ const themes: { value: ColorTheme; label: string }[] = [
  *   setting of the terminal profile.
  * @param defaultProfile The profile that the operating system names as the
  *   shell of the user, which the Default choice starts.
+ * @param terminalApps The terminal apps of the computer, for the setting of
+ *   the external terminal. Without them, the Settings tab has no such
+ *   setting.
  */
 export function SettingsView({
   source,
   profiles = [],
   defaultProfile,
+  terminalApps,
 }: {
   source: SettingsSource
   profiles?: string[]
   defaultProfile?: string
+  terminalApps?: ExternalTerminalApp[]
 }) {
   const queryClient = useQueryClient()
   const read = useQuery({ queryKey: ['settings'], queryFn: source.read }).data
@@ -45,7 +51,13 @@ export function SettingsView({
     readerHint: useId(),
     profile: useId(),
     profileHint: useId(),
+    app: useId(),
+    appHint: useId(),
   }
+  const app = settings.externalTerminal
+  const defaultApp = terminalApps?.find((candidate) => candidate.default)
+  const missingApp =
+    app !== null && !terminalApps?.some((candidate) => candidate.id === app)
   const profile = settings.terminalProfile
   // A kept profile that this engine does not have stays visible, so that the
   // control shows the setting, and a new terminal starts the default profile.
@@ -153,6 +165,41 @@ export function SettingsView({
             )}
           </select>
         </div>
+        {terminalApps && (
+          <div className="grid gap-1">
+            <label htmlFor={ids.app} className="font-medium">
+              External terminal
+            </label>
+            <p id={ids.appHint} className="text-xs text-muted-foreground">
+              The app that Open in external terminal uses. Default is the
+              terminal app that the operating system names.
+            </p>
+            <select
+              id={ids.app}
+              value={app ?? ''}
+              onChange={(event) =>
+                void change({
+                  ...settings,
+                  externalTerminal: event.target.value || null,
+                })
+              }
+              aria-describedby={ids.appHint}
+              className="h-8 w-full max-w-xs min-w-0 rounded-md border border-input bg-transparent px-2.5 text-ui text-foreground outline-none focus-visible:border-ring focus-visible:ring-1 focus-visible:ring-ring"
+            >
+              <option value="">
+                {defaultApp ? `Default (${defaultApp.name})` : 'Default'}
+              </option>
+              {terminalApps.map((candidate) => (
+                <option key={candidate.id} value={candidate.id}>
+                  {candidate.name}
+                </option>
+              ))}
+              {missingApp && (
+                <option value={app}>{`${app} (not on this computer)`}</option>
+              )}
+            </select>
+          </div>
+        )}
         {problem && (
           <p role="alert" className="text-xs text-destructive">
             {problem}

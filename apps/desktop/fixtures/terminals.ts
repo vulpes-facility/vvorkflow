@@ -4,6 +4,8 @@ declare global {
   interface Window {
     /** Each profile that New terminal started, for the tests. */
     startedProfiles?: string[]
+    /** Each folder that Open in external terminal opened, for the tests. */
+    openedFolders?: string[]
   }
 }
 
@@ -12,6 +14,20 @@ export const terminalProfiles = ['zsh', 'bash', 'sh']
 
 /** The profile that the operating system of the sample engine names. */
 export const defaultTerminalProfile = 'zsh'
+
+/** The terminal apps of a sample computer, as its operating system names them. */
+export const externalTerminals = [
+  { id: 'com.googlecode.iterm2', name: 'iTerm', default: true },
+  { id: 'com.apple.Terminal', name: 'Terminal', default: false },
+]
+
+/**
+ * Opens a folder in the external terminal: the stories only record it, with
+ * an empty text for the folder of a new terminal.
+ */
+export function openInTerminal(folder?: string) {
+  ;(window.openedFolders ??= []).push(folder ?? '')
+}
 
 /** Starts a terminal with a profile: the stories only record it. */
 export function startProfile(profile: string) {

@@ -1,6 +1,12 @@
 import AxeBuilder from '@axe-core/playwright'
 import { expect, test, type Page } from '@playwright/test'
 
+declare global {
+  interface Window {
+    openedFolders?: string[]
+  }
+}
+
 // The menu of a row of the Explorer: new files and folders, renames, and
 // the trash (docs/architecture.md, "Files", "Entries").
 const story = (id: string) =>
@@ -61,6 +67,19 @@ test('a right click on a file opens its menu, which renames the file', async ({
   await expect(row(page, /^scratch\.md/)).toHaveCount(0)
 })
 
+test('the menu of a worktree or a folder opens it in the external terminal', async ({
+  page,
+}) => {
+  await page.goto(story('explorer'))
+  const menu = await menuOf(page, /^feat\/terminal-tabs/)
+  await menu
+    .getByRole('menuitem', { name: 'Open in external terminal' })
+    .click()
+  await expect
+    .poll(() => page.evaluate(() => window.openedFolders ?? []))
+    .toEqual([expect.stringMatching(/vvorkflow\.terminal-tabs$/)])
+})
+
 test('the menu of a worktree makes a folder, and a name that is there stays in the dialog', async ({
   page,
 }) => {
@@ -70,6 +89,7 @@ test('the menu of a worktree makes a folder, and a name that is there stays in t
   await expect(menu.getByRole('menuitem')).toHaveText([
     'New file…',
     'New folder…',
+    'Open in external terminal',
   ])
   await menu.getByRole('menuitem', { name: 'New folder…' }).click()
   const dialog = page.getByRole('dialog', { name: 'New folder' })

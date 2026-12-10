@@ -1,5 +1,6 @@
 mod browser;
 mod engines;
+mod external_terminal;
 mod links;
 mod media;
 mod settings;
@@ -317,6 +318,24 @@ fn write_settings(
     settings.write(next)
 }
 
+/// The terminal apps of this computer, for the setting of the external
+/// terminal.
+#[tauri::command]
+fn external_terminals() -> Vec<external_terminal::ExternalTerminal> {
+    external_terminal::installed()
+}
+
+/// Opens a folder of the local engine in the terminal app of the settings.
+/// See [`external_terminal::open`].
+#[tauri::command]
+fn open_external_terminal(
+    settings: State<'_, SettingsFile>,
+    folder: String,
+) -> Result<(), EngineError> {
+    let wanted = settings.read().external_terminal;
+    external_terminal::open(wanted.as_deref(), &PathBuf::from(folder))
+}
+
 /// Opens a link of the Markdown preview outside the app: a web link in the
 /// browser, and a mail link in the mail app of the system.
 ///
@@ -354,6 +373,8 @@ pub fn run() {
             ack,
             startup_folders,
             open_link,
+            external_terminals,
+            open_external_terminal,
             list_engines,
             add_engine,
             remove_engine,

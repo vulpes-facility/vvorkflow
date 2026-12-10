@@ -29,6 +29,9 @@ pub struct Settings {
     /// The name of the profile of a new terminal, or none for the default
     /// profile of the engine.
     pub terminal_profile: Option<String>,
+    /// The id of the terminal app that opens a folder outside the app, or
+    /// none for the default app of the operating system.
+    pub external_terminal: Option<String>,
 }
 
 /// The settings, and the file that keeps them.
@@ -102,6 +105,7 @@ mod tests {
             color_theme: ColorTheme::Light,
             terminal_screen_reader: true,
             terminal_profile: Some("bash".to_owned()),
+            external_terminal: Some("com.googlecode.iterm2".to_owned()),
         };
         first.write(changed.clone()).unwrap();
         assert_eq!(SettingsFile::load(file.clone()).read(), changed);

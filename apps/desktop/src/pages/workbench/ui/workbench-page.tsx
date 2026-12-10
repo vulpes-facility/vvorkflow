@@ -46,7 +46,7 @@ import { SettingsView } from './settings/settings-view'
 import { BrowserView } from './browser/browser-view'
 import type { BrowserSource } from '../model/browser'
 import type { UpdateSource } from '../model/updates'
-import type { SettingsSource } from '../model/settings'
+import type { ExternalTerminalApp, SettingsSource } from '../model/settings'
 import { CommandPalette } from './command-palette/command-palette'
 import { COMMAND_PALETTE_SHORTCUT, type Command } from '../model/commands'
 import { currentEngineName, type EngineSource } from '../model/engines'
@@ -166,6 +166,17 @@ interface WorkbenchPageProps {
   defaultTerminalProfile?: string
   /** Starts the shell of a named profile in a new terminal session. */
   onNewTerminalWith?: (profile: string) => void
+  /**
+   * The terminal apps of the computer. With them, the Settings tab has the
+   * setting of the external terminal.
+   */
+  externalTerminals?: ExternalTerminalApp[]
+  /**
+   * Opens a folder of the local engine in the external terminal, or the
+   * folder of a new terminal with no folder. The command palette and the
+   * Explorer offer it only while the app uses the local engine.
+   */
+  onOpenExternalTerminal?: (folder?: string) => void
   /** Ends a terminal session, as the close of a terminal window does. */
   onKillTerminal?: (sessionId: string) => void
   /**
@@ -226,6 +237,12 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
     queryFn: () => engines!.list(),
     enabled: engines !== undefined,
   })
+  // A folder of a remote engine is on another computer, which no terminal
+  // app of this computer opens.
+  const openExternalTerminal =
+    !engines || engineList.data?.current === null
+      ? props.onOpenExternalTerminal
+      : undefined
   const engineItem: StatusItem[] = engines
     ? [
         {
@@ -317,6 +334,11 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
       'new-browser-tab',
       'New browser tab',
       props.browser && (() => setBrowserAsked((count) => count + 1)),
+    ),
+    ...command(
+      'open-external-terminal',
+      'Open in external terminal',
+      openExternalTerminal && (() => openExternalTerminal()),
     ),
     ...command('settings', 'Settings', onOpenSettings, 'mod+,'),
     ...command(
@@ -449,6 +471,7 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
             repositories={repositories ?? []}
             source={explorer}
             defaultExpanded={props.expandedPaths}
+            onOpenInTerminal={openExternalTerminal}
             onOpenFile={(id) => {
               const entry = entryOfNodeId(id)
               if (props.files && entry && editor.current)
@@ -923,6 +946,7 @@ function SettingsPanel() {
       source={props.settings}
       profiles={props.terminalProfiles}
       defaultProfile={props.defaultTerminalProfile}
+      terminalApps={props.externalTerminals}
     />
   )
 }

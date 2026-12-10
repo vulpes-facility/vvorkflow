@@ -14,6 +14,7 @@ export function sampleSettings(
     colorTheme: 'system',
     terminalScreenReader: false,
     terminalProfile: null,
+    externalTerminal: null,
   },
 ): SettingsSource {
   let current = start

@@ -4,6 +4,7 @@ import { expect, test } from '@playwright/test'
 declare global {
   interface Window {
     startedProfiles?: string[]
+    openedFolders?: string[]
   }
 }
 
@@ -70,6 +71,21 @@ test('with more than one terminal profile, the palette starts New terminal with 
   await expect
     .poll(() => page.evaluate(() => window.startedProfiles ?? []))
     .toEqual(['bash'])
+})
+
+test('Open in external terminal opens the folder of a new terminal', async ({
+  page,
+}) => {
+  await page.goto(story)
+  await page.getByRole('tab', { name: 'Explorer' }).focus()
+  await page.keyboard.press('F1')
+  const combobox = page.getByRole('combobox', { name: 'Command' })
+  await expect(combobox).toBeFocused()
+  await combobox.fill('open in external')
+  await combobox.press('Enter')
+  await expect
+    .poll(() => page.evaluate(() => window.openedFolders ?? []))
+    .toEqual([''])
 })
 
 test('the keys right after the shortcut go to the palette', async ({
