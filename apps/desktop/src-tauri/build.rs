@@ -4,7 +4,6 @@ fn main() {
     tauri_build::try_build(tauri_build::Attributes::new().app_manifest(
         tauri_build::AppManifest::new().commands(&[
             "request",
-            "stop_other_engine",
             "stream",
             "ack",
             "startup_folders",

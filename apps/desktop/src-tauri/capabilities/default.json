@@ -15,7 +15,6 @@
     "core:window:allow-start-dragging",
     "core:window:allow-is-maximized",
     "allow-request",
-    "allow-stop-other-engine",
     "allow-stream",
     "allow-ack",
     "allow-startup-folders",

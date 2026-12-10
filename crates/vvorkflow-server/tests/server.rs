@@ -252,7 +252,8 @@ async fn a_socket_that_an_engine_left_does_not_stop_the_next_one() {
         .mode(0o700)
         .create(place.endpoint.folder())
         .unwrap();
-    std::fs::write(place.endpoint.folder().join("engine.sock"), "").unwrap();
+    let socket = format!("{}.sock", place.endpoint.name());
+    std::fs::write(place.endpoint.folder().join(socket), "").unwrap();
 
     let _server = start(&place, limits());
     let mut socket = connect(&place.endpoint).await;

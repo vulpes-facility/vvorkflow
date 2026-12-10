@@ -39,7 +39,6 @@ const screens = [
   'screens-workbench--new-project-light',
   'screens-workbench--new-project-error',
   'screens-workbench--new-project-error-reflow-320',
-  'screens-workbench--other-engine',
   'screens-workbench--settings-tab',
   'screens-workbench--settings-tab-light',
   'screens-workbench--command-palette',
@@ -50,9 +49,6 @@ const screens = [
   'screens-workbench--engines-light',
   'screens-workbench--engines-error',
   'screens-workbench--engines-error-reflow-320',
-  'screens-workbench--stop-other-engine',
-  'screens-workbench--stop-other-engine-light',
-  'screens-workbench--stop-other-engine-error',
   'screens-editor--type-script-dark',
   'screens-editor--type-script-light',
   'screens-editor--markdown',
@@ -201,8 +197,6 @@ for (const id of screens) {
       )
     }
 
-    // The Stop other engine screens show the question, and the error screen
-    // the error after the stop.
     if (id.startsWith('screens-workbench--settings-tab')) {
       await page.getByRole('button', { name: 'Settings' }).click()
       await page.getByRole('heading', { name: 'Settings' }).waitFor()
@@ -241,18 +235,6 @@ for (const id of screens) {
         // The tooltip also opens on hover, which each browser does the same.
         await page.getByRole('button', { name: 'Engine error' }).hover()
         await tooltipShown(page)
-      }
-      await page.evaluate(() =>
-        Promise.allSettled(
-          document.getAnimations().map((animation) => animation.finished),
-        ),
-      )
-    }
-    if (id.startsWith('screens-workbench--stop-other-engine')) {
-      await page.getByRole('button', { name: 'Stop other engine…' }).click()
-      if (id.includes('error')) {
-        await page.getByRole('button', { name: 'Stop engine' }).click()
-        await page.getByRole('dialog').getByRole('alert').waitFor()
       }
       await page.evaluate(() =>
         Promise.allSettled(

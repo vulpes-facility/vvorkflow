@@ -126,29 +126,10 @@ async function request<M extends Method>(
  *
  * @returns The protocol version and the projects root. Throws
  *   `failedPrecondition` when the engine uses another protocol, or did not
- *   start, for example because the projects root is not a folder; and
- *   `otherEngine` while an engine of another protocol version has terminal
- *   sessions and does not stop.
+ *   start, for example because the projects root is not a folder.
  */
 export function hello(): Promise<Welcome> {
   return request('hello', { protocol: PROTOCOL_VERSION })
-}
-
-/**
- * Stops the engine of another protocol version that has terminal sessions
- * and does not stop (`otherEngine`). The user decides it, because its
- * sessions end with the programs in them. The next request then starts the
- * engine of this app.
- *
- * @throws {EngineRequestError} With the error, when that engine does not
- *   stop.
- */
-export async function stopOtherEngine(): Promise<void> {
-  try {
-    await invoke('stop_other_engine')
-  } catch (thrown) {
-    throw refusal(thrown)
-  }
 }
 
 const remoteEngine = z.object({

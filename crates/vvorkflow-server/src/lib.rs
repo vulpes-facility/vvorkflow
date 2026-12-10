@@ -7,6 +7,7 @@ mod client;
 mod connection;
 mod endpoint;
 mod remote;
+mod router;
 
 use std::net::Ipv4Addr;
 use std::sync::Arc;
@@ -19,8 +20,13 @@ use vvorkflow_engine::Engine;
 pub use client::{EngineClient, STREAM_LIMIT};
 pub use endpoint::{ClientStream, Endpoint, Listener, ServerStream};
 pub use remote::{Remote, Token};
+pub use router::EngineRouter;
 
 use crate::connection::Origin;
+
+/// The version of the release of this engine, which names its endpoint
+/// (`docs/architecture.md`, "Engine versions").
+pub const ENGINE_VERSION: &str = env!("VVORKFLOW_ENGINE_VERSION");
 
 /// The largest message that each reader of a connection takes, the engine
 /// and the app core: 32 MiB, because the JSON of a text of 4 MiB, in

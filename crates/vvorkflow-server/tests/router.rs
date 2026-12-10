@@ -1,0 +1,296 @@
+//! The router of the app core with the engines of two versions in the test
+//! process (`docs/architecture.md`, "Engine versions"): the sessions of the
+//! engine of an earlier version stay, and their requests go to it; a new
+//! session goes to the engine of this version; the earlier engine stops when
+//! its last session ends; and an engine that takes no protocol of the app
+//! keeps its sessions.
+
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::sync::Arc;
+use std::time::Duration;
+
+use futures_util::{SinkExt, StreamExt};
+use serde_json::{Value, json};
+use tokio::sync::mpsc;
+use tokio::task::JoinHandle;
+use tokio_tungstenite::tungstenite::Message;
+use vvorkflow_engine::Engine;
+use vvorkflow_protocol::{CreateSession, ListSessions, Request, SessionRef};
+use vvorkflow_server::{Endpoint, EngineClient, EngineRouter, Limits, serve};
+
+/// A projects root, and the folder of the endpoints, in temporary folders
+/// that the test keeps until it ends.
+struct Place {
+    _base: tempfile::TempDir,
+    root: PathBuf,
+    folder: PathBuf,
+}
+
+fn place() -> Place {
+    let base = tempfile::tempdir().unwrap();
+    let root = base.path().join("projects");
+    let runtime = base.path().join("run");
+    std::fs::create_dir(&root).unwrap();
+    std::fs::create_dir(&runtime).unwrap();
+    Place {
+        folder: runtime.join("vvorkflow"),
+        root,
+        _base: base,
+    }
+}
+
+/// The endpoint of the engine of this version.
+fn own(place: &Place) -> Endpoint {
+    Endpoint::in_folder(place.folder.clone())
+}
+
+/// An engine in the test process on `endpoint`, with a short idle time, so
+/// that a test that fails does not leave it for long.
+fn engine(place: &Place, endpoint: Endpoint) -> JoinHandle<Result<(), String>> {
+    endpoint.prepare().unwrap();
+    let engine = Arc::new(Engine::new(&place.root).unwrap());
+    let limits = Limits {
+        idle: Duration::from_secs(60),
+        ..Limits::default()
+    };
+    tokio::spawn(async move { serve(&endpoint, engine, limits, None).await })
+}
+
+async fn listening(endpoint: &Endpoint) {
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while endpoint.connect().await.is_err() {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("the engine listens");
+}
+
+/// A router that never starts an engine: it uses the engines that listen.
+fn router(place: &Place) -> EngineRouter {
+    EngineRouter::new(own(place), || {
+        Command::new(Path::new("missing").join("vvorkflow-server"))
+    })
+}
+
+/// A client of one engine, as an app of its version.
+fn client(endpoint: Endpoint) -> EngineClient {
+    EngineClient::new(endpoint, || {
+        Command::new(Path::new("missing").join("vvorkflow-server"))
+    })
+}
+
+fn create() -> Request {
+    Request::CreateSession(CreateSession {
+        columns: 80,
+        rows: 24,
+        worktree: None,
+        profile: None,
+    })
+}
+
+fn list() -> Request {
+    Request::ListSessions(ListSessions {})
+}
+
+fn session(id: &str) -> SessionRef {
+    SessionRef {
+        session: id.to_owned(),
+    }
+}
+
+fn ids(list: &Value) -> Vec<String> {
+    list.as_array()
+        .unwrap()
+        .iter()
+        .map(|session| session["id"].as_str().unwrap().to_owned())
+        .collect()
+}
+
+fn stream_of(router: &EngineRouter) -> mpsc::UnboundedReceiver<Vec<u8>> {
+    let (sink, stream) = mpsc::unbounded_channel();
+    router.stream(move |bytes| {
+        let _ = sink.send(bytes);
+    });
+    stream
+}
+
+/// The next frame of the stream for `id`, or the next event that names it.
+async fn next_for(stream: &mut mpsc::UnboundedReceiver<Vec<u8>>, id: &str) -> Vec<u8> {
+    tokio::time::timeout(Duration::from_secs(20), async {
+        loop {
+            let bytes = stream.recv().await.unwrap();
+            let names = if bytes.first() == Some(&b'{') {
+                String::from_utf8_lossy(&bytes).contains(id)
+            } else {
+                bytes.get(1..17) == Some(id.as_bytes())
+            };
+            if names {
+                return bytes;
+            }
+        }
+    })
+    .await
+    .expect("the stream gets more")
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_sessions_of_an_earlier_engine_stay_until_they_end() {
+    let place = place();
+    // The engine of an earlier version, from before the names with a version,
+    // with a session that an app of its version started.
+    let earlier = own(&place).unversioned();
+    let earlier_engine = engine(&place, earlier.clone());
+    listening(&earlier).await;
+    let old = client(earlier).request(create()).await.unwrap()["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let own_engine = engine(&place, own(&place));
+    listening(&own(&place)).await;
+
+    let router = router(&place);
+    let mut stream = stream_of(&router);
+    assert_eq!(ids(&router.request(list()).await.unwrap()), [old.as_str()]);
+
+    // The requests of that session go to its engine.
+    router
+        .request(Request::AttachSession(session(&old)))
+        .await
+        .unwrap();
+    let screen = next_for(&mut stream, &old).await;
+    assert_eq!(screen[0], 1);
+
+    // A new session goes to the engine of this version, after the old one in
+    // the list.
+    let new = router.request(create()).await.unwrap()["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    assert_eq!(
+        ids(&client(own(&place)).request(list()).await.unwrap()),
+        [new.as_str()]
+    );
+    assert_eq!(
+        ids(&router.request(list()).await.unwrap()),
+        [old.clone(), new.clone()]
+    );
+
+    // When its last session ends, the earlier engine stops.
+    router
+        .request(Request::KillSession(session(&old)))
+        .await
+        .unwrap();
+    let ended = next_for(&mut stream, &old).await;
+    assert!(String::from_utf8_lossy(&ended).contains("session.ended"));
+    assert_eq!(ids(&router.request(list()).await.unwrap()), [new.as_str()]);
+    let stopped = tokio::time::timeout(Duration::from_secs(10), earlier_engine)
+        .await
+        .expect("the earlier engine stops");
+    assert_eq!(stopped.unwrap(), Ok(()));
+    assert!(!own_engine.is_finished());
+
+    router
+        .request(Request::KillSession(session(&new)))
+        .await
+        .unwrap();
+    own_engine.abort();
+}
+
+/// An engine of a later version, which refuses each `hello` of this app, and
+/// tells each connection.
+fn later_engine(endpoint: &Endpoint) -> (JoinHandle<()>, mpsc::UnboundedReceiver<()>) {
+    endpoint.prepare().unwrap();
+    let lock = endpoint.lock().unwrap();
+    let mut listener = endpoint.bind().unwrap();
+    let (greeted, greetings) = mpsc::unbounded_channel();
+    let engine = tokio::spawn(async move {
+        let _lock = lock;
+        loop {
+            let stream = listener.accept().await.unwrap();
+            let Ok(mut socket) = tokio_tungstenite::accept_async(stream).await else {
+                continue;
+            };
+            let Some(Ok(Message::Text(text))) = socket.next().await else {
+                continue;
+            };
+            let message: Value = serde_json::from_str(&text).unwrap();
+            assert_ne!(
+                message["method"], "shutdown",
+                "the app stops no such engine"
+            );
+            let refusal = json!({"id": message["id"], "error": {"code": "failedPrecondition", "message": "Another protocol."}});
+            socket
+                .send(Message::text(refusal.to_string()))
+                .await
+                .unwrap();
+            let _ = socket.close(None).await;
+            let _ = greeted.send(());
+        }
+    });
+    (engine, greetings)
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_engine_that_takes_no_protocol_of_the_app_keeps_its_sessions() {
+    let place = place();
+    let (later, mut greetings) = later_engine(&own(&place).of_version("99.0.0"));
+    let own_engine = engine(&place, own(&place));
+    listening(&own(&place)).await;
+    let router = router(&place);
+
+    assert_eq!(
+        ids(&router.request(list()).await.unwrap()),
+        Vec::<String>::new()
+    );
+    greetings.recv().await.unwrap();
+    // The router asks that engine no more.
+    router.request(list()).await.unwrap();
+    assert!(greetings.try_recv().is_err());
+    assert!(!later.is_finished());
+    later.abort();
+    own_engine.abort();
+}
+
+/// A socket that no engine holds is left from an engine that stopped.
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread")]
+async fn a_socket_that_no_engine_holds_is_left_out() {
+    let place = place();
+    let own_engine = engine(&place, own(&place));
+    listening(&own(&place)).await;
+    std::fs::write(place.folder.join("engine-0.0.1.sock"), "").unwrap();
+    let router = router(&place);
+
+    assert_eq!(
+        ids(&router.request(list()).await.unwrap()),
+        Vec::<String>::new()
+    );
+    own_engine.abort();
+}
+
+#[test]
+fn the_endpoints_of_the_other_versions_are_those_of_the_folder() {
+    let place = place();
+    let endpoint = own(&place);
+    endpoint.prepare().unwrap();
+    let extension = if cfg!(windows) { "pipe" } else { "sock" };
+    for name in [
+        "engine".to_owned(),
+        "engine-0.2.1".to_owned(),
+        endpoint.name().to_owned(),
+        "engine-".to_owned(),
+        "notes".to_owned(),
+    ] {
+        std::fs::write(place.folder.join(format!("{name}.{extension}")), "").unwrap();
+    }
+    std::fs::write(place.folder.join("engine-0.2.1.lock"), "").unwrap();
+    let names: Vec<String> = endpoint
+        .others()
+        .unwrap()
+        .iter()
+        .map(|other| other.name().to_owned())
+        .collect();
+    assert_eq!(names, ["engine", "engine-0.2.1"]);
+}

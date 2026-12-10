@@ -11,7 +11,7 @@ use std::process::Command;
 use tauri::ipc::{Channel, InvokeResponseBody};
 use tauri::{AppHandle, Manager, State};
 use vvorkflow_protocol::{EngineError, ErrorCode, FileRange, Request};
-use vvorkflow_server::{Endpoint, EngineClient};
+use vvorkflow_server::{Endpoint, EngineRouter};
 
 use crate::engines::{EngineList, Engines, RemoteEngine, SystemSecrets};
 use crate::settings::{Settings, SettingsFile};
@@ -22,31 +22,34 @@ const MAIN_WEBVIEW: &str = "main";
 /// The folders of the command line, which the app opens at start.
 struct StartupFolders(Vec<String>);
 
-/// The client of the engine process, or the reason why the app has none.
-/// Each request then answers that reason.
-type EngineState = Result<EngineClient, EngineError>;
+/// The engines of the app, or the reason why the app has none. Each request
+/// then answers that reason.
+type EngineState = Result<EngineRouter, EngineError>;
 
-/// The client of the engine that the connection manager picked: a remote
-/// engine, or the engine process of this user. For the local engine, the app
+/// The engines that the connection manager picked: a remote engine, or the
+/// engine process of this user with the engines of its other versions
+/// (`docs/architecture.md`, "Engine versions"). For the local engine, the app
 /// starts `vvorkflow-server` from the folder of its own executable when no
-/// engine listens; the process gets the environment of the app, such as
-/// `VVORKFLOW_ROOT`.
+/// engine of its version listens; the process gets the environment of the
+/// app, such as `VVORKFLOW_ROOT`.
 fn engine_client(engines: &Engines) -> EngineState {
     let refused = |message: String| EngineError {
         code: ErrorCode::FailedPrecondition,
         message,
     };
     if let Some((address, token)) = engines.current()? {
-        return Ok(EngineClient::remote(address, token));
+        return Ok(EngineRouter::remote(address, token));
     }
     let endpoint = Endpoint::of_user().map_err(refused)?;
     let program = std::env::current_exe()
         .map_err(|error| refused(format!("The app cannot find its own folder: {error}.")))?
         .with_file_name(format!("vvorkflow-server{}", std::env::consts::EXE_SUFFIX));
-    Ok(EngineClient::new(endpoint, move || Command::new(&program)))
+    Ok(EngineRouter::new(endpoint, move || Command::new(&program)))
 }
 
-/// Sends one request of the web UI to the engine process, with an id.
+/// Sends one request of the web UI to its engine, with an id: a request for a
+/// session of an engine of another version to that engine, and each other
+/// request to the engine of this version.
 ///
 /// Returns the value of the request, or its error. When no engine can start,
 /// returns why, for example the message of a projects root that is not
@@ -64,26 +67,10 @@ async fn request(
         .await
 }
 
-/// Stops the engine of another protocol version that has terminal sessions
-/// and does not stop (`otherEngine`), after the user decided it: its sessions
-/// end, and the next request starts the engine of this app
-/// (`docs/architecture.md`, "Engine stop with sessions").
-///
-/// Returns the error when that engine does not stop.
-#[tauri::command]
-async fn stop_other_engine(engine: State<'_, EngineState>) -> Result<(), EngineError> {
-    engine
-        .inner()
-        .as_ref()
-        .map_err(Clone::clone)?
-        .stop_other_engine()
-        .await
-}
-
 /// Takes the channel of the web UI: on it, the app core sends each event of
-/// the engine as JSON, and each binary frame as its bytes, in the order of the
-/// connection (`docs/architecture.md`, "Protocol", rules 11 to 13). A new
-/// channel replaces the last one.
+/// the engines as JSON, and each binary frame as its bytes, each in the order
+/// of its connection (`docs/architecture.md`, "Protocol", rules 11 to 13). A
+/// new channel replaces the last one.
 #[tauri::command]
 fn stream(
     engine: State<'_, EngineState>,
@@ -368,7 +355,6 @@ pub fn run() {
         .manage(StartupFolders(folders))
         .invoke_handler(tauri::generate_handler![
             request,
-            stop_other_engine,
             stream,
             ack,
             startup_folders,

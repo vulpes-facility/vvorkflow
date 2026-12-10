@@ -1,9 +1,9 @@
 //! The client of the app core with the real `vvorkflow-server` binary: it
 //! starts the engine, uses it again, starts it again after it stops, reports
-//! the message of an engine that cannot start, and replaces an engine of
-//! another protocol version. Also the client with an engine in the test
-//! process: its turn to start an engine, its places, and its end, and with
-//! an engine that does not send answers.
+//! the message of an engine that cannot start, and stops no engine of another
+//! protocol version. Also the client with an engine in the test process: its
+//! turn to start an engine, its places, and its end, and with an engine that
+//! does not send answers.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -112,15 +112,9 @@ async fn engine_when_free(place: &Place) -> JoinHandle<Result<(), String>> {
     panic!("the lock of the stopped engine stays");
 }
 
-/// An engine that knows no protocol of this client, but knows `shutdown`.
-/// It tells each `hello` that it refused.
+/// An engine of another protocol version on the endpoint of this version:
+/// it refuses each `hello`, tells each refusal, and stops on `shutdown`.
 fn older_engine(place: &Place) -> (JoinHandle<()>, mpsc::UnboundedReceiver<()>) {
-    other_engine(place, false)
-}
-
-/// An engine of another protocol version. With `sessions`, it refuses a
-/// `shutdown` without `force`, as an engine with terminal sessions does.
-fn other_engine(place: &Place, sessions: bool) -> (JoinHandle<()>, mpsc::UnboundedReceiver<()>) {
     let older = endpoint(place);
     older.prepare().unwrap();
     let lock = older.lock().unwrap();
@@ -138,17 +132,6 @@ fn other_engine(place: &Place, sessions: bool) -> (JoinHandle<()>, mpsc::Unbound
             };
             let message: Value = serde_json::from_str(&text).unwrap();
             let id = message["id"].clone();
-            let force = message["params"]["force"] == true;
-            if message["method"] == "shutdown" && sessions && !force {
-                let message = "The engine has 2 terminal sessions: close them, or stop the engine and end them.";
-                let answer =
-                    json!({"id": id, "error": {"code": "failedPrecondition", "message": message}});
-                socket
-                    .send(Message::text(answer.to_string()))
-                    .await
-                    .unwrap();
-                continue;
-            }
             if message["method"] == "shutdown" {
                 let done = json!({"id": id, "result": {}});
                 socket.send(Message::text(done.to_string())).await.unwrap();
@@ -356,44 +339,22 @@ async fn a_missing_program_is_an_error() {
     );
 }
 
+/// The endpoint of this version has no engine of another protocol version,
+/// unless something is wrong: the client tells it, and stops nothing.
 #[tokio::test(flavor = "multi_thread")]
-async fn the_client_replaces_an_engine_of_another_version() {
+async fn the_client_stops_no_engine_of_another_protocol_on_its_endpoint() {
     let place = place();
-    let (older, _refusals) = older_engine(&place);
-    let client = client(&place, &place.root);
-
-    let welcome = client.request(hello()).await.unwrap();
-    assert_eq!(welcome["protocol"], PROTOCOL_VERSION);
-    older.await.unwrap();
-    shutdown(&client).await;
-}
-
-/// An engine of another version that has terminal sessions stays until the
-/// user stops it: until then, each request fails with `otherEngine`.
-#[tokio::test(flavor = "multi_thread")]
-async fn the_user_stops_an_engine_of_another_version_that_has_sessions() {
-    let place = place();
-    let (other, mut refusals) = other_engine(&place, true);
+    let (older, mut refusals) = older_engine(&place);
     let client = client(&place, &place.root);
 
     let refused = client.request(hello()).await.unwrap_err();
-    assert_eq!(refused.code, ErrorCode::OtherEngine);
     assert_eq!(
         refused.message,
-        "The engine has 2 terminal sessions: close them, or stop the engine and end them."
+        "An engine of another protocol version listens on the endpoint of this version."
     );
     refusals.recv().await.unwrap();
-    assert!(!other.is_finished());
-
-    client.stop_other_engine().await.unwrap();
-    other.await.unwrap();
-    let welcome = client.request(hello()).await.unwrap();
-    assert_eq!(welcome["protocol"], PROTOCOL_VERSION);
-
-    // The engine of this version stays.
-    client.stop_other_engine().await.unwrap();
-    hello_when_free(&client).await;
-    shutdown(&client).await;
+    assert!(!older.is_finished());
+    older.abort();
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -421,25 +382,19 @@ async fn a_text_that_is_not_an_answer_ends_the_connection() {
 #[tokio::test(flavor = "multi_thread")]
 async fn the_client_keeps_the_engine_that_another_app_started_in_its_turn() {
     let place = place();
-    let (older, mut refusals) = older_engine(&place);
-    // Another app has the turn to replace the engine.
+    endpoint(&place).prepare().unwrap();
+    // Another app has the turn to start the engine.
     let turn = endpoint(&place).turn().unwrap().unwrap();
     let client = client(&place, &place.root);
     let waits = tokio::spawn(async move {
         let welcome = client.request(hello()).await;
         (client, welcome)
     });
-    // The client now knows the engine of another version, and waits.
-    refusals.recv().await.unwrap();
+    // No engine listens: the client waits for the turn.
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert!(!waits.is_finished());
 
-    // The other app replaces the engine, and ends its turn.
-    let stream = endpoint(&place).connect().await.unwrap();
-    let (mut socket, _) = tokio_tungstenite::client_async("ws://localhost/", stream)
-        .await
-        .unwrap();
-    let stop = json!({"id": 0, "method": "shutdown", "params": {}});
-    socket.send(Message::text(stop.to_string())).await.unwrap();
-    older.await.unwrap();
+    // The other app starts the engine, and ends its turn.
     let newer = engine_when_free(&place).await;
     drop(turn);
 
@@ -728,24 +683,38 @@ async fn the_client_stops_to_read_while_the_web_ui_takes_nothing() {
 const TOKEN: &str = "0123456789abcdefghijklmnopqrstuvwxyz-_ABCDEF";
 
 /// A remote engine in the test process on a free port of 127.0.0.1, as the
-/// end of an SSH tunnel shows it.
-fn remote_engine(place: &Place) -> (JoinHandle<Result<(), String>>, String) {
-    let port = std::net::TcpListener::bind("127.0.0.1:0")
-        .unwrap()
-        .local_addr()
-        .unwrap()
-        .port();
-    let engine = Arc::new(Engine::new(&place.root).unwrap());
-    let endpoint = endpoint(place);
-    let remote = Remote {
-        port,
-        token: Token::new(TOKEN).unwrap(),
-    };
-    let server =
-        tokio::spawn(
-            async move { serve(&endpoint, engine, Limits::default(), Some(remote)).await },
-        );
-    (server, format!("127.0.0.1:{port}"))
+/// end of an SSH tunnel shows it, once it listens there. Another process can
+/// take the port between its pick and the start of the engine: then the
+/// engine stops, and the next attempt picks another port.
+async fn remote_engine(place: &Place) -> (JoinHandle<Result<(), String>>, String) {
+    for _ in 0..10 {
+        let port = std::net::TcpListener::bind("127.0.0.1:0")
+            .unwrap()
+            .local_addr()
+            .unwrap()
+            .port();
+        let engine = Arc::new(Engine::new(&place.root).unwrap());
+        let endpoint = endpoint(place);
+        let remote = Remote {
+            port,
+            token: Token::new(TOKEN).unwrap(),
+        };
+        let server =
+            tokio::spawn(
+                async move { serve(&endpoint, engine, Limits::default(), Some(remote)).await },
+            );
+        let address = format!("127.0.0.1:{port}");
+        loop {
+            if server.is_finished() {
+                break;
+            }
+            if tokio::net::TcpStream::connect(&address).await.is_ok() {
+                return (server, address);
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    }
+    panic!("the remote engine does not start on a free port");
 }
 
 /// The client reaches a remote engine with its token, and tells why it
@@ -754,27 +723,14 @@ fn remote_engine(place: &Place) -> (JoinHandle<Result<(), String>>, String) {
 #[tokio::test(flavor = "multi_thread")]
 async fn the_client_reaches_a_remote_engine_with_its_token() {
     let place = place();
-    let (server, address) = remote_engine(&place);
+    let (server, address) = remote_engine(&place).await;
     let wrong = EngineClient::remote(address.clone(), Token::new(&format!("{TOKEN}x")).unwrap());
     let client = EngineClient::remote(address.clone(), Token::new(TOKEN).unwrap());
-    let welcome = loop {
-        match client.request(hello()).await {
-            Ok(welcome) => break welcome,
-            Err(error) if error.message.starts_with("No engine answers") => {
-                tokio::time::sleep(Duration::from_millis(20)).await;
-            }
-            Err(error) => panic!("{error:?}"),
-        }
-    };
+    let welcome = client.request(hello()).await.unwrap();
     assert_eq!(welcome["protocol"], PROTOCOL_VERSION);
 
     let refused = wrong.request(hello()).await.unwrap_err();
     assert_eq!(refused.message, "The remote engine refuses the token.");
-    let refused = client.stop_other_engine().await.unwrap_err();
-    assert_eq!(
-        refused.message,
-        "The app does not start, stop, or replace a remote engine."
-    );
 
     shutdown(&client).await;
     assert_eq!(server.await.unwrap(), Ok(()));

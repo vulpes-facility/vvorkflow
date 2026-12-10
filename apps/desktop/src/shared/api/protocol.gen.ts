@@ -112,10 +112,9 @@ export const protocol = z.object({
           'conflict',
           'notText',
           'tooLarge',
-          'otherEngine',
         ])
         .describe(
-          'The kind of an error: `notFound`, the path does not exist;\n`permissionDenied`, the path is outside the roots that the engine can\nreach; `invalidArgument`, the request is not valid, for example a relative\npath; `failedPrecondition`, the state does not let the request occur, for\nexample git is missing; `conflict`, the state is not the state that the\nclient read, for example a file changed after its read; `notText`, the\nfile is not text; `tooLarge`, the file is larger than the limit of the\nrequest; `otherEngine`, an engine of another protocol version has\nterminal sessions and does not stop, so the app starts no engine until the\nuser stops that one (only the app core answers it). The variants have no\ndoc comments of their own, so that the schema keeps them as one plain\nenum.',
+          'The kind of an error: `notFound`, the path does not exist;\n`permissionDenied`, the path is outside the roots that the engine can\nreach; `invalidArgument`, the request is not valid, for example a relative\npath; `failedPrecondition`, the state does not let the request occur, for\nexample git is missing; `conflict`, the state is not the state that the\nclient read, for example a file changed after its read; `notText`, the\nfile is not text; `tooLarge`, the file is larger than the limit of the\nrequest. The variants have no doc comments of their own, so that the\nschema keeps them as one plain enum.',
         ),
       message: z.string().describe('A sentence for the user.'),
     })
