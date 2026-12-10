@@ -271,7 +271,7 @@ mod tests {
     use std::collections::HashMap;
     use std::sync::Mutex;
 
-    use super::{EngineList, Engines, Secrets, loopback_address};
+    use super::{EngineList, Engines, Secrets, SystemSecrets, loopback_address};
 
     /// The tokens in memory, for a test.
     #[derive(Default)]
@@ -311,6 +311,29 @@ mod tests {
             folder.path().join("config").join("engines.json"),
             Box::new(MemorySecrets::default()),
         )
+    }
+
+    /// The credential store of the system keeps a token, gives it back, and
+    /// forgets it. The test writes to the store of the user, so it runs only
+    /// with `VVORKFLOW_SYSTEM_SECRETS`, which CI sets on macOS and Windows.
+    #[test]
+    fn the_credential_store_of_the_system_keeps_a_token() {
+        if std::env::var_os("VVORKFLOW_SYSTEM_SECRETS").is_none() {
+            eprintln!("VVORKFLOW_SYSTEM_SECRETS is not set: the test does nothing.");
+            return;
+        }
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let id = format!("test-{}-{nanos}", std::process::id());
+        let store = SystemSecrets;
+        store.set(&id, TOKEN).unwrap();
+        assert_eq!(store.get(&id).unwrap(), TOKEN);
+        store.set(&id, &TOKEN.to_lowercase()).unwrap();
+        assert_eq!(store.get(&id).unwrap(), TOKEN.to_lowercase());
+        store.delete(&id).unwrap();
+        assert!(store.get(&id).is_err());
     }
 
     #[test]

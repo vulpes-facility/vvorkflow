@@ -69,6 +69,22 @@ jobs:
           dpkg-deb -x "$RUNNER_TEMP"/earlier/*.deb "$RUNNER_TEMP/earlier/root"
           echo "VVORKFLOW_EARLIER_ENGINE=$RUNNER_TEMP/earlier/root/usr/bin/vvorkflow-server" >> "$GITHUB_ENV"
 
+      # A real SSH tunnel to the sshd of the runner, for the test of a remote
+      # engine (crates/vvorkflow-server/tests/ssh_tunnel.rs): the engine
+      # listens at port 17878, and ssh -L brings it to port 17879.
+      - name: Open an SSH tunnel to the runner
+        run: |
+          sudo apt-get install -y openssh-server
+          sudo systemctl start ssh
+          mkdir -p ~/.ssh && chmod 700 ~/.ssh
+          ssh-keygen -t ed25519 -N '' -q -f ~/.ssh/id_ed25519
+          cat ~/.ssh/id_ed25519.pub >> ~/.ssh/authorized_keys
+          chmod 600 ~/.ssh/authorized_keys
+          ssh -o BatchMode=yes -o StrictHostKeyChecking=accept-new -f -N \
+            -L 127.0.0.1:17879:127.0.0.1:17878 localhost
+          echo "VVORKFLOW_SSH_TUNNEL=127.0.0.1:17879" >> "$GITHUB_ENV"
+          echo "VVORKFLOW_SSH_TUNNEL_PORT=17878" >> "$GITHUB_ENV"
+
       - run: pnpm test
 
   # The Playwright tests of the screen stories: WCAG 2.2 AA, the target sizes,
@@ -117,3 +133,7 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm build
       - run: cargo test --locked --no-fail-fast --workspace
+        env:
+          # The test of the credential store writes to the store of the
+          # system, which on a runner belongs to no user.
+          VVORKFLOW_SYSTEM_SECRETS: "1"

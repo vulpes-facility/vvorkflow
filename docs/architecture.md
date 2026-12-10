@@ -602,7 +602,8 @@ app core ──WebSocket──► 127.0.0.1:7878 ══SSH tunnel══► 127.0
    When the protocol version of a remote engine differs, the app shows the error, and the user updates the engine on that machine.
 
 Status: done (M6): the remote engine in `crates/vvorkflow-server/src/remote.rs`, the remote client in `crates/vvorkflow-server/src/client.rs`, the engines and their tokens in `apps/desktop/src-tauri/src/engines.rs`, and the connection manager, which the engine in the status bar opens, in `apps/desktop/src/pages/workbench/ui/engines/`.\
-Next (M6): the check of the credential store and of a real SSH tunnel in the desktop app on each platform.
+CI checks the credential store of macOS and Windows (`apps/desktop/src-tauri/src/engines.rs`), and a remote engine through a real SSH tunnel to the `sshd` of a Linux runner (`crates/vvorkflow-server/tests/ssh_tunnel.rs`).\
+Next (M6): the check of the connection manager with a remote engine in the desktop app, and of the Secret Service on Linux.
 
 ## Tools
 
