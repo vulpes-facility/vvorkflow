@@ -233,6 +233,75 @@ async fn browser_close(app: AppHandle, id: String) -> Result<(), EngineError> {
     }
 }
 
+/// Whether the app has the public key of its updates, and so the updater
+/// (`docs/conventions/release.md`).
+struct Updates(bool);
+
+/// Whether the configuration has a public key of the updates.
+fn has_update_key(config: &tauri::Config) -> bool {
+    config
+        .plugins
+        .0
+        .get("updater")
+        .and_then(|updater| updater.get("pubkey"))
+        .and_then(|key| key.as_str())
+        .is_some_and(|key| !key.trim().is_empty())
+}
+
+fn update_error(message: String) -> EngineError {
+    EngineError {
+        code: ErrorCode::FailedPrecondition,
+        message,
+    }
+}
+
+/// The version of an update of the app on GitHub Releases, or none: also
+/// for an app with no public key of its updates. Fails when the check fails.
+#[tauri::command]
+async fn check_update(
+    app: AppHandle,
+    updates: State<'_, Updates>,
+) -> Result<Option<String>, EngineError> {
+    use tauri_plugin_updater::UpdaterExt;
+    if !updates.0 {
+        return Ok(None);
+    }
+    let updater = app
+        .updater()
+        .map_err(|error| update_error(error.to_string()))?;
+    let update = updater
+        .check()
+        .await
+        .map_err(|error| update_error(format!("The app cannot check for updates: {error}.")))?;
+    Ok(update.map(|update| update.version))
+}
+
+/// Downloads the update of the app, verifies its signature, installs it, and
+/// starts the app again. Fails when no update is there, or when a step
+/// fails; the app then stays as it is.
+#[tauri::command]
+async fn install_update(app: AppHandle, updates: State<'_, Updates>) -> Result<(), EngineError> {
+    use tauri_plugin_updater::UpdaterExt;
+    if !updates.0 {
+        return Err(update_error(
+            "The app has no key of its updates.".to_owned(),
+        ));
+    }
+    let updater = app
+        .updater()
+        .map_err(|error| update_error(error.to_string()))?;
+    let update = updater
+        .check()
+        .await
+        .map_err(|error| update_error(format!("The app cannot check for updates: {error}.")))?
+        .ok_or_else(|| update_error("No update is there.".to_owned()))?;
+    update
+        .download_and_install(|_, _| {}, || {})
+        .await
+        .map_err(|error| update_error(format!("The app cannot install the update: {error}.")))?;
+    app.restart()
+}
+
 /// The settings of the app, or their defaults.
 #[tauri::command]
 fn read_settings(settings: State<'_, SettingsFile>) -> Settings {
@@ -295,7 +364,9 @@ pub fn run() {
             browser_place,
             browser_navigate,
             browser_history,
-            browser_close
+            browser_close,
+            check_update,
+            install_update
         ])
         // The images, videos, and sounds of the worktrees, off the thread of
         // the web UI (`docs/architecture.md`, "Files", "Ranges").
@@ -324,6 +395,14 @@ pub fn run() {
         .setup(|app| {
             // The engines of the connection manager, in the config folder of
             // the app, pick the engine before the first request.
+            // The updater needs the public key of the updates, which only
+            // the configuration of a bundle has.
+            let updates = has_update_key(app.config());
+            if updates {
+                app.handle()
+                    .plugin(tauri_plugin_updater::Builder::new().build())?;
+            }
+            app.manage(Updates(updates));
             let config = app.path().app_config_dir()?;
             app.manage(SettingsFile::load(config.join("settings.json")));
             let engines = Engines::load(config.join("engines.json"), Box::new(SystemSecrets));

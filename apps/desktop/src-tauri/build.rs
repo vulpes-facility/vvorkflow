@@ -20,6 +20,8 @@ fn main() {
             "browser_navigate",
             "browser_history",
             "browser_close",
+            "check_update",
+            "install_update",
         ]),
     ))
     .expect("the Tauri build step runs");
