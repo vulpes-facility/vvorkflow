@@ -1,3 +1,4 @@
+import type { SearchOptions, SearchResult } from './search'
 /** The git status of a path, as the Explorer shows it. */
 export type GitStatus =
   'added' | 'modified' | 'deleted' | 'untracked' | 'conflict' | 'ignored'
@@ -43,6 +44,15 @@ export interface ExplorerSource {
   id: string
   listDirectory: (worktree: string, path: string) => Promise<DirectoryItem[]>
   readStatus: (worktree: string) => Promise<ChangedItem[]>
+  /**
+   * Finds a text in the files of a worktree that git does not ignore. Rejects
+   * a query that is not a valid expression, with the reason.
+   */
+  searchText?: (
+    worktree: string,
+    query: string,
+    options: SearchOptions,
+  ) => Promise<SearchResult>
   /**
    * The changes of the entries, which the menu of the Explorer shows when
    * they are there. Each one rejects with an error whose message tells why,

@@ -863,6 +863,36 @@ export const protocol = z.object({
           ),
         z
           .object({
+            method: z.literal('search.text'),
+            params: z
+              .object({
+                matchCase: z
+                  .boolean()
+                  .describe('Whether the letter case counts.'),
+                query: z.string().describe('1 to 1,000 characters.'),
+                regex: z
+                  .boolean()
+                  .describe(
+                    'Whether the query is a regular expression of the Rust crate `regex`.',
+                  ),
+                wholeWord: z
+                  .boolean()
+                  .describe('Whether a match is a whole word.'),
+                worktree: z
+                  .string()
+                  .describe(
+                    'The absolute path of the worktree, as `folder.open` answered it.',
+                  ),
+              })
+              .describe(
+                'Finds a text in the files of an open worktree that git does not ignore.',
+              ),
+          })
+          .describe(
+            'Finds a text in the files of a worktree. Answers a [`SearchResult`].',
+          ),
+        z
+          .object({
             method: z.literal('shutdown'),
             params: z
               .object({ force: z.union([z.boolean(), z.null()]).optional() })
@@ -917,6 +947,66 @@ export const protocol = z.object({
       session: z.string(),
     })
     .describe('A new size of a session.'),
+  search_result: z
+    .object({
+      matches: z.array(
+        z
+          .object({
+            column: z
+              .number()
+              .int()
+              .gte(0)
+              .describe('The column of the match in the line, from 0.'),
+            length: z.number().int().gte(0),
+            line: z.number().int().gte(0).describe('The line, from 1.'),
+            path: z
+              .string()
+              .describe(
+                'The file, relative to the worktree, with `/` between the names.',
+              ),
+            preview: z
+              .string()
+              .describe(
+                'A part of the line, with at most 200 characters on each side of the\nmatch.',
+              ),
+            start: z
+              .number()
+              .int()
+              .gte(0)
+              .describe('The start of the match in the preview.'),
+          })
+          .describe(
+            'One match of a search. Each column, start, and length counts UTF-16 code\nunits.',
+          ),
+      ),
+      truncated: z
+        .boolean()
+        .describe(
+          'Whether the engine stopped at its limit of matches or of files.',
+        ),
+    })
+    .describe(
+      'The matches of a search, in the order of the paths and the lines.',
+    ),
+  search_text: z
+    .object({
+      matchCase: z.boolean().describe('Whether the letter case counts.'),
+      query: z.string().describe('1 to 1,000 characters.'),
+      regex: z
+        .boolean()
+        .describe(
+          'Whether the query is a regular expression of the Rust crate `regex`.',
+        ),
+      wholeWord: z.boolean().describe('Whether a match is a whole word.'),
+      worktree: z
+        .string()
+        .describe(
+          'The absolute path of the worktree, as `folder.open` answered it.',
+        ),
+    })
+    .describe(
+      'Finds a text in the files of an open worktree that git does not ignore.',
+    ),
   session_info: z
     .object({
       columns: z.number().int().gte(0).lte(65535),

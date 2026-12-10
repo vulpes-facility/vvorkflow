@@ -1,8 +1,8 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "The permissions of the main window: the core defaults, the window controls of the custom title bar, the requests to the engine, the stop of an engine of another version that the user decides, the stream of its events and frames, the links of the preview that open outside the app, and the engines of the connection manager.",
-  "windows": [
+  "description": "The permissions of the webview of the web UI, and of no other webview of its window, such as a page of the browser panel: the core defaults, the window controls of the custom title bar, the requests to the engine, the stop of an engine of another version that the user decides, the stream of its events and frames, the links of the preview that open outside the app, the engines of the connection manager, the settings of the app, and the pages of the browser panel.",
+  "webviews": [
     "main"
   ],
   "permissions": [
@@ -24,6 +24,13 @@
     "allow-add-engine",
     "allow-remove-engine",
     "allow-use-engine",
+    "allow-read-settings",
+    "allow-write-settings",
+    "allow-browser-open",
+    "allow-browser-place",
+    "allow-browser-navigate",
+    "allow-browser-history",
+    "allow-browser-close",
     "dialog:allow-open"
   ]
 }

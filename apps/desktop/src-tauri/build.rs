@@ -13,6 +13,13 @@ fn main() {
             "add_engine",
             "remove_engine",
             "use_engine",
+            "read_settings",
+            "write_settings",
+            "browser_open",
+            "browser_place",
+            "browser_navigate",
+            "browser_history",
+            "browser_close",
         ]),
     ))
     .expect("the Tauri build step runs");

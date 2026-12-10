@@ -21,16 +21,20 @@ export {
   openStream,
   pickEngine,
   readFile,
+  readSettings,
   readStatus,
   removeEngine,
   renameEntry,
   resizeSession,
+  searchText,
   showFile,
   startupFolders,
   stopOtherEngine,
   watchWorktree,
   writeFile,
   writeSession,
+  writeSettings,
+  type AppSettings,
   type ChangedPath,
   type DirectoryEntry,
   type EngineErrorCode,
@@ -39,6 +43,7 @@ export {
   type FileText,
   type Project,
   type RemoteEngine,
+  type SearchResult,
   type Repository,
   type SessionFrame,
   type SessionInfo,
@@ -52,5 +57,14 @@ export {
   type TerminalSession,
   type TerminalSink,
 } from './sessions'
+export {
+  closePage,
+  navigatePage,
+  onPageNavigated,
+  openPage,
+  placePage,
+  stepPage,
+  type PageBounds,
+} from './browser'
 export { routeStream } from './stream'
 export { WorktreeWatch, type WatchRequests } from './worktrees'

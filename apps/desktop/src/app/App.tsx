@@ -1,3 +1,4 @@
+import { useQuery } from '@tanstack/react-query'
 import { useCallback, useEffect, useMemo } from 'react'
 import { WorkbenchPage } from '@/pages/workbench'
 import { currentWindowControls, isTauri, openLink } from '@/shared/api'
@@ -7,6 +8,8 @@ import {
   useSystemColorScheme,
 } from '@/shared/lib'
 import { useEngineExplorer } from './engine-explorer'
+import { appSettings } from './app-settings'
+import { browserPages } from './browser-pages'
 import { engineConnections } from './engine-connections'
 import { engineFiles } from './engine-files'
 import { worktreeWatch } from './engine-stream'
@@ -16,7 +19,15 @@ import { useEngineTerminals } from './engine-terminals'
 export function App() {
   const platform = useMemo(() => detectPlatform(navigator.userAgent), [])
   const windowControls = useMemo(() => currentWindowControls(), [])
-  const colorScheme = useSystemColorScheme()
+  const systemScheme = useSystemColorScheme()
+  // The color theme of the settings, or the theme of the system.
+  const settings = useQuery({
+    queryKey: ['settings'],
+    queryFn: appSettings.read,
+    enabled: isTauri(),
+  })
+  const theme = settings.data?.colorTheme ?? 'system'
+  const colorScheme = theme === 'system' ? systemScheme : theme
   const { repositories, explorer, onOpenFolder, openPath } = useEngineExplorer()
   const { projects, engineError, createProject, stopOtherEngine } =
     useEngineProjects()
@@ -56,6 +67,8 @@ export function App() {
       files={isTauri() ? engineFiles : undefined}
       changes={isTauri() ? worktreeWatch : undefined}
       engines={isTauri() ? engineConnections : undefined}
+      settings={isTauri() ? appSettings : undefined}
+      browser={isTauri() ? browserPages : undefined}
       onOpenLink={
         isTauri() ? (url) => void openLink(url).catch(() => {}) : undefined
       }

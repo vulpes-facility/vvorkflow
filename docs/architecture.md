@@ -477,28 +477,86 @@ app core ──WebSocket──► 127.0.0.1:7878 ══SSH tunnel══► 127.0
 Status: done (M6): the remote engine in `crates/vvorkflow-server/src/remote.rs`, the remote client in `crates/vvorkflow-server/src/client.rs`, the engines and their tokens in `apps/desktop/src-tauri/src/engines.rs`, and the connection manager, which the engine in the status bar opens, in `apps/desktop/src/pages/workbench/ui/engines/`.\
 Next (M6): the check of the credential store and of a real SSH tunnel in the desktop app on each platform.
 
+## Tools
+
+### Search
+
+1. The Search view of the side bar finds a text in the files of each open worktree, with the request `search.text`.\
+   Its params are `{worktree, query, matchCase, wholeWord, regex}`, and its answer is `{matches, truncated}`.\
+   Each match has `{path, line, column, preview, start, length}`: the line from 1, the column of the match in the line from 0, and the match in `preview`, a part of the line of at most 200 characters on each side of the match.\
+   Each column, start, and length counts UTF-16 code units, as the web UI does.
+2. The query has 1 to 1,000 characters.\
+   As a regular expression, it uses the syntax of the Rust crate `regex`, which takes linear time, so no query can stop the engine.\
+   A query that is not a valid expression is refused (`invalidArgument`), with the reason.\
+   A match never goes over the end of a line.
+3. The files of a worktree of git are those that `git ls-files --cached --others --exclude-standard` lists, so the folders that git ignores are left out.\
+   The files of a plain folder are each file of the folder, with no `.git` entry.\
+   The engine reads each file through the handle of the root, follows no symbolic link, and reads only a regular file of at most 1 MiB.\
+   It leaves out a file that has a NUL byte in its first 8 KiB, and it decodes the rest as UTF-8, with a replacement for each byte that is not.
+4. The engine stops at 2,000 matches or after 20,000 files, and then sets `truncated`.
+5. The web UI searches the open worktrees one after the other, and shows the matches in a tree, by worktree and by file.\
+   A new search makes the answers of the last one stale.\
+   A match opens its file in a tab, with the match selected.
+
+### Command palette
+
+1. `mod+Shift+P` and `F1` open the command palette: a dialog with a combobox and the list of the commands of the window, each with its shortcut.
+2. The commands are the actions of the window that have a handler: the same actions as its menus and its shortcuts.\
+   A command that the window cannot do now, for example New terminal with no engine, is not in the list.
+3. The text of the combobox filters the commands: each word of the text is the start of a word of the name of the command.\
+   The arrow keys move in the list, Enter runs the command, and Escape closes the palette and gives the focus back.
+4. The palette follows the combobox pattern of the WAI-ARIA Authoring Practices, with `aria-activedescendant`, and the focus stays in the combobox.
+
+### Settings
+
+1. The app core keeps the settings of the app in `settings.json` in the config folder of the app, and the web UI reads and changes them through it.\
+   A file that is missing or that the app cannot read gives the defaults.
+2. The Settings tab is a tab of the editor area, which `mod+,` and the Settings button of the activity bar open.\
+   Each setting has a name, a description, and one control.
+3. The settings are the color theme (System, Light, or Dark; System by default) and the screen reader mode of the terminals (off by default).\
+   A change applies at once, and stays after a new start.
+
+### Browser panel
+
+The browser panel is a child webview of Tauri 2 multiwebview, with the `unstable` feature of the `tauri` crate ([Decisions](core-values.md#decisions)).
+
+1. A browser tab is a tab of the editor area, which the command New browser tab opens.\
+   It has an address bar, with the address, Back, Forward, and Reload, and under it the page: a child webview of the window, which the app core places over the area of the tab.
+2. A webview stays over the web UI, so the app core hides the page while its tab does not show, and while a dialog or a menu of the window is open.
+3. The address is a URL with `http` or `https`.\
+   A text with no scheme gets `http` for `localhost`, `127.0.0.1`, and `[::1]`, and `https` for each other host.\
+   The app core refuses each other scheme, also for a navigation in the page, because the system gives another scheme to another app.
+4. The page gets no permission of the app: each capability names only the webview `main` of the web UI, and not the window, whose capabilities each webview in it would get.\
+   The scheme `vvfile` answers only the webview `main`, so a page cannot read a file of a worktree.
+5. The app core tells the web UI each new address of a page, and the address bar shows it.\
+   The close of a tab closes its page.
+
+Status: the search (`crates/vvorkflow-engine/src/search.rs`, `apps/desktop/src/pages/workbench/ui/search/`) the command palette (`apps/desktop/src/pages/workbench/ui/command-palette/`), the settings (`apps/desktop/src-tauri/src/settings.rs`, `apps/desktop/src/pages/workbench/ui/settings/`), and the browser panel (`apps/desktop/src-tauri/src/browser.rs`, `apps/desktop/src/pages/workbench/ui/browser/`) are done (M7).\
+Next (M7): the check of the pages of the browser panel in the desktop app on each platform: their place over the tab, and their hiding under a dialog.
+
 ## Memory limits
 
 Each part keeps its memory in a limit.\
 The defaults are proposals.\
 A setting changes each one.
 
-| Part                | Rule                                                                                                                                                                                                                      | Default                         |
-| ------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------- |
-| Engine process      | The engine process stops when no client is connected for a time. From M4, it does not stop while a session runs, and from M6, not with remote access on.                                                                  | 5 minutes                       |
-| Requests            | At most 32 clients; at most 8 requests of all clients run at a time; at most 16 open requests on each connection; a message to the engine has at most 1 MiB, and from M5 at most 32 MiB.                                  | -                               |
-| Text files          | The engine reads and writes the text of a file up to a limit.                                                                                                                                                             | 4 MiB                           |
-| Sessions            | The engine keeps a limited number of sessions.                                                                                                                                                                            | 64 sessions                     |
-| Session screen      | The engine keeps the screen and the scrollback of each session. Its title, and the part of an escape sequence that is not complete, have a limit too.                                                                     | 5,000 lines; 1,024 bytes; 4 KiB |
-| Screen frame        | The engine leaves the oldest lines of the scrollback out of a screen frame that would be larger than the limit. A cell keeps a limited number of bytes of text.                                                           | 32 MiB; 32 bytes                |
-| Engine output       | The engine sends output only for attached sessions. Each client has an output queue for each session, with a limit. When the queue is full, the engine discards the queued output and sends the current screen again.     | 1 MiB                           |
-| Session input       | The input of a session waits in a queue with a limit. The engine refuses a write to a full queue.                                                                                                                         | 1 MiB                           |
-| App terminal output | The app core stops to read the connection when the bytes that the terminal of the web UI did not take yet reach the limit. One frame can go above it.                                                                     | 1 MiB                           |
-| App terminals       | The web UI drops the terminal of a hidden tab after a time, and gets the screen again from the engine when the tab shows.                                                                                                 | 5 minutes                       |
-| Media and previews  | The engine reads a large file in ranges, not all at once. The app core keeps a whole file in memory only for a request with no range. A hidden media tab stops playback and decoding.                                     | 1 MiB ranges; 64 MiB            |
-| Explorer            | The web UI reads only the open folders, and drops the folders that it does not use. A large folder scrolls virtually.                                                                                                     | 5 minutes                       |
-| File watch          | The engine watches only the worktrees that a connection watches, not the ignored folders, and sends the changes in batches. A connection has at most one event that waits for a worktree, with a limited number of paths. | 100 ms; 256 paths               |
-| Git status          | The web UI reads the status again after the last batch of changes. An ignored folder is one line.                                                                                                                         | 300 ms                          |
+| Part                | Rule                                                                                                                                                                                                                      | Default                            |
+| ------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------- |
+| Engine process      | The engine process stops when no client is connected for a time. From M4, it does not stop while a session runs, and from M6, not with remote access on.                                                                  | 5 minutes                          |
+| Requests            | At most 32 clients; at most 8 requests of all clients run at a time; at most 16 open requests on each connection; a message to the engine has at most 1 MiB, and from M5 at most 32 MiB.                                  | -                                  |
+| Text files          | The engine reads and writes the text of a file up to a limit.                                                                                                                                                             | 4 MiB                              |
+| Sessions            | The engine keeps a limited number of sessions.                                                                                                                                                                            | 64 sessions                        |
+| Session screen      | The engine keeps the screen and the scrollback of each session. Its title, and the part of an escape sequence that is not complete, have a limit too.                                                                     | 5,000 lines; 1,024 bytes; 4 KiB    |
+| Screen frame        | The engine leaves the oldest lines of the scrollback out of a screen frame that would be larger than the limit. A cell keeps a limited number of bytes of text.                                                           | 32 MiB; 32 bytes                   |
+| Engine output       | The engine sends output only for attached sessions. Each client has an output queue for each session, with a limit. When the queue is full, the engine discards the queued output and sends the current screen again.     | 1 MiB                              |
+| Session input       | The input of a session waits in a queue with a limit. The engine refuses a write to a full queue.                                                                                                                         | 1 MiB                              |
+| App terminal output | The app core stops to read the connection when the bytes that the terminal of the web UI did not take yet reach the limit. One frame can go above it.                                                                     | 1 MiB                              |
+| App terminals       | The web UI drops the terminal of a hidden tab after a time, and gets the screen again from the engine when the tab shows.                                                                                                 | 5 minutes                          |
+| Media and previews  | The engine reads a large file in ranges, not all at once. The app core keeps a whole file in memory only for a request with no range. A hidden media tab stops playback and decoding.                                     | 1 MiB ranges; 64 MiB               |
+| Explorer            | The web UI reads only the open folders, and drops the folders that it does not use. A large folder scrolls virtually.                                                                                                     | 5 minutes                          |
+| File watch          | The engine watches only the worktrees that a connection watches, not the ignored folders, and sends the changes in batches. A connection has at most one event that waits for a worktree, with a limited number of paths. | 100 ms; 256 paths                  |
+| Git status          | The web UI reads the status again after the last batch of changes. An ignored folder is one line.                                                                                                                         | 300 ms                             |
+| Search              | The engine reads only text files up to a size, and stops after a number of matches or of files.                                                                                                                           | 1 MiB; 2,000 matches; 20,000 files |
 
 ## Security
 
@@ -523,5 +581,5 @@ A setting changes each one.
 | M4 Terminals          | The sessions of the engine: the pseudo-terminal, the screen state, attach and detach, and the terminal tabs on real sessions.       | Done    |
 | M5 Editor and viewers | Open, edit, and save files, the diff, the Markdown preview, the media viewer, the file watch, and the Explorer menus.               | Next    |
 | M6 Remote             | The headless install of `vvorkflow-server`, WebSocket, the token, and the connection manager.                                       | Next    |
-| M7 Tools              | Search, the command palette, the settings, and the browser panel.                                                                   | Planned |
+| M7 Tools              | Search, the command palette, the settings, and the browser panel.                                                                   | Next    |
 | M8 Release            | Signing, updates, the packages of each platform, and the checks on macOS and Windows.                                               | Planned |

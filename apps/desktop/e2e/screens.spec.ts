@@ -22,6 +22,12 @@ const screens = [
   'screens-workbench--new-project-error',
   'screens-workbench--new-project-error-reflow-320',
   'screens-workbench--other-engine',
+  'screens-workbench--settings-tab',
+  'screens-workbench--settings-tab-light',
+  'screens-workbench--command-palette',
+  'screens-workbench--command-palette-light',
+  'screens-workbench--search',
+  'screens-workbench--search-light',
   'screens-workbench--engines',
   'screens-workbench--engines-light',
   'screens-workbench--engines-error',
@@ -179,6 +185,26 @@ for (const id of screens) {
 
     // The Stop other engine screens show the question, and the error screen
     // the error after the stop.
+    if (id.startsWith('screens-workbench--settings-tab')) {
+      await page.getByRole('button', { name: 'Settings' }).click()
+      await page.getByRole('heading', { name: 'Settings' }).waitFor()
+    }
+    if (id.startsWith('screens-workbench--command-palette')) {
+      await page.locator('body').press('F1')
+      await page.getByRole('combobox', { name: 'Command' }).fill('show')
+      await page.evaluate(() =>
+        Promise.allSettled(
+          document.getAnimations().map((animation) => animation.finished),
+        ),
+      )
+    }
+    if (id.startsWith('screens-workbench--search')) {
+      await page.getByRole('tab', { name: 'Search' }).click()
+      const field = page.getByRole('searchbox', { name: 'Search text' })
+      await field.fill('retry')
+      await field.press('Enter')
+      await page.getByRole('tree', { name: 'Results' }).waitFor()
+    }
     if (id.startsWith('screens-workbench--engines')) {
       await page.getByRole('button', { name: /^Local engine/ }).click()
       await page

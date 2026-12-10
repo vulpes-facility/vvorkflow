@@ -5,6 +5,8 @@ import { MacTrafficLights } from '../../fixtures/mac-traffic-lights'
 import { expandedPaths, repositories } from '../../fixtures/repositories'
 import { fileRepositories, sampleFiles } from '../../fixtures/files'
 import { sampleEngines } from '../../fixtures/engines'
+import { sampleSettings } from '../../fixtures/settings'
+import { sampleBrowser } from '../../fixtures/browser'
 import { terminals } from '../../fixtures/terminals'
 import {
   createProject,
@@ -43,7 +45,6 @@ const meta = {
     onAddWorktree: fn(),
     onOpenProject: fn(),
     onOpenSettings: fn(),
-    commandPaletteShortcut: 'mod+shift+p',
   },
 } satisfies Meta<typeof SampleWorkbench>
 
@@ -120,8 +121,8 @@ export const StopOtherEngineError: Story = {
 }
 
 /**
- * The window as the app opens it today: no handlers, so no start actions, no
- * settings, and no command hint.
+ * The window with no handlers: no start actions and no settings, and the
+ * command palette with the commands of the views only.
  */
 export const AppStart: Story = {
   args: {
@@ -133,7 +134,6 @@ export const AppStart: Story = {
     onAddWorktree: undefined,
     onOpenProject: undefined,
     onOpenSettings: undefined,
-    commandPaletteShortcut: undefined,
   },
 }
 
@@ -229,6 +229,70 @@ export const Files: Story = {
       />
     )
   },
+}
+
+/**
+ * The Search view with the matches of a query, which the screen capture
+ * types, in the sample files.
+ */
+export const Search: Story = { ...Files }
+
+/** The same view in the light theme. */
+export const SearchLight: Story = {
+  ...Files,
+  globals: { colorScheme: 'light' },
+}
+
+/**
+ * The Settings tab, which the screen capture opens with the Settings button
+ * of the activity bar.
+ */
+export const SettingsTab: Story = {
+  args: { onOpenSettings: undefined },
+  render: function Render(args) {
+    const [settings] = useState(() => sampleSettings())
+    return <SampleWorkbench {...args} settings={settings} />
+  },
+}
+
+/** The same tab in the light theme. */
+export const SettingsTabLight: Story = {
+  ...SettingsTab,
+  globals: { colorScheme: 'light' },
+}
+
+/** A terminal with the screen reader mode of the settings on. */
+export const TerminalScreenReader: Story = {
+  args: { repositories, expandedPaths, terminals },
+  render: function Render(args) {
+    const [settings] = useState(() =>
+      sampleSettings({ colorTheme: 'system', terminalScreenReader: true }),
+    )
+    return <SampleWorkbench {...args} settings={settings} />
+  },
+}
+
+/**
+ * The browser panel: the command New browser tab opens a tab with an
+ * address bar over the area of its page, which a story does not show.
+ */
+export const Browser: Story = {
+  render: function Render(args) {
+    const [browser] = useState(() => sampleBrowser())
+    return <SampleWorkbench {...args} browser={browser} />
+  },
+}
+
+/**
+ * The command palette, which the screen capture opens with F1, with a text
+ * that filters the commands.
+ */
+export const CommandPalette: Story = { args: { repositories, expandedPaths } }
+
+/** The same palette in the light theme. */
+export const CommandPaletteLight: Story = {
+  args: { repositories, expandedPaths },
+  globals: { colorScheme: 'light' },
 }
 
 /** The same Explorer in the light theme. */

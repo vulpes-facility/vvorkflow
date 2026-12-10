@@ -40,9 +40,17 @@ import { SideBar } from './side-bar/side-bar'
 import { NameDialog } from './name-dialog/name-dialog'
 import { StopEngineDialog } from './stop-engine/stop-engine-dialog'
 import { EnginesDialog } from './engines/engines-dialog'
+import { SearchView } from './search/search-view'
+import { SettingsView } from './settings/settings-view'
+import { BrowserView } from './browser/browser-view'
+import type { BrowserSource } from '../model/browser'
+import type { SettingsSource } from '../model/settings'
+import { CommandPalette } from './command-palette/command-palette'
+import { COMMAND_PALETTE_SHORTCUT, type Command } from '../model/commands'
 import { currentEngineName, type EngineSource } from '../model/engines'
 import { TerminalView } from './terminal/terminal-view'
 import { FileView } from './file/file-view'
+import type { Reveal } from './editor/reveal'
 import { MarkdownFile } from './file/markdown-file'
 import { MediaFile } from './file/media-file'
 import { mediaKind } from '../model/media'
@@ -115,6 +123,13 @@ interface WorkbenchPageProps {
    */
   engines?: EngineSource
   /**
+   * The settings of the app. With it, `mod+,` and the Settings button open
+   * the Settings tab, and the terminals follow their screen reader mode.
+   */
+  settings?: SettingsSource
+  /** The pages of the browser tabs. With it, the command New browser tab opens one. */
+  browser?: BrowserSource
+  /**
    * Opens a link of a Markdown preview outside the app, such as in the
    * browser. Without it, such a link does nothing.
    */
@@ -141,8 +156,6 @@ interface WorkbenchPageProps {
   onStopOtherEngine?: () => Promise<void>
   onOpenProject?: (project: WelcomeProject) => void
   onOpenSettings?: () => void
-  /** The shortcut of the command palette, for the hint on the Welcome tab. */
-  commandPaletteShortcut?: string
 }
 
 /**
@@ -153,6 +166,7 @@ const PageProps = createContext<
   | (WorkbenchPageProps & {
       onNewProject?: () => void
       askStopOtherEngine?: () => void
+      terminalScreenReader: boolean
     })
   | null
 >(null)
@@ -170,8 +184,20 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
     repositories,
     onCreateProject,
     onOpenFolder,
-    onOpenSettings,
   } = props
+  // The Settings tab, when the page has the settings; else the handler of
+  // the props.
+  const settings = useQuery({
+    queryKey: ['settings'],
+    queryFn: () => props.settings!.read(),
+    enabled: props.settings !== undefined,
+  })
+  // A request opens the tab in an effect, which reaches the editor area.
+  const [settingsAsked, setSettingsAsked] = useState(0)
+  const [browserAsked, setBrowserAsked] = useState(0)
+  const onOpenSettings =
+    props.onOpenSettings ??
+    (props.settings ? () => setSettingsAsked((count) => count + 1) : undefined)
   const [newProjectOpen, setNewProjectOpen] = useState(false)
   const [enginesOpen, setEnginesOpen] = useState(false)
   const { engines } = props
@@ -206,12 +232,52 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
   const toggleSideBar = useLayout((state) => state.toggleSideBar)
   useViewShortcuts(platform, showView, toggleSideBar)
   const narrow = useNarrowWindow(setSideBarOpen)
+  const [paletteOpen, setPaletteOpen] = useState(false)
   useActionShortcuts(platform, {
     onNewProject,
     onOpenFolder: props.onOpenFolder,
     onNewTerminal: props.onNewTerminal,
     onOpenSettings,
+    onCommandPalette: () => setPaletteOpen(true),
   })
+  // The commands of the palette: the actions of the window that have a
+  // handler, with the names and the shortcuts that the window shows.
+  const command = (
+    id: string,
+    name: string,
+    run: (() => void) | undefined,
+    shortcut?: string,
+  ): Command[] => (run ? [{ id, name, run, shortcut }] : [])
+  const commands = [
+    ...command('new-project', 'New project…', onNewProject, 'mod+n'),
+    ...command('open-folder', 'Open folder…', props.onOpenFolder, 'mod+o'),
+    ...command(
+      'new-terminal',
+      'New terminal',
+      props.onNewTerminal,
+      'mod+shift+t',
+    ),
+    ...views.flatMap(({ id, label, shortcut }) =>
+      command(`show-${id}`, `Show ${label}`, () => showView(id), shortcut),
+    ),
+    ...command('toggle-side-bar', 'Toggle side bar', toggleSideBar, 'mod+b'),
+    ...command(
+      'engines',
+      'Engines…',
+      props.engines && (() => setEnginesOpen(true)),
+    ),
+    ...command(
+      'stop-other-engine',
+      'Stop other engine…',
+      props.engineError ? askStopOtherEngine : undefined,
+    ),
+    ...command(
+      'new-browser-tab',
+      'New browser tab',
+      props.browser && (() => setBrowserAsked((count) => count + 1)),
+    ),
+    ...command('settings', 'Settings', onOpenSettings, 'mod+,'),
+  ]
 
   // In a wide window the side bar is a panel next to the editor area. In a
   // narrow window it is a drawer over the editor area, which is then inert.
@@ -243,6 +309,12 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
   }, [drawer, setSideBarOpen])
 
   const editor = useRef<DockviewApi | undefined>(undefined)
+  useEffect(() => {
+    if (settingsAsked > 0 && editor.current) openSettings(editor.current)
+  }, [settingsAsked])
+  useEffect(() => {
+    if (browserAsked > 0 && editor.current) openBrowser(editor.current)
+  }, [browserAsked])
   const getEditor = useCallback(() => editor.current, [])
   // Each close of a panel asks first when the panel has unsaved edits.
   const [closeRequest, setCloseRequest] = useState<CloseRequest>()
@@ -290,8 +362,13 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
     views.find((candidate) => candidate.id === view) ?? views[0]
   const explorer = props.explorer
   const hasTree = Boolean(explorer) && (repositories?.length ?? 0) > 0
-  // A tree takes the focus itself, so its scroll area is not a second tab stop.
-  const contentFocusable = !(view === 'explorer' && hasTree)
+  const searchText = hasTree ? explorer?.searchText : undefined
+  // A tree and the search take the focus themselves, so their scroll area is
+  // not a second tab stop.
+  const contentFocusable = !(
+    (view === 'explorer' && hasTree) ||
+    (view === 'search' && searchText)
+  )
   useFocusRescue(root, { sideBarOpen, drawer, view, contentFocusable })
   // While a terminal has the focus, the status bar tells the way out of it.
   const [terminalFocused, setTerminalFocused] = useState(false)
@@ -320,9 +397,29 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
             )}
           </EmptyState>
         ))}
-      {view === 'search' && (
-        <EmptyState icon={Search} title="Nothing to search" />
-      )}
+      {view === 'search' &&
+        (searchText ? (
+          <SearchView
+            worktrees={(repositories ?? []).flatMap(({ worktrees }) =>
+              worktrees.map(({ path }) => ({
+                path,
+                name: path.split('/').at(-1) ?? path,
+              })),
+            )}
+            search={searchText}
+            onOpenMatch={(worktree, { path, line, column, length }) => {
+              if (props.files && editor.current)
+                openFile(editor.current, worktree, path, 'file', {
+                  line,
+                  column,
+                  length,
+                  at: Date.now(),
+                })
+            }}
+          />
+        ) : (
+          <EmptyState icon={Search} title="Nothing to search" />
+        ))}
     </>
   )
   const sideBar = (
@@ -360,7 +457,14 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
   )
 
   return (
-    <PageProps.Provider value={{ ...props, onNewProject, askStopOtherEngine }}>
+    <PageProps.Provider
+      value={{
+        ...props,
+        onNewProject,
+        askStopOtherEngine,
+        terminalScreenReader: settings.data?.terminalScreenReader ?? false,
+      }}
+    >
       <ChangesContext.Provider value={props.changes}>
         <CloseGuardContext.Provider value={guard}>
           <TabActions.Provider value={tabActions}>
@@ -483,6 +587,12 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
                   onSubmit={onCreateProject}
                 />
               )}
+              <CommandPalette
+                open={paletteOpen}
+                onOpenChange={setPaletteOpen}
+                commands={commands}
+                platform={platform}
+              />
               {engines && (
                 <EnginesDialog
                   open={enginesOpen}
@@ -524,7 +634,7 @@ function WelcomePanel() {
       onStopOtherEngine={props.askStopOtherEngine}
       onAddWorktree={props.onAddWorktree}
       onOpenProject={props.onOpenProject}
-      commandPaletteShortcut={props.commandPaletteShortcut}
+      commandPaletteShortcut={COMMAND_PALETTE_SHORTCUT}
     />
   )
 }
@@ -574,6 +684,7 @@ function TerminalPanel({ api, params }: IDockviewPanelProps<EditorTabParams>) {
       platform={props.platform}
       // The tab shows the title that the program sets.
       onTitleChange={(title) => api.setTitle(title)}
+      screenReaderMode={props.terminalScreenReader}
     />
   ) : null
 }
@@ -618,6 +729,7 @@ function FilePanel({
       platform={props.platform}
       panel={api}
       guard={guard}
+      reveal={params.reveal}
       diff={params.kind === 'diff'}
     />
   )
@@ -629,6 +741,8 @@ const components: Record<
   React.FunctionComponent<IDockviewPanelProps>
 > = {
   welcome: WelcomePanel,
+  settings: SettingsPanel,
+  browser: BrowserPanel,
   terminal: TerminalPanel,
   file: FilePanel,
   diff: FilePanel,
@@ -644,15 +758,17 @@ function openFile(
   worktree: string,
   path: string,
   kind: 'file' | 'diff' | 'preview' = 'file',
+  reveal?: Reveal,
 ) {
   const id = `${kind}\0${worktree}\0${path}`
   const open = api.getPanel(id)
   if (open) {
+    if (reveal) open.api.updateParameters({ reveal })
     open.api.setActive()
     return
   }
   const name = path.split('/').at(-1) ?? path
-  const params: EditorTabParams = { kind, worktree, path }
+  const params: EditorTabParams = { kind, worktree, path, reveal }
   api.addPanel({
     id,
     component: kind,
@@ -678,6 +794,54 @@ function openTerminals(api: DockviewApi, sessions: TerminalSession[]) {
       params,
     })
   }
+}
+
+/** Opens the Settings tab, or shows the one that is open. */
+function openSettings(api: DockviewApi) {
+  const open = api.getPanel('settings')
+  if (open) {
+    open.api.setActive()
+    return
+  }
+  const params: EditorTabParams = { kind: 'settings' }
+  api.addPanel({
+    id: 'settings',
+    component: 'settings',
+    title: 'Settings',
+    params,
+  })
+}
+
+/** Opens a new browser tab, with a new id for its page. */
+function openBrowser(api: DockviewApi) {
+  const browserId = `b-${crypto.randomUUID().slice(0, 8)}`
+  const params: EditorTabParams = { kind: 'browser', browserId }
+  api.addPanel({
+    id: `browser\0${browserId}`,
+    component: 'browser',
+    title: 'Browser',
+    params,
+  })
+}
+
+function BrowserPanel({ api, params }: IDockviewPanelProps<EditorTabParams>) {
+  const props = useContext(PageProps)
+  if (!props?.browser || !params.browserId)
+    throw new Error(
+      'BrowserPanel renders only inside WorkbenchPage with a browser',
+    )
+  return (
+    <BrowserView id={params.browserId} source={props.browser} panel={api} />
+  )
+}
+
+function SettingsPanel() {
+  const props = useContext(PageProps)
+  if (!props?.settings)
+    throw new Error(
+      'SettingsPanel renders only inside WorkbenchPage with settings',
+    )
+  return <SettingsView source={props.settings} />
 }
 
 function openWelcome(event: DockviewReadyEvent) {

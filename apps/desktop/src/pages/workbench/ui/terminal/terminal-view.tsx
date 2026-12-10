@@ -46,6 +46,8 @@ interface TerminalViewProps {
   platform: Platform
   /** Gets each title that the program sets. */
   onTitleChange?: (title: string) => void
+  /** Keeps the text of the terminal for screen readers. */
+  screenReaderMode?: boolean
 }
 
 /**
@@ -56,8 +58,17 @@ export function TerminalView({
   session,
   platform,
   onTitleChange,
+  screenReaderMode = false,
 }: TerminalViewProps) {
   const host = useRef<HTMLDivElement>(null)
+  // The terminal stays when the mode changes: only its option changes.
+  const terminalRef = useRef<Terminal | undefined>(undefined)
+  const readerMode = useRef(screenReaderMode)
+  useEffect(() => {
+    readerMode.current = screenReaderMode
+    if (terminalRef.current)
+      terminalRef.current.options.screenReaderMode = screenReaderMode
+  }, [screenReaderMode])
   const hint = useId()
   // The terminal stays when the parent gives another function.
   const titleChange = useRef(onTitleChange)
@@ -83,7 +94,9 @@ export function TerminalView({
       scrollback: 5000,
       allowProposedApi: true,
       theme: terminalTheme(),
+      screenReaderMode: readerMode.current,
     })
+    terminalRef.current = terminal
     const fit = new FitAddon()
     terminal.loadAddon(fit)
     terminal.loadAddon(new Unicode11Addon())
@@ -194,6 +207,7 @@ export function TerminalView({
       size.dispose()
       title.dispose()
       terminal.dispose()
+      terminalRef.current = undefined
     }
   }, [session, platform, hint])
 

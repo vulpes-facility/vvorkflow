@@ -4,7 +4,16 @@ import type {
   IDockviewPanel,
   IDockviewPanelHeaderProps,
 } from 'dockview-react'
-import { Circle, Eye, File, GitCompare, SquareTerminal, X } from 'lucide-react'
+import {
+  Circle,
+  Eye,
+  File,
+  GitCompare,
+  Globe,
+  Settings,
+  SquareTerminal,
+  X,
+} from 'lucide-react'
 import {
   useContext,
   useEffect,
@@ -23,17 +32,29 @@ import {
 } from '@/shared/ui'
 import { CloseGuardContext } from '../../model/close-guard'
 import { TabActions } from '../../model/tab-actions'
+import type { Reveal } from '../editor/reveal'
 
 /** The parameters of an editor panel that its tab reads. */
 export interface EditorTabParams {
   /** The kind of the panel, which selects the icon of the tab. */
-  kind?: 'welcome' | 'terminal' | 'file' | 'diff' | 'preview'
+  kind?:
+    | 'welcome'
+    | 'terminal'
+    | 'file'
+    | 'diff'
+    | 'preview'
+    | 'settings'
+    | 'browser'
+  /** The id of a browser panel, which names its page. */
+  browserId?: string
   /** The terminal session of a terminal panel. */
   sessionId?: string
   /** The worktree of a file or a diff panel, as the engine opened it. */
   worktree?: string
   /** The path of a file or a diff panel, relative to its worktree. */
   path?: string
+  /** A match to select in a file panel, such as a match of the search. */
+  reveal?: Reveal
 }
 
 /** A tab of the editor area: the icon, the title, and a close icon for the pointer. */
@@ -90,6 +111,20 @@ export function EditorTab({
         )}
         {params.kind === 'preview' && (
           <Eye
+            aria-hidden
+            strokeWidth={1.75}
+            className="size-icon-sm shrink-0 text-subtle-foreground"
+          />
+        )}
+        {params.kind === 'browser' && (
+          <Globe
+            aria-hidden
+            strokeWidth={1.75}
+            className="size-icon-sm shrink-0 text-subtle-foreground"
+          />
+        )}
+        {params.kind === 'settings' && (
+          <Settings
             aria-hidden
             strokeWidth={1.75}
             className="size-icon-sm shrink-0 text-subtle-foreground"

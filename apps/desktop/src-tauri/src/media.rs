@@ -215,6 +215,12 @@ fn media(status: StatusCode, path: &str, bytes: Vec<u8>) -> Response<Vec<u8>> {
     answer
 }
 
+/// The answer to a request of another webview than the main one, such as a
+/// page of the browser panel: it reads no file.
+pub fn refused() -> Response<Vec<u8>> {
+    plain(StatusCode::FORBIDDEN, None)
+}
+
 /// An answer with the headers of each answer of the scheme, and no body.
 fn plain(status: StatusCode, path: Option<&str>) -> Response<Vec<u8>> {
     let mut answer = Response::new(Vec::new());

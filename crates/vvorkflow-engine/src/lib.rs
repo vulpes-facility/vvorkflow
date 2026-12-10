@@ -8,6 +8,7 @@
 mod entries;
 mod files;
 mod git;
+mod search;
 pub mod session;
 pub mod terminal;
 pub mod watch;
@@ -23,8 +24,8 @@ use vvorkflow_protocol::{
     ChangedPath, CreateDirectory, CreateProject, CreateSession, DeleteEntry, DirectoryEntry, Done,
     EngineError, EntryKind, ErrorCode, FileRange, FileText, FileVersion, Hello, ListDirectory,
     ListProjects, ListSessions, MAX_OFFSET, MAX_RANGE, OpenFolder, PROTOCOL_VERSION, Project,
-    ReadFile, ReadRange, ReadStatus, RenameEntry, Repository, Request, Response, SessionInfo,
-    SessionRef, ShowFile, Welcome, Worktree, WorktreeRef, WriteFile,
+    ReadFile, ReadRange, ReadStatus, RenameEntry, Repository, Request, Response, SearchResult,
+    SearchText, SessionInfo, SessionRef, ShowFile, Welcome, Worktree, WorktreeRef, WriteFile,
 };
 
 pub use files::TEXT_LIMIT;
@@ -184,6 +185,7 @@ impl Engine {
             | Request::CreateDirectory(CreateDirectory { worktree, .. })
             | Request::RenameEntry(RenameEntry { worktree, .. })
             | Request::DeleteEntry(DeleteEntry { worktree, .. })
+            | Request::SearchText(SearchText { worktree, .. })
             | Request::WatchWorktree(WorktreeRef { worktree })
             | Request::UnwatchWorktree(WorktreeRef { worktree })
             | Request::CreateSession(CreateSession {
@@ -246,6 +248,7 @@ impl Engine {
             Request::WriteFile(write) => Response::Version(self.write_file(write)?),
             Request::ShowFile(show) => Response::Text(self.show_file(show)?),
             Request::ReadRange(read) => Response::Range(self.read_range(read)?),
+            Request::SearchText(search) => Response::Search(self.search_text(search)?),
             Request::CreateDirectory(create) => {
                 self.create_directory(create)?;
                 Response::Done(Done {})
@@ -577,6 +580,61 @@ impl Engine {
             ));
         }
         git::status(git_dir, &root.path)
+    }
+
+    /// Finds a text in the files of an opened worktree (`docs/architecture.md`,
+    /// "Tools", "Search"): for a worktree of git, the files that git does not
+    /// ignore; for a plain folder, each file but the `.git` entry. It reads
+    /// each file through the handle of the root, follows no symbolic link,
+    /// and leaves out a binary file and a file of more than 1 MiB.
+    ///
+    /// Returns at most 2,000 matches of at most 20,000 files, and whether it
+    /// stopped there. Refuses a query that is empty, longer than 1,000
+    /// characters, or not a valid expression (`invalidArgument`), and a
+    /// worktree that is not open (`permissionDenied`).
+    pub fn search_text(&self, request: SearchText) -> Result<SearchResult, EngineError> {
+        let root = self.root(&request.worktree)?;
+        let matcher = search::matcher(&request)?;
+        let (paths, mut truncated) = match &root.git_dir {
+            Some(git_dir) => {
+                // Git takes a path, not the handle: check that the path is
+                // still the opened folder just before git runs.
+                if !same_folder(&root.dir, &root.path) {
+                    return Err(error(
+                        ErrorCode::PermissionDenied,
+                        format!("{} is no longer the open folder.", root.path.display()),
+                    ));
+                }
+                let mut files = git::files(git_dir, &root.path)?;
+                let more = files.len() > search::FILES_LIMIT;
+                files.truncate(search::FILES_LIMIT);
+                (files, more)
+            }
+            None => search::plain_files(&root.dir),
+        };
+        let mut matches = Vec::new();
+        for shown in &paths {
+            let Ok(path) = files::file_path(shown) else {
+                continue;
+            };
+            let file = {
+                let _changes = self.changes();
+                if files::refuse_git(&root.dir, path, shown).is_err()
+                    || search::is_link(&root.dir, path)
+                {
+                    continue;
+                }
+                files::open_file(&root.dir, path, shown, false)
+            };
+            let Some(text) = file.ok().and_then(search::text_of) else {
+                continue;
+            };
+            if search::find(&matcher, shown, &text, &mut matches) {
+                truncated = true;
+                break;
+            }
+        }
+        Ok(SearchResult { matches, truncated })
     }
 
     /// Reads the text of a file of an opened worktree, and its version.

@@ -4865,6 +4865,7 @@ dependencies = [
  "mio",
  "notify",
  "portable-pty",
+ "regex",
  "rustix",
  "same-file",
  "sha2 0.10.9",

@@ -205,6 +205,28 @@ pub fn show(
     read
 }
 
+/// The files of a worktree that git does not ignore: the tracked files and
+/// the untracked ones, sorted, each once.
+pub fn files(git_dir: &Path, worktree: &Path) -> Result<Vec<String>, EngineError> {
+    let arguments = [
+        "ls-files",
+        "-z",
+        "--cached",
+        "--others",
+        "--exclude-standard",
+    ];
+    let output = run(in_worktree(git_dir, worktree).args(arguments), &arguments)?;
+    let mut files: Vec<String> = output
+        .split(|byte| *byte == 0)
+        .filter(|path| !path.is_empty())
+        .filter_map(|path| String::from_utf8(path.to_vec()).ok())
+        .collect();
+    // A file with a conflict is in the index once for each side.
+    files.sort();
+    files.dedup();
+    Ok(files)
+}
+
 /// The changed, untracked, conflicted, and ignored paths of a worktree. Git
 /// runs with the git directory and the worktree of the opened folder, so it
 /// does not look for a repository on its own.
