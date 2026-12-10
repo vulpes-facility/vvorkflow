@@ -47,27 +47,12 @@ jobs:
       - run: pnpm lint
       - run: pnpm check-types
 
-      # The engine of the last release whose endpoint differs from that of
-      # this commit, as a real process for the test of the engines of two
-      # versions (crates/vvorkflow-server/tests/earlier_release.rs). The
-      # release of the version of this commit has the same endpoint, except
-      # v0.3.0, the last release with no version in the names of its engine.
+      # The engine of the last release, as a real process for the test of the
+      # engines of two versions (crates/vvorkflow-server/tests/earlier_release.rs).
       - name: Take the engine of the last release
         env:
           GH_TOKEN: ${{ github.token }}
-        run: |
-          version=$(jq -r .version apps/desktop/src-tauri/tauri.conf.json)
-          tag=$(gh release list --repo "$GITHUB_REPOSITORY" --exclude-drafts \
-            --exclude-pre-releases --json tagName \
-            --jq "map(select(.tagName != \"v$version\" or .tagName == \"v0.3.0\")) | first | .tagName // empty")
-          if [ -z "$tag" ]; then
-            echo "No such release: the test does nothing."
-            exit 0
-          fi
-          gh release download "$tag" --repo "$GITHUB_REPOSITORY" \
-            --pattern '*_amd64.deb' --dir "$RUNNER_TEMP/earlier"
-          dpkg-deb -x "$RUNNER_TEMP"/earlier/*.deb "$RUNNER_TEMP/earlier/root"
-          echo "VVORKFLOW_EARLIER_ENGINE=$RUNNER_TEMP/earlier/root/usr/bin/vvorkflow-server" >> "$GITHUB_ENV"
+        run: .github/scripts/take-earlier-release.sh
 
       # A real SSH tunnel to the sshd of the runner, for the test of a remote
       # engine (crates/vvorkflow-server/tests/ssh_tunnel.rs): the engine
@@ -98,6 +83,58 @@ jobs:
               engines::tests::the_credential_store_of_the_system_keeps_a_token \
               -- --exact --nocapture
           '
+
+  # The real app on Linux through tauri-driver and WebKitWebDriver, with the
+  # real engine (apps/desktop/e2e-app/): a terminal and the tabs after a new
+  # start, a video from the scheme of the app, and an update from the app of
+  # the last release.
+  app:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+
+      - name: Install the Tauri Linux dependencies, the WebDriver of WebKitGTK, Xvfb, and the video decoders
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev build-essential file \
+            libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev \
+            webkit2gtk-driver xvfb gstreamer1.0-plugins-good \
+            gstreamer1.0-plugins-bad ffmpeg
+
+      - name: Install the Rust toolchain of rust-toolchain.toml
+        run: rustup show active-toolchain || rustup toolchain install
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+
+      - run: pnpm install --frozen-lockfile
+
+      - name: Install tauri-driver
+        run: cargo install tauri-driver --locked
+
+      - name: Build the app
+        run: pnpm --filter @vvorkflow/desktop tauri build --debug --no-bundle
+
+      - name: Make a video of more than one part of 1 MiB
+        run: >-
+          ffmpeg -loglevel error -f lavfi
+          -i testsrc2=duration=20:size=640x360:rate=30
+          -c:v libvpx-vp9 -b:v 1500k -deadline realtime -cpu-used 8
+          "$RUNNER_TEMP/long.webm"
+
+      - name: Take the app of the last release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: .github/scripts/take-earlier-release.sh
+
+      - name: Run the tests of the real app
+        env:
+          VVORKFLOW_APP: ${{ github.workspace }}/target/debug/vvorkflow-desktop
+          VVORKFLOW_LONG_VIDEO: ${{ runner.temp }}/long.webm
+          # docs/conventions/tooling.md, rule 15: a machine with no display.
+          WEBKIT_DISABLE_DMABUF_RENDERER: '1'
+        run: xvfb-run -a dbus-run-session -- node --test apps/desktop/e2e-app/
 
   # The Playwright tests of the screen stories: WCAG 2.2 AA, the target sizes,
   # and the user flows, in Chromium and WebKit. They need no Rust.
