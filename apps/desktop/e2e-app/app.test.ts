@@ -84,9 +84,15 @@ before(async () => {
 
 after(() => {
   if (!app) return
-  tauriDriver?.kill()
+  tauriDriver?.kill('SIGKILL')
   stopTestEngines()
 })
+
+/** The longest time of one test, with the starts of the apps. */
+const timeout = 180_000
+
+/** Waits until the editor area of the app shows its tabs. */
+const ready = (session: Session) => session.wait('.dv-tab')
 
 /** The text of the terminal in the active tab. */
 const screen = (session: Session) =>
@@ -96,7 +102,7 @@ const screen = (session: Session) =>
 
 /** Starts a terminal with the shortcut, and runs `line` in it. */
 async function runInNewTerminal(session: Session, line: string, shows: string) {
-  await session.wait('[role="region"][aria-label="Welcome"]')
+  await ready(session)
   await session.keys([Key.control, Key.shift, 't'])
   const input = await session.wait(
     '.dv-active-group textarea[aria-label="Terminal input"]',
@@ -114,6 +120,7 @@ async function runInNewTerminal(session: Session, line: string, shows: string) {
 
 /** Opens a file of the Explorer with the keyboard. */
 async function openFile(session: Session, name: string) {
+  await ready(session)
   const row = await until(
     () => session.findText('[role="treeitem"]', name),
     `${name} shows in the Explorer`,
@@ -128,15 +135,18 @@ async function openFile(session: Session, name: string) {
 
 test(
   'a terminal and the tabs of a workspace stay when the app starts again',
-  { skip: !app },
+  { skip: !app, timeout },
   async () => {
     const folder = project('restart')
     let session = await Session.start(driver, app!, [folder])
-    await openFile(session, 'notes.md')
-    await runInNewTerminal(session, 'echo vv-$((40+2))', 'vv-42')
-    // The state of the tabs goes to the engine at most once a second.
-    await new Promise((resolve) => setTimeout(resolve, 1500))
-    await session.close()
+    try {
+      await openFile(session, 'notes.md')
+      await runInNewTerminal(session, 'echo vv-$((40+2))', 'vv-42')
+      // The state of the tabs goes to the engine at most once a second.
+      await new Promise((resolve) => setTimeout(resolve, 1500))
+    } finally {
+      await session.close()
+    }
 
     session = await Session.start(driver, app!, [folder])
     try {
@@ -161,7 +171,7 @@ test(
 
 test(
   'a video of more than one part plays and seeks from the scheme of the app',
-  { skip: !app || !video },
+  { skip: !app || !video, timeout },
   async () => {
     const folder = project('video')
     copyFileSync(video!, join(folder, 'long.webm'))
@@ -198,7 +208,7 @@ test(
 
 test(
   'the session of the app of the last release stays after an update',
-  { skip: !app || !earlierApp },
+  { skip: !app || !earlierApp, timeout },
   async () => {
     const folder = project('update')
     let session = await Session.start(driver, earlierApp!, [folder])
