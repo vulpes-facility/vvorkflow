@@ -4,7 +4,7 @@ vvorkflow is a light IDE on a Rust engine and Tauri 2.\
 The user opens folders to see and edit them, and opens terminals to run commands and agents, such as Claude Code and Codex.\
 The engine runs on the user's computer or headless on a remote machine.\
 Its owner uses it alone, for now.\
-The desktop app has its design tokens, its window shell, the Welcome tab, the terminal tabs on sample data, and an Explorer that reads real folders and their git status from the local Rust engine.
+The desktop app has its design tokens, its window shell, the Welcome tab, the terminal tabs on the sessions of the engine, and an Explorer that reads real folders and their git status from the local Rust engine.
 
 ## Index
 
@@ -20,13 +20,14 @@ The desktop app has its design tokens, its window shell, the Welcome tab, the te
 - `apps/desktop/` - The desktop app: the React web UI in `src/`, and the Tauri 2 shell in `src-tauri/`.
 - `apps/desktop/scripts/build-server.mjs` - Builds the engine process `vvorkflow-server` before `tauri dev` and `tauri build`, and copies it as the sidecar of the bundle.
 - `apps/desktop/src/app/styles/tokens.css` - The design tokens, the only source of design values, for the light and the dark theme.
-- `apps/desktop/src/pages/workbench/` - The window shell: the activity bar, the side bar, the title bar, the editor area, the status bar, the Welcome tab, the New project dialog, the Explorer tree, the terminal tabs, the code editor with its diff, the Markdown preview, and the media viewer.
+- `apps/desktop/src/pages/workbench/` - The window shell: the activity bar, the side bar, the title bar, the editor area, the status bar, the Welcome tab, the New project dialog, the dialog that stops an engine of another version, the Explorer tree, the terminal tabs, the code editor with its diff, the Markdown preview, and the media viewer.
 - `apps/desktop/stories/` - The Storybook stories of the screens and the tokens, which the screen capture uses.
 - `apps/desktop/fixtures/` - The sample data of the stories, which the code in `src/` never imports.
-- `apps/desktop/src/shared/api/engine.ts` - The client of the engine: each request through the Tauri IPC, with its answer parsed by the generated protocol.
+- `apps/desktop/src/shared/api/engine.ts` - The client of the engine: each request through the Tauri IPC, with its answer parsed by the generated protocol, and the stream of the events and the frames of the terminal sessions.
+- `apps/desktop/src/shared/api/sessions.ts` - The client side of the terminal sessions: the routing of the stream to the terminals, the acknowledgments, the order of the requests, and the contract between a session and a terminal tab.
 - `crates/vvorkflow-protocol/` - The protocol of the engine, as serde types, and its JSON Schema in `schema/`, the source of the TypeScript client.
-- `crates/vvorkflow-server/` - The engine process `vvorkflow-server`: its local endpoint, its lock, and its WebSocket connections with the envelope of each request.
-- `crates/vvorkflow-engine/` - The engine: the projects root, the folders, the worktrees, and the git status, inside the roots that the user opened, and the screen state of a terminal.
+- `crates/vvorkflow-server/` - The engine process `vvorkflow-server`: its local endpoint, its lock, and its WebSocket connections with the envelope of each request, and the frames of the terminal sessions that each connection attaches to.
+- `crates/vvorkflow-engine/` - The engine: the projects root, the folders, the worktrees, and the git status, inside the roots that the user opened, and the terminal sessions with the state of their screens.
 - `.env.example` - The environment variables of the engine, such as the projects root `VVORKFLOW_ROOT`.
 - `package.json` - The root scripts that run each task with Turborepo, and the pinned versions of pnpm and Node.js.
 - `pnpm-workspace.yaml` - The workspace packages, and the packages that may run install scripts.

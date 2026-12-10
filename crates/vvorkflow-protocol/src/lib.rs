@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 
 /// The version of this protocol. It changes at each change that an older
 /// client or engine cannot read, also a new method.
-pub const PROTOCOL_VERSION: u32 = 2;
+pub const PROTOCOL_VERSION: u32 = 3;
 
 /// A request to the engine: its method, and its params.
 #[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
@@ -34,6 +34,29 @@ pub enum Request {
     /// Answers each [`ChangedPath`] of the worktree.
     #[serde(rename = "git.status")]
     ReadStatus(ReadStatus),
+    /// Starts a terminal session. Answers its [`SessionInfo`].
+    #[serde(rename = "session.create")]
+    CreateSession(CreateSession),
+    /// Answers each [`SessionInfo`], in the order of their start.
+    #[serde(rename = "session.list")]
+    ListSessions(ListSessions),
+    /// Attaches the connection to a session: the screen comes, then the
+    /// output. Answers its [`SessionInfo`].
+    #[serde(rename = "session.attach")]
+    AttachSession(SessionRef),
+    /// Detaches the connection from a session, which continues. Answers [`Done`].
+    #[serde(rename = "session.detach")]
+    DetachSession(SessionRef),
+    /// Sends input to the program of a session. Answers [`Done`] when the
+    /// input is in the queue of the session.
+    #[serde(rename = "session.write")]
+    WriteSession(WriteSession),
+    /// Changes the size of a session. Answers [`Done`].
+    #[serde(rename = "session.resize")]
+    ResizeSession(ResizeSession),
+    /// Ends a session as the close of a terminal window does. Answers [`Done`].
+    #[serde(rename = "session.kill")]
+    KillSession(SessionRef),
     /// Stops the engine process. Answers [`Done`], then the process stops.
     /// It is valid before `hello`, and its shape never changes, so that each
     /// app can stop an engine of an older version.
@@ -75,6 +98,8 @@ pub enum Response {
     Repository(Repository),
     Entries(Vec<DirectoryEntry>),
     Status(Vec<ChangedPath>),
+    Session(SessionInfo),
+    Sessions(Vec<SessionInfo>),
     Done(Done),
 }
 
@@ -94,10 +119,14 @@ pub struct Welcome {
     pub root: String,
 }
 
-/// Stops the engine process.
-#[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
+/// Stops the engine process. An engine with sessions refuses it, unless
+/// `force` is true: then it ends all the sessions first.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
-pub struct Shutdown {}
+pub struct Shutdown {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub force: Option<bool>,
+}
 
 /// The answer of a request that has no value.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -219,6 +248,169 @@ pub enum GitStatus {
     Ignored,
 }
 
+/// Starts a terminal session: the shell of the user, in a pseudo-terminal of
+/// this size.
+#[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct CreateSession {
+    /// 2 to 500.
+    pub columns: u16,
+    /// 1 to 200.
+    pub rows: u16,
+    /// The open worktree where the shell starts. None is the projects root.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub worktree: Option<String>,
+}
+
+/// Lists the terminal sessions.
+#[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct ListSessions {}
+
+/// Names a terminal session.
+#[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct SessionRef {
+    /// The id of the session: 16 lowercase hexadecimal digits.
+    pub session: String,
+}
+
+/// Input for the program of a session.
+#[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct WriteSession {
+    pub session: String,
+    /// The input bytes in Base64 (RFC 4648, with padding).
+    pub data: String,
+}
+
+/// A new size of a session.
+#[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct ResizeSession {
+    pub session: String,
+    pub columns: u16,
+    pub rows: u16,
+}
+
+/// A terminal session.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct SessionInfo {
+    pub id: String,
+    /// The last title that the program set, or the name of the shell program.
+    pub title: String,
+    /// The absolute path of the folder where the shell started.
+    pub folder: String,
+    pub columns: u16,
+    pub rows: u16,
+}
+
+/// A message that the engine sends without a request, to the clients that
+/// watch its subject, as a text frame. The app core also sends
+/// `connection.closed` to the web UI; the engine never sends it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "event", content = "params")]
+pub enum Event {
+    /// The size of a session changed. The output after it is for this size.
+    #[serde(rename = "session.resized")]
+    SessionResized(SessionResized),
+    /// A session ended. Nothing of the session comes after it.
+    #[serde(rename = "session.ended")]
+    SessionEnded(SessionEnded),
+    /// The connection of the app core to the engine ended.
+    #[serde(rename = "connection.closed")]
+    ConnectionClosed(ConnectionClosed),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct SessionResized {
+    pub session: String,
+    pub columns: u16,
+    pub rows: u16,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct SessionEnded {
+    pub session: String,
+    /// The exit code of the shell: 0 to 4,294,967,295, or none.
+    pub exit_code: Option<u32>,
+    /// The signal that ended the shell, or none. Always none on Windows.
+    pub signal: Option<i32>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct ConnectionClosed {}
+
+/// The kinds of the binary frames of the terminal output.
+pub const FRAME_OUTPUT: u8 = 0;
+pub const FRAME_SCREEN: u8 = 1;
+/// The bytes of a session id in a binary frame.
+pub const SESSION_ID_LENGTH: usize = 16;
+
+/// A binary frame of a session: byte 0 is the kind, and bytes 1 to 16 are the
+/// session id. An output frame has the next bytes of the program; a screen
+/// frame has the columns and the rows as big-endian numbers, then the screen
+/// bytes.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Frame<'a> {
+    Output {
+        session: &'a str,
+        bytes: &'a [u8],
+    },
+    Screen {
+        session: &'a str,
+        columns: u16,
+        rows: u16,
+        bytes: &'a [u8],
+    },
+}
+
+impl<'a> Frame<'a> {
+    /// The bytes of the frame. A session id is always 16 ASCII characters.
+    pub fn encode(&self) -> Vec<u8> {
+        let (kind, session, bytes) = match self {
+            Frame::Output { session, bytes } => (FRAME_OUTPUT, session, bytes),
+            Frame::Screen { session, bytes, .. } => (FRAME_SCREEN, session, bytes),
+        };
+        let mut out = Vec::with_capacity(1 + SESSION_ID_LENGTH + 4 + bytes.len());
+        out.push(kind);
+        out.extend_from_slice(session.as_bytes());
+        if let Frame::Screen { columns, rows, .. } = self {
+            out.extend_from_slice(&columns.to_be_bytes());
+            out.extend_from_slice(&rows.to_be_bytes());
+        }
+        out.extend_from_slice(bytes);
+        out
+    }
+
+    /// Reads a frame, or none for bytes that are not a frame.
+    pub fn decode(data: &'a [u8]) -> Option<Frame<'a>> {
+        let (&kind, rest) = data.split_first()?;
+        if rest.len() < SESSION_ID_LENGTH {
+            return None;
+        }
+        let (session, rest) = rest.split_at(SESSION_ID_LENGTH);
+        let session = std::str::from_utf8(session).ok()?;
+        match kind {
+            FRAME_OUTPUT => Some(Frame::Output {
+                session,
+                bytes: rest,
+            }),
+            FRAME_SCREEN if rest.len() >= 4 => Some(Frame::Screen {
+                session,
+                columns: u16::from_be_bytes([rest[0], rest[1]]),
+                rows: u16::from_be_bytes([rest[2], rest[3]]),
+                bytes: &rest[4..],
+            }),
+            _ => None,
+        }
+    }
+}
+
 /// A refused or failed request.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
@@ -232,8 +424,11 @@ pub struct EngineError {
 /// `permissionDenied`, the path is outside the roots that the engine can
 /// reach; `invalidArgument`, the request is not valid, for example a relative
 /// path; `failedPrecondition`, the state does not let the request occur, for
-/// example git is missing. The variants have no doc comments of their own,
-/// so that the schema keeps them as one plain enum.
+/// example git is missing; `otherEngine`, an engine of another protocol
+/// version has terminal sessions and does not stop, so the app starts no
+/// engine until the user stops that one (only the app core answers it). The
+/// variants have no doc comments of their own, so that the schema keeps them
+/// as one plain enum.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub enum ErrorCode {
@@ -241,6 +436,7 @@ pub enum ErrorCode {
     PermissionDenied,
     InvalidArgument,
     FailedPrecondition,
+    OtherEngine,
 }
 
 /// The JSON Schema of each type that the web UI sends or reads, in one document,
@@ -267,6 +463,13 @@ pub fn schema() -> schemars::Schema {
         directory_entry: DirectoryEntry,
         read_status: ReadStatus,
         changed_path: ChangedPath,
+        create_session: CreateSession,
+        list_sessions: ListSessions,
+        session_ref: SessionRef,
+        write_session: WriteSession,
+        resize_session: ResizeSession,
+        session_info: SessionInfo,
+        event: Event,
         engine_error: EngineError,
     }
     let mut schema = schemars::generate::SchemaSettings::draft2020_12()
@@ -329,6 +532,49 @@ mod tests {
                 result: json!([])
             }
         );
+    }
+
+    /// The frames have the bytes of the architecture, and read back.
+    #[test]
+    fn the_frames_have_the_shape_of_the_architecture() {
+        let session = "5f0c2a9e41b7d386";
+        let output = Frame::Output {
+            session,
+            bytes: b"ls\r\n",
+        };
+        let bytes = output.encode();
+        assert_eq!(bytes[0], 0);
+        assert_eq!(&bytes[1..17], session.as_bytes());
+        assert_eq!(&bytes[17..], b"ls\r\n");
+        assert_eq!(Frame::decode(&bytes), Some(output));
+        let screen = Frame::Screen {
+            session,
+            columns: 300,
+            rows: 2,
+            bytes: b"x",
+        };
+        let bytes = screen.encode();
+        assert_eq!(&bytes[17..21], &[1, 44, 0, 2]);
+        assert_eq!(Frame::decode(&bytes), Some(screen));
+        assert_eq!(Frame::decode(b"\x01short"), None);
+        let ended = Event::SessionEnded(SessionEnded {
+            session: session.to_owned(),
+            exit_code: Some(0),
+            signal: None,
+        });
+        assert_eq!(
+            serde_json::to_value(&ended).unwrap(),
+            json!({"event": "session.ended", "params": {"session": session, "exitCode": 0, "signal": null}})
+        );
+        // The shape of `shutdown` never changes.
+        let shutdown: ClientMessage = serde_json::from_value(
+            json!({"id": 1, "method": "shutdown", "params": {"force": true}}),
+        )
+        .unwrap();
+        assert!(matches!(
+            shutdown.request,
+            Request::Shutdown(Shutdown { force: Some(true) })
+        ));
     }
 
     /// The committed schema MUST match the types; the TypeScript client is

@@ -1,23 +1,27 @@
 //! The client of the engine process, for the app core: it connects to the
 //! engine of an endpoint, starts one when none listens, replaces an engine of
 //! another protocol version, and matches each answer to its request by id.
+//! It passes each event and each binary frame of the engine on to the stream
+//! of the web UI, in the order of the connection, and stops to read while the
+//! web UI did not take 1 MiB of them (`docs/architecture.md`, "Protocol").
 
 use std::collections::HashMap;
 use std::fs::File;
 use std::io::{self, Read, Seek, SeekFrom};
 use std::process::{Child, Command, ExitStatus, Stdio};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use futures_util::{SinkExt, StreamExt};
 use serde_json::Value;
-use tokio::sync::{OwnedSemaphorePermit, Semaphore, mpsc, oneshot};
+use tokio::sync::{Notify, OwnedSemaphorePermit, Semaphore, mpsc, oneshot};
 use tokio::task::JoinHandle;
 use tokio_tungstenite::tungstenite::Message;
+use tokio_tungstenite::tungstenite::protocol::WebSocketConfig;
 use vvorkflow_protocol::{
-    ClientMessage, EngineError, ErrorCode, Hello, MAX_OPEN_REQUESTS, PROTOCOL_VERSION, Request,
-    ServerMessage, Shutdown,
+    ClientMessage, ConnectionClosed, EngineError, ErrorCode, Event, Frame, Hello,
+    MAX_OPEN_REQUESTS, PROTOCOL_VERSION, Request, ServerMessage, Shutdown,
 };
 
 use crate::Endpoint;
@@ -36,6 +40,87 @@ const TURN: Duration = Duration::from_secs(60);
 
 type Socket = tokio_tungstenite::WebSocketStream<crate::ClientStream>;
 type Pending = Arc<Mutex<Waiting>>;
+
+/// The bytes of the events and the frames that the web UI did not take yet,
+/// from which the client stops to read the connection.
+pub const STREAM_LIMIT: usize = 1024 * 1024;
+
+/// The largest message of the engine: a screen frame of 32 MiB and its 21
+/// bytes of head, with room.
+const MAX_ENGINE_MESSAGE: usize = 33 * 1024 * 1024;
+
+/// Where the client passes each event and each binary frame on: the web UI.
+type Sink = Arc<dyn Fn(Vec<u8>) + Send + Sync>;
+
+/// The stream to the web UI, and the bytes on it that the web UI did not
+/// take yet.
+#[derive(Default)]
+struct Flow {
+    sink: Mutex<Option<Sink>>,
+    unread: AtomicUsize,
+    room: Notify,
+}
+
+impl Flow {
+    fn sink(&self) -> Option<Sink> {
+        self.sink
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .clone()
+    }
+
+    /// Passes bytes on, and counts them until the web UI takes them.
+    fn pass(&self, bytes: Vec<u8>) {
+        if let Some(sink) = self.sink() {
+            self.unread.fetch_add(bytes.len(), Ordering::AcqRel);
+            sink(bytes);
+        }
+    }
+
+    /// Returns when the web UI took enough bytes for the client to read on.
+    async fn wait_for_room(&self) {
+        loop {
+            let room = self.room.notified();
+            if self.unread.load(Ordering::Acquire) < STREAM_LIMIT {
+                return;
+            }
+            room.await;
+        }
+    }
+}
+
+/// Passes the events and the frames of one connection on, and then
+/// `connection.closed` once, after the last of them.
+struct Relay {
+    flow: Arc<Flow>,
+    closed: Mutex<bool>,
+}
+
+impl Relay {
+    fn pass(&self, bytes: Vec<u8>) {
+        let closed = self
+            .closed
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if !*closed {
+            self.flow.pass(bytes);
+        }
+    }
+
+    fn close(&self) {
+        let mut closed = self
+            .closed
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if !*closed {
+            *closed = true;
+            let event = Event::ConnectionClosed(ConnectionClosed {});
+            // A serde type of the protocol always serializes.
+            self.flow
+                .pass(serde_json::to_vec(&event).unwrap_or_default());
+        }
+    }
+}
 
 /// The requests of a connection that wait for an answer, and whether the
 /// connection is gone. A gone connection takes no new request, so that no
@@ -64,6 +149,7 @@ pub struct EngineClient {
     /// more than `MAX_OPEN_REQUESTS`, so a request waits here for a place.
     open: Arc<Semaphore>,
     start: Duration,
+    flow: Arc<Flow>,
 }
 
 /// One open connection: the queue of its writer, and the requests that wait
@@ -72,6 +158,7 @@ struct Connection {
     outbox: mpsc::Sender<Message>,
     pending: Pending,
     next: AtomicU64,
+    relay: Arc<Relay>,
     reader: JoinHandle<()>,
     writer: JoinHandle<()>,
 }
@@ -100,7 +187,35 @@ impl EngineClient {
             connection: tokio::sync::Mutex::new(None),
             open: Arc::new(Semaphore::new(MAX_OPEN_REQUESTS)),
             start: START,
+            flow: Arc::default(),
         }
+    }
+
+    /// Sets the stream of the web UI: each event and each binary frame of the
+    /// engine goes to `sink`, in the order of the connection. An event is its
+    /// JSON text, and a frame is its bytes, so the first byte tells them
+    /// apart: `{` starts an event. A new stream replaces the last one, and
+    /// starts with no bytes to take.
+    pub fn stream(&self, sink: impl Fn(Vec<u8>) + Send + Sync + 'static) {
+        *self
+            .flow
+            .sink
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(Arc::new(sink));
+        self.flow.unread.store(0, Ordering::Release);
+        self.flow.room.notify_waiters();
+    }
+
+    /// Tells the client that the web UI took `bytes` of the stream: of the
+    /// frames that its terminal wrote, and of the events that it noted.
+    pub fn ack(&self, bytes: usize) {
+        let _ = self
+            .flow
+            .unread
+            .try_update(Ordering::AcqRel, Ordering::Acquire, |unread| {
+                Some(unread.saturating_sub(bytes))
+            });
+        self.flow.room.notify_waiters();
     }
 
     /// The same client with another time that a new engine process has to
@@ -111,12 +226,36 @@ impl EngineClient {
         self
     }
 
+    /// Stops the engine of another protocol version that does not stop
+    /// because it has terminal sessions (`otherEngine`): its sessions end, and
+    /// the next request starts the engine of this app. The user decides it,
+    /// because the programs in those sessions end too.
+    ///
+    /// Leaves an engine of this version, which another app can start in the
+    /// meantime, and does nothing when no engine listens.
+    pub async fn stop_other_engine(&self) -> Result<(), EngineError> {
+        let _turn = self.turn().await?;
+        let found = tokio::time::timeout(ANSWER, self.say_hello())
+            .await
+            .unwrap_or_else(|_| {
+                Err(Refused::Failed(refused(
+                    "The engine does not answer.".to_owned(),
+                )))
+            });
+        match found {
+            Ok(_) | Err(Refused::Absent) => Ok(()),
+            Err(Refused::Failed(error)) => Err(error),
+            Err(Refused::OtherVersion) => self.shutdown_other(true).await,
+        }
+    }
+
     /// Sends one request to the engine, and waits for its answer.
     ///
-    /// Returns the JSON value of the answer. Returns the error of the engine,
-    /// or `failedPrecondition` when no engine can start or the engine stops
-    /// before it answers. A request that the engine did not answer is not
-    /// sent again.
+    /// Returns the JSON value of the answer. Returns the error of the engine;
+    /// `otherEngine` while an engine of another version has terminal sessions
+    /// and does not stop; or `failedPrecondition` when no engine can start or
+    /// the engine stops before it answers. A request that the engine did not
+    /// answer is not sent again.
     pub async fn request(&self, request: Request) -> Result<Value, EngineError> {
         let place = Arc::clone(&self.open)
             .acquire_owned()
@@ -185,7 +324,7 @@ impl EngineClient {
             Ok(connection) => return Ok(connection),
             Err(Refused::Failed(error)) => return Err(error),
             Err(Refused::Absent) => {}
-            Err(Refused::OtherVersion) => self.stop_other().await,
+            Err(Refused::OtherVersion) => self.shutdown_other(false).await?,
         }
         self.start().await?;
         match self.open().await {
@@ -227,6 +366,12 @@ impl EngineClient {
     }
 
     async fn greet(&self) -> Result<Connection, Refused> {
+        let socket = self.say_hello().await?;
+        Ok(Connection::run(socket, Arc::clone(&self.flow)))
+    }
+
+    /// Connects, and says `hello`: the socket of an engine of this version.
+    async fn say_hello(&self) -> Result<Socket, Refused> {
         let mut socket = self.handshake().await?;
         let hello = ClientMessage {
             id: 0,
@@ -250,7 +395,7 @@ impl EngineClient {
             // The engine left while the connection opened.
             None => return Err(Refused::Absent),
         }
-        Ok(Connection::run(socket))
+        Ok(socket)
     }
 
     async fn handshake(&self) -> Result<Socket, Refused> {
@@ -268,7 +413,10 @@ impl EngineClient {
                 | io::ErrorKind::UnexpectedEof => Refused::Absent,
                 _ => Refused::Failed(lost(error)),
             })?;
-        tokio_tungstenite::client_async("ws://localhost/", stream)
+        let config = WebSocketConfig::default()
+            .max_message_size(Some(MAX_ENGINE_MESSAGE))
+            .max_frame_size(Some(MAX_ENGINE_MESSAGE));
+        tokio_tungstenite::client_async_with_config("ws://localhost/", stream, Some(config))
             .await
             .map(|(socket, _)| socket)
             .map_err(|_| Refused::Absent)
@@ -276,25 +424,41 @@ impl EngineClient {
 
     /// Stops an engine of another protocol version with `shutdown`, which
     /// every version understands, and waits until it no longer listens.
-    async fn stop_other(&self) {
-        let _ = tokio::time::timeout(ANSWER, async {
-            if let Ok(mut socket) = self.handshake().await {
-                let shutdown = ClientMessage {
-                    id: 0,
-                    request: Request::Shutdown(Shutdown {}),
-                };
-                if send(&mut socket, &shutdown).await.is_ok() {
-                    let _ = receive(&mut socket).await;
-                }
-            }
+    ///
+    /// Without `force`, an engine with terminal sessions refuses: then this
+    /// fails with `otherEngine` and the message of that engine, the app starts
+    /// no engine, and the user decides. With `force`, that engine ends its
+    /// sessions, and then stops.
+    async fn shutdown_other(&self, force: bool) -> Result<(), EngineError> {
+        let answer = tokio::time::timeout(ANSWER, async {
+            let mut socket = self.handshake().await.ok()?;
+            let shutdown = ClientMessage {
+                id: 0,
+                request: Request::Shutdown(Shutdown {
+                    force: force.then_some(true),
+                }),
+            };
+            send(&mut socket, &shutdown).await.ok()?;
+            receive(&mut socket).await
         })
         .await;
+        if let Ok(Some(ServerMessage::Error { error, .. })) = answer {
+            return Err(if force {
+                error
+            } else {
+                EngineError {
+                    code: ErrorCode::OtherEngine,
+                    message: error.message,
+                }
+            });
+        }
         for _ in 0..100 {
             if self.endpoint.connect().await.is_err() {
-                return;
+                return Ok(());
             }
             tokio::time::sleep(Duration::from_millis(20)).await;
         }
+        Ok(())
     }
 
     /// Starts an engine process, detached from the app, with its stderr in
@@ -424,35 +588,62 @@ impl Connection {
     }
 
     /// Starts the writer and the reader of an open socket.
-    fn run(socket: Socket) -> Connection {
+    fn run(socket: Socket, flow: Arc<Flow>) -> Connection {
         let (mut sink, mut source) = socket.split();
         let (outbox, mut queue) = mpsc::channel::<Message>(64);
         let pending: Pending = Arc::default();
+        let relay = Arc::new(Relay {
+            flow: Arc::clone(&flow),
+            closed: Mutex::new(false),
+        });
         let answers = Arc::clone(&pending);
+        let ending = Arc::clone(&relay);
         let writer = tokio::spawn(async move {
             while let Some(message) = queue.recv().await {
                 if sink.send(message).await.is_err() {
                     break;
                 }
             }
+            // `connection.closed` comes before the next request can open a
+            // new connection.
+            ending.close();
             end(&answers);
         });
         let answers = Arc::clone(&pending);
+        let ending = Arc::clone(&relay);
         // The connection ends when the reader ends: the writer then stops
         // too, so that the socket closes, and the engine has its place again.
         let write = writer.abort_handle();
         let reader = tokio::spawn(async move {
-            while let Some(Ok(message)) = source.next().await {
-                let Message::Text(text) = message else {
-                    if matches!(message, Message::Close(_)) {
-                        break;
-                    }
-                    continue;
+            loop {
+                // While the web UI did not take enough, the engine waits, so
+                // that its limits apply, and no queue of the app grows.
+                flow.wait_for_room().await;
+                let Some(Ok(message)) = source.next().await else {
+                    break;
                 };
-                // An engine that sends something else than an answer does not
-                // speak the protocol: its connection ends, so that no request
-                // waits for an answer that cannot come.
+                let text = match message {
+                    Message::Text(text) => text,
+                    Message::Binary(bytes) => {
+                        // A frame that is not a frame of the protocol ends the
+                        // connection, as an unknown text does.
+                        if Frame::decode(&bytes).is_none() {
+                            break;
+                        }
+                        ending.pass(bytes.to_vec());
+                        continue;
+                    }
+                    Message::Close(_) => break,
+                    _ => continue,
+                };
+                // An engine that sends something else than an answer or an
+                // event does not speak the protocol: its connection ends, so
+                // that no request waits for an answer that cannot come.
                 let Ok(answer) = serde_json::from_str::<ServerMessage<Value>>(&text) else {
+                    if serde_json::from_str::<Event>(&text).is_ok() {
+                        ending.pass(text.as_bytes().to_vec());
+                        continue;
+                    }
                     break;
                 };
                 let id = match &answer {
@@ -467,6 +658,7 @@ impl Connection {
                     let _ = open.answer.send(answer);
                 }
             }
+            ending.close();
             end(&answers);
             write.abort();
         });
@@ -474,6 +666,7 @@ impl Connection {
             outbox,
             pending,
             next: AtomicU64::new(1),
+            relay,
             reader,
             writer,
         }
@@ -484,6 +677,7 @@ impl Drop for Connection {
     fn drop(&mut self) {
         self.reader.abort();
         self.writer.abort();
+        self.relay.close();
         end(&self.pending);
     }
 }

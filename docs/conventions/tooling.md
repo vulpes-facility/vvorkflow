@@ -25,6 +25,7 @@ This file gives only the rules that are different from that plugin, or that it d
    Do not add a `minimumReleaseAgeExclude` entry.\
    Pick an older version.
 10. Keep the Playwright specs and the Vitest tests of `apps/desktop` outside `src/`, in `e2e/` and `tests/`.\
+    `tsconfig.test.json` checks the tests with the module resolution and the `@` alias of the app, because they import the code of the app.\
     [design.md](design.md) gives the place of the stories and the fixtures.\
     `pnpm screens` serves the Storybook build on port 6007; set `VVORKFLOW_SCREENS_PORT` to run it in two worktrees at the same time.
 11. Fix an advisory of `pnpm audit` in a transitive package with an entry in `overrides` of `pnpm-workspace.yaml`.\

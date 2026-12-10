@@ -12,7 +12,7 @@ import {
   useRef,
   useState,
 } from 'react'
-import type { WindowControls } from '@/shared/api'
+import type { TerminalSession, WindowControls } from '@/shared/api'
 import { readPixelToken, type Platform } from '@/shared/lib'
 import {
   Button,
@@ -29,6 +29,7 @@ import { ExplorerView } from './explorer/explorer-view'
 import type { EditorTabParams } from './editor-area/editor-tab'
 import { SideBar } from './side-bar/side-bar'
 import { NewProjectDialog } from './new-project/new-project-dialog'
+import { StopEngineDialog } from './stop-engine/stop-engine-dialog'
 import { TerminalView } from './terminal/terminal-view'
 import { StatusBar, type StatusItem } from './status-bar/status-bar'
 import { TitleBar, type WindowContext } from './title-bar/title-bar'
@@ -36,7 +37,7 @@ import { Welcome, type WelcomeProject } from './welcome/welcome'
 import { isDialogKey } from '../model/dialog-keys'
 import { useLayout } from '../model/layout'
 import type { ExplorerRepository, ExplorerSource } from '../model/explorer'
-import type { TerminalSession } from '../model/terminal'
+import { TabActions } from '../model/tab-actions'
 import { useActionShortcuts } from '../model/use-action-shortcuts'
 import { useEditorShortcuts } from '../model/use-editor-shortcuts'
 import { useFocusRescue } from '../model/use-focus-rescue'
@@ -77,6 +78,16 @@ interface WorkbenchPageProps {
   onCreateProject?: (name: string, signal: AbortSignal) => Promise<void>
   onOpenFolder?: () => void
   onAddWorktree?: () => void
+  /** Starts the shell of the user in a new terminal session. */
+  onNewTerminal?: () => void
+  /** Ends a terminal session, as the close of a terminal window does. */
+  onKillTerminal?: (sessionId: string) => void
+  /**
+   * Stops the engine of another version that keeps the engine of this app
+   * from starting, which ends its terminal sessions. The Welcome tab shows
+   * it as an action, which asks first.
+   */
+  onStopOtherEngine?: () => Promise<void>
   onOpenProject?: (project: WelcomeProject) => void
   onOpenSettings?: () => void
   /** The shortcut of the command palette, for the hint on the Welcome tab. */
@@ -88,7 +99,11 @@ interface WorkbenchPageProps {
  * for the panels of the editor area, which dockview renders.
  */
 const PageProps = createContext<
-  (WorkbenchPageProps & { onNewProject?: () => void }) | null
+  | (WorkbenchPageProps & {
+      onNewProject?: () => void
+      askStopOtherEngine?: () => void
+    })
+  | null
 >(null)
 
 /**
@@ -107,6 +122,10 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
     onOpenSettings,
   } = props
   const [newProjectOpen, setNewProjectOpen] = useState(false)
+  const [stopEngineOpen, setStopEngineOpen] = useState(false)
+  const askStopOtherEngine = props.onStopOtherEngine
+    ? () => setStopEngineOpen(true)
+    : undefined
   const onNewProject = onCreateProject
     ? () => setNewProjectOpen(true)
     : undefined
@@ -121,6 +140,7 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
   useActionShortcuts(platform, {
     onNewProject,
     onOpenFolder: props.onOpenFolder,
+    onNewTerminal: props.onNewTerminal,
     onOpenSettings,
   })
 
@@ -241,118 +261,132 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
   )
 
   return (
-    <PageProps.Provider value={{ ...props, onNewProject }}>
-      <TooltipProvider delay={600}>
-        <div
-          ref={root}
-          className="relative flex h-full bg-chrome text-foreground"
-          data-platform={platform}
-          onFocus={(event) =>
-            setTerminalFocused(event.target.closest('[data-terminal]') !== null)
-          }
-          onBlur={(event) => {
-            if (!event.currentTarget.contains(event.relatedTarget))
-              setTerminalFocused(false)
-          }}
-        >
-          <ActivityBar
-            platform={platform}
-            activities={[...views]}
-            activeId={view}
-            open={sideBarOpen}
-            onSelect={(id) => selectView(id as typeof view)}
-            onNavigate={(id) => showView(id as typeof view)}
-            panelId={sideBarId}
-            footer={
-              onOpenSettings && (
-                <ActivityAction
-                  platform={platform}
-                  label="Settings"
-                  icon={Settings}
-                  shortcut="mod+,"
-                  onClick={onOpenSettings}
-                />
+    <PageProps.Provider value={{ ...props, onNewProject, askStopOtherEngine }}>
+      <TabActions.Provider value={{ onKillTerminal: props.onKillTerminal }}>
+        <TooltipProvider delay={600}>
+          <div
+            ref={root}
+            className="relative flex h-full bg-chrome text-foreground"
+            data-platform={platform}
+            onFocus={(event) =>
+              setTerminalFocused(
+                event.target.closest('[data-terminal]') !== null,
               )
             }
-          />
-          {drawer && (
-            // The drawer starts under the header row, so that the window buttons stay usable.
-            <div
-              data-drawer
-              className="absolute top-titlebar bottom-0 left-(--vv-activitybar-w) z-30 w-[min(var(--vv-sidebar-w),calc(100%-var(--vv-activitybar-w)))] border-r border-hairline shadow-overlay"
-            >
-              {sideBarDrawer}
-            </div>
-          )}
-          <div className="flex min-w-0 flex-1">
-            <ResizablePanelGroup
-              orientation="horizontal"
-              className="min-w-0 flex-1"
-            >
-              <ResizablePanel
-                panelRef={sideBarPanel}
-                disabled={narrow}
-                collapsible
-                collapsedSize={0}
-                onResize={(size) => {
-                  // In a narrow window the panel stays collapsed under the drawer.
-                  if (!narrow) setSideBarOpen(size.inPixels > 0)
-                }}
-                defaultSize={readPixelToken('--vv-sidebar-w', 300)}
-                minSize={readPixelToken('--vv-sidebar-min-w', 240)}
-                maxSize={readPixelToken('--vv-sidebar-max-w', 560)}
+            onBlur={(event) => {
+              if (!event.currentTarget.contains(event.relatedTarget))
+                setTerminalFocused(false)
+            }}
+          >
+            <ActivityBar
+              platform={platform}
+              activities={[...views]}
+              activeId={view}
+              open={sideBarOpen}
+              onSelect={(id) => selectView(id as typeof view)}
+              onNavigate={(id) => showView(id as typeof view)}
+              panelId={sideBarId}
+              footer={
+                onOpenSettings && (
+                  <ActivityAction
+                    platform={platform}
+                    label="Settings"
+                    icon={Settings}
+                    shortcut="mod+,"
+                    onClick={onOpenSettings}
+                  />
+                )
+              }
+            />
+            {drawer && (
+              // The drawer starts under the header row, so that the window buttons stay usable.
+              <div
+                data-drawer
+                className="absolute top-titlebar bottom-0 left-(--vv-activitybar-w) z-30 w-[min(var(--vv-sidebar-w),calc(100%-var(--vv-activitybar-w)))] border-r border-hairline shadow-overlay"
               >
-                {!narrow && sideBar}
-              </ResizablePanel>
-              {/* The line starts at the border of the header row, so that the header row looks like one row. */}
-              <ResizableHandle
-                // In a narrow window the side bar is a drawer, so the separator does nothing.
-                disabled={narrow}
-                withHandle={!narrow}
-                className="w-px bg-transparent before:absolute before:inset-x-0 before:top-[calc(var(--vv-titlebar-h)-var(--vv-hairline-w))] before:bottom-0 before:bg-hairline before:transition-colors before:delay-(--vv-delay-sash) before:duration-(--vv-duration-fast) after:w-2 data-[separator=active]:before:bg-indicator data-[separator=hover]:before:bg-indicator"
-              />
-              <ResizablePanel
-                className="flex min-w-0 flex-col"
-                // The side bar cannot squeeze the editor area below a usable width.
-                minSize={
-                  narrow ? undefined : readPixelToken('--vv-editor-min-w', 320)
-                }
+                {sideBarDrawer}
+              </div>
+            )}
+            <div className="flex min-w-0 flex-1">
+              <ResizablePanelGroup
+                orientation="horizontal"
+                className="min-w-0 flex-1"
               >
-                <TitleBar
-                  platform={platform}
-                  context={context}
-                  windowControls={windowControls}
-                  besideWindowButtons={platform === 'macos' && !docked}
+                <ResizablePanel
+                  panelRef={sideBarPanel}
+                  disabled={narrow}
+                  collapsible
+                  collapsedSize={0}
+                  onResize={(size) => {
+                    // In a narrow window the panel stays collapsed under the drawer.
+                    if (!narrow) setSideBarOpen(size.inPixels > 0)
+                  }}
+                  defaultSize={readPixelToken('--vv-sidebar-w', 300)}
+                  minSize={readPixelToken('--vv-sidebar-min-w', 240)}
+                  maxSize={readPixelToken('--vv-sidebar-max-w', 560)}
+                >
+                  {!narrow && sideBar}
+                </ResizablePanel>
+                {/* The line starts at the border of the header row, so that the header row looks like one row. */}
+                <ResizableHandle
+                  // In a narrow window the side bar is a drawer, so the separator does nothing.
+                  disabled={narrow}
+                  withHandle={!narrow}
+                  className="w-px bg-transparent before:absolute before:inset-x-0 before:top-[calc(var(--vv-titlebar-h)-var(--vv-hairline-w))] before:bottom-0 before:bg-hairline before:transition-colors before:delay-(--vv-delay-sash) before:duration-(--vv-duration-fast) after:w-2 data-[separator=active]:before:bg-indicator data-[separator=hover]:before:bg-indicator"
                 />
-                {/* Under the drawer, the editor area and the status bar are inert. */}
-                <div inert={drawer} className="flex min-h-0 flex-1 flex-col">
-                  <div className="min-h-0 flex-1">
-                    <EditorArea
-                      components={components}
-                      onReady={onEditorReady}
+                <ResizablePanel
+                  className="flex min-w-0 flex-col"
+                  // The side bar cannot squeeze the editor area below a usable width.
+                  minSize={
+                    narrow
+                      ? undefined
+                      : readPixelToken('--vv-editor-min-w', 320)
+                  }
+                >
+                  <TitleBar
+                    platform={platform}
+                    context={context}
+                    windowControls={windowControls}
+                    besideWindowButtons={platform === 'macos' && !docked}
+                  />
+                  {/* Under the drawer, the editor area and the status bar are inert. */}
+                  <div inert={drawer} className="flex min-h-0 flex-1 flex-col">
+                    <div className="min-h-0 flex-1">
+                      <EditorArea
+                        components={components}
+                        onReady={onEditorReady}
+                      />
+                    </div>
+                    <StatusBar
+                      start={status?.start}
+                      end={
+                        terminalFocused
+                          ? [terminalKeysHint, ...(status?.end ?? [])]
+                          : status?.end
+                      }
                     />
                   </div>
-                  <StatusBar
-                    start={status?.start}
-                    end={
-                      terminalFocused
-                        ? [terminalKeysHint, ...(status?.end ?? [])]
-                        : status?.end
-                    }
-                  />
-                </div>
-              </ResizablePanel>
-            </ResizablePanelGroup>
+                </ResizablePanel>
+              </ResizablePanelGroup>
+            </div>
           </div>
-        </div>
-        {onCreateProject && (
-          <NewProjectDialog
-            open={newProjectOpen}
-            onOpenChange={setNewProjectOpen}
-            onCreate={onCreateProject}
-          />
-        )}
-      </TooltipProvider>
+          {onCreateProject && (
+            <NewProjectDialog
+              open={newProjectOpen}
+              onOpenChange={setNewProjectOpen}
+              onCreate={onCreateProject}
+            />
+          )}
+          {props.onStopOtherEngine && (
+            <StopEngineDialog
+              open={stopEngineOpen}
+              onOpenChange={setStopEngineOpen}
+              message={props.engineError}
+              onStop={props.onStopOtherEngine}
+            />
+          )}
+        </TooltipProvider>
+      </TabActions.Provider>
     </PageProps.Provider>
   )
 }
@@ -367,6 +401,8 @@ function WelcomePanel() {
       engineError={props.engineError}
       onNewProject={props.onNewProject}
       onOpenFolder={props.onOpenFolder}
+      onNewTerminal={props.onNewTerminal}
+      onStopOtherEngine={props.askStopOtherEngine}
       onAddWorktree={props.onAddWorktree}
       onOpenProject={props.onOpenProject}
       commandPaletteShortcut={props.commandPaletteShortcut}
@@ -383,14 +419,43 @@ const terminalKeysHint: StatusItem = {
     'The terminal takes the Tab key. F6 and Shift+F6 move the focus to the other parts of the window.',
 }
 
-function TerminalPanel({ params }: IDockviewPanelProps<EditorTabParams>) {
+/**
+ * The time after which a hidden terminal tab drops its terminal; when the tab
+ * shows again, the screen comes again from the session (docs/architecture.md,
+ * "Memory limits").
+ */
+const TERMINAL_DROP_TIME = 5 * 60 * 1000
+
+function TerminalPanel({ api, params }: IDockviewPanelProps<EditorTabParams>) {
   const props = useContext(PageProps)
+  const [kept, setKept] = useState(true)
+  useEffect(() => {
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const drop = () => {
+      timer = setTimeout(() => setKept(false), TERMINAL_DROP_TIME)
+    }
+    if (!api.isVisible) drop()
+    const visibility = api.onDidVisibilityChange(({ isVisible }) => {
+      clearTimeout(timer)
+      if (isVisible) setKept(true)
+      else drop()
+    })
+    return () => {
+      clearTimeout(timer)
+      visibility.dispose()
+    }
+  }, [api])
   if (!props) throw new Error('TerminalPanel renders only inside WorkbenchPage')
   const session = props.terminals?.find(
     (candidate) => candidate.id === params.sessionId,
   )
-  return session ? (
-    <TerminalView session={session} platform={props.platform} />
+  return session && kept ? (
+    <TerminalView
+      session={session}
+      platform={props.platform}
+      // The tab shows the title that the program sets.
+      onTitleChange={(title) => api.setTitle(title)}
+    />
   ) : null
 }
 

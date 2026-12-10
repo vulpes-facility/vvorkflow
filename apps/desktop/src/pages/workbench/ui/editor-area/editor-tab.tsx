@@ -4,7 +4,7 @@ import type {
   IDockviewPanelHeaderProps,
 } from 'dockview-react'
 import { SquareTerminal, X } from 'lucide-react'
-import { useEffect, useRef, useState } from 'react'
+import { useContext, useEffect, useRef, useState } from 'react'
 import { cn } from '@/shared/lib'
 import {
   ContextMenu,
@@ -14,6 +14,7 @@ import {
   ContextMenuTrigger,
   LogoMark,
 } from '@/shared/ui'
+import { TabActions } from '../../model/tab-actions'
 
 /** The parameters of an editor panel that its tab reads. */
 export interface EditorTabParams {
@@ -97,7 +98,7 @@ export function EditorTab({
           )
         }}
       >
-        <TabMenuItems api={api} editor={containerApi} />
+        <TabMenuItems api={api} editor={containerApi} params={params} />
       </ContextMenuContent>
     </ContextMenu>
   )
@@ -111,10 +112,14 @@ export function EditorTab({
 function TabMenuItems({
   api,
   editor,
+  params,
 }: {
   api: DockviewPanelApi
   editor: DockviewApi
+  params: EditorTabParams
 }) {
+  const { onKillTerminal } = useContext(TabActions)
+  const session = params.kind === 'terminal' ? params.sessionId : undefined
   const groups = editor.groups
   const index = groups.indexOf(api.group)
   const others = api.group.panels.filter((panel) => panel.api !== api)
@@ -153,6 +158,14 @@ function TabMenuItems({
         >
           Move to previous group
         </ContextMenuItem>
+      )}
+      {onKillTerminal && session && (
+        <>
+          <ContextMenuSeparator />
+          <ContextMenuItem onClick={() => onKillTerminal(session)}>
+            Kill
+          </ContextMenuItem>
+        </>
       )}
     </>
   )
