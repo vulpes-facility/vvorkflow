@@ -30,20 +30,16 @@ async function command<T>(
     // hold it.
     signal: AbortSignal.timeout(60_000),
   })
-  const answer = (await response.json()) as Answer<
-    T & { error?: string; message?: string }
-  >
-  if (
-    !response.ok ||
-    (answer.value &&
-      typeof answer.value === 'object' &&
-      'error' in answer.value &&
-      answer.value.error)
-  )
+  const answer = (await response.json()) as Answer<T>
+  // A WebDriver error has a status out of 2xx; a value of a script can have
+  // any shape.
+  if (!response.ok) {
+    const failure = answer.value as { error?: string; message?: string }
     throw new Error(
-      `${method} ${url}: ${answer.value?.error ?? response.status} ${answer.value?.message ?? ''}`,
+      `${method} ${url}: ${failure?.error ?? response.status} ${failure?.message ?? ''}`,
     )
-  return answer.value as T
+  }
+  return answer.value
 }
 
 /** An element of the page of the app. */

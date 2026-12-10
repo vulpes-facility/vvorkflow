@@ -66,8 +66,12 @@ before(async () => {
   mkdirSync(root, { recursive: true })
   mkdirSync(runtime, { recursive: true, mode: 0o700 })
   // The apps and their engines get these folders from the driver.
+  // The driver, WebKitWebDriver, and the apps are one process group, which
+  // the end of the tests stops: a process that stays would hold the output
+  // of the CI step open.
   tauriDriver = spawn('tauri-driver', [], {
-    stdio: 'inherit',
+    detached: true,
+    stdio: ['ignore', 'inherit', 'inherit'],
     env: {
       ...process.env,
       VVORKFLOW_ROOT: root,
@@ -84,9 +88,24 @@ before(async () => {
 
 after(() => {
   if (!app) return
-  tauriDriver?.kill('SIGKILL')
+  if (tauriDriver?.pid !== undefined) {
+    try {
+      process.kill(-tauriDriver.pid, 'SIGKILL')
+    } catch {
+      // The group ended.
+    }
+  }
   stopTestEngines()
 })
+
+/** The titles of the tabs and the text of the Welcome tab, for an error. */
+const describe = (session: Session) =>
+  session.run<string>(
+    `return JSON.stringify({
+      tabs: [...document.querySelectorAll('[role="tab"]')].map((tab) => tab.textContent),
+      welcome: document.querySelector('[role="region"][aria-label="Welcome"]')?.textContent ?? null,
+    })`,
+  )
 
 /** The longest time of one test, with the starts of the apps. */
 const timeout = 180_000
@@ -183,6 +202,8 @@ test(
         error: number | null
         time: number
         duration: number
+        vp9: string
+        source: string
       }>(`
         const done = arguments[arguments.length - 1]
         const video = document.querySelector('video')
@@ -191,13 +212,15 @@ test(
         ;(async () => {
           if (video.readyState < 1)
             await Promise.race([next('loadedmetadata'), next('error')])
-          if (video.error) return done({ error: video.error.code, time: 0, duration: 0 })
+          const vp9 = video.canPlayType('video/webm; codecs="vp9"')
+          const source = video.currentSrc
+          if (video.error) return done({ error: video.error.code, time: 0, duration: 0, vp9, source })
           video.currentTime = video.duration * 0.8
           await Promise.race([next('seeked'), next('error')])
-          done({ error: video.error?.code ?? null, time: video.currentTime, duration: video.duration })
+          done({ error: video.error?.code ?? null, time: video.currentTime, duration: video.duration, vp9, source })
         })()
       `)
-      assert.equal(played.error, null)
+      assert.equal(played.error, null, JSON.stringify(played))
       assert.ok(played.duration > 0)
       assert.ok(played.time > played.duration * 0.7)
     } finally {
@@ -223,7 +246,9 @@ test(
       const terminal = await until(
         () => session.findText('[role="tab"]', 'update'),
         'the terminal of the last release has a tab',
-      )
+      ).catch(async (thrown: unknown) => {
+        throw new Error(`${String(thrown)}: ${await describe(session)}`)
+      })
       await terminal.click()
       await until(
         async () => (await screen(session)).includes('vv-42-old'),
