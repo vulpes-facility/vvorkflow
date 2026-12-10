@@ -43,6 +43,7 @@ const screens = [
   'screens-workbench--new-project-error-reflow-320',
   'screens-workbench--settings-tab',
   'screens-workbench--settings-tab-light',
+  'screens-workbench--settings-layers',
   'screens-workbench--command-palette',
   'screens-workbench--command-palette-light',
   'screens-workbench--search',

@@ -10,6 +10,7 @@ declare global {
       terminalProfile: string | null
       externalTerminal: string | null
     }
+    layerProfiles?: Record<string, string | null>
   }
 }
 
@@ -82,4 +83,50 @@ test('a terminal keeps its text for screen readers when the setting is on', asyn
 }) => {
   await page.goto(story('terminal-screen-reader'))
   await expect(page.locator('.xterm-accessibility').first()).toBeAttached()
+})
+
+test('the terminal profile has a control for the app, the workspace, and each project', async ({
+  page,
+}) => {
+  await page.goto(story('settings-layers'))
+  await page.getByRole('button', { name: 'Settings' }).click()
+  const group = page.getByRole('group', { name: 'Terminal profile' })
+  await expect(group).toHaveAccessibleDescription(/A project takes the place/)
+  const app = group.getByRole('combobox', { name: 'App' })
+  const workspace = group.getByRole('combobox', { name: 'Workspace vvorkflow' })
+  const project = group.getByRole('combobox', { name: 'Project vvorkflow' })
+  await expect(app.getByRole('option')).toHaveText([
+    'Default (zsh)',
+    'zsh',
+    'bash',
+    'sh',
+  ])
+  await expect(workspace.getByRole('option')).toHaveText([
+    'Not set',
+    'zsh',
+    'bash',
+    'sh',
+  ])
+  await expect(project).toHaveValue('bash')
+  await expect(
+    group.getByRole('combobox', { name: 'Project atlas-api' }),
+  ).toHaveValue('')
+  const results = await new AxeBuilder({ page })
+    .include('.dv-content-container')
+    .withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa'])
+    .analyze()
+  expect(results.violations.map(({ id }) => id)).toEqual([])
+
+  await workspace.selectOption('sh')
+  await expect
+    .poll(() => page.evaluate(() => window.layerProfiles?.workspace))
+    .toBe('sh')
+  await expect(workspace).toHaveValue('sh')
+  await project.selectOption('')
+  await expect
+    .poll(() =>
+      page.evaluate(() => window.layerProfiles?.['project-vvorkflow']),
+    )
+    .toBe(null)
+  await expect(project).toHaveValue('')
 })

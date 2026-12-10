@@ -30,6 +30,7 @@ import {
   otherTerminals,
   recentWorkspaces,
   removeProject,
+  sampleLayers,
   showTerminal,
   workspaceStates,
   workspaceTerminals,
@@ -243,6 +244,23 @@ export const SettingsTab: Story = {
   render: function Render(args) {
     const [settings] = useState(() => sampleSettings())
     return <SampleWorkbench {...args} settings={settings} />
+  },
+}
+
+/**
+ * The Settings tab of a workspace file with two projects: the terminal
+ * profile has a control for the app, the workspace, and each project.
+ */
+export const SettingsLayers: Story = {
+  args: { onOpenSettings: undefined },
+  render: function Render(args) {
+    const [settings] = useState(() => sampleSettings())
+    const [layers, setLayers] = useState(() =>
+      sampleLayers((next) => setLayers(next)),
+    )
+    return (
+      <SampleWorkbench {...args} settings={settings} settingsLayers={layers} />
+    )
   },
 }
 

@@ -658,7 +658,9 @@ Next (M6): the check of the credential store and of a real SSH tunnel in the des
 
 7. A new terminal takes the terminal profile of the project of its folder, then that of the current workspace, then that of the app, and then the default profile of the engine.
 
-Status: the app settings are done (M7); the workspace and the project layers are not done (M9).
+Status: the app settings are done (M7), and the workspace and the project layers (M9), in `apps/desktop/src/app/settings-layers.ts`.\
+The workspace layer has a control only for a workspace file; a workspace of one project has no workspace settings.\
+The project layer of a project is its file in the worktree that the window works on.
 
 ### External terminal
 
