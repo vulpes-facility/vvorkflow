@@ -20,13 +20,18 @@ const HANGUL = /^[ᄀ-ᇿ㄰-㆏가-힣]+$/
  * terminal loses the focus. It does nothing while the browser fires
  * composition events of its own.
  *
+ * Only WebKit gets the bridge. In Chromium, the Korean IME fires composition
+ * events, and a Hangul `insertText` outside a composition, such as from the
+ * emoji panel, is complete text that xterm.js sends at once. A composition
+ * that starts there in `beforeinput` also leaves the caret before the text.
+ *
  * Call it after `terminal.open`. It returns the function that removes it.
  */
 export function bridgeHangulComposition(terminal: Terminal): () => void {
   const host = terminal.element
   const textarea = terminal.textarea
   const view = host?.querySelector('.composition-view')
-  if (!host || !textarea || !view) return () => {}
+  if (!host || !textarea || !view || !isWebKit()) return () => {}
 
   // A composition that the bridge started. xterm.js ends it on a key, and
   // then its composition view is no longer active.
@@ -119,4 +124,9 @@ export function bridgeHangulComposition(terminal: Terminal): () => void {
     for (const [type, listener] of listeners)
       host.removeEventListener(type, listener as EventListener, true)
   }
+}
+
+/** Whether the page runs in WebKit: Safari, WKWebView, or WebKitGTK. */
+function isWebKit() {
+  return navigator.vendor.startsWith('Apple')
 }
