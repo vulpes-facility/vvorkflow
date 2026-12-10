@@ -54,3 +54,6 @@ This file gives only the rules that are different from that plugin, or that it d
 17. Keep the Rust crates in `crates/`, the usual folder of a Cargo workspace, and not in `apps/` or `packages/`.\
     They are not pnpm packages, so they have no `package.json`: the `lint` and `test` scripts of `apps/desktop` check them (rule 14).\
     The program `vvorkflow-server` is also there, because the desktop app builds it and puts it in the bundle (rule 13).
+18. Test the real app in `apps/desktop/e2e-app/`, through `tauri-driver` and the WebDriver of WebKitGTK on Linux, in the `app` job of CI.\
+    The tests send the W3C WebDriver commands with `fetch` of Node.js (`e2e-app/webdriver.ts`), and run with the test runner of Node.js, in place of WebdriverIO of the `vulpes-conventions` plugin: they need no package, and the few commands of WebDriver that they use are stable.\
+    `tauri-driver` has no driver for WKWebView, so the checks of macOS stay manual.

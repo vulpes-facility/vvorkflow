@@ -1,0 +1,221 @@
+// The real app on Linux through `tauri-driver` and WebKitWebDriver, with the
+// real engine (docs/conventions/tooling.md): what the screen stories cannot
+// show. CI builds the app with `tauri build --debug --no-bundle`, and runs
+// this file under Xvfb. Without `VVORKFLOW_APP`, the tests do nothing.
+import { spawn, type ChildProcess } from 'node:child_process'
+import {
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  writeFileSync,
+} from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { after, before, test } from 'node:test'
+import { Key, Session, until } from './webdriver.ts'
+
+/** The app of this commit, as `tauri build --debug --no-bundle` makes it. */
+const app = process.env.VVORKFLOW_APP
+/** The app of the last release, with its engine next to it. */
+const earlierApp = process.env.VVORKFLOW_EARLIER_APP
+const driver = 'http://127.0.0.1:4444'
+
+// A temporary folder only when the tests run.
+const base = app ? mkdtempSync(join(tmpdir(), 'vv-app-')) : ''
+const root = join(base, 'projects')
+/** The folder of the endpoints of the engines that the tests start. */
+const runtime = join(base, 'run')
+let tauriDriver: ChildProcess | undefined
+
+/** A new project in the projects root, with a file. */
+function project(name: string): string {
+  const folder = join(root, name)
+  mkdirSync(folder, { recursive: true })
+  writeFileSync(join(folder, 'notes.md'), `# ${name}\n`)
+  return folder
+}
+
+/**
+ * Stops the engines that the tests started: the processes whose environment
+ * has the folder of the tests. The engines keep their sessions after the
+ * apps close, and no other engine stops.
+ */
+function stopTestEngines() {
+  const mark = `XDG_RUNTIME_DIR=${runtime}`
+  for (const pid of readdirSync('/proc').filter((name) => /^\d+$/.test(name))) {
+    try {
+      const environment = readFileSync(`/proc/${pid}/environ`, 'utf8').split(
+        '\0',
+      )
+      const command = readFileSync(`/proc/${pid}/cmdline`, 'utf8')
+      if (environment.includes(mark) && command.includes('vvorkflow-server'))
+        process.kill(Number(pid))
+    } catch {
+      // The process ended, or belongs to another user.
+    }
+  }
+}
+
+before(async () => {
+  if (!app) return
+  mkdirSync(root, { recursive: true })
+  mkdirSync(runtime, { recursive: true, mode: 0o700 })
+  // The apps and their engines get these folders from the driver.
+  // The driver, WebKitWebDriver, and the apps are one process group, which
+  // the end of the tests stops: a process that stays would hold the output
+  // of the CI step open.
+  tauriDriver = spawn('tauri-driver', [], {
+    detached: true,
+    stdio: ['ignore', 'inherit', 'inherit'],
+    env: {
+      ...process.env,
+      VVORKFLOW_ROOT: root,
+      XDG_RUNTIME_DIR: runtime,
+      XDG_CONFIG_HOME: join(base, 'config'),
+      XDG_DATA_HOME: join(base, 'data'),
+    },
+  })
+  await until(
+    async () => (await fetch(`${driver}/status`)).ok,
+    'tauri-driver listens',
+  )
+})
+
+after(() => {
+  if (!app) return
+  if (tauriDriver?.pid !== undefined) {
+    try {
+      process.kill(-tauriDriver.pid, 'SIGKILL')
+    } catch {
+      // The group ended.
+    }
+  }
+  stopTestEngines()
+})
+
+/** The titles of the tabs and the text of the Welcome tab, for an error. */
+const describe = (session: Session) =>
+  session.run<string>(
+    `return JSON.stringify({
+      tabs: [...document.querySelectorAll('[role="tab"]')].map((tab) => tab.textContent),
+      welcome: document.querySelector('[role="region"][aria-label="Welcome"]')?.textContent ?? null,
+    })`,
+  )
+
+/** The longest time of one test, with the starts of the apps. */
+const timeout = 180_000
+
+/** Waits until the editor area of the app shows its tabs. */
+const ready = (session: Session) => session.wait('.dv-tab')
+
+/** The text of the terminal in the active tab. */
+const screen = (session: Session) =>
+  session.run<string>(
+    `return document.querySelector('.dv-active-group .xterm-rows')?.textContent ?? ''`,
+  )
+
+/** Starts a terminal with the shortcut, and runs `line` in it. */
+async function runInNewTerminal(session: Session, line: string, shows: string) {
+  await ready(session)
+  await session.keys([Key.control, Key.shift, 't'])
+  const input = await session.wait(
+    '.dv-active-group textarea[aria-label="Terminal input"]',
+  )
+  await until(
+    async () => (await screen(session)).trim().length > 0,
+    'the prompt shows',
+  )
+  await input.type(`${line}${Key.enter}`)
+  await until(
+    async () => (await screen(session)).includes(shows),
+    `${shows} shows`,
+  )
+}
+
+/** Opens a file of the Explorer with the keyboard. */
+async function openFile(session: Session, name: string) {
+  await ready(session)
+  const row = await until(
+    () => session.findText('[role="treeitem"]', name),
+    `${name} shows in the Explorer`,
+  )
+  await row.click()
+  await session.keys([Key.enter])
+  await until(
+    () => session.findText('[role="tab"][aria-selected="true"]', name),
+    `the tab of ${name} is active`,
+  )
+}
+
+test(
+  'a terminal and the tabs of a workspace stay when the app starts again',
+  { skip: !app, timeout },
+  async () => {
+    const folder = project('restart')
+    let session = await Session.start(driver, app!, [folder])
+    try {
+      await openFile(session, 'notes.md')
+      await runInNewTerminal(session, 'echo vv-$((40+2))', 'vv-42')
+      // The state of the tabs goes to the engine at most once a second.
+      await new Promise((resolve) => setTimeout(resolve, 1500))
+    } finally {
+      await session.close()
+    }
+
+    session = await Session.start(driver, app!, [folder])
+    try {
+      await until(
+        () => session.findText('[role="tab"]', 'notes.md'),
+        'the file tab comes back',
+      )
+      const terminal = await until(
+        () => session.findText('[role="tab"]', 'restart'),
+        'the terminal tab comes back',
+      )
+      await terminal.click()
+      await until(
+        async () => (await screen(session)).includes('vv-42'),
+        'the screen of the session comes back',
+      )
+    } finally {
+      await session.close()
+    }
+  },
+)
+
+test(
+  'the session of the app of the last release stays after an update',
+  { skip: !app || !earlierApp, timeout },
+  async () => {
+    const folder = project('update')
+    let session = await Session.start(driver, earlierApp!, [folder])
+    try {
+      // A new terminal starts in the first open folder, once it is open.
+      await until(
+        () => session.findText('[role="treeitem"]', 'update'),
+        'the folder shows in the Explorer',
+      )
+      await runInNewTerminal(session, 'echo vv-$((6*7))-old', 'vv-42-old')
+    } finally {
+      await session.close()
+    }
+
+    session = await Session.start(driver, app!, [folder])
+    try {
+      const terminal = await until(
+        () => session.findText('[role="tab"]', 'update'),
+        'the terminal of the last release has a tab',
+      ).catch(async (thrown: unknown) => {
+        throw new Error(`${String(thrown)}: ${await describe(session)}`)
+      })
+      await terminal.click()
+      await until(
+        async () => (await screen(session)).includes('vv-42-old'),
+        'its screen comes back',
+      )
+    } finally {
+      await session.close()
+    }
+  },
+)
