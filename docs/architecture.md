@@ -219,9 +219,12 @@ Kill (menu) / end of the shell ──► the session ends
    A test makes the screen bytes of that largest state.
 5. Known limits of the state:\
    a cell keeps the combining characters only up to its 32 bytes;\
-   the tab stops and the character sets come back at their defaults;\
-   links (OSC 8) and images are not kept.\
-   M4 names each other part that the engine cannot bring back, here.
+   an empty cell keeps only its background color;\
+   after DECRC, the charset in use comes back as the charset of its G set;\
+   links (OSC 8) and images are not kept, but the text of a link keeps the dashed underline that xterm.js shows;\
+   the colors that OSC 4, 10, 11, and 12 set are not kept;\
+   a saved cursor on a line that left the screen bytes comes back on the first line;\
+   with one row, the empty end of a line that wraps comes back as spaces.
 6. A query of the program, such as the cursor position or the colors, gets its answer from the terminal of an attached client, because that terminal has the keyboard and the colors that the answer tells.\
    While no client is attached, the engine answers the queries for the cursor position and the device attributes, and no other query.\
    Known limits: when two clients are attached to one session, the program gets two answers; and a query in output that the engine discarded gets no answer.
@@ -275,7 +278,8 @@ Kill (menu) / end of the shell ──► the session ends
    The app sends `shutdown` without `force` to an engine of another version.\
    When that engine refuses, the app starts no engine, and shows the refusal; the user can then stop that engine, and the app sends `shutdown` with `force` on a new connection, before `hello`.
 
-Status: next (M4).
+Status: next (M4).\
+The screen state is done, in `crates/vvorkflow-engine/src/terminal/`: the engine reads the output as xterm.js 6.0.0 reads it, with the options of the web UI, and also wraps the long lines again as xterm.js does at a change of the size.
 
 ## Files
 

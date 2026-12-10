@@ -94,6 +94,8 @@ Use the same generators to add files.
 | `lefthook.yml` | The postinstall script of `lefthook`, after `pnpm approve-builds lefthook` |
 | `apps/desktop/.storybook` | `pnpm dlx create-storybook@10.6.6 --type react --builder vite --features docs a11y`, in `apps/desktop` |
 | `apps/desktop/playwright.config.ts` | `pnpm dlx create-playwright@1.17.139 --browser=chromium --browser=webkit --no-examples`, in `apps/desktop` |
+| `crates/vvorkflow-engine/tests/screens/*.out` | `node crates/vvorkflow-engine/tests/screens/records.mjs`, except the records of real programs |
+| `crates/vvorkflow-engine/tests/screens/*.screens` | `VVORKFLOW_UPDATE_SCREENS=1 cargo test -p vvorkflow-engine --test screens` |
 
 These files have no generator, so they are written by hand:\
 `pnpm-workspace.yaml`, `turbo.json`, `Cargo.toml`, `rust-toolchain.toml`, `commitlint.config.js`, the Prettier and Steiger configurations, and `.github/workflows/ci.yml`.

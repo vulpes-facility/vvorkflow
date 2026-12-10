@@ -46,3 +46,7 @@ This file gives only the rules that are different from that plugin, or that it d
     The build also makes `target/debug/vvorkflow-server`, and the app starts it as the engine process, which continues after the app closes.\
     Stop it with `pkill -x vvorkflow-serve` (the name of a Linux process has at most 15 characters) to start the next check with a new engine.\
     On a machine with no display, run it under `Xvfb` and `dbus-run-session`, with `WEBKIT_DISABLE_DMABUF_RENDERER=1`.
+16. The engine reads the output of a terminal as xterm.js 6.0.0 reads it, with the options of the terminal view of the web UI.\
+    Change `crates/vvorkflow-engine/src/terminal/` together with each change of the version or of the options of xterm.js.\
+    `crates/vvorkflow-engine/tests/screens/records.mjs` writes the synthetic records of the screen test, and `VVORKFLOW_UPDATE_SCREENS=1 cargo test -p vvorkflow-engine --test screens` writes their screen bytes.\
+    A Rust test fails when the screen bytes are out of date, and a Vitest test fails when xterm.js shows them differently from the output.
