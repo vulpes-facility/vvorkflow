@@ -94,6 +94,24 @@ test('Shift+F10 opens the menu of the focused tab, and the focus stays on a tab'
   ).toBeFocused()
 })
 
+test('a click while the menu closes keeps its focus', async ({ page }) => {
+  // A slow exit animation keeps the closed menu on the screen, as a slow
+  // machine does. The menu gives back the focus only when it unmounts.
+  await page.addStyleTag({
+    content:
+      '[data-slot="context-menu-content"][data-closed] { animation-duration: 1s !important; }',
+  })
+  await shellTab(page).focus()
+  await page.keyboard.press('Shift+F10')
+  await expect(page.getByRole('menu')).toBeFocused()
+  await page.keyboard.press('Escape')
+  await agentTab(page).click()
+  await expect(page.locator('[data-slot="context-menu-content"]')).toHaveCount(
+    0,
+  )
+  await expect(agentTab(page)).toBeFocused()
+})
+
 test('the menu of the side bar header sets its width without a drag', async ({
   page,
 }) => {
