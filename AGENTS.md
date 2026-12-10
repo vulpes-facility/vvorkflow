@@ -30,7 +30,7 @@ The desktop app has its design tokens, its window shell, the Welcome tab, the te
 - `apps/desktop/src/shared/api/stream.ts` - The route of each message of the stream to the terminal sessions or to the watches of the worktrees.
 - `crates/vvorkflow-protocol/` - The protocol of the engine, as serde types, and its JSON Schema in `schema/`, the source of the TypeScript client.
 - `crates/vvorkflow-server/` - The engine process `vvorkflow-server`: its local endpoint, its lock, and its WebSocket connections with the envelope of each request, and the frames of the terminal sessions that each connection attaches to.
-- `crates/vvorkflow-engine/` - The engine: the projects root, the folders, the worktrees, the files and their entries, the watch of the worktrees, and the git status, inside the roots that the user opened, and the terminal sessions with the state of their screens.
+- `crates/vvorkflow-engine/` - The engine: the projects root, the folders, the worktrees, the files and their entries, the watch of the worktrees, and the git status, inside the roots that the user opened, and the terminal sessions with the state of their screens and the shells of their profiles.
 - `.env.example` - The environment variables of the engine, such as the projects root `VVORKFLOW_ROOT`.
 - `package.json` - The root scripts that run each task with Turborepo, and the pinned versions of pnpm and Node.js.
 - `pnpm-workspace.yaml` - The workspace packages, and the packages that may run install scripts.

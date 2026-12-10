@@ -153,6 +153,19 @@ interface WorkbenchPageProps {
   onAddWorktree?: () => void
   /** Starts the shell of the user in a new terminal session. */
   onNewTerminal?: () => void
+  /**
+   * The names of the terminal profiles of the engine. The Settings tab
+   * offers them, and with more than one, the command palette has New
+   * terminal with each.
+   */
+  terminalProfiles?: string[]
+  /**
+   * The name of the profile that the operating system names as the shell of
+   * the user, which a new terminal starts with no setting.
+   */
+  defaultTerminalProfile?: string
+  /** Starts the shell of a named profile in a new terminal session. */
+  onNewTerminalWith?: (profile: string) => void
   /** Ends a terminal session, as the close of a terminal window does. */
   onKillTerminal?: (sessionId: string) => void
   /**
@@ -276,6 +289,16 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
       props.onNewTerminal,
       'mod+shift+t',
     ),
+    ...((props.terminalProfiles?.length ?? 0) > 1
+      ? (props.terminalProfiles ?? []).flatMap((profile) =>
+          command(
+            `new-terminal-${profile}`,
+            `New terminal: ${profile}`,
+            props.onNewTerminalWith &&
+              (() => props.onNewTerminalWith?.(profile)),
+          ),
+        )
+      : []),
     ...views.flatMap(({ id, label, shortcut }) =>
       command(`show-${id}`, `Show ${label}`, () => focusView(id), shortcut),
     ),
@@ -895,7 +918,13 @@ function SettingsPanel() {
     throw new Error(
       'SettingsPanel renders only inside WorkbenchPage with settings',
     )
-  return <SettingsView source={props.settings} />
+  return (
+    <SettingsView
+      source={props.settings}
+      profiles={props.terminalProfiles}
+      defaultProfile={props.defaultTerminalProfile}
+    />
+  )
 }
 
 function openWelcome(event: DockviewReadyEvent) {

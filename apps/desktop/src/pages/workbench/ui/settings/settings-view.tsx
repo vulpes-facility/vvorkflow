@@ -16,8 +16,21 @@ const themes: { value: ColorTheme; label: string }[] = [
 /**
  * The Settings tab: each setting with its name, its description, and one
  * control. A change applies at once, and the source keeps it.
+ *
+ * @param profiles The names of the terminal profiles of the engine, for the
+ *   setting of the terminal profile.
+ * @param defaultProfile The profile that the operating system names as the
+ *   shell of the user, which the Default choice starts.
  */
-export function SettingsView({ source }: { source: SettingsSource }) {
+export function SettingsView({
+  source,
+  profiles = [],
+  defaultProfile,
+}: {
+  source: SettingsSource
+  profiles?: string[]
+  defaultProfile?: string
+}) {
   const queryClient = useQueryClient()
   const read = useQuery({ queryKey: ['settings'], queryFn: source.read }).data
   // The controls show a change at once: the cache tells its readers a moment
@@ -30,7 +43,13 @@ export function SettingsView({ source }: { source: SettingsSource }) {
     themeHint: useId(),
     reader: useId(),
     readerHint: useId(),
+    profile: useId(),
+    profileHint: useId(),
   }
+  const profile = settings.terminalProfile
+  // A kept profile that this engine does not have stays visible, so that the
+  // control shows the setting, and a new terminal starts the default profile.
+  const missing = profile !== null && !profiles.includes(profile)
 
   const change = async (next: Settings) => {
     setProblem(undefined)
@@ -98,6 +117,41 @@ export function SettingsView({ source }: { source: SettingsSource }) {
             Each terminal keeps its text for screen readers, which makes the
             terminals slower.
           </p>
+        </div>
+        <div className="grid gap-1">
+          <label htmlFor={ids.profile} className="font-medium">
+            Terminal profile
+          </label>
+          <p id={ids.profileHint} className="text-xs text-muted-foreground">
+            The shell of a new terminal. Default is the shell that the operating
+            system names for the user.
+          </p>
+          <select
+            id={ids.profile}
+            value={profile ?? ''}
+            onChange={(event) =>
+              void change({
+                ...settings,
+                terminalProfile: event.target.value || null,
+              })
+            }
+            aria-describedby={ids.profileHint}
+            className="h-8 w-full max-w-xs min-w-0 rounded-md border border-input bg-transparent px-2.5 text-ui text-foreground outline-none focus-visible:border-ring focus-visible:ring-1 focus-visible:ring-ring"
+          >
+            <option value="">
+              {defaultProfile ? `Default (${defaultProfile})` : 'Default'}
+            </option>
+            {profiles.map((name) => (
+              <option key={name} value={name}>
+                {name}
+              </option>
+            ))}
+            {missing && (
+              <option
+                value={profile}
+              >{`${profile} (not on this engine)`}</option>
+            )}
+          </select>
         </div>
         {problem && (
           <p role="alert" className="text-xs text-destructive">

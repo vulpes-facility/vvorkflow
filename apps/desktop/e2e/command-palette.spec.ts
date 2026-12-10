@@ -1,6 +1,12 @@
 import AxeBuilder from '@axe-core/playwright'
 import { expect, test } from '@playwright/test'
 
+declare global {
+  interface Window {
+    startedProfiles?: string[]
+  }
+}
+
 // The command palette (docs/architecture.md, "Tools", "Command palette").
 const story =
   '/iframe.html?id=screens-workbench--command-palette&viewMode=story&globals=a11y.manual:!true'
@@ -40,6 +46,30 @@ test('F1 opens the palette, the words filter the commands, and Enter runs one', 
   await page.keyboard.press('Enter')
   await expect(page.getByRole('dialog')).toBeHidden()
   await expect(page.getByRole('tabpanel', { name: 'Search' })).toBeVisible()
+})
+
+test('with more than one terminal profile, the palette starts New terminal with each', async ({
+  page,
+}) => {
+  await page.goto(story)
+  await page.getByRole('tab', { name: 'Explorer' }).focus()
+  await page.keyboard.press('F1')
+  const combobox = page.getByRole('combobox', { name: 'Command' })
+  await expect(combobox).toBeFocused()
+  await combobox.fill('new terminal')
+  await expect(
+    page.getByRole('listbox', { name: 'Commands' }).getByRole('option'),
+  ).toHaveText([
+    /^New terminal/,
+    /^New terminal: zsh/,
+    /^New terminal: bash/,
+    /^New terminal: sh/,
+  ])
+  await combobox.fill('new terminal bash')
+  await combobox.press('Enter')
+  await expect
+    .poll(() => page.evaluate(() => window.startedProfiles ?? []))
+    .toEqual(['bash'])
 })
 
 test('the keys right after the shortcut go to the palette', async ({

@@ -22,7 +22,7 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 use portable_pty::{CommandBuilder, MasterPty, PtySize, native_pty_system};
-use vvorkflow_protocol::{EngineError, ErrorCode};
+use vvorkflow_protocol::{EngineError, ErrorCode, TerminalProfile};
 
 use crate::terminal::{COLUMNS, ROWS, Terminal};
 
@@ -448,43 +448,6 @@ fn new_id(counter: u64) -> String {
     format!("{:016x}", hasher.finish())
 }
 
-/// The shell of the user, and its arguments.
-fn shell() -> (String, Vec<String>) {
-    #[cfg(windows)]
-    {
-        let found = ["pwsh.exe", "powershell.exe"].into_iter().find_map(|name| {
-            let path = std::env::var_os("PATH")?;
-            std::env::split_paths(&path)
-                .map(|folder| folder.join(name))
-                .find(|candidate| candidate.is_file())
-        });
-        let program = found
-            .map(|path| path.to_string_lossy().into_owned())
-            .or_else(|| {
-                std::env::var("COMSPEC")
-                    .ok()
-                    .filter(|value| !value.is_empty())
-            })
-            .unwrap_or_else(|| "cmd.exe".to_owned());
-        (program, Vec::new())
-    }
-    #[cfg(not(windows))]
-    {
-        let program = std::env::var("SHELL")
-            .ok()
-            .filter(|value| !value.is_empty())
-            .unwrap_or_else(|| "/bin/sh".to_owned());
-        // An app on macOS does not get the environment of the profile, so the
-        // shell starts as a login shell there.
-        let arguments = if cfg!(target_os = "macos") {
-            vec!["-l".to_owned()]
-        } else {
-            Vec::new()
-        };
-        (program, arguments)
-    }
-}
-
 impl Sessions {
     /// The number of the sessions whose shell did not end. A session that
     /// ended does not count, also while it closes its pseudo-terminal, which
@@ -514,7 +477,7 @@ impl Sessions {
             .ok_or_else(|| refused(ErrorCode::NotFound, format!("No session has the id {id}.")))
     }
 
-    /// Starts the shell of the user in a new pseudo-terminal of this size, in
+    /// Starts the shell of `profile` in a new pseudo-terminal of this size, in
     /// `folder`. Refuses a size outside the limits (`invalidArgument`), a
     /// session after the most sessions or after the engine began to stop,
     /// and a shell that does not start (`failedPrecondition`): then no
@@ -524,6 +487,7 @@ impl Sessions {
         folder: &Path,
         columns: u16,
         rows: u16,
+        profile: &TerminalProfile,
     ) -> Result<Info, EngineError> {
         check_size(columns, rows)?;
         if *lock(&self.closed) {
@@ -549,9 +513,9 @@ impl Sessions {
                 pixel_height: 0,
             })
             .map_err(|error| failed(&error))?;
-        let (program, arguments) = shell();
-        let mut command = CommandBuilder::new(&program);
-        command.args(&arguments);
+        let program = &profile.program;
+        let mut command = CommandBuilder::new(program);
+        command.args(&profile.arguments);
         command.cwd(folder);
         command.env("TERM", "xterm-256color");
         command.env("COLORTERM", "truecolor");

@@ -26,6 +26,9 @@ pub struct Settings {
     pub color_theme: ColorTheme,
     /// Whether the terminals keep a text for screen readers.
     pub terminal_screen_reader: bool,
+    /// The name of the profile of a new terminal, or none for the default
+    /// profile of the engine.
+    pub terminal_profile: Option<String>,
 }
 
 /// The settings, and the file that keeps them.
@@ -98,6 +101,7 @@ mod tests {
         let changed = Settings {
             color_theme: ColorTheme::Light,
             terminal_screen_reader: true,
+            terminal_profile: Some("bash".to_owned()),
         };
         first.write(changed.clone()).unwrap();
         assert_eq!(SettingsFile::load(file.clone()).read(), changed);
@@ -106,6 +110,7 @@ mod tests {
         let partial = SettingsFile::load(file.clone()).read();
         assert_eq!(partial.color_theme, ColorTheme::Dark);
         assert!(!partial.terminal_screen_reader);
+        assert_eq!(partial.terminal_profile, None);
         std::fs::write(&file, "not json").unwrap();
         assert_eq!(SettingsFile::load(file).read(), Settings::default());
     }

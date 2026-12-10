@@ -44,6 +44,23 @@ export const protocol = z.object({
   create_session: z
     .object({
       columns: z.number().int().gte(0).lte(65535).describe('2 to 500.'),
+      profile: z
+        .union([
+          z
+            .string()
+            .describe(
+              'The name of a profile of the engine. None is the default profile.',
+            ),
+          z
+            .null()
+            .describe(
+              'The name of a profile of the engine. None is the default profile.',
+            ),
+        ])
+        .describe(
+          'The name of a profile of the engine. None is the default profile.',
+        )
+        .optional(),
       rows: z.number().int().gte(0).lte(65535).describe('1 to 200.'),
       worktree: z
         .union([
@@ -64,7 +81,7 @@ export const protocol = z.object({
         .optional(),
     })
     .describe(
-      'Starts a terminal session: the shell of the user, in a pseudo-terminal of\nthis size.',
+      'Starts a terminal session: the shell of a profile of the engine, in a\npseudo-terminal of this size.',
     ),
   delete_entry: z
     .object({
@@ -293,6 +310,9 @@ export const protocol = z.object({
     .describe(
       'Lists one folder of a worktree. The engine reads only this folder, so that\na large tree, such as `node_modules`, costs nothing until the user opens it.',
     ),
+  list_profiles: z
+    .record(z.string(), z.any())
+    .describe('Lists the terminal profiles of the engine.'),
   list_projects: z
     .record(z.string(), z.any())
     .describe('Lists the projects: the folders directly in the projects root.'),
@@ -529,6 +549,23 @@ export const protocol = z.object({
                   .gte(0)
                   .lte(65535)
                   .describe('2 to 500.'),
+                profile: z
+                  .union([
+                    z
+                      .string()
+                      .describe(
+                        'The name of a profile of the engine. None is the default profile.',
+                      ),
+                    z
+                      .null()
+                      .describe(
+                        'The name of a profile of the engine. None is the default profile.',
+                      ),
+                  ])
+                  .describe(
+                    'The name of a profile of the engine. None is the default profile.',
+                  )
+                  .optional(),
                 rows: z.number().int().gte(0).lte(65535).describe('1 to 200.'),
                 worktree: z
                   .union([
@@ -549,7 +586,7 @@ export const protocol = z.object({
                   .optional(),
               })
               .describe(
-                'Starts a terminal session: the shell of the user, in a pseudo-terminal of\nthis size.',
+                'Starts a terminal session: the shell of a profile of the engine, in a\npseudo-terminal of this size.',
               ),
           })
           .describe('Starts a terminal session. Answers its [`SessionInfo`].'),
@@ -562,6 +599,16 @@ export const protocol = z.object({
           })
           .describe(
             'Answers each [`SessionInfo`], in the order of their start.',
+          ),
+        z
+          .object({
+            method: z.literal('session.profiles'),
+            params: z
+              .record(z.string(), z.any())
+              .describe('Lists the terminal profiles of the engine.'),
+          })
+          .describe(
+            'Answers each [`TerminalProfile`] of the engine, with the default\nprofile first when the operating system names one.',
           ),
         z
           .object({
@@ -1050,6 +1097,22 @@ export const protocol = z.object({
     .describe(
       'Stops the engine process. An engine with sessions refuses it, unless\n`force` is true: then it ends all the sessions first.',
     ),
+  terminal_profile: z
+    .object({
+      arguments: z.array(z.string()).describe('The arguments of the program.'),
+      default: z
+        .boolean()
+        .describe(
+          'Whether the operating system names this shell as the shell of the\nuser. At most one profile is the default.',
+        ),
+      name: z
+        .string()
+        .describe(
+          'The name, which `session.create` takes: one name for each profile.',
+        ),
+      program: z.string().describe('The absolute path of the program.'),
+    })
+    .describe('A shell that the engine can start in a terminal session.'),
   welcome: z
     .object({
       protocol: z.number().int().gte(0),
