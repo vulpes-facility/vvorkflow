@@ -1,5 +1,20 @@
 # Changelog
 
+## [0.4.0](https://github.com/vulpes-facility/vvorkflow/compare/v0.3.0...v0.4.0) (2026-12-10)
+
+
+### Features
+
+* keep the sessions of an engine of an earlier version after an update ([#52](https://github.com/vulpes-facility/vvorkflow/issues/52)) ([a09426f](https://github.com/vulpes-facility/vvorkflow/commit/a09426fd9dad1de3de7a704db9398bb01c514b31))
+* keep the workspaces and the state of their tabs in the engine ([#53](https://github.com/vulpes-facility/vvorkflow/issues/53)) ([73a4aef](https://github.com/vulpes-facility/vvorkflow/commit/73a4aef76aeb87a67b91dcda08a6d20c8f2ba58a))
+* open workspaces with their tabs in the window ([#55](https://github.com/vulpes-facility/vvorkflow/issues/55)) ([b9aeaa5](https://github.com/vulpes-facility/vvorkflow/commit/b9aeaa563619d14a0755f1101cc8fa4308606db4))
+* set the terminal profile for the workspace and for each project ([#56](https://github.com/vulpes-facility/vvorkflow/issues/56)) ([eca5401](https://github.com/vulpes-facility/vvorkflow/commit/eca54018968cf27b5cfc82b2d2ccf6023440a2b1))
+
+
+### Bug Fixes
+
+* fit an image to the view from the first paint ([#59](https://github.com/vulpes-facility/vvorkflow/issues/59)) ([fce6769](https://github.com/vulpes-facility/vvorkflow/commit/fce6769e71f70ed0fdcf3c70097f8732136bbaad))
+
 ## [0.3.0](https://github.com/vulpes-facility/vvorkflow/compare/v0.2.1...v0.3.0) (2026-12-10)
 
 
