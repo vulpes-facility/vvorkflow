@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 
 /// The version of this protocol. It changes at each change that an older
 /// client or engine cannot read, also a new method.
-pub const PROTOCOL_VERSION: u32 = 3;
+pub const PROTOCOL_VERSION: u32 = 4;
 
 /// A request to the engine: its method, and its params.
 #[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
@@ -40,6 +40,10 @@ pub enum Request {
     /// Answers each [`SessionInfo`], in the order of their start.
     #[serde(rename = "session.list")]
     ListSessions(ListSessions),
+    /// Answers each [`TerminalProfile`] of the engine, with the default
+    /// profile first.
+    #[serde(rename = "session.profiles")]
+    ListProfiles(ListProfiles),
     /// Attaches the connection to a session: the screen comes, then the
     /// output. Answers its [`SessionInfo`].
     #[serde(rename = "session.attach")]
@@ -132,6 +136,7 @@ pub enum Response {
     Status(Vec<ChangedPath>),
     Session(SessionInfo),
     Sessions(Vec<SessionInfo>),
+    Profiles(Vec<TerminalProfile>),
     Text(FileText),
     Version(FileVersion),
     Range(FileRange),
@@ -284,8 +289,8 @@ pub enum GitStatus {
     Ignored,
 }
 
-/// Starts a terminal session: the shell of the user, in a pseudo-terminal of
-/// this size.
+/// Starts a terminal session: the shell of a profile of the engine, in a
+/// pseudo-terminal of this size.
 #[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct CreateSession {
@@ -296,6 +301,26 @@ pub struct CreateSession {
     /// The open worktree where the shell starts. None is the projects root.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub worktree: Option<String>,
+    /// The name of a profile of the engine. None is the default profile.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub profile: Option<String>,
+}
+
+/// Lists the terminal profiles of the engine.
+#[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct ListProfiles {}
+
+/// A shell that the engine can start in a terminal session.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct TerminalProfile {
+    /// The name, which `session.create` takes: one name for each profile.
+    pub name: String,
+    /// The absolute path of the program.
+    pub program: String,
+    /// The arguments of the program.
+    pub arguments: Vec<String>,
 }
 
 /// Lists the terminal sessions.
@@ -700,6 +725,8 @@ pub fn schema() -> schemars::Schema {
         changed_path: ChangedPath,
         create_session: CreateSession,
         list_sessions: ListSessions,
+        list_profiles: ListProfiles,
+        terminal_profile: TerminalProfile,
         session_ref: SessionRef,
         write_session: WriteSession,
         resize_session: ResizeSession,

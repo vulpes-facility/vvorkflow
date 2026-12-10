@@ -3,8 +3,14 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 // The process boundary: the IPC of Tauri.
 const { invoke } = vi.hoisted(() => ({ invoke: vi.fn() }))
 vi.mock('@tauri-apps/api/core', () => ({ invoke }))
-const { hello, listProjects, openFolder, readStatus, EngineRequestError } =
-  await import('../src/shared/api/engine.ts')
+const {
+  hello,
+  listProjects,
+  openFolder,
+  readStatus,
+  EngineRequestError,
+  PROTOCOL_VERSION,
+} = await import('../src/shared/api/engine.ts')
 
 // A hook that returns a function gets it called as a cleanup, so return nothing.
 beforeEach(() => {
@@ -26,13 +32,16 @@ describe('the engine client', () => {
   })
 
   it('starts with the protocol version, and lists the projects', async () => {
-    invoke.mockResolvedValueOnce({ protocol: 3, root: '/home/me/vvorkflow' })
+    invoke.mockResolvedValueOnce({
+      protocol: PROTOCOL_VERSION,
+      root: '/home/me/vvorkflow',
+    })
     await expect(hello()).resolves.toEqual({
-      protocol: 3,
+      protocol: PROTOCOL_VERSION,
       root: '/home/me/vvorkflow',
     })
     expect(invoke).toHaveBeenLastCalledWith('request', {
-      request: { method: 'hello', params: { protocol: 3 } },
+      request: { method: 'hello', params: { protocol: PROTOCOL_VERSION } },
     })
     const project = { name: 'app', path: '/home/me/vvorkflow/app', git: true }
     invoke.mockResolvedValueOnce([project])

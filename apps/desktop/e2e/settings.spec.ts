@@ -4,7 +4,11 @@ import { expect, test } from '@playwright/test'
 // The settings (docs/architecture.md, "Tools", "Settings").
 declare global {
   interface Window {
-    keptSettings?: { colorTheme: string; terminalScreenReader: boolean }
+    keptSettings?: {
+      colorTheme: string
+      terminalScreenReader: boolean
+      terminalProfile: string | null
+    }
   }
 }
 
@@ -39,6 +43,24 @@ test('the Settings button opens the Settings tab, and a change is kept at once',
   await expect
     .poll(() => page.evaluate(() => window.keptSettings?.terminalScreenReader))
     .toBe(true)
+
+  // The terminal profile offers the profiles of the engine.
+  const profile = page.getByRole('combobox', { name: 'Terminal profile' })
+  await expect(profile).toHaveAccessibleDescription(/shell of a new terminal/)
+  await expect(profile.getByRole('option')).toHaveText([
+    'Default (zsh)',
+    'zsh',
+    'bash',
+    'sh',
+  ])
+  await profile.selectOption('bash')
+  await expect
+    .poll(() => page.evaluate(() => window.keptSettings?.terminalProfile))
+    .toBe('bash')
+  await profile.selectOption('')
+  await expect
+    .poll(() => page.evaluate(() => window.keptSettings?.terminalProfile))
+    .toBe(null)
 })
 
 test('a terminal keeps its text for screen readers when the setting is on', async ({

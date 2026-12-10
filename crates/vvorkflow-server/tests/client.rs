@@ -573,6 +573,7 @@ fn create_session() -> Request {
         columns: 80,
         rows: 24,
         worktree: None,
+        profile: None,
     })
 }
 

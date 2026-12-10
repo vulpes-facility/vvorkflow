@@ -59,7 +59,7 @@
       ]
     },
     "create_session": {
-      "description": "Starts a terminal session: the shell of the user, in a pseudo-terminal of\nthis size.",
+      "description": "Starts a terminal session: the shell of a profile of the engine, in a\npseudo-terminal of this size.",
       "type": "object",
       "properties": {
         "columns": {
@@ -68,6 +68,13 @@
           "format": "uint16",
           "maximum": 65535,
           "minimum": 0
+        },
+        "profile": {
+          "description": "The name of a profile of the engine. None is the default profile.",
+          "type": [
+            "string",
+            "null"
+          ]
         },
         "rows": {
           "description": "1 to 200.",
@@ -386,6 +393,10 @@
         "worktree",
         "path"
       ]
+    },
+    "list_profiles": {
+      "description": "Lists the terminal profiles of the engine.",
+      "type": "object"
     },
     "list_projects": {
       "description": "Lists the projects: the folders directly in the projects root.",
@@ -741,7 +752,7 @@
               "const": "session.create"
             },
             "params": {
-              "description": "Starts a terminal session: the shell of the user, in a pseudo-terminal of\nthis size.",
+              "description": "Starts a terminal session: the shell of a profile of the engine, in a\npseudo-terminal of this size.",
               "type": "object",
               "properties": {
                 "columns": {
@@ -750,6 +761,13 @@
                   "format": "uint16",
                   "maximum": 65535,
                   "minimum": 0
+                },
+                "profile": {
+                  "description": "The name of a profile of the engine. None is the default profile.",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
                 },
                 "rows": {
                   "description": "1 to 200.",
@@ -787,6 +805,24 @@
             },
             "params": {
               "description": "Lists the terminal sessions.",
+              "type": "object"
+            }
+          },
+          "required": [
+            "method",
+            "params"
+          ]
+        },
+        {
+          "description": "Answers each [`TerminalProfile`] of the engine, with the default\nprofile first.",
+          "type": "object",
+          "properties": {
+            "method": {
+              "type": "string",
+              "const": "session.profiles"
+            },
+            "params": {
+              "description": "Lists the terminal profiles of the engine.",
               "type": "object"
             }
           },
@@ -1537,6 +1573,32 @@
         }
       }
     },
+    "terminal_profile": {
+      "description": "A shell that the engine can start in a terminal session.",
+      "type": "object",
+      "properties": {
+        "arguments": {
+          "description": "The arguments of the program.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "name": {
+          "description": "The name, which `session.create` takes: one name for each profile.",
+          "type": "string"
+        },
+        "program": {
+          "description": "The absolute path of the program.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "program",
+        "arguments"
+      ]
+    },
     "welcome": {
       "description": "The answer to [`Hello`] when the engine speaks the protocol of the client.",
       "type": "object",
@@ -1633,6 +1695,8 @@
     "changed_path",
     "create_session",
     "list_sessions",
+    "list_profiles",
+    "terminal_profile",
     "session_ref",
     "write_session",
     "resize_session",
@@ -1653,5 +1717,5 @@
     "search_result",
     "engine_error"
   ],
-  "x-protocol-version": 3
+  "x-protocol-version": 4
 }

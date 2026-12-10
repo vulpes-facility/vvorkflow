@@ -8,6 +8,7 @@
 mod entries;
 mod files;
 mod git;
+mod profiles;
 mod search;
 pub mod session;
 pub mod terminal;
@@ -23,9 +24,10 @@ use cap_std::fs::Dir;
 use vvorkflow_protocol::{
     ChangedPath, CreateDirectory, CreateProject, CreateSession, DeleteEntry, DirectoryEntry, Done,
     EngineError, EntryKind, ErrorCode, FileRange, FileText, FileVersion, Hello, ListDirectory,
-    ListProjects, ListSessions, MAX_OFFSET, MAX_RANGE, OpenFolder, PROTOCOL_VERSION, Project,
-    ReadFile, ReadRange, ReadStatus, RenameEntry, Repository, Request, Response, SearchResult,
-    SearchText, SessionInfo, SessionRef, ShowFile, Welcome, Worktree, WorktreeRef, WriteFile,
+    ListProfiles, ListProjects, ListSessions, MAX_OFFSET, MAX_RANGE, OpenFolder, PROTOCOL_VERSION,
+    Project, ReadFile, ReadRange, ReadStatus, RenameEntry, Repository, Request, Response,
+    SearchResult, SearchText, SessionInfo, SessionRef, ShowFile, TerminalProfile, Welcome,
+    Worktree, WorktreeRef, WriteFile,
 };
 
 pub use files::TEXT_LIMIT;
@@ -197,6 +199,7 @@ impl Engine {
             | Request::CreateProject(_)
             | Request::CreateSession(CreateSession { worktree: None, .. })
             | Request::ListSessions(_)
+            | Request::ListProfiles(_)
             | Request::AttachSession(_)
             | Request::DetachSession(_)
             | Request::WriteSession(_)
@@ -240,6 +243,7 @@ impl Engine {
             Request::ReadStatus(read) => Response::Status(self.read_status(read)?),
             Request::CreateSession(create) => Response::Session(self.create_session(create)?),
             Request::ListSessions(list) => Response::Sessions(self.list_sessions(list)),
+            Request::ListProfiles(list) => Response::Profiles(self.list_profiles(list)),
             Request::KillSession(kill) => {
                 self.kill_session(kill)?;
                 Response::Done(Done {})
@@ -276,12 +280,14 @@ impl Engine {
         })
     }
 
-    /// Starts a terminal session in an open worktree, or in the projects root.
+    /// Starts a terminal session in an open worktree, or in the projects root,
+    /// with the shell of the named profile, or of the default profile.
     ///
     /// Returns the session. Refuses a worktree that is not open
     /// (`permissionDenied`), a path that no longer leads to the opened
-    /// folder (`permissionDenied`), and each refusal of
-    /// [`Sessions::create`].
+    /// folder (`permissionDenied`), a profile name that the engine does not
+    /// have (`invalidArgument`), a computer with no shell
+    /// (`failedPrecondition`), and each refusal of [`Sessions::create`].
     pub fn create_session(&self, request: CreateSession) -> Result<SessionInfo, EngineError> {
         let folder = match &request.worktree {
             Some(worktree) => {
@@ -307,10 +313,31 @@ impl Engine {
                 self.projects.path.clone()
             }
         };
+        let mut found = profiles::profiles().into_iter();
+        let profile = match &request.profile {
+            None => found.next().ok_or_else(|| {
+                error(
+                    ErrorCode::FailedPrecondition,
+                    "The engine finds no shell to start.".to_owned(),
+                )
+            })?,
+            Some(name) => found.find(|profile| &profile.name == name).ok_or_else(|| {
+                error(
+                    ErrorCode::InvalidArgument,
+                    format!("The engine has no terminal profile named {name}."),
+                )
+            })?,
+        };
         let info = self
             .sessions
-            .create(&folder, request.columns, request.rows)?;
+            .create(&folder, request.columns, request.rows, &profile)?;
         Ok(session_info(info))
+    }
+
+    /// Lists the terminal profiles of this computer, read now, with the
+    /// default profile first.
+    pub fn list_profiles(&self, _request: ListProfiles) -> Vec<TerminalProfile> {
+        profiles::profiles()
     }
 
     /// Lists the terminal sessions, in the order of their start.

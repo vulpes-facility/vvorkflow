@@ -179,12 +179,9 @@ Kill (menu) / end of the shell ──► the session ends
    It uses ConPTY on Windows.
 2. `session.create` makes a session with a size in columns and rows.\
    Its folder is an open worktree, or the projects root when the request names no worktree.\
-   The request has no command: the program is always the shell of the user, and the user types each command (value 6).\
+   The request has no command: the program is the shell of a [profile](#profiles) of the engine, and the user types each command (value 6).\
    When the shell does not start, the request fails (`failedPrecondition`), and no session stays.
-3. The shell is the program that `$SHELL` names, or `/bin/sh` when the variable is not set or is empty.\
-   On macOS it starts as a login shell, because an app there does not get the environment of the profile.\
-   On Windows it is `pwsh.exe`, `powershell.exe`, or the program that `%COMSPEC%` names, the first that the engine finds.\
-   The shell gets the environment that the engine started with, without the variables that hold a secret of the engine, and with `TERM=xterm-256color`, `COLORTERM=truecolor`, and `TERM_PROGRAM=vvorkflow`.
+3. The shell gets the environment that the engine started with, without the variables that hold a secret of the engine, and with `TERM=xterm-256color`, `COLORTERM=truecolor`, and `TERM_PROGRAM=vvorkflow`.
 4. The id of a session is 16 characters, each one an ASCII digit or a lowercase letter from `a` to `f`, from a random number.\
    So an id of an engine that stopped does not name a session of the next engine.
 5. A size has 2 to 500 columns and 1 to 200 rows; the engine refuses another size (`invalidArgument`).\
@@ -195,6 +192,28 @@ Kill (menu) / end of the shell ──► the session ends
 7. Each client of the engine is the same owner, and can list, attach, write, resize, and kill each session.
 8. The engine does not read the state of an agent.\
    An agent is only the program in a terminal.
+
+### Profiles
+
+1. A profile is a shell that the engine can start: its name, the absolute path of its program, and its arguments.
+2. `session.profiles` answers the profiles of the engine, with the default profile first.
+   - On macOS and Linux, the default profile is the shell that `$SHELL` names, or `/bin/sh` when the variable is not set or is empty.
+     The other profiles are the shells of `/etc/shells` that are executable files, in the order of that file.
+   - On Windows, the profiles are PowerShell (`pwsh.exe`), Windows PowerShell (`powershell.exe`), Command Prompt (the program that `%COMSPEC%` names, or `cmd.exe`), and Git Bash (`Git\bin\bash.exe` in the program files folder), each one that the engine finds, in this order.
+     The default profile is the first.
+   - A program has one profile, also when two paths lead to the same file.
+3. The name of a profile on macOS and Linux is the file name of its program, such as `zsh`.\
+   When two profiles have the same name, the later one has its path in parentheses after the name.
+4. On macOS each profile starts as a login shell (`-l`), because an app there does not get the environment of the login.\
+   Git Bash starts with `--login -i`.
+5. `session.create` takes the name of a profile, and starts its program.\
+   With no name, it starts the default profile.\
+   The engine refuses a name that it does not have (`invalidArgument`).\
+   The client never sends a program: the engine starts only the shells of its own profiles (value 6).
+6. The engine reads the profiles at each request, so a shell that the user installs shows without a new start of the engine.
+7. The setting of the terminal profile names the profile of a new terminal ([Settings](#settings)).\
+   When the engine has no profile of that name, a new terminal starts the default profile.\
+   With more than one profile, the command palette also has New terminal with each profile.
 
 ### Screen state
 
@@ -513,7 +532,7 @@ Next (M6): the check of the credential store and of a real SSH tunnel in the des
    A file that is missing or that the app cannot read gives the defaults.
 2. The Settings tab is a tab of the editor area, which `mod+,` and the Settings button of the activity bar open.\
    Each setting has a name, a description, and one control.
-3. The settings are the color theme (System, Light, or Dark; System by default) and the screen reader mode of the terminals (off by default).\
+3. The settings are the color theme (System, Light, or Dark; System by default), the screen reader mode of the terminals (off by default), and the terminal profile (the default profile of the engine by default, [Profiles](#profiles)).\
    A change applies at once, and stays after a new start.
 
 ### Browser panel

@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 use vvorkflow_engine::Engine;
 use vvorkflow_engine::session::{Delivery, Session};
 use vvorkflow_engine::terminal::Terminal;
-use vvorkflow_protocol::{CreateSession, ErrorCode, ListSessions, SessionRef};
+use vvorkflow_protocol::{CreateSession, ErrorCode, ListProfiles, ListSessions, SessionRef};
 
 fn engine() -> (tempfile::TempDir, Engine) {
     let root = tempfile::tempdir().unwrap();
@@ -22,6 +22,7 @@ fn create(engine: &Engine, columns: u16, rows: u16) -> Arc<Session> {
             columns,
             rows,
             worktree: None,
+            profile: None,
         })
         .unwrap();
     engine.sessions().get(&info.id).unwrap()
@@ -123,6 +124,55 @@ fn a_session_runs_the_shell_of_the_user() {
     session.kill();
 }
 
+/// The engine lists its profiles with the default profile first, starts the
+/// shell of a named profile, and refuses a name that it does not have.
+#[test]
+fn a_session_starts_the_shell_of_a_profile() {
+    let (_root, engine) = engine();
+    let profiles = engine.list_profiles(ListProfiles {});
+    assert!(!profiles.is_empty(), "the engine finds no shell");
+    let mut names: Vec<&str> = profiles
+        .iter()
+        .map(|profile| profile.name.as_str())
+        .collect();
+    names.sort_unstable();
+    names.dedup();
+    assert_eq!(
+        names.len(),
+        profiles.len(),
+        "each name is once in {profiles:?}"
+    );
+
+    // The last profile is another shell than the default one, where the
+    // computer has more than one.
+    let last = profiles.last().unwrap();
+    let info = engine
+        .create_session(CreateSession {
+            columns: 80,
+            rows: 24,
+            worktree: None,
+            profile: Some(last.name.clone()),
+        })
+        .unwrap();
+    let session = engine.sessions().get(&info.id).unwrap();
+    session.attach(1, waker()).unwrap();
+    session.write(b"echo vvorkflow-profile\r").unwrap();
+    take_until(&session, 1, |all| {
+        output(all).matches("vvorkflow-profile").count() >= 2
+    });
+    session.kill();
+
+    let refused = engine
+        .create_session(CreateSession {
+            columns: 80,
+            rows: 24,
+            worktree: None,
+            profile: Some("no such shell".to_owned()),
+        })
+        .unwrap_err();
+    assert_eq!(refused.code, ErrorCode::InvalidArgument);
+}
+
 /// A change of the size reaches the attached clients, before the output
 /// that follows it. A size outside the limits is refused.
 #[test]
@@ -150,6 +200,7 @@ fn a_resize_reaches_each_client() {
                 columns: 80,
                 rows: 201,
                 worktree: None,
+                profile: None,
             })
             .unwrap_err()
             .code,
@@ -249,6 +300,7 @@ fn a_session_starts_only_in_an_open_folder() {
             columns: 80,
             rows: 24,
             worktree: Some(other.path().display().to_string()),
+            profile: None,
         })
         .unwrap_err();
     assert_eq!(refused.code, ErrorCode::PermissionDenied);

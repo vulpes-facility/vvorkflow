@@ -1,5 +1,20 @@
 import type { TerminalSession } from '../src/shared/api'
 
+declare global {
+  interface Window {
+    /** Each profile that New terminal started, for the tests. */
+    startedProfiles?: string[]
+  }
+}
+
+/** The terminal profiles of a sample engine, with the default profile first. */
+export const terminalProfiles = ['zsh', 'bash', 'sh']
+
+/** Starts a terminal with a profile: the stories only record it. */
+export function startProfile(profile: string) {
+  ;(window.startedProfiles ??= []).push(profile)
+}
+
 const esc = '\u001b['
 const reset = `${esc}0m`
 const color = (code: number, text: string) => `${esc}${code}m${text}${reset}`

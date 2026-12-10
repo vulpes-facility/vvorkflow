@@ -7,7 +7,7 @@ import { protocol } from './protocol.gen.ts'
 const types = protocol.shape
 
 /** The protocol version of this client, which `hello` sends to the engine. */
-export const PROTOCOL_VERSION = 3
+export const PROTOCOL_VERSION = 4
 
 /**
  * The params and the value of each method of the engine. The generator types
@@ -38,6 +38,10 @@ export const methods = {
     params: types.list_sessions,
     result: types.session_info.array(),
   },
+  'session.profiles': {
+    params: types.list_profiles,
+    result: types.terminal_profile.array(),
+  },
   'session.attach': { params: types.session_ref, result: types.session_info },
   'session.detach': { params: types.session_ref, result: types.done },
   'session.write': { params: types.write_session, result: types.done },
@@ -66,6 +70,7 @@ export type ChangedPath = z.infer<typeof types.changed_path>
 export type FileText = z.infer<typeof types.file_text>
 export type EngineErrorCode = z.infer<typeof types.engine_error>['code']
 export type SessionInfo = z.infer<typeof types.session_info>
+export type TerminalProfile = z.infer<typeof types.terminal_profile>
 export type EngineEvent = z.infer<typeof types.event>
 /** A change of a watched worktree. */
 export interface WorktreeChange {
@@ -181,6 +186,7 @@ async function command<T>(
 const appSettings = z.object({
   colorTheme: z.enum(['system', 'light', 'dark']),
   terminalScreenReader: z.boolean(),
+  terminalProfile: z.string().nullable(),
 })
 /** The settings of the app, which the app core keeps. */
 export type AppSettings = z.infer<typeof appSettings>
@@ -577,20 +583,27 @@ export function acknowledge(bytes: number): void {
 }
 
 /**
- * Starts a terminal session: the shell of the user, in an open worktree or
- * in the projects root.
+ * Starts a terminal session: the shell of a profile of the engine, or of its
+ * default profile, in an open worktree or in the projects root.
  *
  * @returns The session. Throws `invalidArgument` for a size outside 2 to 500
- *   columns and 1 to 200 rows, `permissionDenied` for a worktree that is not
- *   open, and `failedPrecondition` when the shell does not start or the
- *   engine has 64 sessions.
+ *   columns and 1 to 200 rows or a profile that the engine does not have,
+ *   `permissionDenied` for a worktree that is not open, and
+ *   `failedPrecondition` when the shell does not start or the engine has 64
+ *   sessions.
  */
 export function createSession(
   columns: number,
   rows: number,
   worktree?: string,
+  profile?: string,
 ): Promise<SessionInfo> {
-  return request('session.create', { columns, rows, worktree })
+  return request('session.create', { columns, rows, worktree, profile })
+}
+
+/** Lists the terminal profiles of the engine, with the default profile first. */
+export function listProfiles(): Promise<TerminalProfile[]> {
+  return request('session.profiles', {})
 }
 
 /** Lists the terminal sessions of the engine, in the order of their start. */

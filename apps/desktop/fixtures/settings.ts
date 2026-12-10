@@ -10,7 +10,11 @@ declare global {
 
 /** Settings in memory, which the story keeps in `window.keptSettings`. */
 export function sampleSettings(
-  start: Settings = { colorTheme: 'system', terminalScreenReader: false },
+  start: Settings = {
+    colorTheme: 'system',
+    terminalScreenReader: false,
+    terminalProfile: null,
+  },
 ): SettingsSource {
   let current = start
   return {

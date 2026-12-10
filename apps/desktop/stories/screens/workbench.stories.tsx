@@ -8,7 +8,11 @@ import { sampleEngines } from '../../fixtures/engines'
 import { sampleSettings } from '../../fixtures/settings'
 import { sampleBrowser } from '../../fixtures/browser'
 import { sampleUpdates } from '../../fixtures/updates'
-import { terminals } from '../../fixtures/terminals'
+import {
+  startProfile,
+  terminalProfiles,
+  terminals,
+} from '../../fixtures/terminals'
 import {
   createProject,
   failToStopOtherEngine,
@@ -42,6 +46,8 @@ const meta = {
     onCreateProject: createProject,
     onOpenFolder: fn(),
     onNewTerminal: fn(),
+    terminalProfiles,
+    onNewTerminalWith: startProfile,
     onKillTerminal: fn(),
     onAddWorktree: fn(),
     onOpenProject: fn(),
@@ -267,7 +273,11 @@ export const TerminalScreenReader: Story = {
   args: { repositories, expandedPaths, terminals },
   render: function Render(args) {
     const [settings] = useState(() =>
-      sampleSettings({ colorTheme: 'system', terminalScreenReader: true }),
+      sampleSettings({
+        colorTheme: 'system',
+        terminalScreenReader: true,
+        terminalProfile: null,
+      }),
     )
     return <SampleWorkbench {...args} settings={settings} />
   },

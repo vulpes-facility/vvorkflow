@@ -39,7 +39,7 @@ export function App() {
     return (worktrees.find((worktree) => worktree.current) ?? worktrees[0])
       ?.path
   }, [repositories])
-  const { terminals, newTerminal, killTerminal } =
+  const { terminals, profiles, newTerminal, newTerminalWith, killTerminal } =
     useEngineTerminals(terminalFolder)
 
   useEffect(
@@ -76,7 +76,9 @@ export function App() {
       }
       onOpenFolder={onOpenFolder}
       terminals={terminals}
+      terminalProfiles={profiles}
       onNewTerminal={newTerminal}
+      onNewTerminalWith={newTerminalWith}
       onKillTerminal={killTerminal}
       onStopOtherEngine={stopOtherEngine}
     />
