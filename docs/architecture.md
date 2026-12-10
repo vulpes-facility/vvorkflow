@@ -229,8 +229,7 @@ The window opens folders in a list that it does not keep, and shows each session
 10. The engine continues when the app closes, with the projects root that it started with.\
     To use another root, set `VVORKFLOW_ROOT` and start the app after the engine stops: 5 minutes after the last client leaves.
 
-Status: done (M3).\
-The names with the version, and the use of the engines of other versions, are not done (M9): the engine uses `engine.lock`, `engine.sock`, and `engine.pipe`, and the app stops an engine of another version.
+Status: done (M3), and the names with the version (M9).
 
 ### Engine versions
 
@@ -242,12 +241,12 @@ app core ──► engine of its own version: projects, files, watches, workspac
 1. An update of the app does not end a terminal session ([Decisions](core-values.md#decisions)).\
    The engine of each version has its own endpoint, so the engines of two versions can run at the same time.\
    The engine of the version of the app does each request, except a request for a session of another engine.
-2. An engine from before this rule uses `engine.lock`, `engine.sock`, and `engine.pipe`, with protocol 4 or earlier.\
-   The app finds it as it finds the engines of the other versions.
-3. At start, and each time its connection to its own engine opens again, the app core looks for the endpoints of the other versions in the folder of the engine, and connects to each one that answers.\
+2. The version in the names of an engine is the version of its release, which release-please writes to the configuration of Tauri; the build script of `vvorkflow-server` reads it, so the engine and the app core of one release have the same version.\
+   An engine from before this rule uses `engine.lock`, `engine.sock`, and `engine.pipe`, with protocol 4 or earlier, and the app finds it as it finds the engines of the other versions.
+3. Each time the web UI lists the sessions, the app core looks for the endpoints of the other versions in the folder of the engine, and connects to each new one that answers.\
    It says `hello` with its own protocol version.\
    When the engine refuses it, the app core says `hello` with each earlier version down to protocol 4, each time on a new connection, and keeps the first connection that the engine takes.\
-   An engine that takes none, such as an engine of a later version, stays as it is, with its sessions.
+   An engine that takes none, such as an engine of a later version, stays as it is, with its sessions, and the app core does not ask it again.
 4. To an engine of another version, the app core sends only the session requests of rule 6 and `shutdown`.\
    It never starts a session there, and never opens a folder, a file, or a workspace there.
 5. When an engine of another version has no session, the app core sends it `shutdown` without `force`, on a connection of its own, before `hello`, and closes its connection to it.\
@@ -260,12 +259,13 @@ app core ──► engine of its own version: projects, files, watches, workspac
      The app core learns the engine of each session from the answers of `session.list` and `session.create`.
    - `session.create` and each request that names no session go to its own engine.
    - The frames and the events of all its connections go to the one channel of the web UI, each in the order of its connection.\
-     The limit of 1 MiB of the channel ([Protocol](#protocol), rule 12) applies to each connection.
-   - When one of its connections ends, the app core sends `connection.closed`, and the web UI attaches each terminal again ([Protocol](#protocol), rule 13).
+     The limit of 1 MiB of the channel ([Protocol](#protocol), rule 12) applies to the bytes of all its connections together, because the web UI tells the bytes that it took and not their connection.
+   - When one of its connections ends, the app core sends `connection.closed`, and the web UI attaches each terminal again ([Protocol](#protocol), rule 13).\
+     The connection to an engine with no session closes with no such event, because no terminal of the web UI is on it.
    - When two engines have a session with the same id, the app core shows only the session of its own engine.
 8. Only the local engine has other versions: the app does not start, stop, or replace a remote engine ([Connection manager](#connection-manager), rule 5).
 
-Status: specified, not done (M9).
+Status: done (M9), in `crates/vvorkflow-server/src/endpoint.rs` and `crates/vvorkflow-server/src/router.rs`, which the app core uses for each request.
 
 ## Terminal sessions
 
@@ -407,8 +407,7 @@ Kill (menu) / end of the shell ──► the session ends
 Status: the sessions of the engine are done (M4), in `crates/vvorkflow-engine/src/session.rs`, with the methods, the frames, the events, and `shutdown` with `force`.\
 The screen state is done, in `crates/vvorkflow-engine/src/terminal/`: the engine reads the output as xterm.js 6.0.0 reads it, with the options of the web UI, and also wraps the long lines again as xterm.js does at a change of the size.\
 The terminal tabs show the real sessions: New terminal on the Welcome tab (`mod+Shift+T`) starts a session in the first open worktree, a closed tab detaches, a tab that stays hidden for 5 minutes drops its terminal, and Kill in the menu of a terminal tab ends the session.\
-A refusal of `shutdown` shows as the error of the engine on the Welcome tab (`otherEngine`), with the action Stop other engine, which asks first and then sends `shutdown` with `force` from the app core.\
-M9 takes this action away: the app then uses the sessions of the other engine ([Engine versions](#engine-versions)).
+The app uses the sessions of an engine of another version, and stops it only when it has no session ([Engine versions](#engine-versions)).
 
 ## Files
 

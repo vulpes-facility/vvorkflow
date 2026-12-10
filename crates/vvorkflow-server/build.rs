@@ -1,0 +1,30 @@
+//! Gives the crate the version of the release of vvorkflow, which names the
+//! endpoint of the engine (`docs/architecture.md`, "Engine versions").
+//!
+//! release-please writes the version of each release to the configuration of
+//! Tauri, so the engine process and the app core, which both build this
+//! crate, read the same version. Outside the repository, the version of this
+//! crate takes its place.
+
+use std::path::Path;
+
+fn main() {
+    let config =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../apps/desktop/src-tauri/tauri.conf.json");
+    println!("cargo:rerun-if-changed={}", config.display());
+    let version = std::fs::read_to_string(&config)
+        .ok()
+        .and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok())
+        .and_then(|config| config["version"].as_str().map(str::to_owned))
+        .unwrap_or_else(|| env!("CARGO_PKG_VERSION").to_owned());
+    // The version is part of a file name in the folder of the endpoint.
+    assert!(
+        !version.is_empty()
+            && version.len() <= 20
+            && version
+                .chars()
+                .all(|char| char.is_ascii_alphanumeric() || matches!(char, '.' | '-' | '+')),
+        "the version {version:?} is not a plain name"
+    );
+    println!("cargo:rustc-env=VVORKFLOW_ENGINE_VERSION={version}");
+}

@@ -1,7 +1,10 @@
 //! Where the engine process listens: a Unix socket in a folder that only the
 //! user can open, or a named pipe on Windows, with a lock file and a log file
-//! in the same folder. Both sides check that the other side runs as the same
-//! user before a request goes over the connection.
+//! in the same folder. The names of these files carry the version of the
+//! engine, so that the engines of two versions listen in the same folder at
+//! the same time (`docs/architecture.md`, "Engine versions"). Both sides check
+//! that the other side runs as the same user before a request goes over the
+//! connection.
 
 use std::fs::File;
 use std::io;
@@ -11,10 +14,17 @@ use std::path::{Path, PathBuf};
 /// listens on its endpoint.
 pub(crate) const BUSY: &str = "Another engine already listens in";
 
+/// The start of the names of the files of an engine from before the names
+/// with a version.
+const UNVERSIONED: &str = "engine";
+
 /// The local endpoint of one engine process.
 #[derive(Clone, Debug)]
 pub struct Endpoint {
     folder: PathBuf,
+    /// The start of the names of the files of the engine: `engine-<version>`,
+    /// or `engine` for an engine from before the names with a version.
+    name: String,
 }
 
 /// The stream of one connection that the engine accepts.
@@ -41,10 +51,12 @@ impl Endpoint {
         #[cfg(unix)]
         {
             let runtime = std::env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from);
+            let socket = format!("engine-{}.sock", crate::ENGINE_VERSION);
             Ok(Endpoint::in_folder(unix_folder(
                 runtime,
                 std::env::temp_dir(),
                 effective_user(),
+                &socket,
             )))
         }
         #[cfg(windows)]
@@ -57,9 +69,32 @@ impl Endpoint {
         }
     }
 
-    /// An endpoint in a folder that the caller picks, for example for a test.
+    /// The endpoint of the engine of this version in a folder that the caller
+    /// picks, for example for a test.
     pub fn in_folder(folder: PathBuf) -> Endpoint {
-        Endpoint { folder }
+        Endpoint {
+            folder,
+            name: format!("engine-{}", crate::ENGINE_VERSION),
+        }
+    }
+
+    /// The endpoint of the engine of `version` in the same folder.
+    #[must_use]
+    pub fn of_version(&self, version: &str) -> Endpoint {
+        Endpoint {
+            folder: self.folder.clone(),
+            name: format!("engine-{version}"),
+        }
+    }
+
+    /// The endpoint of an engine from before the names with a version, in the
+    /// same folder: `engine.lock`, `engine.sock`, and `engine.pipe`.
+    #[must_use]
+    pub fn unversioned(&self) -> Endpoint {
+        Endpoint {
+            folder: self.folder.clone(),
+            name: UNVERSIONED.to_owned(),
+        }
     }
 
     /// The folder of the endpoint.
@@ -67,10 +102,55 @@ impl Endpoint {
         &self.folder
     }
 
+    /// The start of the names of the files of the engine, which tells the
+    /// engines of a folder apart.
+    pub fn name(&self) -> &str {
+        &self.name
+    }
+
+    /// The endpoints of the engines of the other versions in the folder: each
+    /// one with a socket on Unix, or a pipe file on Windows, in name order.
+    /// An engine that stopped can leave its socket, so a caller connects to
+    /// know which ones listen.
+    ///
+    /// Returns no endpoint when the folder does not exist, and fails when
+    /// [`Endpoint::check`] refuses it.
+    pub fn others(&self) -> io::Result<Vec<Endpoint>> {
+        let folder = match self.check() {
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
+            other => other?,
+        };
+        let extension = if cfg!(windows) { ".pipe" } else { ".sock" };
+        let mut found = Vec::new();
+        for entry in std::fs::read_dir(folder)? {
+            let file = entry?.file_name();
+            let Some(name) = file.to_str().and_then(|name| name.strip_suffix(extension)) else {
+                continue;
+            };
+            let versioned = name
+                .strip_prefix("engine-")
+                .is_some_and(|version| !version.is_empty() && version.chars().all(plain));
+            if name != self.name && (versioned || name == UNVERSIONED) {
+                found.push(Endpoint {
+                    folder: self.folder.clone(),
+                    name: name.to_owned(),
+                });
+            }
+        }
+        found.sort_by(|left, right| left.name.cmp(&right.name));
+        Ok(found)
+    }
+
+    /// The path of a file of this engine, such as its log or its lock, in the
+    /// folder that [`Endpoint::check`] gives.
+    fn file(&self, extension: &str) -> io::Result<PathBuf> {
+        Ok(self.check()?.join(format!("{}.{extension}", self.name)))
+    }
+
     /// The log of the engine process, which the app reads when the process
     /// stops at start, in the folder that [`Endpoint::check`] gives.
     pub fn log(&self) -> io::Result<PathBuf> {
-        Ok(self.check()?.join("engine.log"))
+        self.file("log")
     }
 
     /// Makes the folder when it does not exist, then checks it.
@@ -135,17 +215,18 @@ impl Endpoint {
         }
     }
 
-    /// Takes the lock of the endpoint, so that only one engine listens on it.
+    /// Takes the lock of the endpoint, so that only one engine of this
+    /// version listens in the folder.
     ///
     /// Returns the lock, which the process keeps until it stops. Refuses when
     /// another engine holds it.
     pub fn lock(&self) -> Result<File, String> {
-        self.try_lock("engine.lock")?
+        self.try_lock(&format!("{}.lock", self.name))?
             .ok_or_else(|| format!("{BUSY} {}.", self.folder.display()))
     }
 
-    /// Takes the turn of the endpoint, so that only one app at a time starts
-    /// or replaces its engine.
+    /// Takes the turn of the folder, which the apps of all versions share, so
+    /// that only one app at a time starts an engine.
     ///
     /// Returns the turn, which ends when the caller drops it, or `None` while
     /// another app holds it.
@@ -179,7 +260,7 @@ impl Endpoint {
     pub fn bind(&self) -> io::Result<Listener> {
         #[cfg(unix)]
         {
-            let socket = self.check()?.join("engine.sock");
+            let socket = self.file("sock")?;
             match std::fs::remove_file(&socket) {
                 Ok(()) => {}
                 Err(error) if error.kind() == io::ErrorKind::NotFound => {}
@@ -196,7 +277,7 @@ impl Endpoint {
             let next = pipe::instance(&pipe, true)?;
             // Only the user can read the folder, so no other user learns the
             // name of the pipe.
-            let file = self.check()?.join("engine.pipe");
+            let file = self.file("pipe")?;
             std::fs::write(&file, format!("{pipe}\n{}\n", std::process::id()))?;
             Ok(Listener { pipe, next, file })
         }
@@ -211,7 +292,7 @@ impl Endpoint {
     pub async fn connect(&self) -> io::Result<ClientStream> {
         #[cfg(unix)]
         {
-            let socket = self.check()?.join("engine.sock");
+            let socket = self.file("sock")?;
             let stream = tokio::net::UnixStream::connect(socket).await?;
             if stream.peer_cred()?.uid() != effective_user() {
                 return Err(io::Error::new(
@@ -223,7 +304,7 @@ impl Endpoint {
         }
         #[cfg(windows)]
         {
-            let text = std::fs::read_to_string(self.check()?.join("engine.pipe"))?;
+            let text = std::fs::read_to_string(self.file("pipe")?)?;
             let mut lines = text.lines();
             let (Some(name), Some(Ok(engine))) =
                 (lines.next(), lines.next().map(str::parse::<u32>))
@@ -350,10 +431,11 @@ fn effective_user() -> u32 {
 const MAX_SOCKET_PATH: usize = 100;
 
 /// The folder of the endpoint of a user on Unix: the first candidate where
-/// the path of the socket is short enough. The temporary folder of macOS, for
-/// example, is long.
+/// the path of the socket `socket` is short enough. The temporary folder of
+/// macOS, for example, is long. The engines of the versions so far pick the
+/// same folder there, because their socket names are short.
 #[cfg(unix)]
-fn unix_folder(runtime: Option<PathBuf>, temp: PathBuf, user: u32) -> PathBuf {
+fn unix_folder(runtime: Option<PathBuf>, temp: PathBuf, user: u32, socket: &str) -> PathBuf {
     let name = format!("vvorkflow-{user}");
     let last = Path::new("/tmp").join(&name);
     runtime
@@ -361,7 +443,7 @@ fn unix_folder(runtime: Option<PathBuf>, temp: PathBuf, user: u32) -> PathBuf {
         .map(|path| path.join("vvorkflow"))
         .into_iter()
         .chain([temp.join(&name)])
-        .find(|folder| socket_fits(folder))
+        .find(|folder| socket_fits(folder, socket))
         .unwrap_or(last)
 }
 
@@ -369,14 +451,19 @@ fn unix_folder(runtime: Option<PathBuf>, temp: PathBuf, user: u32) -> PathBuf {
 /// uses it: with the canonical path of the parent, which can be longer than a
 /// short link to it.
 #[cfg(unix)]
-fn socket_fits(folder: &Path) -> bool {
+fn socket_fits(folder: &Path, socket: &str) -> bool {
     let canonical = match (folder.parent(), folder.file_name()) {
         (Some(parent), Some(name)) => parent
             .canonicalize()
             .map_or_else(|_| folder.to_path_buf(), |parent| parent.join(name)),
         _ => folder.to_path_buf(),
     };
-    canonical.join("engine.sock").as_os_str().len() <= MAX_SOCKET_PATH
+    canonical.join(socket).as_os_str().len() <= MAX_SOCKET_PATH
+}
+
+/// Whether a character can be part of a version in a file name.
+fn plain(char: char) -> bool {
+    char.is_ascii_alphanumeric() || matches!(char, '.' | '-' | '+')
 }
 
 /// The named pipe of Windows: a random name, a security descriptor that lets
@@ -559,20 +646,21 @@ mod tests {
         let long = PathBuf::from(format!("/{}", "a".repeat(100)));
         let run = Some(PathBuf::from("/run/user/1000"));
         let tmp = PathBuf::from("/var/tmp");
+        let socket = "engine-0.3.0.sock";
         assert_eq!(
-            unix_folder(run.clone(), tmp.clone(), 1000),
+            unix_folder(run.clone(), tmp.clone(), 1000, socket),
             PathBuf::from("/run/user/1000/vvorkflow")
         );
         assert_eq!(
-            unix_folder(Some("relative".into()), tmp.clone(), 1000),
+            unix_folder(Some("relative".into()), tmp.clone(), 1000, socket),
             PathBuf::from("/var/tmp/vvorkflow-1000")
         );
         assert_eq!(
-            unix_folder(Some(long.clone()), tmp, 1000),
+            unix_folder(Some(long.clone()), tmp, 1000, socket),
             PathBuf::from("/var/tmp/vvorkflow-1000")
         );
         assert_eq!(
-            unix_folder(None, long, 1000),
+            unix_folder(None, long, 1000, socket),
             PathBuf::from("/tmp/vvorkflow-1000")
         );
     }
@@ -606,7 +694,7 @@ mod tests {
         std::os::unix::fs::symlink(&long, &link).unwrap();
         let tmp = PathBuf::from("/var/tmp");
         assert_eq!(
-            unix_folder(Some(link), tmp, 1000),
+            unix_folder(Some(link), tmp, 1000, "engine-0.3.0.sock"),
             PathBuf::from("/var/tmp/vvorkflow-1000")
         );
     }

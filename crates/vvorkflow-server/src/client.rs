@@ -1,8 +1,8 @@
 //! The client of the engine process, for the app core: it connects to the
-//! engine of an endpoint, starts one when none listens, replaces an engine of
-//! another protocol version, and matches each answer to its request by id.
-//! It also connects to a remote engine through an SSH tunnel, with its token,
-//! and never starts, stops, or replaces that engine.
+//! engine of an endpoint, starts one when none listens, and matches each
+//! answer to its request by id. It also connects to the engine of another
+//! version, only for its sessions, and to a remote engine through an SSH
+//! tunnel, with its token; it never starts either of them.
 //! It passes each event and each binary frame of the engine on to the stream
 //! of the web UI, in the order of the connection, and stops to read while the
 //! web UI did not take 1 MiB of them (`docs/architecture.md`, "Protocol").
@@ -27,8 +27,8 @@ use tokio_tungstenite::tungstenite::http::StatusCode;
 use tokio_tungstenite::tungstenite::http::header::AUTHORIZATION;
 use tokio_tungstenite::tungstenite::protocol::WebSocketConfig;
 use vvorkflow_protocol::{
-    ClientMessage, ConnectionClosed, EngineError, ErrorCode, Event, Frame, Hello,
-    MAX_OPEN_REQUESTS, PROTOCOL_VERSION, Request, ServerMessage, Shutdown,
+    ClientMessage, ConnectionClosed, EngineError, ErrorCode, Event, FIRST_SESSION_PROTOCOL, Frame,
+    Hello, MAX_OPEN_REQUESTS, PROTOCOL_VERSION, Request, ServerMessage, Shutdown,
 };
 
 use crate::endpoint::BUSY;
@@ -65,9 +65,9 @@ const MAX_ENGINE_MESSAGE: usize = 33 * 1024 * 1024;
 type Sink = Arc<dyn Fn(Vec<u8>) + Send + Sync>;
 
 /// The stream to the web UI, and the bytes on it that the web UI did not
-/// take yet.
+/// take yet. The clients of a router share one.
 #[derive(Default)]
-struct Flow {
+pub(crate) struct Flow {
     sink: Mutex<Option<Sink>>,
     unread: AtomicUsize,
     room: Notify,
@@ -79,6 +79,26 @@ impl Flow {
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
             .clone()
+    }
+
+    /// Sets the stream of the web UI, which starts with no bytes to take.
+    pub(crate) fn stream(&self, sink: Sink) {
+        *self
+            .sink
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(sink);
+        self.unread.store(0, Ordering::Release);
+        self.room.notify_waiters();
+    }
+
+    /// Takes away `bytes` that the web UI took.
+    pub(crate) fn ack(&self, bytes: usize) {
+        let _ = self
+            .unread
+            .try_update(Ordering::AcqRel, Ordering::Acquire, |unread| {
+                Some(unread.saturating_sub(bytes))
+            });
+        self.room.notify_waiters();
     }
 
     /// Passes bytes on, and counts them until the web UI takes them.
@@ -132,6 +152,15 @@ impl Relay {
                 .pass(serde_json::to_vec(&event).unwrap_or_default());
         }
     }
+
+    /// Ends the relay with no `connection.closed`: the connection closes on
+    /// purpose, with no session of the web UI on it.
+    fn silence(&self) {
+        *self
+            .closed
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) = true;
+    }
 }
 
 /// The requests of a connection that wait for an answer, and whether the
@@ -171,6 +200,9 @@ enum Target {
         endpoint: Endpoint,
         program: Box<dyn Fn() -> Command + Send + Sync>,
     },
+    /// The engine of another version on this computer, which the client
+    /// never starts, and uses only for its sessions.
+    Other { endpoint: Endpoint },
     /// A remote engine, at the address where an SSH tunnel starts.
     Remote { address: String, token: Token },
 }
@@ -186,12 +218,25 @@ struct Connection {
     writer: JoinHandle<()>,
 }
 
+/// How a client reaches the engine of another version.
+pub(crate) enum Reach {
+    /// The client has a connection.
+    Ready,
+    /// No engine listens.
+    Absent,
+    /// The engine takes no protocol version of this client, such as an
+    /// engine of a later version.
+    NoProtocol,
+    /// The connection failed for another reason.
+    Failed,
+}
+
 /// Why a connection did not open.
 enum Refused {
     /// No engine listens on the endpoint, or the engine stopped while the
     /// connection opened, for example at the end of its idle time.
     Absent,
-    /// The engine uses another protocol version.
+    /// The engine takes no protocol version of this client.
     OtherVersion,
     Failed(EngineError),
 }
@@ -204,26 +249,43 @@ impl EngineClient {
         endpoint: Endpoint,
         program: impl Fn() -> Command + Send + Sync + 'static,
     ) -> EngineClient {
-        EngineClient::to(Target::Local {
-            endpoint,
-            program: Box::new(program),
-        })
+        EngineClient::to(
+            Target::Local {
+                endpoint,
+                program: Box::new(program),
+            },
+            Arc::default(),
+        )
     }
 
     /// A client of a remote engine (`docs/architecture.md`, "Remote access"):
     /// it connects to `address`, a host and a port where an SSH tunnel starts,
     /// and sends `token` in the handshake.
     pub fn remote(address: String, token: Token) -> EngineClient {
-        EngineClient::to(Target::Remote { address, token })
+        EngineClient::to(Target::Remote { address, token }, Arc::default())
     }
 
-    fn to(target: Target) -> EngineClient {
+    /// A client of the engine of another version on `endpoint`, which says
+    /// `hello` with each protocol version of this client down to
+    /// [`FIRST_SESSION_PROTOCOL`], and passes its events and frames on to
+    /// `flow`.
+    pub(crate) fn other(endpoint: Endpoint, flow: Arc<Flow>) -> EngineClient {
+        EngineClient::to(Target::Other { endpoint }, flow)
+    }
+
+    /// The same client, with the stream `flow` of a router.
+    pub(crate) fn sharing(mut self, flow: Arc<Flow>) -> EngineClient {
+        self.flow = flow;
+        self
+    }
+
+    fn to(target: Target, flow: Arc<Flow>) -> EngineClient {
         EngineClient {
             target,
             connection: tokio::sync::Mutex::new(None),
             open: Arc::new(Semaphore::new(MAX_OPEN_REQUESTS)),
             start: START,
-            flow: Arc::default(),
+            flow,
         }
     }
 
@@ -233,25 +295,13 @@ impl EngineClient {
     /// apart: `{` starts an event. A new stream replaces the last one, and
     /// starts with no bytes to take.
     pub fn stream(&self, sink: impl Fn(Vec<u8>) + Send + Sync + 'static) {
-        *self
-            .flow
-            .sink
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(Arc::new(sink));
-        self.flow.unread.store(0, Ordering::Release);
-        self.flow.room.notify_waiters();
+        self.flow.stream(Arc::new(sink));
     }
 
     /// Tells the client that the web UI took `bytes` of the stream: of the
     /// frames that its terminal wrote, and of the events that it noted.
     pub fn ack(&self, bytes: usize) {
-        let _ = self
-            .flow
-            .unread
-            .try_update(Ordering::AcqRel, Ordering::Acquire, |unread| {
-                Some(unread.saturating_sub(bytes))
-            });
-        self.flow.room.notify_waiters();
+        self.flow.ack(bytes);
     }
 
     /// The same client with another time that a new engine process has to
@@ -262,37 +312,60 @@ impl EngineClient {
         self
     }
 
-    /// Stops the engine of another protocol version that does not stop
-    /// because it has terminal sessions (`otherEngine`): its sessions end, and
-    /// the next request starts the engine of this app. The user decides it,
-    /// because the programs in those sessions end too.
-    ///
-    /// Leaves an engine of this version, which another app can start in the
-    /// meantime, and does nothing when no engine listens.
-    pub async fn stop_other_engine(&self) -> Result<(), EngineError> {
-        self.local()?;
-        let _turn = self.turn().await?;
-        let found = tokio::time::timeout(ANSWER, self.say_hello())
-            .await
-            .unwrap_or_else(|_| {
-                Err(Refused::Failed(refused(
-                    "The engine does not answer.".to_owned(),
-                )))
-            });
-        match found {
-            Ok(_) | Err(Refused::Absent) => Ok(()),
-            Err(Refused::Failed(error)) => Err(error),
-            Err(Refused::OtherVersion) => self.shutdown_other(true).await,
+    /// Opens the connection to the engine of another version, when it has
+    /// none, and tells how that went.
+    pub(crate) async fn reach(&self) -> Reach {
+        let mut slot = self.connection.lock().await;
+        if slot
+            .as_ref()
+            .is_some_and(|connection| !connection.is_gone())
+        {
+            return Reach::Ready;
         }
+        match self.open().await {
+            Ok(connection) => {
+                *slot = Some(connection);
+                Reach::Ready
+            }
+            Err(Refused::Absent) => Reach::Absent,
+            Err(Refused::OtherVersion) => Reach::NoProtocol,
+            Err(Refused::Failed(_)) => Reach::Failed,
+        }
+    }
+
+    /// Closes the connection with no `connection.closed` on the stream, for
+    /// an engine that has no session of the web UI.
+    pub(crate) async fn close_quietly(&self) {
+        if let Some(connection) = self.connection.lock().await.take() {
+            connection.relay.silence();
+        }
+    }
+
+    /// Sends `shutdown` without `force` to the engine of another version, on
+    /// a connection of its own, before `hello`, so that it stops when it has
+    /// no session (`docs/architecture.md`, "Engine versions").
+    ///
+    /// Returns whether the engine stops: an engine with a session refuses.
+    pub(crate) async fn stop_when_idle(&self) -> bool {
+        let answer = tokio::time::timeout(ANSWER, async {
+            let mut socket = self.handshake().await.ok()?;
+            let shutdown = ClientMessage {
+                id: 0,
+                request: Request::Shutdown(Shutdown::default()),
+            };
+            send(&mut socket, &shutdown).await.ok()?;
+            receive(&mut socket).await
+        })
+        .await;
+        matches!(answer, Ok(Some(ServerMessage::Result { .. })))
     }
 
     /// Sends one request to the engine, and waits for its answer.
     ///
-    /// Returns the JSON value of the answer. Returns the error of the engine;
-    /// `otherEngine` while an engine of another version has terminal sessions
-    /// and does not stop; or `failedPrecondition` when no engine can start or
-    /// the engine stops before it answers. A request that the engine did not
-    /// answer is not sent again.
+    /// Returns the JSON value of the answer. Returns the error of the engine,
+    /// or `failedPrecondition` when no engine can start or the engine stops
+    /// before it answers. A request that the engine did not answer is not
+    /// sent again.
     pub async fn request(&self, request: Request) -> Result<Value, EngineError> {
         let place = Arc::clone(&self.open)
             .acquire_owned()
@@ -349,31 +422,51 @@ impl EngineClient {
 
     /// Opens a connection: to the engine that listens, or to a new one.
     async fn establish(&self) -> Result<Connection, EngineError> {
-        if let Target::Remote { address, .. } = &self.target {
-            return self.open().await.map_err(|refusal| match refusal {
-                Refused::Failed(error) => error,
-                Refused::Absent => refused(format!(
-                    "No engine answers at {address}: open the SSH tunnel, and start the engine with remote access."
-                )),
-                Refused::OtherVersion => refused(
-                    "The remote engine uses another protocol version: update vvorkflow-server on that machine."
-                        .to_owned(),
-                ),
-            });
+        match &self.target {
+            Target::Remote { address, .. } => {
+                return self.open().await.map_err(|refusal| match refusal {
+                    Refused::Failed(error) => error,
+                    Refused::Absent => refused(format!(
+                        "No engine answers at {address}: open the SSH tunnel, and start the engine with remote access."
+                    )),
+                    Refused::OtherVersion => refused(
+                        "The remote engine uses another protocol version: update vvorkflow-server on that machine."
+                            .to_owned(),
+                    ),
+                });
+            }
+            Target::Other { endpoint } => {
+                return self.open().await.map_err(|refusal| match refusal {
+                    Refused::Failed(error) => error,
+                    Refused::Absent => refused(format!("The engine {} stopped.", endpoint.name())),
+                    Refused::OtherVersion => refused(format!(
+                        "The engine {} takes no protocol version of this app.",
+                        endpoint.name()
+                    )),
+                });
+            }
+            Target::Local { .. } => {}
         }
+        let other_version = || {
+            refused(
+                "An engine of another protocol version listens on the endpoint of this version."
+                    .to_owned(),
+            )
+        };
         match self.open().await {
             Ok(connection) => return Ok(connection),
             Err(Refused::Failed(error)) => return Err(error),
-            Err(Refused::Absent | Refused::OtherVersion) => {}
+            Err(Refused::OtherVersion) => return Err(other_version()),
+            Err(Refused::Absent) => {}
         }
-        // Another app can start or replace the engine while this one waits
-        // for its turn: ask again, and never stop the engine of that app.
+        // Another app can start the engine while this one waits for its
+        // turn: ask again, and use the engine of that app.
         let _turn = self.turn().await?;
         match self.open().await {
             Ok(connection) => return Ok(connection),
             Err(Refused::Failed(error)) => return Err(error),
+            Err(Refused::OtherVersion) => return Err(other_version()),
             Err(Refused::Absent) => {}
-            Err(Refused::OtherVersion) => self.shutdown_other(false).await?,
         }
         self.start().await?;
         match self.open().await {
@@ -385,7 +478,7 @@ impl EngineClient {
         }
     }
 
-    /// Waits for the turn of this app to start or to replace the engine.
+    /// Waits for the turn of this app to start the engine.
     async fn turn(&self) -> Result<File, EngineError> {
         let (endpoint, _) = self.local()?;
         endpoint.prepare().map_err(refused)?;
@@ -420,32 +513,39 @@ impl EngineClient {
         Ok(Connection::run(socket, Arc::clone(&self.flow)))
     }
 
-    /// Connects, and says `hello`: the socket of an engine of this version.
+    /// Connects, and says `hello`: the socket of an engine that takes a
+    /// protocol version of this client. The engine of this version takes
+    /// [`PROTOCOL_VERSION`]; the engine of another version can take an
+    /// earlier one, down to [`FIRST_SESSION_PROTOCOL`], because its session
+    /// requests keep their shape. An engine closes the connection after it
+    /// refuses a version, so each version gets a new connection.
     async fn say_hello(&self) -> Result<Socket, Refused> {
-        let mut socket = self.handshake().await?;
-        let hello = ClientMessage {
-            id: 0,
-            request: Request::Hello(Hello {
-                protocol: PROTOCOL_VERSION,
-            }),
+        let lowest = if matches!(self.target, Target::Other { .. }) {
+            FIRST_SESSION_PROTOCOL
+        } else {
+            PROTOCOL_VERSION
         };
-        // An engine at the end of its idle time can close the connection at
-        // once: then it is absent, and the client starts a new one.
-        send(&mut socket, &hello)
-            .await
-            .map_err(|_| Refused::Absent)?;
-        match receive(&mut socket).await {
-            Some(ServerMessage::Result { .. }) => {}
-            Some(ServerMessage::Error { error, .. })
-                if error.code == ErrorCode::FailedPrecondition =>
-            {
-                return Err(Refused::OtherVersion);
+        for protocol in (lowest..=PROTOCOL_VERSION).rev() {
+            let mut socket = self.handshake().await?;
+            let hello = ClientMessage {
+                id: 0,
+                request: Request::Hello(Hello { protocol }),
+            };
+            // An engine at the end of its idle time can close the connection
+            // at once: then it is absent, and the client starts a new one.
+            send(&mut socket, &hello)
+                .await
+                .map_err(|_| Refused::Absent)?;
+            match receive(&mut socket).await {
+                Some(ServerMessage::Result { .. }) => return Ok(socket),
+                Some(ServerMessage::Error { error, .. })
+                    if error.code == ErrorCode::FailedPrecondition => {}
+                Some(ServerMessage::Error { error, .. }) => return Err(Refused::Failed(error)),
+                // The engine left while the connection opened.
+                None => return Err(Refused::Absent),
             }
-            Some(ServerMessage::Error { error, .. }) => return Err(Refused::Failed(error)),
-            // The engine left while the connection opened.
-            None => return Err(Refused::Absent),
         }
-        Ok(socket)
+        Err(Refused::OtherVersion)
     }
 
     async fn handshake(&self) -> Result<Socket, Refused> {
@@ -460,7 +560,7 @@ impl EngineClient {
             _ => Refused::Failed(lost(error)),
         };
         let (stream, request): (Box<dyn Transport>, _) = match &self.target {
-            Target::Local { endpoint, .. } => {
+            Target::Local { endpoint, .. } | Target::Other { endpoint } => {
                 let stream = endpoint.connect().await.map_err(absent)?;
                 (Box::new(stream), "ws://localhost/".into_client_request())
             }
@@ -497,55 +597,16 @@ impl EngineClient {
             })
     }
 
-    /// The endpoint and the program of a local engine. Refuses a remote
-    /// engine, which the app never starts, stops, or replaces.
+    /// The endpoint and the program of the engine of this version. Refuses
+    /// the engine of another version and a remote engine, which the app never
+    /// starts.
     fn local(&self) -> Result<(&Endpoint, &(dyn Fn() -> Command + Send + Sync)), EngineError> {
         match &self.target {
             Target::Local { endpoint, program } => Ok((endpoint, program.as_ref())),
-            Target::Remote { .. } => Err(refused(
-                "The app does not start, stop, or replace a remote engine.".to_owned(),
+            Target::Other { .. } | Target::Remote { .. } => Err(refused(
+                "The app starts only the engine of its own version.".to_owned(),
             )),
         }
-    }
-
-    /// Stops an engine of another protocol version with `shutdown`, which
-    /// every version understands, and waits until it no longer listens.
-    ///
-    /// Without `force`, an engine with terminal sessions refuses: then this
-    /// fails with `otherEngine` and the message of that engine, the app starts
-    /// no engine, and the user decides. With `force`, that engine ends its
-    /// sessions, and then stops.
-    async fn shutdown_other(&self, force: bool) -> Result<(), EngineError> {
-        let answer = tokio::time::timeout(ANSWER, async {
-            let mut socket = self.handshake().await.ok()?;
-            let shutdown = ClientMessage {
-                id: 0,
-                request: Request::Shutdown(Shutdown {
-                    force: force.then_some(true),
-                }),
-            };
-            send(&mut socket, &shutdown).await.ok()?;
-            receive(&mut socket).await
-        })
-        .await;
-        if let Ok(Some(ServerMessage::Error { error, .. })) = answer {
-            return Err(if force {
-                error
-            } else {
-                EngineError {
-                    code: ErrorCode::OtherEngine,
-                    message: error.message,
-                }
-            });
-        }
-        let (endpoint, _) = self.local()?;
-        for _ in 0..100 {
-            if endpoint.connect().await.is_err() {
-                return Ok(());
-            }
-            tokio::time::sleep(Duration::from_millis(20)).await;
-        }
-        Ok(())
     }
 
     /// Starts an engine process, detached from the app, with its stderr in

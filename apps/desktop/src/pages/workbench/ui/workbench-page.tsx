@@ -39,7 +39,6 @@ import { ExplorerView } from './explorer/explorer-view'
 import type { EditorTabParams } from './editor-area/editor-tab'
 import { SideBar } from './side-bar/side-bar'
 import { NameDialog } from './name-dialog/name-dialog'
-import { StopEngineDialog } from './stop-engine/stop-engine-dialog'
 import { EnginesDialog } from './engines/engines-dialog'
 import { SearchView } from './search/search-view'
 import { SettingsView } from './settings/settings-view'
@@ -179,12 +178,6 @@ interface WorkbenchPageProps {
   onOpenExternalTerminal?: (folder?: string) => void
   /** Ends a terminal session, as the close of a terminal window does. */
   onKillTerminal?: (sessionId: string) => void
-  /**
-   * Stops the engine of another version that keeps the engine of this app
-   * from starting, which ends its terminal sessions. The Welcome tab shows
-   * it as an action, which asks first.
-   */
-  onStopOtherEngine?: () => Promise<void>
   onOpenProject?: (project: WelcomeProject) => void
   onOpenSettings?: () => void
 }
@@ -196,7 +189,6 @@ interface WorkbenchPageProps {
 const PageProps = createContext<
   | (WorkbenchPageProps & {
       onNewProject?: () => void
-      askStopOtherEngine?: () => void
       terminalScreenReader: boolean
     })
   | null
@@ -254,10 +246,6 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
         },
       ]
     : []
-  const [stopEngineOpen, setStopEngineOpen] = useState(false)
-  const askStopOtherEngine = props.onStopOtherEngine
-    ? () => setStopEngineOpen(true)
-    : undefined
   const onNewProject = onCreateProject
     ? () => setNewProjectOpen(true)
     : undefined
@@ -324,11 +312,6 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
       'engines',
       'Engines…',
       props.engines && (() => setEnginesOpen(true)),
-    ),
-    ...command(
-      'stop-other-engine',
-      'Stop other engine…',
-      props.engineError ? askStopOtherEngine : undefined,
     ),
     ...command(
       'new-browser-tab',
@@ -554,7 +537,6 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
       value={{
         ...props,
         onNewProject,
-        askStopOtherEngine,
         terminalScreenReader: settings.data?.terminalScreenReader ?? false,
       }}
     >
@@ -695,14 +677,6 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
                   source={engines}
                 />
               )}
-              {props.onStopOtherEngine && (
-                <StopEngineDialog
-                  open={stopEngineOpen}
-                  onOpenChange={setStopEngineOpen}
-                  message={props.engineError}
-                  onStop={props.onStopOtherEngine}
-                />
-              )}
             </TooltipProvider>
             <UnsavedDialog
               request={closeRequest}
@@ -726,7 +700,6 @@ function WelcomePanel() {
       onNewProject={props.onNewProject}
       onOpenFolder={props.onOpenFolder}
       onNewTerminal={props.onNewTerminal}
-      onStopOtherEngine={props.askStopOtherEngine}
       onAddWorktree={props.onAddWorktree}
       onOpenProject={props.onOpenProject}
       commandPaletteShortcut={COMMAND_PALETTE_SHORTCUT}

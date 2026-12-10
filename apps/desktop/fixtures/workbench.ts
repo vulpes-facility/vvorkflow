@@ -26,20 +26,6 @@ export const refuseProject = fn((name: string, _signal: AbortSignal) =>
   Promise.reject<void>(new Error(`${name} is in the projects root already.`)),
 )
 
-/** The refusal of an engine of another version that has terminal sessions. */
-export const otherEngineMessage =
-  'The engine has 2 terminal sessions: close them, or stop the engine and end them.'
-
-/** Stops the other engine after a moment, as the app core does. */
-export const stopOtherEngine = fn(
-  () => new Promise<void>((resolve) => setTimeout(resolve, 300)),
-)
-
-/** An engine of another version that does not stop. */
-export const failToStopOtherEngine = fn(() =>
-  Promise.reject<void>(new Error('The engine does not answer.')),
-)
-
 export const windowContext: WindowContext = {
   project: 'vvorkflow',
   branch: 'feat/terminal-tabs',

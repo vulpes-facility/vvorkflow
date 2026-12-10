@@ -34,7 +34,6 @@ export {
   searchText,
   showFile,
   startupFolders,
-  stopOtherEngine,
   watchWorktree,
   writeFile,
   writeSession,

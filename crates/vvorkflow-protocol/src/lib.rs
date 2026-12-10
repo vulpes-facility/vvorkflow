@@ -12,6 +12,12 @@ use serde::{Deserialize, Serialize};
 /// client or engine cannot read, also a new method.
 pub const PROTOCOL_VERSION: u32 = 4;
 
+/// The first protocol version whose session requests, frames, and session
+/// events keep their shape in each later version, so that an app can use the
+/// sessions of an engine of an earlier version (`docs/architecture.md`,
+/// "Engine versions").
+pub const FIRST_SESSION_PROTOCOL: u32 = 4;
+
 /// A request to the engine: its method, and its params.
 #[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "method", content = "params")]
@@ -684,11 +690,8 @@ pub struct EngineError {
 /// example git is missing; `conflict`, the state is not the state that the
 /// client read, for example a file changed after its read; `notText`, the
 /// file is not text; `tooLarge`, the file is larger than the limit of the
-/// request; `otherEngine`, an engine of another protocol version has
-/// terminal sessions and does not stop, so the app starts no engine until the
-/// user stops that one (only the app core answers it). The variants have no
-/// doc comments of their own, so that the schema keeps them as one plain
-/// enum.
+/// request. The variants have no doc comments of their own, so that the
+/// schema keeps them as one plain enum.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub enum ErrorCode {
@@ -699,7 +702,6 @@ pub enum ErrorCode {
     Conflict,
     NotText,
     TooLarge,
-    OtherEngine,
 }
 
 /// The JSON Schema of each type that the web UI sends or reads, in one document,
