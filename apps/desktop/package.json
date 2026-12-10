@@ -16,7 +16,8 @@
     "test": "vitest run --passWithNoTests && cargo test --manifest-path src-tauri/Cargo.toml --workspace --locked",
     "storybook": "storybook dev -p 6006",
     "build-storybook": "storybook build",
-    "screens": "storybook build --quiet -o storybook-static && playwright test"
+    "screens": "storybook build --quiet -o storybook-static && playwright test",
+    "test:app": "node --test e2e-app/*.test.ts"
   },
   "dependencies": {
     "@base-ui/react": "^1.9.0",
