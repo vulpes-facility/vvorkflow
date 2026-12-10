@@ -33,6 +33,24 @@ export interface ExternalTerminalApp {
   default: boolean
 }
 
+/**
+ * A layer of the settings under the app: the current workspace, or a project
+ * of it (`docs/architecture.md`, "Tools", "Settings"). Only the terminal
+ * profile has layers.
+ */
+export interface SettingsLayer {
+  id: string
+  /** The name of its control, such as `Workspace vvorkflow`. */
+  label: string
+  /**
+   * The terminal profile of the layer, or `null` when the layer leaves it to
+   * the layer above.
+   */
+  terminalProfile: string | null
+  /** Keeps a new terminal profile of the layer. Rejects with the reason. */
+  setTerminalProfile: (profile: string | null) => Promise<void>
+}
+
 /** Where the settings stay, such as the app core. */
 export interface SettingsSource {
   read: () => Promise<Settings>

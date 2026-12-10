@@ -1,5 +1,9 @@
 // Sample workspaces for the stories and the screen capture. It never goes into `src/`.
-import type { WelcomeWorkspace, WorkspaceTabs } from '../src/pages/workbench'
+import type {
+  SettingsLayer,
+  WelcomeWorkspace,
+  WorkspaceTabs,
+} from '../src/pages/workbench'
 import type { TerminalSession } from '../src/shared/api'
 import { terminals } from './terminals'
 
@@ -11,6 +15,8 @@ declare global {
     removedProjects?: string[]
     /** Each session of no workspace that the user showed, for the tests. */
     shownTerminals?: string[]
+    /** The terminal profile of each sample layer, for the tests. */
+    layerProfiles?: Record<string, string | null>
   }
 }
 
@@ -69,4 +75,34 @@ export function removeProject(repository: { project?: string; name: string }) {
 /** Shows a session in the workspace: the stories only record it. */
 export function showTerminal(session: TerminalSession) {
   ;(window.shownTerminals ??= []).push(session.id)
+}
+
+/**
+ * The layers of the terminal profile of a sample workspace file with two
+ * projects; the first project has a profile of its own.
+ */
+export function sampleLayers(
+  update: (layers: SettingsLayer[]) => void,
+): SettingsLayer[] {
+  const profiles: Record<string, string | null> = {
+    workspace: null,
+    'project-vvorkflow': 'bash',
+    'project-atlas-api': null,
+  }
+  const make = (): SettingsLayer[] =>
+    [
+      ['workspace', 'Workspace vvorkflow'],
+      ['project-vvorkflow', 'Project vvorkflow'],
+      ['project-atlas-api', 'Project atlas-api'],
+    ].map(([id, label]) => ({
+      id: id!,
+      label: label!,
+      terminalProfile: profiles[id!] ?? null,
+      setTerminalProfile: async (profile: string | null) => {
+        profiles[id!] = profile
+        window.layerProfiles = { ...profiles }
+        update(make())
+      },
+    }))
+  return make()
 }

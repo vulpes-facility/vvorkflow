@@ -31,16 +31,29 @@ export interface TerminalWorkspace {
 }
 
 /**
- * The profile of a new terminal: the named one, or the profile of the
- * settings when the engine has it, or none for the default profile of the
- * engine (`docs/architecture.md`, "Terminal sessions", "Profiles").
+ * The profiles of the layers under the app for a new terminal in a folder,
+ * in their order: the project of the folder, then the workspace.
  */
-async function profileOf(named?: string): Promise<string | undefined> {
+export type LayerProfiles = (folder: string | undefined) => (string | null)[]
+
+/**
+ * The profile of a new terminal: the named one, or the first profile of the
+ * layers that the engine has, then that of the app settings, or none for
+ * the default profile of the engine (`docs/architecture.md`, "Settings",
+ * rule 7).
+ */
+async function profileOf(
+  named: string | undefined,
+  layers: (string | null)[],
+): Promise<string | undefined> {
   if (named) return named
-  const kept = (await readSettings()).terminalProfile
-  if (!kept) return undefined
+  const app = (await readSettings()).terminalProfile
+  const wanted = [...layers, app].filter((name): name is string =>
+    Boolean(name),
+  )
+  if (wanted.length === 0) return undefined
   const found = await listProfiles()
-  return found.some((profile) => profile.name === kept) ? kept : undefined
+  return wanted.find((name) => found.some((profile) => profile.name === name))
 }
 
 /** Whether `folder` is `project`, or in it. */
@@ -61,14 +74,15 @@ function inside(folder: string, project: string): boolean {
  *
  * @returns The sessions of the workspace; the sessions of no workspace, for
  *   the Welcome tab; the action that shows one of them in the workspace; the
- *   start of a session in the workspace, with the profile of the settings or
- *   a named one; the kill of a session; the names of the profiles of the
+ *   start of a session in the workspace, with the profile of the layers of
+ *   the settings or a named one; the kill of a session; the names of the profiles of the
  *   engine; and the name of the profile that the operating system names as
  *   the default.
  */
 export function useEngineTerminals(
   folder: TerminalFolder,
   workspace: TerminalWorkspace | undefined,
+  layerProfiles: LayerProfiles,
 ) {
   const [sessions, setSessions] = useState<SessionInfo[]>([])
   // The sessions of no workspace that the user showed in the workspace, and
@@ -128,15 +142,16 @@ export function useEngineTerminals(
   const newTerminalWith = useCallback(
     (named?: string) => {
       // The terminal takes the size of its tab when it opens.
-      void profileOf(named)
-        .then((profile) => createSession(80, 24, folder(), profile, key))
+      const start = folder()
+      void profileOf(named, layerProfiles(start))
+        .then((profile) => createSession(80, 24, start, profile, key))
         .then((info) => {
           setSessions((current) => [...current, info])
           if (!info.workspace) adopt(info.id)
         })
         .catch(() => {})
     },
-    [folder, key, adopt],
+    [folder, key, adopt, layerProfiles],
   )
   const newTerminal = useCallback(() => newTerminalWith(), [newTerminalWith])
   const killTerminal = useCallback((session: string) => {

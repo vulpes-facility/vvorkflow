@@ -49,7 +49,11 @@ import { SettingsView } from './settings/settings-view'
 import { BrowserView } from './browser/browser-view'
 import { hostOf, type BrowserSource } from '../model/browser'
 import type { UpdateSource } from '../model/updates'
-import type { ExternalTerminalApp, SettingsSource } from '../model/settings'
+import type {
+  ExternalTerminalApp,
+  SettingsLayer,
+  SettingsSource,
+} from '../model/settings'
 import { CommandPalette } from './command-palette/command-palette'
 import { COMMAND_PALETTE_SHORTCUT, type Command } from '../model/commands'
 import { currentEngineName, type EngineSource } from '../model/engines'
@@ -174,6 +178,11 @@ interface WorkbenchPageProps {
    * the Settings tab, and the terminals follow their screen reader mode.
    */
   settings?: SettingsSource
+  /**
+   * The layers of the terminal profile under the app: the current workspace
+   * and its projects, each with its own control on the Settings tab.
+   */
+  settingsLayers?: SettingsLayer[]
   /** The pages of the browser tabs. With it, the command New browser tab opens one. */
   browser?: BrowserSource
   /**
@@ -1213,6 +1222,7 @@ function SettingsPanel() {
       profiles={props.terminalProfiles}
       defaultProfile={props.defaultTerminalProfile}
       terminalApps={props.externalTerminals}
+      layers={props.settingsLayers}
     />
   )
 }

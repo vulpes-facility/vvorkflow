@@ -16,6 +16,7 @@ import {
   startupFolders,
   writeWorkspace,
   type Workspace,
+  type WorkspaceSettings,
 } from '@/shared/api'
 
 /** The end of the name of a workspace file. */
@@ -101,7 +102,8 @@ async function existingTabs(
  *   continues, the recent workspaces, the paths that did not
  *   open, and the actions: open a path, open a folder or a workspace file
  *   that the user picks, add a project that the user picks, remove a
- *   project of a workspace file, and keep the state of the tabs. Outside
+ *   project of a workspace file, write the settings of a workspace file,
+ *   and keep the state of the tabs. Outside
  *   Tauri, no workspace and no action.
  */
 export function useEngineWorkspace() {
@@ -233,6 +235,13 @@ export function useEngineWorkspace() {
     }
   }
 
+  /** Writes new settings to the workspace file. Rejects with the reason. */
+  async function writeSettings(settings: WorkspaceSettings) {
+    const now = current?.workspace
+    if (!now?.file) return
+    await show(await writeWorkspace(now.file, now.projects, settings), true)
+  }
+
   const saveState = useCallback((key: string, state: WorkspaceTabs) => {
     void saveWorkspaceState(key, state).catch(() => {})
   }, [])
@@ -265,6 +274,7 @@ export function useEngineWorkspace() {
         removeProject: current?.workspace.file
           ? (project: string) => void removeProject(project)
           : undefined,
+        writeSettings: current?.workspace.file ? writeSettings : undefined,
         saveState,
       }
     : {
@@ -279,6 +289,7 @@ export function useEngineWorkspace() {
         openRecent: undefined,
         addProject: undefined,
         removeProject: undefined,
+        writeSettings: undefined,
         saveState,
       }
 }

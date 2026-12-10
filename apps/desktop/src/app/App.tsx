@@ -18,6 +18,7 @@ import { worktreeWatch } from './engine-stream'
 import { useEngineProjects } from './engine-projects'
 import { useEngineTerminals } from './engine-terminals'
 import { useEngineWorkspace } from './engine-workspace'
+import { useSettingsLayers } from './settings-layers'
 import { useExternalTerminals } from './external-terminals'
 
 export function App() {
@@ -52,6 +53,11 @@ export function App() {
       },
     [current, continues, saveState],
   )
+  const { layers, profilesFor } = useSettingsLayers(
+    current,
+    repositories,
+    workspaces.writeSettings,
+  )
   const from = workspaces.from
   const terminalWorkspace = useMemo(
     () => current && { ...current, from },
@@ -73,7 +79,7 @@ export function App() {
     newTerminal,
     newTerminalWith,
     killTerminal,
-  } = useEngineTerminals(terminalFolder, terminalWorkspace)
+  } = useEngineTerminals(terminalFolder, terminalWorkspace, profilesFor)
   const externalTerminals = useExternalTerminals(terminalFolder)
 
   useEffect(
@@ -115,6 +121,7 @@ export function App() {
       changes={isTauri() ? worktreeWatch : undefined}
       engines={isTauri() ? engineConnections : undefined}
       settings={isTauri() ? appSettings : undefined}
+      settingsLayers={layers}
       browser={isTauri() ? browserPages : undefined}
       updates={isTauri() ? appUpdates : undefined}
       onOpenLink={

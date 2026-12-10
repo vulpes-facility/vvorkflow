@@ -26,6 +26,7 @@ export type {
   ColorTheme,
   ExternalTerminalApp,
   Settings,
+  SettingsLayer,
   SettingsSource,
 } from './model/settings'
 export type { SearchMatch, SearchOptions, SearchResult } from './model/search'
