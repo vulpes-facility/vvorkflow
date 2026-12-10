@@ -186,15 +186,24 @@ jobs:
           name: long-video
           path: ${{ runner.temp }}
 
+      # The WebDriver of Edge drives WebView2 only with the version of the
+      # WebView2 runtime of the runner.
+      - name: Take the WebDriver of the version of WebView2
+        shell: pwsh
+        run: |
+          $key = 'HKLM:\SOFTWARE\WOW6432Node\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}'
+          $version = (Get-ItemProperty $key).pv
+          Write-Output "WebView2 runtime $version"
+          Invoke-WebRequest "https://msedgedriver.microsoft.com/$version/edgedriver_win64.zip" -OutFile "$env:RUNNER_TEMP\edgedriver.zip"
+          Expand-Archive "$env:RUNNER_TEMP\edgedriver.zip" -DestinationPath "$env:RUNNER_TEMP\edgedriver"
+          & "$env:RUNNER_TEMP\edgedriver\msedgedriver.exe" --version
+          "VVORKFLOW_NATIVE_DRIVER=$env:RUNNER_TEMP\edgedriver\msedgedriver.exe" >> $env:GITHUB_ENV
+
       - name: Run the tests of the real app
-        shell: bash
         env:
           VVORKFLOW_APP: ${{ github.workspace }}\target\debug\vvorkflow-desktop.exe
           VVORKFLOW_LONG_VIDEO: ${{ runner.temp }}\long.webm
-        run: |
-          export VVORKFLOW_NATIVE_DRIVER="$EdgeWebDriver\\msedgedriver.exe"
-          "$VVORKFLOW_NATIVE_DRIVER" --version
-          pnpm --filter @vvorkflow/desktop test:app
+        run: pnpm --filter @vvorkflow/desktop test:app
 
   # The Playwright tests of the screen stories: WCAG 2.2 AA, the target sizes,
   # and the user flows, in Chromium and WebKit. They need no Rust.
