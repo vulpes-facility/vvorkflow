@@ -38,6 +38,12 @@ test('the engine in the status bar opens the connection manager, and Escape give
   // The engine in use has no Use or Remove button.
   await expect(rows.first().getByRole('button')).toHaveCount(0)
 
+  // The popup fades in, and its colors are final only after the animation.
+  await page.evaluate(() =>
+    Promise.allSettled(
+      document.getAnimations().map((animation) => animation.finished),
+    ),
+  )
   const results = await new AxeBuilder({ page })
     .include('[data-slot="dialog-content"]')
     .withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa'])

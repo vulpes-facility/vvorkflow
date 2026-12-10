@@ -1,4 +1,4 @@
-import { useEffect, useId, useState } from 'react'
+import { useEffect, useId, useRef, useState } from 'react'
 import { cn, type Platform } from '@/shared/lib'
 import { Dialog, DialogContent, DialogTitle, Shortcut } from '@/shared/ui'
 import { matchCommands, type Command } from '../../model/commands'
@@ -22,16 +22,32 @@ export function CommandPalette({
   commands,
   platform,
 }: CommandPaletteProps) {
+  // The element that had the focus before the palette took it.
+  const [before, setBefore] = useState<HTMLElement | null>(null)
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent
         showCloseButton={false}
         className="top-[12%] translate-y-0 gap-0 p-0 sm:max-w-lg"
+        finalFocus={() => {
+          // As Base UI does for `true`, a focus that a command moved out of
+          // the palette stays there.
+          const active = document.activeElement
+          if (
+            active instanceof HTMLElement &&
+            active !== document.body &&
+            active.isConnected &&
+            !active.closest('[data-slot="dialog-content"][data-closed]')
+          )
+            return false
+          return before?.isConnected ? before : true
+        }}
       >
         {open && (
           <Palette
             commands={commands}
             platform={platform}
+            onFocus={setBefore}
             onRun={(command) => {
               onOpenChange(false)
               // The command runs after the palette gave the focus back, so
@@ -48,10 +64,13 @@ export function CommandPalette({
 function Palette({
   commands,
   platform,
+  onFocus,
   onRun,
 }: {
   commands: Command[]
   platform: Platform
+  /** Called with the element that had the focus before the combobox took it. */
+  onFocus: (before: HTMLElement | null) => void
   onRun: (command: Command) => void
 }) {
   const [text, setText] = useState('')
@@ -60,6 +79,19 @@ function Palette({
   const optionId = (index: number) => `${list}-${index}`
   const shown = matchCommands(commands, text)
   const current = Math.min(active, shown.length - 1)
+  const input = useRef<HTMLInputElement>(null)
+
+  // Base UI focuses a popup at its next frame, and a busy window draws that
+  // frame late, so the keys typed right after the shortcut went to the
+  // element before. The combobox takes the focus when it mounts, which is
+  // before the next event for the update of a key press. Base UI then keeps
+  // the combobox as the element to give the focus back to, so the element
+  // before goes to `finalFocus`.
+  useEffect(() => {
+    const active = document.activeElement
+    onFocus(active instanceof HTMLElement ? active : null)
+    input.current?.focus()
+  }, [onFocus])
 
   useEffect(() => {
     if (current >= 0)
@@ -72,6 +104,7 @@ function Palette({
     <>
       <DialogTitle className="sr-only">Commands</DialogTitle>
       <input
+        ref={input}
         role="combobox"
         aria-label="Command"
         aria-expanded
