@@ -529,6 +529,7 @@ fn create_session() -> Request {
         rows: 24,
         worktree: None,
         profile: None,
+        workspace: None,
     })
 }
 

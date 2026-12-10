@@ -16,7 +16,9 @@ use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
 use tokio_tungstenite::tungstenite::Message;
 use vvorkflow_engine::Engine;
-use vvorkflow_protocol::{CreateSession, ListSessions, Request, SessionRef};
+use vvorkflow_protocol::{
+    CreateSession, FIRST_SESSION_PROTOCOL, ListSessions, PROTOCOL_VERSION, Request, SessionRef,
+};
 use vvorkflow_server::{Endpoint, EngineClient, EngineRouter, Limits, serve};
 
 /// A projects root, and the folder of the endpoints, in temporary folders
@@ -87,6 +89,7 @@ fn create() -> Request {
         rows: 24,
         worktree: None,
         profile: None,
+        workspace: None,
     })
 }
 
@@ -255,7 +258,11 @@ async fn an_engine_that_takes_no_protocol_of_the_app_keeps_its_sessions() {
         ids(&router.request(list()).await.unwrap()),
         Vec::<String>::new()
     );
-    greetings.recv().await.unwrap();
+    // One `hello` for each protocol of the app, down to the first protocol of
+    // the sessions.
+    for _ in FIRST_SESSION_PROTOCOL..=PROTOCOL_VERSION {
+        greetings.recv().await.unwrap();
+    }
     // The router asks that engine no more.
     router.request(list()).await.unwrap();
     assert!(greetings.try_recv().is_err());

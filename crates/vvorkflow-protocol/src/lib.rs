@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 
 /// The version of this protocol. It changes at each change that an older
 /// client or engine cannot read, also a new method.
-pub const PROTOCOL_VERSION: u32 = 4;
+pub const PROTOCOL_VERSION: u32 = 5;
 
 /// The first protocol version whose session requests, frames, and session
 /// events keep their shape in each later version, so that an app can use the
@@ -99,6 +99,21 @@ pub enum Request {
     /// Finds a text in the files of a worktree. Answers a [`SearchResult`].
     #[serde(rename = "search.text")]
     SearchText(SearchText),
+    /// Opens a workspace: a workspace file or a folder. Answers its
+    /// [`Workspace`], and makes it the first of the recent workspaces.
+    #[serde(rename = "workspace.open")]
+    OpenWorkspace(OpenWorkspace),
+    /// Writes the projects and the settings of a workspace to a workspace
+    /// file. Answers the [`Workspace`] of that file.
+    #[serde(rename = "workspace.write")]
+    WriteWorkspace(WriteWorkspace),
+    /// Lists the recent workspaces of the engine, the last one that opened
+    /// first. Answers each [`RecentWorkspace`].
+    #[serde(rename = "workspace.recent")]
+    ListRecentWorkspaces(ListRecentWorkspaces),
+    /// Keeps the state of the tabs of a workspace. Answers [`Done`].
+    #[serde(rename = "workspace.saveState")]
+    SaveWorkspaceState(SaveWorkspaceState),
     /// Stops the engine process. Answers [`Done`], then the process stops.
     /// It is valid before `hello`, and its shape never changes, so that each
     /// app can stop an engine of an older version.
@@ -147,6 +162,8 @@ pub enum Response {
     Version(FileVersion),
     Range(FileRange),
     Search(SearchResult),
+    Workspace(Workspace),
+    RecentWorkspaces(Vec<RecentWorkspace>),
     Done(Done),
 }
 
@@ -310,6 +327,10 @@ pub struct CreateSession {
     /// The name of a profile of the engine. None is the default profile.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub profile: Option<String>,
+    /// The key of the workspace that the session belongs to. Since protocol
+    /// 5.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub workspace: Option<String>,
 }
 
 /// Lists the terminal profiles of the engine.
@@ -374,6 +395,88 @@ pub struct SessionInfo {
     pub folder: String,
     pub columns: u16,
     pub rows: u16,
+    /// The key of the workspace that the session belongs to, or none. Since
+    /// protocol 5.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub workspace: Option<String>,
+}
+
+/// Opens a workspace (`docs/architecture.md`, "Workspaces").
+#[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct OpenWorkspace {
+    /// The absolute path of a workspace file, whose name ends with
+    /// `.vvorkflow-workspace`, or of a folder, which is a workspace of one
+    /// project.
+    pub path: String,
+}
+
+/// Writes a workspace file.
+#[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct WriteWorkspace {
+    /// The absolute path of the file, whose name ends with
+    /// `.vvorkflow-workspace`.
+    pub path: String,
+    /// The absolute paths of the projects. The file keeps a path in the
+    /// folder of the file as a path relative to that folder.
+    pub projects: Vec<String>,
+    pub settings: WorkspaceSettings,
+}
+
+/// The settings of a workspace (`docs/architecture.md`, "Settings").
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct WorkspaceSettings {
+    /// The name of a terminal profile of the engine. None leaves the setting
+    /// to the app.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub terminal_profile: Option<String>,
+}
+
+/// A workspace that the engine opened.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct Workspace {
+    /// The canonical path of the workspace file, or of the folder of its one
+    /// project: the key of its state and of its sessions.
+    pub key: String,
+    /// The name of the file without its extension, or the name of the folder.
+    pub name: String,
+    /// The absolute path of the workspace file, or none for a workspace of
+    /// one project.
+    pub file: Option<String>,
+    /// The absolute paths of its projects, in the order of the file.
+    pub projects: Vec<String>,
+    pub settings: WorkspaceSettings,
+    /// The state of its tabs that the web UI kept, or none.
+    pub state: Option<serde_json::Value>,
+}
+
+/// Lists the recent workspaces of the engine.
+#[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct ListRecentWorkspaces {}
+
+/// A workspace that opened before.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct RecentWorkspace {
+    pub key: String,
+    pub name: String,
+    /// The absolute path of the workspace file, or none for a workspace of
+    /// one project, whose key is the path of its folder.
+    pub file: Option<String>,
+}
+
+/// Keeps the state of the tabs of a workspace.
+#[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct SaveWorkspaceState {
+    /// The key of the workspace.
+    pub key: String,
+    /// The state, which the engine keeps as it is: at most 1 MiB as JSON.
+    pub state: serde_json::Value,
 }
 
 /// A message that the engine sends without a request, to the clients that
@@ -750,6 +853,13 @@ pub fn schema() -> schemars::Schema {
         worktree_ref: WorktreeRef,
         search_text: SearchText,
         search_result: SearchResult,
+        open_workspace: OpenWorkspace,
+        write_workspace: WriteWorkspace,
+        workspace_settings: WorkspaceSettings,
+        workspace: Workspace,
+        list_recent_workspaces: ListRecentWorkspaces,
+        recent_workspace: RecentWorkspace,
+        save_workspace_state: SaveWorkspaceState,
         engine_error: EngineError,
     }
     let mut schema = schemars::generate::SchemaSettings::draft2020_12()

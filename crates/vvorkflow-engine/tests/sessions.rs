@@ -23,6 +23,7 @@ fn create(engine: &Engine, columns: u16, rows: u16) -> Arc<Session> {
             rows,
             worktree: None,
             profile: None,
+            workspace: None,
         })
         .unwrap();
     engine.sessions().get(&info.id).unwrap()
@@ -159,6 +160,7 @@ fn a_session_starts_the_shell_of_a_profile() {
             rows: 24,
             worktree: None,
             profile: Some(last.name.clone()),
+            workspace: None,
         })
         .unwrap();
     let session = engine.sessions().get(&info.id).unwrap();
@@ -175,6 +177,7 @@ fn a_session_starts_the_shell_of_a_profile() {
             rows: 24,
             worktree: None,
             profile: Some("no such shell".to_owned()),
+            workspace: None,
         })
         .unwrap_err();
     assert_eq!(refused.code, ErrorCode::InvalidArgument);
@@ -208,6 +211,7 @@ fn a_resize_reaches_each_client() {
                 rows: 201,
                 worktree: None,
                 profile: None,
+                workspace: None,
             })
             .unwrap_err()
             .code,
@@ -308,6 +312,7 @@ fn a_session_starts_only_in_an_open_folder() {
             rows: 24,
             worktree: Some(other.path().display().to_string()),
             profile: None,
+            workspace: None,
         })
         .unwrap_err();
     assert_eq!(refused.code, ErrorCode::PermissionDenied);
