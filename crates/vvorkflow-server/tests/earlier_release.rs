@@ -1,0 +1,254 @@
+//! The router of the app core with the engine of an earlier release as a
+//! real process (`docs/architecture.md`, "Engine versions"): the program in
+//! `VVORKFLOW_EARLIER_ENGINE`, such as the engine of the last release, keeps
+//! the session that an app of its release started, and the router uses it
+//! next to the engine of this version, then stops it when the session ends.
+//! Without that variable, the test does nothing. CI takes the engine from
+//! the Linux package of the last release.
+#![cfg(unix)]
+
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, Stdio};
+use std::time::{Duration, Instant};
+
+use futures_util::{SinkExt, StreamExt};
+use serde_json::{Value, json};
+use tokio::sync::mpsc;
+use tokio_tungstenite::WebSocketStream;
+use tokio_tungstenite::tungstenite::Message;
+use vvorkflow_protocol::{
+    CreateSession, FIRST_SESSION_PROTOCOL, ListSessions, PROTOCOL_VERSION, Request, SessionRef,
+    Shutdown,
+};
+use vvorkflow_server::{ClientStream, Endpoint, EngineRouter};
+
+type Socket = WebSocketStream<ClientStream>;
+
+/// A projects root and the folder of the endpoints in a short temporary
+/// folder, so that the path of each socket fits and no engine uses the
+/// folder of the user.
+struct Place {
+    _base: tempfile::TempDir,
+    root: PathBuf,
+    runtime: PathBuf,
+}
+
+impl Place {
+    fn new() -> Place {
+        let base = tempfile::Builder::new()
+            .prefix("vv")
+            .tempdir_in("/tmp")
+            .unwrap();
+        let path = base.path().canonicalize().unwrap();
+        let root = path.join("projects");
+        let runtime = path.join("run");
+        std::fs::create_dir(&root).unwrap();
+        std::fs::create_dir(&runtime).unwrap();
+        Place {
+            _base: base,
+            root,
+            runtime,
+        }
+    }
+
+    fn folder(&self) -> PathBuf {
+        self.runtime.join("vvorkflow")
+    }
+
+    /// An engine process with this projects root and this folder.
+    fn command(&self, program: &Path) -> Command {
+        let mut command = Command::new(program);
+        command
+            .env("VVORKFLOW_ROOT", &self.root)
+            .env("XDG_RUNTIME_DIR", &self.runtime)
+            .env_remove("VVORKFLOW_REMOTE_PORT")
+            .env_remove("VVORKFLOW_TOKEN")
+            .stdin(Stdio::null())
+            .stdout(Stdio::null());
+        command
+    }
+}
+
+/// The engine of the earlier release, which the test stops when it fails.
+struct Earlier(Child);
+
+impl Drop for Earlier {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+/// The endpoint of the one engine that listens in `folder`, other than the
+/// engine of this version.
+async fn earlier_endpoint(folder: &Path) -> Endpoint {
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        if let Some(found) = Endpoint::in_folder(folder.to_path_buf())
+            .others()
+            .ok()
+            .and_then(|others| others.into_iter().next())
+            && found.connect().await.is_ok()
+        {
+            return found;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "the earlier engine listens in the folder of the test"
+        );
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+}
+
+async fn send(socket: &mut Socket, message: Value) {
+    socket
+        .send(Message::text(message.to_string()))
+        .await
+        .unwrap();
+}
+
+/// The answer to the request with `id`.
+async fn answer(socket: &mut Socket, id: u64) -> Value {
+    loop {
+        match socket.next().await {
+            Some(Ok(Message::Text(text))) => {
+                let value: Value = serde_json::from_str(&text).unwrap();
+                if value["id"] == id {
+                    return value;
+                }
+            }
+            Some(Ok(_)) => {}
+            other => panic!("the earlier engine closed the connection: {other:?}"),
+        }
+    }
+}
+
+/// A connection of an app of the earlier release: `hello` with each protocol
+/// of this app down to the first protocol of the sessions, each on a new
+/// connection, as the router does.
+async fn earlier_app(endpoint: &Endpoint) -> Socket {
+    for protocol in (FIRST_SESSION_PROTOCOL..=PROTOCOL_VERSION).rev() {
+        let stream = endpoint.connect().await.unwrap();
+        let (mut socket, _) = tokio_tungstenite::client_async("ws://localhost/", stream)
+            .await
+            .unwrap();
+        send(
+            &mut socket,
+            json!({"id": 1, "method": "hello", "params": {"protocol": protocol}}),
+        )
+        .await;
+        if answer(&mut socket, 1).await.get("result").is_some() {
+            return socket;
+        }
+    }
+    panic!("the earlier engine takes no protocol of this app");
+}
+
+fn ids(list: &Value) -> Vec<String> {
+    list.as_array()
+        .unwrap()
+        .iter()
+        .map(|session| session["id"].as_str().unwrap().to_owned())
+        .collect()
+}
+
+/// Takes the stream until the event `session.ended` of `id`.
+async fn ended(stream: &mut mpsc::UnboundedReceiver<Vec<u8>>, id: &str) {
+    tokio::time::timeout(Duration::from_secs(20), async {
+        loop {
+            let bytes = stream.recv().await.unwrap();
+            let text = String::from_utf8_lossy(&bytes);
+            if bytes.first() == Some(&b'{') && text.contains("session.ended") && text.contains(id) {
+                return;
+            }
+        }
+    })
+    .await
+    .expect("the session ends");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_session_of_an_engine_of_an_earlier_release_stays_until_it_ends() {
+    let Some(program) = std::env::var_os("VVORKFLOW_EARLIER_ENGINE") else {
+        eprintln!("VVORKFLOW_EARLIER_ENGINE names no engine: the test does nothing.");
+        return;
+    };
+    let place = Place::new();
+    let mut earlier = Earlier(place.command(Path::new(&program)).spawn().unwrap());
+    let endpoint = earlier_endpoint(&place.folder()).await;
+
+    // An app of the earlier release starts a session there.
+    let mut app = earlier_app(&endpoint).await;
+    send(
+        &mut app,
+        json!({"id": 2, "method": "session.create", "params": {"columns": 80, "rows": 24}}),
+    )
+    .await;
+    let old = answer(&mut app, 2).await["result"]["id"]
+        .as_str()
+        .expect("the earlier engine starts a session")
+        .to_owned();
+    drop(app);
+
+    // The app of this version starts the engine of its version, and uses
+    // both.
+    let (root, runtime) = (place.root.clone(), place.runtime.clone());
+    let router = EngineRouter::new(Endpoint::in_folder(place.folder()), move || {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_vvorkflow-server"));
+        command
+            .env("VVORKFLOW_ROOT", &root)
+            .env("XDG_RUNTIME_DIR", &runtime)
+            .env_remove("VVORKFLOW_REMOTE_PORT")
+            .env_remove("VVORKFLOW_TOKEN");
+        command
+    });
+    let (sink, mut stream) = mpsc::unbounded_channel();
+    router.stream(move |bytes| {
+        let _ = sink.send(bytes);
+    });
+    let list = || Request::ListSessions(ListSessions {});
+    assert_eq!(ids(&router.request(list()).await.unwrap()), [old.as_str()]);
+    router
+        .request(Request::AttachSession(SessionRef {
+            session: old.clone(),
+        }))
+        .await
+        .unwrap();
+    let new = router
+        .request(Request::CreateSession(CreateSession {
+            columns: 80,
+            rows: 24,
+            worktree: None,
+            profile: None,
+            workspace: None,
+        }))
+        .await
+        .unwrap()["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    assert_eq!(
+        ids(&router.request(list()).await.unwrap()),
+        [old.as_str(), new.as_str()]
+    );
+
+    // When its session ends, the router stops the earlier engine.
+    router
+        .request(Request::KillSession(SessionRef {
+            session: old.clone(),
+        }))
+        .await
+        .unwrap();
+    ended(&mut stream, &old).await;
+    assert_eq!(ids(&router.request(list()).await.unwrap()), [new.as_str()]);
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while earlier.0.try_wait().unwrap().is_none() {
+        assert!(Instant::now() < deadline, "the earlier engine stops");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+
+    router
+        .request(Request::Shutdown(Shutdown { force: Some(true) }))
+        .await
+        .unwrap();
+}

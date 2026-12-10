@@ -15,7 +15,7 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  TURBO_TELEMETRY_DISABLED: '1'
+  TURBO_TELEMETRY_DISABLED: "1"
 
 jobs:
   checks:
@@ -46,6 +46,29 @@ jobs:
 
       - run: pnpm lint
       - run: pnpm check-types
+
+      # The engine of the last release whose endpoint differs from that of
+      # this commit, as a real process for the test of the engines of two
+      # versions (crates/vvorkflow-server/tests/earlier_release.rs). The
+      # release of the version of this commit has the same endpoint, except
+      # v0.3.0, the last release with no version in the names of its engine.
+      - name: Take the engine of the last release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version=$(jq -r .version apps/desktop/src-tauri/tauri.conf.json)
+          tag=$(gh release list --repo "$GITHUB_REPOSITORY" --exclude-drafts \
+            --exclude-pre-releases --json tagName \
+            --jq "map(select(.tagName != \"v$version\" or .tagName == \"v0.3.0\")) | first | .tagName // empty")
+          if [ -z "$tag" ]; then
+            echo "No such release: the test does nothing."
+            exit 0
+          fi
+          gh release download "$tag" --repo "$GITHUB_REPOSITORY" \
+            --pattern '*_amd64.deb' --dir "$RUNNER_TEMP/earlier"
+          dpkg-deb -x "$RUNNER_TEMP"/earlier/*.deb "$RUNNER_TEMP/earlier/root"
+          echo "VVORKFLOW_EARLIER_ENGINE=$RUNNER_TEMP/earlier/root/usr/bin/vvorkflow-server" >> "$GITHUB_ENV"
+
       - run: pnpm test
 
   # The Playwright tests of the screen stories: WCAG 2.2 AA, the target sizes,
