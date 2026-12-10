@@ -556,6 +556,9 @@ impl Sessions {
         command.env("TERM", "xterm-256color");
         command.env("COLORTERM", "truecolor");
         command.env("TERM_PROGRAM", "vvorkflow");
+        if let Some((name, value)) = crate::locale::shell_locale() {
+            command.env(name, value);
+        }
         let mut child = pair
             .slave
             .spawn_command(command)
