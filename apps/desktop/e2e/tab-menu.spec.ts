@@ -165,6 +165,8 @@ test('when the menu closes the last tab, the focus goes to the activity bar', as
   await welcome.focus()
   await page.keyboard.press('Shift+F10')
   await expect(page.getByRole('menuitem')).toHaveText(['Close'])
+  // A key before the menu takes the focus goes to the tab.
+  await expect(page.getByRole('menu')).toBeFocused()
   await page.keyboard.press('ArrowDown')
   await page.keyboard.press('Enter')
   await expect(welcome).toBeHidden()
