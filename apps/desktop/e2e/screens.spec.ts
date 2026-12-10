@@ -1,5 +1,23 @@
 import AxeBuilder from '@axe-core/playwright'
-import { expect, test } from '@playwright/test'
+import { expect, test, type Page } from '@playwright/test'
+
+/**
+ * Waits until the open tooltip shows at full opacity. It fades in after it
+ * appears, and the colors that axe checks are final only after the fade-in.
+ */
+async function tooltipShown(page: Page) {
+  const tooltip = page.locator('[data-slot="tooltip-content"]')
+  await tooltip.waitFor()
+  await expect
+    .poll(() =>
+      tooltip.evaluate(
+        (element) =>
+          element.getAnimations().length === 0 &&
+          getComputedStyle(element).opacity === '1',
+      ),
+    )
+    .toBe(true)
+}
 
 /** The screen stories to capture, by Storybook id. */
 const screens = [
@@ -159,7 +177,7 @@ for (const id of screens) {
       await page.getByRole('button', { name: 'Engine error' }).focus()
       await page.keyboard.press('Shift+Tab')
       await page.keyboard.press('Tab')
-      await page.locator('[data-slot="tooltip-content"]').waitFor()
+      await tooltipShown(page)
     }
 
     // The New project screens show the dialog with a name, and the error
@@ -172,7 +190,7 @@ for (const id of screens) {
         await page.getByRole('button', { name: 'Name error' }).focus()
         await page.keyboard.press('Shift+Tab')
         await page.keyboard.press('Tab')
-        await page.locator('[data-slot="tooltip-content"]').waitFor()
+        await tooltipShown(page)
       }
       // The dialog fades in, and the Create button fades to its enabled
       // state. An animation that stops early does not end the wait.
@@ -222,7 +240,7 @@ for (const id of screens) {
         await page.getByRole('button', { name: 'Add' }).click()
         // The tooltip also opens on hover, which each browser does the same.
         await page.getByRole('button', { name: 'Engine error' }).hover()
-        await page.locator('[data-slot="tooltip-content"]').waitFor()
+        await tooltipShown(page)
       }
       await page.evaluate(() =>
         Promise.allSettled(
