@@ -332,7 +332,14 @@ export const ExplorerLight: Story = {
  * ANSI colors and wide characters, as an agent's TUI would draw them.
  */
 export const Terminal: Story = {
-  args: { repositories, expandedPaths, terminals },
+  args: {
+    repositories,
+    expandedPaths,
+    terminals,
+    onOpenLink: (url) => {
+      window.openedLinks = [...(window.openedLinks ?? []), url]
+    },
+  },
 }
 
 /** The same terminal tabs in the light theme. */

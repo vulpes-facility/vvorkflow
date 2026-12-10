@@ -39,6 +39,9 @@ const reset = `${esc}0m`
 const color = (code: number, text: string) => `${esc}${code}m${text}${reset}`
 const bold = (text: string) => `${esc}1m${text}${reset}`
 const dim = (text: string) => color(90, text)
+/** A hyperlink that a program writes (OSC 8). */
+const link = (url: string, text: string) =>
+  `\u001b]8;;${url}\u001b\\${text}\u001b]8;;\u001b\\`
 
 /** A shell prompt with the worktree path and the branch. */
 const prompt = (path: string, branch: string) =>
@@ -73,7 +76,7 @@ function transcript(
 const shellLines = [
   `${prompt('~/code/vvorkflow.terminal-tabs', 'feat/terminal-tabs')}pnpm test`,
   '',
-  ` ${color(46, color(30, ' RUN '))} ${color(36, 'v5.1.0')} ${dim('~/code/vvorkflow.terminal-tabs/apps/desktop')}`,
+  ` ${color(46, color(30, ' RUN '))} ${color(36, link('https://vitest.dev/', 'v5.1.0'))} ${dim('~/code/vvorkflow.terminal-tabs/apps/desktop')}`,
   '',
   ` ${color(32, '✓')} tests/design-tokens.test.ts ${dim('(176 tests)')} ${color(33, '41ms')}`,
   ` ${color(32, '✓')} tests/explorer-model.test.ts ${dim('(8 tests)')} ${color(33, '6ms')}`,

@@ -3,6 +3,7 @@ import { expect, test, type Page } from '@playwright/test'
 declare global {
   interface Window {
     terminalInput?: string[]
+    openedLinks?: string[]
   }
 }
 
@@ -166,3 +167,25 @@ test('a terminal tab that stays hidden for 5 minutes drops its terminal, and get
   ).toBeVisible()
   await expect(probe).toHaveCount(0)
 })
+
+for (const [platform, modifier] of [
+  ['macos', 'Meta'],
+  ['linux', 'Control'],
+] as const)
+  test(`on ${platform}, ${modifier}+click opens a hyperlink of the program, and a click does not`, async ({
+    page,
+  }) => {
+    await openTerminal(page, platform)
+    const version = page
+      .locator('.xterm-rows span')
+      .filter({ visible: true, hasText: /^v5\.1\.0$/ })
+    // The screen of xterm.js lies over the rows and takes the pointer, as for a
+    // person, so the click goes to the place of the text.
+    await version.click({ force: true })
+    await page.waitForTimeout(100)
+    expect(await page.evaluate(() => window.openedLinks ?? [])).toEqual([])
+    await version.click({ force: true, modifiers: [modifier] })
+    await expect
+      .poll(() => page.evaluate(() => window.openedLinks ?? []))
+      .toEqual(['https://vitest.dev/'])
+  })

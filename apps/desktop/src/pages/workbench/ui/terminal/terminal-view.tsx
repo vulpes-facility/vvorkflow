@@ -51,6 +51,11 @@ interface TerminalViewProps {
   onTitleChange?: (title: string) => void
   /** Keeps the text of the terminal for screen readers. */
   screenReaderMode?: boolean
+  /**
+   * Opens a hyperlink that the program writes (OSC 8) outside the app, such
+   * as in the browser. Without it, such a link does nothing.
+   */
+  onOpenLink?: (url: string) => void
 }
 
 /**
@@ -62,6 +67,7 @@ export function TerminalView({
   platform,
   onTitleChange,
   screenReaderMode = false,
+  onOpenLink,
 }: TerminalViewProps) {
   const host = useRef<HTMLDivElement>(null)
   // The terminal stays when the mode changes: only its option changes.
@@ -77,6 +83,10 @@ export function TerminalView({
   const titleChange = useRef(onTitleChange)
   useEffect(() => {
     titleChange.current = onTitleChange
+  })
+  const openLink = useRef(onOpenLink)
+  useEffect(() => {
+    openLink.current = onOpenLink
   })
 
   useEffect(() => {
@@ -98,6 +108,15 @@ export function TerminalView({
       allowProposedApi: true,
       theme: terminalTheme(),
       screenReaderMode: readerMode.current,
+      // A hyperlink of the program opens on Command+click on macOS, as in
+      // iTerm2 and Terminal.app, and on Ctrl+click elsewhere, as in Windows
+      // Terminal and GNOME Terminal. xterm.js activates only http and https.
+      linkHandler: {
+        activate(event, uri) {
+          if (platform === 'macos' ? event.metaKey : event.ctrlKey)
+            openLink.current?.(uri)
+        },
+      },
     })
     terminalRef.current = terminal
     const fit = new FitAddon()
