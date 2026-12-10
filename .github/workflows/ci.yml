@@ -87,6 +87,18 @@ jobs:
 
       - run: pnpm test
 
+      # The Secret Service of Linux for the test of the credential store:
+      # gnome-keyring in a D-Bus session of its own, with a new login keyring.
+      - name: Check the credential store of Linux
+        run: |
+          sudo apt-get install -y gnome-keyring
+          dbus-run-session -- sh -c '
+            printf "runner" | gnome-keyring-daemon --unlock --components=secrets >/dev/null
+            VVORKFLOW_SYSTEM_SECRETS=1 cargo test --locked -p vvorkflow-desktop --lib \
+              engines::tests::the_credential_store_of_the_system_keeps_a_token \
+              -- --exact --nocapture
+          '
+
   # The Playwright tests of the screen stories: WCAG 2.2 AA, the target sizes,
   # and the user flows, in Chromium and WebKit. They need no Rust.
   screens:
