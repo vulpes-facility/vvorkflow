@@ -49,18 +49,23 @@ describe('terminalKeyTarget', () => {
     )
   })
 
-  it('always gives F6 to the workbench, so that the keyboard can leave', () => {
+  it('gives the function keys to the program, which uses them, as Midnight Commander does', () => {
     for (const mac of [true, false]) {
-      expect(terminalKeyTarget(key('F6'), mac)).toBe('workbench')
-      expect(terminalKeyTarget(key('F6', { shiftKey: true }), mac)).toBe(
-        'workbench',
-      )
-      expect(terminalKeyTarget(key('F6', { ctrlKey: true }), mac)).toBe(
-        'terminal',
-      )
-      expect(terminalKeyTarget(key('F6', { altKey: true }), mac)).toBe(
-        'terminal',
-      )
+      for (const name of ['F1', 'F6', 'F10']) {
+        expect(terminalKeyTarget(key(name), mac)).toBe('terminal')
+        expect(terminalKeyTarget(key(name, { shiftKey: true }), mac)).toBe(
+          'terminal',
+        )
+      }
     }
+  })
+
+  it('gives the shortcut of the Explorer to the workbench, which is the way out of a terminal', () => {
+    expect(
+      terminalKeyTarget(key('E', { metaKey: true, shiftKey: true }), true),
+    ).toBe('workbench')
+    expect(
+      terminalKeyTarget(key('E', { ctrlKey: true, shiftKey: true }), false),
+    ).toBe('workbench')
   })
 })
