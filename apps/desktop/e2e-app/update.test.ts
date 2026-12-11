@@ -3,8 +3,18 @@
 // `.github/workflows/update-check.yml`. Without `VVORKFLOW_INSTALLED_APP`,
 // the test does nothing.
 import { spawn, spawnSync, type ChildProcess } from 'node:child_process'
+import { createHash } from 'node:crypto'
+import {
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  statSync,
+} from 'node:fs'
+import { tmpdir } from 'node:os'
+import { dirname, join } from 'node:path'
 import { after, before, test } from 'node:test'
-import { Session, until } from './webdriver.ts'
+import { Key, Session, until } from './webdriver.ts'
 
 /** The program of the installed app of the release before the latest. */
 const installed = process.env.VVORKFLOW_INSTALLED_APP
@@ -37,19 +47,48 @@ const powershell = (command: string) =>
 const productVersion = (program: string) =>
   powershell(`(Get-Item '${program}').VersionInfo.ProductVersion`)
 
-/** The SHA-256 hash of a file, or none for a file that is not there. */
+/** The SHA-256 hash of a file. */
 const hashOf = (file: string) =>
-  powershell(`(Get-FileHash -Algorithm SHA256 '${file}').Hash`)
+  createHash('sha256').update(readFileSync(file)).digest('hex')
+
+/** The id and the program of each engine process. */
+const engines = () =>
+  powershell(
+    `Get-CimInstance Win32_Process -Filter "Name like 'vvorkflow-server%'" | ForEach-Object { '{0} {1}' -f $_.ProcessId, $_.ExecutablePath }`,
+  )
+    .split(/\r?\n/)
+    .filter(Boolean)
+    .map((line) => {
+      const [id, ...path] = line.split(' ')
+      return { id: Number(id), path: path.join(' ') }
+    })
+
+/** The files of a folder, with their sizes and hashes, for an error. */
+const filesOf = (folder: string) =>
+  readdirSync(folder)
+    .map((name) => {
+      const file = join(folder, name)
+      const size = statSync(file).isFile() ? statSync(file).size : 'folder'
+      const hash = size === 'folder' ? '' : hashOf(file).slice(0, 12)
+      return `${name} ${size} ${hash}`
+    })
+    .join('; ')
 
 test(
-  'the installed app of the release before the latest updates itself to the latest',
+  'the installed app of the release before the latest updates itself to the latest, and its terminal goes on',
   { skip: !installed || !version, timeout: 600_000 },
   async () => {
     const program = installed!
-    // The engine has no version in its file, so its hash tells a new file.
-    const engine = program.replace(/[^\\]+$/, 'vvorkflow-server.exe')
+    const folder = dirname(program)
+    const engine = join(folder, 'vvorkflow-server.exe')
+    const root = mkdtempSync(join(tmpdir(), 'vv-update-'))
+    const project = join(root, 'update')
+    mkdirSync(project)
     const earlierEngine = hashOf(engine)
-    const session = await Session.start(driver, program, [], process.env)
+    const session = await Session.start(driver, program, [project], {
+      ...process.env,
+      VVORKFLOW_ROOT: root,
+    })
     try {
       const update = await until(
         () =>
@@ -60,37 +99,46 @@ test(
         `the status bar offers version ${version}`,
         120_000,
       )
+      // A terminal session keeps the engine of this version after the update.
+      await session.keys([Key.control, Key.shift, 't'])
+      await session.wait(
+        '.dv-active-group textarea[aria-label="Terminal input"]',
+      )
+      const earlier = await until(
+        async () =>
+          engines().find(
+            (each) => each.path.toLowerCase() === engine.toLowerCase(),
+          ),
+        'the engine of the installed app runs',
+      )
       // The app ends while it installs the update, with no reply to the click.
       await update.click().catch(() => undefined)
+      const diagnose = (thrown: unknown) => {
+        throw new Error(
+          `${String(thrown)}: app ${productVersion(program)}; files ${filesOf(folder)}; engines ${JSON.stringify(engines())}`,
+        )
+      }
       await until(
         async () => productVersion(program).startsWith(version!),
         `the installed app has version ${version}`,
         300_000,
-      ).catch((thrown: unknown) => {
-        throw new Error(
-          `${String(thrown)}: ${productVersion(program)}; ${powershell(
-            `Get-ChildItem (Split-Path '${program}') | ForEach-Object { $_.Name + ' ' + $_.VersionInfo.ProductVersion }`,
-          )}`,
-        )
-      })
-      // The engine of the earlier version can still run, from its file.
+      ).catch(diagnose)
       await until(
         async () => hashOf(engine) !== earlierEngine,
         'the installer writes the engine of the latest release',
         60_000,
-      ).catch((thrown: unknown) => {
-        throw new Error(
-          `${String(thrown)}: ${earlierEngine || 'no hash'} before; ${powershell(
-            `Get-ChildItem (Split-Path '${program}') | ForEach-Object { '{0} {1} {2} {3}' -f $_.Name, $_.Length, $_.LastWriteTimeUtc.ToString('o'), (Get-FileHash -Algorithm SHA256 $_.FullName).Hash }`,
-          )}; ${powershell(
-            `Get-CimInstance Win32_Process -Filter "Name like 'vvorkflow%'" | ForEach-Object { '{0} {1} {2}' -f $_.ProcessId, $_.ExecutablePath, $_.CreationDate }`,
-          )}`,
-        )
-      })
+      ).catch(diagnose)
+      await until(
+        async () => engines().some((each) => each.id !== earlier.id),
+        'the updated app starts the engine of its version',
+        60_000,
+      ).catch(diagnose)
+      if (!engines().some((each) => each.id === earlier.id))
+        diagnose(new Error('The engine of the earlier version ended'))
     } finally {
       await session.close().catch(() => undefined)
       powershell(
-        `Get-CimInstance Win32_Process | Where-Object { $_.ExecutablePath -and $_.ExecutablePath.StartsWith((Split-Path '${program}')) } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force }`,
+        `Get-CimInstance Win32_Process | Where-Object { $_.ExecutablePath -and $_.ExecutablePath.StartsWith('${folder}') } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force }`,
       )
     }
   },
