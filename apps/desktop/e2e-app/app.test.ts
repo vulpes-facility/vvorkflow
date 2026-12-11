@@ -15,7 +15,7 @@ import {
   readFileSync,
   writeFileSync,
 } from 'node:fs'
-import { createServer } from 'node:net'
+import { connect, createServer } from 'node:net'
 import { tmpdir } from 'node:os'
 import { basename, dirname, join } from 'node:path'
 import { after, before, test } from 'node:test'
@@ -382,6 +382,18 @@ function freePort(): Promise<number> {
   })
 }
 
+/** Whether a server listens on a port of `127.0.0.1`. */
+function listens(port: number): Promise<boolean> {
+  return new Promise((resolve) => {
+    const socket = connect(port, '127.0.0.1')
+    socket.once('connect', () => {
+      socket.destroy()
+      resolve(true)
+    })
+    socket.once('error', () => resolve(false))
+  })
+}
+
 /** Whether a process runs: a process that ended and waits for its parent does not. */
 function alive(pid: number): boolean {
   if (process.platform === 'linux') {
@@ -463,13 +475,14 @@ test(
   async () => {
     const far = join(base, 'far')
     mkdirSync(join(far, 'projects', 'remote'), { recursive: true })
+    mkdirSync(join(far, 'run'), { recursive: true })
     writeFileSync(join(far, 'projects', 'remote', 'far.md'), '# far\n')
     const port = await freePort()
     const token = randomBytes(24).toString('hex')
     const server =
       process.platform === 'win32' ? 'vvorkflow-server.exe' : 'vvorkflow-server'
     const engine = spawn(join(dirname(app!), server), [], {
-      stdio: 'ignore',
+      stdio: ['ignore', 'ignore', 'inherit'],
       env: {
         ...process.env,
         VVORKFLOW_ROOT: join(far, 'projects'),
@@ -482,14 +495,7 @@ test(
       },
     })
     try {
-      await until(
-        () =>
-          fetch(`http://127.0.0.1:${port}/`).then(
-            () => true,
-            () => false,
-          ),
-        'the remote engine listens',
-      )
+      await until(() => listens(port), 'the remote engine listens')
       let session = await Session.start(driver, app!, [], environment())
       try {
         await ready(session)
