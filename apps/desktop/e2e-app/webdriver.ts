@@ -98,7 +98,7 @@ async function closeApp(app: ChildProcess): Promise<void> {
 export class Session {
   readonly url: string
   /** The app, when the test started it, as on Windows. */
-  private readonly app: ChildProcess | undefined
+  readonly app: ChildProcess | undefined
 
   private constructor(url: string, app?: ChildProcess) {
     this.url = url
