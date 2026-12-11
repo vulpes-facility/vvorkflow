@@ -37,11 +37,18 @@ const powershell = (command: string) =>
 const productVersion = (program: string) =>
   powershell(`(Get-Item '${program}').VersionInfo.ProductVersion`)
 
+/** The SHA-256 hash of a file, or none for a file that is not there. */
+const hashOf = (file: string) =>
+  powershell(`(Get-FileHash -Algorithm SHA256 '${file}').Hash`)
+
 test(
   'the installed app of the release before the latest updates itself to the latest',
   { skip: !installed || !version, timeout: 600_000 },
   async () => {
     const program = installed!
+    // The engine has no version in its file, so its hash tells a new file.
+    const engine = program.replace(/[^\\]+$/, 'vvorkflow-server.exe')
+    const earlierEngine = hashOf(engine)
     const session = await Session.start(driver, program, [], process.env)
     try {
       const update = await until(
@@ -66,6 +73,12 @@ test(
           )}`,
         )
       })
+      // The engine of the earlier version can still run, from its file.
+      await until(
+        async () => hashOf(engine) !== earlierEngine,
+        'the installer writes the engine of the latest release',
+        60_000,
+      )
     } finally {
       await session.close().catch(() => undefined)
       powershell(
