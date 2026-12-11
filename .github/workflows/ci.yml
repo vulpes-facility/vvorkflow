@@ -108,8 +108,12 @@ jobs:
   # The real app on Linux through tauri-driver and WebKitWebDriver, with the
   # real engine (apps/desktop/e2e-app/): a terminal and the tabs after a new
   # start, the media from the listener of the app core, an update from the
+<<<<<<< HEAD
   # app of the last release, a page of the browser panel, and a remote engine
   # in the connection manager.
+=======
+  # app of the last release, and a remote engine in the connection manager.
+>>>>>>> origin/main
   app:
     needs: video
     runs-on: ubuntu-24.04
@@ -164,8 +168,12 @@ jobs:
 
   # The real app on Windows through the WebDriver of Edge, which drives
   # WebView2: a terminal and the tabs after a new start, the media from the
+<<<<<<< HEAD
   # scheme of the app, a page of the browser panel, and a remote engine in the
   # connection manager.
+=======
+  # scheme of the app, and a remote engine in the connection manager.
+>>>>>>> origin/main
   app-windows:
     needs: video
     runs-on: windows-2025

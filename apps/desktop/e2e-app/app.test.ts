@@ -15,8 +15,12 @@ import {
   readFileSync,
   writeFileSync,
 } from 'node:fs'
+<<<<<<< HEAD
 import { createServer as createWebServer } from 'node:http'
 import { connect, createServer, type AddressInfo } from 'node:net'
+=======
+import { connect, createServer } from 'node:net'
+>>>>>>> origin/main
 import { tmpdir } from 'node:os'
 import { basename, dirname, join } from 'node:path'
 import { after, before, test } from 'node:test'
@@ -367,6 +371,7 @@ test(
   },
 )
 
+<<<<<<< HEAD
 /**
  * A page for the browser panel, which tells the server of the test its size
  * and its visibility at each change.
@@ -434,9 +439,10 @@ test(
       await field.type(`http://127.0.0.1:${port}/${Key.enter}`)
 
       // The page has the size of the area of its tab, under the address bar.
+      // The page can take the focus, and then no group of tabs is active.
       const area = () =>
         session.run<{ width: number; height: number }>(
-          `const field = document.querySelector('.dv-active-group input[aria-label="Address"]')
+          `const field = document.querySelector('input[aria-label="Address"]')
           const { width, height } = field.parentElement.nextElementSibling.getBoundingClientRect()
           return { width, height }`,
         )
@@ -475,6 +481,8 @@ test(
   },
 )
 
+=======
+>>>>>>> origin/main
 /** A free port of `127.0.0.1`. */
 function freePort(): Promise<number> {
   return new Promise((resolve, reject) => {
