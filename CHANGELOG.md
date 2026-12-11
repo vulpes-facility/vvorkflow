@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.5.0](https://github.com/vulpes-facility/vvorkflow/compare/v0.4.2...v0.5.0) (2026-12-11)
+
+
+### Features
+
+* give the window a menu bar with its commands ([#74](https://github.com/vulpes-facility/vvorkflow/issues/74)) ([fa41df1](https://github.com/vulpes-facility/vvorkflow/commit/fa41df15b1501d3e1826af5342250024ca52a4e2))
+
+
+### Bug Fixes
+
+* let the Windows installer write the engine while the earlier one runs ([#77](https://github.com/vulpes-facility/vvorkflow/issues/77)) ([59a8224](https://github.com/vulpes-facility/vvorkflow/commit/59a8224dfe964d7f7e99c69a57636faf17cc7c94))
+
 ## [0.4.2](https://github.com/vulpes-facility/vvorkflow/compare/v0.4.1...v0.4.2) (2026-12-11)
 
 
