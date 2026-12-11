@@ -182,7 +182,8 @@ open another one ──► its tabs take the place of the last tabs; the termina
 
 Status: done (M9).\
 The engine part is in `crates/vvorkflow-engine/src/workspaces.rs`: the requests `workspace.open`, `workspace.write`, `workspace.recent`, and `workspace.saveState`, the state in `.vvorkflow/state/`, and the key of the workspace of each session.\
-The web UI part is in `apps/desktop/src/app/engine-workspace.ts` and `apps/desktop/src/pages/workbench/model/workspace-tabs.ts`: the dialogs of Open workspace and Add project to workspace are dialogs of the computer of the app, so they pick the paths of a remote engine only when the two computers have the same paths.
+The web UI part is in `apps/desktop/src/app/engine-workspace.ts` and `apps/desktop/src/pages/workbench/model/workspace-tabs.ts`: the dialogs of Open workspace and Add project to workspace are dialogs of the computer of the app, so they pick the paths of a remote engine only when the two computers have the same paths.\
+The `app` and `app-windows` jobs of CI check in the real app on Linux and Windows that a file tab and a terminal tab of a workspace come back when the app starts again, with the screen of the session.
 
 ## Engine process
 
@@ -267,7 +268,8 @@ app core ──► engine of its own version: projects, files, watches, workspac
 8. Only the local engine has other versions: the app does not start, stop, or replace a remote engine ([Connection manager](#connection-manager), rule 5).
 
 Status: done (M9), in `crates/vvorkflow-server/src/endpoint.rs` and `crates/vvorkflow-server/src/router.rs`, which the app core uses for each request.\
-CI checks the router with the engine of the last release whose endpoint differs from that of the commit as a real process, from its Linux package (`crates/vvorkflow-server/tests/earlier_release.rs`); on this Mac, the engine of v0.3.0 passed the same test.
+CI checks the router with the engine of the last release whose endpoint differs from that of the commit as a real process, from its Linux package (`crates/vvorkflow-server/tests/earlier_release.rs`); on this Mac, the engine of v0.3.0 passed the same test.\
+The `app` job of CI checks it in the real apps on Linux: a terminal of the app of that release keeps its session, its tab, and its screen after the update to the app of the commit (`apps/desktop/e2e-app/app.test.ts`).
 
 ## Terminal sessions
 
@@ -754,4 +756,4 @@ A setting changes each one.
 | M6 Remote             | The headless install of `vvorkflow-server`, WebSocket, the token, and the connection manager.                                                                 | Next   |
 | M7 Tools              | Search, the command palette, the settings, and the browser panel.                                                                                             | Next   |
 | M8 Release            | Signing, updates, the packages of each platform, and the checks on macOS and Windows.                                                                         | Next   |
-| M9 Workspaces         | The workspaces with their tabs and their settings, the project settings, and the engines of two versions at the same time, so that an update ends no session. | Next   |
+| M9 Workspaces         | The workspaces with their tabs and their settings, the project settings, and the engines of two versions at the same time, so that an update ends no session. | Done   |
