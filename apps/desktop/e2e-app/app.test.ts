@@ -518,9 +518,10 @@ test(
         )
         await add.click()
         const use = await session.wait('[aria-label="Use Far box"]')
-        await use.click()
-        // The app starts again on the remote engine, out of the driver; the
-        // next start of the test takes its place.
+        // The app starts again on the remote engine, out of the driver, and
+        // the driver can lose the reply of the click; the next start of the
+        // test takes its place, and shows if the click picked the engine.
+        await use.click().catch(() => undefined)
         await until(
           () =>
             session.run('return 1').then(
