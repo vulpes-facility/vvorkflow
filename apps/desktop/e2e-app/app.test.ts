@@ -131,6 +131,16 @@ const timeout = 180_000
 /** Waits until the editor area of the app shows its tabs. */
 const ready = (session: Session) => session.wait('.dv-tab')
 
+/**
+ * Waits until the folder of a project shows in the Explorer: its workspace
+ * is then current, and its change no longer closes the tabs that open after.
+ */
+const opened = (session: Session, name: string) =>
+  until(
+    () => session.findText('[role="treeitem"]', name),
+    `the folder ${name} shows in the Explorer`,
+  )
+
 /** The text of the terminal in the active tab. */
 const screen = (session: Session) =>
   session.run<string>(
@@ -339,10 +349,7 @@ test(
     )
     try {
       // A new terminal starts in the first open folder, once it is open.
-      await until(
-        () => session.findText('[role="treeitem"]', 'update'),
-        'the folder shows in the Explorer',
-      )
+      await opened(session, 'update')
       await runInNewTerminal(session, printLine('-old'), '42-old')
     } finally {
       await session.close()
@@ -422,7 +429,7 @@ test(
       environment(),
     )
     try {
-      await ready(session)
+      await opened(session, 'browser')
       const palette = async () => {
         await session.keys([Key.control, Key.shift, 'p'])
         return session.wait('[role="dialog"] input')
@@ -488,7 +495,7 @@ test(
       environment(),
     )
     try {
-      await ready(session)
+      await opened(session, 'menu')
       const file = await until(
         () => session.findText('[role="menubar"] [role="menuitem"]', 'File'),
         'the menu bar shows',
