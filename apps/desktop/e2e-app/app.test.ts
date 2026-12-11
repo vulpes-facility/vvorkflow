@@ -15,12 +15,8 @@ import {
   readFileSync,
   writeFileSync,
 } from 'node:fs'
-<<<<<<< HEAD
 import { createServer as createWebServer } from 'node:http'
 import { connect, createServer, type AddressInfo } from 'node:net'
-=======
-import { connect, createServer } from 'node:net'
->>>>>>> origin/main
 import { tmpdir } from 'node:os'
 import { basename, dirname, join } from 'node:path'
 import { after, before, test } from 'node:test'
@@ -371,7 +367,6 @@ test(
   },
 )
 
-<<<<<<< HEAD
 /**
  * A page for the browser panel, which tells the server of the test its size
  * and its visibility at each change.
@@ -481,8 +476,6 @@ test(
   },
 )
 
-=======
->>>>>>> origin/main
 /** A free port of `127.0.0.1`. */
 function freePort(): Promise<number> {
   return new Promise((resolve, reject) => {

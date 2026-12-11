@@ -106,14 +106,7 @@ jobs:
           retention-days: 1
 
   # The real app on Linux through tauri-driver and WebKitWebDriver, with the
-  # real engine (apps/desktop/e2e-app/): a terminal and the tabs after a new
-  # start, the media from the listener of the app core, an update from the
-<<<<<<< HEAD
-  # app of the last release, a page of the browser panel, and a remote engine
-  # in the connection manager.
-=======
-  # app of the last release, and a remote engine in the connection manager.
->>>>>>> origin/main
+  # real engine (apps/desktop/e2e-app/).
   app:
     needs: video
     runs-on: ubuntu-24.04
@@ -167,13 +160,7 @@ jobs:
           pnpm --filter @vvorkflow/desktop test:app'
 
   # The real app on Windows through the WebDriver of Edge, which drives
-  # WebView2: a terminal and the tabs after a new start, the media from the
-<<<<<<< HEAD
-  # scheme of the app, a page of the browser panel, and a remote engine in the
-  # connection manager.
-=======
-  # scheme of the app, and a remote engine in the connection manager.
->>>>>>> origin/main
+  # WebView2 (apps/desktop/e2e-app/).
   app-windows:
     needs: video
     runs-on: windows-2025
