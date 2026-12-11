@@ -1,7 +1,5 @@
 import type {
-  AddPanelPositionOptions,
   DockviewApi,
-  DockviewGroupPanel,
   DockviewReadyEvent,
   IDockviewPanel,
   IDockviewPanelProps,
@@ -17,16 +15,14 @@ import {
   Settings,
 } from 'lucide-react'
 import {
-  createContext,
   useCallback,
-  useContext,
   useEffect,
   useRef,
   useMemo,
   useState,
   useSyncExternalStore,
 } from 'react'
-import type { TerminalSession, WindowControls } from '@/shared/api'
+import type { TerminalSession } from '@/shared/api'
 import { formatShortcut, readPixelToken, type Platform } from '@/shared/lib'
 import {
   Button,
@@ -40,41 +36,38 @@ import {
 } from '@/shared/ui'
 import { ActivityAction, ActivityBar } from './activity-bar/activity-bar'
 import { EditorArea } from './editor-area/editor-area'
+import {
+  BrowserPanel,
+  FilePanel,
+  SettingsPanel,
+  TerminalPanel,
+  WelcomePanel,
+} from './editor-area/panels'
+import {
+  closeWorkspaceTabs,
+  openBrowser,
+  openFile,
+  openSettings,
+  openTerminals,
+  openWelcome,
+  restoreTabs,
+  terminalPanelId,
+} from './editor-area/tabs'
+import { PageProps, type WorkbenchPageProps } from './page-props'
 import { ExplorerView } from './explorer/explorer-view'
-import type { EditorTabParams } from './editor-area/editor-tab'
 import { SideBar } from './side-bar/side-bar'
 import { NameDialog } from './name-dialog/name-dialog'
 import { EnginesDialog } from './engines/engines-dialog'
 import { SearchView } from './search/search-view'
-import { SettingsView } from './settings/settings-view'
-import { BrowserView } from './browser/browser-view'
-import { hostOf, type BrowserSource } from '../model/browser'
-import type { UpdateSource } from '../model/updates'
-import type {
-  ExternalTerminalApp,
-  SettingsLayer,
-  SettingsSource,
-} from '../model/settings'
 import { CommandPalette } from './command-palette/command-palette'
 import { COMMAND_PALETTE_SHORTCUT, type Command } from '../model/commands'
-import { menusFor, type CommandEntry, type MenuBarSource } from '../model/menus'
+import { menusFor, type CommandEntry } from '../model/menus'
 import { findInActiveEditor } from './editor/find'
-import { currentEngineName, type EngineSource } from '../model/engines'
-import { TerminalView } from './terminal/terminal-view'
-import { FileView } from './file/file-view'
-import type { Reveal } from './editor/reveal'
-import { MarkdownFile } from './file/markdown-file'
-import { MediaFile } from './file/media-file'
-import { mediaKind } from '../model/media'
+import { currentEngineName } from '../model/engines'
 import { CloseDialog } from './editor-area/close-dialog'
 import { StatusBar, type StatusItem } from './status-bar/status-bar'
 import { MenuBar } from './title-bar/menu-bar'
-import { TitleBar, type WindowContext } from './title-bar/title-bar'
-import {
-  Welcome,
-  type WelcomeProject,
-  type WelcomeWorkspace,
-} from './welcome/welcome'
+import { TitleBar } from './title-bar/title-bar'
 import { isDialogKey } from '../model/dialog-keys'
 import { useLayout } from '../model/layout'
 import {
@@ -83,17 +76,8 @@ import {
   type CloseRequest,
 } from '../model/close-guard'
 import { TabActions } from '../model/tab-actions'
-import {
-  entryOfNodeId,
-  type ExplorerRepository,
-  type ExplorerSource,
-} from '../model/explorer'
-import type { FileSource } from '../model/files'
-import {
-  ChangesContext,
-  useReadAfterChanges,
-  type ChangeSource,
-} from '../model/changes'
+import { entryOfNodeId } from '../model/explorer'
+import { ChangesContext, useReadAfterChanges } from '../model/changes'
 import { useActionShortcuts } from '../model/use-action-shortcuts'
 import { useEditorShortcuts } from '../model/use-editor-shortcuts'
 import { useFocusRescue } from '../model/use-focus-rescue'
@@ -102,158 +86,22 @@ import { useRegionShortcuts } from '../model/use-region-shortcuts'
 import { useTabMenuKeys } from '../model/use-tab-menu-keys'
 import { useViewShortcuts } from '../model/use-view-shortcuts'
 import { EXPLORER_SHORTCUT, views } from '../model/views'
-import {
-  captureTabs,
-  parseTabs,
-  tabOf,
-  type WorkspaceTab,
-  type WorkspaceTabs,
-  type WorkspaceView,
-} from '../model/workspace-tabs'
-
+import { captureTabs, parseTabs } from '../model/workspace-tabs'
 const sideBarId = 'workbench-side-bar'
 
-interface WorkbenchPageProps {
-  platform: Platform
-  /** The native window. Without it, as in a browser, the title bar has no window buttons. */
-  windowControls?: WindowControls
-  /** The project and the worktree in the title bar. */
-  context?: WindowContext
-  /** The projects of the projects root, on the Welcome tab. */
-  projects: WelcomeProject[]
-  /** The message of an engine that did not start, on the Welcome tab. */
-  engineError?: string
-  status?: { start?: StatusItem[]; end?: StatusItem[] }
-  /** The open repositories of the Explorer. Without them, the view shows its empty state. */
-  repositories?: ExplorerRepository[]
-  /** Where the Explorer reads the folders and the git status. */
-  explorer?: ExplorerSource
-  /** The worktree and folder ids that the Explorer shows open at the start. */
-  expandedPaths?: string[]
-  /**
-   * The terminal sessions of the current workspace, such as agents. Each one
-   * opens as a tab of the editor area once in the workspace; the command
-   * palette shows again a session whose tab the user closed.
-   */
-  terminals?: TerminalSession[]
-  /**
-   * The current workspace (`docs/architecture.md`, "Workspaces"). When its
-   * key changes, the tabs of the last workspace close in the window, and
-   * those of this one come back from its state. Without it, the tabs belong
-   * to no workspace.
-   */
-  workspace?: WorkspaceView
-  /** The recent workspaces of the engine, on the Welcome tab. */
-  recentWorkspaces?: WelcomeWorkspace[]
-  /** Opens a recent workspace. */
-  onOpenRecentWorkspace?: (workspace: WelcomeWorkspace) => void
-  /** Asks for a workspace file, and opens it. */
-  onOpenWorkspace?: () => void
-  /** Asks for a folder, and adds it to the current workspace. */
-  onAddProject?: () => void
-  /**
-   * Takes the project of a repository of the Explorer away from the current
-   * workspace. Without it, the Explorer has no Remove from workspace.
-   */
-  onRemoveProject?: (repository: ExplorerRepository) => void
-  /** The projects of the current workspace that did not open, with why. */
-  projectErrors?: { project: string; message: string }[]
-  /** The terminal sessions of no workspace, on the Welcome tab. */
-  otherTerminals?: TerminalSession[]
-  /** Shows a terminal session of no workspace in the current workspace. */
-  onShowTerminal?: (session: TerminalSession) => void
-  /**
-   * The text files of the open worktrees. With it, a file of the Explorer
-   * opens in a tab of the editor area, where the user edits and saves it.
-   */
-  files?: FileSource
-  /**
-   * The changes of the open worktrees. With it, the Explorer, the open files,
-   * and the git status read again after each change.
-   */
-  changes?: ChangeSource
-  /**
-   * The engines of the connection manager. With it, the status bar starts
-   * with the engine that the app uses, which opens the connection manager.
-   */
-  engines?: EngineSource
-  /**
-   * The settings of the app. With it, `mod+,` and the Settings button open
-   * the Settings tab, and the terminals follow their screen reader mode.
-   */
-  settings?: SettingsSource
-  /**
-   * The layers of the terminal profile under the app: the current workspace
-   * and its projects, each with its own control on the Settings tab.
-   */
-  settingsLayers?: SettingsLayer[]
-  /** The pages of the browser tabs. With it, the command New browser tab opens one. */
-  browser?: BrowserSource
-  /**
-   * The updates of the app. With it, the page checks for one at start, and
-   * the status bar ends with its version, which installs it.
-   */
-  updates?: UpdateSource
-  /** The menu bar of the system, as on macOS. Without it, the title bar holds the menus. */
-  menuBar?: MenuBarSource
-  /**
-   * Opens a link of a Markdown preview or a hyperlink of a terminal outside
-   * the app, such as in the browser. Without it, such a link does nothing.
-   */
-  onOpenLink?: (url: string) => void
-  onOpenFile?: (id: string) => void
-  /**
-   * Makes a project with the name that the user gave. When it rejects, the
-   * dialog shows the message of the error. The signal aborts when the user
-   * closes the dialog before the answer; do not open the project then.
-   * Without this handler, the window has no New project action.
-   */
-  onCreateProject?: (name: string, signal: AbortSignal) => Promise<void>
-  onOpenFolder?: () => void
-  onAddWorktree?: () => void
-  /** Starts the shell of the user in a new terminal session. */
-  onNewTerminal?: () => void
-  /**
-   * The names of the terminal profiles of the engine. The Settings tab
-   * offers them, and with more than one, the command palette has New
-   * terminal with each.
-   */
-  terminalProfiles?: string[]
-  /**
-   * The name of the profile that the operating system names as the shell of
-   * the user, which a new terminal starts with no setting.
-   */
-  defaultTerminalProfile?: string
-  /** Starts the shell of a named profile in a new terminal session. */
-  onNewTerminalWith?: (profile: string) => void
-  /**
-   * The terminal apps of the computer. With them, the Settings tab has the
-   * setting of the external terminal.
-   */
-  externalTerminals?: ExternalTerminalApp[]
-  /**
-   * Opens a folder of the local engine in the external terminal, or the
-   * folder of a new terminal with no folder. The command palette and the
-   * Explorer offer it only while the app uses the local engine.
-   */
-  onOpenExternalTerminal?: (folder?: string) => void
-  /** Ends a terminal session, as the close of a terminal window does. */
-  onKillTerminal?: (sessionId: string) => void
-  onOpenProject?: (project: WelcomeProject) => void
-  onOpenSettings?: () => void
+/** The content of each panel kind of the editor area. */
+const panelComponents: Record<
+  string,
+  React.FunctionComponent<IDockviewPanelProps>
+> = {
+  welcome: WelcomePanel,
+  settings: SettingsPanel,
+  browser: BrowserPanel,
+  terminal: TerminalPanel,
+  file: FilePanel,
+  diff: FilePanel,
+  preview: FilePanel,
 }
-
-/**
- * The props of the page, and the action that opens the New project dialog,
- * for the panels of the editor area, which dockview renders.
- */
-const PageProps = createContext<
-  | (WorkbenchPageProps & {
-      onNewProject?: () => void
-      terminalScreenReader: boolean
-    })
-  | null
->(null)
 
 /**
  * The window of vvorkflow: the activity bar and the side bar at full height,
@@ -904,7 +752,7 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
                       >
                         <div className="min-h-0 flex-1">
                           <EditorArea
-                            components={components}
+                            components={panelComponents}
                             onReady={onEditorReady}
                           />
                         </div>
@@ -957,37 +805,6 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
   )
 }
 
-function WelcomePanel() {
-  const props = useContext(PageProps)
-  if (!props) throw new Error('WelcomePanel renders only inside WorkbenchPage')
-  return (
-    <Welcome
-      platform={props.platform}
-      projects={props.projects}
-      engineError={props.engineError}
-      onNewProject={props.onNewProject}
-      onOpenFolder={props.onOpenFolder}
-      onOpenWorkspace={props.onOpenWorkspace}
-      workspaces={props.recentWorkspaces}
-      onOpenRecentWorkspace={props.onOpenRecentWorkspace}
-      terminals={props.otherTerminals}
-      onShowTerminal={
-        props.onShowTerminal &&
-        ((terminal) => {
-          const session = props.otherTerminals?.find(
-            ({ id }) => id === terminal.id,
-          )
-          if (session) props.onShowTerminal?.(session)
-        })
-      }
-      onNewTerminal={props.onNewTerminal}
-      onAddWorktree={props.onAddWorktree}
-      onOpenProject={props.onOpenProject}
-      commandPaletteShortcut={COMMAND_PALETTE_SHORTCUT}
-    />
-  )
-}
-
 /**
  * The way out of a terminal, which takes the Tab and F6 keys
  * (WCAG 2.2 SC 2.1.2).
@@ -1000,333 +817,4 @@ function terminalKeysHint(platform: Platform): StatusItem {
     icon: Keyboard,
     description: `The terminal takes the Tab and F6 keys. ${shortcut} moves the focus to the Explorer.`,
   }
-}
-
-/**
- * The time after which a hidden terminal tab drops its terminal; when the tab
- * shows again, the screen comes again from the session (docs/architecture.md,
- * "Memory limits").
- */
-const TERMINAL_DROP_TIME = 5 * 60 * 1000
-
-function TerminalPanel({ api, params }: IDockviewPanelProps<EditorTabParams>) {
-  const props = useContext(PageProps)
-  const [kept, setKept] = useState(true)
-  useEffect(() => {
-    let timer: ReturnType<typeof setTimeout> | undefined
-    const drop = () => {
-      timer = setTimeout(() => setKept(false), TERMINAL_DROP_TIME)
-    }
-    if (!api.isVisible) drop()
-    const visibility = api.onDidVisibilityChange(({ isVisible }) => {
-      clearTimeout(timer)
-      if (isVisible) setKept(true)
-      else drop()
-    })
-    return () => {
-      clearTimeout(timer)
-      visibility.dispose()
-    }
-  }, [api])
-  if (!props) throw new Error('TerminalPanel renders only inside WorkbenchPage')
-  const session = props.terminals?.find(
-    (candidate) => candidate.id === params.sessionId,
-  )
-  return session && kept ? (
-    <TerminalView
-      session={session}
-      platform={props.platform}
-      // The tab shows the title that the program sets.
-      onTitleChange={(title) => api.setTitle(title)}
-      screenReaderMode={props.terminalScreenReader}
-      onOpenLink={props.onOpenLink}
-    />
-  ) : null
-}
-
-function FilePanel({
-  api,
-  containerApi,
-  params,
-}: IDockviewPanelProps<EditorTabParams>) {
-  const props = useContext(PageProps)
-  const guard = useContext(CloseGuardContext)
-  if (!props) throw new Error('FilePanel renders only inside WorkbenchPage')
-  if (!props.files || params.worktree === undefined || !params.path) return null
-  const { worktree } = params
-  if (params.kind === 'preview')
-    return (
-      <MarkdownFile
-        source={props.files}
-        worktree={worktree}
-        path={params.path}
-        onOpenFile={(path) => openFile(containerApi, worktree, path)}
-        onOpenLink={props.onOpenLink}
-      />
-    )
-  const kind = mediaKind(params.path)
-  if (kind && props.files.mediaUrl && params.kind === 'file')
-    return (
-      <MediaFile
-        mediaUrl={props.files.mediaUrl}
-        sourceId={props.files.id}
-        worktree={params.worktree}
-        path={params.path}
-        kind={kind}
-        panel={api}
-      />
-    )
-  return (
-    <FileView
-      source={props.files}
-      worktree={params.worktree}
-      path={params.path}
-      platform={props.platform}
-      panel={api}
-      guard={guard}
-      reveal={params.reveal}
-      diff={params.kind === 'diff'}
-    />
-  )
-}
-
-/** The content of each panel kind of the editor area. */
-const components: Record<
-  string,
-  React.FunctionComponent<IDockviewPanelProps>
-> = {
-  welcome: WelcomePanel,
-  settings: SettingsPanel,
-  browser: BrowserPanel,
-  terminal: TerminalPanel,
-  file: FilePanel,
-  diff: FilePanel,
-  preview: FilePanel,
-}
-
-/**
- * Opens a file, its diff with its text in `HEAD`, or its preview, in a tab
- * of the editor area, or shows its tab when it is open.
- */
-function openFile(
-  api: DockviewApi,
-  worktree: string,
-  path: string,
-  kind: 'file' | 'diff' | 'preview' = 'file',
-  reveal?: Reveal,
-) {
-  const open = api.getPanel(filePanelId(kind, worktree, path))
-  if (open) {
-    if (reveal) open.api.updateParameters({ reveal })
-    open.api.setActive()
-    return
-  }
-  addFile(api, kind, worktree, path, reveal)
-}
-
-function filePanelId(kind: string, worktree: string, path: string): string {
-  return `${kind}\0${worktree}\0${path}`
-}
-
-function addFile(
-  api: DockviewApi,
-  kind: 'file' | 'diff' | 'preview',
-  worktree: string,
-  path: string,
-  reveal?: Reveal,
-  position?: AddPanelPositionOptions,
-): IDockviewPanel {
-  const name = path.split('/').at(-1) ?? path
-  const params: EditorTabParams = { kind, worktree, path, reveal }
-  return api.addPanel({
-    id: filePanelId(kind, worktree, path),
-    component: kind,
-    title:
-      kind === 'diff'
-        ? `${name} (changes)`
-        : kind === 'preview'
-          ? `${name} (preview)`
-          : name,
-    params,
-    position,
-  })
-}
-
-function terminalPanelId(session: string): string {
-  return `terminal:${session}`
-}
-
-function addTerminal(
-  api: DockviewApi,
-  session: TerminalSession,
-  position?: AddPanelPositionOptions,
-): IDockviewPanel {
-  const params: EditorTabParams = { kind: 'terminal', sessionId: session.id }
-  return api.addPanel({
-    id: terminalPanelId(session.id),
-    component: 'terminal',
-    title: session.title,
-    params,
-    position,
-  })
-}
-
-/** Opens a tab for each session with none; the last one is the active tab. */
-function openTerminals(api: DockviewApi, sessions: TerminalSession[]) {
-  for (const session of sessions) {
-    const open = api.getPanel(terminalPanelId(session.id))
-    if (open) open.api.setActive()
-    else addTerminal(api, session)
-  }
-}
-
-/**
- * Closes the tabs of a workspace with no question: the window asked about
- * their unsaved edits before the change. The Welcome tab and the Settings
- * tab stay.
- */
-function closeWorkspaceTabs(api: DockviewApi, guard: CloseGuard) {
-  for (const panel of [...api.panels]) {
-    if (!tabOf(panel.params)) continue
-    guard.mark(panel.id, undefined)
-    panel.api.close()
-  }
-}
-
-/**
- * Opens the tabs of the state of a workspace, each group to the right of the
- * last, with the active tab of each group. A terminal tab comes back only
- * for a session of `sessions`, which goes into `shown`.
- */
-function restoreTabs(
-  api: DockviewApi,
-  state: WorkspaceTabs | undefined,
-  sessions: TerminalSession[],
-  shown: Set<string>,
-) {
-  let previous: DockviewGroupPanel | undefined
-  const actives: IDockviewPanel[] = []
-  for (const group of state?.groups ?? []) {
-    let target: DockviewGroupPanel | undefined
-    let active: IDockviewPanel | undefined
-    group.tabs.forEach((kept, index) => {
-      const position: AddPanelPositionOptions | undefined = target
-        ? { referenceGroup: target, direction: 'within' }
-        : previous
-          ? { referenceGroup: previous, direction: 'right' }
-          : undefined
-      const panel = addTab(api, kept, sessions, shown, position)
-      if (!panel) return
-      target = panel.group
-      if (index === group.active) active = panel
-    })
-    if (target) previous = target
-    if (active) actives.push(active)
-  }
-  // The active tab of the first group is the last to become active.
-  for (const panel of actives.reverse()) panel.api.setActive()
-}
-
-function addTab(
-  api: DockviewApi,
-  kept: WorkspaceTab,
-  sessions: TerminalSession[],
-  shown: Set<string>,
-  position: AddPanelPositionOptions | undefined,
-): IDockviewPanel | undefined {
-  if (kept.kind === 'terminal') {
-    const session = sessions.find(({ id }) => id === kept.sessionId)
-    if (!session || api.getPanel(terminalPanelId(session.id))) return
-    shown.add(session.id)
-    return addTerminal(api, session, position)
-  }
-  if (kept.kind === 'browser') {
-    const id = `browser\0${kept.browserId}`
-    if (api.getPanel(id)) return
-    const params: EditorTabParams = {
-      kind: 'browser',
-      browserId: kept.browserId,
-      url: kept.url,
-    }
-    return api.addPanel({
-      id,
-      component: 'browser',
-      title: kept.url ? hostOf(kept.url) : 'Browser',
-      params,
-      position,
-    })
-  }
-  if (api.getPanel(filePanelId(kept.kind, kept.worktree, kept.path))) return
-  return addFile(api, kept.kind, kept.worktree, kept.path, undefined, position)
-}
-
-/** Opens the Settings tab, or shows the one that is open. */
-function openSettings(api: DockviewApi) {
-  const open = api.getPanel('settings')
-  if (open) {
-    open.api.setActive()
-    return
-  }
-  const params: EditorTabParams = { kind: 'settings' }
-  api.addPanel({
-    id: 'settings',
-    component: 'settings',
-    title: 'Settings',
-    params,
-  })
-}
-
-/** Opens a new browser tab, with a new id for its page. */
-function openBrowser(api: DockviewApi) {
-  const browserId = `b-${crypto.randomUUID().slice(0, 8)}`
-  const params: EditorTabParams = { kind: 'browser', browserId }
-  api.addPanel({
-    id: `browser\0${browserId}`,
-    component: 'browser',
-    title: 'Browser',
-    params,
-  })
-}
-
-function BrowserPanel({ api, params }: IDockviewPanelProps<EditorTabParams>) {
-  const props = useContext(PageProps)
-  if (!props?.browser || !params.browserId)
-    throw new Error(
-      'BrowserPanel renders only inside WorkbenchPage with a browser',
-    )
-  return (
-    <BrowserView
-      id={params.browserId}
-      url={params.url}
-      source={props.browser}
-      panel={api}
-    />
-  )
-}
-
-function SettingsPanel() {
-  const props = useContext(PageProps)
-  if (!props?.settings)
-    throw new Error(
-      'SettingsPanel renders only inside WorkbenchPage with settings',
-    )
-  return (
-    <SettingsView
-      source={props.settings}
-      profiles={props.terminalProfiles}
-      defaultProfile={props.defaultTerminalProfile}
-      terminalApps={props.externalTerminals}
-      layers={props.settingsLayers}
-    />
-  )
-}
-
-function openWelcome(event: DockviewReadyEvent) {
-  const params: EditorTabParams = { kind: 'welcome' }
-  event.api.addPanel({
-    id: 'welcome',
-    component: 'welcome',
-    title: 'Welcome',
-    params,
-  })
 }
