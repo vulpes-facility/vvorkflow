@@ -1,4 +1,4 @@
-import type { FileSource } from '@/pages/workbench'
+import type { FileSource } from '../model/files'
 import {
   EngineRequestError,
   mediaUrl,

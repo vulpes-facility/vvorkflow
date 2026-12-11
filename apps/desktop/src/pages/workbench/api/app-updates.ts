@@ -1,4 +1,4 @@
-import type { UpdateSource } from '@/pages/workbench'
+import type { UpdateSource } from '../model/updates'
 import { checkUpdate, installUpdate } from '@/shared/api'
 
 /** The updates of the app, from GitHub Releases through the app core. */

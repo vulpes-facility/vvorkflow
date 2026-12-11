@@ -1,6 +1,7 @@
 import { useQueries, useQueryClient } from '@tanstack/react-query'
 import { useCallback, useMemo } from 'react'
-import type { ExplorerRepository, SettingsLayer } from '@/pages/workbench'
+import type { ExplorerRepository } from '../model/explorer'
+import type { SettingsLayer } from '../model/settings'
 import {
   createDirectory,
   deleteEntry,

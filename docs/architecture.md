@@ -182,7 +182,7 @@ open another one ──► its tabs take the place of the last tabs; the termina
 
 Status: done (M9).\
 The engine part is in `crates/vvorkflow-engine/src/workspaces.rs`: the requests `workspace.open`, `workspace.write`, `workspace.recent`, and `workspace.saveState`, the state in `.vvorkflow/state/`, and the key of the workspace of each session.\
-The web UI part is in `apps/desktop/src/app/engine-workspace.ts` and `apps/desktop/src/pages/workbench/model/workspace-tabs.ts`: the dialogs of Open workspace and Add project to workspace are dialogs of the computer of the app, so they pick the paths of a remote engine only when the two computers have the same paths.\
+The web UI part is in `apps/desktop/src/pages/workbench/api/engine-workspace.ts` and `apps/desktop/src/pages/workbench/model/workspace-tabs.ts`: the dialogs of Open workspace and Add project to workspace are dialogs of the computer of the app, so they pick the paths of a remote engine only when the two computers have the same paths.\
 The `app` and `app-windows` jobs of CI check in the real app on Linux and Windows that a file tab and a terminal tab of a workspace come back when the app starts again, with the screen of the session.
 
 ## Engine process
@@ -665,7 +665,7 @@ Next (M6): the check of the connection manager with a remote engine in the deskt
 
 7. A new terminal takes the terminal profile of the project of its folder, then that of the current workspace, then that of the app, and then the default profile of the engine.
 
-Status: the app settings are done (M7), and the workspace and the project layers (M9), in `apps/desktop/src/app/settings-layers.ts`.\
+Status: the app settings are done (M7), and the workspace and the project layers (M9), in `apps/desktop/src/pages/workbench/api/settings-layers.ts`.\
 The workspace layer has a control only for a workspace file; a workspace of one project has no workspace settings.\
 The project layer of a project is its file in the worktree that the window works on.
 

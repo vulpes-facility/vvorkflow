@@ -1,4 +1,4 @@
-import type { BrowserSource } from '@/pages/workbench'
+import type { BrowserSource } from '../model/browser'
 import {
   closePage,
   navigatePage,

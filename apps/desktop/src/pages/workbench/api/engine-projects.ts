@@ -1,5 +1,5 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import type { WelcomeProject } from '@/pages/workbench'
+import type { WelcomeProject } from '../ui/welcome/welcome'
 import {
   createProject,
   hello,

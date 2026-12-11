@@ -4,7 +4,7 @@ import {
   uniqueRepositories,
   type ExplorerRepository,
   type ExplorerSource,
-} from '@/pages/workbench'
+} from '../model/explorer'
 import {
   createDirectory,
   deleteEntry,

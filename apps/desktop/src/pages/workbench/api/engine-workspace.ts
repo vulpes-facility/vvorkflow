@@ -1,11 +1,8 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { open, save } from '@tauri-apps/plugin-dialog'
 import { useCallback, useEffect, useState } from 'react'
-import {
-  parseTabs,
-  type WelcomeWorkspace,
-  type WorkspaceTabs,
-} from '@/pages/workbench'
+import { parseTabs, type WorkspaceTabs } from '../model/workspace-tabs'
+import type { WelcomeWorkspace } from '../ui/welcome/welcome'
 import {
   isTauri,
   listDirectory,
