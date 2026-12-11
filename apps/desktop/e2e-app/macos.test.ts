@@ -140,6 +140,8 @@ test(
     const root = join(base, 'projects')
     const folder = join(root, 'media')
     mkdirSync(folder, { recursive: true })
+    // The engine makes its own folder of endpoints in this one.
+    mkdirSync(join(base, 'run'))
     copyFileSync(
       new URL('../fixtures/media/clip.webm', import.meta.url),
       join(folder, 'clip.webm'),
