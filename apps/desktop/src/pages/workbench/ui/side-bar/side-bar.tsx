@@ -1,5 +1,5 @@
 import { useEffect, useRef } from 'react'
-import type { Platform } from '@/shared/lib'
+import { cn, type Platform } from '@/shared/lib'
 import {
   ContextMenu,
   ContextMenuContent,
@@ -18,6 +18,8 @@ interface SideBarProps {
    * has none, because the header row stays visible above it.
    */
   withTopStrip?: boolean
+  /** Whether the macOS window buttons are over the top strip. */
+  besideWindowButtons?: boolean
   /**
    * Whether the scroll area takes the focus, so that the keyboard can scroll
    * it. Turn it off when the content has its own focusable control, such as a
@@ -56,6 +58,7 @@ export function SideBar({
   platform,
   open,
   withTopStrip = true,
+  besideWindowButtons = false,
   contentFocusable = true,
   onWidth,
   focusRequest = 0,
@@ -78,7 +81,12 @@ export function SideBar({
       {withTopStrip && (
         <div
           data-tauri-drag-region
-          className="flex h-titlebar shrink-0 items-center border-b border-hairline pl-[calc(var(--vv-traffic-lights-w)-var(--vv-activitybar-w))]"
+          className={cn(
+            'flex h-titlebar shrink-0 items-center border-b border-hairline',
+            besideWindowButtons
+              ? 'pl-[calc(var(--vv-traffic-lights-w)-var(--vv-activitybar-w))]'
+              : 'pl-4',
+          )}
         >
           {platform === 'macos' && (
             <LogoMark className="pointer-events-none size-5 text-foreground" />

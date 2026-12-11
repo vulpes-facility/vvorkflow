@@ -12,6 +12,13 @@ export interface WindowControls {
    */
   watchMaximized: (listener: (maximized: boolean) => void) => () => void
   /**
+   * Calls `listener` with the full screen state now, and again after each
+   * resize. On macOS, the window buttons hide in full screen.
+   *
+   * @returns A function that stops the calls.
+   */
+  watchFullscreen: (listener: (fullscreen: boolean) => void) => () => void
+  /**
    * Asks `canClose` before each close of the window, from its close button
    * or from the system. The window closes when it resolves to true.
    *
@@ -23,6 +30,28 @@ export interface WindowControls {
 /** Whether the web UI runs in a Tauri window, and not in a browser. */
 export function isTauri(): boolean {
   return '__TAURI_INTERNALS__' in window
+}
+
+/**
+ * Calls `listener` with the value of `read` now, and again after each resize
+ * of `window`, until the returned function stops it.
+ */
+function watchState(
+  window: ReturnType<typeof getCurrentWindow>,
+  read: () => Promise<boolean>,
+  listener: (value: boolean) => void,
+): () => void {
+  let stopped = false
+  const update = () =>
+    void read().then((value) => {
+      if (!stopped) listener(value)
+    })
+  update()
+  const unlisten = window.onResized(update)
+  return () => {
+    stopped = true
+    void unlisten.then((stop) => stop())
+  }
 }
 
 /**
@@ -43,18 +72,9 @@ export function currentWindowControls(): WindowControls | undefined {
       })
       return () => void unlisten.then((stop) => stop())
     },
-    watchMaximized: (listener) => {
-      let stopped = false
-      const update = () =>
-        void window.isMaximized().then((maximized) => {
-          if (!stopped) listener(maximized)
-        })
-      update()
-      const unlisten = window.onResized(update)
-      return () => {
-        stopped = true
-        void unlisten.then((stop) => stop())
-      }
-    },
+    watchMaximized: (listener) =>
+      watchState(window, () => window.isMaximized(), listener),
+    watchFullscreen: (listener) =>
+      watchState(window, () => window.isFullscreen(), listener),
   }
 }

@@ -59,5 +59,18 @@ export const windowControls: WindowControls = {
     listener(false)
     return () => {}
   },
+  watchFullscreen: (listener) => {
+    listener(false)
+    return () => {}
+  },
   guardClose: () => () => {},
+}
+
+/** Window controls of a window in full screen. */
+export const fullScreenWindowControls: WindowControls = {
+  ...windowControls,
+  watchFullscreen: (listener) => {
+    listener(true)
+    return () => {}
+  },
 }

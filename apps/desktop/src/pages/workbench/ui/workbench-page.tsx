@@ -255,6 +255,13 @@ const PageProps = createContext<
  */
 export function WorkbenchPage(props: WorkbenchPageProps) {
   const { platform, windowControls, context, status, repositories } = props
+  // macOS hides the window buttons in full screen, so nothing leaves room for them.
+  const [fullscreen, setFullscreen] = useState(false)
+  useEffect(
+    () => windowControls?.watchFullscreen(setFullscreen),
+    [windowControls],
+  )
+  const windowButtons = platform === 'macos' && !fullscreen
   // Each close of a panel asks first when the panel has unsaved edits, and so
   // does each change of the current workspace, which closes its tabs.
   const [closeRequest, setCloseRequest] = useState<CloseRequest>()
@@ -669,6 +676,7 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
   const sideBar = (
     <SideBar
       platform={platform}
+      besideWindowButtons={windowButtons}
       focusRequest={focusRequest}
       open={sideBarOpen}
       id={sideBarId}
@@ -801,7 +809,7 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
                         platform={platform}
                         context={context}
                         windowControls={windowControls}
-                        besideWindowButtons={platform === 'macos' && !docked}
+                        besideWindowButtons={windowButtons && !docked}
                       />
                       {/* Under the drawer, the editor area and the status bar are inert. */}
                       <div
