@@ -266,6 +266,9 @@ app core ──► engine of its own version: projects, files, watches, workspac
      The connection to an engine with no session closes with no such event, because no terminal of the web UI is on it.
    - When two engines have a session with the same id, the app core shows only the session of its own engine.
 8. Only the local engine has other versions: the app does not start, stop, or replace a remote engine ([Connection manager](#connection-manager), rule 5).
+9. Windows lets no installer write over a program that runs, but lets it rename one.\
+   So the installer moves the program of an engine that runs aside, as `vvorkflow-server.<n>.old`, before it writes the new program (`apps/desktop/src-tauri/windows/installer-hooks.nsh`), and the engine of the earlier version runs on from it.\
+   The app deletes such a program at its start when its engine has ended, and the uninstaller deletes each one that it can.
 
 Status: done (M9), in `crates/vvorkflow-server/src/endpoint.rs` and `crates/vvorkflow-server/src/router.rs`, which the app core uses for each request.\
 CI checks the router with the engine of the last release whose endpoint differs from that of the commit as a real process, from its Linux package (`crates/vvorkflow-server/tests/earlier_release.rs`); on this Mac, the engine of v0.3.0 passed the same test.\
