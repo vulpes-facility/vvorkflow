@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.4.1](https://github.com/vulpes-facility/vvorkflow/compare/v0.4.0...v0.4.1) (2026-12-11)
+
+
+### Bug Fixes
+
+* play the videos of WebKitGTK from a listener on 127.0.0.1 ([#62](https://github.com/vulpes-facility/vvorkflow/issues/62)) ([3f18e28](https://github.com/vulpes-facility/vvorkflow/commit/3f18e28de6dc1cc6f9e338df0264a04ff4ad8f84))
+
 ## [0.4.0](https://github.com/vulpes-facility/vvorkflow/compare/v0.3.0...v0.4.0) (2026-12-10)
 
 
