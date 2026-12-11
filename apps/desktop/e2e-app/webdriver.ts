@@ -1,6 +1,7 @@
 // A small client of the W3C WebDriver protocol, for the tests of the real
 // app through `tauri-driver` (docs/conventions/tooling.md). It sends each
 // command with `fetch`, so the tests need no package of their own.
+import { spawn, spawnSync, type ChildProcess } from 'node:child_process'
 
 /** The key of an element in the answers of WebDriver. */
 const ELEMENT = 'element-6066-11e4-a52e-4f735466cecf'
@@ -70,41 +71,102 @@ export class Element {
   }
 }
 
+/**
+ * Closes the windows of an app that the test started, as a user does, and
+ * waits until it ends; an app that stays after 20 seconds ends by force.
+ * Only the app ends: its engine is another process, and keeps its sessions.
+ */
+async function closeApp(app: ChildProcess): Promise<void> {
+  if (app.pid === undefined || app.exitCode !== null || app.signalCode) return
+  const ended = new Promise<void>((resolve) =>
+    app.once('exit', () => resolve()),
+  )
+  spawnSync('taskkill', ['/PID', String(app.pid)])
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const late = new Promise<boolean>((resolve) => {
+    timer = setTimeout(() => resolve(true), 20_000)
+  })
+  const stayed = await Promise.race([ended.then(() => false), late])
+  clearTimeout(timer)
+  if (stayed) {
+    spawnSync('taskkill', ['/F', '/PID', String(app.pid)])
+    await ended
+  }
+}
+
 /** A session of WebDriver: one start of the app, until `close`. */
 export class Session {
   readonly url: string
+  /** The app, when the test started it, as on Windows. */
+  private readonly app: ChildProcess | undefined
 
-  private constructor(url: string) {
+  private constructor(url: string, app?: ChildProcess) {
     this.url = url
+    this.app = app
   }
 
   /**
-   * Starts the app at `application` with `args`, through the driver at
-   * `driver`, such as `http://127.0.0.1:4444`.
+   * Starts the app at `application` with `args` and `environment`, through
+   * the driver at `driver`, such as `http://127.0.0.1:4444`.
+   *
+   * On Linux, `tauri-driver` starts the app with the environment of the
+   * driver. On Windows, the test starts the app, whose WebView2 opens the
+   * port of remote debugging in `VVORKFLOW_WEBVIEW2_PORT`, and the WebDriver
+   * of Edge attaches to it. WebView2 ignores the `WEBVIEW2_*` variables in an
+   * elevated process, as on the runners of CI, so the machine sets the port
+   * in the `AdditionalBrowserArguments` policy of WebView2 in `HKLM`.
    */
   static async start(
     driver: string,
     application: string,
     args: string[] = [],
+    environment: NodeJS.ProcessEnv = process.env,
   ): Promise<Session> {
+    if (process.platform !== 'win32') {
+      const started = await command<{ sessionId: string }>(
+        `${driver}/session`,
+        'POST',
+        {
+          capabilities: {
+            alwaysMatch: {
+              browserName: 'wry',
+              'tauri:options': { application, args },
+            },
+          },
+        },
+      )
+      return new Session(`${driver}/session/${started.sessionId}`)
+    }
+    const port = process.env.VVORKFLOW_WEBVIEW2_PORT
+    if (!port) throw new Error('VVORKFLOW_WEBVIEW2_PORT names no port.')
+    const app = spawn(application, args, { stdio: 'ignore', env: environment })
+    await until(
+      async () => (await fetch(`http://127.0.0.1:${port}/json/version`)).ok,
+      'WebView2 listens for the driver',
+    )
     const started = await command<{ sessionId: string }>(
       `${driver}/session`,
       'POST',
       {
         capabilities: {
           alwaysMatch: {
-            browserName: 'wry',
-            'tauri:options': { application, args },
+            browserName: 'webview2',
+            'ms:edgeOptions': { debuggerAddress: `127.0.0.1:${port}` },
           },
         },
       },
     )
-    return new Session(`${driver}/session/${started.sessionId}`)
+    return new Session(`${driver}/session/${started.sessionId}`, app)
   }
 
   /** Closes the app. */
-  close(): Promise<void> {
-    return command(this.url, 'DELETE')
+  async close(): Promise<void> {
+    try {
+      await command(this.url, 'DELETE')
+    } finally {
+      // A session that attached to the app leaves it open.
+      if (this.app) await closeApp(this.app)
+    }
   }
 
   /** Runs `script` in the page, with `args`, and gives its value back. */

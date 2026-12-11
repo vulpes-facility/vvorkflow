@@ -562,7 +562,8 @@ Open changes in the menu of a file tab opens its diff with the text of `HEAD` (T
 The watch is done (Changes): the engine watches in `crates/vvorkflow-engine/src/watch.rs`, the connection sends `worktree.changed`, and the web UI watches each worktree before its first read, in `apps/desktop/src/shared/api/worktrees.ts`, and reads again after each change, in `apps/desktop/src/pages/workbench/model/changes.ts`.\
 A link of the Markdown preview with the scheme `http`, `https`, or `mailto` opens outside the app, through the command `open_link` of the app core, which checks the link again (`apps/desktop/src-tauri/src/links.rs`); the web UI has no permission of the opener plugin.\
 The listener of rule 7 of Ranges is done for WebKitGTK, in `apps/desktop/src-tauri/src/media_listener.rs`, and the `app` job of CI checks an image, a video of one part, and a video of more than one part in the real app on Linux.\
-Next (M5): the check of rule 7 of Ranges on WKWebView and WebView2.
+The `app-windows` job checks the same media from the scheme in the real app on Windows: WebView2 plays them, so Windows needs no listener.\
+Next (M5): the check of rule 7 of Ranges on WKWebView, which no WebDriver drives.
 
 ## Remote access
 
