@@ -1,20 +1,91 @@
-//! The menu bar of macOS: the default menu of Tauri, with Close Window on
+//! The menu bar of macOS (`docs/architecture.md`, "Menus"): until the web
+//! UI gives its menus, the default menu of Tauri with Close Window on
 //! `Cmd+Shift+W`, so that `Cmd+W` reaches the web UI, which closes the
-//! active tab.
+//! active tab; then the menus of the web UI.
 
+use serde::Deserialize;
 use tauri::menu::{
     AboutMetadata, HELP_SUBMENU_ID, Menu, MenuEvent, MenuItem, PredefinedMenuItem, Submenu,
     WINDOW_SUBMENU_ID,
 };
-use tauri::{AppHandle, Manager, Runtime};
+use tauri::{AppHandle, Emitter, Manager, Runtime};
 
 const CLOSE_WINDOW: &str = "close-window";
 
-/// The menu bar of the app.
-pub fn build<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Menu<R>> {
+/// The event that tells the web UI the command of a chosen item.
+const MENU_COMMAND: &str = "menu-command";
+
+/// A menu of the web UI (`apps/desktop/src/shared/api/menu.ts`).
+#[derive(Debug, Deserialize)]
+pub struct MenuSpec {
+    label: String,
+    items: Vec<ItemSpec>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+enum ItemSpec {
+    Command {
+        id: String,
+        name: String,
+        shortcut: Option<String>,
+        enabled: bool,
+    },
+    Edit {
+        action: EditAction,
+    },
+    System {
+        item: SystemItem,
+    },
+    Separator,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+enum EditAction {
+    Undo,
+    Redo,
+    Cut,
+    Copy,
+    Paste,
+    SelectAll,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+enum SystemItem {
+    About,
+    Services,
+    Hide,
+    HideOthers,
+    ShowAll,
+    Quit,
+    Minimize,
+    Zoom,
+    Fullscreen,
+}
+
+/// The accelerator of Tauri for a shortcut of the web UI, such as
+/// `CmdOrCtrl+Shift+T` for `mod+shift+t`.
+fn accelerator(shortcut: &str) -> String {
+    shortcut
+        .split('+')
+        .map(|part| match part {
+            "mod" => "CmdOrCtrl".to_owned(),
+            "shift" => "Shift".to_owned(),
+            "alt" => "Alt".to_owned(),
+            "ctrl" => "Ctrl".to_owned(),
+            "," => "Comma".to_owned(),
+            key => key.to_uppercase(),
+        })
+        .collect::<Vec<_>>()
+        .join("+")
+}
+
+fn about_metadata<R: Runtime>(app: &AppHandle<R>) -> AboutMetadata<'static> {
     let info = app.package_info();
     let config = app.config();
-    let about = AboutMetadata {
+    AboutMetadata {
         name: Some(info.name.clone()),
         version: Some(info.version.to_string()),
         copyright: config.bundle.copyright.clone(),
@@ -24,7 +95,66 @@ pub fn build<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Menu<R>> {
             .clone()
             .map(|publisher| vec![publisher]),
         ..Default::default()
-    };
+    }
+}
+
+/// The menu bar of the menus of the web UI.
+pub fn from_specs<R: Runtime>(app: &AppHandle<R>, menus: &[MenuSpec]) -> tauri::Result<Menu<R>> {
+    let bar = Menu::new(app)?;
+    for spec in menus {
+        let submenu = match spec.label.as_str() {
+            "Window" => Submenu::with_id(app, WINDOW_SUBMENU_ID, &spec.label, true)?,
+            "Help" => Submenu::with_id(app, HELP_SUBMENU_ID, &spec.label, true)?,
+            _ => Submenu::new(app, &spec.label, true)?,
+        };
+        for item in &spec.items {
+            match item {
+                ItemSpec::Command {
+                    id,
+                    name,
+                    shortcut,
+                    enabled,
+                } => submenu.append(&MenuItem::with_id(
+                    app,
+                    id,
+                    name,
+                    *enabled,
+                    shortcut.as_deref().map(accelerator),
+                )?)?,
+                ItemSpec::Edit { action } => submenu.append(&match action {
+                    EditAction::Undo => PredefinedMenuItem::undo(app, None)?,
+                    EditAction::Redo => PredefinedMenuItem::redo(app, None)?,
+                    EditAction::Cut => PredefinedMenuItem::cut(app, None)?,
+                    EditAction::Copy => PredefinedMenuItem::copy(app, None)?,
+                    EditAction::Paste => PredefinedMenuItem::paste(app, None)?,
+                    EditAction::SelectAll => PredefinedMenuItem::select_all(app, None)?,
+                })?,
+                ItemSpec::System { item } => submenu.append(&match item {
+                    SystemItem::About => {
+                        PredefinedMenuItem::about(app, None, Some(about_metadata(app)))?
+                    }
+                    SystemItem::Services => PredefinedMenuItem::services(app, None)?,
+                    SystemItem::Hide => PredefinedMenuItem::hide(app, None)?,
+                    SystemItem::HideOthers => PredefinedMenuItem::hide_others(app, None)?,
+                    SystemItem::ShowAll => PredefinedMenuItem::show_all(app, None)?,
+                    SystemItem::Quit => PredefinedMenuItem::quit(app, None)?,
+                    SystemItem::Minimize => PredefinedMenuItem::minimize(app, None)?,
+                    SystemItem::Zoom => PredefinedMenuItem::maximize(app, None)?,
+                    SystemItem::Fullscreen => PredefinedMenuItem::fullscreen(app, None)?,
+                })?,
+                ItemSpec::Separator => submenu.append(&PredefinedMenuItem::separator(app)?)?,
+            }
+        }
+        bar.append(&submenu)?;
+    }
+    Ok(bar)
+}
+
+/// The menu bar of the app until the web UI gives its menus.
+#[cfg(target_os = "macos")]
+pub fn build<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Menu<R>> {
+    let info = app.package_info();
+    let about = about_metadata(app);
     let close_window = || {
         MenuItem::with_id(
             app,
@@ -91,11 +221,45 @@ pub fn build<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Menu<R>> {
 }
 
 /// Closes the focused window for Close Window, through its close request,
-/// which asks first about unsaved edits.
+/// which asks first about unsaved edits, and tells the web UI each other
+/// command.
 pub fn on_event<R: Runtime>(app: &AppHandle<R>, event: MenuEvent) {
-    if event.id() == CLOSE_WINDOW
-        && let Some(window) = app.get_focused_window()
-    {
-        let _ = window.close();
+    let id = event.id().as_ref();
+    if id == CLOSE_WINDOW {
+        if let Some(window) = app.get_focused_window() {
+            let _ = window.close();
+        }
+    } else {
+        let _ = app.emit_to(crate::MAIN_WEBVIEW, MENU_COMMAND, id);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_shortcut_of_the_web_ui_is_an_accelerator_of_tauri() {
+        assert_eq!(accelerator("mod+shift+t"), "CmdOrCtrl+Shift+T");
+        assert_eq!(accelerator("mod+,"), "CmdOrCtrl+Comma");
+        assert_eq!(accelerator("mod+w"), "CmdOrCtrl+W");
+    }
+
+    #[test]
+    fn the_menus_of_the_web_ui_parse() {
+        let menus: Vec<MenuSpec> = serde_json::from_str(
+            r#"[{"label":"File","items":[
+                {"kind":"command","id":"save","name":"Save","shortcut":"mod+s","enabled":false},
+                {"kind":"separator"},
+                {"kind":"edit","action":"selectAll","name":"Select all"},
+                {"kind":"system","item":"hideOthers"}
+            ]}]"#,
+        )
+        .unwrap();
+        assert_eq!(menus[0].items.len(), 4);
+        assert!(matches!(
+            &menus[0].items[0],
+            ItemSpec::Command { enabled: false, .. }
+        ));
     }
 }

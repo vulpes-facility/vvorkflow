@@ -93,6 +93,7 @@ The owner confirmed these decisions on 2026-12-11.
 - **Terminal tabs:** The close of a terminal tab ends its terminal, after a question with two choices: End terminal and Cancel (2026. 12. 11.).\
   A tab with unsaved edits asks with three choices: Save, Do not save, and Cancel.\
   On macOS, `Cmd+W` closes the active tab, and `Cmd+Shift+W` closes the window.
+- **Menus:** The window has a menu bar with the commands of the window: the menu bar of the system on macOS, and a menu bar in the title bar on Windows and Linux, as VS Code has (2026. 12. 11.).
 - **Updates:** An update of the app does not end a terminal session.\
   The engine of each version runs on its own, and the app uses the engines of two versions at the same time: the engine of the earlier version keeps its sessions until each one ends, and the engine of the new version takes all new work.\
   The user sees one engine, because the app core sends each request to its engine.

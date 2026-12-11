@@ -1,0 +1,160 @@
+import type { EditAction, Menu, MenuItem, SystemItem } from '@/shared/api'
+import type { Platform } from '@/shared/lib'
+import type { Command } from './commands'
+
+/** An item of a menu, before the window gives it its state. */
+type ItemSource =
+  | { command: string }
+  | { edit: EditAction }
+  | { system: SystemItem }
+  | 'separator'
+
+/** The menu bar of the system, which shows the menus of the window. */
+export interface MenuBarSource {
+  /** Shows the menus, again after each change of their state. */
+  set: (menus: Menu[]) => void
+  /**
+   * Calls `run` with the id of the command of each item that the user
+   * chooses.
+   *
+   * @returns The end of the subscription.
+   */
+  subscribe: (run: (id: string) => void) => () => void
+}
+
+/** A command of the window, with `run` only when the window can do it now. */
+export type CommandEntry = Omit<Command, 'run'> & { run?: () => void }
+
+const editItems: ItemSource[] = [
+  { edit: 'undo' },
+  { edit: 'redo' },
+  'separator',
+  { edit: 'cut' },
+  { edit: 'copy' },
+  { edit: 'paste' },
+  { edit: 'selectAll' },
+  'separator',
+  { command: 'find' },
+]
+
+const fileItems: ItemSource[] = [
+  { command: 'new-project' },
+  { command: 'open-folder' },
+  { command: 'open-workspace' },
+  { command: 'add-project' },
+  'separator',
+  { command: 'new-terminal' },
+  { command: 'new-browser-tab' },
+  { command: 'open-external-terminal' },
+  'separator',
+  { command: 'save' },
+  'separator',
+  { command: 'close-tab' },
+  { command: 'close-window' },
+]
+
+const viewItems: ItemSource[] = [
+  { command: 'command-palette' },
+  'separator',
+  { command: 'show-explorer' },
+  { command: 'show-search' },
+  { command: 'toggle-side-bar' },
+  'separator',
+  { command: 'engines' },
+]
+
+/** The menus of the window on each system (`docs/architecture.md`, "Menus"). */
+function sources(platform: Platform): { label: string; items: ItemSource[] }[] {
+  if (platform === 'macos')
+    return [
+      {
+        label: 'vvorkflow',
+        items: [
+          { system: 'about' },
+          'separator',
+          { command: 'settings' },
+          { command: 'check-for-updates' },
+          'separator',
+          { system: 'services' },
+          'separator',
+          { system: 'hide' },
+          { system: 'hideOthers' },
+          { system: 'showAll' },
+          'separator',
+          { system: 'quit' },
+        ],
+      },
+      { label: 'File', items: fileItems },
+      { label: 'Edit', items: editItems },
+      {
+        label: 'View',
+        items: [...viewItems, 'separator', { system: 'fullscreen' }],
+      },
+      {
+        label: 'Window',
+        items: [
+          { system: 'minimize' },
+          { system: 'zoom' },
+          'separator',
+          { command: 'close-window' },
+        ],
+      },
+    ]
+  return [
+    {
+      label: 'File',
+      items: [
+        ...fileItems.slice(0, -1),
+        'separator',
+        { command: 'settings' },
+        'separator',
+        { command: 'exit' },
+      ],
+    },
+    { label: 'Edit', items: editItems },
+    { label: 'View', items: viewItems },
+    { label: 'Help', items: [{ command: 'check-for-updates' }] },
+  ]
+}
+
+const editNames: Record<EditAction, string> = {
+  undo: 'Undo',
+  redo: 'Redo',
+  cut: 'Cut',
+  copy: 'Copy',
+  paste: 'Paste',
+  selectAll: 'Select all',
+}
+
+/**
+ * The menus of the window, with the state of each item from the commands
+ * of the window. A command with no handler is a disabled item.
+ *
+ * @param commands Each command of the window, with `run` only when the
+ *   window can do it now.
+ */
+export function menusFor(platform: Platform, commands: CommandEntry[]): Menu[] {
+  const byId = new Map(commands.map((command) => [command.id, command]))
+  return sources(platform).map(({ label, items }) => ({
+    label,
+    items: items.flatMap((source): MenuItem[] => {
+      if (source === 'separator') return [{ kind: 'separator' }]
+      if ('edit' in source)
+        return [
+          { kind: 'edit', action: source.edit, name: editNames[source.edit] },
+        ]
+      if ('system' in source) return [{ kind: 'system', item: source.system }]
+      const command = byId.get(source.command)
+      if (!command) return []
+      return [
+        {
+          kind: 'command',
+          id: command.id,
+          name: command.name,
+          shortcut: command.shortcut,
+          enabled: command.run !== undefined,
+        },
+      ]
+    }),
+  }))
+}

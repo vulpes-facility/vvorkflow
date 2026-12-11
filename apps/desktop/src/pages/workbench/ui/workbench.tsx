@@ -12,6 +12,7 @@ import { worktreeWatch } from '../api/engine-stream'
 import { useEngineTerminals } from '../api/engine-terminals'
 import { useEngineWorkspace } from '../api/engine-workspace'
 import { useExternalTerminals } from '../api/external-terminals'
+import { systemMenuBar } from '../api/menu-bar'
 import { useSettingsLayers } from '../api/settings-layers'
 import type { WorkspaceView } from '../model/workspace-tabs'
 import { WorkbenchPage } from './workbench-page'
@@ -106,6 +107,7 @@ export function Workbench({ platform, windowControls }: WorkbenchProps) {
       settingsLayers={layers}
       browser={isTauri() ? browserPages : undefined}
       updates={isTauri() ? appUpdates : undefined}
+      menuBar={isTauri() && platform === 'macos' ? systemMenuBar : undefined}
       onOpenLink={
         isTauri() ? (url) => void openLink(url).catch(() => {}) : undefined
       }

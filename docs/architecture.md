@@ -640,6 +640,30 @@ The `app` and `app-windows` jobs of CI check the connection manager in the real 
    The arrow keys move in the list, Enter runs the command, and Escape closes the palette and gives the focus back.
 4. The palette follows the combobox pattern of the WAI-ARIA Authoring Practices, with `aria-activedescendant`, and the focus stays in the combobox.
 
+### Menus
+
+1. The window has a menu bar with the commands of the window: on macOS, the menu bar of the system; on Windows and Linux, a menu bar at the start of the title bar, as the custom title bar of VS Code has.
+2. The menus and their items:
+
+   | Menu      | Items                                                                                                                                                                                                                                                                                                         |
+   | --------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+   | vvorkflow | macOS only: About vvorkflow, Settings… (`mod+,`), Check for updates…, Services, Hide vvorkflow, Hide others, Show all, Quit vvorkflow                                                                                                                                                                         |
+   | File      | New project… (`mod+N`), Open folder… (`mod+O`), Open workspace…, Add project to workspace…, New terminal (`mod+Shift+T`), New browser tab, Open in external terminal, Save (`mod+S`), Close tab (`mod+W`), and Close window (`Cmd+Shift+W`) on macOS; on Windows and Linux, also Settings… (`mod+,`) and Exit |
+   | Edit      | Undo, Redo, Cut, Copy, Paste, Select all, Find (`mod+F`)                                                                                                                                                                                                                                                      |
+   | View      | Command palette (`mod+Shift+P`), Explorer (`mod+Shift+E`), Search (`mod+Shift+F`), Toggle side bar (`mod+B`), Engines…, and Full screen on macOS                                                                                                                                                              |
+   | Window    | macOS only: Minimize, Zoom, Close window                                                                                                                                                                                                                                                                      |
+   | Help      | Windows and Linux only: Check for updates…                                                                                                                                                                                                                                                                    |
+
+3. One list of the web UI defines the menus.\
+   Each item names a command of the window, which the command palette also runs, or an edit action of the system.\
+   An item whose command the window cannot do now is disabled, not hidden, so that each menu keeps its place for each item.
+4. On macOS, the web UI gives the app core the menus, with the name, the shortcut, and the state of each item, again after each change, and the app core builds the menu of the system from them.\
+   The shortcut of an item is its key equivalent, so the menu takes the key, and the app core sends the web UI the id of the command; Save, Close tab, and Find then act on the active tab, as their keys did.\
+   The edit items are the items of the system, which act on the element of the focus in the webview.
+5. On Windows and Linux, the menu bar follows the menubar pattern of the WAI-ARIA Authoring Practices: `F10`, or `Alt` pressed and released alone, gives it the focus, the arrow keys move in it, and Escape gives the focus back.\
+   The shortcuts stay with the web UI, and the menus show them.\
+   The edit items act on the element of the focus: Paste reads the clipboard through the Clipboard API, which the app core allows only for the webview `main`.
+
 ### Settings
 
 1. The settings come from three layers: the app, the workspace, and the project ([Decisions](core-values.md#decisions)).\

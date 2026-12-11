@@ -24,6 +24,7 @@ import {
   useRef,
   useMemo,
   useState,
+  useSyncExternalStore,
 } from 'react'
 import type { TerminalSession, WindowControls } from '@/shared/api'
 import { formatShortcut, readPixelToken, type Platform } from '@/shared/lib'
@@ -56,6 +57,8 @@ import type {
 } from '../model/settings'
 import { CommandPalette } from './command-palette/command-palette'
 import { COMMAND_PALETTE_SHORTCUT, type Command } from '../model/commands'
+import { menusFor, type CommandEntry, type MenuBarSource } from '../model/menus'
+import { findInActiveEditor } from './editor/find'
 import { currentEngineName, type EngineSource } from '../model/engines'
 import { TerminalView } from './terminal/terminal-view'
 import { FileView } from './file/file-view'
@@ -65,6 +68,7 @@ import { MediaFile } from './file/media-file'
 import { mediaKind } from '../model/media'
 import { CloseDialog } from './editor-area/close-dialog'
 import { StatusBar, type StatusItem } from './status-bar/status-bar'
+import { MenuBar } from './title-bar/menu-bar'
 import { TitleBar, type WindowContext } from './title-bar/title-bar'
 import {
   Welcome,
@@ -190,6 +194,8 @@ interface WorkbenchPageProps {
    * the status bar ends with its version, which installs it.
    */
   updates?: UpdateSource
+  /** The menu bar of the system, as on macOS. Without it, the title bar holds the menus. */
+  menuBar?: MenuBarSource
   /**
    * Opens a link of a Markdown preview or a hyperlink of a terminal outside
    * the app, such as in the browser. Without it, such a link does nothing.
@@ -350,6 +356,10 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
   })
   const [updateProblem, setUpdateProblem] = useState<string>()
   const [paletteOpen, setPaletteOpen] = useState(false)
+  const [active, setActive] = useState<{
+    panel: IDockviewPanel
+    kind?: string
+  }>()
   useActionShortcuts(platform, {
     onNewProject,
     onOpenFolder,
@@ -357,15 +367,21 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
     onOpenSettings,
     onCommandPalette: () => setPaletteOpen(true),
   })
-  // The commands of the palette: the actions of the window that have a
-  // handler, with the names and the shortcuts that the window shows.
+  // The commands of the window, with the names and the shortcuts that the
+  // menus and the palette show; the palette lists those with a handler.
   const command = (
     id: string,
     name: string,
     run: (() => void) | undefined,
     shortcut?: string,
-  ): Command[] => (run ? [{ id, name, run, shortcut }] : [])
-  const commands = [
+  ): CommandEntry[] => [{ id, name, run, shortcut }]
+  const activePanel = active?.panel
+  const activeId = activePanel?.id
+  const activeUnsaved = useSyncExternalStore(guard.subscribe, () =>
+    activeId === undefined ? false : guard.has(activeId),
+  )
+  const closeWindow = windowControls?.close
+  const table = [
     ...command('new-project', 'New project…', onNewProject, 'mod+n'),
     ...command('open-folder', 'Open folder…', onOpenFolder, 'mod+o'),
     ...command('open-workspace', 'Open workspace…', onOpenWorkspace),
@@ -420,7 +436,58 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
       'Check for updates',
       updates && (() => void update.refetch()),
     ),
+    ...command(
+      'save',
+      'Save',
+      activeUnsaved && activeId !== undefined
+        ? () => void guard.save(activeId)
+        : undefined,
+      'mod+s',
+    ),
+    ...command(
+      'close-tab',
+      'Close tab',
+      activePanel && (() => guard.close([activePanel])),
+      'mod+w',
+    ),
+    ...(platform === 'macos'
+      ? command('close-window', 'Close window', closeWindow, 'mod+shift+w')
+      : command('exit', 'Exit', closeWindow)),
+    ...command(
+      'find',
+      'Find',
+      active?.kind === 'file' ? () => void findInActiveEditor() : undefined,
+      'mod+f',
+    ),
+    ...command(
+      'command-palette',
+      'Command palette',
+      () => setPaletteOpen(true),
+      COMMAND_PALETTE_SHORTCUT,
+    ),
   ]
+  const commands = table.filter(
+    (entry): entry is Command => entry.run !== undefined,
+  )
+  const menus = menusFor(platform, table)
+  const menusKey = JSON.stringify(menus)
+  const latestTable = useRef(table)
+  useEffect(() => {
+    latestTable.current = table
+  })
+  const runCommand = useCallback(
+    (id: string) =>
+      latestTable.current.find((entry) => entry.id === id)?.run?.(),
+    [],
+  )
+  const menuBarSource = props.menuBar
+  useEffect(() => {
+    if (menuBarSource) menuBarSource.set(JSON.parse(menusKey))
+  }, [menuBarSource, menusKey])
+  useEffect(
+    () => menuBarSource?.subscribe(runCommand),
+    [menuBarSource, runCommand],
+  )
 
   // In a wide window the side bar is a panel next to the editor area. In a
   // narrow window it is a drawer over the editor area, which is then inert.
@@ -568,6 +635,17 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
       openNewTerminals(api)
       const panels = () => setTabIds(new Set(api.panels.map(({ id }) => id)))
       panels()
+      const activate = () => {
+        const panel = api.activePanel
+        setActive(
+          panel && {
+            panel,
+            kind: (panel.params as { kind?: string } | undefined)?.kind,
+          },
+        )
+      }
+      activate()
+      api.onDidActivePanelChange(activate)
       api.onDidAddPanel(panels)
       api.onDidRemovePanel(panels)
       api.onDidLayoutChange(() => {
@@ -676,10 +754,14 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
         ))}
     </>
   )
+  const menuBar = !menuBarSource && platform !== 'macos' && (
+    <MenuBar menus={menus} platform={platform} onCommand={runCommand} />
+  )
   const sideBar = (
     <SideBar
       platform={platform}
       besideWindowButtons={windowButtons}
+      menuBar={docked ? menuBar : undefined}
       focusRequest={focusRequest}
       open={sideBarOpen}
       id={sideBarId}
@@ -813,6 +895,7 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
                         context={context}
                         windowControls={windowControls}
                         besideWindowButtons={windowButtons && !docked}
+                        menuBar={docked ? undefined : menuBar}
                       />
                       {/* Under the drawer, the editor area and the status bar are inert. */}
                       <div

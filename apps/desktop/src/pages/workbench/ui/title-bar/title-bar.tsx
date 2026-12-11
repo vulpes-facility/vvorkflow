@@ -21,6 +21,8 @@ interface TitleBarProps {
    * the side bar is closed. The title bar then starts after them.
    */
   besideWindowButtons?: boolean
+  /** The menu bar of Windows and Linux, at the start of the title bar. */
+  menuBar?: React.ReactNode
 }
 
 /**
@@ -33,12 +35,14 @@ export function TitleBar({
   context,
   windowControls,
   besideWindowButtons = false,
+  menuBar,
 }: TitleBarProps) {
   return (
     <header
       data-tauri-drag-region
       className="flex h-titlebar shrink-0 items-center border-b border-hairline bg-chrome"
     >
+      {menuBar && <div className="shrink-0 pl-1">{menuBar}</div>}
       <div
         data-tauri-drag-region
         className={cn(
