@@ -107,8 +107,8 @@ jobs:
 
   # The real app on Linux through tauri-driver and WebKitWebDriver, with the
   # real engine (apps/desktop/e2e-app/): a terminal and the tabs after a new
-  # start, the media from the listener of the app core, and an update from
-  # the app of the last release.
+  # start, the media from the listener of the app core, an update from the
+  # app of the last release, and a remote engine in the connection manager.
   app:
     needs: video
     runs-on: ubuntu-24.04
@@ -118,12 +118,12 @@ jobs:
 
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
 
-      - name: Install the Tauri Linux dependencies, the WebDriver of WebKitGTK, Xvfb, and the video decoders
+      - name: Install the Tauri Linux dependencies, the WebDriver of WebKitGTK, Xvfb, the video decoders, and gnome-keyring
         run: |
           sudo apt-get update
           sudo apt-get install -y libwebkit2gtk-4.1-dev build-essential file \
             libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev \
-            webkit2gtk-driver xvfb gstreamer1.0-plugins-good
+            webkit2gtk-driver xvfb gstreamer1.0-plugins-good gnome-keyring
 
       - name: Install the Rust toolchain of rust-toolchain.toml
         run: rustup show active-toolchain || rustup toolchain install
@@ -154,11 +154,16 @@ jobs:
           VVORKFLOW_LONG_VIDEO: ${{ runner.temp }}/long.webm
           # docs/conventions/tooling.md, rule 15: a machine with no display.
           WEBKIT_DISABLE_DMABUF_RENDERER: "1"
-        run: xvfb-run -a dbus-run-session -- pnpm --filter @vvorkflow/desktop test:app
+        # The app keeps the token of a remote engine in the Secret Service of
+        # gnome-keyring, in the D-Bus session of the tests.
+        run: >-
+          xvfb-run -a dbus-run-session -- sh -c 'printf runner |
+          gnome-keyring-daemon --unlock --components=secrets > /dev/null &&
+          pnpm --filter @vvorkflow/desktop test:app'
 
   # The real app on Windows through the WebDriver of Edge, which drives
-  # WebView2: a terminal and the tabs after a new start, and the media from
-  # the scheme of the app.
+  # WebView2: a terminal and the tabs after a new start, the media from the
+  # scheme of the app, and a remote engine in the connection manager.
   app-windows:
     needs: video
     runs-on: windows-2025
