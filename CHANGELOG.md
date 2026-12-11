@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.4.2](https://github.com/vulpes-facility/vvorkflow/compare/v0.4.1...v0.4.2) (2026-12-11)
+
+
+### Bug Fixes
+
+* close the active tab with Cmd+W, and end a terminal when its tab closes ([#71](https://github.com/vulpes-facility/vvorkflow/issues/71)) ([fb0f879](https://github.com/vulpes-facility/vvorkflow/commit/fb0f879f25193a7353caf213ad73276f2056af2e))
+* leave no room for the window buttons of macOS in full screen ([#69](https://github.com/vulpes-facility/vvorkflow/issues/69)) ([b040edb](https://github.com/vulpes-facility/vvorkflow/commit/b040edb95a93dbd9a604018ae044dac8c07644cf))
+* place the pages of the browser panel over their tab on Linux ([#68](https://github.com/vulpes-facility/vvorkflow/issues/68)) ([6e3b28b](https://github.com/vulpes-facility/vvorkflow/commit/6e3b28bf88d8c757d2af878d8ec2ecad50644392))
+
 ## [0.4.1](https://github.com/vulpes-facility/vvorkflow/compare/v0.4.0...v0.4.1) (2026-12-11)
 
 
