@@ -32,6 +32,7 @@ const screens = [
   'screens-workbench--terminal-light',
   'screens-workbench--macos-dark',
   'screens-workbench--macos-light',
+  'screens-workbench--macos-full-screen',
   'screens-workbench--windows-dark',
   'screens-workbench--linux-dark',
   'screens-workbench--first-run',

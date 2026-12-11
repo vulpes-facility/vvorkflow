@@ -22,6 +22,7 @@ import {
   projects,
   refuseProject,
   status,
+  fullScreenWindowControls,
   windowContext,
   windowControls,
 } from '../../fixtures/workbench'
@@ -43,7 +44,10 @@ const meta = {
   decorators: [
     (Story, context) => (
       <div style={{ height: '100vh' }}>
-        {context.args.platform === 'macos' && <MacTrafficLights />}
+        {context.args.platform === 'macos' &&
+          context.args.windowControls !== fullScreenWindowControls && (
+            <MacTrafficLights />
+          )}
         <Story />
       </div>
     ),
@@ -76,6 +80,11 @@ export const MacosDark: Story = {}
 
 /** The same window in the light theme. */
 export const MacosLight: Story = { globals: { colorScheme: 'light' } }
+
+/** In full screen, macOS hides the window buttons, and the logo and the title bar take their room. */
+export const MacosFullScreen: Story = {
+  args: { windowControls: fullScreenWindowControls },
+}
 
 /** Windows has no native decorations: the title bar holds the caption buttons. */
 export const WindowsDark: Story = {
