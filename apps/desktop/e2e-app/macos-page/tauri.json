@@ -1,0 +1,12 @@
+{
+  "identifier": "io.github.vulpes-facility.vvorkflow.check",
+  "build": {
+    "frontendDist": "../e2e-app/macos-page",
+    "beforeBuildCommand": "node scripts/build-server.mjs"
+  },
+  "app": {
+    "security": {
+      "csp": "default-src 'self'; script-src 'self'; style-src 'self'; media-src vvfile: http://vvfile.localhost; connect-src ipc: http://ipc.localhost http://127.0.0.1:47123"
+    }
+  }
+}
