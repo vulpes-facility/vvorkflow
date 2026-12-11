@@ -1,4 +1,5 @@
 mod browser;
+mod engine_file;
 mod engines;
 mod external_terminal;
 mod links;
@@ -7,7 +8,7 @@ mod media_listener;
 mod menu;
 mod settings;
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use tauri::ipc::{Channel, InvokeResponseBody};
@@ -69,9 +70,8 @@ fn engine_client(engines: &Engines) -> EngineState {
         return Ok(EngineRouter::remote(address, token));
     }
     let endpoint = Endpoint::of_user().map_err(refused)?;
-    let program = std::env::current_exe()
-        .map_err(|error| refused(format!("The app cannot find its own folder: {error}.")))?
-        .with_file_name(format!("vvorkflow-server{}", std::env::consts::EXE_SUFFIX));
+    let program = engine_file::program()
+        .map_err(|error| refused(format!("The app cannot find its own folder: {error}.")))?;
     Ok(EngineRouter::new(endpoint, move || Command::new(&program)))
 }
 
@@ -448,6 +448,13 @@ pub fn run() {
                     .plugin(tauri_plugin_updater::Builder::new().build())?;
             }
             app.manage(Updates(updates));
+            if cfg!(windows)
+                && let Some(folder) = engine_file::program()
+                    .ok()
+                    .and_then(|program| program.parent().map(Path::to_path_buf))
+            {
+                engine_file::clean(&folder);
+            }
             // The media player of WebKitGTK reads no custom scheme.
             let base = if cfg!(target_os = "linux") {
                 let handle = app.handle().clone();

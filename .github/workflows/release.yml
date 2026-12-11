@@ -15,7 +15,7 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  TURBO_TELEMETRY_DISABLED: '1'
+  TURBO_TELEMETRY_DISABLED: "1"
 
 jobs:
   release-please:
@@ -82,3 +82,9 @@ jobs:
           releaseId: ${{ needs.release-please.outputs.release-id }}
           uploadUpdaterJson: true
           updaterJsonPreferNsis: true
+
+  # The update of the Windows app of the release before this one to this one.
+  update-check:
+    needs: [release-please, packages]
+    if: needs.release-please.outputs.created == 'true'
+    uses: ./.github/workflows/update-check.yml

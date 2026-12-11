@@ -185,28 +185,13 @@ jobs:
           name: long-video
           path: ${{ runner.temp }}
 
-      # The WebDriver of Edge drives WebView2 only with the version of the
-      # WebView2 runtime of the runner.
       - name: Take the WebDriver of the version of WebView2
         shell: pwsh
-        run: |
-          $key = 'HKLM:\SOFTWARE\WOW6432Node\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}'
-          $version = (Get-ItemProperty $key).pv
-          Write-Output "WebView2 runtime $version"
-          Invoke-WebRequest "https://msedgedriver.microsoft.com/$version/edgedriver_win64.zip" -OutFile "$env:RUNNER_TEMP\edgedriver.zip"
-          Expand-Archive "$env:RUNNER_TEMP\edgedriver.zip" -DestinationPath "$env:RUNNER_TEMP\edgedriver"
-          & "$env:RUNNER_TEMP\edgedriver\msedgedriver.exe" --version
-          "VVORKFLOW_NATIVE_DRIVER=$env:RUNNER_TEMP\edgedriver\msedgedriver.exe" >> $env:GITHUB_ENV
+        run: .github/scripts/take-edge-driver.ps1
 
-      # WebView2 ignores the WEBVIEW2_* variables in an elevated process, as
-      # on the runners, and keeps the policies of HKLM.
       - name: Open the port of remote debugging of the WebView2 of the app
         shell: pwsh
-        run: |
-          $key = 'HKLM:\SOFTWARE\Policies\Microsoft\Edge\WebView2\AdditionalBrowserArguments'
-          New-Item -Path $key -Force | Out-Null
-          New-ItemProperty -Path $key -Name 'vvorkflow-desktop.exe' -Value '--remote-debugging-port=9222' -PropertyType String -Force | Out-Null
-          'VVORKFLOW_WEBVIEW2_PORT=9222' >> $env:GITHUB_ENV
+        run: .github/scripts/open-webview2-port.ps1 vvorkflow-desktop.exe
 
       - name: Run the tests of the real app
         env:
