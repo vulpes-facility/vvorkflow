@@ -17,7 +17,8 @@
     "storybook": "storybook dev -p 6006",
     "build-storybook": "storybook build",
     "screens": "storybook build --quiet -o storybook-static && playwright test",
-    "test:app": "node --test e2e-app/*.test.ts"
+    "test:app": "node --test e2e-app/*.test.ts",
+    "test:update": "node --test e2e-app/update.test.ts"
   },
   "dependencies": {
     "@base-ui/react": "^1.9.0",

@@ -1,0 +1,46 @@
+name: Update check
+
+# The update of the installed Windows app of the release before the latest
+# to the latest, through the status bar of the app
+# (apps/desktop/e2e-app/update.test.ts). The release workflow runs it after
+# each release.
+on:
+  workflow_dispatch:
+  workflow_call:
+  # A change of the check itself runs it.
+  pull_request:
+    paths:
+      - .github/workflows/update-check.yml
+      - .github/scripts/install-earlier-windows-app.ps1
+      - apps/desktop/e2e-app/update.test.ts
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    runs-on: windows-2025
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+
+      - run: pnpm install --frozen-lockfile
+
+      - name: Take the WebDriver of the version of WebView2
+        shell: pwsh
+        run: .github/scripts/take-edge-driver.ps1
+
+      - name: Install the app of the release before the latest
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: .github/scripts/install-earlier-windows-app.ps1
+
+      - name: Open the port of remote debugging of the installed app
+        shell: pwsh
+        run: .github/scripts/open-webview2-port.ps1 vvorkflow.exe
+
+      - name: Update the installed app to the latest release
+        run: pnpm --filter @vvorkflow/desktop test:update
