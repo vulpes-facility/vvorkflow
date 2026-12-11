@@ -71,6 +71,29 @@ export class Element {
   }
 }
 
+/**
+ * Closes the windows of an app that the test started, as a user does, and
+ * waits until it ends; an app that stays after 20 seconds ends by force.
+ * Only the app ends: its engine is another process, and keeps its sessions.
+ */
+async function closeApp(app: ChildProcess): Promise<void> {
+  if (app.pid === undefined || app.exitCode !== null || app.signalCode) return
+  const ended = new Promise<void>((resolve) =>
+    app.once('exit', () => resolve()),
+  )
+  spawnSync('taskkill', ['/PID', String(app.pid)])
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const late = new Promise<boolean>((resolve) => {
+    timer = setTimeout(() => resolve(true), 20_000)
+  })
+  const stayed = await Promise.race([ended.then(() => false), late])
+  clearTimeout(timer)
+  if (stayed) {
+    spawnSync('taskkill', ['/F', '/PID', String(app.pid)])
+    await ended
+  }
+}
+
 /** A session of WebDriver: one start of the app, until `close`. */
 export class Session {
   readonly url: string
@@ -142,9 +165,7 @@ export class Session {
       await command(this.url, 'DELETE')
     } finally {
       // A session that attached to the app leaves it open.
-      const pid = this.app?.pid
-      if (pid !== undefined)
-        spawnSync('taskkill', ['/T', '/F', '/PID', String(pid)])
+      if (this.app) await closeApp(this.app)
     }
   }
 

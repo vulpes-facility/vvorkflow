@@ -213,7 +213,9 @@ test(
       const terminal = await until(
         () => session.findText('[role="tab"]', title),
         `the terminal tab ${title} comes back`,
-      )
+      ).catch(async (thrown: unknown) => {
+        throw new Error(`${String(thrown)}: ${await describe(session)}`)
+      })
       await terminal.click()
       await until(
         async () => (await screen(session)).includes('42-vv'),
