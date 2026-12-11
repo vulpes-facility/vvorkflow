@@ -4,6 +4,8 @@ mod external_terminal;
 mod links;
 mod media;
 mod media_listener;
+#[cfg(target_os = "macos")]
+mod menu;
 mod settings;
 
 use std::path::PathBuf;
@@ -377,7 +379,10 @@ pub fn run() {
                 .map_or(argument, |path| path.to_string_lossy().into_owned())
         })
         .collect();
-    tauri::Builder::default()
+    let builder = tauri::Builder::default();
+    #[cfg(target_os = "macos")]
+    let builder = builder.menu(menu::build).on_menu_event(menu::on_event);
+    builder
         .plugin(tauri_plugin_dialog::init())
         .manage(StartupFolders(folders))
         .invoke_handler(tauri::generate_handler![

@@ -43,7 +43,7 @@ vvorkflow is a light IDE that does four things:
    A project is a folder in the projects root.\
    The worktrees of one repository are in one group in the Explorer.\
    Git status shows as decorations in the Explorer, not in a separate panel.\
-   A terminal session continues when its tab or the app closes, until the user ends it.
+   A terminal session continues when the app closes or another workspace opens, until the user ends it; the close of its tab ends it, after a question.
 5. **A fixed shell, in the style of VS Code.**\
    The activity bar and the side bar take the full height, and the header is only above the editor area.\
    There is no bottom panel.\
@@ -90,6 +90,9 @@ The owner confirmed these decisions on 2026-11-09.
 
 The owner confirmed these decisions on 2026-12-11.
 
+- **Terminal tabs:** The close of a terminal tab ends its terminal, after a question with two choices: End terminal and Cancel (2026. 12. 11.).\
+  A tab with unsaved edits asks with three choices: Save, Do not save, and Cancel.\
+  On macOS, `Cmd+W` closes the active tab, and `Cmd+Shift+W` closes the window.
 - **Updates:** An update of the app does not end a terminal session.\
   The engine of each version runs on its own, and the app uses the engines of two versions at the same time: the engine of the earlier version keeps its sessions until each one ends, and the engine of the new version takes all new work.\
   The user sees one engine, because the app core sends each request to its engine.
