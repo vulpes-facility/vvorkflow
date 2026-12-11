@@ -1,4 +1,4 @@
-import type { EngineSource } from '@/pages/workbench'
+import type { EngineSource } from '../model/engines'
 import { addEngine, listEngines, pickEngine, removeEngine } from '@/shared/api'
 
 /**

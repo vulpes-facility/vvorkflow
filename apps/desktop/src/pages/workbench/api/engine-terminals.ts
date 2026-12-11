@@ -1,6 +1,6 @@
 import { useQuery } from '@tanstack/react-query'
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import { terminalsOf } from '@/pages/workbench'
+import { terminalsOf } from '../model/workspace-tabs'
 import {
   createSession,
   isTauri,
