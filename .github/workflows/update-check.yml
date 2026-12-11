@@ -40,7 +40,7 @@ jobs:
 
       - name: Open the port of remote debugging of the installed app
         shell: pwsh
-        run: .github/scripts/open-webview2-port.ps1 vvorkflow.exe
+        run: .github/scripts/open-webview2-port.ps1 (Split-Path -Leaf $env:VVORKFLOW_INSTALLED_APP)
 
       - name: Update the installed app to the latest release
         run: pnpm --filter @vvorkflow/desktop test:update
