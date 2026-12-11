@@ -1,0 +1,173 @@
+import type { IDockviewPanelProps } from 'dockview-react'
+import { useContext, useEffect, useState } from 'react'
+import { CloseGuardContext } from '../../model/close-guard'
+import { COMMAND_PALETTE_SHORTCUT } from '../../model/commands'
+import { mediaKind } from '../../model/media'
+import { BrowserView } from '../browser/browser-view'
+import { FileView } from '../file/file-view'
+import { MarkdownFile } from '../file/markdown-file'
+import { MediaFile } from '../file/media-file'
+import { PageProps } from '../page-props'
+import { SettingsView } from '../settings/settings-view'
+import { TerminalView } from '../terminal/terminal-view'
+import { Welcome } from '../welcome/welcome'
+import type { EditorTabParams } from './editor-tab'
+import { openFile } from './tabs'
+
+export function WelcomePanel() {
+  const props = useContext(PageProps)
+  if (!props) throw new Error('WelcomePanel renders only inside WorkbenchPage')
+  return (
+    <Welcome
+      platform={props.platform}
+      projects={props.projects}
+      engineError={props.engineError}
+      onNewProject={props.onNewProject}
+      onOpenFolder={props.onOpenFolder}
+      onOpenWorkspace={props.onOpenWorkspace}
+      workspaces={props.recentWorkspaces}
+      onOpenRecentWorkspace={props.onOpenRecentWorkspace}
+      terminals={props.otherTerminals}
+      onShowTerminal={
+        props.onShowTerminal &&
+        ((terminal) => {
+          const session = props.otherTerminals?.find(
+            ({ id }) => id === terminal.id,
+          )
+          if (session) props.onShowTerminal?.(session)
+        })
+      }
+      onNewTerminal={props.onNewTerminal}
+      onAddWorktree={props.onAddWorktree}
+      onOpenProject={props.onOpenProject}
+      commandPaletteShortcut={COMMAND_PALETTE_SHORTCUT}
+    />
+  )
+}
+
+/**
+ * The time after which a hidden terminal tab drops its terminal; when the tab
+ * shows again, the screen comes again from the session (docs/architecture.md,
+ * "Memory limits").
+ */
+const TERMINAL_DROP_TIME = 5 * 60 * 1000
+
+export function TerminalPanel({
+  api,
+  params,
+}: IDockviewPanelProps<EditorTabParams>) {
+  const props = useContext(PageProps)
+  const [kept, setKept] = useState(true)
+  useEffect(() => {
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const drop = () => {
+      timer = setTimeout(() => setKept(false), TERMINAL_DROP_TIME)
+    }
+    if (!api.isVisible) drop()
+    const visibility = api.onDidVisibilityChange(({ isVisible }) => {
+      clearTimeout(timer)
+      if (isVisible) setKept(true)
+      else drop()
+    })
+    return () => {
+      clearTimeout(timer)
+      visibility.dispose()
+    }
+  }, [api])
+  if (!props) throw new Error('TerminalPanel renders only inside WorkbenchPage')
+  const session = props.terminals?.find(
+    (candidate) => candidate.id === params.sessionId,
+  )
+  return session && kept ? (
+    <TerminalView
+      session={session}
+      platform={props.platform}
+      // The tab shows the title that the program sets.
+      onTitleChange={(title) => api.setTitle(title)}
+      screenReaderMode={props.terminalScreenReader}
+      onOpenLink={props.onOpenLink}
+    />
+  ) : null
+}
+
+export function FilePanel({
+  api,
+  containerApi,
+  params,
+}: IDockviewPanelProps<EditorTabParams>) {
+  const props = useContext(PageProps)
+  const guard = useContext(CloseGuardContext)
+  if (!props) throw new Error('FilePanel renders only inside WorkbenchPage')
+  if (!props.files || params.worktree === undefined || !params.path) return null
+  const { worktree } = params
+  if (params.kind === 'preview')
+    return (
+      <MarkdownFile
+        source={props.files}
+        worktree={worktree}
+        path={params.path}
+        onOpenFile={(path) => openFile(containerApi, worktree, path)}
+        onOpenLink={props.onOpenLink}
+      />
+    )
+  const kind = mediaKind(params.path)
+  if (kind && props.files.mediaUrl && params.kind === 'file')
+    return (
+      <MediaFile
+        mediaUrl={props.files.mediaUrl}
+        sourceId={props.files.id}
+        worktree={params.worktree}
+        path={params.path}
+        kind={kind}
+        panel={api}
+      />
+    )
+  return (
+    <FileView
+      source={props.files}
+      worktree={params.worktree}
+      path={params.path}
+      platform={props.platform}
+      panel={api}
+      guard={guard}
+      reveal={params.reveal}
+      diff={params.kind === 'diff'}
+    />
+  )
+}
+
+export function BrowserPanel({
+  api,
+  params,
+}: IDockviewPanelProps<EditorTabParams>) {
+  const props = useContext(PageProps)
+  if (!props?.browser || !params.browserId)
+    throw new Error(
+      'BrowserPanel renders only inside WorkbenchPage with a browser',
+    )
+  return (
+    <BrowserView
+      id={params.browserId}
+      url={params.url}
+      source={props.browser}
+      panel={api}
+    />
+  )
+}
+
+export function SettingsPanel() {
+  const props = useContext(PageProps)
+  if (!props?.settings)
+    throw new Error(
+      'SettingsPanel renders only inside WorkbenchPage with settings',
+    )
+  return (
+    <SettingsView
+      source={props.settings}
+      profiles={props.terminalProfiles}
+      defaultProfile={props.defaultTerminalProfile}
+      terminalApps={props.externalTerminals}
+      layers={props.settingsLayers}
+    />
+  )
+}

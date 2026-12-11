@@ -1,0 +1,161 @@
+import { createContext } from 'react'
+import type { TerminalSession, WindowControls } from '@/shared/api'
+import type { Platform } from '@/shared/lib'
+import type { BrowserSource } from '../model/browser'
+import type { ChangeSource } from '../model/changes'
+import type { EngineSource } from '../model/engines'
+import type { ExplorerRepository, ExplorerSource } from '../model/explorer'
+import type { FileSource } from '../model/files'
+import type { MenuBarSource } from '../model/menus'
+import type {
+  ExternalTerminalApp,
+  SettingsLayer,
+  SettingsSource,
+} from '../model/settings'
+import type { UpdateSource } from '../model/updates'
+import type { WorkspaceView } from '../model/workspace-tabs'
+import type { StatusItem } from './status-bar/status-bar'
+import type { WindowContext } from './title-bar/title-bar'
+import type { WelcomeProject, WelcomeWorkspace } from './welcome/welcome'
+
+export interface WorkbenchPageProps {
+  platform: Platform
+  /** The native window. Without it, as in a browser, the title bar has no window buttons. */
+  windowControls?: WindowControls
+  /** The project and the worktree in the title bar. */
+  context?: WindowContext
+  /** The projects of the projects root, on the Welcome tab. */
+  projects: WelcomeProject[]
+  /** The message of an engine that did not start, on the Welcome tab. */
+  engineError?: string
+  status?: { start?: StatusItem[]; end?: StatusItem[] }
+  /** The open repositories of the Explorer. Without them, the view shows its empty state. */
+  repositories?: ExplorerRepository[]
+  /** Where the Explorer reads the folders and the git status. */
+  explorer?: ExplorerSource
+  /** The worktree and folder ids that the Explorer shows open at the start. */
+  expandedPaths?: string[]
+  /**
+   * The terminal sessions of the current workspace, such as agents. Each one
+   * opens as a tab of the editor area once in the workspace; the command
+   * palette shows again a session whose tab the user closed.
+   */
+  terminals?: TerminalSession[]
+  /**
+   * The current workspace (`docs/architecture.md`, "Workspaces"). When its
+   * key changes, the tabs of the last workspace close in the window, and
+   * those of this one come back from its state. Without it, the tabs belong
+   * to no workspace.
+   */
+  workspace?: WorkspaceView
+  /** The recent workspaces of the engine, on the Welcome tab. */
+  recentWorkspaces?: WelcomeWorkspace[]
+  /** Opens a recent workspace. */
+  onOpenRecentWorkspace?: (workspace: WelcomeWorkspace) => void
+  /** Asks for a workspace file, and opens it. */
+  onOpenWorkspace?: () => void
+  /** Asks for a folder, and adds it to the current workspace. */
+  onAddProject?: () => void
+  /**
+   * Takes the project of a repository of the Explorer away from the current
+   * workspace. Without it, the Explorer has no Remove from workspace.
+   */
+  onRemoveProject?: (repository: ExplorerRepository) => void
+  /** The projects of the current workspace that did not open, with why. */
+  projectErrors?: { project: string; message: string }[]
+  /** The terminal sessions of no workspace, on the Welcome tab. */
+  otherTerminals?: TerminalSession[]
+  /** Shows a terminal session of no workspace in the current workspace. */
+  onShowTerminal?: (session: TerminalSession) => void
+  /**
+   * The text files of the open worktrees. With it, a file of the Explorer
+   * opens in a tab of the editor area, where the user edits and saves it.
+   */
+  files?: FileSource
+  /**
+   * The changes of the open worktrees. With it, the Explorer, the open files,
+   * and the git status read again after each change.
+   */
+  changes?: ChangeSource
+  /**
+   * The engines of the connection manager. With it, the status bar starts
+   * with the engine that the app uses, which opens the connection manager.
+   */
+  engines?: EngineSource
+  /**
+   * The settings of the app. With it, `mod+,` and the Settings button open
+   * the Settings tab, and the terminals follow their screen reader mode.
+   */
+  settings?: SettingsSource
+  /**
+   * The layers of the terminal profile under the app: the current workspace
+   * and its projects, each with its own control on the Settings tab.
+   */
+  settingsLayers?: SettingsLayer[]
+  /** The pages of the browser tabs. With it, the command New browser tab opens one. */
+  browser?: BrowserSource
+  /**
+   * The updates of the app. With it, the page checks for one at start, and
+   * the status bar ends with its version, which installs it.
+   */
+  updates?: UpdateSource
+  /** The menu bar of the system, as on macOS. Without it, the title bar holds the menus. */
+  menuBar?: MenuBarSource
+  /**
+   * Opens a link of a Markdown preview or a hyperlink of a terminal outside
+   * the app, such as in the browser. Without it, such a link does nothing.
+   */
+  onOpenLink?: (url: string) => void
+  onOpenFile?: (id: string) => void
+  /**
+   * Makes a project with the name that the user gave. When it rejects, the
+   * dialog shows the message of the error. The signal aborts when the user
+   * closes the dialog before the answer; do not open the project then.
+   * Without this handler, the window has no New project action.
+   */
+  onCreateProject?: (name: string, signal: AbortSignal) => Promise<void>
+  onOpenFolder?: () => void
+  onAddWorktree?: () => void
+  /** Starts the shell of the user in a new terminal session. */
+  onNewTerminal?: () => void
+  /**
+   * The names of the terminal profiles of the engine. The Settings tab
+   * offers them, and with more than one, the command palette has New
+   * terminal with each.
+   */
+  terminalProfiles?: string[]
+  /**
+   * The name of the profile that the operating system names as the shell of
+   * the user, which a new terminal starts with no setting.
+   */
+  defaultTerminalProfile?: string
+  /** Starts the shell of a named profile in a new terminal session. */
+  onNewTerminalWith?: (profile: string) => void
+  /**
+   * The terminal apps of the computer. With them, the Settings tab has the
+   * setting of the external terminal.
+   */
+  externalTerminals?: ExternalTerminalApp[]
+  /**
+   * Opens a folder of the local engine in the external terminal, or the
+   * folder of a new terminal with no folder. The command palette and the
+   * Explorer offer it only while the app uses the local engine.
+   */
+  onOpenExternalTerminal?: (folder?: string) => void
+  /** Ends a terminal session, as the close of a terminal window does. */
+  onKillTerminal?: (sessionId: string) => void
+  onOpenProject?: (project: WelcomeProject) => void
+  onOpenSettings?: () => void
+}
+
+/**
+ * The props of the page, and the action that opens the New project dialog,
+ * for the panels of the editor area, which dockview renders.
+ */
+export const PageProps = createContext<
+  | (WorkbenchPageProps & {
+      onNewProject?: () => void
+      terminalScreenReader: boolean
+    })
+  | null
+>(null)
