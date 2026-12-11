@@ -6,6 +6,7 @@
 // `VVORKFLOW_NATIVE_DRIVER`. Without `VVORKFLOW_APP`, the tests do nothing.
 import assert from 'node:assert/strict'
 import { spawn, spawnSync, type ChildProcess } from 'node:child_process'
+import { randomBytes } from 'node:crypto'
 import {
   copyFileSync,
   mkdirSync,
@@ -14,8 +15,9 @@ import {
   readFileSync,
   writeFileSync,
 } from 'node:fs'
+import { connect, createServer } from 'node:net'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { basename, dirname, join } from 'node:path'
 import { after, before, test } from 'node:test'
 import { Key, Session, until } from './webdriver.ts'
 
@@ -360,6 +362,202 @@ test(
       )
     } finally {
       await session.close()
+    }
+  },
+)
+
+/** A free port of `127.0.0.1`. */
+function freePort(): Promise<number> {
+  return new Promise((resolve, reject) => {
+    const server = createServer()
+    server.on('error', reject)
+    server.listen(0, '127.0.0.1', () => {
+      const address = server.address()
+      server.close(() =>
+        typeof address === 'object' && address
+          ? resolve(address.port)
+          : reject(new Error('The system gave no port.')),
+      )
+    })
+  })
+}
+
+/** Whether a server listens on a port of `127.0.0.1`. */
+function listens(port: number): Promise<boolean> {
+  return new Promise((resolve) => {
+    const socket = connect(port, '127.0.0.1')
+    socket.once('connect', () => {
+      socket.destroy()
+      resolve(true)
+    })
+    socket.once('error', () => resolve(false))
+  })
+}
+
+/** Whether a process runs: a process that ended and waits for its parent does not. */
+function alive(pid: number): boolean {
+  if (process.platform === 'linux') {
+    try {
+      const stat = readFileSync(`/proc/${pid}/stat`, 'utf8')
+      return stat.slice(stat.lastIndexOf(')') + 2)[0] !== 'Z'
+    } catch {
+      return false
+    }
+  }
+  try {
+    process.kill(pid, 0)
+    return true
+  } catch {
+    return false
+  }
+}
+
+/** Ends a process that the tests started, and waits until it ends. */
+async function endProcess(pid: number) {
+  if (process.platform === 'win32') {
+    spawnSync('taskkill', ['/F', '/PID', String(pid)])
+  } else {
+    try {
+      process.kill(pid, 'SIGKILL')
+    } catch {
+      // The process ended.
+    }
+  }
+  await until(async () => !alive(pid), `the process ${pid} ends`)
+}
+
+/**
+ * The apps that the app with the process `parent` started again, out of the
+ * driver: on Linux, each process of the app whose environment has the folder
+ * of the tests; on Windows, each process of the app that `parent` started.
+ */
+function restartedApps(parent: number | undefined): number[] {
+  const name = basename(app!)
+  if (process.platform === 'win32') {
+    if (parent === undefined) return []
+    const found = spawnSync(
+      'powershell',
+      [
+        '-NoProfile',
+        '-Command',
+        `(Get-CimInstance Win32_Process -Filter "ParentProcessId=${parent} AND Name='${name}'").ProcessId`,
+      ],
+      { encoding: 'utf8' },
+    )
+    return found.stdout
+      .split(/\s+/)
+      .filter((pid) => /^\d+$/.test(pid))
+      .map(Number)
+  }
+  const mark = `XDG_RUNTIME_DIR=${runtime}`
+  return readdirSync('/proc')
+    .filter((pid) => /^\d+$/.test(pid))
+    .filter((pid) => {
+      try {
+        const environment = readFileSync(`/proc/${pid}/environ`, 'utf8')
+        const command = readFileSync(`/proc/${pid}/cmdline`, 'utf8')
+        return (
+          environment.split('\0').includes(mark) &&
+          basename(command.split('\0')[0] ?? '') === name &&
+          alive(Number(pid))
+        )
+      } catch {
+        return false
+      }
+    })
+    .map(Number)
+}
+
+// It runs last: each later start of the app uses the remote engine.
+test(
+  'the connection manager adds a remote engine, and the app starts again on it',
+  { skip: !app, timeout },
+  async () => {
+    const far = join(base, 'far')
+    mkdirSync(join(far, 'projects', 'remote'), { recursive: true })
+    mkdirSync(join(far, 'run'), { recursive: true })
+    writeFileSync(join(far, 'projects', 'remote', 'far.md'), '# far\n')
+    const port = await freePort()
+    const token = randomBytes(24).toString('hex')
+    const server =
+      process.platform === 'win32' ? 'vvorkflow-server.exe' : 'vvorkflow-server'
+    const engine = spawn(join(dirname(app!), server), [], {
+      stdio: ['ignore', 'ignore', 'inherit'],
+      env: {
+        ...process.env,
+        VVORKFLOW_ROOT: join(far, 'projects'),
+        VVORKFLOW_REMOTE_PORT: String(port),
+        VVORKFLOW_TOKEN: token,
+        // The remote engine also has a local endpoint, which must not be
+        // the one of the local engine of the app.
+        XDG_RUNTIME_DIR: join(far, 'run'),
+        LOCALAPPDATA: join(far, 'run'),
+      },
+    })
+    try {
+      await until(() => listens(port), 'the remote engine listens')
+      let session = await Session.start(driver, app!, [], environment())
+      try {
+        await ready(session)
+        const local = await until(
+          () =>
+            session.findText('[aria-label="Status"] button', 'Local engine'),
+          'the local engine shows in the status bar',
+        )
+        await local.click()
+        await (
+          await session.wait('input[placeholder="Build box"]')
+        ).type('Far box')
+        await (
+          await session.wait('input[placeholder="127.0.0.1:7878"]')
+        ).type(`127.0.0.1:${port}`)
+        await (await session.wait('input[type="password"]')).type(token)
+        const add = await until(
+          () => session.findText('button[type="submit"]', 'Add'),
+          'the Add button shows',
+        )
+        await add.click()
+        const use = await session.wait('[aria-label="Use Far box"]')
+        // The app starts again on the remote engine, out of the driver, and
+        // the driver can lose the reply of the click; the next start of the
+        // test takes its place, and shows if the click picked the engine.
+        await use.click().catch(() => undefined)
+        await until(
+          () =>
+            session.run('return 1').then(
+              () => false,
+              () => true,
+            ),
+          'the app starts again',
+        )
+        for (const pid of restartedApps(session.app?.pid)) await endProcess(pid)
+      } finally {
+        await session.close().catch(() => undefined)
+      }
+
+      session = await Session.start(driver, app!, [], environment())
+      try {
+        await until(
+          () => session.findText('[aria-label="Status"] button', 'Far box'),
+          'the app uses the remote engine',
+        ).catch(async (thrown: unknown) => {
+          throw new Error(`${String(thrown)}: ${await describe(session)}`)
+        })
+        const remote = await until(
+          () => session.findText('button[data-project]', 'remote'),
+          'the project of the remote engine shows',
+        )
+        await remote.click()
+        await until(
+          () => session.findText('[role="treeitem"]', 'far.md'),
+          'the file of the remote engine shows in the Explorer',
+        )
+        await runInNewTerminal(session, printLine('-far'), '42-far')
+      } finally {
+        await session.close()
+      }
+    } finally {
+      if (engine.pid !== undefined) await endProcess(engine.pid)
     }
   },
 )
