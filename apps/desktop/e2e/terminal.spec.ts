@@ -211,3 +211,12 @@ test('the terminal draws the output before a size change of its session at the s
   expect(await columnsTo(0)).toBe(before)
   expect(await columnsTo(1)).toBe(requests.at(-1)![0])
 })
+
+test('the tab of a terminal closes when its shell ends', async ({ page }) => {
+  await openTerminal(page, 'macos')
+  const tab = page.getByRole('tab', { name: /^zsh · feat\/terminal-tabs/ })
+  await expect(tab).toBeVisible()
+  await page.keyboard.type('exit')
+  await page.keyboard.press('Enter')
+  await expect(tab).toHaveCount(0)
+})

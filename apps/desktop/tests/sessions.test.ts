@@ -131,6 +131,7 @@ describe('the session hub', () => {
     const session = hub.session(info)
     const shown = terminal()
     session.subscribe(shown.sink)
+    hub.onEnd((id) => shown.got.push(`listener ${id}`))
     hub.receive({
       event: {
         event: 'session.resized',
@@ -147,7 +148,11 @@ describe('the session hub', () => {
       size: 80,
     })
     await flush()
-    expect(shown.got).toEqual(['resize 120x40', 'end 0 null'])
+    expect(shown.got).toEqual([
+      'resize 120x40',
+      'end 0 null',
+      `listener ${info.id}`,
+    ])
     expect(acknowledged).toEqual([70, 50, 80])
     expect(sent).toEqual([`attach ${info.id}`, `attach ${info.id}`])
     // An ended session takes no input.
@@ -160,8 +165,10 @@ describe('the session hub', () => {
     const { requests, refuse } = recorder()
     refuse(new EngineRequestError('notFound', 'The session ended.'))
     const shown = terminal()
-    new SessionHub(requests).session(info).subscribe(shown.sink)
+    const hub = new SessionHub(requests)
+    hub.onEnd((id) => shown.got.push(`listener ${id}`))
+    hub.session(info).subscribe(shown.sink)
     await flush()
-    expect(shown.got).toEqual(['end null null'])
+    expect(shown.got).toEqual(['end null null', `listener ${info.id}`])
   })
 })

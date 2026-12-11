@@ -90,9 +90,21 @@ const engineRequests: SessionRequests = {
 export class SessionHub {
   private readonly entries = new Map<string, Entry>()
   private readonly requests: SessionRequests
+  private readonly endListeners = new Set<(session: string) => void>()
 
   constructor(requests: SessionRequests = engineRequests) {
     this.requests = requests
+  }
+
+  /**
+   * Calls `listener` with the id of each session that ends, after its
+   * terminals got the end. Returns the function that removes it.
+   */
+  onEnd(listener: (session: string) => void): () => void {
+    this.endListeners.add(listener)
+    return () => {
+      this.endListeners.delete(listener)
+    }
   }
 
   /** The terminal session of `info`: the same object for the same id. */
@@ -193,6 +205,7 @@ export class SessionHub {
     if (!entry || entry.ended) return
     entry.ended = true
     for (const sink of entry.sinks) sink.end(code, signal)
+    for (const listener of this.endListeners) listener(session)
   }
 
   private enqueue(entry: Entry, request: () => Promise<unknown>) {
