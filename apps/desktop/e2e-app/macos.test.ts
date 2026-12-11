@@ -44,6 +44,7 @@ const child = `<!doctype html>
 </script>`
 
 interface Window {
+  devicePixelRatio: number
   screenX: number
   screenY: number
   innerWidth: number
@@ -63,22 +64,19 @@ interface Bounds {
 interface Capture {
   /** The pixels of the capture for each point of the screen. */
   scale: number
+  /** The size of the display, in points. */
+  width: number
+  height: number
   color(x: number, y: number): [number, number, number]
 }
 
 /**
- * Captures a rectangle of the screen, in points from the top left of the
- * main display, as a BMP file in `folder`.
+ * Captures the main display as a BMP file in `folder`, with `scale` pixels
+ * for each point.
  */
-function capture(folder: string, area: Bounds, name: string): Capture {
+function capture(folder: string, scale: number, name: string): Capture {
   const file = join(folder, `${name}.bmp`)
-  const made = spawnSync('screencapture', [
-    '-x',
-    '-t',
-    'bmp',
-    `-R${area.x},${area.y},${area.width},${area.height}`,
-    file,
-  ])
+  const made = spawnSync('screencapture', ['-x', '-m', '-t', 'bmp', file])
   assert.equal(made.status, 0, `screencapture: ${made.stderr}`)
   const data = readFileSync(file)
   const start = data.readUInt32LE(10)
@@ -89,9 +87,10 @@ function capture(folder: string, area: Bounds, name: string): Capture {
   // Each row takes a multiple of 4 bytes.
   const row = Math.ceil((width * bytes) / 4) * 4
   const rows = Math.abs(height)
-  const scale = width / area.width
   return {
     scale,
+    width: width / scale,
+    height: rows / scale,
     color(x, y) {
       const column = Math.round(x * scale)
       const line = Math.round(y * scale)
@@ -104,18 +103,20 @@ function capture(folder: string, area: Bounds, name: string): Capture {
 }
 
 /**
- * The top left of the web content in a capture of the window, in points:
- * the first row with magenta at the right of the window, and the first
- * column with magenta in the middle row, left of any page.
+ * The top left of the web content on the display, in points: the first row
+ * and the first column with the magenta of the window.
  */
-function contentOrigin(shot: Capture, area: Bounds) {
-  const right = area.width - 10
-  let y = 0
-  while (y < area.height && !magenta(shot.color(right, y))) y += 1
-  const middle = y + (area.height - y) / 2
-  let x = 0
-  while (x < area.width && !magenta(shot.color(x, middle))) x += 1
-  assert.ok(y < area.height && x < area.width, 'the capture shows the window')
+function contentOrigin(shot: Capture) {
+  let x = Infinity
+  let y = Infinity
+  for (let row = 0; row < shot.height; row += 1)
+    for (let column = 0; column < Math.min(x, shot.width); column += 1)
+      if (magenta(shot.color(column, row))) {
+        if (y === Infinity) y = row
+        x = column
+        break
+      }
+  assert.ok(x < Infinity, 'the capture shows the window')
   return { x, y }
 }
 
@@ -249,15 +250,6 @@ test(
           )
       }
 
-      // The capture takes the whole window; the web content starts where its
-      // magenta starts, which is under the title bar only when the window
-      // has one over no content.
-      const area = {
-        x: window.screenX,
-        y: window.screenY,
-        width: window.outerWidth,
-        height: window.outerHeight,
-      }
       const bounds = await report<Bounds>('page opened')
       await until(async () => {
         const state = states.at(-1)
@@ -272,8 +264,8 @@ test(
         },
       )
       const check = (name: string, shown: boolean) => {
-        const shot = capture(captures, area, name)
-        const origin = contentOrigin(shot, area)
+        const shot = capture(captures, window.devicePixelRatio, name)
+        const origin = contentOrigin(shot)
         const wrong = edges(bounds)
           .map((point) => ({
             ...point,
