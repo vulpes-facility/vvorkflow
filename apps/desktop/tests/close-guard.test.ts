@@ -24,7 +24,45 @@ const saved = (ok: boolean) => ({
   save: () => Promise.resolve(ok),
 })
 
+/** A terminal panel of a session, which records its close. */
+function terminal(id: string, session: string, closed: string[]) {
+  return {
+    id,
+    title: 'zsh',
+    params: { kind: 'terminal', sessionId: session },
+    api: { close: () => closed.push(id) },
+  } as unknown as IDockviewPanel
+}
+
 describe('the close guard', () => {
+  it('asks before it closes a terminal panel, and ends its terminal only when the user agrees', () => {
+    const { guard: closing, asked } = guard()
+    const ended: string[] = []
+    closing.endTerminalsWith((session) => ended.push(session))
+    const closed: string[] = []
+    const shell = terminal('t', 's1', closed)
+
+    closing.close([shell])
+    expect(asked[0]).toMatchObject({ titles: [], terminals: ['zsh'] })
+    asked[0]?.cancel()
+    expect(closed).toEqual([])
+    expect(ended).toEqual([])
+
+    closing.close([shell])
+    asked[1]?.discard()
+    expect(ended).toEqual(['s1'])
+    expect(closed).toEqual(['t'])
+  })
+
+  it('lets the window close with its terminals, which keep running', async () => {
+    const { guard: closing, asked } = guard()
+    const ended: string[] = []
+    closing.endTerminalsWith((session) => ended.push(session))
+    await expect(closing.confirmAll()).resolves.toBe(true)
+    expect(asked).toEqual([])
+    expect(ended).toEqual([])
+  })
+
   it('closes saved panels at once, and asks first for unsaved ones', async () => {
     const { guard: closing, asked } = guard()
     const closed: string[] = []

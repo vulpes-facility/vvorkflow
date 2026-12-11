@@ -26,7 +26,6 @@ test('a right-click on a tab opens its menu, which splits and moves the tab', as
     'Close',
     'Close others',
     'Split right',
-    'Kill',
   ])
 
   // The popup fades in, and its colors are final only after the animation.
@@ -60,7 +59,6 @@ test('a right-click on a tab opens its menu, which splits and moves the tab', as
   await expect(menu.getByRole('menuitem')).toHaveText([
     'Close',
     'Move to previous group',
-    'Kill',
   ])
   await menu.getByRole('menuitem', { name: 'Move to previous group' }).click()
   await expect(page.locator('.dv-groupview')).toHaveCount(1)
@@ -80,8 +78,8 @@ test('Shift+F10 opens the menu of the focused tab, and the focus stays on a tab'
   await expect(menu).toBeHidden()
   await expect(shellTab(page)).toBeFocused()
 
-  // Close takes the tab away, so the focus goes to the tab that is active next.
-  // A key before the menu takes the focus goes to the tab.
+  // Close asks first, ends the terminal, and takes the tab away, so the focus
+  // goes to the tab that is active next.
   await page.keyboard.press('Shift+F10')
   await expect(menu).toBeFocused()
   await page.keyboard.press('ArrowDown')
@@ -90,6 +88,11 @@ test('Shift+F10 opens the menu of the focused tab, and the focus stays on a tab'
   // The keyboard focus has the ring, because the highlight alone is faint.
   await expect(close).not.toHaveCSS('box-shadow', 'none')
   await page.keyboard.press('Enter')
+  const question = page.getByRole('dialog', { name: /^End the terminal/ })
+  await expect(question).toBeVisible()
+  await question.getByRole('button', { name: 'End terminal' }).focus()
+  await page.keyboard.press('Enter')
+  await expect(question).toBeHidden()
   await expect(shellTab(page)).toBeHidden()
   await expect(
     page.locator('.dv-active-group [role="tab"][aria-selected="true"]'),

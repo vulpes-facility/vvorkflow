@@ -225,8 +225,7 @@ function TabMenuItems({
   /** Closes panels, after the question for unsaved edits. */
   close: (panels: IDockviewPanel[]) => void
 }) {
-  const { onKillTerminal, openChanges, openPreview } = useContext(TabActions)
-  const session = params.kind === 'terminal' ? params.sessionId : undefined
+  const { openChanges, openPreview } = useContext(TabActions)
   const { worktree, path } = params
   const markdown = path !== undefined && /\.(md|markdown)$/i.test(path)
   const groups = editor.groups
@@ -270,14 +269,6 @@ function TabMenuItems({
         >
           Move to previous group
         </ContextMenuItem>
-      )}
-      {onKillTerminal && session && (
-        <>
-          <ContextMenuSeparator />
-          <ContextMenuItem onClick={() => onKillTerminal(session)}>
-            Kill
-          </ContextMenuItem>
-        </>
       )}
       {openChanges &&
         params.kind === 'file' &&

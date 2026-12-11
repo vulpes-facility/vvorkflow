@@ -63,7 +63,7 @@ import type { Reveal } from './editor/reveal'
 import { MarkdownFile } from './file/markdown-file'
 import { MediaFile } from './file/media-file'
 import { mediaKind } from '../model/media'
-import { UnsavedDialog } from './file/unsaved-dialog'
+import { CloseDialog } from './editor-area/close-dialog'
 import { StatusBar, type StatusItem } from './status-bar/status-bar'
 import { TitleBar, type WindowContext } from './title-bar/title-bar'
 import {
@@ -488,9 +488,12 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
   useReadAfterChanges(props.changes)
   const canDiff = props.files?.head !== undefined
   const onKillTerminal = props.onKillTerminal
+  useEffect(
+    () => guard.endTerminalsWith(onKillTerminal),
+    [guard, onKillTerminal],
+  )
   const tabActions = useMemo(
     () => ({
-      onKillTerminal,
       openChanges: canDiff
         ? (worktree: string, path: string) => {
             if (editor.current) openFile(editor.current, worktree, path, 'diff')
@@ -500,7 +503,7 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
         if (editor.current) openFile(editor.current, worktree, path, 'preview')
       },
     }),
-    [canDiff, onKillTerminal],
+    [canDiff],
   )
   // The window does not close over unsaved edits with no question.
   useEffect(
@@ -860,7 +863,7 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
                 />
               )}
             </TooltipProvider>
-            <UnsavedDialog
+            <CloseDialog
               request={closeRequest}
               onDone={() => setCloseRequest(undefined)}
             />

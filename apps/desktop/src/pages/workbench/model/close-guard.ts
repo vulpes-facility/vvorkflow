@@ -12,10 +12,12 @@ export interface UnsavedPanel {
   save: () => Promise<boolean>
 }
 
-/** The question before a close of panels with unsaved edits. */
+/** The question before a close of panels with unsaved edits or terminals. */
 export interface CloseRequest {
   /** The titles of the panels with unsaved edits. */
   titles: string[]
+  /** The titles of the terminal panels, whose terminals end with the close. */
+  terminals: string[]
   /** Saves each of them, and closes the panels whose edits are on the disk. */
   save: () => Promise<void>
   /** Closes the panels, and drops the edits. */
@@ -24,20 +26,35 @@ export interface CloseRequest {
   cancel: () => void
 }
 
+/** The session of a terminal panel. */
+function sessionOf(panel: IDockviewPanel): string | undefined {
+  const params = panel.params as
+    { kind?: string; sessionId?: string } | undefined
+  return params?.kind === 'terminal' ? params.sessionId : undefined
+}
+
 /**
- * The panels of the editor area with unsaved edits. Each way to close a panel
- * goes through {@link CloseGuard.close}, because dockview closes a panel
- * with no question: a panel with unsaved edits closes only after the user
- * saves them or drops them.
+ * The panels of the editor area with unsaved edits, and the terminal panels.
+ * Each way to close a panel goes through {@link CloseGuard.close}, because
+ * dockview closes a panel with no question: a panel with unsaved edits closes
+ * only after the user saves them or drops them, and the close of a terminal
+ * panel ends its terminal after the user agrees.
  */
 export class CloseGuard {
   private readonly unsaved = new Map<string, UnsavedPanel>()
   private readonly listeners = new Set<() => void>()
   /** Shows the question to the user. */
   private readonly ask: (request: CloseRequest) => void
+  /** Ends the terminal of a session. */
+  private end: (sessionId: string) => void = () => {}
 
   constructor(ask: (request: CloseRequest) => void) {
     this.ask = ask
+  }
+
+  /** Sets how the close of a terminal panel ends its terminal. */
+  endTerminalsWith(end: ((sessionId: string) => void) | undefined) {
+    this.end = end ?? (() => {})
   }
 
   /** Marks a panel as unsaved, or as saved with no panel. */
@@ -57,22 +74,29 @@ export class CloseGuard {
     return () => this.listeners.delete(listener)
   }
 
-  /** Closes the panels, after the question when some have unsaved edits. */
+  /**
+   * Closes the panels, after the question when some have unsaved edits or
+   * terminals. The close of a terminal panel ends its terminal.
+   */
   close(panels: IDockviewPanel[]) {
     const closeAll = (list: IDockviewPanel[]) => {
       for (const panel of list) {
         this.unsaved.delete(panel.id)
+        const session = sessionOf(panel)
+        if (session !== undefined) this.end(session)
         panel.api.close()
       }
       for (const listener of this.listeners) listener()
     }
     const unsaved = panels.filter((panel) => this.unsaved.has(panel.id))
-    if (unsaved.length === 0) {
+    const terminals = panels.filter((panel) => sessionOf(panel) !== undefined)
+    if (unsaved.length === 0 && terminals.length === 0) {
       closeAll(panels)
       return
     }
     this.ask({
       titles: unsaved.map((panel) => this.unsaved.get(panel.id)!.title),
+      terminals: terminals.map((panel) => panel.title ?? 'Terminal'),
       save: async () => {
         const saved = await Promise.all(
           unsaved.map((panel) => this.unsaved.get(panel.id)!.save()),
@@ -103,6 +127,7 @@ export class CloseGuard {
     return new Promise((resolve) => {
       this.ask({
         titles: unsaved.map((panel) => panel.title),
+        terminals: [],
         save: async () => {
           const saved = await Promise.all(unsaved.map((panel) => panel.save()))
           resolve(saved.every(Boolean))

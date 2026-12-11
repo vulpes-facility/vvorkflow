@@ -28,6 +28,7 @@ import {
 } from '../../fixtures/workbench'
 import { SampleWorkbench } from '../../fixtures/sample-workbench'
 import {
+  endTerminal,
   otherTerminals,
   recentWorkspaces,
   removeProject,
@@ -65,7 +66,7 @@ const meta = {
     onNewTerminalWith: startProfile,
     externalTerminals,
     onOpenExternalTerminal: openInTerminal,
-    onKillTerminal: fn(),
+    onKillTerminal: endTerminal,
     onAddWorktree: fn(),
     onOpenProject: fn(),
     onOpenSettings: fn(),

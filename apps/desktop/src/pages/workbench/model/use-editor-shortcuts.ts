@@ -5,10 +5,11 @@ import type { CloseGuard } from './close-guard'
 import { isDialogKey } from './dialog-keys'
 
 /**
- * Closes the active tab of the editor area on `mod+W`, through the guard,
- * which asks first for unsaved edits. It is the keyboard way to close a tab,
- * because the close icon of a tab is a pointer target only. It does nothing
- * from a dialog.
+ * Closes the active tab of the editor area on `mod+W`, and on Windows and
+ * Linux also on Ctrl+Shift+W, the key that a terminal leaves to the
+ * workbench, through the guard, which asks first for unsaved edits and
+ * terminals. It is the keyboard way to close a tab, because the close icon
+ * of a tab is a pointer target only. It does nothing from a dialog.
  */
 export function useEditorShortcuts(
   platform: Platform,
@@ -17,10 +18,11 @@ export function useEditorShortcuts(
 ) {
   useEffect(() => {
     function onKeyDown(event: KeyboardEvent) {
-      const mod = platform === 'macos' ? event.metaKey : event.ctrlKey
+      const mac = platform === 'macos'
+      const mod = mac ? event.metaKey : event.ctrlKey
       if (
         !mod ||
-        event.shiftKey ||
+        (event.shiftKey && mac) ||
         event.altKey ||
         event.key.toLowerCase() !== 'w' ||
         isDialogKey(event)

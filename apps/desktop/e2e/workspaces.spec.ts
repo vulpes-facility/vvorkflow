@@ -14,6 +14,7 @@ declare global {
     >
     removedProjects?: string[]
     shownTerminals?: string[]
+    endedTerminals?: string[]
   }
 }
 
@@ -97,19 +98,27 @@ test('the window asks about unsaved edits before the workspace changes', async (
   await expect(scratch(page)).toBeVisible()
 })
 
-test('a closed terminal tab comes back with Show terminal', async ({
+test('the close of a terminal tab asks first, and ends its terminal', async ({
   page,
 }) => {
-  await shell(page).click({ button: 'right' })
-  await page.getByRole('menuitem', { name: 'Close', exact: true }).click()
-  await expect(shell(page)).toHaveCount(0)
+  const close = async () => {
+    await shell(page).click({ button: 'right' })
+    await page.getByRole('menuitem', { name: 'Close', exact: true }).click()
+  }
+  const question = page.getByRole('dialog', { name: /^End the terminal zsh/ })
+  const ended = () => page.evaluate(() => window.endedTerminals ?? [])
 
-  await page.locator('body').press('F1')
-  await page.getByRole('combobox', { name: 'Command' }).fill('show terminal')
-  await page
-    .getByRole('option', { name: /^Show terminal: zsh · feat\/terminal-tabs/ })
-    .click()
-  await expect(shell(page)).toHaveAttribute('aria-selected', 'true')
+  await close()
+  await question.getByRole('button', { name: 'Cancel' }).click()
+  await expect(question).toBeHidden()
+  await expect(shell(page)).toBeVisible()
+  expect(await ended()).toEqual([])
+
+  await close()
+  await question.getByRole('button', { name: 'End terminal' }).click()
+  await expect(question).toBeHidden()
+  await expect(shell(page)).toHaveCount(0)
+  expect(await ended()).toHaveLength(1)
 })
 
 test('Remove from workspace is in the menu of a project', async ({ page }) => {

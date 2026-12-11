@@ -174,9 +174,9 @@ open another one ──► its tabs take the place of the last tabs; the termina
 1. A session belongs to the workspace in which the user starts it.\
    `session.create` takes the key of the current workspace, and `session.list` answers the key of each session.\
    Both are optional fields of protocol 5, as rule 6 of [Engine versions](#engine-versions) allows.
-2. When a workspace becomes current, each of its sessions has a tab, also a session whose tab the user closed.\
-   To close a terminal tab detaches it, and its session stays in its workspace ([Decisions](core-values.md#decisions)).\
-   The command palette has Show terminal for each session of the current workspace that has no tab.
+2. When a workspace becomes current, each of its sessions has a tab.\
+   The close of a terminal tab ends its session, after a question with two choices, End terminal and Cancel; the close of the window and a change of the workspace close no session ([Decisions](core-values.md#decisions)).\
+   The command palette has Show terminal for each session of the current workspace that has no tab, such as a session that another client started.
 3. A session with no key, such as a session of an engine of protocol 4, shows in the current workspace when a project of that workspace holds the folder of the session.\
    A session with no key and no such project shows in the list of terminals of the Welcome tab, which shows it in the current workspace.
 
@@ -275,9 +275,9 @@ The `app` job of CI checks it in the real apps on Linux: a terminal of the app o
 
 ```text
 new terminal ──► session.create, then session.attach
-close tab / close app ──► detach: the session continues in the engine
+close app / other workspace ──► detach: the session continues in the engine
 open tab again ──► session.attach: the current screen comes back
-Kill (menu) / end of the shell ──► the session ends
+close tab (after a question) / end of the shell ──► the session ends
 ```
 
 ### Session
@@ -410,7 +410,7 @@ Kill (menu) / end of the shell ──► the session ends
 
 Status: the sessions of the engine are done (M4), in `crates/vvorkflow-engine/src/session.rs`, with the methods, the frames, the events, and `shutdown` with `force`.\
 The screen state is done, in `crates/vvorkflow-engine/src/terminal/`: the engine reads the output as xterm.js 6.0.0 reads it, with the options of the web UI, and also wraps the long lines again as xterm.js does at a change of the size.\
-The terminal tabs show the real sessions: New terminal on the Welcome tab (`mod+Shift+T`) starts a session in the first open worktree, a closed tab detaches, a tab that stays hidden for 5 minutes drops its terminal, and Kill in the menu of a terminal tab ends the session.\
+The terminal tabs show the real sessions: New terminal on the Welcome tab (`mod+Shift+T`) starts a session in the first open worktree, a tab that stays hidden for 5 minutes drops its terminal, and the close of a terminal tab ends the session, after a question.\
 The app uses the sessions of an engine of another version, and stops it only when it has no session ([Engine versions](#engine-versions)).
 
 ## Files
