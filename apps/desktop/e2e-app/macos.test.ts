@@ -103,6 +103,22 @@ function capture(folder: string, area: Bounds, name: string): Capture {
   }
 }
 
+/**
+ * The top left of the web content in a capture of the window, in points:
+ * the first row with magenta at the right of the window, and the first
+ * column with magenta in the middle row, left of any page.
+ */
+function contentOrigin(shot: Capture, area: Bounds) {
+  const right = area.width - 10
+  let y = 0
+  while (y < area.height && !magenta(shot.color(right, y))) y += 1
+  const middle = y + (area.height - y) / 2
+  let x = 0
+  while (x < area.width && !magenta(shot.color(x, middle))) x += 1
+  assert.ok(y < area.height && x < area.width, 'the capture shows the window')
+  return { x, y }
+}
+
 const green = ([red, greenness, blue]: [number, number, number]) =>
   greenness > 160 && red < 100 && blue < 100
 const magenta = ([red, greenness, blue]: [number, number, number]) =>
@@ -233,12 +249,14 @@ test(
           )
       }
 
-      // The web UI fills the window, under the title bar of macOS.
+      // The capture takes the whole window; the web content starts where its
+      // magenta starts, which is under the title bar only when the window
+      // has one over no content.
       const area = {
         x: window.screenX,
-        y: window.screenY + (window.outerHeight - window.innerHeight),
-        width: window.innerWidth,
-        height: window.innerHeight,
+        y: window.screenY,
+        width: window.outerWidth,
+        height: window.outerHeight,
       }
       const bounds = await report<Bounds>('page opened')
       await until(async () => {
@@ -255,7 +273,13 @@ test(
       )
       const check = (name: string, shown: boolean) => {
         const shot = capture(captures, area, name)
+        const origin = contentOrigin(shot, area)
         const wrong = edges(bounds)
+          .map((point) => ({
+            ...point,
+            x: point.x + origin.x,
+            y: point.y + origin.y,
+          }))
           .map((point) => ({ ...point, color: shot.color(point.x, point.y) }))
           .filter(({ page, color }) =>
             page && shown ? !green(color) : !magenta(color),
@@ -263,7 +287,7 @@ test(
         assert.deepEqual(
           wrong,
           [],
-          `${name}: the points with the wrong color, at a scale of ${shot.scale}, in ${JSON.stringify(area)}`,
+          `${name}: the points with the wrong color, at a scale of ${shot.scale}, with the content at ${JSON.stringify(origin)} of ${JSON.stringify(window)}`,
         )
       }
       check('opened', true)
