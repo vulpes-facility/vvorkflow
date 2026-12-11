@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.5.2](https://github.com/vulpes-facility/vvorkflow/compare/v0.5.1...v0.5.2) (2026-12-11)
+
+
+### Bug Fixes
+
+* **desktop:** close the tab of a terminal when its shell ends ([#87](https://github.com/vulpes-facility/vvorkflow/issues/87)) ([6d8cd84](https://github.com/vulpes-facility/vvorkflow/commit/6d8cd84b9bd79e9bc23c477dee04329658dab647))
+
 ## [0.5.1](https://github.com/vulpes-facility/vvorkflow/compare/v0.5.0...v0.5.1) (2026-12-11)
 
 
