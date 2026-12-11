@@ -56,21 +56,32 @@ declare global {
   }
 }
 
-/** A session that writes a fixed transcript, as a running process would. */
+/**
+ * A session that writes a fixed transcript, as a running process would, and
+ * ends at the line `exit`, as a shell does.
+ */
 function transcript(
   id: string,
   title: string,
   lines: string[],
 ): TerminalSession {
+  const sinks = new Set<TerminalSink>()
+  let line = ''
   return {
     id,
     title,
     subscribe(sink) {
+      sinks.add(sink)
       sink.output(lines.join('\r\n'), () => {})
-      return () => {}
+      return () => {
+        sinks.delete(sink)
+      }
     },
     write(data) {
       ;(window.terminalInput ??= []).push(data)
+      if (data !== '\r') line += data
+      else if (line === 'exit') for (const sink of sinks) sink.end(0, null)
+      else line = ''
     },
   }
 }

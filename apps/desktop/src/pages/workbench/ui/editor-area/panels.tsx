@@ -84,6 +84,7 @@ export function TerminalPanel({
       platform={props.platform}
       // The tab shows the title that the program sets.
       onTitleChange={(title) => api.setTitle(title)}
+      onEnd={() => api.close()}
       screenReaderMode={props.terminalScreenReader}
       onOpenLink={props.onOpenLink}
     />

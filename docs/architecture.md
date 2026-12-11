@@ -176,6 +176,7 @@ open another one ──► its tabs take the place of the last tabs; the termina
    Both are optional fields of protocol 5, as rule 6 of [Engine versions](#engine-versions) allows.
 2. When a workspace becomes current, each of its sessions has a tab.\
    The close of a terminal tab ends its session, after a question with two choices, End terminal and Cancel; the close of the window and a change of the workspace close no session ([Decisions](core-values.md#decisions)).\
+   A tab and its session are one: when the shell of a session ends, its tab closes with no question, and the session leaves the command palette and the list of terminals of the Welcome tab.\
    The command palette has Show terminal for each session of the current workspace that has no tab, such as a session that another client started.
 3. A session with no key, such as a session of an engine of protocol 4, shows in the current workspace when a project of that workspace holds the folder of the session.\
    A session with no key and no such project shows in the list of terminals of the Welcome tab, which shows it in the current workspace.

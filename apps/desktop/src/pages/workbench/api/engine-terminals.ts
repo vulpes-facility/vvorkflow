@@ -112,6 +112,14 @@ export function useEngineTerminals(
     }
   }, [available, key])
 
+  useEffect(
+    () =>
+      hub.onEnd((id) =>
+        setSessions((current) => current.filter((info) => info.id !== id)),
+      ),
+    [],
+  )
+
   const { terminals, otherTerminals } = useMemo(() => {
     const adoptedIds = adopted.key === key ? adopted.ids : new Set<string>()
     const named = new Set(terminalsOf(workspace?.state))

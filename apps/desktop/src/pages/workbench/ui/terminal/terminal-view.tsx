@@ -49,6 +49,8 @@ interface TerminalViewProps {
   platform: Platform
   /** Gets each title that the program sets. */
   onTitleChange?: (title: string) => void
+  /** Gets the end of the shell, after the terminal shows it. */
+  onEnd?: () => void
   /** Keeps the text of the terminal for screen readers. */
   screenReaderMode?: boolean
   /**
@@ -66,6 +68,7 @@ export function TerminalView({
   session,
   platform,
   onTitleChange,
+  onEnd,
   screenReaderMode = false,
   onOpenLink,
 }: TerminalViewProps) {
@@ -83,6 +86,10 @@ export function TerminalView({
   const titleChange = useRef(onTitleChange)
   useEffect(() => {
     titleChange.current = onTitleChange
+  })
+  const shellEnd = useRef(onEnd)
+  useEffect(() => {
+    shellEnd.current = onEnd
   })
   const openLink = useRef(onOpenLink)
   useEffect(() => {
@@ -200,6 +207,7 @@ export function TerminalView({
               ? `code ${code}`
               : 'no code'
         terminal.write(`\r\n\x1b[2m[The shell ended with ${how}.]\x1b[22m\r\n`)
+        shellEnd.current?.()
       },
     })
 
