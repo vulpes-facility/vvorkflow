@@ -86,22 +86,12 @@ before(async () => {
   // the end of the tests stops: a process that stays would hold the output
   // of the CI step open.
   const native = process.env.VVORKFLOW_NATIVE_DRIVER
-  // On Windows, the WebDriver of Edge listens itself, with its log.
-  tauriDriver = spawn(
-    native ?? 'tauri-driver',
-    native
-      ? [
-          '--port=4444',
-          '--verbose',
-          `--log-path=${join(base, 'native-driver.log')}`,
-        ]
-      : [],
-    {
-      detached: process.platform !== 'win32',
-      stdio: ['ignore', 'inherit', 'inherit'],
-      env: environment(),
-    },
-  )
+  // On Windows, the WebDriver of Edge listens itself.
+  tauriDriver = spawn(native ?? 'tauri-driver', native ? ['--port=4444'] : [], {
+    detached: process.platform !== 'win32',
+    stdio: ['ignore', 'inherit', 'inherit'],
+    env: environment(),
+  })
   await until(
     async () => (await fetch(`${driver}/status`)).ok,
     'tauri-driver listens',
@@ -110,14 +100,6 @@ before(async () => {
 
 after(() => {
   if (!app) return
-  if (process.env.VVORKFLOW_NATIVE_DRIVER) {
-    try {
-      const log = readFileSync(join(base, 'native-driver.log'), 'utf8')
-      console.log(log.split('\n').slice(-80).join('\n'))
-    } catch {
-      // The driver wrote no log.
-    }
-  }
   const pid = tauriDriver?.pid
   if (pid !== undefined && process.platform === 'win32') {
     spawnSync('taskkill', ['/T', '/F', '/PID', String(pid)])

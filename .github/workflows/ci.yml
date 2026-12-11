@@ -156,9 +156,9 @@ jobs:
           WEBKIT_DISABLE_DMABUF_RENDERER: "1"
         run: xvfb-run -a dbus-run-session -- pnpm --filter @vvorkflow/desktop test:app
 
-  # The real app on Windows through tauri-driver and the WebDriver of Edge,
-  # which drives WebView2: a terminal and the tabs after a new start, and the
-  # media from the scheme of the app.
+  # The real app on Windows through the WebDriver of Edge, which drives
+  # WebView2: a terminal and the tabs after a new start, and the media from
+  # the scheme of the app.
   app-windows:
     needs: video
     runs-on: windows-2025
@@ -174,9 +174,6 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
 
       - run: pnpm install --frozen-lockfile
-
-      - name: Install tauri-driver
-        run: cargo install tauri-driver --locked
 
       - name: Build the app
         run: pnpm --filter @vvorkflow/desktop tauri build --debug --no-bundle
@@ -198,6 +195,16 @@ jobs:
           Expand-Archive "$env:RUNNER_TEMP\edgedriver.zip" -DestinationPath "$env:RUNNER_TEMP\edgedriver"
           & "$env:RUNNER_TEMP\edgedriver\msedgedriver.exe" --version
           "VVORKFLOW_NATIVE_DRIVER=$env:RUNNER_TEMP\edgedriver\msedgedriver.exe" >> $env:GITHUB_ENV
+
+      # WebView2 ignores the WEBVIEW2_* variables in an elevated process, as
+      # on the runners, and keeps the policies of HKLM.
+      - name: Open the port of remote debugging of the WebView2 of the app
+        shell: pwsh
+        run: |
+          $key = 'HKLM:\SOFTWARE\Policies\Microsoft\Edge\WebView2\AdditionalBrowserArguments'
+          New-Item -Path $key -Force | Out-Null
+          New-ItemProperty -Path $key -Name 'vvorkflow-desktop.exe' -Value '--remote-debugging-port=9222' -PropertyType String -Force | Out-Null
+          'VVORKFLOW_WEBVIEW2_PORT=9222' >> $env:GITHUB_ENV
 
       - name: Run the tests of the real app
         env:

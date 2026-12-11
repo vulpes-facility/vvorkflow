@@ -2,7 +2,6 @@
 // app through `tauri-driver` (docs/conventions/tooling.md). It sends each
 // command with `fetch`, so the tests need no package of their own.
 import { spawn, spawnSync, type ChildProcess } from 'node:child_process'
-import { createServer } from 'node:net'
 
 /** The key of an element in the answers of WebDriver. */
 const ELEMENT = 'element-6066-11e4-a52e-4f735466cecf'
@@ -72,22 +71,6 @@ export class Element {
   }
 }
 
-/** A free port of `127.0.0.1`. */
-function freePort(): Promise<number> {
-  return new Promise((resolve, reject) => {
-    const server = createServer()
-    server.on('error', reject)
-    server.listen(0, '127.0.0.1', () => {
-      const address = server.address()
-      server.close(() =>
-        typeof address === 'object' && address
-          ? resolve(address.port)
-          : reject(new Error('The system gave no port.')),
-      )
-    })
-  })
-}
-
 /** A session of WebDriver: one start of the app, until `close`. */
 export class Session {
   readonly url: string
@@ -104,8 +87,11 @@ export class Session {
    * the driver at `driver`, such as `http://127.0.0.1:4444`.
    *
    * On Linux, `tauri-driver` starts the app with the environment of the
-   * driver. On Windows, the test starts the app with a port of the remote
-   * debugging of WebView2, and the WebDriver of Edge attaches to it.
+   * driver. On Windows, the test starts the app, whose WebView2 opens the
+   * port of remote debugging in `VVORKFLOW_WEBVIEW2_PORT`, and the WebDriver
+   * of Edge attaches to it. WebView2 ignores the `WEBVIEW2_*` variables in an
+   * elevated process, as on the runners of CI, so the machine sets the port
+   * in the `AdditionalBrowserArguments` policy of WebView2 in `HKLM`.
    */
   static async start(
     driver: string,
@@ -128,14 +114,9 @@ export class Session {
       )
       return new Session(`${driver}/session/${started.sessionId}`)
     }
-    const port = await freePort()
-    const app = spawn(application, args, {
-      stdio: 'ignore',
-      env: {
-        ...environment,
-        WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${port}`,
-      },
-    })
+    const port = process.env.VVORKFLOW_WEBVIEW2_PORT
+    if (!port) throw new Error('VVORKFLOW_WEBVIEW2_PORT names no port.')
+    const app = spawn(application, args, { stdio: 'ignore', env: environment })
     await until(
       async () => (await fetch(`http://127.0.0.1:${port}/json/version`)).ok,
       'WebView2 listens for the driver',
