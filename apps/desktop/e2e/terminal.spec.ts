@@ -4,6 +4,7 @@ declare global {
   interface Window {
     terminalInput?: string[]
     openedLinks?: string[]
+    sizeRequests?: [number, number][]
   }
 }
 
@@ -189,3 +190,24 @@ for (const [platform, modifier] of [
       .poll(() => page.evaluate(() => window.openedLinks ?? []))
       .toEqual(['https://vitest.dev/'])
   })
+
+test('the terminal draws the output before a size change of its session at the size before it', async ({
+  page,
+}) => {
+  await page.goto(
+    '/iframe.html?id=screens-workbench--terminal-sizes&viewMode=story&globals=a11y.manual:!true',
+  )
+  const rows = page
+    .locator('.xterm-rows')
+    .filter({ visible: true })
+    .first()
+    .locator(':scope > div')
+  // The text of a row up to its mark, which is at the last column.
+  const columnsTo = async (row: number) =>
+    ((await rows.nth(row).textContent()) ?? '').trimEnd().length
+  await expect.poll(() => columnsTo(1)).toBeGreaterThan(0)
+  const requests = await page.evaluate(() => window.sizeRequests ?? [])
+  const before = requests.length > 1 ? requests.at(-2)![0] : 80
+  expect(await columnsTo(0)).toBe(before)
+  expect(await columnsTo(1)).toBe(requests.at(-1)![0])
+})

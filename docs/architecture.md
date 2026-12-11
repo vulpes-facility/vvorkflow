@@ -388,6 +388,9 @@ close tab (after a question) / end of the shell ──► the session ends
 6. `session.resize` changes the size of the pseudo-terminal and of the kept state.\
    A session has one size: the last `session.resize` of any client sets it.\
    The engine then sends the event `session.resized` with the size to each attached client, before the output that follows the change; each terminal takes that size.\
+   A terminal MUST change its size only at that event, after it draws the output that came before the event.\
+   The output before the event is for the size before it: a terminal that changes its size first draws that output in the wrong cells, and its screen is no longer the screen of the engine.\
+   So the web UI asks for the size of the tab with `session.resize`, and its terminal keeps the size of the session until the event.\
    Known limit: the engine and the terminal each wrap the long lines of the scrollback again by their own rules, so these lines can differ until the next screen frame.
 7. The engine does `session.attach`, `session.detach`, `session.write`, and `session.resize` when it reads them, in the order of the connection, and they never wait for the pseudo-terminal.\
    The web UI and the app core send the writes and the resizes of one session one after the other, so that their order is the order of the user.\
