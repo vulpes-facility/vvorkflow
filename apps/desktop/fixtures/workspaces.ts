@@ -15,6 +15,8 @@ declare global {
     removedProjects?: string[]
     /** Each session of no workspace that the user showed, for the tests. */
     shownTerminals?: string[]
+    /** Each session that the user ended, for the tests. */
+    endedTerminals?: string[]
     /** The terminal profile of each sample layer, for the tests. */
     layerProfiles?: Record<string, string | null>
   }
@@ -70,6 +72,11 @@ export const otherTerminals: TerminalSession[] = terminals.slice(0, 1)
 /** Takes a project away from the workspace: the stories only record it. */
 export function removeProject(repository: { project?: string; name: string }) {
   ;(window.removedProjects ??= []).push(repository.project ?? repository.name)
+}
+
+/** Ends a session: the stories only record it. */
+export function endTerminal(sessionId: string) {
+  ;(window.endedTerminals ??= []).push(sessionId)
 }
 
 /** Shows a session in the workspace: the stories only record it. */
