@@ -436,8 +436,9 @@ test(
       // The page has the size of the area of its tab, under the address bar.
       // The page can take the focus, and then no group of tabs is active.
       const area = () =>
-        session.run<{ width: number; height: number }>(
+        session.run<{ width: number; height: number; document?: string }>(
           `const field = document.querySelector('input[aria-label="Address"]')
+          if (!field) return { width: 0, height: 0, document: location.href }
           const { width, height } = field.parentElement.nextElementSibling.getBoundingClientRect()
           return { width, height }`,
         )
