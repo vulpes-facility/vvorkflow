@@ -12,6 +12,7 @@ import { sampleUpdates } from '../../fixtures/updates'
 import {
   defaultTerminalProfile,
   externalTerminals,
+  lateSizeTerminal,
   openInTerminal,
   startProfile,
   terminalProfiles,
@@ -346,6 +347,11 @@ export const Terminal: Story = {
       window.openedLinks = [...(window.openedLinks ?? []), url]
     },
   },
+}
+
+/** A terminal on a session that changes its size late, as the engine does. */
+export const TerminalSizes: Story = {
+  args: { repositories, expandedPaths, terminals: [lateSizeTerminal] },
 }
 
 /** The same terminal tabs in the light theme. */

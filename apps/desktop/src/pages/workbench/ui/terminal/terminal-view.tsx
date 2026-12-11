@@ -143,8 +143,6 @@ export function TerminalView({
     })
     scheme.observe(document.documentElement, { attributeFilter: ['class'] })
 
-    // A size that the session gives is not sent back to it.
-    let sessionSize = false
     let ended = false
     const input = terminal.onData((data) => {
       if (!ended) session.write?.(data)
@@ -152,14 +150,26 @@ export function TerminalView({
     const binary = terminal.onBinary((data) => {
       if (!ended) session.write?.(data, true)
     })
-    const size = terminal.onResize(({ cols, rows }) => {
-      if (!sessionSize && !ended) session.resize?.(cols, rows)
-    })
     const title = terminal.onTitleChange((text) => titleChange.current?.(text))
+    // The output before a size change is for the size before it. The
+    // terminal changes its size only at the change of the session, after
+    // that output, so that its screen stays the screen of the engine.
     function takeSize(columns: number, rows: number) {
-      sessionSize = true
-      terminal.resize(columns, rows)
-      sessionSize = false
+      terminal.write('', () => terminal.resize(columns, rows))
+    }
+    let asked: string | undefined
+    function fitHost() {
+      const size = fit.proposeDimensions()
+      if (!size || Number.isNaN(size.cols) || Number.isNaN(size.rows)) return
+      if (ended || !session.resize) {
+        if (size.cols !== terminal.cols || size.rows !== terminal.rows)
+          terminal.resize(size.cols, size.rows)
+        return
+      }
+      const key = `${size.cols}x${size.rows}`
+      if (key === (asked ?? `${terminal.cols}x${terminal.rows}`)) return
+      asked = key
+      session.resize(size.cols, size.rows)
     }
 
     // Take the output from the start. Until the terminal opens, its buffer
@@ -167,12 +177,15 @@ export function TerminalView({
     let opened = false
     const unsubscribe = session.subscribe({
       screen(columns, rows, bytes, done) {
-        takeSize(columns, rows)
-        terminal.reset()
+        terminal.write('', () => {
+          terminal.resize(columns, rows)
+          terminal.reset()
+        })
         terminal.write(bytes, () => {
           done()
           // The session takes the size of this terminal.
-          if (opened) fit.fit()
+          asked = undefined
+          if (opened) fitHost()
         })
       },
       output: (data, done) => terminal.write(data, done),
@@ -203,13 +216,13 @@ export function TerminalView({
       terminal.open(element)
       terminal.textarea?.setAttribute('aria-describedby', hint)
       removeBridge = bridgeHangulComposition(terminal)
-      fit.fit()
+      fitHost()
     }
     // A hidden tab has no size; a fit would squeeze the grid to 2 columns.
     const resize = new ResizeObserver(([entry]) => {
       const { width, height } = entry.contentRect
       if (!width || !height) return
-      if (opened) fit.fit()
+      if (opened) fitHost()
       else openWhenReady()
     })
     resize.observe(element)
@@ -229,7 +242,6 @@ export function TerminalView({
       resize.disconnect()
       input.dispose()
       binary.dispose()
-      size.dispose()
       title.dispose()
       terminal.dispose()
       terminalRef.current = undefined

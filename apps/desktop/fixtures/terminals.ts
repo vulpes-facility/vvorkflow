@@ -1,4 +1,4 @@
-import type { TerminalSession } from '../src/shared/api'
+import type { TerminalSession, TerminalSink } from '../src/shared/api'
 
 declare global {
   interface Window {
@@ -6,6 +6,8 @@ declare global {
     startedProfiles?: string[]
     /** Each folder that Open in external terminal opened, for the tests. */
     openedFolders?: string[]
+    /** Each size that a terminal asked its session for, for the tests. */
+    sizeRequests?: [number, number][]
   }
 }
 
@@ -100,6 +102,33 @@ const shellLines = [
   '',
   `${prompt('~/code/vvorkflow.terminal-tabs', 'feat/terminal-tabs')}`,
 ]
+
+/**
+ * A session that changes its size late, as the engine does. With each
+ * change, it writes a mark at the right edge for the size before the change
+ * on the first row, and for the new size on the second row.
+ */
+export const lateSizeTerminal: TerminalSession = (() => {
+  let sink: TerminalSink | undefined
+  return {
+    id: 'late-size',
+    title: 'zsh · late size',
+    subscribe(next) {
+      sink = next
+      return () => {
+        sink = undefined
+      }
+    },
+    resize(columns, rows) {
+      ;(window.sizeRequests ??= []).push([columns, rows])
+      setTimeout(() => {
+        sink?.output(`${esc}1;1H${esc}2K${esc}999CB`, () => {})
+        sink?.resize(columns, rows)
+        sink?.output(`${esc}2;1H${esc}2K${esc}999CA`, () => {})
+      }, 300)
+    },
+  }
+})()
 
 /** Two terminal sessions; the last one is the active tab. */
 export const terminals: TerminalSession[] = [
