@@ -608,7 +608,7 @@ app core ──WebSocket──► 127.0.0.1:7878 ══SSH tunnel══► 127.0
 
 Status: done (M6): the remote engine in `crates/vvorkflow-server/src/remote.rs`, the remote client in `crates/vvorkflow-server/src/client.rs`, the engines and their tokens in `apps/desktop/src-tauri/src/engines.rs`, and the connection manager, which the engine in the status bar opens, in `apps/desktop/src/pages/workbench/ui/engines/`.\
 CI checks the credential store of macOS, Windows, and Linux with gnome-keyring (`apps/desktop/src-tauri/src/engines.rs`), and a remote engine through a real SSH tunnel to the `sshd` of a Linux runner (`crates/vvorkflow-server/tests/ssh_tunnel.rs`).\
-Next (M6): the check of the connection manager with a remote engine in the desktop app.
+The `app` and `app-windows` jobs of CI check the connection manager in the real app on Linux and Windows: they add a remote engine with its token, pick it, and open its project and a terminal after the app starts again.
 
 ## Tools
 
@@ -704,7 +704,8 @@ The browser panel is a child webview of Tauri 2 multiwebview, with the `unstable
    The close of a tab closes its page.
 
 Status: the search (`crates/vvorkflow-engine/src/search.rs`, `apps/desktop/src/pages/workbench/ui/search/`) the command palette (`apps/desktop/src/pages/workbench/ui/command-palette/`), the settings (`apps/desktop/src-tauri/src/settings.rs`, `apps/desktop/src/pages/workbench/ui/settings/`), and the browser panel (`apps/desktop/src-tauri/src/browser.rs`, `apps/desktop/src/pages/workbench/ui/browser/`) are done (M7).\
-Next (M7): the check of the pages of the browser panel in the desktop app on each platform: their place over the tab, and their hiding under a dialog.
+The `app` and `app-windows` jobs of CI check on Linux and Windows that a page of the browser panel has the size of the area of its tab, and hides while the command palette is open; on Linux, Tauri 2.13 places the pages at their bounds.\
+Next (M7): the same check on macOS, which no WebDriver drives.
 
 ## Memory limits
 
@@ -753,7 +754,7 @@ A setting changes each one.
 | M3 Engine process     | The protocol envelope with the version check, the projects root and the project list, the engine as a daemon, and the local socket.                           | Done   |
 | M4 Terminals          | The sessions of the engine: the pseudo-terminal, the screen state, attach and detach, and the terminal tabs on real sessions.                                 | Done   |
 | M5 Editor and viewers | Open, edit, and save files, the diff, the Markdown preview, the media viewer, the file watch, and the Explorer menus.                                         | Next   |
-| M6 Remote             | The headless install of `vvorkflow-server`, WebSocket, the token, and the connection manager.                                                                 | Next   |
+| M6 Remote             | The headless install of `vvorkflow-server`, WebSocket, the token, and the connection manager.                                                                 | Done   |
 | M7 Tools              | Search, the command palette, the settings, and the browser panel.                                                                                             | Next   |
 | M8 Release            | Signing, updates, the packages of each platform, and the checks on macOS and Windows.                                                                         | Next   |
 | M9 Workspaces         | The workspaces with their tabs and their settings, the project settings, and the engines of two versions at the same time, so that an update ends no session. | Done   |
