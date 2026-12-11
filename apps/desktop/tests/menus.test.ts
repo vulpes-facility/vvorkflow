@@ -1,0 +1,73 @@
+import { describe, expect, it } from 'vitest'
+import {
+  menusFor,
+  type CommandEntry,
+} from '../src/pages/workbench/model/menus.ts'
+
+const entries: CommandEntry[] = [
+  { id: 'new-project', name: 'New project…', shortcut: 'mod+n', run: () => {} },
+  { id: 'save', name: 'Save', shortcut: 'mod+s' },
+  { id: 'close-window', name: 'Close window', run: () => {} },
+  { id: 'exit', name: 'Exit', run: () => {} },
+  { id: 'settings', name: 'Settings', run: () => {} },
+]
+
+const labels = (platform: 'macos' | 'windows') =>
+  menusFor(platform, entries).map(({ label }) => label)
+
+const commandIds = (platform: 'macos' | 'windows', menu: string) =>
+  menusFor(platform, entries)
+    .find(({ label }) => label === menu)
+    ?.items.flatMap((item) => (item.kind === 'command' ? [item.id] : []))
+
+describe('the menus of the window', () => {
+  it('follow the menu bar of each system', () => {
+    expect(labels('macos')).toEqual([
+      'vvorkflow',
+      'File',
+      'Edit',
+      'View',
+      'Window',
+    ])
+    expect(labels('windows')).toEqual(['File', 'Edit', 'View', 'Help'])
+    expect(commandIds('macos', 'File')).toEqual([
+      'new-project',
+      'save',
+      'close-window',
+    ])
+    expect(commandIds('windows', 'File')).toEqual([
+      'new-project',
+      'save',
+      'settings',
+      'exit',
+    ])
+  })
+
+  it('disable a command that the window cannot do now, and keep its place', () => {
+    const file = menusFor('windows', entries).find(
+      ({ label }) => label === 'File',
+    )
+    const save = file?.items.find(
+      (item) => item.kind === 'command' && item.id === 'save',
+    )
+    expect(save).toEqual({
+      kind: 'command',
+      id: 'save',
+      name: 'Save',
+      shortcut: 'mod+s',
+      enabled: false,
+    })
+  })
+
+  it('give the edit actions of the system, and the system items only to macOS', () => {
+    const kinds = (platform: 'macos' | 'windows') =>
+      new Set(
+        menusFor(platform, entries).flatMap(({ items }) =>
+          items.map((item) => item.kind),
+        ),
+      )
+    expect(kinds('macos').has('system')).toBe(true)
+    expect(kinds('windows').has('system')).toBe(false)
+    expect(kinds('windows').has('edit')).toBe(true)
+  })
+})

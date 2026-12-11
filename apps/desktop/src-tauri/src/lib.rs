@@ -4,7 +4,6 @@ mod external_terminal;
 mod links;
 mod media;
 mod media_listener;
-#[cfg(target_os = "macos")]
 mod menu;
 mod settings;
 
@@ -20,7 +19,7 @@ use crate::engines::{EngineList, Engines, RemoteEngine, SystemSecrets};
 use crate::settings::{Settings, SettingsFile};
 
 /// The label of the webview of the web UI, the only one with permissions.
-const MAIN_WEBVIEW: &str = "main";
+pub(crate) const MAIN_WEBVIEW: &str = "main";
 
 /// The folders of the command line, which the app opens at start.
 struct StartupFolders(Vec<String>);
@@ -126,6 +125,20 @@ fn ack(engine: State<'_, EngineState>, bytes: u64) {
 #[tauri::command]
 fn startup_folders(folders: State<'_, StartupFolders>) -> Vec<String> {
     folders.0.clone()
+}
+
+/// Builds the menu bar of macOS from the menus of the web UI
+/// (`docs/architecture.md`, "Menus"). Does nothing on Windows and Linux,
+/// whose title bar holds the menus.
+#[tauri::command]
+fn set_menus(app: AppHandle, menus: Vec<menu::MenuSpec>) -> Result<(), EngineError> {
+    if cfg!(target_os = "macos") {
+        let bar =
+            menu::from_specs(&app, &menus).map_err(|error| browser_error(error.to_string()))?;
+        app.set_menu(bar)
+            .map_err(|error| browser_error(error.to_string()))?;
+    }
+    Ok(())
 }
 
 /// The remote engines of the connection manager, and the one that the app
@@ -379,9 +392,9 @@ pub fn run() {
                 .map_or(argument, |path| path.to_string_lossy().into_owned())
         })
         .collect();
-    let builder = tauri::Builder::default();
+    let builder = tauri::Builder::default().on_menu_event(menu::on_event);
     #[cfg(target_os = "macos")]
-    let builder = builder.menu(menu::build).on_menu_event(menu::on_event);
+    let builder = builder.menu(menu::build);
     builder
         .plugin(tauri_plugin_dialog::init())
         .manage(StartupFolders(folders))
@@ -391,6 +404,7 @@ pub fn run() {
             ack,
             startup_folders,
             media_base,
+            set_menus,
             open_link,
             external_terminals,
             open_external_terminal,
@@ -457,6 +471,19 @@ pub fn run() {
                         .level(log::LevelFilter::Info)
                         .build(),
                 )?;
+            }
+            // Paste of the Edit menu of Windows and Linux reads the clipboard,
+            // which only a webview built with the access can do.
+            if let Some(window) = app
+                .config()
+                .app
+                .windows
+                .iter()
+                .find(|window| window.label == MAIN_WEBVIEW)
+            {
+                tauri::WebviewWindowBuilder::from_config(app.handle(), window)?
+                    .enable_clipboard_access()
+                    .build()?;
             }
             Ok(())
         })

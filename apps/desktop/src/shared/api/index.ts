@@ -79,5 +79,13 @@ export {
   stepPage,
   type PageBounds,
 } from './browser'
+export {
+  onMenuCommand,
+  setMenus,
+  type EditAction,
+  type Menu,
+  type MenuItem,
+  type SystemItem,
+} from './menu'
 export { routeStream } from './stream'
 export { WorktreeWatch, type WatchRequests } from './worktrees'

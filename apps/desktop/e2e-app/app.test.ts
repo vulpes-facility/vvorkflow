@@ -477,6 +477,38 @@ test(
   },
 )
 
+test(
+  'the File menu of the title bar opens a terminal',
+  { skip: !app, timeout },
+  async () => {
+    const session = await Session.start(
+      driver,
+      app!,
+      [project('menu')],
+      environment(),
+    )
+    try {
+      await ready(session)
+      const file = await until(
+        () => session.findText('[role="menubar"] [role="menuitem"]', 'File'),
+        'the menu bar shows',
+      )
+      await file.click()
+      const item = await until(
+        () =>
+          session.findText('[role="menu"] [role="menuitem"]', 'New terminal'),
+        'the File menu opens',
+      )
+      await item.click()
+      await session.wait(
+        '.dv-active-group textarea[aria-label="Terminal input"]',
+      )
+    } finally {
+      await session.close()
+    }
+  },
+)
+
 /** A free port of `127.0.0.1`. */
 function freePort(): Promise<number> {
   return new Promise((resolve, reject) => {

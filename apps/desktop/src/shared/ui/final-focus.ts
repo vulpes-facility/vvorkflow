@@ -5,7 +5,7 @@ type FinalFocusFunction<Args extends unknown[]> = (
 
 /** The popups of the UI kit that take the focus. */
 const popups =
-  '[data-slot="context-menu-content"], [data-slot="dialog-content"]'
+  '[data-slot="context-menu-content"], [data-slot="menubar-content"], [data-slot="dialog-content"]'
 
 /** The target of the last pointer press or key press of the user. */
 let lastInput: EventTarget | null = null

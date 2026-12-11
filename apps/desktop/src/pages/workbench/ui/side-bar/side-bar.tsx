@@ -20,6 +20,8 @@ interface SideBarProps {
   withTopStrip?: boolean
   /** Whether the macOS window buttons are over the top strip. */
   besideWindowButtons?: boolean
+  /** The menu bar of Windows and Linux, in the top strip. */
+  menuBar?: React.ReactNode
   /**
    * Whether the scroll area takes the focus, so that the keyboard can scroll
    * it. Turn it off when the content has its own focusable control, such as a
@@ -59,6 +61,7 @@ export function SideBar({
   open,
   withTopStrip = true,
   besideWindowButtons = false,
+  menuBar,
   contentFocusable = true,
   onWidth,
   focusRequest = 0,
@@ -88,8 +91,10 @@ export function SideBar({
               : 'pl-4',
           )}
         >
-          {platform === 'macos' && (
+          {platform === 'macos' ? (
             <LogoMark className="pointer-events-none size-5 text-foreground" />
+          ) : (
+            menuBar
           )}
         </div>
       )}

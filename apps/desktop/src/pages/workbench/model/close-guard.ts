@@ -68,6 +68,16 @@ export class CloseGuard {
     return this.unsaved.has(id)
   }
 
+  /**
+   * Saves the edits of a panel.
+   *
+   * @returns Whether the disk has them: true also for a panel with no
+   *   unsaved edits.
+   */
+  save(id: string): Promise<boolean> {
+    return this.unsaved.get(id)?.save() ?? Promise.resolve(true)
+  }
+
   /** For `useSyncExternalStore`. */
   subscribe = (listener: () => void) => {
     this.listeners.add(listener)
