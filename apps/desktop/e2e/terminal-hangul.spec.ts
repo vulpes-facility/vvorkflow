@@ -183,7 +183,12 @@ test.describe('WebKit', () => {
       ['replace', '하'],
       ['key', 'ㅏ'],
     ])
-    await page.keyboard.press('Control+C')
+    // After the keydown of Control, the IME replaces the syllable with
+    // itself, and then the keydown of the letter comes with its keyCode.
+    await page.keyboard.down('Control')
+    await typeLikeWebKit(page, [['replace', '하']])
+    await page.keyboard.press('c')
+    await page.keyboard.up('Control')
     await expect.poll(() => sent(page)).toBe('하\x03')
   })
 
