@@ -2,7 +2,7 @@
 # latest release while its engine runs: the installer must write the new
 # engine, and the engine of the earlier version must run on from its program
 # moved aside (apps/desktop/src-tauri/windows/installer-hooks.nsh).
-param([string]$Setup, [string]$Engine)
+param([string]$Setup, [string]$NewEngine)
 
 $latest = gh release list --repo $env:GITHUB_REPOSITORY --exclude-drafts --exclude-pre-releases --limit 1 --json tagName --jq '.[0].tagName'
 $folder = Join-Path $env:RUNNER_TEMP 'latest'
@@ -21,20 +21,20 @@ $program = Join-Path $dir 'vvorkflow-server.exe'
 $deadline = (Get-Date).AddSeconds(90)
 do {
   Start-Sleep -Seconds 1
-  $engine = Get-CimInstance Win32_Process -Filter "Name='vvorkflow-server.exe'" | Where-Object { $_.ExecutablePath -eq $program } | Select-Object -First 1
-} until ($engine -or (Get-Date) -gt $deadline)
-if (-not $engine) { throw 'The engine of the installed app did not start.' }
-Write-Output "The engine of $latest runs as process $($engine.ProcessId)."
+  $running = Get-CimInstance Win32_Process -Filter "Name='vvorkflow-server.exe'" | Where-Object { $_.ExecutablePath -eq $program } | Select-Object -First 1
+} until ($running -or (Get-Date) -gt $deadline)
+if (-not $running) { throw 'The engine of the installed app did not start.' }
+Write-Output "The engine of $latest runs as process $($running.ProcessId)."
 
 # The updater ends the app, not its engine, before it runs the installer.
 Get-CimInstance Win32_Process | Where-Object { $_.ExecutablePath -eq $app } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force }
 Start-Process -FilePath $Setup -ArgumentList '/P', '/UPDATE' -Wait
 Get-ChildItem $dir | Format-Table Name, Length, LastWriteTime
 
-if ((Get-FileHash $program).Hash -ne (Get-FileHash $Engine).Hash) {
+if ((Get-FileHash $program).Hash -ne (Get-FileHash $NewEngine).Hash) {
   throw 'The installer kept the program of the engine of the earlier version.'
 }
-$earlier = Get-CimInstance Win32_Process -Filter "ProcessId=$($engine.ProcessId)"
+$earlier = Get-CimInstance Win32_Process -Filter "ProcessId=$($running.ProcessId)"
 if (-not $earlier) { throw 'The engine of the earlier version ended.' }
 Write-Output "The installer wrote the new engine; the earlier engine runs on from $($earlier.ExecutablePath)."
-Stop-Process -Id $engine.ProcessId -Force
+Stop-Process -Id $running.ProcessId -Force

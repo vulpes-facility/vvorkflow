@@ -76,4 +76,4 @@ jobs:
         run: >-
           .github/scripts/check-installer-update.ps1
           -Setup (Get-ChildItem target/release/bundle/nsis/*-setup.exe).FullName
-          -Engine target/release/vvorkflow-server.exe
+          -NewEngine target/release/vvorkflow-server.exe
