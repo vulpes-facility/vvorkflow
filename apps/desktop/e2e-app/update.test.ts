@@ -78,7 +78,15 @@ test(
         async () => hashOf(engine) !== earlierEngine,
         'the installer writes the engine of the latest release',
         60_000,
-      )
+      ).catch((thrown: unknown) => {
+        throw new Error(
+          `${String(thrown)}: ${earlierEngine || 'no hash'} before; ${powershell(
+            `Get-ChildItem (Split-Path '${program}') | ForEach-Object { '{0} {1} {2} {3}' -f $_.Name, $_.Length, $_.LastWriteTimeUtc.ToString('o'), (Get-FileHash -Algorithm SHA256 $_.FullName).Hash }`,
+          )}; ${powershell(
+            `Get-CimInstance Win32_Process -Filter "Name like 'vvorkflow%'" | ForEach-Object { '{0} {1} {2}' -f $_.ProcessId, $_.ExecutablePath, $_.CreationDate }`,
+          )}`,
+        )
+      })
     } finally {
       await session.close().catch(() => undefined)
       powershell(
