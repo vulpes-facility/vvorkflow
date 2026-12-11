@@ -15,7 +15,8 @@ import {
   readFileSync,
   writeFileSync,
 } from 'node:fs'
-import { connect, createServer } from 'node:net'
+import { createServer as createWebServer } from 'node:http'
+import { connect, createServer, type AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
 import { basename, dirname, join } from 'node:path'
 import { after, before, test } from 'node:test'
@@ -362,6 +363,116 @@ test(
       )
     } finally {
       await session.close()
+    }
+  },
+)
+
+/**
+ * A page for the browser panel, which tells the server of the test its size
+ * and its visibility at each change.
+ */
+const page = `<!doctype html>
+<meta charset="utf-8">
+<title>vv page</title>
+<script>
+  const tell = () =>
+    fetch('/state?' + new URLSearchParams({
+      width: innerWidth,
+      height: innerHeight,
+      visibility: document.visibilityState,
+    }))
+  addEventListener('load', tell)
+  addEventListener('resize', tell)
+  document.addEventListener('visibilitychange', tell)
+</script>`
+
+/** The size and the visibility of a page, as it tells them. */
+interface PageState {
+  width: number
+  height: number
+  visibility: string
+}
+
+test(
+  'a page of the browser panel covers its tab, and hides under a dialog',
+  { skip: !app, timeout },
+  async () => {
+    const states: PageState[] = []
+    const server = createWebServer((request, response) => {
+      const url = new URL(request.url ?? '/', 'http://127.0.0.1')
+      if (url.pathname === '/state') {
+        states.push({
+          width: Number(url.searchParams.get('width')),
+          height: Number(url.searchParams.get('height')),
+          visibility: url.searchParams.get('visibility') ?? '',
+        })
+        response.end()
+        return
+      }
+      response.setHeader('Content-Type', 'text/html; charset=utf-8')
+      response.end(page)
+    })
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
+    const { port } = server.address() as AddressInfo
+    const last = () => states.at(-1)
+    const session = await Session.start(
+      driver,
+      app!,
+      [project('browser')],
+      environment(),
+    )
+    try {
+      await ready(session)
+      const palette = async () => {
+        await session.keys([Key.control, Key.shift, 'p'])
+        return session.wait('[role="dialog"] input')
+      }
+      await (await palette()).type(`New browser tab${Key.enter}`)
+      const field = await session.wait(
+        '.dv-active-group input[aria-label="Address"]',
+      )
+      await field.type(`http://127.0.0.1:${port}/${Key.enter}`)
+
+      // The page has the size of the area of its tab, under the address bar.
+      // The page can take the focus, and then no group of tabs is active.
+      const area = () =>
+        session.run<{ width: number; height: number; document?: string }>(
+          `const field = document.querySelector('input[aria-label="Address"]')
+          if (!field) return { width: 0, height: 0, document: location.href }
+          const { width, height } = field.parentElement.nextElementSibling.getBoundingClientRect()
+          return { width, height }`,
+        )
+      await until(async () => {
+        const state = last()
+        const { width, height } = await area()
+        return (
+          state?.visibility === 'visible' &&
+          Math.abs(state.width - width) <= 1 &&
+          Math.abs(state.height - height) <= 1
+        )
+      }, 'the page covers the area of its tab').catch(
+        async (thrown: unknown) => {
+          throw new Error(
+            `${String(thrown)}: ${JSON.stringify({ page: last(), area: await area() })}`,
+          )
+        },
+      )
+
+      // A dialog of the window hides the page, which stays over the web UI.
+      await field.click()
+      await palette()
+      await until(
+        async () => last()?.visibility === 'hidden',
+        'the page hides under the command palette',
+      )
+      await session.keys([Key.escape])
+      await until(
+        async () => last()?.visibility === 'visible',
+        'the page shows again',
+      )
+    } finally {
+      await session.close()
+      server.close()
     }
   },
 )
