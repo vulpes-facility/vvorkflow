@@ -25,7 +25,7 @@ The desktop app has its design tokens, its window shell, the Welcome tab, the te
 - `apps/desktop/src/pages/workbench/api/` - The connection of the workbench page to the engine and the app core: the projects, the workspaces, the Explorer, the files, the terminals, the settings layers, and the commands of the app core, which `ui/workbench.tsx` gives to the page.
 - `apps/desktop/stories/` - The Storybook stories of the screens and the tokens, which the screen capture uses.
 - `apps/desktop/fixtures/` - The sample data of the stories, which the code in `src/` never imports.
-- `apps/desktop/e2e-app/` - The tests of the real app on Linux through `tauri-driver`, with a small WebDriver client on `fetch`.
+- `apps/desktop/e2e-app/` - The tests of the real app on Linux and Windows with a small WebDriver client on `fetch`, the check of the Windows update, and the check of the app core with WKWebView on macOS.
 - `apps/desktop/src/shared/api/engine.ts` - The client of the engine: each request through the Tauri IPC, with its answer parsed by the generated protocol, and the stream of the events and the frames of the terminal sessions.
 - `apps/desktop/src/shared/api/sessions.ts` - The client side of the terminal sessions: the routing of the stream to the terminals, the acknowledgments, the order of the requests, and the contract between a session and a terminal tab.
 - `apps/desktop/src/shared/api/worktrees.ts` - The watches of the worktrees on the connection of the app core, which watch each worktree before its first read and again after the connection ends.
