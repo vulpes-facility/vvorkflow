@@ -199,6 +199,47 @@ jobs:
           VVORKFLOW_LONG_VIDEO: ${{ runner.temp }}\long.webm
         run: pnpm --filter @vvorkflow/desktop test:app
 
+  # The app core with WKWebView on macOS, which no WebDriver drives: the app
+  # runs with the page of apps/desktop/e2e-app/macos-page/ in the place of
+  # the web UI (apps/desktop/e2e-app/macos.test.ts).
+  app-macos:
+    needs: video
+    runs-on: macos-15
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+
+      - name: Install the Rust toolchain of rust-toolchain.toml
+        run: rustup show active-toolchain || rustup toolchain install
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+
+      - run: pnpm install --frozen-lockfile
+
+      - name: Build the app core with the page of the check
+        run: pnpm --filter @vvorkflow/desktop tauri build --debug --no-bundle --config e2e-app/macos-page/tauri.json
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: long-video
+          path: ${{ runner.temp }}
+
+      - name: Run the check
+        env:
+          VVORKFLOW_MACOS_APP: ${{ github.workspace }}/target/debug/vvorkflow-desktop
+          VVORKFLOW_LONG_VIDEO: ${{ runner.temp }}/long.webm
+          VVORKFLOW_CAPTURES: ${{ runner.temp }}/captures
+        run: pnpm --filter @vvorkflow/desktop exec node --test e2e-app/macos.test.ts
+
+      - if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: macos-captures
+          path: ${{ runner.temp }}/captures
+          retention-days: 7
+
   # The Playwright tests of the screen stories: WCAG 2.2 AA, the target sizes,
   # and the user flows, in Chromium and WebKit. They need no Rust.
   screens:

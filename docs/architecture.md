@@ -15,7 +15,7 @@ web UI (React) ──Tauri IPC──► app core (Rust) ──local socket──
 | Part     | What it does                                                                                                                                                                              | Status                                                                                                                                                                                                   |
 | -------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Web UI   | Shows the folders, the files, and the terminals, and sends requests. It does not know if the engine is local or remote.                                                                   | Done for the shell, the Explorer, the projects on the Welcome tab, and the terminal tabs (M4); the file tabs (M5), the connection manager (M6), and the tools (M7) wait for their checks in the real app |
-| App core | The Rust part of the Tauri app. It connects to one engine, and sends the requests, the responses, and the events between the web UI and the engine. It keeps the token out of the web UI. | Done for the local engine (M3) and the terminal sessions (M4); the remote engines with their tokens (M6), and the updates (M8); the browser panel (M7) waits for its check on macOS                      |
+| App core | The Rust part of the Tauri app. It connects to one engine, and sends the requests, the responses, and the events between the web UI and the engine. It keeps the token out of the web UI. | Done for the local engine (M3) and the terminal sessions (M4); the remote engines with their tokens (M6), the browser panel (M7), and the updates (M8)                                                   |
 | Engine   | One Rust process. It owns the projects root, the files, git, and the terminal sessions. On the desktop, the app starts it as a daemon. On a remote machine, it runs headless.             | Done as the process `vvorkflow-server` (M3), with the terminal sessions (M4); the files and their watch (M5), WebSocket with the token (M6), and the search (M7) wait for their checks in the real app   |
 | Protocol | The Rust types of `crates/vvorkflow-protocol`, their JSON Schema, and the TypeScript client that the schema makes.                                                                        | Done for `hello`, the projects, the folders, git, the terminal sessions, the files and their entries, the watch of the worktrees, and the search                                                         |
 
@@ -568,7 +568,7 @@ The watch is done (Changes): the engine watches in `crates/vvorkflow-engine/src/
 A link of the Markdown preview with the scheme `http`, `https`, or `mailto` opens outside the app, through the command `open_link` of the app core, which checks the link again (`apps/desktop/src-tauri/src/links.rs`); the web UI has no permission of the opener plugin.\
 The listener of rule 7 of Ranges is done for WebKitGTK, in `apps/desktop/src-tauri/src/media_listener.rs`, and the `app` job of CI checks an image, a video of one part, and a video of more than one part in the real app on Linux.\
 The `app-windows` job checks the same media from the scheme in the real app on Windows: WebView2 plays them, so Windows needs no listener.\
-Next (M5): the check of rule 7 of Ranges on WKWebView, which no WebDriver drives.
+The `app-macos` job checks a video of one part and a video of more than one part from the scheme on WKWebView, with the app core built with a page of the check in the place of the web UI (`apps/desktop/e2e-app/macos.test.ts`): WKWebView plays them, so macOS needs no listener.
 
 ## Remote access
 
@@ -732,7 +732,7 @@ The browser panel is a child webview of Tauri 2 multiwebview, with the `unstable
 
 Status: the search (`crates/vvorkflow-engine/src/search.rs`, `apps/desktop/src/pages/workbench/ui/search/`) the command palette (`apps/desktop/src/pages/workbench/ui/command-palette/`), the settings (`apps/desktop/src-tauri/src/settings.rs`, `apps/desktop/src/pages/workbench/ui/settings/`), and the browser panel (`apps/desktop/src-tauri/src/browser.rs`, `apps/desktop/src/pages/workbench/ui/browser/`) are done (M7).\
 The `app` and `app-windows` jobs of CI check on Linux and Windows that a page of the browser panel has the size of the area of its tab, and hides while the command palette is open; on Linux, Tauri 2.13 places the pages at their bounds.\
-Next (M7): the same check on macOS, which no WebDriver drives.
+On macOS, the `app-macos` job opens a page of the browser panel at known bounds with the app core built with a page of the check: the page has the size of its bounds, screen captures show it at its place in the window, and it hides and shows again.
 
 ## Memory limits
 
@@ -780,8 +780,8 @@ A setting changes each one.
 | M2 Engine base        | The protocol, the roots, the folders, git, and the Explorer on real folders.                                                                                  | Done   |
 | M3 Engine process     | The protocol envelope with the version check, the projects root and the project list, the engine as a daemon, and the local socket.                           | Done   |
 | M4 Terminals          | The sessions of the engine: the pseudo-terminal, the screen state, attach and detach, and the terminal tabs on real sessions.                                 | Done   |
-| M5 Editor and viewers | Open, edit, and save files, the diff, the Markdown preview, the media viewer, the file watch, and the Explorer menus.                                         | Next   |
+| M5 Editor and viewers | Open, edit, and save files, the diff, the Markdown preview, the media viewer, the file watch, and the Explorer menus.                                         | Done   |
 | M6 Remote             | The headless install of `vvorkflow-server`, WebSocket, the token, and the connection manager.                                                                 | Done   |
-| M7 Tools              | Search, the command palette, the settings, and the browser panel.                                                                                             | Next   |
+| M7 Tools              | Search, the command palette, the settings, and the browser panel.                                                                                             | Done   |
 | M8 Release            | Signing, updates, the packages of each platform, and the checks on macOS and Windows.                                                                         | Done   |
 | M9 Workspaces         | The workspaces with their tabs and their settings, the project settings, and the engines of two versions at the same time, so that an update ends no session. | Done   |

@@ -1,0 +1,126 @@
+// The page of the macOS check (apps/desktop/e2e-app/macos.test.ts), in the
+// place of the web UI: it uses the app core and the engine as the web UI
+// does, and tells the test each result.
+const { invoke, convertFileSrc } = window.__TAURI_INTERNALS__
+const server = 'http://127.0.0.1:47123'
+
+const tell = (name, value) =>
+  fetch(`${server}/report?${new URLSearchParams({ name })}`, {
+    method: 'POST',
+    body: JSON.stringify(value ?? null),
+  })
+
+/** Waits until the test lets the page go on after `step`. */
+async function go(step) {
+  for (;;) {
+    const answer = await fetch(`${server}/go?${new URLSearchParams({ step })}`)
+    if (answer.ok) return
+    await new Promise((resolve) => setTimeout(resolve, 200))
+  }
+}
+
+const request = (method, params) =>
+  invoke('request', { request: { method, params } })
+
+/** Plays a video of a worktree from the scheme `vvfile`, and seeks in it. */
+async function video(worktree, path, play) {
+  const { revision } = await request('file.readRange', {
+    worktree,
+    path,
+    offset: 0,
+    length: 0,
+  })
+  const element = document.createElement('video')
+  element.muted = true
+  document.body.append(element)
+  const failed = new Promise((_, reject) =>
+    element.addEventListener('error', () =>
+      reject(
+        new Error(`error ${element.error?.code}: ${element.error?.message}`),
+      ),
+    ),
+  )
+  const next = (name) =>
+    Promise.race([
+      failed,
+      new Promise((resolve, reject) => {
+        const timer = setTimeout(
+          () => reject(new Error(`no ${name} in 30 s`)),
+          30_000,
+        )
+        element.addEventListener(
+          name,
+          () => {
+            clearTimeout(timer)
+            resolve()
+          },
+          { once: true },
+        )
+      }),
+    ])
+  try {
+    element.src = `${convertFileSrc('', 'vvfile')}?${new URLSearchParams({ worktree, path, revision })}`
+    await next('loadedmetadata')
+    const duration = element.duration
+    element.currentTime = duration * 0.5
+    await next('seeked')
+    const seeked = element.currentTime
+    let played = 0
+    if (play) {
+      await element.play()
+      const start = element.currentTime
+      await new Promise((resolve) => setTimeout(resolve, 2000))
+      played = element.currentTime - start
+      element.pause()
+    }
+    return { duration, seeked, played }
+  } catch (thrown) {
+    return { error: String(thrown?.message ?? thrown) }
+  } finally {
+    element.remove()
+  }
+}
+
+/** Opens a page of the browser panel, and hides and shows it. */
+async function page() {
+  const bounds = { x: 240, y: 160, width: 480, height: 300 }
+  await invoke('browser_open', {
+    id: 'check',
+    address: `${server}/page`,
+    bounds,
+  })
+  await tell('page opened', bounds)
+  await go('opened')
+  await invoke('browser_place', { id: 'check', bounds, visible: false })
+  await tell('page hidden', bounds)
+  await go('hidden')
+  await invoke('browser_place', { id: 'check', bounds, visible: true })
+  await tell('page shown', bounds)
+  await go('shown')
+  await invoke('browser_close', { id: 'check' })
+}
+
+async function main() {
+  try {
+    await tell('window', {
+      screenX,
+      screenY,
+      innerWidth,
+      innerHeight,
+      outerWidth,
+      outerHeight,
+      devicePixelRatio,
+    })
+    const [folder] = await invoke('startup_folders')
+    const { worktrees } = await request('folder.open', { path: folder })
+    const worktree = worktrees[0].path
+    await tell('clip.webm', await video(worktree, 'clip.webm', false))
+    await tell('long.webm', await video(worktree, 'long.webm', true))
+    await page()
+  } catch (thrown) {
+    await tell('error', String(thrown?.message ?? JSON.stringify(thrown)))
+  }
+  await tell('done')
+}
+
+main()
