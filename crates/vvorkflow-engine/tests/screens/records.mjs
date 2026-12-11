@@ -259,5 +259,53 @@ const add = (name, columns, rows, text) => {
   records[records.length - 1] += ` @${first}:25x8 @${second}:60x14`;
 }
 
+// 13. An agent of the terminal, as Claude Code draws: a title with a spinner,
+// synchronized output, the symbols and the emoji of its messages, Hangul,
+// frames that a redraw erases with cursor-up and erase-line, also frames
+// taller than the screen, the cursor moved to the caret of the input, and
+// the keyboard modes that it asks for.
+{
+  const sync = (s) => `${C("?2026h")}${s}${C("?2026l")}`;
+  const rule = "─".repeat(58);
+  const frame = (status, input, extra = 0) => {
+    const lines = [];
+    for (let i = 0; i < extra; i++) lines.push(`  ⎿  출력 줄 ${i + 1} ✔️ ⚠️ 👨‍👩‍👧 ✳ ※ → …`);
+    lines.push(`${C("38;2;215;119;87m")}${status}${C("39m")} (8h 6m · ↓ 270.6k tokens)`);
+    lines.push(rule);
+    lines.push(`❯ ${input}`);
+    lines.push(rule);
+    lines.push(`${C("2m")}  ⏵⏵ auto mode on · 2 shells · esc to interrupt${C("22m")}`);
+    return lines;
+  };
+  let height = 0;
+  const draw = (lines, caret) => {
+    let s = "";
+    if (height > 0) s += `${C("2K")}${C("1A")}`.repeat(height - 1) + `${C("2K")}${C("G")}`;
+    s += lines.join("\r\n");
+    height = lines.length;
+    // The cursor goes to the caret of the input, for the input method.
+    if (caret) s += `\r${C("3A")}${C(`${caret}C`)}`;
+    return sync(s);
+  };
+  const back = () => `${C("3B")}\r`;
+  let s = `${E}]0;◑ 개발 계획 현황\x07${C("?25l")}${C("?2004h")}${C("?1004h")}${C(">1u")}${C(">4;2m")}${C("2 q")}`;
+  s += "▐▛███▜▌   Claude Code v9.9\r\n▝▜█████▛▘  Opus · ~/code/app\r\n  ▘▘ ▝▝\r\n\r\n";
+  for (let turn = 1; turn <= 4; turn++) {
+    s += `${C("1m")}⏺${C("22m")} 메시지 ${turn}: 터미널 상태가 이상한데 왜지? 하단 몇줄이 상단에 고정되어있고 ◐◓◑◒\r\n`;
+    s += draw(frame(`✻ Beaming… ${turn}`, ""), 0);
+    s += back();
+    s += draw(frame(`✻ Beaming… ${turn}`, "입력 중인 글자", turn * 4), 9);
+    s += back();
+    s += draw(frame(`· Thinking ${turn}`, ""), 0);
+    s += back();
+    s += `${E}]0;${["◐", "◓", "◑", "◒"][turn - 1]} 개발 계획 현황\x07`;
+    s += `${E}7${C("1;1H")}${C("2m")}saved${C("22m")}${E}8`;
+    s += "\r\n";
+    height = 0;
+  }
+  s += draw(frame("✻ Done", "입"), 3);
+  add("agent", 60, 16, s);
+}
+
 records.push("vim 80 24", "less 80 24");
 writeFileSync(`${dir}records.txt`, records.join("\n") + "\n");
