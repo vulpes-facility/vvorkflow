@@ -197,7 +197,12 @@ export function Welcome({
                       <li key={action.label}>
                         <button
                           type="button"
-                          onClick={action.onSelect}
+                          onClick={(event) => {
+                            // WebKit does not focus a button on a pointer
+                            // click. Give the dialog a focus to return to.
+                            event.currentTarget.focus({ preventScroll: true })
+                            action.onSelect()
+                          }}
                           className="group flex min-h-8 w-full items-center gap-2.5 rounded-md px-2 py-1 text-left text-ui text-foreground outline-none hover:bg-hover focus-visible:ring-1 focus-visible:ring-ring"
                         >
                           <action.icon

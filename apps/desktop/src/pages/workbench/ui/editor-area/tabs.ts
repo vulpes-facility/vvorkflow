@@ -9,6 +9,7 @@ import type { TerminalSession } from '@/shared/api'
 import { hostOf } from '../../model/browser'
 import type { CloseGuard } from '../../model/close-guard'
 import {
+  captureTabs,
   tabOf,
   type WorkspaceTab,
   type WorkspaceTabs,
@@ -47,9 +48,10 @@ function addFile(
   path: string,
   reveal?: Reveal,
   position?: AddPanelPositionOptions,
+  editor?: EditorTabParams['editor'],
 ): IDockviewPanel {
   const name = path.split('/').at(-1) ?? path
-  const params: EditorTabParams = { kind, worktree, path, reveal }
+  const params: EditorTabParams = { kind, worktree, path, reveal, editor }
   return api.addPanel({
     id: filePanelId(kind, worktree, path),
     component: kind,
@@ -93,9 +95,8 @@ export function openTerminals(api: DockviewApi, sessions: TerminalSession[]) {
 }
 
 /**
- * Closes the tabs of a workspace with no question: the window asked about
- * their unsaved edits before the change. The Welcome tab and the Settings
- * tab stay.
+ * Closes the tabs of a workspace after the window has backed up its edits.
+ * The Welcome tab and the Settings tab stay.
  */
 export function closeWorkspaceTabs(api: DockviewApi, guard: CloseGuard) {
   for (const panel of [...api.panels]) {
@@ -105,9 +106,61 @@ export function closeWorkspaceTabs(api: DockviewApi, guard: CloseGuard) {
   }
 }
 
+export function workspaceState(
+  api: DockviewApi,
+  read: (id: string) => EditorTabParams['editor'],
+  lastTabs: WeakMap<DockviewGroupPanel, string>,
+): WorkspaceTabs {
+  const groups = api.groups
+    .filter((group) => group.panels.some((panel) => tabOf(panel.params)))
+    .sort((a, b) => {
+      const left = a.element.getBoundingClientRect()
+      const right = b.element.getBoundingClientRect()
+      return left.top - right.top || left.left - right.left
+    })
+  const rects = groups.map((group) => group.element.getBoundingClientRect())
+  const state = captureTabs(
+    groups.map((group) => {
+      const panels = group.panels.map((panel) => {
+        const editor = read(panel.id)
+        return { params: editor ? { ...panel.params, editor } : panel.params }
+      })
+      const index = tabOf(group.activePanel?.params)
+        ? group.panels.indexOf(group.activePanel!)
+        : group.panels.findIndex((panel) => panel.id === lastTabs.get(group))
+      return { panels, activePanel: panels[index] }
+    }),
+  )
+  groups.forEach((group, i) => {
+    if (api.activeGroup === group) state.activeGroup = i
+    const rect = rects[i]!
+    if (!i || !rect.width || !rect.height || !api.width || !api.height) return
+    let reference = i - 1
+    let direction: 'right' | 'below' = 'right'
+    for (let j = i - 1; j >= 0; j--) {
+      const before = rects[j]!
+      if (before.top < rect.top && before.left === rect.left) {
+        reference = j
+        direction = 'below'
+        break
+      }
+      if (before.left < rect.left && before.top === rect.top) {
+        reference = j
+        break
+      }
+    }
+    state.groups[i]!.position = {
+      reference,
+      direction,
+      width: Math.min(1, rect.width / api.width),
+      height: Math.min(1, rect.height / api.height),
+    }
+  })
+  return state
+}
+
 /**
- * Opens the tabs of the state of a workspace, each group to the right of the
- * last, with the active tab of each group. A terminal tab comes back only
+ * Restores each group with its position and active tab. A terminal tab comes back only
  * for a session of `sessions`, which goes into `shown`.
  */
 export function restoreTabs(
@@ -116,6 +169,7 @@ export function restoreTabs(
   sessions: TerminalSession[],
   shown: Set<string>,
 ) {
+  const restored: (DockviewGroupPanel | undefined)[] = []
   let previous: DockviewGroupPanel | undefined
   const actives: IDockviewPanel[] = []
   for (const group of state?.groups ?? []) {
@@ -125,18 +179,32 @@ export function restoreTabs(
       const position: AddPanelPositionOptions | undefined = target
         ? { referenceGroup: target, direction: 'within' }
         : previous
-          ? { referenceGroup: previous, direction: 'right' }
+          ? {
+              referenceGroup:
+                restored[group.position?.reference ?? -1] ?? previous,
+              direction: group.position?.direction ?? 'right',
+            }
           : undefined
       const panel = addTab(api, kept, sessions, shown, position)
       if (!panel) return
       target = panel.group
       if (index === group.active) active = panel
     })
+    restored.push(target)
     if (target) previous = target
     if (active) actives.push(active)
   }
-  // The active tab of the first group is the last to become active.
+  restored.forEach((group, i) => {
+    const position = state?.groups[i]?.position
+    if (group && position)
+      group.api.setSize({
+        width: Math.round(position.width * api.width),
+        height: Math.round(position.height * api.height),
+      })
+  })
   for (const panel of actives.reverse()) panel.api.setActive()
+  if (state?.activeGroup !== undefined)
+    restored[state.activeGroup]?.activePanel?.api.setActive()
 }
 
 function addTab(
@@ -169,7 +237,15 @@ function addTab(
     })
   }
   if (api.getPanel(filePanelId(kept.kind, kept.worktree, kept.path))) return
-  return addFile(api, kept.kind, kept.worktree, kept.path, undefined, position)
+  return addFile(
+    api,
+    kept.kind,
+    kept.worktree,
+    kept.path,
+    undefined,
+    position,
+    kept.editor,
+  )
 }
 
 /** Opens the Settings tab, or shows the one that is open. */

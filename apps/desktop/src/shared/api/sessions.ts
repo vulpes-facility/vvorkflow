@@ -35,6 +35,7 @@ export interface TerminalSink {
  * worktree. The front end does not know if the engine is local or remote.
  */
 export interface TerminalSession {
+  folder?: string
   id: string
   /** The title of the tab, for example the agent and the branch. */
   title: string
@@ -119,6 +120,7 @@ export class SessionHub {
       session: {
         id,
         title: info.title,
+        folder: info.folder,
         subscribe: (sink) => {
           entry.sinks.add(sink)
           if (entry.sinks.size === 1 && !entry.ended) this.attach(entry)

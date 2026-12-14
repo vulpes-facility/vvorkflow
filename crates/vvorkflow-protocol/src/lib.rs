@@ -493,7 +493,7 @@ pub struct RecentWorkspace {
 pub struct SaveWorkspaceState {
     /// The key of the workspace.
     pub key: String,
-    /// The state, which the engine keeps as it is: at most 1 MiB as JSON.
+    /// The state, which the engine keeps as it is: at most 16 MiB as JSON.
     pub state: serde_json::Value,
 }
 

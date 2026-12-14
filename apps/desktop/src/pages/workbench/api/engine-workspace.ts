@@ -1,6 +1,7 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { open, save } from '@tauri-apps/plugin-dialog'
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useState, useRef } from 'react'
+import type { WorkspaceJournal } from '../model/workspace-journal'
 import { parseTabs, type WorkspaceTabs } from '../model/workspace-tabs'
 import type { WelcomeWorkspace } from '../ui/welcome/welcome'
 import {
@@ -44,9 +45,20 @@ function folderOf(path: string): string {
  */
 async function existingTabs(
   state: unknown,
+  roots: ReadonlySet<string>,
 ): Promise<WorkspaceTabs | undefined> {
   const parsed = parseTabs(state)
   if (!parsed) return undefined
+  const unavailable = [
+    ...(parsed.unavailable ?? []),
+    ...parsed.groups.flatMap((group) => group.tabs),
+  ].filter(
+    (tab) => 'worktree' in tab && tab.editor?.draft && !roots.has(tab.worktree),
+  )
+  const found = (parsed.unavailable ?? []).filter(
+    (tab) => 'worktree' in tab && tab.editor?.draft && roots.has(tab.worktree),
+  )
+  if (found.length) parsed.groups.push({ tabs: found })
   const listings = new Map<string, Promise<Set<string>>>()
   const names = (worktree: string, folder: string) => {
     const key = `${worktree}\0${folder}`
@@ -70,6 +82,8 @@ async function existingTabs(
       const kept = await Promise.all(
         group.tabs.map(async (tab) => {
           if (tab.kind === 'terminal' || tab.kind === 'browser') return true
+          if (!roots.has(tab.worktree)) return false
+          if (tab.editor?.draft) return true
           const slash = tab.path.lastIndexOf('/')
           const folder = slash < 0 ? '' : tab.path.slice(0, slash)
           return (await names(tab.worktree, folder)).has(
@@ -82,10 +96,10 @@ async function existingTabs(
         group.active === undefined || !kept[group.active]
           ? undefined
           : kept.slice(0, group.active).filter(Boolean).length
-      return active === undefined ? { tabs } : { tabs, active }
+      return { ...group, tabs, active }
     }),
   )
-  return { groups: groups.filter((group) => group.tabs.length > 0) }
+  return { ...parsed, groups, unavailable }
 }
 
 /**
@@ -103,7 +117,12 @@ async function existingTabs(
  *   and keep the state of the tabs. Outside
  *   Tauri, no workspace and no action.
  */
-export function useEngineWorkspace() {
+export function useEngineWorkspace(
+  journal: WorkspaceJournal,
+  refresh: () => Promise<void>,
+) {
+  const generation = useRef(0)
+  const selected = useRef<string>(undefined)
   const tauri = isTauri()
   const queryClient = useQueryClient()
   const [current, setCurrent] = useState<{
@@ -115,6 +134,7 @@ export function useEngineWorkspace() {
      */
     from: string[]
   }>()
+  const [starting, setStarting] = useState(tauri)
   const [openError, setOpenError] = useState<OpenError>()
   const recent = useQuery({
     queryKey: ['engine', 'workspaces', 'recent'],
@@ -123,10 +143,16 @@ export function useEngineWorkspace() {
   })
 
   const show = useCallback(
-    async (workspace: Workspace, continues: boolean) => {
+    async (
+      workspace: Workspace,
+      continues: boolean,
+      request: number,
+      detached?: string[],
+    ) => {
       // The projects open first, so that the Explorer has them at once, and
       // so that the engine can list the folders of the file tabs.
-      await Promise.all(
+      if (request !== generation.current) return false
+      const repositories = await Promise.all(
         workspace.projects.map((project) =>
           queryClient
             .fetchQuery({
@@ -137,13 +163,42 @@ export function useEngineWorkspace() {
             .catch(() => undefined),
         ),
       )
-      const state = continues ? undefined : await existingTabs(workspace.state)
+      if (request !== generation.current) return false
+      const same = workspace.key === selected.current
+      const roots = new Set(
+        repositories.flatMap(
+          (repository) => repository?.worktrees.map((tree) => tree.path) ?? [],
+        ),
+      )
+      const [state] = await Promise.all([
+        continues || same ? undefined : existingTabs(workspace.state, roots),
+        continues || same ? undefined : refresh(),
+      ])
+      if (
+        request !== generation.current ||
+        !(await journal.flush()) ||
+        request !== generation.current
+      )
+        return false
+      const kept = continues || same ? journal.snapshot() : undefined
+      const keptDetached = detached ?? [...journal.detached]
+      selected.current = workspace.key
       setOpenError(undefined)
       setCurrent((last) => ({
-        workspace: { ...workspace, state },
-        continues,
+        workspace: {
+          ...workspace,
+          state:
+            continues || same
+              ? {
+                  ...parseTabs(last?.workspace.state),
+                  groups: kept?.groups ?? [],
+                  detached: keptDetached,
+                }
+              : state,
+        },
+        continues: continues || same,
         from:
-          continues && last
+          (continues || same) && last
             ? [...last.from, last.workspace.key].filter(
                 (key) => key !== workspace.key,
               )
@@ -152,16 +207,19 @@ export function useEngineWorkspace() {
       void queryClient.invalidateQueries({
         queryKey: ['engine', 'workspaces', 'recent'],
       })
+      return true
     },
-    [queryClient],
+    [queryClient, journal, refresh],
   )
 
   const openPath = useCallback(
     async (path: string) => {
+      const request = ++generation.current
       try {
-        await show(await openWorkspace(path), false)
+        await show(await openWorkspace(path), false, request)
       } catch (thrown) {
-        setOpenError({ project: path, message: messageOf(thrown) })
+        if (request === generation.current)
+          setOpenError({ project: path, message: messageOf(thrown) })
       }
     },
     [show],
@@ -169,13 +227,18 @@ export function useEngineWorkspace() {
 
   useEffect(() => {
     if (!tauri) return
+    const initial = generation.current
     let cancelled = false
     void Promise.all([startupFolders(), listRecentWorkspaces()])
       .then(([folders, last]) => {
         const path = folders[0] ?? last[0]?.file ?? last[0]?.key
-        if (path && !cancelled) return openPath(path)
+        if (path && !cancelled && initial === generation.current)
+          return openPath(path)
       })
       .catch(() => {})
+      .finally(() => {
+        if (!cancelled) setStarting(false)
+      })
     return () => {
       cancelled = true
     }
@@ -206,29 +269,36 @@ export function useEngineWorkspace() {
       file = picked.endsWith(EXTENSION) ? picked : `${picked}${EXTENSION}`
     }
     try {
+      const request = ++generation.current
       await show(
         await writeWorkspace(file, [...now.projects, folder], now.settings),
         true,
+        request,
       )
     } catch (thrown) {
       setOpenError({ project: file, message: messageOf(thrown) })
     }
   }
 
-  async function removeProject(project: string) {
+  async function removeProject(project: string, detached: string[]) {
     const now = current?.workspace
-    if (!now?.file) return
+    if (!now?.file) return false
+    const request = ++generation.current
+    if (!(await journal.flush()) || request !== generation.current) return false
     try {
-      await show(
+      return await show(
         await writeWorkspace(
           now.file,
           now.projects.filter((path) => path !== project),
           now.settings,
         ),
         true,
+        request,
+        detached,
       )
     } catch (thrown) {
       setOpenError({ project: now.file, message: messageOf(thrown) })
+      return false
     }
   }
 
@@ -236,11 +306,23 @@ export function useEngineWorkspace() {
   async function writeSettings(settings: WorkspaceSettings) {
     const now = current?.workspace
     if (!now?.file) return
-    await show(await writeWorkspace(now.file, now.projects, settings), true)
+    const request = ++generation.current
+    await show(
+      await writeWorkspace(now.file, now.projects, settings),
+      true,
+      request,
+    )
   }
 
   const saveState = useCallback((key: string, state: WorkspaceTabs) => {
-    void saveWorkspaceState(key, state).catch(() => {})
+    if (
+      new TextEncoder().encode(JSON.stringify({ key, state })).byteLength >
+      16 * 1024 * 1024
+    )
+      throw new Error(
+        'Workspace backup exceeds 16 MiB. Save files or close tabs and retry.',
+      )
+    return saveWorkspaceState(key, state)
   }, [])
 
   const recentWorkspaces: WelcomeWorkspace[] = (recent.data ?? []).map(
@@ -254,6 +336,7 @@ export function useEngineWorkspace() {
 
   return tauri
     ? {
+        starting: starting && !current,
         workspace: current?.workspace,
         continues: current?.continues ?? false,
         from: current?.from,
@@ -268,13 +351,12 @@ export function useEngineWorkspace() {
               workspace.id,
           ),
         addProject: () => void addProject(),
-        removeProject: current?.workspace.file
-          ? (project: string) => void removeProject(project)
-          : undefined,
+        removeProject: current?.workspace.file ? removeProject : undefined,
         writeSettings: current?.workspace.file ? writeSettings : undefined,
         saveState,
       }
     : {
+        starting: false,
         workspace: undefined,
         continues: false,
         from: undefined,

@@ -1,4 +1,4 @@
-import { useCallback, useMemo } from 'react'
+import { useCallback, useMemo, useState } from 'react'
 import {
   isTauri,
   openExternalEntry,
@@ -14,7 +14,8 @@ import { useEngineExplorer } from '../api/engine-explorer'
 import { engineFiles } from '../api/engine-files'
 import { useEngineProjects } from '../api/engine-projects'
 import { worktreeWatch } from '../api/engine-stream'
-import { useEngineTerminals } from '../api/engine-terminals'
+import { WorkspaceJournal } from '../model/workspace-journal'
+import { useEngineTerminals, useSessionList } from '../api/engine-terminals'
 import { useEngineWorkspace } from '../api/engine-workspace'
 import { useExternalTerminals } from '../api/external-terminals'
 import { systemMenuBar } from '../api/menu-bar'
@@ -30,7 +31,9 @@ interface WorkbenchProps {
 
 /** The workbench page on the engine and the app core. */
 export function Workbench({ platform, windowControls }: WorkbenchProps) {
-  const workspaces = useEngineWorkspace()
+  const [journal] = useState(() => new WorkspaceJournal())
+  const list = useSessionList()
+  const workspaces = useEngineWorkspace(journal, list.refresh)
   const current = workspaces.workspace
   const { repositories, errors, explorer } = useEngineExplorer(
     current?.projects ?? [],
@@ -74,12 +77,15 @@ export function Workbench({ platform, windowControls }: WorkbenchProps) {
     newTerminal,
     newTerminalWith,
     killTerminal,
-  } = useEngineTerminals(terminalFolder, terminalWorkspace, profilesFor)
+    problem,
+  } = useEngineTerminals(terminalFolder, terminalWorkspace, profilesFor, list)
   const externalTerminals = useExternalTerminals(terminalFolder)
 
   return (
     <WorkbenchPage
       platform={platform}
+      journal={journal}
+      terminalProblem={problem}
       windowControls={windowControls}
       projects={projects}
       engineError={engineError}
@@ -100,9 +106,10 @@ export function Workbench({ platform, windowControls }: WorkbenchProps) {
       onAddProject={workspaces.addProject}
       onRemoveProject={
         workspaces.removeProject &&
-        ((repository) => {
-          if (repository.project) workspaces.removeProject?.(repository.project)
-        })
+        ((repository, detached) =>
+          repository.project
+            ? workspaces.removeProject?.(repository.project, detached)
+            : undefined)
       }
       explorer={explorer}
       files={isTauri() ? engineFiles : undefined}
@@ -122,8 +129,8 @@ export function Workbench({ platform, windowControls }: WorkbenchProps) {
       onShowTerminal={showTerminal}
       terminalProfiles={profiles}
       defaultTerminalProfile={defaultProfile}
-      onNewTerminal={newTerminal}
-      onNewTerminalWith={newTerminalWith}
+      onNewTerminal={workspaces.starting ? undefined : newTerminal}
+      onNewTerminalWith={workspaces.starting ? undefined : newTerminalWith}
       externalTerminals={externalTerminals.apps}
       onOpenExternalTerminal={externalTerminals.open}
       onOpenExternalEntry={isTauri() ? openExternalEntry : undefined}

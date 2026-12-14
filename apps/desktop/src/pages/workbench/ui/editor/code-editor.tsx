@@ -21,6 +21,7 @@ import {
   schemeExtension,
   type Kit,
 } from './editor-kit'
+import { rememberEditor, type EditorMemory } from './remember-editor'
 import { keepScroll } from './keep-scroll'
 import { revealMatch, type Reveal } from './reveal'
 import { TextSession, type SaveText } from './text-session'
@@ -44,6 +45,7 @@ export interface EditorHandle {
 
 /** The props of the code editor. */
 export interface CodeEditorProps {
+  memory?: EditorMemory
   /** The path of the file, relative to its worktree, such as `src/app.ts`. Its name picks the language. */
   path: string
   /**
@@ -93,6 +95,7 @@ export function CodeEditor({
   path,
   text,
   version,
+  memory,
   readOnly = false,
   platform,
   onDirtyChange,
@@ -100,6 +103,7 @@ export function CodeEditor({
   onSave,
   ref,
 }: CodeEditorProps) {
+  const initialMemory = useRef(memory)
   const host = useRef<HTMLDivElement>(null)
   const hint = useId()
   const view = useRef<EditorView | null>(null)
@@ -159,6 +163,12 @@ export function CodeEditor({
       }),
     })
     view.current = created
+    const forget = rememberEditor(
+      created,
+      current,
+      parts.history,
+      initialMemory.current,
+    )
 
     // The scheme changes the class of the root: CodeMirror needs its flag.
     const scheme = new MutationObserver(() =>
@@ -170,6 +180,7 @@ export function CodeEditor({
     const stopScroll = keepScroll(element, () => created.requestMeasure())
 
     return () => {
+      forget?.()
       stopScroll()
       scheme.disconnect()
       created.destroy()

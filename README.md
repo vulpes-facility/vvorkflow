@@ -27,10 +27,29 @@ pnpm dev
 ```
 
 `pnpm dev` builds the engine process, `vvorkflow-server`, and opens the desktop app in a Tauri window.\
-The app starts the engine process, which continues after the app closes and stops 5 minutes after the last app leaves.\
+The local engine continues after the app closes.\
+It can stop after 5 minutes without clients if no terminal session is running and remote access is off.\
 The engine keeps the projects in `~/vvorkflow`.\
 To use a different folder, set `VVORKFLOW_ROOT` to its absolute path, as `.env.example` shows.\
 To open only the web UI in a browser, run `pnpm --filter @vvorkflow/desktop dev:web`.
+
+## Resume work
+
+Open a folder on its own or open a workspace file.\
+When you switch workspaces or close the window, vvorkflow backs up the open tabs and unsaved text on the engine computer.\
+Use Save to write the original file.\
+Closing a file tab directly still asks whether to save or discard your edits.
+
+The backup is plain text under `VVORKFLOW_ROOT/.vvorkflow/state/`, separate from the workspace file.\
+Keep that directory private and out of version control.\
+If a backup fails or exceeds 16 MiB, save the affected files and retry before leaving.\
+After a crash, edits since the last successful backup can be lost.
+
+A desktop update restarts the app.\
+The new engine opens the workspace and starts new terminals.\
+The app reconnects to the live terminals of the earlier local engine.\
+Restarting the computer that runs the engine ends those processes.\
+You can still recover files and drafts from the workspace backup.
 
 ## Local files
 

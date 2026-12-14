@@ -1,5 +1,6 @@
 import type { IDockviewPanelProps } from 'dockview-react'
 import { useContext, useEffect, useState } from 'react'
+import { JournalContext } from '../../model/workspace-journal'
 import { CloseGuardContext } from '../../model/close-guard'
 import { COMMAND_PALETTE_SHORTCUT } from '../../model/commands'
 import { mediaKind } from '../../model/media'
@@ -16,6 +17,7 @@ import { openFile } from './tabs'
 
 export function WelcomePanel() {
   const props = useContext(PageProps)
+  const journal = useContext(JournalContext)
   if (!props) throw new Error('WelcomePanel renders only inside WorkbenchPage')
   return (
     <Welcome
@@ -34,7 +36,10 @@ export function WelcomePanel() {
           const session = props.otherTerminals?.find(
             ({ id }) => id === terminal.id,
           )
-          if (session) props.onShowTerminal?.(session)
+          if (session) {
+            journal?.adopt(session.id)
+            props.onShowTerminal?.(session)
+          }
         })
       }
       onNewTerminal={props.onNewTerminal}
@@ -131,6 +136,7 @@ export function FilePanel({
       platform={props.platform}
       panel={api}
       guard={guard}
+      initial={params.editor}
       reveal={params.reveal}
       diff={params.kind === 'diff'}
     />

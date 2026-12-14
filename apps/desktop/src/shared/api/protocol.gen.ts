@@ -1099,7 +1099,7 @@ export const protocol = z.object({
                 state: z
                   .any()
                   .describe(
-                    'The state, which the engine keeps as it is: at most 1 MiB as JSON.',
+                    'The state, which the engine keeps as it is: at most 16 MiB as JSON.',
                   ),
               })
               .describe('Keeps the state of the tabs of a workspace.'),
@@ -1179,7 +1179,7 @@ export const protocol = z.object({
       state: z
         .any()
         .describe(
-          'The state, which the engine keeps as it is: at most 1 MiB as JSON.',
+          'The state, which the engine keeps as it is: at most 16 MiB as JSON.',
         ),
     })
     .describe('Keeps the state of the tabs of a workspace.'),

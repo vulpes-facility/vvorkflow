@@ -23,11 +23,11 @@ The engine continues when the app closes, so its terminal sessions continue.
 
 ## Transports
 
-| Transport    | Between                                                                                                                          | Status       |
-| ------------ | -------------------------------------------------------------------------------------------------------------------------------- | ------------ |
-| Tauri IPC    | The web UI and the app core.                                                                                                     | Done         |
-| Local socket | The app core and the engine on the same computer: a Unix socket, or a named pipe on Windows ([Engine process](#engine-process)). | Done (M3)    |
-| SSH tunnel   | The app core and a remote engine, through an SSH tunnel that the user opens. It requires a token.                                | Planned (M6) |
+| Transport    | Between                                                                                                                          | Status    |
+| ------------ | -------------------------------------------------------------------------------------------------------------------------------- | --------- |
+| Tauri IPC    | The web UI and the app core.                                                                                                     | Done      |
+| Local socket | The app core and the engine on the same computer: a Unix socket, or a named pipe on Windows ([Engine process](#engine-process)). | Done (M3) |
+| SSH tunnel   | The app core and a remote engine, through an SSH tunnel that the user opens. It requires a token.                                | Done (M6) |
 
 Each connection of the app core carries WebSocket frames, on the local socket and in the SSH tunnel.\
 A text frame holds one JSON message of the protocol.\
@@ -161,23 +161,49 @@ open another one ──► its tabs take the place of the last tabs; the termina
    It writes each state to `.vvorkflow/state/` in the projects root, in a file whose name is the SHA-256 of the key.\
    The state is not in a project, so that a change of the tabs changes no file of a repository.\
    The name `.vvorkflow` starts with `.`, so it is not a project ([Projects root](#projects-root), rule 3).
-4. `workspace.saveState` writes the state of a workspace, which has at most 1 MiB.\
-   The web UI sends it after a change of the tabs, at most once a second, and when the current workspace changes.
-5. When a workspace becomes current, its tabs come back from its state.\
-   A file tab opens its file again, and a terminal tab attaches its session.\
-   A tab whose file is gone, or whose session ended, does not come back.
-6. Before the current workspace changes, the window asks about each tab with unsaved edits, as before such a tab closes.\
-   Then the tabs of the last workspace close in the window, and their terminals continue in the engine.
+4. The state saved by `workspace.saveState` has a 16 MiB limit, including the key and JSON overhead.\
+   A workspace file still has a 1 MiB limit.
+5. When a workspace becomes current, the window restores its groups, tab order, active tabs and split sizes.\
+   It waits for the list of live sessions before it restores terminal tabs.\
+   A tab with no live session or a missing file without a draft does not come back.
+6. Closing a file tab with edits MUST ask whether to save, discard or cancel.\
+   Switching workspaces and closing the window MUST keep the edits in a [workspace backup](#workspace-backups).
+
+### Workspace backups
+
+The window starts a backup 750 ms after the first change.\
+It waits for the last write before switching workspaces, closing the window, changing engines or installing an update.\
+If an edit arrives during a write, the window writes the new state before it leaves.\
+If the engine refuses a write, the window MUST stay open with the edits and show the error.\
+An unexpected exit can lose changes since the last successful write.
+
+The engine keeps one JSON file per workspace in `.vvorkflow/state/` under the projects root.\
+It writes a new file and replaces the old file by rename.\
+The file contains plain text, including drafts, and only its owner has access on Unix.\
+Two clients that edit the same workspace share the backup and the last write wins.
+
+A file or diff tab records its selection and scroll position.\
+A draft also records the edited text and the version of the original file.\
+The app keeps the undo and redo history of a draft when its serialized length is below 262144 UTF-16 code units.\
+If the original changes, the editor MUST keep the draft and check its original version on Save.\
+If the worktree is unavailable, the app retains the draft until that worktree opens again.\
+The Explorer keeps the expanded folders.\
+Search keeps the query and options and reads new results only from the worktrees in this workspace.
+
+Removing a project asks about its edited files and lets the user end its terminals or keep them running.\
+The Welcome tab lists the terminals that the user kept.\
+A failed terminal close shows the error and leaves the tab available.
 
 ### Terminals of a workspace
 
 1. A session belongs to the workspace in which the user starts it.\
    `session.create` takes the key of the current workspace, and `session.list` answers the key of each session.\
-   Both are optional fields of protocol 5, as rule 6 of [Engine versions](#engine-versions) allows.
+   Both fields have been optional since protocol 5, as rule 6 of [Engine versions](#engine-versions) allows.
 2. When a workspace becomes current, each of its sessions has a tab.\
    The close of a terminal tab ends its session, after a question with two choices, End terminal and Cancel; the close of the window and a change of the workspace close no session ([Decisions](core-values.md#decisions)).\
    A tab and its session are one: when the shell of a session ends, its tab closes with no question, and the session leaves the command palette and the list of terminals of the Welcome tab.\
-   The command palette has Show terminal for each session of the current workspace that has no tab, such as a session that another client started.
+   The command palette has Show terminal for each session of the current workspace that has no tab.\
+   When the user adds a project and saves a workspace file, the new workspace also restores the sessions named in its saved tabs.
 3. A session with no key, such as a session of an engine of protocol 4, shows in the current workspace when a project of that workspace holds the folder of the session.\
    A session with no key and no such project shows in the list of terminals of the Welcome tab, which shows it in the current workspace.
 
@@ -787,17 +813,17 @@ A setting changes each one.
 
 ## Security
 
-| Subject       | Rule                                                                                                                                                                                                                                                                                                                                                                                                                  | Status                                 |
-| ------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------- |
-| Access        | Remote access is off by default. When it is on, the engine listens only on 127.0.0.1 and requires a token. A remote client comes through an SSH tunnel. The engine checks the token in the WebSocket handshake, before each request, also before `shutdown`.                                                                                                                                                          | Done for the engine (M6)               |
-| Paths         | A request can reach only the folders that the user opened, and the worktrees of their repositories. The engine reads the folders through directory handles, and runs git only with the git directory that it found when the folder opened. It also reads and writes the workspace files that the user opens, and the state of the workspaces in `.vvorkflow/state/` in the projects root ([Workspaces](#workspaces)). | Done; the workspaces are not done (M9) |
-| Projects root | The engine also lists the [projects root](#projects-root) and makes new projects in it, through a directory handle. A remote client can open only the projects in it.                                                                                                                                                                                                                                                 | Done                                   |
-| Installs      | The app does not run installs for the user.                                                                                                                                                                                                                                                                                                                                                                           | Done                                   |
-| Commands      | The app types a command in the terminal, and the user presses Enter. A session has no command of its own: its program is the shell of the user.                                                                                                                                                                                                                                                                       | Done for the engine (M4)               |
-| Previews      | The Markdown preview removes HTML and scripts from the document. It blocks remote images by default, and the user can allow them for each document. A link opens outside the app only with `http`, `https`, or `mailto`, and the app core checks it again.                                                                                                                                                            | Done                                   |
-| Files         | A request reads and writes only in the open worktrees, through their handles, and never in a `.git` folder; a write also refuses a file with a second name. A write needs the version that the client read. A delete goes to the trash. A file from the file scheme of the app core is only an image or media, and never a document.                                                                                  | Done                                   |
-| Sessions      | A session runs as the user that runs the engine. Each client of the engine is the same owner and can use each session. So the token of a remote engine gives a shell as that user: the roots limit the requests for files and the folder where a session starts, not the commands in a shell.                                                                                                                         | Done (M4)                              |
-| Updates       | The app installs only an update that comes over HTTPS from GitHub Releases, and whose signature the public key in the app verifies. Without that key, the app does not check for updates ([`release.md`](conventions/release.md)).                                                                                                                                                                                    | Done (M8)                              |
+| Subject       | Rule                                                                                                                                                                                                                                                                                                                                                                                                                  | Status                   |
+| ------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------ |
+| Access        | Remote access is off by default. When it is on, the engine listens only on 127.0.0.1 and requires a token. A remote client comes through an SSH tunnel. The engine checks the token in the WebSocket handshake, before each request, also before `shutdown`.                                                                                                                                                          | Done for the engine (M6) |
+| Paths         | A request can reach only the folders that the user opened, and the worktrees of their repositories. The engine reads the folders through directory handles, and runs git only with the git directory that it found when the folder opened. It also reads and writes the workspace files that the user opens, and the state of the workspaces in `.vvorkflow/state/` in the projects root ([Workspaces](#workspaces)). | Done (M9)                |
+| Projects root | The engine also lists the [projects root](#projects-root) and makes new projects in it, through a directory handle. A remote client can open only the projects in it.                                                                                                                                                                                                                                                 | Done                     |
+| Installs      | The app does not run installs for the user.                                                                                                                                                                                                                                                                                                                                                                           | Done                     |
+| Commands      | The app types a command in the terminal, and the user presses Enter. A session has no command of its own: its program is the shell of the user.                                                                                                                                                                                                                                                                       | Done for the engine (M4) |
+| Previews      | The Markdown preview removes HTML and scripts from the document. It blocks remote images by default, and the user can allow them for each document. A link opens outside the app only with `http`, `https`, or `mailto`, and the app core checks it again.                                                                                                                                                            | Done                     |
+| Files         | A request reads and writes only in the open worktrees, through their handles, and never in a `.git` folder; a write also refuses a file with a second name. A write needs the version that the client read. A delete goes to the trash. A file from the file scheme of the app core is only an image or media, and never a document.                                                                                  | Done                     |
+| Sessions      | A session runs as the user that runs the engine. Each client of the engine is the same owner and can use each session. So the token of a remote engine gives a shell as that user: the roots limit the requests for files and the folder where a session starts, not the commands in a shell.                                                                                                                         | Done (M4)                |
+| Updates       | The app installs only an update that comes over HTTPS from GitHub Releases, and whose signature the public key in the app verifies. Without that key, the app does not check for updates ([`release.md`](conventions/release.md)).                                                                                                                                                                                    | Done (M8)                |
 
 ## Roadmap
 
@@ -813,3 +839,4 @@ A setting changes each one.
 | M8 Release             | Signing, updates, the packages of each platform, and the checks on macOS and Windows.                                                                         | Done   |
 | M9 Workspaces          | The workspaces with their tabs and their settings, the project settings, and the engines of two versions at the same time, so that an update ends no session. | Done   |
 | M10 Explorer actions   | [Open a file in its default app and show a file or folder in the system file manager](#external-apps-and-file-managers).                                      | Done   |
+| M11 Workspace lifetime | [Workspace backups](#workspace-backups), draft recovery, tab layout, isolated search and terminal sessions across workspace changes.                          | Done   |

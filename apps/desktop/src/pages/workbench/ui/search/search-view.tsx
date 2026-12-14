@@ -1,5 +1,14 @@
 import { CaseSensitive, ChevronRight, Regex, WholeWord } from 'lucide-react'
-import { useId, useRef, useState, type KeyboardEvent } from 'react'
+import { JournalContext } from '../../model/workspace-journal'
+import {
+  useEffect,
+  useEffectEvent,
+  useContext,
+  useId,
+  useRef,
+  useState,
+  type KeyboardEvent,
+} from 'react'
 import { cn } from '@/shared/lib'
 import { IconButton, Input } from '@/shared/ui'
 import {
@@ -11,6 +20,7 @@ import {
 } from '../../model/search'
 
 interface SearchViewProps {
+  initial?: SearchOptions & { query: string }
   /** The open worktrees, in the order of the Explorer. */
   worktrees: { path: string; name: string }[]
   search: (
@@ -39,12 +49,14 @@ export function SearchView({
   worktrees,
   search,
   onOpenMatch,
+  initial,
 }: SearchViewProps) {
-  const [query, setQuery] = useState('')
+  const journal = useContext(JournalContext)
+  const [query, setQuery] = useState(initial?.query ?? '')
   const [options, setOptions] = useState<SearchOptions>({
-    matchCase: false,
-    wholeWord: false,
-    regex: false,
+    matchCase: initial?.matchCase ?? false,
+    wholeWord: initial?.wholeWord ?? false,
+    regex: initial?.regex ?? false,
   })
   const [files, setFiles] = useState<SearchFile[]>([])
   const [state, setState] = useState<'idle' | 'searching' | 'done'>('idle')
@@ -84,6 +96,24 @@ export function SearchView({
     if (run.current === current) setState('done')
   }
 
+  useEffect(() => {
+    if (journal) {
+      journal.searched({ query, ...options })
+    }
+  }, [journal, query, options])
+  // A saved query is local to this workspace. Always read fresh results.
+  const restore = useEffectEvent(() => {
+    if (query) void start(query, options)
+  })
+  useEffect(() => {
+    let active = true
+    queueMicrotask(() => {
+      if (active) restore()
+    })
+    return () => {
+      active = false
+    }
+  }, [])
   const toggle = (key: keyof SearchOptions) => {
     const next = { ...options, [key]: !options[key] }
     setOptions(next)

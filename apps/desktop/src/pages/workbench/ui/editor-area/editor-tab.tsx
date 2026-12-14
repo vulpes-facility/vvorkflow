@@ -31,6 +31,7 @@ import {
   LogoMark,
 } from '@/shared/ui'
 import { CloseGuardContext } from '../../model/close-guard'
+import type { EditorSnapshot } from '../../model/workspace-tabs'
 import { TabActions } from '../../model/tab-actions'
 import type { Reveal } from '../editor/reveal'
 
@@ -55,6 +56,7 @@ export interface EditorTabParams {
   worktree?: string
   /** The path of a file or a diff panel, relative to its worktree. */
   path?: string
+  editor?: EditorSnapshot
   /** A match to select in a file panel, such as a match of the search. */
   reveal?: Reveal
 }

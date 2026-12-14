@@ -1,5 +1,6 @@
 import { useQueries, useQueryClient } from '@tanstack/react-query'
-import { useContext, useRef, useState } from 'react'
+import { JournalContext } from '../../model/workspace-journal'
+import { useContext, useRef, useState, useEffect } from 'react'
 import type { Platform } from '@/shared/lib'
 import {
   Dialog,
@@ -91,14 +92,20 @@ export function ExplorerView({
   onOpenInTerminal,
   onRemoveRepository,
 }: ExplorerViewProps) {
+  const journal = useContext(JournalContext)
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(
     () => new Set(defaultExpanded ?? repositories.flatMap(opened)),
   )
+  useEffect(() => {
+    if (journal) {
+      journal.expand([...expanded])
+    }
+  }, [expanded, journal])
   // A repository that appears later opens with its current worktree.
   const [known, setKnown] = useState(repositories)
   if (known !== repositories) {
     setKnown(repositories)
-    if (!defaultExpanded) {
+    if (journal || !defaultExpanded) {
       const before = new Set(known.map(repositoryNodeId))
       const added = repositories.filter(
         (repository) => !before.has(repositoryNodeId(repository)),

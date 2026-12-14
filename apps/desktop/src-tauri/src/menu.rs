@@ -98,6 +98,16 @@ fn about_metadata<R: Runtime>(app: &AppHandle<R>) -> AboutMetadata<'static> {
     }
 }
 
+fn quit_item<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<MenuItem<R>> {
+    MenuItem::with_id(
+        app,
+        "quit-app",
+        format!("Quit {}", app.package_info().name),
+        true,
+        Some("CmdOrCtrl+Q"),
+    )
+}
+
 /// The menu bar of the menus of the web UI.
 pub fn from_specs<R: Runtime>(app: &AppHandle<R>, menus: &[MenuSpec]) -> tauri::Result<Menu<R>> {
     let bar = Menu::new(app)?;
@@ -129,6 +139,10 @@ pub fn from_specs<R: Runtime>(app: &AppHandle<R>, menus: &[MenuSpec]) -> tauri::
                     EditAction::Paste => PredefinedMenuItem::paste(app, None)?,
                     EditAction::SelectAll => PredefinedMenuItem::select_all(app, None)?,
                 })?,
+                // Quit must pass through the same workspace checkpoint as Close Window.
+                ItemSpec::System {
+                    item: SystemItem::Quit,
+                } => submenu.append(&quit_item(app)?)?,
                 ItemSpec::System { item } => submenu.append(&match item {
                     SystemItem::About => {
                         PredefinedMenuItem::about(app, None, Some(about_metadata(app)))?
@@ -137,7 +151,7 @@ pub fn from_specs<R: Runtime>(app: &AppHandle<R>, menus: &[MenuSpec]) -> tauri::
                     SystemItem::Hide => PredefinedMenuItem::hide(app, None)?,
                     SystemItem::HideOthers => PredefinedMenuItem::hide_others(app, None)?,
                     SystemItem::ShowAll => PredefinedMenuItem::show_all(app, None)?,
-                    SystemItem::Quit => PredefinedMenuItem::quit(app, None)?,
+                    SystemItem::Quit => unreachable!(),
                     SystemItem::Minimize => PredefinedMenuItem::minimize(app, None)?,
                     SystemItem::Zoom => PredefinedMenuItem::maximize(app, None)?,
                     SystemItem::Fullscreen => PredefinedMenuItem::fullscreen(app, None)?,
@@ -179,7 +193,7 @@ pub fn build<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Menu<R>> {
                     &PredefinedMenuItem::hide(app, None)?,
                     &PredefinedMenuItem::hide_others(app, None)?,
                     &PredefinedMenuItem::separator(app)?,
-                    &PredefinedMenuItem::quit(app, None)?,
+                    &quit_item(app)?,
                 ],
             )?,
             &Submenu::with_items(app, "File", true, &[&close_window()?])?,
@@ -225,7 +239,11 @@ pub fn build<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Menu<R>> {
 /// command.
 pub fn on_event<R: Runtime>(app: &AppHandle<R>, event: MenuEvent) {
     let id = event.id().as_ref();
-    if id == CLOSE_WINDOW {
+    if id == "quit-app" {
+        if let Some(window) = app.get_webview_window(crate::MAIN_WEBVIEW) {
+            let _ = window.close();
+        }
+    } else if id == CLOSE_WINDOW {
         if let Some(window) = app.get_focused_window() {
             let _ = window.close();
         }

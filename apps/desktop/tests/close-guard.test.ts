@@ -38,7 +38,9 @@ describe('the close guard', () => {
   it('asks before it closes a terminal panel, and ends its terminal only when the user agrees', () => {
     const { guard: closing, asked } = guard()
     const ended: string[] = []
-    closing.endTerminalsWith((session) => ended.push(session))
+    closing.endTerminalsWith((session) => {
+      ended.push(session)
+    })
     const closed: string[] = []
     const shell = terminal('t', 's1', closed)
 
@@ -57,7 +59,9 @@ describe('the close guard', () => {
   it('lets the window close with its terminals, which keep running', async () => {
     const { guard: closing, asked } = guard()
     const ended: string[] = []
-    closing.endTerminalsWith((session) => ended.push(session))
+    closing.endTerminalsWith((session) => {
+      ended.push(session)
+    })
     await expect(closing.confirmAll()).resolves.toBe(true)
     expect(asked).toEqual([])
     expect(ended).toEqual([])
@@ -112,4 +116,18 @@ describe('the close guard', () => {
     await asked[2]?.save()
     await expect(failed).resolves.toBe(false)
   })
+})
+
+it('keeps the terminal panel when the engine cannot end the session', async () => {
+  const { guard: closing, asked } = guard()
+  const closed: string[] = []
+  const errors: unknown[] = []
+  closing.configure(undefined, (error) => errors.push(error))
+  closing.endTerminalsWith(() => Promise.reject(new Error('session busy')))
+  closing.close([terminal('t', 's', closed)])
+  asked[0]?.discard()
+  await Promise.resolve()
+  await Promise.resolve()
+  expect(closed).toEqual([])
+  expect(errors).toEqual([new Error('session busy')])
 })

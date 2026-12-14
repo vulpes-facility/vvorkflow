@@ -1,8 +1,7 @@
 import { expect, test, type Page } from '@playwright/test'
 
 // The tabs of the workspaces: they come back with their workspace, the
-// window asks about unsaved edits before the workspace changes, a closed
-// terminal tab comes back from the command palette, and the Welcome tab and
+// window keeps drafts without writing files, and the Welcome tab and
 // the Explorer have the actions of the workspaces (docs/architecture.md,
 // "Workspaces").
 declare global {
@@ -76,26 +75,90 @@ test('the tabs of a workspace come back with it, and the tabs of no workspace st
   await expect(scratch(page)).toHaveAttribute('aria-selected', 'true')
 })
 
-test('the window asks about unsaved edits before the workspace changes', async ({
+test('a draft comes back with its workspace without changing the file', async ({
   page,
 }) => {
   await readme(page).click()
   const editor = page.getByRole('textbox', { name: 'README.md' })
+  const disk = () =>
+    page.evaluate(
+      async () =>
+        (
+          await window.sampleFiles!.read(
+            '~/code/vvorkflow.terminal-tabs',
+            'README.md',
+          )
+        ).text,
+    )
+  const original = await disk()
   await editor.click()
-  await page.keyboard.type('More text. ')
+  await page.keyboard.type('Keep this edit.')
   await expect(readme(page)).toHaveAccessibleDescription('Unsaved changes')
-
   await openRecent(page, 'atlas-api')
-  const dialog = page.getByRole('dialog')
-  await expect(dialog).toBeVisible()
-  await dialog.getByRole('button', { name: 'Cancel' }).click()
-  await expect(dialog).toBeHidden()
-  await expect(readme(page)).toHaveAccessibleDescription('Unsaved changes')
-
-  await openRecent(page, 'atlas-api')
-  await dialog.getByRole('button', { name: 'Do not save' }).click()
-  await expect(readme(page)).toHaveCount(0)
   await expect(scratch(page)).toBeVisible()
+  await expect(readme(page)).toHaveCount(0)
+  expect(await disk()).toBe(original)
+  await openRecent(page, 'vvorkflow')
+  await readme(page).click()
+  await expect(editor).toContainText('Keep this edit.')
+  await expect(readme(page)).toHaveAccessibleDescription('Unsaved changes')
+  await editor.press('Meta+z')
+  await expect(editor).not.toContainText('Keep this edit.')
+  await editor.press('Meta+Shift+z')
+  await expect(editor).toContainText('Keep this edit.')
+  await page.keyboard.press('Meta+w')
+  const dialog = page.getByRole('dialog')
+  await dialog.getByRole('button', { name: 'Do not save' }).click()
+  await openRecent(page, 'atlas-api')
+  await openRecent(page, 'vvorkflow')
+  await expect(readme(page)).toHaveCount(0)
+  expect(await disk()).toBe(original)
+})
+
+test('closing a restored background diff asks before it drops a draft', async ({
+  page,
+}) => {
+  await readme(page).focus()
+  await page.keyboard.press('Shift+F10')
+  await page.getByRole('menuitem', { name: 'Open changes' }).click()
+  const diff = tab(page, 'README.md (changes)')
+  const editor = page.getByRole('textbox', { name: 'README.md', exact: true })
+  await editor.click()
+  await page.keyboard.type('Draft in diff.')
+  await expect(diff).toHaveAccessibleDescription('Unsaved changes')
+  await readme(page).click()
+  await openRecent(page, 'atlas-api')
+  await expect(diff).toHaveCount(0)
+  await openRecent(page, 'vvorkflow')
+  await expect(readme(page)).toHaveAttribute('aria-selected', 'true')
+  await expect(diff).toHaveAttribute('aria-selected', 'false')
+  await expect(diff).toHaveAccessibleDescription('Unsaved changes')
+  await diff.getByTitle('Close README.md (changes)').click()
+  await page.getByRole('dialog').getByRole('button', { name: 'Cancel' }).click()
+  await diff.click()
+  await expect(editor).toContainText('Draft in diff.')
+  await editor.press('Meta+z')
+  await expect(editor).not.toContainText('Draft in diff.')
+})
+
+test('a restored draft keeps its original disk version', async ({ page }) => {
+  await readme(page).click()
+  const editor = page.getByRole('textbox', { name: 'README.md' })
+  await editor.click()
+  await page.keyboard.type('Keep this edit.')
+  await openRecent(page, 'atlas-api')
+  await expect(scratch(page)).toBeVisible()
+  await page.evaluate(() =>
+    window.sampleFiles!.change('README.md', 'Outside edit.'),
+  )
+  await openRecent(page, 'vvorkflow')
+  await readme(page).click()
+  await expect(editor).toContainText('Keep this edit.')
+  await expect(page.getByText(/README.md changed on the disk/)).toBeVisible()
+  await editor.press('Meta+s')
+  await expect(
+    page.getByRole('dialog', { name: /README.md changed/ }),
+  ).toBeVisible()
 })
 
 test('the close of a terminal tab asks first, and ends its terminal', async ({

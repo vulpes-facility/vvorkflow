@@ -17,12 +17,15 @@ import type {
   SettingsSource,
 } from '../model/settings'
 import type { UpdateSource } from '../model/updates'
+import type { WorkspaceJournal } from '../model/workspace-journal'
 import type { WorkspaceView } from '../model/workspace-tabs'
 import type { StatusItem } from './status-bar/status-bar'
 import type { WindowContext } from './title-bar/title-bar'
 import type { WelcomeProject, WelcomeWorkspace } from './welcome/welcome'
 
 export interface WorkbenchPageProps {
+  journal?: WorkspaceJournal
+  terminalProblem?: string
   platform: Platform
   /** The native window. Without it, as in a browser, the title bar has no window buttons. */
   windowControls?: WindowControls
@@ -64,7 +67,10 @@ export interface WorkbenchPageProps {
    * Takes the project of a repository of the Explorer away from the current
    * workspace. Without it, the Explorer has no Remove from workspace.
    */
-  onRemoveProject?: (repository: ExplorerRepository) => void
+  onRemoveProject?: (
+    repository: ExplorerRepository,
+    detached: string[],
+  ) => void | Promise<boolean>
   /** The projects of the current workspace that did not open, with why. */
   projectErrors?: { project: string; message: string }[]
   /** The terminal sessions of no workspace, on the Welcome tab. */
@@ -148,7 +154,7 @@ export interface WorkbenchPageProps {
   onOpenExternalTerminal?: (folder?: string) => void
   onOpenExternalEntry?: OpenExternalEntry
   /** Ends a terminal session, as the close of a terminal window does. */
-  onKillTerminal?: (sessionId: string) => void
+  onKillTerminal?: (sessionId: string) => void | Promise<void>
   onOpenProject?: (project: WelcomeProject) => void
   onOpenSettings?: () => void
 }

@@ -46,14 +46,25 @@ export class CloseGuard {
   /** Shows the question to the user. */
   private readonly ask: (request: CloseRequest) => void
   /** Ends the terminal of a session. */
-  private end: (sessionId: string) => void = () => {}
+  private end: (sessionId: string) => void | Promise<void> = () => {}
+  private checkpoint?: () => Promise<boolean>
+  private failed: (error: unknown) => void = () => {}
 
   constructor(ask: (request: CloseRequest) => void) {
     this.ask = ask
   }
 
+  configure(
+    checkpoint: (() => Promise<boolean>) | undefined,
+    failed: (error: unknown) => void,
+  ) {
+    this.checkpoint = checkpoint
+    this.failed = failed
+  }
   /** Sets how the close of a terminal panel ends its terminal. */
-  endTerminalsWith(end: ((sessionId: string) => void) | undefined) {
+  endTerminalsWith(
+    end: ((sessionId: string) => void | Promise<void>) | undefined,
+  ) {
     this.end = end ?? (() => {})
   }
 
@@ -93,8 +104,9 @@ export class CloseGuard {
       for (const panel of list) {
         this.unsaved.delete(panel.id)
         const session = sessionOf(panel)
-        if (session !== undefined) this.end(session)
-        panel.api.close()
+        const ending = session === undefined ? undefined : this.end(session)
+        if (ending) void ending.then(() => panel.api.close()).catch(this.failed)
+        else panel.api.close()
       }
       for (const listener of this.listeners) listener()
     }
@@ -132,7 +144,13 @@ export class CloseGuard {
    *   user keeps the window, or a save did not go through.
    */
   confirmAll(): Promise<boolean> {
-    const unsaved = [...this.unsaved.values()]
+    return this.checkpoint?.() ?? this.confirmEdits()
+  }
+
+  confirmEdits(ids?: ReadonlySet<string>): Promise<boolean> {
+    const unsaved = [...this.unsaved].flatMap(([id, item]) =>
+      !ids || ids.has(id) ? [item] : [],
+    )
     if (unsaved.length === 0) return Promise.resolve(true)
     return new Promise((resolve) => {
       this.ask({

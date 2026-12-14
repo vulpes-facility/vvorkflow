@@ -1,6 +1,6 @@
 import { useQuery } from '@tanstack/react-query'
-import { useCallback, useEffect, useMemo, useState } from 'react'
-import { terminalsOf } from '../model/workspace-tabs'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { parseTabs, terminalsOf } from '../model/workspace-tabs'
 import {
   createSession,
   isTauri,
@@ -65,6 +65,43 @@ function inside(folder: string, project: string): boolean {
   )
 }
 
+// Replay only the events that arrived after the request started. A slow
+// session.list must neither detach a new terminal nor revive a dead one.
+export function useSessionList() {
+  const [sessions, setSessions] = useState<SessionInfo[]>([])
+  const loading = useRef<Map<string, SessionInfo | null>>(undefined)
+  const change = useCallback((id: string, info: SessionInfo | null) => {
+    loading.current?.set(id, info)
+    setSessions((previous) => {
+      const rest = previous.filter((item) => item.id !== id)
+      return info ? [...rest, info] : rest
+    })
+  }, [])
+  const refresh = useCallback(async () => {
+    const changes = new Map<string, SessionInfo | null>()
+    loading.current = changes
+    try {
+      await openEngineStream()
+      const listed = await listSessions()
+      if (loading.current !== changes) return
+      const live = new Map(listed.map((item) => [item.id, item]))
+      for (const [id, info] of changes) {
+        if (info) live.set(id, info)
+        else live.delete(id)
+      }
+      setSessions([...live.values()])
+    } finally {
+      if (loading.current === changes) loading.current = undefined
+    }
+  }, [])
+  useEffect(() => {
+    if (!isTauri()) return
+    void refresh().catch(() => {})
+    return hub.onEnd((id) => change(id, null))
+  }, [refresh, change])
+  return { sessions, change, refresh }
+}
+
 /**
  * The terminal sessions of the engine for the current workspace
  * (`docs/architecture.md`, "Workspaces", "Terminals of a workspace"): the
@@ -83,9 +120,10 @@ export function useEngineTerminals(
   folder: TerminalFolder,
   workspace: TerminalWorkspace | undefined,
   layerProfiles: LayerProfiles,
+  { sessions, change }: ReturnType<typeof useSessionList>,
 ) {
-  const [sessions, setSessions] = useState<SessionInfo[]>([])
-  // The sessions of no workspace that the user showed in the workspace, and
+  const [problem, setProblem] = useState<string>()
+  // The sessions that the user showed from Welcome, and
   // the sessions that started in a window with no workspace.
   const [adopted, setAdopted] = useState<{
     key?: string
@@ -98,43 +136,26 @@ export function useEngineTerminals(
     queryFn: listProfiles,
     enabled: available,
   }).data
-  useEffect(() => {
-    if (!available) return
-    let cancelled = false
-    void openEngineStream()
-      .then(() => listSessions())
-      .then((list) => {
-        if (!cancelled) setSessions(list)
-      })
-      .catch(() => {})
-    return () => {
-      cancelled = true
-    }
-  }, [available, key])
-
-  useEffect(
-    () =>
-      hub.onEnd((id) =>
-        setSessions((current) => current.filter((info) => info.id !== id)),
-      ),
-    [],
-  )
-
   const { terminals, otherTerminals } = useMemo(() => {
     const adoptedIds = adopted.key === key ? adopted.ids : new Set<string>()
     const named = new Set(terminalsOf(workspace?.state))
     const projects = workspace?.projects ?? []
     const from = workspace?.from ?? []
+    const detached = new Set(parseTabs(workspace?.state)?.detached)
     const belongs = (info: SessionInfo) =>
-      info.workspace
-        ? info.workspace === key || from.includes(info.workspace)
-        : adoptedIds.has(info.id) ||
-          named.has(info.id) ||
-          projects.some((project) => inside(info.folder, project))
+      adoptedIds.has(info.id) ||
+      (!detached.has(info.id) &&
+        (named.has(info.id) ||
+          (info.workspace
+            ? info.workspace === key || from.includes(info.workspace)
+            : projects.some((project) => inside(info.folder, project)))))
     return {
       terminals: sessions.filter(belongs).map((info) => hub.session(info)),
       otherTerminals: sessions
-        .filter((info) => !info.workspace && !belongs(info))
+        .filter(
+          (info) =>
+            (!info.workspace || detached.has(info.id)) && !belongs(info),
+        )
         .map((info) => hub.session(info)),
     }
   }, [sessions, workspace, key, adopted])
@@ -154,17 +175,22 @@ export function useEngineTerminals(
       void profileOf(named, layerProfiles(start))
         .then((profile) => createSession(80, 24, start, profile, key))
         .then((info) => {
-          setSessions((current) => [...current, info])
+          change(info.id, info)
+          setProblem(undefined)
           if (!info.workspace) adopt(info.id)
         })
-        .catch(() => {})
+        .catch((error: unknown) => setProblem(String(error)))
     },
-    [folder, key, adopt, layerProfiles],
+    [folder, key, adopt, layerProfiles, change],
   )
   const newTerminal = useCallback(() => newTerminalWith(), [newTerminalWith])
-  const killTerminal = useCallback((session: string) => {
-    void killSession(session).catch(() => {})
-  }, [])
+  const killTerminal = useCallback(
+    async (session: string) => {
+      await killSession(session)
+      change(session, null)
+    },
+    [change],
+  )
   const showTerminal = useCallback(
     (session: TerminalSession) => adopt(session.id),
     [adopt],
@@ -173,6 +199,7 @@ export function useEngineTerminals(
     ? {
         terminals,
         otherTerminals,
+        problem,
         showTerminal,
         profiles: profiles?.map((profile) => profile.name),
         defaultProfile: profiles?.find((profile) => profile.default)?.name,
@@ -183,6 +210,7 @@ export function useEngineTerminals(
     : {
         terminals,
         otherTerminals,
+        problem,
         showTerminal: undefined,
         profiles: undefined,
         defaultProfile: undefined,

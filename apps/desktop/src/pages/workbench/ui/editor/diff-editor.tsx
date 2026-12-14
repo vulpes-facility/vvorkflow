@@ -1,3 +1,4 @@
+import { historyField } from '@codemirror/commands'
 import {
   getSearchQuery,
   openSearchPanel,
@@ -40,6 +41,7 @@ import {
   schemeExtension,
   type Kit,
 } from './editor-kit'
+import { rememberEditor } from './remember-editor'
 import { keepScroll } from './keep-scroll'
 import { TextSession } from './text-session'
 
@@ -69,6 +71,7 @@ type FocusRole = 'main' | 'original' | 'search'
 interface Carry {
   doc: Text
   selection: EditorSelection
+  history: unknown
   /** The line separator of the content, which can differ from the one of the disk text during a conflict. */
   separator: LineSeparator
   search?: { query: SearchQuery }
@@ -92,7 +95,7 @@ function layoutFor(width: number): Layout {
  *
  * - A changed line has a tint and a mark in the gutter, a plus or a minus, so that color is not the only sign.
  * - Unchanged lines far from a change collapse; `mod+Alt+U` opens the collapsed regions that show.
- * - The layout switch keeps the content, the cursor, the focus, the unsaved edits, and the search. It waits for the end of an IME composition. It does not keep the undo history.
+ * - The layout switch keeps the content, the cursor, the focus, the unsaved edits, the search, and the undo history. It waits for the end of an IME composition.
  * - The text follows the same contract as `CodeEditor`: a new `text` never discards unsaved edits.
  */
 export function DiffEditor({
@@ -100,6 +103,7 @@ export function DiffEditor({
   text,
   version,
   original,
+  memory,
   readOnly = false,
   platform,
   onDirtyChange,
@@ -107,10 +111,15 @@ export function DiffEditor({
   onSave,
   ref,
 }: DiffEditorProps) {
+  const initialMemory = useRef(memory)
   const host = useRef<HTMLDivElement>(null)
   const area = useRef<HTMLDivElement>(null)
   const hint = useId()
-  const [layout, setLayout] = useState<Layout>()
+  // A hidden diff has no measured width. Make its restored draft available
+  // for Save and Close All before the tab becomes visible.
+  const [layout, setLayout] = useState<Layout | undefined>(
+    memory?.initial?.draft ? 'narrow' : undefined,
+  )
   const handle = useRef<Handle | null>(null)
   const [parts] = useState(createKit)
   const [textSession] = useState(() => {
@@ -212,9 +221,15 @@ export function DiffEditor({
     const separator = kept?.separator ?? current.separator
     const doc = kept?.doc ?? current.document()
     const selection = kept?.selection
-    const options = { diff: true, separator }
     const originalDoc = originalText(first.original)
-
+    const previousHistory = kept?.history
+    const editable = editorExtensions(parts, first.platform, hooks.current, {
+      diff: true,
+      separator,
+      initialHistory: kept
+        ? historyField.init(() => previousHistory)
+        : undefined,
+    })
     let made: Handle
     if (layout === 'wide') {
       const merge = new MergeView({
@@ -228,12 +243,7 @@ export function DiffEditor({
         b: {
           doc,
           selection,
-          extensions: editorExtensions(
-            parts,
-            first.platform,
-            hooks.current,
-            options,
-          ),
+          extensions: editable,
         },
         gutter: true,
         highlightChanges: true,
@@ -252,7 +262,7 @@ export function DiffEditor({
           doc,
           selection,
           extensions: [
-            editorExtensions(parts, first.platform, hooks.current, options),
+            editable,
             unifiedMergeView({
               original: originalDoc,
               mergeControls: false,
@@ -266,6 +276,13 @@ export function DiffEditor({
       made = { layout, main, destroy: () => main.destroy() }
     }
     handle.current = made
+    const forget = rememberEditor(
+      made.main,
+      current,
+      parts.history,
+      initialMemory.current,
+      !kept,
+    )
     const views = [made.main, made.original].filter(
       (view): view is EditorView => view !== undefined,
     )
@@ -311,6 +328,7 @@ export function DiffEditor({
     })
 
     return () => {
+      forget?.()
       stopScroll()
       scheme.disconnect()
       // Remember which control of the editor has the focus. The editor gives
@@ -326,6 +344,7 @@ export function DiffEditor({
       carry.current = {
         doc: state.doc,
         selection: state.selection,
+        history: state.field(historyField),
         separator: state.lineBreak as LineSeparator,
         search: searchPanelOpen(state)
           ? { query: getSearchQuery(state) }

@@ -1539,7 +1539,7 @@
                   "type": "string"
                 },
                 "state": {
-                  "description": "The state, which the engine keeps as it is: at most 1 MiB as JSON."
+                  "description": "The state, which the engine keeps as it is: at most 16 MiB as JSON."
                 }
               },
               "required": [
@@ -1652,7 +1652,7 @@
           "type": "string"
         },
         "state": {
-          "description": "The state, which the engine keeps as it is: at most 1 MiB as JSON."
+          "description": "The state, which the engine keeps as it is: at most 16 MiB as JSON."
         }
       },
       "required": [

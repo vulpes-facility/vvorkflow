@@ -1,3 +1,4 @@
+import type { EditorSnapshot } from '../../model/workspace-tabs'
 import { isolateHistory } from '@codemirror/commands'
 import { Text, Transaction, type EditorState } from '@codemirror/state'
 import type { EditorView } from '@codemirror/view'
@@ -8,6 +9,9 @@ import {
   type LineSeparator,
 } from '../../model/editor-text.ts'
 import { changeSeparator, fromDisk } from './editor-separator.ts'
+
+/** A failed initial read has no disk hash to compare to an empty draft. */
+export const UNAVAILABLE_VERSION = 'unavailable'
 
 /** What the owner of an editor hears about its text. */
 export interface TextCallbacks {
@@ -70,6 +74,42 @@ export class TextSession {
     this.handed = undefined
   }
 
+  /** A backup never acknowledges a save or changes the base version. */
+  draft(view: EditorView): SaveText | undefined {
+    return this.differs(view.state)
+      ? { text: view.state.sliceDoc(), expected: this.base }
+      : undefined
+  }
+
+  restore(view: EditorView, { draft, anchor, head }: EditorSnapshot) {
+    if (
+      draft &&
+      (draft.text !== this.disk || this.diskVersion === UNAVAILABLE_VERSION)
+    ) {
+      const separator = detectLineSeparator(draft.text) ?? this.separator
+      this.base = draft.expected
+      this.conflict = draft.expected !== this.diskVersion
+      view.dispatch({
+        changes: {
+          from: 0,
+          to: view.state.doc.length,
+          insert: Text.of(documentForm(draft.text, separator).split('\n')),
+        },
+        effects: changeSeparator.of(separator),
+        annotations: [isolateHistory.of('full'), fromDisk.of(true)],
+      })
+      this.check(view)
+    } else if (draft) {
+      // The original already contains the draft. Release the pending close guard.
+      this.callbacks.onDirtyChange?.(false)
+    }
+    const end = view.state.doc.length
+    view.dispatch({
+      selection: { anchor: Math.min(anchor, end), head: Math.min(head, end) },
+      annotations: external,
+    })
+  }
+
   /** The document of the first text, for a new state. */
   document(): Text {
     return Text.of(documentForm(this.disk, this.separator).split('\n'))
@@ -81,6 +121,7 @@ export class TextSession {
    * never on the form of the document or on the separator.
    */
   private differs(state: EditorState): boolean {
+    if (this.diskVersion === UNAVAILABLE_VERSION) return true
     const { doc, lineBreak } = state
     // The length of the saved text, with no string built.
     const length = doc.length + (doc.lines - 1) * (lineBreak.length - 1)

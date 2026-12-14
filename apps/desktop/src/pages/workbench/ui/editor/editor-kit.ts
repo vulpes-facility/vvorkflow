@@ -249,6 +249,8 @@ export interface KitOptions {
   diff?: boolean
   /** The line separator of the text. The default is LF. */
   separator?: LineSeparator
+  /** A diff layout can start with the history of the previous layout. */
+  initialHistory?: Extension
 }
 
 /** The key bindings of the platform of the app: save, and the keymaps of CodeMirror. */
@@ -320,7 +322,7 @@ export function editorExtensions(
     lineNumbers(),
     highlightActiveLineGutter(),
     highlightSpecialChars(),
-    kit.history.of(history()),
+    kit.history.of([history(), options.initialHistory ?? []]),
     drawSelection(),
     EditorState.allowMultipleSelections.of(true),
     indentOnInput(),
