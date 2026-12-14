@@ -34,6 +34,7 @@ const screens = [
   'screens-workbench--macos-dark',
   'screens-workbench--macos-light',
   'screens-workbench--macos-full-screen',
+  'screens-workbench--macos-browser',
   'screens-workbench--windows-dark',
   'screens-workbench--linux-dark',
   'screens-workbench--first-run',
@@ -355,5 +356,31 @@ for (const id of screens) {
       path: `screens/${testInfo.project.name}/${id}.png`,
       fullPage: id.startsWith('foundations-'),
     })
+
+    if (id.startsWith('screens-workbench--macos-')) {
+      const mark = page.locator(
+        '[data-region="activity-bar"] > [data-tauri-drag-region] > svg',
+      )
+      const sideMark = page.locator(
+        '[data-region="side-bar"] > [data-tauri-drag-region] > svg',
+      )
+      if (id.endsWith('-full-screen') || id.endsWith('-browser')) {
+        await expect(mark).toBeVisible()
+        await expect(sideMark).toHaveCount(0)
+        const explorer = page.getByRole('tab', { name: 'Explorer' })
+        const center = (element: SVGElement) => {
+          const { x, width } = element.getBoundingClientRect()
+          return x + width / 2
+        }
+        const x = await explorer.locator('svg').evaluate(center)
+        expect(Math.abs((await mark.evaluate(center)) - x)).toBeLessThan(1)
+        await explorer.click()
+        await expect(explorer).toHaveAttribute('aria-expanded', 'false')
+        await expect(mark).toBeVisible()
+      } else {
+        await expect(mark).toHaveCount(0)
+        await expect(sideMark).toBeVisible()
+      }
+    }
   })
 }

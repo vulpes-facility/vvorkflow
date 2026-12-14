@@ -1,5 +1,5 @@
 import { useEffect, useRef } from 'react'
-import { cn, type Platform } from '@/shared/lib'
+import { cn } from '@/shared/lib'
 import {
   ContextMenu,
   ContextMenuContent,
@@ -10,7 +10,6 @@ import {
 import { tabStop } from '../../model/use-region-shortcuts'
 
 interface SideBarProps {
-  platform: Platform
   /** A closed side bar takes no width and renders nothing, so keyboard and assistive technology skip it. */
   open: boolean
   /**
@@ -53,11 +52,10 @@ interface SideBarProps {
  *
  * Its top row has the design of the title bar, so that the top cell of the
  * activity bar, this row, and the title bar look like one header row, which
- * drags the window. On macOS the window buttons and the mark are in this row.
+ * drags the window. When macOS shows the window buttons, the mark follows them here.
  * The view title is in the row below, at the height of the editor tabs.
  */
 export function SideBar({
-  platform,
   open,
   withTopStrip = true,
   besideWindowButtons = false,
@@ -91,7 +89,7 @@ export function SideBar({
               : 'pl-4',
           )}
         >
-          {platform === 'macos' ? (
+          {besideWindowButtons ? (
             <LogoMark className="pointer-events-none size-5 text-foreground" />
           ) : (
             menuBar

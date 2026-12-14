@@ -73,7 +73,8 @@ The shell follows value 5 of the [core values](../core-values.md).
 1. The activity bar and the side bar take the full window height.\
    Their top row is a strip with the height, the background, and the bottom border of the title bar, and no vertical border.\
    So the strip and the title bar stay separate elements but look like one header row across the window.\
-   The strip holds the mark of vvorkflow, and on macOS also the system window buttons before it.\
+   The mark of vvorkflow MUST align with the activity icons when the system window buttons are absent.
+   When macOS shows the buttons, the mark follows them in the open side bar.\
    The view title of the side bar is in the row below the strip, at the height of the editor tabs.
 2. On macOS the window has an overlay title bar, and the system window buttons are in the top-left corner.\
    On Windows and Linux the window has no decorations, and the title bar holds the window buttons of the platform.\

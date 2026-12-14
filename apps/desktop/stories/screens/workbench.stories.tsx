@@ -54,6 +54,7 @@ const meta = {
     (Story, context) => (
       <div style={{ height: '100vh' }}>
         {context.args.platform === 'macos' &&
+          context.args.windowControls &&
           context.args.windowControls !== fullScreenWindowControls && (
             <MacTrafficLights />
           )}
@@ -63,6 +64,7 @@ const meta = {
   ],
   args: {
     platform: 'macos',
+    windowControls,
     projects,
     context: windowContext,
     status,
@@ -102,6 +104,11 @@ export const MacosLight: Story = { globals: { colorScheme: 'light' } }
 /** In full screen, macOS hides the window buttons, and the logo and the title bar take their room. */
 export const MacosFullScreen: Story = {
   args: { windowControls: fullScreenWindowControls },
+}
+
+/** The web UI on macOS has no native window buttons. */
+export const MacosBrowser: Story = {
+  args: { windowControls: undefined },
 }
 
 /** Windows has no native decorations: the title bar holds the caption buttons. */

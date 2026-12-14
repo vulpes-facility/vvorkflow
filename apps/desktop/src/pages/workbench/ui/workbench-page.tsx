@@ -131,7 +131,7 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
     () => windowControls?.watchFullscreen(setFullscreen),
     [windowControls],
   )
-  const windowButtons = platform === 'macos' && !fullscreen
+  const windowButtons = platform === 'macos' && !!windowControls && !fullscreen
   // An explicit tab close asks about its edits. Leaving the workspace
   // instead waits for the backup of every open editor.
   const [closeRequest, setCloseRequest] = useState<CloseRequest>()
@@ -806,7 +806,6 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
   )
   const sideBar = (
     <SideBar
-      platform={platform}
       besideWindowButtons={windowButtons}
       menuBar={docked ? menuBar : undefined}
       focusRequest={focusRequest}
@@ -830,7 +829,6 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
 
   const sideBarDrawer = drawer && (
     <SideBar
-      platform={platform}
       focusRequest={focusRequest}
       open
       withTopStrip={false}
@@ -894,6 +892,7 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
                 >
                   <ActivityBar
                     platform={platform}
+                    showLogo={!windowButtons}
                     activities={views.map((activity) => ({
                       ...activity,
                       shortcut:
