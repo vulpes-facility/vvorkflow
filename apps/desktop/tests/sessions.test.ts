@@ -161,6 +161,43 @@ describe('the session hub', () => {
     expect(sent).toHaveLength(2)
   })
 
+  it('keeps a closing terminal attached until the earlier engine sends its end', async () => {
+    const { requests, sent } = recorder()
+    const hub = new SessionHub(requests)
+    const unsubscribe = hub.session(info).subscribe(terminal().sink)
+    await flush()
+    hub.keepUntilEnd(info.id)
+    unsubscribe()
+    await flush()
+    expect(sent).toEqual([`attach ${info.id}`])
+    const ended: string[] = []
+    hub.onEnd((id) => ended.push(id))
+    hub.receive({
+      event: {
+        event: 'session.ended',
+        params: { session: info.id, exitCode: 0, signal: null },
+      },
+      size: 80,
+    })
+    expect(ended).toEqual([info.id])
+  })
+
+  it('reports an end even before the session list reaches the UI', () => {
+    const { requests, acknowledged } = recorder()
+    const hub = new SessionHub(requests)
+    const ended: string[] = []
+    hub.onEnd((id) => ended.push(id))
+    hub.receive({
+      event: {
+        event: 'session.ended',
+        params: { session: info.id, exitCode: 0, signal: null },
+      },
+      size: 80,
+    })
+    expect(ended).toEqual([info.id])
+    expect(acknowledged).toEqual([80])
+  })
+
   it('ends a terminal whose session ended while no terminal showed it', async () => {
     const { requests, refuse } = recorder()
     refuse(new EngineRequestError('notFound', 'The session ended.'))

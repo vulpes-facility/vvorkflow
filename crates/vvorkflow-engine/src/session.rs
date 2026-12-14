@@ -82,8 +82,16 @@ pub struct Info {
     pub workspace: Option<String>,
 }
 
-/// What waits for one attached client.
+/// A watch can outlive the terminal view that consumes output.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Subscription {
+    Output,
+    OutputAndEndWatch,
+    EndOnly,
+}
+
 struct Queue {
+    subscription: Subscription,
     client: ClientId,
     items: VecDeque<Delivery>,
     bytes: usize,
@@ -111,6 +119,7 @@ pub struct Session {
     shell: String,
     workspace: Option<String>,
     state: Mutex<State>,
+    ended: Condvar,
     input: Arc<Input>,
     master: Mutex<Option<Box<dyn MasterPty + Send>>>,
     stop: port::Stop,
@@ -182,7 +191,12 @@ impl Session {
             return;
         }
         let replies = state.terminal.write(bytes);
-        if state.clients.is_empty() && !replies.is_empty() {
+        if !replies.is_empty()
+            && state
+                .clients
+                .iter()
+                .all(|q| q.subscription == Subscription::EndOnly)
+        {
             let mut queue = lock(&self.input.queue);
             if queue.0.len() + replies.len() <= INPUT_LIMIT {
                 queue.0.extend(replies);
@@ -190,7 +204,7 @@ impl Session {
             }
         }
         for queue in &mut state.clients {
-            if queue.screen {
+            if queue.screen || queue.subscription == Subscription::EndOnly {
                 continue;
             }
             queue.bytes += bytes.len();
@@ -229,9 +243,13 @@ impl Session {
                         .retain(|item| matches!(item, Delivery::Ended(_)));
                     queue.bytes = 0;
                     queue.screen = true;
+                    if queue.subscription == Subscription::EndOnly {
+                        queue.subscription = Subscription::OutputAndEndWatch;
+                    }
                     queue.wake = wake;
                 }
                 None => state.clients.push(Queue {
+                    subscription: Subscription::Output,
                     client,
                     items: VecDeque::new(),
                     bytes: 0,
@@ -241,6 +259,50 @@ impl Session {
             }
         }
         Ok(self.info())
+    }
+
+    /// Keep the end event for a listed session even without a terminal view.
+    /// This client must not take over responses to the shell's queries.
+    pub fn watch_end(&self, client: ClientId, wake: Waker) -> bool {
+        let mut state = lock(&self.state);
+        if state.ended {
+            return false;
+        }
+        if let Some(queue) = state.clients.iter_mut().find(|q| q.client == client) {
+            if queue.subscription == Subscription::Output {
+                queue.subscription = Subscription::OutputAndEndWatch;
+            }
+        } else {
+            state.clients.push(Queue {
+                subscription: Subscription::EndOnly,
+                client,
+                items: VecDeque::new(),
+                bytes: 0,
+                screen: false,
+                wake,
+            });
+        }
+        true
+    }
+
+    /// Drop the screen and output. Return whether an end watch remains.
+    pub fn detach_output(&self, client: ClientId) -> bool {
+        let mut state = lock(&self.state);
+        let Some(index) = state.clients.iter().position(|q| q.client == client) else {
+            return false;
+        };
+        let queue = &mut state.clients[index];
+        if queue.subscription == Subscription::Output {
+            state.clients.remove(index);
+            return false;
+        }
+        queue.subscription = Subscription::EndOnly;
+        queue.screen = false;
+        queue
+            .items
+            .retain(|item| matches!(item, Delivery::Ended(_)));
+        queue.bytes = 0;
+        true
     }
 
     /// Removes a client. The session continues.
@@ -315,7 +377,7 @@ impl Session {
         }
         state.terminal.resize(columns, rows);
         for queue in &mut state.clients {
-            if !queue.screen {
+            if !queue.screen && queue.subscription != Subscription::EndOnly {
                 queue.items.push_back(Delivery::Resized { columns, rows });
                 (queue.wake)();
             }
@@ -329,15 +391,21 @@ impl Session {
     pub fn kill(self: &Arc<Self>) {
         self.hang_up();
         let session = Arc::clone(self);
+        let deadline = Instant::now() + KILL_TIME;
         std::thread::spawn(move || {
-            let deadline = Instant::now() + KILL_TIME;
-            while Instant::now() < deadline {
-                if lock(&session.state).ended {
-                    return;
-                }
-                std::thread::sleep(Duration::from_millis(50));
+            let state = lock(&session.state);
+            let (state, _) = session
+                .ended
+                .wait_timeout_while(
+                    state,
+                    deadline.saturating_duration_since(Instant::now()),
+                    |state| !state.ended,
+                )
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            if !state.ended {
+                drop(state);
+                session.force();
             }
-            session.force();
         });
     }
 
@@ -415,6 +483,7 @@ impl Session {
         {
             let mut state = lock(&self.state);
             state.ended = true;
+            self.ended.notify_all();
             for queue in &mut state.clients {
                 queue.items.push_back(Delivery::Ended(exit));
                 (queue.wake)();
@@ -453,6 +522,28 @@ fn new_id(counter: u64) -> String {
 }
 
 impl Sessions {
+    /// Reserve a non-forced shutdown. A concurrent start must either finish
+    /// before this check or see the closed gate before it spawns a shell.
+    pub fn close_if_idle(&self) -> Result<(), EngineError> {
+        let mut closed = self.closed.try_lock().map_err(|_| {
+            refused(
+                ErrorCode::FailedPrecondition,
+                "The engine is starting or stopping a session.",
+            )
+        })?;
+        let count = self.count();
+        if count > 0 {
+            return Err(refused(
+                ErrorCode::FailedPrecondition,
+                format!(
+                    "The engine has {count} terminal sessions: close them, or stop the engine and end them."
+                ),
+            ));
+        }
+        *closed = true;
+        Ok(())
+    }
+
     /// The number of the sessions whose shell did not end. A session that
     /// ended does not count, also while it closes its pseudo-terminal, which
     /// takes a moment on Windows: a client that got its end never finds it.
@@ -496,7 +587,8 @@ impl Sessions {
         workspace: Option<String>,
     ) -> Result<Info, EngineError> {
         check_size(columns, rows)?;
-        if *lock(&self.closed) {
+        let closed = lock(&self.closed);
+        if *closed {
             return Err(refused(ErrorCode::FailedPrecondition, "The engine stops."));
         }
         if self.count() >= MAX_SESSIONS {
@@ -551,6 +643,7 @@ impl Sessions {
             folder: folder.display().to_string(),
             shell: name,
             workspace,
+            ended: Condvar::new(),
             state: Mutex::new(State {
                 terminal: Terminal::new(columns, rows),
                 clients: Vec::new(),
@@ -569,6 +662,7 @@ impl Sessions {
         });
         let info = session.info();
         lock(&self.list).push(Arc::clone(&session));
+        drop(closed);
 
         // The reader: it never waits for a client.
         let (drained, drain) = mpsc::channel::<()>();

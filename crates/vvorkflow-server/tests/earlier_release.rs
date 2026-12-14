@@ -223,7 +223,7 @@ async fn the_session_of_an_engine_of_an_earlier_release_stays_until_it_ends() {
     router.stream(move |bytes| {
         let _ = sink.send(bytes);
     });
-    let list = || Request::ListSessions(ListSessions {});
+    let list = || Request::ListSessions(ListSessions::default());
     let active = router.request(list()).await.unwrap();
     assert_eq!(ids(&active), [old.as_str()]);
     if protocol >= 5 {
@@ -268,13 +268,13 @@ async fn the_session_of_an_engine_of_an_earlier_release_stays_until_it_ends() {
         .await
         .unwrap();
     ended(&mut stream, &old).await;
-    assert_eq!(ids(&router.request(list()).await.unwrap()), [new.as_str()]);
     let deadline = Instant::now() + Duration::from_secs(10);
     while earlier.0.try_wait().unwrap().is_none() {
         assert!(Instant::now() < deadline, "the earlier engine stops");
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
 
+    assert_eq!(ids(&router.request(list()).await.unwrap()), [new.as_str()]);
     router
         .request(Request::Shutdown(Shutdown { force: Some(true) }))
         .await

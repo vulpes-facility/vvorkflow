@@ -414,7 +414,16 @@
     },
     "list_sessions": {
       "description": "Lists the terminal sessions.",
-      "type": "object"
+      "type": "object",
+      "properties": {
+        "watchEnds": {
+          "description": "Keep receiving session.ended for each listed session after detach.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        }
+      }
     },
     "open_folder": {
       "description": "Opens a folder: a git repository, or a plain folder.\nThe engine adds the folder, and each worktree of its repository, to the\nroots that later requests can reach (core value 6).",
@@ -888,7 +897,16 @@
             },
             "params": {
               "description": "Lists the terminal sessions.",
-              "type": "object"
+              "type": "object",
+              "properties": {
+                "watchEnds": {
+                  "description": "Keep receiving session.ended for each listed session after detach.",
+                  "type": [
+                    "boolean",
+                    "null"
+                  ]
+                }
+              }
             }
           },
           "required": [

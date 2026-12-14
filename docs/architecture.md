@@ -279,7 +279,12 @@ app core ──► engine of its own version: projects, files, watches, workspac
 4. To an engine of another version, the app core sends only the session requests of rule 6 and `shutdown`.\
    It never starts a session there, and never opens a folder, a file, or a workspace there.
 5. When an engine of another version has no session, the app core sends it `shutdown` without `force`, on a connection of its own, before `hello`, and closes its connection to it.\
-   That engine refuses the `shutdown` when it has a session again, for example from an app of its own version.
+   The last `session.ended` event triggers the check without a timer or a new request from the web UI.\
+   That engine refuses the `shutdown` when it has a session again, for example from an app of its own version.\
+   After a refusal the router requests the live sessions once to watch their ends.\
+   With protocol 4 or 5, only attached sessions report their end.\
+   The app keeps an attached terminal connected after a successful kill until its shell ends.\
+   If a detached session ends silently on such an engine, the next session list detects its end.
 6. The session requests keep their shape from protocol 4: `session.list`, `session.attach`, `session.detach`, `session.write`, `session.resize`, and `session.kill`, with their params and their results, the binary frames, and the events `session.resized` and `session.ended`.\
    A later protocol MAY add a request or an optional field, and MUST NOT change or remove one, so that an app can use the sessions of an engine of an earlier version.
 7. For the web UI, the app core is one engine:
@@ -397,7 +402,11 @@ close tab (after a question) / end of the shell ──► the session ends
    The writer of the connection sends the answers before the frames that are ready at the same time, so that the answer of a request comes before the frames that it causes.\
    `session.attach` on an attached session asks for the screen again.\
    A session that ended answers `notFound`, and sends nothing.
-2. `session.detach`, and the end of the connection, remove the client; the session continues.
+2. `session.detach` stops the screen and output for this client.\
+   From protocol 6, the router sets `watchEnds` to true in `session.list` for other local engine versions.\
+   Each listed session sends the connection one `session.ended` even if the terminal never attaches or detaches before it ends.\
+   An end watch alone receives no output and leaves terminal queries to the engine.\
+   Closing the connection removes the watch and the session continues.
 3. Terminal output is a binary frame.\
    Byte 0 is the kind, and bytes 1 to 16 are the session id.\
    Kind 0 is output: the other bytes are the next bytes of the program.\
@@ -427,7 +436,8 @@ close tab (after a question) / end of the shell ──► the session ends
    After it, each attached client gets the event `session.ended` once, with the exit code (a number from 0 to 4,294,967,295, or none) and the signal that ended the shell (a number, or none; always none on Windows), and no frame of that session after it.\
    Then the engine removes the session and closes the pseudo-terminal, also while a job that outlives the shell keeps it open: the engine stops the read and the write of the pseudo-terminal, and the jobs that are left get the hangup of their terminal, as when the user closes a terminal window.
 9. `session.kill` does what the close of a terminal window does: the engine sends SIGHUP to the shell and to the foreground job, and closes the pseudo-terminal when the shell ends.\
-   After 3 seconds, it sends SIGKILL to the shell and to the foreground job that still run.\
+   A condition variable wakes the waiting thread when the session ends.\
+   If the session is still running at the 3-second deadline, the engine sends SIGKILL to the shell and the foreground job.\
    On Windows, it closes the ConPTY, which ends the programs in it; the read of the output continues on its own thread until the end.\
    Known limit: a program that left the terminal, or a background job that ignores SIGHUP, can continue.
 

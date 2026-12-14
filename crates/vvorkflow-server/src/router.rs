@@ -31,15 +31,17 @@ pub struct EngineRouter {
     /// The endpoint of the own engine, whose folder holds the endpoints of the
     /// other versions. A remote engine has none.
     endpoint: Option<Endpoint>,
-    /// The engines of other versions that have sessions, by the name of their
-    /// endpoints.
-    others: tokio::sync::Mutex<Vec<(String, EngineClient)>>,
+    routes: Arc<Routes>,
     /// The engines of other versions that take no protocol version of this
     /// app, such as an engine of a later version, which keep their sessions.
     ignored: Mutex<HashSet<String>>,
-    /// The engine of each session that the router listed or started.
-    owners: Mutex<HashMap<String, Owner>>,
     flow: Arc<Flow>,
+}
+
+#[derive(Default)]
+struct Routes {
+    others: tokio::sync::Mutex<Vec<(String, EngineClient)>>,
+    owners: Mutex<HashMap<String, Owner>>,
 }
 
 impl EngineRouter {
@@ -54,9 +56,8 @@ impl EngineRouter {
         EngineRouter {
             own: EngineClient::new(endpoint.clone(), program).sharing(Arc::clone(&flow)),
             endpoint: Some(endpoint),
-            others: tokio::sync::Mutex::default(),
+            routes: Arc::default(),
             ignored: Mutex::default(),
-            owners: Mutex::default(),
             flow,
         }
     }
@@ -68,9 +69,8 @@ impl EngineRouter {
         EngineRouter {
             own: EngineClient::remote(address, token).sharing(Arc::clone(&flow)),
             endpoint: None,
-            others: tokio::sync::Mutex::default(),
+            routes: Arc::default(),
             ignored: Mutex::default(),
-            owners: Mutex::default(),
             flow,
         }
     }
@@ -114,7 +114,7 @@ impl EngineRouter {
             Request::CreateSession(_) => {
                 let created = self.own.request(request).await?;
                 if let Some(id) = created["id"].as_str() {
-                    self.owners().insert(id.to_owned(), Owner::Own);
+                    self.routes.owners().insert(id.to_owned(), Owner::Own);
                 }
                 return Ok(created);
             }
@@ -127,18 +127,22 @@ impl EngineRouter {
         };
         // A session that the router does not know yet can be on an engine of
         // another version: the list tells.
-        let known = self.owners().get(&session).cloned();
+        let known = self.routes.owners().get(&session).cloned();
         let owner = match known {
             Some(owner) => owner,
             None => {
                 self.list_sessions().await?;
-                self.owners().get(&session).cloned().unwrap_or(Owner::Own)
+                self.routes
+                    .owners()
+                    .get(&session)
+                    .cloned()
+                    .unwrap_or(Owner::Own)
             }
         };
         let Owner::Other(name) = owner else {
             return self.own.request(request).await;
         };
-        let others = self.others.lock().await;
+        let others = self.routes.others.lock().await;
         match others.iter().find(|(other, _)| *other == name) {
             Some((_, client)) => client.request(request).await,
             None => self.own.request(request).await,
@@ -151,8 +155,10 @@ impl EngineRouter {
     async fn list_sessions(&self) -> Result<Value, EngineError> {
         let mut sessions = Vec::new();
         let mut owners = HashMap::new();
+        // Serialize list updates with end events. A session can end while
+        // its list response is still on the way.
+        let mut others = self.routes.others.lock().await;
         if let Some(endpoint) = &self.endpoint {
-            let mut others = self.others.lock().await;
             for found in endpoint.others().unwrap_or_default() {
                 let name = found.name().to_owned();
                 let known = others.iter().any(|(other, _)| *other == name)
@@ -160,7 +166,17 @@ impl EngineRouter {
                 if known {
                     continue;
                 }
-                let client = EngineClient::other(found, Arc::clone(&self.flow));
+                let routes = Arc::downgrade(&self.routes);
+                let source = name.clone();
+                let on_end = Arc::new(move |session| {
+                    // Never wait for the router lock in the socket reader:
+                    // it may be reading the answer that releases that lock.
+                    if let Some(routes) = routes.upgrade() {
+                        let source = source.clone();
+                        tokio::spawn(async move { routes.ended(source, session).await });
+                    }
+                });
+                let client = EngineClient::other(found, Arc::clone(&self.flow), on_end);
                 match client.reach().await {
                     Reach::Ready => others.push((name, client)),
                     Reach::NoProtocol => {
@@ -173,7 +189,7 @@ impl EngineRouter {
             }
             let mut kept = Vec::new();
             for (name, client) in others.drain(..) {
-                let listed = client.request(Request::ListSessions(ListSessions {})).await;
+                let listed = client.request(watch_sessions()).await;
                 match listed {
                     Ok(Value::Array(list)) if !list.is_empty() => {
                         for session in &list {
@@ -200,7 +216,7 @@ impl EngineRouter {
         }
         let own = self
             .own
-            .request(Request::ListSessions(ListSessions {}))
+            .request(Request::ListSessions(ListSessions::default()))
             .await?;
         let Value::Array(own) = own else {
             return Ok(own);
@@ -219,19 +235,63 @@ impl EngineRouter {
             owners.insert((*id).to_owned(), Owner::Own);
         }
         sessions.extend(own.iter().cloned());
-        *self.owners() = owners;
+        *self.routes.owners() = owners;
         Ok(Value::Array(sessions))
-    }
-
-    fn owners(&self) -> std::sync::MutexGuard<'_, HashMap<String, Owner>> {
-        self.owners
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 
     fn ignored(&self) -> std::sync::MutexGuard<'_, HashSet<String>> {
         self.ignored
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+}
+
+fn watch_sessions() -> Request {
+    Request::ListSessions(ListSessions {
+        watch_ends: Some(true),
+    })
+}
+
+impl Routes {
+    fn owners(&self) -> std::sync::MutexGuard<'_, HashMap<String, Owner>> {
+        self.owners
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    /// The last observed end can retire this engine without a new UI
+    /// request. Never let a stale event stop a different session's engine.
+    async fn ended(&self, name: String, session: String) {
+        let mut others = self.others.lock().await;
+        let Some(index) = others.iter().position(|(other, _)| *other == name) else {
+            return;
+        };
+        {
+            let mut owners = self.owners();
+            let owner = Owner::Other(name.clone());
+            if owners.get(&session) != Some(&owner) {
+                return;
+            }
+            owners.remove(&session);
+            if owners.values().any(|value| *value == owner) {
+                return;
+            }
+        }
+        // Another app may have opened a session since the last list.
+        // Only the engine can decide whether it is safe to stop.
+        let client = &others[index].1;
+        client.close_quietly().await;
+        if client.stop_when_idle().await {
+            others.remove(index);
+        } else if let Ok(Value::Array(live)) = client.request(watch_sessions()).await {
+            // A refused shutdown can reveal sessions that another app
+            // started. Watch them once, without a periodic list request.
+            let mut owners = self.owners();
+            for id in live.iter().filter_map(|item| item["id"].as_str()) {
+                owners
+                    .entry(id.to_owned())
+                    .or_insert_with(|| Owner::Other(name.clone()));
+            }
+        }
     }
 }

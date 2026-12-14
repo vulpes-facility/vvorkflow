@@ -336,7 +336,25 @@ export const protocol = z.object({
     .record(z.string(), z.any())
     .describe('Lists the recent workspaces of the engine.'),
   list_sessions: z
-    .record(z.string(), z.any())
+    .object({
+      watchEnds: z
+        .union([
+          z
+            .boolean()
+            .describe(
+              'Keep receiving session.ended for each listed session after detach.',
+            ),
+          z
+            .null()
+            .describe(
+              'Keep receiving session.ended for each listed session after detach.',
+            ),
+        ])
+        .describe(
+          'Keep receiving session.ended for each listed session after detach.',
+        )
+        .optional(),
+    })
     .describe('Lists the terminal sessions.'),
   open_folder: z
     .object({
@@ -674,7 +692,25 @@ export const protocol = z.object({
           .object({
             method: z.literal('session.list'),
             params: z
-              .record(z.string(), z.any())
+              .object({
+                watchEnds: z
+                  .union([
+                    z
+                      .boolean()
+                      .describe(
+                        'Keep receiving session.ended for each listed session after detach.',
+                      ),
+                    z
+                      .null()
+                      .describe(
+                        'Keep receiving session.ended for each listed session after detach.',
+                      ),
+                  ])
+                  .describe(
+                    'Keep receiving session.ended for each listed session after detach.',
+                  )
+                  .optional(),
+              })
               .describe('Lists the terminal sessions.'),
           })
           .describe(

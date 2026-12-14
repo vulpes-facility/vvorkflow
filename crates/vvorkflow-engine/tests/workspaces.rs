@@ -263,7 +263,7 @@ fn a_session_keeps_the_key_of_its_workspace() {
         })
         .unwrap();
     assert_eq!(created.workspace, Some(key.clone()));
-    let listed = place.engine.list_sessions(ListSessions {});
+    let listed = place.engine.list_sessions(ListSessions::default());
     assert_eq!(listed[0].workspace, Some(key));
     place.engine.sessions().get(&created.id).unwrap().kill();
 }

@@ -372,9 +372,13 @@ pub struct TerminalProfile {
 }
 
 /// Lists the terminal sessions.
-#[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
-pub struct ListSessions {}
+pub struct ListSessions {
+    /// Keep receiving session.ended for each listed session after detach.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub watch_ends: Option<bool>,
+}
 
 /// Names a terminal session.
 #[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]

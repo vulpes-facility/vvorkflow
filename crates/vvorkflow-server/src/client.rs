@@ -63,6 +63,7 @@ const MAX_ENGINE_MESSAGE: usize = 33 * 1024 * 1024;
 
 /// Where the client passes each event and each binary frame on: the web UI.
 type Sink = Arc<dyn Fn(Vec<u8>) + Send + Sync>;
+type OnEnd = Arc<dyn Fn(String) + Send + Sync>;
 
 /// The stream to the web UI, and the bytes on it that the web UI did not
 /// take yet. The clients of a router share one.
@@ -202,7 +203,7 @@ enum Target {
     },
     /// The engine of another version on this computer, which the client
     /// never starts, and uses only for its sessions.
-    Other { endpoint: Endpoint },
+    Other { endpoint: Endpoint, on_end: OnEnd },
     /// A remote engine, at the address where an SSH tunnel starts.
     Remote { address: String, token: Token },
 }
@@ -269,8 +270,8 @@ impl EngineClient {
     /// `hello` with each protocol version of this client down to
     /// [`FIRST_SESSION_PROTOCOL`], and passes its events and frames on to
     /// `flow`.
-    pub(crate) fn other(endpoint: Endpoint, flow: Arc<Flow>) -> EngineClient {
-        EngineClient::to(Target::Other { endpoint }, flow)
+    pub(crate) fn other(endpoint: Endpoint, flow: Arc<Flow>, on_end: OnEnd) -> EngineClient {
+        EngineClient::to(Target::Other { endpoint, on_end }, flow)
     }
 
     /// The same client, with the stream `flow` of a router.
@@ -435,7 +436,7 @@ impl EngineClient {
                     ),
                 });
             }
-            Target::Other { endpoint } => {
+            Target::Other { endpoint, .. } => {
                 return self.open().await.map_err(|refusal| match refusal {
                     Refused::Failed(error) => error,
                     Refused::Absent => refused(format!("The engine {} stopped.", endpoint.name())),
@@ -510,7 +511,11 @@ impl EngineClient {
 
     async fn greet(&self) -> Result<Connection, Refused> {
         let socket = self.say_hello().await?;
-        Ok(Connection::run(socket, Arc::clone(&self.flow)))
+        let on_end = match &self.target {
+            Target::Other { on_end, .. } => Some(Arc::clone(on_end)),
+            _ => None,
+        };
+        Ok(Connection::run(socket, Arc::clone(&self.flow), on_end))
     }
 
     /// Connects, and says `hello`: the socket of an engine that takes a
@@ -560,7 +565,7 @@ impl EngineClient {
             _ => Refused::Failed(lost(error)),
         };
         let (stream, request): (Box<dyn Transport>, _) = match &self.target {
-            Target::Local { endpoint, .. } | Target::Other { endpoint } => {
+            Target::Local { endpoint, .. } | Target::Other { endpoint, .. } => {
                 let stream = endpoint.connect().await.map_err(absent)?;
                 (Box::new(stream), "ws://localhost/".into_client_request())
             }
@@ -737,7 +742,7 @@ impl Connection {
     }
 
     /// Starts the writer and the reader of an open socket.
-    fn run(socket: Socket, flow: Arc<Flow>) -> Connection {
+    fn run(socket: Socket, flow: Arc<Flow>, on_end: Option<OnEnd>) -> Connection {
         let (mut sink, mut source) = socket.split();
         let (outbox, mut queue) = mpsc::channel::<Message>(64);
         let pending: Pending = Arc::default();
@@ -789,8 +794,11 @@ impl Connection {
                 // event does not speak the protocol: its connection ends, so
                 // that no request waits for an answer that cannot come.
                 let Ok(answer) = serde_json::from_str::<ServerMessage<Value>>(&text) else {
-                    if serde_json::from_str::<Event>(&text).is_ok() {
+                    if let Ok(event) = serde_json::from_str::<Event>(&text) {
                         ending.pass(text.as_bytes().to_vec());
+                        if let (Some(notify), Event::SessionEnded(ended)) = (&on_end, event) {
+                            notify(ended.session);
+                        }
                         continue;
                     }
                     break;

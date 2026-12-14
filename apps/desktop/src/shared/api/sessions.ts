@@ -68,6 +68,7 @@ interface Entry {
   sinks: Set<TerminalSink>
   /** The requests of the session, one after the other, in the order of the user. */
   queue: Promise<void>
+  ending: boolean
   ended: boolean
 }
 
@@ -116,6 +117,7 @@ export class SessionHub {
     const entry: Entry = {
       sinks: new Set(),
       queue: Promise.resolve(),
+      ending: false,
       ended: false,
       session: {
         id,
@@ -126,7 +128,7 @@ export class SessionHub {
           if (entry.sinks.size === 1 && !entry.ended) this.attach(entry)
           return () => {
             entry.sinks.delete(sink)
-            if (entry.sinks.size === 0 && !entry.ended)
+            if (entry.sinks.size === 0 && !entry.ending && !entry.ended)
               this.enqueue(entry, () => this.requests.detach(id))
           }
         },
@@ -142,6 +144,13 @@ export class SessionHub {
     }
     this.entries.set(id, entry)
     return entry.session
+  }
+
+  /** A successful kill can close the tab before the shell actually exits.
+   * Older engines send the end only while the session is attached. */
+  keepUntilEnd(id: string) {
+    const entry = this.entries.get(id)
+    if (entry) entry.ending = true
   }
 
   /** Takes one message of the stream. */
@@ -204,9 +213,12 @@ export class SessionHub {
 
   private end(session: string, code: number | null, signal: number | null) {
     const entry = this.entries.get(session)
-    if (!entry || entry.ended) return
-    entry.ended = true
-    for (const sink of entry.sinks) sink.end(code, signal)
+    if (entry?.ended) return
+    // The engine may report an end before the list of a workspace arrives.
+    if (entry) {
+      entry.ended = true
+      for (const sink of entry.sinks) sink.end(code, signal)
+    }
     for (const listener of this.endListeners) listener(session)
   }
 
