@@ -43,6 +43,14 @@ pub enum Request {
     /// Answers each [`ChangedPath`] of the worktree.
     #[serde(rename = "git.status")]
     ReadStatus(ReadStatus),
+    #[serde(rename = "git.state")]
+    GitState(WorktreeRef),
+    #[serde(rename = "git.update")]
+    GitUpdate(GitUpdate),
+    #[serde(rename = "git.patch")]
+    GitPatch(GitPatch),
+    #[serde(rename = "git.blame")]
+    GitBlame(GitBlame),
     /// Starts a terminal session. Answers its [`SessionInfo`].
     #[serde(rename = "session.create")]
     CreateSession(CreateSession),
@@ -164,6 +172,9 @@ pub enum Response {
     Entries(Vec<DirectoryEntry>),
     Entry(ResolvedEntry),
     Status(Vec<ChangedPath>),
+    Git(GitState),
+    Patch(Patch),
+    Blame(Attribution),
     Session(SessionInfo),
     Sessions(Vec<SessionInfo>),
     Profiles(Vec<TerminalProfile>),
@@ -742,6 +753,76 @@ pub struct RenameEntry {
     pub to: String,
 }
 
+/// A snapshot of HEAD and the two columns of git status.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct GitState {
+    pub revision: String,
+    pub branch: String,
+    pub head: String,
+    pub branches: Vec<String>,
+    pub changes: Vec<GitChange>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct GitChange {
+    pub path: String,
+    pub index: String,
+    pub working: String,
+}
+
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub enum GitAction {
+    Stage,
+    Unstage,
+    Commit,
+    CreateBranch,
+    SwitchBranch,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
+pub struct GitUpdate {
+    pub worktree: String,
+    pub action: GitAction,
+    /// One path, a commit message, or a branch name.
+    pub value: String,
+    pub expected: String,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
+pub struct GitPatch {
+    pub worktree: String,
+    pub path: String,
+    pub staged: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct Patch {
+    pub patch: String,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
+pub struct GitBlame {
+    pub worktree: String,
+    pub path: String,
+    pub line: u32,
+    pub version: String,
+    /// Only send the live buffer if the editor has unsaved changes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub contents: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct Attribution {
+    pub author: String,
+    pub time: i64,
+    /// Empty for a line that has no commit.
+    pub commit: String,
+    pub summary: String,
+    pub branch: String,
+    pub contains: Vec<String>,
+}
+
 /// The paths relative to one open worktree.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct FileList {
@@ -886,6 +967,12 @@ pub fn schema() -> schemars::Schema {
         resolve_entry: ResolveEntry,
         resolved_entry: ResolvedEntry,
         read_status: ReadStatus,
+        git_state: GitState,
+        git_update: GitUpdate,
+        git_patch: GitPatch,
+        patch: Patch,
+        git_blame: GitBlame,
+        attribution: Attribution,
         changed_path: ChangedPath,
         create_session: CreateSession,
         list_sessions: ListSessions,

@@ -1,5 +1,7 @@
 import { TabActions, isMarkdown } from '../../model/tab-actions'
-import { EditorState, StateEffect } from '@codemirror/state'
+import { lineBlame, type BlameTarget } from './line-blame'
+import { ChangesContext } from '../../model/changes'
+import { Compartment, EditorState, StateEffect } from '@codemirror/state'
 import { EditorView } from '@codemirror/view'
 import {
   useContext,
@@ -47,6 +49,7 @@ export interface EditorHandle {
 
 /** The props of the code editor. */
 export interface CodeEditorProps {
+  blame?: BlameTarget
   language?: string
   documentId?: string
   memory?: EditorMemory
@@ -96,6 +99,7 @@ export const editorHint =
  * - A new `text` from the disk never discards unsaved edits (see `version`).
  */
 export function CodeEditor({
+  blame,
   path,
   text,
   version,
@@ -109,6 +113,9 @@ export function CodeEditor({
   onSave,
   ref,
 }: CodeEditorProps) {
+  const [blameSlot] = useState(() => new Compartment())
+  const { git, panel, worktree } = blame ?? {}
+  const changes = useContext(ChangesContext)
   const { documents } = useContext(TabActions)
   const initialMemory = useRef(memory)
   const host = useRef<HTMLDivElement>(null)
@@ -164,9 +171,12 @@ export function CodeEditor({
       parent: element,
       state: EditorState.create({
         doc: current.document(),
-        extensions: editorExtensions(parts, first.platform, hooks.current, {
-          separator: current.separator,
-        }),
+        extensions: [
+          blameSlot.of([]),
+          editorExtensions(parts, first.platform, hooks.current, {
+            separator: current.separator,
+          }),
+        ],
       }),
     })
     view.current = created
@@ -208,7 +218,20 @@ export function CodeEditor({
       created.destroy()
       view.current = null
     }
-  }, [documents, documentId])
+  }, [documents, documentId, blameSlot])
+
+  useEffect(() => {
+    const target = view.current
+    if (!target) return
+    const plugin =
+      git && panel && worktree
+        ? lineBlame({ git, panel, worktree }, path, changes, () => ({
+            version: latest.current.version,
+            contents: session.current.draft(target)?.text,
+          }))
+        : []
+    target.dispatch({ effects: blameSlot.reconfigure(plugin) })
+  }, [blameSlot, git, panel, worktree, path, changes, documents, documentId])
 
   // The platform changes the keys. The content, the selection, and the history stay.
   useEffect(() => {

@@ -9,6 +9,7 @@ import { useQuery } from '@tanstack/react-query'
 import {
   Download,
   FolderOpen,
+  GitBranch,
   Keyboard,
   Laptop,
   Search,
@@ -69,6 +70,7 @@ import { ExplorerView } from './explorer/explorer-view'
 import { SideBar } from './side-bar/side-bar'
 import { NameDialog } from './name-dialog/name-dialog'
 import { EnginesDialog } from './engines/engines-dialog'
+import { SourceControl } from './source-control/source-control'
 import { SearchView } from './search/search-view'
 import { CommandPalette } from './command-palette/command-palette'
 import { COMMAND_PALETTE_SHORTCUT } from '../model/commands'
@@ -678,11 +680,15 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
     views.find((candidate) => candidate.id === view) ?? views[0]
   const explorer = props.explorer
   const hasTree = Boolean(explorer) && (repositories?.length ?? 0) > 0
+  const gitTrees = (repositories ?? []).flatMap((repo) =>
+    repo.git ? repo.worktrees : [],
+  )
   const searchText = hasTree ? explorer?.searchText : undefined
   // A tree and the search take the focus themselves, so their scroll area is
   // not a second tab stop.
   const contentFocusable = !(
     (view === 'explorer' && hasTree) ||
+    (view === 'source-control' && gitTrees.length && props.git) ||
     (view === 'search' && searchText)
   )
   useFocusRescue(root, { sideBarOpen, drawer, view, contentFocusable })
@@ -737,6 +743,31 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
               </Button>
             )}
           </EmptyState>
+        ))}
+      {view === 'source-control' &&
+        (props.git && gitTrees.length > 0 ? (
+          <SourceControl
+            key={scope}
+            source={props.git}
+            trees={gitTrees}
+            active={code?.worktree}
+            dirty={(tree, path) =>
+              !!editor.current?.panels.some(
+                (panel) =>
+                  panel.params?.worktree === tree &&
+                  (!path || panel.params.path === path) &&
+                  guard.has(panel.id),
+              )
+            }
+            open={(tree, path) => {
+              if (editor.current) {
+                if (drawer) setSideBarOpen(false)
+                openFile(editor.current, tree, path)
+              }
+            }}
+          />
+        ) : (
+          <EmptyState icon={GitBranch} title="No Git repository open" />
         ))}
       {view === 'search' &&
         (searchText ? (
@@ -863,7 +894,11 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
                 >
                   <ActivityBar
                     platform={platform}
-                    activities={[...views]}
+                    activities={views.map((activity) => ({
+                      ...activity,
+                      shortcut:
+                        hotkeys?.['show-' + activity.id] ?? activity.shortcut,
+                    }))}
                     activeId={view}
                     open={sideBarOpen}
                     onSelect={(id) => selectView(id as typeof view)}

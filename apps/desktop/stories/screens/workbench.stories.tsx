@@ -6,6 +6,7 @@ import { MacTrafficLights } from '../../fixtures/mac-traffic-lights'
 import { expandedPaths, repositories } from '../../fixtures/repositories'
 import { fileRepositories, sampleFiles } from '../../fixtures/files'
 import { sampleEngines, sampleEngineList } from '../../fixtures/engines'
+import { sampleGit } from '../../fixtures/git'
 import { sampleSettings } from '../../fixtures/settings'
 import { sampleBrowser } from '../../fixtures/browser'
 import { sampleUpdates } from '../../fixtures/updates'
@@ -269,6 +270,12 @@ export const Files: Story = {
  * types, in the sample files.
  */
 export const Search: Story = { ...Files }
+
+export const QuickOpen: Story = { ...Files }
+export const SourceControl: Story = {
+  ...Files,
+  args: { ...Files.args, git: sampleGit() },
+}
 
 /** The same view in the light theme. */
 export const SearchLight: Story = {

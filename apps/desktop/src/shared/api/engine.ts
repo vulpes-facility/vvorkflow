@@ -26,6 +26,10 @@ export const methods = {
     params: types.list_directory,
     result: types.directory_entry.array(),
   },
+  'git.state': { params: types.worktree_ref, result: types.git_state },
+  'git.update': { params: types.git_update, result: types.done },
+  'git.patch': { params: types.git_patch, result: types.patch },
+  'git.blame': { params: types.git_blame, result: types.attribution },
   'git.status': {
     params: types.read_status,
     result: types.changed_path.array(),
@@ -805,4 +809,28 @@ export async function resizeSession(
 /** Ends a session, as the close of a terminal window does. */
 export async function killSession(session: string): Promise<void> {
   await request('session.kill', { session })
+}
+
+export type GitState = z.infer<typeof types.git_state>
+export type GitAction = z.infer<typeof types.git_update>['action']
+export type Attribution = z.infer<typeof types.attribution>
+export const gitSource = {
+  state: (worktree: string) => request('git.state', { worktree }),
+  update: async (
+    worktree: string,
+    action: GitAction,
+    value: string,
+    expected: string,
+  ) => {
+    await request('git.update', { worktree, action, value, expected })
+  },
+  patch: async (worktree: string, path: string, staged: boolean) =>
+    (await request('git.patch', { worktree, path, staged })).patch,
+  blame: (
+    worktree: string,
+    path: string,
+    line: number,
+    version: string,
+    contents?: string,
+  ) => request('git.blame', { worktree, path, line, version, contents }),
 }

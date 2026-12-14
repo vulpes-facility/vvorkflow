@@ -157,6 +157,14 @@ export function FilePanel({
     )
   return (
     <FileView
+      git={
+        props.repositories?.some(
+          (repo) =>
+            repo.git && repo.worktrees.some((tree) => tree.path === worktree),
+        )
+          ? props.git
+          : undefined
+      }
       language={languageOf(params.path, props.associations, params.language)}
       source={props.files}
       worktree={params.worktree}

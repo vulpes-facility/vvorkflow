@@ -100,7 +100,7 @@ pub fn worktrees(top: &Path) -> Result<Vec<(PathBuf, Option<String>)>, EngineErr
 
 /// Git with the git directory and the worktree of an opened folder, so that
 /// it does not look for a repository on its own.
-fn in_worktree(git_dir: &Path, worktree: &Path) -> Command {
+pub(crate) fn in_worktree(git_dir: &Path, worktree: &Path) -> Command {
     let mut command = Command::new("git");
     command
         .arg("--git-dir")

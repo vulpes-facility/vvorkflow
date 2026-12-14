@@ -19,6 +19,7 @@ export type {
   ExplorerSource,
   GitStatus,
 } from './model/explorer'
+export type { GitSource } from './model/source-control'
 export type { FileSource, FileText, WriteAnswer } from './model/files'
 export type { ChangeSource } from './model/changes'
 export type { Bounds, BrowserSource } from './model/browser'

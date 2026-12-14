@@ -1,4 +1,4 @@
-import { Files, Search, type LucideIcon } from 'lucide-react'
+import { Files, GitBranch, Search, type LucideIcon } from 'lucide-react'
 
 /** One view of the side bar, which the activity bar selects. */
 export interface Activity {
@@ -21,6 +21,12 @@ export const views = [
     shortcut: EXPLORER_SHORTCUT,
   },
   { id: 'search', label: 'Search', icon: Search, shortcut: 'mod+shift+f' },
+  {
+    id: 'source-control',
+    label: 'Source Control',
+    icon: GitBranch,
+    shortcut: 'ctrl+shift+g',
+  },
 ] as const satisfies readonly Activity[]
 
 export type ViewId = (typeof views)[number]['id']

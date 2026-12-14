@@ -12,6 +12,7 @@ mod locale;
 mod profiles;
 mod search;
 pub mod session;
+mod source_control;
 pub mod terminal;
 pub mod watch;
 mod workspaces;
@@ -187,6 +188,10 @@ impl Engine {
                 return self.inside_projects(&folder, &open.path);
             }
             Request::ListDirectory(ListDirectory { worktree, .. })
+            | Request::GitState(WorktreeRef { worktree })
+            | Request::GitUpdate(vvorkflow_protocol::GitUpdate { worktree, .. })
+            | Request::GitPatch(vvorkflow_protocol::GitPatch { worktree, .. })
+            | Request::GitBlame(vvorkflow_protocol::GitBlame { worktree, .. })
             | Request::ReadStatus(ReadStatus { worktree })
             | Request::ReadFile(ReadFile { worktree, .. })
             | Request::WriteFile(WriteFile { worktree, .. })
@@ -271,6 +276,13 @@ impl Engine {
             Request::OpenFolder(open) => Response::Repository(self.open_folder(open)?),
             Request::ListDirectory(list) => Response::Entries(self.list_directory(list)?),
             Request::ResolveEntry(entry) => Response::Entry(self.resolve_entry(entry)?),
+            Request::GitState(tree) => Response::Git(self.git_state(&tree.worktree)?),
+            Request::GitUpdate(edit) => {
+                self.git_update(edit)?;
+                Response::Done(Done {})
+            }
+            Request::GitPatch(patch) => Response::Patch(self.git_patch(patch)?),
+            Request::GitBlame(blame) => Response::Blame(self.git_blame(blame)?),
             Request::ReadStatus(read) => Response::Status(self.read_status(read)?),
             Request::CreateSession(create) => Response::Session(self.create_session(create)?),
             Request::ListSessions(list) => Response::Sessions(self.list_sessions(list)),

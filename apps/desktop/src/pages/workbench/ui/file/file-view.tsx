@@ -18,6 +18,7 @@ import { ConflictDialog } from './conflict-dialog'
 import type { Reveal } from '../editor/reveal'
 
 interface FileViewProps {
+  git?: import('../../model/source-control').GitSource
   language?: string
   initial?: EditorSnapshot
   source: FileSource
@@ -43,6 +44,7 @@ interface FileViewProps {
  * rule 8).
  */
 export function FileView({
+  git,
   language,
   source,
   worktree,
@@ -113,6 +115,7 @@ export function FileView({
     return <div className="h-full bg-editor" />
   const editorProps: CodeEditorProps = {
     ref: editor,
+    blame: git && { git, worktree, panel },
     path,
     documentId: panel.id,
     language,

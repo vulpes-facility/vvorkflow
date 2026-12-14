@@ -406,6 +406,7 @@ export function SearchView({
           ))}
           <label className="flex min-h-6 items-center gap-2">
             <input
+              className="size-6"
               type="checkbox"
               checked={!!options.includeIgnored}
               onChange={() => toggle('includeIgnored')}

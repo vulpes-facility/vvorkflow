@@ -3,6 +3,42 @@
   "title": "Protocol",
   "type": "object",
   "properties": {
+    "attribution": {
+      "type": "object",
+      "properties": {
+        "author": {
+          "type": "string"
+        },
+        "branch": {
+          "type": "string"
+        },
+        "commit": {
+          "description": "Empty for a line that has no commit.",
+          "type": "string"
+        },
+        "contains": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "summary": {
+          "type": "string"
+        },
+        "time": {
+          "type": "integer",
+          "format": "int64"
+        }
+      },
+      "required": [
+        "author",
+        "time",
+        "commit",
+        "summary",
+        "branch",
+        "contains"
+      ]
+    },
     "changed_path": {
       "description": "A path with a git status, relative to its worktree, with `/` between the\nnames. A folder that git reports as a whole, such as an ignored or an\nuntracked folder, ends with `/`.",
       "type": "object",
@@ -387,6 +423,138 @@
         "version"
       ]
     },
+    "git_blame": {
+      "type": "object",
+      "properties": {
+        "contents": {
+          "description": "Only send the live buffer if the editor has unsaved changes.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "line": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "path": {
+          "type": "string"
+        },
+        "version": {
+          "type": "string"
+        },
+        "worktree": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "worktree",
+        "path",
+        "line",
+        "version"
+      ]
+    },
+    "git_patch": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "string"
+        },
+        "staged": {
+          "type": "boolean"
+        },
+        "worktree": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "worktree",
+        "path",
+        "staged"
+      ]
+    },
+    "git_state": {
+      "description": "A snapshot of HEAD and the two columns of git status.",
+      "type": "object",
+      "properties": {
+        "branch": {
+          "type": "string"
+        },
+        "branches": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "changes": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "index": {
+                "type": "string"
+              },
+              "path": {
+                "type": "string"
+              },
+              "working": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "path",
+              "index",
+              "working"
+            ]
+          }
+        },
+        "head": {
+          "type": "string"
+        },
+        "revision": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "revision",
+        "branch",
+        "head",
+        "branches",
+        "changes"
+      ]
+    },
+    "git_update": {
+      "type": "object",
+      "properties": {
+        "action": {
+          "type": "string",
+          "enum": [
+            "stage",
+            "unstage",
+            "commit",
+            "createBranch",
+            "switchBranch"
+          ]
+        },
+        "expected": {
+          "type": "string"
+        },
+        "value": {
+          "description": "One path, a commit message, or a branch name.",
+          "type": "string"
+        },
+        "worktree": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "worktree",
+        "action",
+        "value",
+        "expected"
+      ]
+    },
     "hello": {
       "description": "Starts a connection with the protocol version of the client.",
       "type": "object",
@@ -468,6 +636,17 @@
       },
       "required": [
         "path"
+      ]
+    },
+    "patch": {
+      "type": "object",
+      "properties": {
+        "patch": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "patch"
       ]
     },
     "project": {
@@ -915,6 +1094,153 @@
               },
               "required": [
                 "worktree"
+              ]
+            }
+          },
+          "required": [
+            "method",
+            "params"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "method": {
+              "type": "string",
+              "const": "git.state"
+            },
+            "params": {
+              "description": "Names an open worktree.",
+              "type": "object",
+              "properties": {
+                "worktree": {
+                  "description": "The absolute path of the worktree, as `folder.open` answered it.",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "worktree"
+              ]
+            }
+          },
+          "required": [
+            "method",
+            "params"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "method": {
+              "type": "string",
+              "const": "git.update"
+            },
+            "params": {
+              "type": "object",
+              "properties": {
+                "action": {
+                  "type": "string",
+                  "enum": [
+                    "stage",
+                    "unstage",
+                    "commit",
+                    "createBranch",
+                    "switchBranch"
+                  ]
+                },
+                "expected": {
+                  "type": "string"
+                },
+                "value": {
+                  "description": "One path, a commit message, or a branch name.",
+                  "type": "string"
+                },
+                "worktree": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "worktree",
+                "action",
+                "value",
+                "expected"
+              ]
+            }
+          },
+          "required": [
+            "method",
+            "params"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "method": {
+              "type": "string",
+              "const": "git.patch"
+            },
+            "params": {
+              "type": "object",
+              "properties": {
+                "path": {
+                  "type": "string"
+                },
+                "staged": {
+                  "type": "boolean"
+                },
+                "worktree": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "worktree",
+                "path",
+                "staged"
+              ]
+            }
+          },
+          "required": [
+            "method",
+            "params"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "method": {
+              "type": "string",
+              "const": "git.blame"
+            },
+            "params": {
+              "type": "object",
+              "properties": {
+                "contents": {
+                  "description": "Only send the live buffer if the editor has unsaved changes.",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "line": {
+                  "type": "integer",
+                  "format": "uint32",
+                  "minimum": 0
+                },
+                "path": {
+                  "type": "string"
+                },
+                "version": {
+                  "type": "string"
+                },
+                "worktree": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "worktree",
+                "path",
+                "line",
+                "version"
               ]
             }
           },
@@ -2330,6 +2656,12 @@
     "resolve_entry",
     "resolved_entry",
     "read_status",
+    "git_state",
+    "git_update",
+    "git_patch",
+    "patch",
+    "git_blame",
+    "attribution",
     "changed_path",
     "create_session",
     "list_sessions",

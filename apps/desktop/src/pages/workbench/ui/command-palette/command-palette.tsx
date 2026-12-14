@@ -116,7 +116,12 @@ function Palette({
       ).map(({ worktree, path }) => ({
         id: worktree + '\0' + path,
         name: path.split('/').at(-1)!,
-        detail: files.worktrees.length > 1 ? worktree + '/' + path : path,
+        detail: [
+          files.worktrees.length > 1 ? worktree : '',
+          path.split('/').slice(0, -1).join('/'),
+        ]
+          .filter(Boolean)
+          .join('/'),
         run: () => files.open(worktree, path),
       }))
     : matchCommands(commands, text)

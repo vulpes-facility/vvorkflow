@@ -37,6 +37,23 @@ The engine keeps the projects in `~/vvorkflow`.\
 To use a different folder, set `VVORKFLOW_ROOT` to its absolute path, as `.env.example` shows.\
 To open only the web UI in a browser, run `pnpm --filter @vvorkflow/desktop dev:web`.
 
+## Find files, search and review changes
+
+- Press `Cmd+P` on macOS or `Ctrl+P` on Windows and Linux to open a file by name or path.
+  Add Shift to open the command palette.
+- Open Search with `Cmd+Shift+F` on macOS or `Ctrl+Shift+F` on Windows and Linux.
+  Use **Filters** to select a worktree or folder, include `**/*.{ts,tsx}`, exclude `**/*.test.ts`, or include Git-ignored files.
+  Press `Shift+Enter` for a line break.
+  Review the matches before you confirm **Replace All**.
+  The app skips files with unsaved edits or changes since the search.
+- Press `Ctrl+Shift+G` to open Source Control.
+  Select a worktree, inspect each diff, stage or unstage files, and commit the staged changes.
+  You can also switch to a local branch or create one.
+  Git runs on the engine computer and uses its Git configuration.
+- In the editor, put the cursor on a line to see its author, date, commit and current branch.
+  Hover over the note to see the commit summary, full ID and local branches that contain the commit.
+  Git does not record which branch the author used to make the commit.
+
 ## Resume work
 
 Open a folder on its own or open a workspace file.\

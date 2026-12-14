@@ -1,6 +1,14 @@
 import { z } from 'zod'
 
 export const protocol = z.object({
+  attribution: z.object({
+    author: z.string(),
+    branch: z.string(),
+    commit: z.string().describe('Empty for a line that has no commit.'),
+    contains: z.array(z.string()),
+    summary: z.string(),
+    time: z.number().int(),
+  }),
   changed_path: z
     .object({
       path: z.string(),
@@ -314,6 +322,55 @@ export const protocol = z.object({
         ),
     })
     .describe('The version of a file after a write.'),
+  git_blame: z.object({
+    contents: z
+      .union([
+        z
+          .string()
+          .describe(
+            'Only send the live buffer if the editor has unsaved changes.',
+          ),
+        z
+          .null()
+          .describe(
+            'Only send the live buffer if the editor has unsaved changes.',
+          ),
+      ])
+      .describe('Only send the live buffer if the editor has unsaved changes.')
+      .optional(),
+    line: z.number().int().gte(0),
+    path: z.string(),
+    version: z.string(),
+    worktree: z.string(),
+  }),
+  git_patch: z.object({
+    path: z.string(),
+    staged: z.boolean(),
+    worktree: z.string(),
+  }),
+  git_state: z
+    .object({
+      branch: z.string(),
+      branches: z.array(z.string()),
+      changes: z.array(
+        z.object({ index: z.string(), path: z.string(), working: z.string() }),
+      ),
+      head: z.string(),
+      revision: z.string(),
+    })
+    .describe('A snapshot of HEAD and the two columns of git status.'),
+  git_update: z.object({
+    action: z.enum([
+      'stage',
+      'unstage',
+      'commit',
+      'createBranch',
+      'switchBranch',
+    ]),
+    expected: z.string(),
+    value: z.string().describe('One path, a commit message, or a branch name.'),
+    worktree: z.string(),
+  }),
   hello: z
     .object({ protocol: z.number().int().gte(0) })
     .describe('Starts a connection with the protocol version of the client.'),
@@ -377,6 +434,7 @@ export const protocol = z.object({
         ),
     })
     .describe('Opens a workspace (`docs/architecture.md`, "Workspaces").'),
+  patch: z.object({ patch: z.string() }),
   project: z
     .object({
       git: z.boolean().describe('True when the folder has a `.git` entry.'),
@@ -651,6 +709,69 @@ export const protocol = z.object({
               .describe('Reads the git status of a worktree.'),
           })
           .describe('Answers each [`ChangedPath`] of the worktree.'),
+        z.object({
+          method: z.literal('git.state'),
+          params: z
+            .object({
+              worktree: z
+                .string()
+                .describe(
+                  'The absolute path of the worktree, as `folder.open` answered it.',
+                ),
+            })
+            .describe('Names an open worktree.'),
+        }),
+        z.object({
+          method: z.literal('git.update'),
+          params: z.object({
+            action: z.enum([
+              'stage',
+              'unstage',
+              'commit',
+              'createBranch',
+              'switchBranch',
+            ]),
+            expected: z.string(),
+            value: z
+              .string()
+              .describe('One path, a commit message, or a branch name.'),
+            worktree: z.string(),
+          }),
+        }),
+        z.object({
+          method: z.literal('git.patch'),
+          params: z.object({
+            path: z.string(),
+            staged: z.boolean(),
+            worktree: z.string(),
+          }),
+        }),
+        z.object({
+          method: z.literal('git.blame'),
+          params: z.object({
+            contents: z
+              .union([
+                z
+                  .string()
+                  .describe(
+                    'Only send the live buffer if the editor has unsaved changes.',
+                  ),
+                z
+                  .null()
+                  .describe(
+                    'Only send the live buffer if the editor has unsaved changes.',
+                  ),
+              ])
+              .describe(
+                'Only send the live buffer if the editor has unsaved changes.',
+              )
+              .optional(),
+            line: z.number().int().gte(0),
+            path: z.string(),
+            version: z.string(),
+            worktree: z.string(),
+          }),
+        }),
         z
           .object({
             method: z.literal('session.create'),

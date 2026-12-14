@@ -80,9 +80,10 @@ export function useReadAfterChanges(changes: ChangeSource | undefined) {
           timers.delete(worktree)
           void queryClient.invalidateQueries({
             predicate: ({ queryKey }) =>
-              queryKey[0] === 'explorer' &&
-              queryKey[2] === 'status' &&
-              queryKey[3] === worktree,
+              (queryKey[0] === 'git' && queryKey[1] === worktree) ||
+              (queryKey[0] === 'explorer' &&
+                queryKey[2] === 'status' &&
+                queryKey[3] === worktree),
           })
         }, STATUS_DELAY),
       )

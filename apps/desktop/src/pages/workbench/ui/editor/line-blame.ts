@@ -1,0 +1,151 @@
+import { StateEffect } from '@codemirror/state'
+import {
+  Decoration,
+  ViewPlugin,
+  WidgetType,
+  type EditorView,
+  type ViewUpdate,
+  type DecorationSet,
+} from '@codemirror/view'
+import type { DockviewPanelApi } from 'dockview-react'
+import type { Attribution } from '@/shared/api'
+import type { GitSource } from '../../model/source-control'
+import type { ChangeSource } from '../../model/changes'
+
+export interface BlameTarget {
+  git: GitSource
+  worktree: string
+  panel: DockviewPanelApi
+}
+
+const show = StateEffect.define<Attribution | undefined>()
+
+class LineNote extends WidgetType {
+  readonly info: Attribution
+  constructor(info: Attribution) {
+    super()
+    this.info = info
+  }
+
+  toDOM() {
+    const { author, time, commit, summary, branch, contains } = this.info
+    const node = document.createElement('span')
+    node.className =
+      'cm-line-blame ml-6 cursor-help font-sans text-xs text-muted-foreground select-none'
+    const date = new Date(time * 1000).toLocaleString(undefined, {
+      dateStyle: 'short',
+      timeStyle: 'short',
+    })
+    const label = commit
+      ? [author, date, commit.slice(0, 8), 'On ' + branch].join(' · ')
+      : 'Uncommitted · On ' + branch
+    node.textContent = label
+    node.title = commit
+      ? [
+          summary,
+          author + ' · ' + date,
+          commit,
+          'Current branch: ' + branch,
+          'Local branches containing this commit: ' +
+            (contains.join(', ') || 'none'),
+        ].join('\n')
+      : label
+    return node
+  }
+}
+
+/** Listen only while this editor lives. A newer selection or a worktree
+ * event invalidates the result immediately, including an in-flight read. */
+export function lineBlame(
+  { git, worktree, panel }: BlameTarget,
+  path: string,
+  changes: ChangeSource | undefined,
+  snapshot: () => { version: string; contents?: string },
+) {
+  return ViewPlugin.fromClass(
+    class {
+      decorations: DecorationSet = Decoration.none
+      private generation = 0
+      private timer?: ReturnType<typeof setTimeout>
+      private visibility
+      private unsubscribe
+      private view: EditorView
+      constructor(view: EditorView) {
+        this.view = view
+        view.contentDOM.addEventListener('compositionend', this.endComposition)
+        this.visibility = panel.onDidVisibilityChange(() => this.refresh())
+        this.unsubscribe = changes?.subscribe((event) => {
+          if (
+            event.worktree === worktree &&
+            (!event.paths || event.paths.includes(path))
+          )
+            this.refresh()
+        })
+        this.queue()
+      }
+      private endComposition = () => this.queue()
+      private refresh() {
+        this.queue()
+        if (this.decorations.size)
+          this.view.dispatch({ effects: show.of(undefined) })
+      }
+      private queue() {
+        clearTimeout(this.timer)
+        const ticket = ++this.generation
+        if (!panel.isVisible) return
+        this.timer = setTimeout(() => {
+          if (this.view.composing || ticket !== this.generation) return
+          const { doc, selection } = this.view.state
+          const line = doc.lineAt(selection.main.head)
+          if (!line.length && line.number === doc.lines) return
+          const { version, contents } = snapshot()
+          void git
+            .blame(worktree, path, line.number, version, contents)
+            .then((result) => {
+              if (ticket === this.generation && panel.isVisible)
+                this.view.dispatch({ effects: show.of(result) })
+            })
+            .catch(() => {
+              /* A missing repository or file must not block editing. */
+            })
+        }, 220)
+      }
+      update(update: ViewUpdate) {
+        const { state, startState } = update
+        const line = state.doc.lineAt(state.selection.main.head)
+        if (
+          update.docChanged ||
+          line.number !==
+            startState.doc.lineAt(startState.selection.main.head).number
+        ) {
+          this.decorations = Decoration.none
+          this.queue()
+        }
+        for (const transaction of update.transactions)
+          for (const effect of transaction.effects) {
+            if (effect.is(show)) {
+              this.decorations = effect.value
+                ? Decoration.set([
+                    Decoration.widget({
+                      widget: new LineNote(effect.value),
+                      side: 1,
+                    }).range(line.to),
+                  ])
+                : Decoration.none
+            }
+          }
+      }
+      destroy() {
+        this.generation++
+        clearTimeout(this.timer)
+        this.view.contentDOM.removeEventListener(
+          'compositionend',
+          this.endComposition,
+        )
+        this.visibility.dispose()
+        this.unsubscribe?.()
+      }
+    },
+    { decorations: (plugin) => plugin.decorations },
+  )
+}

@@ -17,8 +17,8 @@ These rules keep each request of the protocol inside the folders that the user o
    So the engine runs git with the git directory and the worktree that git named when the folder opened, and git never looks for a repository above the root.\
    Just before git runs, the engine checks that the path of the root still leads to its handle.
 5. Known limit: between that check and the git process, another process could replace the folder.\
-   Git would then report the names and the statuses of another folder that the user can read.\
-   Only a process that runs as the user can do this, and such a process can read that folder itself.\
+   Git could then read or change another folder that the user can access.\
+   A process that runs as the user already has the same access to that folder.\
    The terminals of the engine also run as the user.\
    So this limit does not give a client more than the user has.
 6. A worktree whose folder is gone, but that git still lists, is left out of the repository.

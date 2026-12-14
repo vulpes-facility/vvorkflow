@@ -1,5 +1,6 @@
 import { useCallback, useMemo, useState } from 'react'
 import {
+  gitSource,
   isTauri,
   openExternalEntry,
   openLink,
@@ -111,6 +112,7 @@ export function Workbench({ platform, windowControls }: WorkbenchProps) {
             ? workspaces.removeProject?.(repository.project, detached)
             : undefined)
       }
+      git={isTauri() ? gitSource : undefined}
       explorer={explorer}
       files={isTauri() ? engineFiles : undefined}
       changes={isTauri() ? worktreeWatch : undefined}

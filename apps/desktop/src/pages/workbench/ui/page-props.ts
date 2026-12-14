@@ -41,6 +41,7 @@ export interface WorkbenchPageProps {
   /** The open repositories of the Explorer. Without them, the view shows its empty state. */
   repositories?: ExplorerRepository[]
   /** Where the Explorer reads the folders and the git status. */
+  git?: import('../model/source-control').GitSource
   explorer?: ExplorerSource
   /** The worktree and folder ids that the Explorer shows open at the start. */
   expandedPaths?: string[]
