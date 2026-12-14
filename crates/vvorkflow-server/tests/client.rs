@@ -32,6 +32,11 @@ struct Place {
 }
 
 fn place() -> Place {
+    // A long macOS TMPDIR makes the child fall back to the user's socket
+    // directory. Keep the full versioned socket path short and test-local.
+    #[cfg(unix)]
+    let base = tempfile::tempdir_in("/tmp").unwrap();
+    #[cfg(windows)]
     let base = tempfile::tempdir().unwrap();
     let path = base.path().to_path_buf();
     let runtime = path.join("run");
