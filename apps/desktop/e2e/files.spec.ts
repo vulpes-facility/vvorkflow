@@ -510,3 +510,39 @@ test('invalid input cannot open a file or close the current tab', async ({
   await tab(page).press('Meta+w')
   await expect(tab(page)).toHaveCount(0)
 })
+
+test('Office conversion requires an explicit request and keeps the view across tab changes', async ({
+  page,
+}) => {
+  await page.goto(story)
+  await page.getByRole('treeitem', { name: /^slides\.pptx/ }).press('Enter')
+  const request = page.getByRole('button', { name: 'Preview with LibreOffice' })
+  await expect(request).toBeVisible()
+  await expect(page.locator('canvas')).toHaveCount(0)
+  await request.click()
+  const preview = page.getByRole('region', { name: 'Document preview' })
+  await preview.getByRole('button', { name: 'Next page', exact: true }).click()
+  await preview.getByRole('button', { name: 'Zoom in' }).click()
+  await expect(preview.locator('canvas')).toHaveAttribute(
+    'aria-label',
+    'Page 2',
+  )
+  await page.getByRole('treeitem', { name: /^scratch\.md/ }).press('Enter')
+  await expect(tab(page)).toBeVisible()
+  await page.getByRole('tab', { name: 'slides.pptx' }).click()
+  await expect(preview.locator('canvas')).toHaveAttribute(
+    'aria-label',
+    'Page 2',
+  )
+  await expect(preview.getByText('125%')).toBeVisible()
+  await page.evaluate(() =>
+    window.sampleFiles!.change('slides.pptx', 'updated'),
+  )
+  await expect(request).toBeVisible()
+  await expect(preview).toHaveCount(0)
+  await request.click()
+  await expect(preview.locator('canvas')).toHaveAttribute(
+    'aria-label',
+    'Page 2',
+  )
+})

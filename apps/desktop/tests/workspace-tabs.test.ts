@@ -20,6 +20,20 @@ const page = {
 }
 
 describe('the tabs of a workspace', () => {
+  it('restores a viewer position and a language choice on their own tabs', () => {
+    const viewer = { page: 2, zoom: 125, top: 158, left: 32 }
+    const document = {
+      params: { ...readme.params, path: 'report.pptx', viewer },
+    }
+    const editor = { params: { ...readme.params, language: 'Plain text' } }
+    const snapshot = captureTabs([
+      { panels: [document, editor], activePanel: document },
+    ])
+    expect(
+      parseTabs(JSON.parse(JSON.stringify(snapshot)))?.groups[0]?.tabs,
+    ).toEqual([document.params, editor.params])
+  })
+
   it('keeps the tabs of each group in their order, with the active tab', () => {
     const groups: TabGroup[] = [
       { panels: [welcome, readme, shell], activePanel: shell },

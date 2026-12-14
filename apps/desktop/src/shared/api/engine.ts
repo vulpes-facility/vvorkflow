@@ -367,8 +367,12 @@ export async function readDocument(
   worktree: string,
   path: string,
 ): Promise<Uint8Array> {
-  const bytes = await invoke<ArrayBuffer>('read_document', { worktree, path })
-  return new Uint8Array(bytes)
+  try {
+    const bytes = await invoke<ArrayBuffer>('read_document', { worktree, path })
+    return new Uint8Array(bytes)
+  } catch (reason) {
+    throw new Error(String(reason), { cause: reason })
+  }
 }
 
 /**

@@ -16,6 +16,10 @@ The design follows the [core values](docs/core-values.md), [`docs/architecture.m
   It installs Rust 1.99.1 with rustfmt and clippy, from `rust-toolchain.toml`.
 - The system dependencies of Tauri 2 for your operating system, from the [Tauri prerequisites](https://v2.tauri.app/start/prerequisites/).\
   On Ubuntu, these are `libwebkit2gtk-4.1-dev`, `build-essential`, `file`, `libxdo-dev`, `libssl-dev`, `libayatana-appindicator3-dev`, and `librsvg2-dev`.
+- For read-only Office previews, install LibreOffice in its default location on the computer that runs the desktop app.
+  Open a PPT, PPTX, DOC, DOCX, XLS or XLSX file and select **Preview with LibreOffice**.
+  The viewer also opens PDF files directly.
+  The input file and the converted PDF must each fit in 64 MiB.
 - For the screen capture only: the Playwright browsers.\
   Install them with `pnpm --filter @vvorkflow/desktop exec playwright install --with-deps chromium webkit`.
 

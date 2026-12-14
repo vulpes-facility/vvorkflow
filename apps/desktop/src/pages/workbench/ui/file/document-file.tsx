@@ -1,8 +1,10 @@
-import { useState, useEffect, lazy, Suspense } from 'react'
+import { useState, useEffect, useContext, lazy, Suspense } from 'react'
 import type { DockviewPanelApi } from 'dockview-react'
 import { useQuery } from '@tanstack/react-query'
-import { FileX } from 'lucide-react'
+import { FileX, FileText } from 'lucide-react'
 import { Button, EmptyState } from '@/shared/ui'
+import { isOffice } from '../../model/documents'
+import { ChangesContext, readsAgain } from '../../model/changes'
 import type { FileSource } from '../../model/files'
 import type { ViewerSnapshot } from '../../model/workspace-tabs'
 
@@ -27,14 +29,27 @@ export function DocumentFile({
     )
     return () => subscription.dispose()
   }, [panel])
+  const office = isOffice(path)
+  const changes = useContext(ChangesContext)
+  const [changed, setChanged] = useState(false)
+  useEffect(() => {
+    if (office)
+      return changes?.subscribe((change) => {
+        if (readsAgain(change, ['document', source.id, worktree, path]))
+          setChanged(true)
+      })
+  }, [office, changes, source.id, worktree, path])
+
+  // Workspace restore and watch events must never launch an external app.
   const document = useQuery({
     queryKey: ['document', source.id, worktree, path],
     queryFn: async () => {
       if (!source.document)
         throw new Error('Document previews are unavailable.')
+      await changes?.watch(worktree)
       return source.document(worktree, path)
     },
-    enabled: visible,
+    enabled: visible && !office,
     retry: false,
     gcTime: 0,
     staleTime: Infinity,
@@ -45,11 +60,29 @@ export function DocumentFile({
       Opening document…
     </p>
   )
+  const preview = () => {
+    if (document.isFetching) return
+    setChanged(false)
+    void document.refetch()
+  }
+  if (office && document.isFetching) return waiting
   if (document.error)
     return (
       <EmptyState icon={FileX} title={document.error.message}>
-        <Button variant="outline" onClick={() => void document.refetch()}>
+        <Button variant="outline" onClick={preview}>
           Try again
+        </Button>
+      </EmptyState>
+    )
+  if (office && (!document.data || changed))
+    return (
+      <EmptyState
+        icon={FileText}
+        title={changed ? 'The document changed' : 'Read-only document'}
+      >
+        <p>LibreOffice will convert a temporary copy on this computer.</p>
+        <Button variant="outline" onClick={preview}>
+          Preview with LibreOffice
         </Button>
       </EmptyState>
     )

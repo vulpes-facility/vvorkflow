@@ -1,5 +1,6 @@
 import { useQueries, useQuery } from '@tanstack/react-query'
 import { FileX } from 'lucide-react'
+import { ChangesContext } from '../../model/changes'
 import { TabActions } from '../../model/tab-actions'
 import { filePanelId } from '../editor-area/tabs'
 import {
@@ -48,9 +49,13 @@ export function MarkdownFile({
   onOpenLink,
 }: MarkdownFileProps) {
   const { remember } = useViewer(panel, initial)
+  const changes = useContext(ChangesContext)
   const file = useQuery({
     queryKey: ['file', source.id, worktree, path],
-    queryFn: () => source.read(worktree, path),
+    queryFn: async () => {
+      await changes?.watch(worktree)
+      return source.read(worktree, path)
+    },
   })
   const [remoteImages, setRemoteImages] = useState(false)
   const { documents } = useContext(TabActions)

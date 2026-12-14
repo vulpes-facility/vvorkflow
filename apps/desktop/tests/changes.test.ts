@@ -7,6 +7,7 @@ const keys = {
   src: ['explorer', 'engine', 'directory', worktree, 'src'],
   status: ['explorer', 'engine', 'status', worktree],
   file: ['file', 'engine', worktree, 'src/a.ts'],
+  document: ['document', 'engine', worktree, 'report.pdf'],
   head: ['head', 'engine', worktree, 'src/a.ts'],
   other: ['file', 'engine', '/code/other', 'src/a.ts'],
   project: ['engine', 'open', worktree],
@@ -19,10 +20,11 @@ const read = (paths: string[] | null) =>
 describe('the reads after a change', () => {
   it('reads the folders of the changed paths and the open files among them', () => {
     expect(read(['src/a.ts'])).toEqual(['src', 'file'])
+    expect(read(['report.pdf'])).toEqual(['root', 'document'])
     expect(read(['README.md'])).toEqual(['root'])
   })
 
   it('reads each folder, file, and text of HEAD of the worktree when each path can be new', () => {
-    expect(read(null)).toEqual(['root', 'src', 'file', 'head'])
+    expect(read(null)).toEqual(['root', 'src', 'file', 'document', 'head'])
   })
 })

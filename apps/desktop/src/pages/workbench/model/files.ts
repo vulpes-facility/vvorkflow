@@ -44,6 +44,7 @@ export interface FileSource {
    * shows as new; rejects with an error for each other refusal.
    */
   head?: (worktree: string, path: string) => Promise<FileText | null>
+  /** Reads the PDF snapshot, converting a copy of an Office file on request. */
   document?: (worktree: string, path: string) => Promise<Uint8Array>
   /**
    * Makes the URL of an image, a video, or a sound, for its state now.

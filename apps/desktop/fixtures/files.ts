@@ -17,6 +17,7 @@ export const fileRepositories: SampleRepository[] = repositories.map(
             children: [
               ...worktree.children,
               { kind: 'file', id: 'tt/report.pdf', name: 'report.pdf' },
+              { kind: 'file', id: 'tt/slides.pptx', name: 'slides.pptx' },
               { kind: 'file', id: 'tt/photo.jpg', name: 'photo.jpg' },
               { kind: 'file', id: 'tt/clip.webm', name: 'clip.webm' },
             ],
@@ -88,7 +89,10 @@ export function sampleFiles(): SampleFiles {
   }
   return {
     id: 'sample',
-    document: async () => samplePdf(),
+    document: async (worktree, path) => {
+      current(worktree, path)
+      return samplePdf()
+    },
     read: (worktree, path) =>
       path.endsWith('.png')
         ? Promise.reject(new Error(`${path} is not a text file.`))
