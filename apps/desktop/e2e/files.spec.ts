@@ -385,3 +385,30 @@ test('Ctrl+Shift+V toggles a full-width live preview and keeps the draft', async
   ).toBeVisible()
   expect(await disk(page)).toBe(before)
 })
+
+test('a shortcut can be changed and reset without stealing Save', async ({
+  page,
+}) => {
+  const editor = await openScratch(page)
+  await editor.press('Meta+,')
+  const shortcut = page.getByRole('textbox', { name: 'Keyboard shortcut' })
+  await expect(shortcut).toBeVisible()
+  await shortcut.press('Meta+s')
+  await expect(page.getByText(/reserved for/)).toBeVisible()
+  await shortcut.press('Control+Shift+k')
+  await expect(shortcut).toHaveValue(/K$/)
+  await tab(page).click()
+  await editor.press('Control+Shift+v')
+  await expect(
+    page.getByRole('region', { name: 'Markdown preview' }),
+  ).toHaveCount(0)
+  await editor.press('Control+Shift+k')
+  const preview = page.getByRole('region', { name: 'Markdown preview' })
+  await expect(preview).toBeVisible()
+  await preview.press('Meta+,')
+  await page.getByRole('button', { name: 'Reset shortcut' }).click()
+  await expect(shortcut).toHaveValue(/V$/)
+  await tab(page).click()
+  await editor.press('Control+Shift+v')
+  await expect(preview).toBeVisible()
+})

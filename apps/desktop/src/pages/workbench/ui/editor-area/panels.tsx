@@ -45,7 +45,10 @@ export function WelcomePanel() {
       onNewTerminal={props.onNewTerminal}
       onAddWorktree={props.onAddWorktree}
       onOpenProject={props.onOpenProject}
-      commandPaletteShortcut={COMMAND_PALETTE_SHORTCUT}
+      hotkeys={props.hotkeys}
+      commandPaletteShortcut={
+        props.hotkeys?.['command-palette'] ?? COMMAND_PALETTE_SHORTCUT
+      }
     />
   )
 }
@@ -170,6 +173,7 @@ export function SettingsPanel() {
     )
   return (
     <SettingsView
+      platform={props.platform}
       source={props.settings}
       profiles={props.terminalProfiles}
       defaultProfile={props.defaultTerminalProfile}

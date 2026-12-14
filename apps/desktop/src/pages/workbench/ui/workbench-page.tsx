@@ -229,13 +229,7 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
     dock: DockviewApi
     kind?: string
   }>()
-  useActionShortcuts(platform, {
-    onNewProject,
-    onOpenFolder,
-    onNewTerminal: props.onNewTerminal,
-    onOpenSettings,
-    onCommandPalette: () => setPaletteOpen(true),
-  })
+  const hotkeys = settings.data?.hotkeys
   // The commands of the window, with the names and the shortcuts that the
   // menus and the palette show; the palette lists those with a handler.
   const command = (
@@ -243,7 +237,7 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
     name: string,
     run: (() => void) | undefined,
     shortcut?: string,
-  ): CommandEntry[] => [{ id, name, run, shortcut }]
+  ): CommandEntry[] => [{ id, name, run, shortcut: hotkeys?.[id] ?? shortcut }]
   const activePanel = active?.panel
   const activeId = activePanel?.id
   const activeUnsaved = useSyncExternalStore(guard.subscribe, () =>
@@ -382,37 +376,7 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
       latestTable.current.find((entry) => entry.id === id)?.run?.(),
     [],
   )
-  useEffect(() => {
-    const press = (event: KeyboardEvent) => {
-      if (
-        !event.ctrlKey ||
-        !event.shiftKey ||
-        event.altKey ||
-        event.metaKey ||
-        event.code !== 'KeyV' ||
-        isDialogKey(event) ||
-        event.isComposing
-      )
-        return
-      const action = latestTable.current.find(
-        (item) => item.id === 'markdown-preview',
-      )?.run
-      if (
-        !action ||
-        !(
-          (event.target instanceof Element &&
-            event.target.closest('main[aria-label="Editor"]')) ||
-          event.target === document.body
-        )
-      )
-        return
-      event.preventDefault()
-      event.stopPropagation()
-      if (!event.repeat) action()
-    }
-    window.addEventListener('keydown', press, true)
-    return () => window.removeEventListener('keydown', press, true)
-  }, [])
+  useActionShortcuts(platform, table)
   const menuBarSource = props.menuBar
   useEffect(() => {
     if (menuBarSource) menuBarSource.set(JSON.parse(menusKey))
@@ -812,6 +776,7 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
         onOpenWorkspace,
         onOpenRecentWorkspace,
         onNewProject,
+        hotkeys,
         terminalScreenReader: settings.data?.terminalScreenReader ?? false,
       }}
     >
@@ -849,7 +814,7 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
                           platform={platform}
                           label="Settings"
                           icon={Settings}
-                          shortcut="mod+,"
+                          shortcut={hotkeys?.settings ?? 'mod+,'}
                           onClick={onOpenSettings}
                         />
                       )

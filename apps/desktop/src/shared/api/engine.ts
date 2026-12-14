@@ -182,6 +182,7 @@ async function command<T>(
 }
 
 const appSettings = z.object({
+  hotkeys: z.record(z.string(), z.string()).optional(),
   colorTheme: z.enum(['system', 'light', 'dark']),
   terminalScreenReader: z.boolean(),
   terminalProfile: z.string().nullable(),

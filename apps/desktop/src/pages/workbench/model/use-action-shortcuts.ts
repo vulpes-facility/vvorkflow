@@ -1,60 +1,50 @@
-import { useEffect } from 'react'
+import { useEffect, useEffectEvent } from 'react'
 import type { Platform } from '@/shared/lib'
+import type { CommandEntry } from './menus'
 import { isDialogKey } from './dialog-keys'
+import { bindings, chord, normalize } from './shortcuts'
+import { terminalKeyTarget } from './terminal-keys'
 
-interface Actions {
-  onNewProject?: () => void
-  onOpenFolder?: () => void
-  onNewTerminal?: () => void
-  onOpenSettings?: () => void
-  onCommandPalette?: () => void
-}
-
-/**
- * Runs the actions on the shortcuts that the interface shows: `mod+N`,
- * `mod+O`, and `mod+Shift+T` on the Welcome tab, `mod+,` on the settings
- * button, and `mod+Shift+P` and `F1` for the command palette. A shortcut works only when its action has a handler, as only those
- * actions show, and not from a dialog. `mod+Shift+T` also works from a
- * terminal, which gives the Ctrl+Shift letters to the workbench.
- */
-export function useActionShortcuts(
-  platform: Platform,
-  {
-    onNewProject,
-    onOpenFolder,
-    onNewTerminal,
-    onOpenSettings,
-    onCommandPalette,
-  }: Actions,
-) {
+/** Use the same bindings as the menus and command palette. */
+export function useActionShortcuts(platform: Platform, table: CommandEntry[]) {
+  const press = useEffectEvent((event: KeyboardEvent) => {
+    if (event.defaultPrevented || event.isComposing || isDialogKey(event))
+      return
+    const target = event.target instanceof Element ? event.target : null
+    if (target?.closest('[data-record-key]')) return
+    if (
+      target?.closest('.xterm') &&
+      terminalKeyTarget(event, platform === 'macos') !== 'workbench'
+    )
+      return
+    const key = chord(event, platform)
+    const palette =
+      event.key === 'F1' &&
+      !event.metaKey &&
+      !event.ctrlKey &&
+      !event.shiftKey &&
+      !event.altKey
+    const action = table.find((item) =>
+      palette
+        ? item.id === 'command-palette'
+        : bindings[item.id] &&
+          item.shortcut &&
+          normalize(item.shortcut, platform) === key,
+    )
+    if (!action?.run) return
+    if (
+      action.id.startsWith('markdown-') &&
+      target?.closest('input,textarea,[contenteditable=true]') &&
+      !target.closest('.cm-content')
+    )
+      return
+    event.preventDefault()
+    event.stopPropagation()
+    if (!event.repeat) action.run()
+  })
   useEffect(() => {
-    function onKeyDown(event: KeyboardEvent) {
-      const plain =
-        !event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey
-      if (event.key === 'F1' && plain && onCommandPalette) {
-        if (isDialogKey(event)) return
-        event.preventDefault()
-        onCommandPalette()
-        return
-      }
-      const mod = platform === 'macos' ? event.metaKey : event.ctrlKey
-      if (!mod || event.altKey || isDialogKey(event)) return
-      const actions: Record<string, (() => void) | undefined> = event.shiftKey
-        ? { t: onNewTerminal, p: onCommandPalette }
-        : { n: onNewProject, o: onOpenFolder, ',': onOpenSettings }
-      const action = actions[event.key.toLowerCase()]
-      if (!action) return
-      event.preventDefault()
-      action()
-    }
-    window.addEventListener('keydown', onKeyDown)
-    return () => window.removeEventListener('keydown', onKeyDown)
-  }, [
-    platform,
-    onNewProject,
-    onOpenFolder,
-    onNewTerminal,
-    onOpenSettings,
-    onCommandPalette,
-  ])
+    const run = (event: KeyboardEvent) => press(event)
+    window.addEventListener('keydown', run, true)
+    return () => window.removeEventListener('keydown', run, true)
+  }, [])
 }

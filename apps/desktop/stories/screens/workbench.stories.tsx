@@ -238,16 +238,22 @@ export const RemoteExplorer: Story = {
  * `window.sampleFiles`, as another program does.
  */
 export const Files: Story = {
-  args: { repositories: fileRepositories, expandedPaths },
+  args: {
+    repositories: fileRepositories,
+    expandedPaths,
+    onOpenSettings: undefined,
+  },
   render: function Render(args) {
     const [files] = useState(() => {
       const created = sampleFiles()
       window.sampleFiles = created
       return created
     })
+    const [settings] = useState(() => sampleSettings())
     return (
       <SampleWorkbench
         {...args}
+        settings={settings}
         files={files}
         changes={files.changes}
         onOpenLink={(url) => {

@@ -23,6 +23,7 @@ pub enum ColorTheme {
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct Settings {
+    pub hotkeys: std::collections::BTreeMap<String, String>,
     pub color_theme: ColorTheme,
     /// Whether the terminals keep a text for screen readers.
     pub terminal_screen_reader: bool,
@@ -102,6 +103,7 @@ mod tests {
         let first = SettingsFile::load(file.clone());
         assert_eq!(first.read(), Settings::default());
         let changed = Settings {
+            hotkeys: [("markdown-preview".to_owned(), "ctrl+shift+k".to_owned())].into(),
             color_theme: ColorTheme::Light,
             terminal_screen_reader: true,
             terminal_profile: Some("bash".to_owned()),

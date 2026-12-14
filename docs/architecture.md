@@ -850,7 +850,7 @@ A setting changes each one.
 | M9 Workspaces          | The workspaces with their tabs and their settings, the project settings, and the engines of two versions at the same time, so that an update ends no session. | Done    |
 | M10 Explorer actions   | [Open a file in its default app and show a file or folder in the system file manager](#external-apps-and-file-managers).                                      | Done    |
 | M11 Workspace lifetime | [Workspace backups](#workspace-backups), draft recovery, tab layout, isolated search and terminal sessions across workspace changes.                          | Done    |
-| M12 Markdown and keys  | Live Markdown preview, split view, code block colors and configurable shortcuts.                                                                              | Planned |
+| M12 Markdown and keys  | Live Markdown preview, split view, code block colors and configurable shortcuts.                                                                              | Done    |
 | M13 Editor languages   | Language detection, manual selection and file associations.                                                                                                   | Planned |
 | M14 PDF                | Read PDF files in a tab with navigation, zoom and text search.                                                                                                | Planned |
 | M15 Office             | View presentations, documents and spreadsheets in read-only tabs.                                                                                             | Planned |
@@ -870,3 +870,9 @@ A setting changes each one.
   The viewer MUST keep the original unchanged and MUST NOT send documents to an online conversion service.\
   It MUST explain any missing local dependency or unsupported file.
 - The workspace MUST restore language overrides and the page, scroll position and zoom of an open viewer where applicable.
+
+In a Markdown tab, Ctrl+Shift+V opens the preview and returns to the source from the preview.\
+The file tab menu also has **Preview to the side**.\
+In Settings, select a command in **Keyboard shortcuts**, focus the shortcut field and press the keys.\
+The app keeps the overrides in `settings.json`.\
+The editor, terminal and system shortcuts keep their own bindings.

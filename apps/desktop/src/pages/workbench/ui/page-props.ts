@@ -26,6 +26,7 @@ import type { WelcomeProject, WelcomeWorkspace } from './welcome/welcome'
 export interface WorkbenchPageProps {
   journal?: WorkspaceJournal
   terminalProblem?: string
+  hotkeys?: Record<string, string>
   platform: Platform
   /** The native window. Without it, as in a browser, the title bar has no window buttons. */
   windowControls?: WindowControls

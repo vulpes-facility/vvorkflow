@@ -3,6 +3,7 @@ export type ColorTheme = 'system' | 'light' | 'dark'
 
 /** The settings of the app (`docs/architecture.md`, "Tools", "Settings"). */
 export interface Settings {
+  hotkeys?: Record<string, string>
   colorTheme: ColorTheme
   /** Whether the terminals keep a text for screen readers. */
   terminalScreenReader: boolean
