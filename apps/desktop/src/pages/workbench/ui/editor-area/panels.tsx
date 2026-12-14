@@ -17,6 +17,7 @@ import { SettingsView } from '../settings/settings-view'
 import { TerminalView } from '../terminal/terminal-view'
 import { Welcome } from '../welcome/welcome'
 import type { EditorTabParams } from './editor-tab'
+import { focusContent } from './focus-tab'
 import { openFile } from './tabs'
 
 export function WelcomePanel() {
@@ -149,6 +150,10 @@ export function FilePanel({
   )
     return (
       <DocumentFile
+        onPreview={(trigger) => {
+          const panel = containerApi.getPanel(api.id)
+          if (panel) focusContent(panel, trigger)
+        }}
         source={props.files}
         worktree={worktree}
         path={params.path}

@@ -8,6 +8,7 @@ declare global {
   interface Window {
     /** The sample files of the story (`fixtures/files.ts`). */
     sampleFiles?: {
+      document: (worktree: string, path: string) => Promise<Uint8Array>
       read: (worktree: string, path: string) => Promise<{ text: string }>
       change: (path: string, text: string, watched?: boolean) => void
     }
@@ -590,6 +591,35 @@ test('invalid input cannot open a file or close the current tab', async ({
   }
   await tab(page).press('Meta+w')
   await expect(tab(page)).toHaveCount(0)
+})
+
+test('Office conversion leaves focus where the user moved it', async ({
+  page,
+}) => {
+  await page.goto(story)
+  const row = page.getByRole('treeitem', { name: /^slides\.pptx/ })
+  await row.press('Enter')
+  await page.evaluate(() => {
+    const files = window.sampleFiles!
+    const convert = files.document.bind(files)
+    const pending = new Promise<void>((resolve) =>
+      window.addEventListener('finish-conversion', () => resolve(), {
+        once: true,
+      }),
+    )
+    files.document = async (...args) => {
+      await pending
+      return convert(...args)
+    }
+  })
+  await page.getByRole('button', { name: 'Preview with LibreOffice' }).click()
+  await expect(page.getByText('Opening document…')).toBeVisible()
+  await row.focus()
+  await page.evaluate(() =>
+    window.dispatchEvent(new Event('finish-conversion')),
+  )
+  await expect(page.getByRole('region', { name: 'Page view' })).toBeVisible()
+  await expect(row).toBeFocused()
 })
 
 test('Office conversion requires an explicit request and keeps the view across tab changes', async ({

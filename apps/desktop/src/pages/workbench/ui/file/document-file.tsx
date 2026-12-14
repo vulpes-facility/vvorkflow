@@ -15,12 +15,14 @@ export function DocumentFile({
   path,
   panel,
   initial,
+  onPreview,
 }: {
   source: FileSource
   worktree: string
   path: string
   panel: DockviewPanelApi
   initial?: ViewerSnapshot
+  onPreview: (trigger: HTMLElement) => void
 }) {
   const [visible, setVisible] = useState(panel.isVisible)
   useEffect(() => {
@@ -60,8 +62,9 @@ export function DocumentFile({
       Opening document…
     </p>
   )
-  const preview = () => {
+  const preview = (event: React.MouseEvent<HTMLButtonElement>) => {
     if (document.isFetching) return
+    onPreview(event.currentTarget)
     setChanged(false)
     void document.refetch()
   }
