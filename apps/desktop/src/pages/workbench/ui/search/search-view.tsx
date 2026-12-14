@@ -92,7 +92,8 @@ export function SearchView({
   const [replacement, setReplacement] = useState('')
   const [confirm, setConfirm] = useState(false)
   const [pending, setPending] = useState(false)
-  const [report, setReport] = useState('')
+  const [report, setReport] =
+    useState<Awaited<ReturnType<typeof replaceResults>>>()
   const [files, setFiles] = useState<SearchFile[]>([])
   const [state, setState] = useState<'idle' | 'searching' | 'done'>('idle')
   const [truncated, setTruncated] = useState(false)
@@ -107,7 +108,7 @@ export function SearchView({
     run.current++
     setState('idle')
     setError(undefined)
-    setReport('')
+    setReport(undefined)
     setFiles([])
   }
 
@@ -168,7 +169,7 @@ export function SearchView({
   const toggle = (
     key: 'regex' | 'matchCase' | 'wholeWord' | 'includeIgnored',
   ) => {
-    setReport('')
+    setReport(undefined)
     const next = { ...options, [key]: !options[key] }
     setOptions(next)
     if (query) void start(query, next)
@@ -196,7 +197,7 @@ export function SearchView({
     if (!canReplace || !replace || !confirm) return
     const token = run.current
     setPending(true)
-    const { changed, errors } = await replaceResults(
+    const result = await replaceResults(
       files,
       { ...options, query },
       replacement,
@@ -207,14 +208,7 @@ export function SearchView({
     if (run.current !== token) return
     setPending(false)
     setConfirm(false)
-    setReport(
-      'Replaced ' +
-        changed +
-        ' matches. ' +
-        (errors.length
-          ? 'Skipped ' + errors.length + '. ' + errors.slice(0, 3).join(' ')
-          : ''),
-    )
+    setReport(result)
     void start(query, options)
   }
   const several = worktrees.length > 1
@@ -340,7 +334,7 @@ export function SearchView({
           variant="outline"
           disabled={!query || pending}
           onClick={() => {
-            setReport('')
+            setReport(undefined)
             void start(query, options)
           }}
         >
@@ -358,7 +352,7 @@ export function SearchView({
               localKey(event.nativeEvent)
             ) {
               event.preventDefault()
-              setReport('')
+              setReport(undefined)
               void start(query, options)
             }
           }}
@@ -478,9 +472,25 @@ export function SearchView({
         </DialogContent>
       </Dialog>
       {report && (
-        <p role="status" className="text-xs wrap-anywhere">
-          {report}
-        </p>
+        <div role="status" className="grid min-w-0 gap-2 text-xs wrap-anywhere">
+          <div className="flex flex-wrap gap-x-3 tabular-nums">
+            <span>Replaced {report.changed} matches.</span>
+            {report.errors.length > 0 && (
+              <span>Skipped {report.errors.length}.</span>
+            )}
+          </div>
+          {report.errors.slice(0, 3).map(({ worktree, path, message }) => (
+            <div key={worktree + '\0' + path} className="grid gap-0.5">
+              {several && (
+                <span className="text-muted-foreground">
+                  {nameOf(worktree)}
+                </span>
+              )}
+              <span className="font-medium">{path}</span>
+              <span className="text-muted-foreground">{message}</span>
+            </div>
+          ))}
+        </div>
       )}
       {error && (
         <p id={alert} role="alert" className="text-xs text-destructive">
@@ -515,9 +525,6 @@ export function SearchView({
               const open = !collapsed.has(row.id)
               const slash = file.path.lastIndexOf('/')
               const folder = slash < 0 ? '' : file.path.slice(0, slash)
-              const where = [folder, several ? nameOf(file.worktree) : '']
-                .filter(Boolean)
-                .join(' · ')
               return (
                 <li
                   key={row.id}
@@ -537,17 +544,28 @@ export function SearchView({
                     aria-hidden
                     className={cn('size-icon-sm shrink-0', open && 'rotate-90')}
                   />
-                  {/* The name stays whole, and the folder truncates first. */}
-                  <span className="max-w-full min-w-0 shrink-0 truncate">
-                    {file.path.slice(slash + 1)}
-                  </span>
-                  {where && (
-                    <span className="min-w-0 truncate text-xs text-muted-foreground">
-                      {where}
+                  <span className="min-w-0 flex-1 py-0.5" title={file.path}>
+                    <span className="flex items-baseline justify-between gap-2">
+                      <span className="truncate font-medium">
+                        {file.path.slice(slash + 1)}
+                      </span>
+                      <span className="shrink-0 text-xs text-muted-foreground tabular-nums">
+                        {file.matches.length}
+                      </span>
                     </span>
-                  )}
-                  <span className="ml-auto pl-2 text-xs text-muted-foreground tabular-nums">
-                    {file.matches.length}
+                    {(folder || several) && (
+                      <span className="flex items-baseline justify-between gap-3 text-xs text-muted-foreground">
+                        {folder && <span className="truncate">{folder}</span>}
+                        {several && (
+                          <span
+                            title={file.worktree}
+                            className="ml-auto max-w-1/2 truncate"
+                          >
+                            {nameOf(file.worktree)}
+                          </span>
+                        )}
+                      </span>
+                    )}
                   </span>
                 </li>
               )

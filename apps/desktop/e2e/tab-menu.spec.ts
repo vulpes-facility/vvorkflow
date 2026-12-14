@@ -13,8 +13,8 @@ test.beforeEach(async ({ page }) => {
 
 const tab = (name: RegExp) => (page: import('@playwright/test').Page) =>
   page.getByRole('tab', { name })
-const agentTab = tab(/^codex · feat\/explorer/)
-const shellTab = tab(/^zsh · feat\/terminal-tabs/)
+const agentTab = tab(/^codex feat\/explorer/)
+const shellTab = tab(/^zsh feat\/terminal-tabs/)
 
 test('a right-click on a tab opens its menu, which splits and moves the tab', async ({
   page,

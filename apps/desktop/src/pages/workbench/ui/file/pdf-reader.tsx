@@ -261,15 +261,19 @@ export default function PdfReader({
         </form>
       </div>
       {query && (
-        <p role="status" className="truncate px-3 py-1 text-xs">
-          {matches ? matches.length + ' matching pages' : 'Searching…'}{' '}
+        <p
+          role="status"
+          className="flex flex-wrap items-baseline gap-x-4 gap-y-1 px-3 py-1 text-xs"
+        >
+          <span className="shrink-0 text-muted-foreground tabular-nums">
+            {matches ? matches.length + ' matching pages' : 'Searching…'}
+          </span>
           {match >= 0 && (
-            <>
-              {' '}
-              · {text.slice(Math.max(0, match - 30), match)}
+            <span className="min-w-0 flex-1 basis-40 truncate">
+              {text.slice(Math.max(0, match - 30), match)}
               <mark>{text.slice(match, match + query.length)}</mark>
               {text.slice(match + query.length, match + query.length + 35)}
-            </>
+            </span>
           )}
         </p>
       )}

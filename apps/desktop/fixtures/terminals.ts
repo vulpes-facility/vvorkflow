@@ -123,7 +123,7 @@ export const lateSizeTerminal: TerminalSession = (() => {
   let sink: TerminalSink | undefined
   return {
     id: 'late-size',
-    title: 'zsh · late size',
+    title: 'zsh late size',
     subscribe(next) {
       sink = next
       return () => {
@@ -143,8 +143,8 @@ export const lateSizeTerminal: TerminalSession = (() => {
 
 /** Two terminal sessions; the last one is the active tab. */
 export const terminals: TerminalSession[] = [
-  transcript('agent-explorer', 'codex · feat/explorer', [
+  transcript('agent-explorer', 'codex feat/explorer', [
     `${prompt('~/code/vvorkflow.explorer', 'feat/explorer')}codex`,
   ]),
-  transcript('shell-terminal-tabs', 'zsh · feat/terminal-tabs', shellLines),
+  transcript('shell-terminal-tabs', 'zsh feat/terminal-tabs', shellLines),
 ]

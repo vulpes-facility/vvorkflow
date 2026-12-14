@@ -36,7 +36,7 @@ test('on Linux, the Ctrl keys, Tab, and F6 go to the program, and Ctrl+Shift+E l
   await page.keyboard.press('Tab')
   await expect(input).toBeFocused()
   await expect(
-    page.getByRole('tab', { name: /^zsh · feat\/terminal-tabs/ }),
+    page.getByRole('tab', { name: /^zsh feat\/terminal-tabs/ }),
   ).toBeVisible()
   await expect(page.getByRole('tabpanel', { name: 'Explorer' })).toBeVisible()
 
@@ -77,7 +77,7 @@ test('on macOS, the Command keys reach the workbench from a terminal', async ({
   await input.focus()
   await page.keyboard.press('Meta+W')
   await expect(
-    page.getByRole('tab', { name: /^zsh · feat\/terminal-tabs/ }),
+    page.getByRole('tab', { name: /^zsh feat\/terminal-tabs/ }),
   ).toBeHidden()
 })
 
@@ -93,7 +93,7 @@ test('F6 and Shift+F6 move the focus through the regions of the window', async (
   await expect(page.locator('[role="treeitem"][tabindex="0"]')).toBeFocused()
   await page.keyboard.press('F6')
   await expect(
-    page.getByRole('tab', { name: /^zsh · feat\/terminal-tabs/ }),
+    page.getByRole('tab', { name: /^zsh feat\/terminal-tabs/ }),
   ).toBeFocused()
   await page.keyboard.press('F6')
   const terminal = page.getByRole('textbox', { name: 'Terminal input' })
@@ -119,7 +119,7 @@ test('a terminal keeps its output while another tab is open', async ({
   const shell = page.locator('[data-terminal]').filter({ hasText: 'pnpm test' })
   await shell.evaluate((element) => element.setAttribute('data-probe', ''))
 
-  await page.getByRole('tab', { name: /^codex · feat\/explorer/ }).click()
+  await page.getByRole('tab', { name: /^codex feat\/explorer/ }).click()
   await expect(shell).toBeHidden()
   // This session started in a hidden tab: it opens now, with its output and
   // a grid that fills the tab.
@@ -132,7 +132,7 @@ test('a terminal keeps its output while another tab is open', async ({
     element.getBoundingClientRect().width,
   ])
   expect(screenWidth).toBeGreaterThan(hostWidth * 0.9)
-  await page.getByRole('tab', { name: /^zsh · feat\/terminal-tabs/ }).click()
+  await page.getByRole('tab', { name: /^zsh feat\/terminal-tabs/ }).click()
   // The same terminal comes back, with its output; it was not made again.
   await expect(page.locator('[data-terminal][data-probe]')).toBeVisible()
   await expect(page.locator('[data-terminal][data-probe]')).toContainText(
@@ -145,8 +145,8 @@ test('a terminal tab that stays hidden for 5 minutes drops its terminal, and get
 }) => {
   await page.clock.install()
   await openTerminal(page, 'macos')
-  const shellTab = page.getByRole('tab', { name: /^zsh · feat\/terminal-tabs/ })
-  const agentTab = page.getByRole('tab', { name: /^codex · feat\/explorer/ })
+  const shellTab = page.getByRole('tab', { name: /^zsh feat\/terminal-tabs/ })
+  const agentTab = page.getByRole('tab', { name: /^codex feat\/explorer/ })
   const probe = page.locator('[data-terminal][data-probe]')
   await page
     .locator('[data-terminal]')
@@ -214,7 +214,7 @@ test('the terminal draws the output before a size change of its session at the s
 
 test('the tab of a terminal closes when its shell ends', async ({ page }) => {
   await openTerminal(page, 'macos')
-  const tab = page.getByRole('tab', { name: /^zsh · feat\/terminal-tabs/ })
+  const tab = page.getByRole('tab', { name: /^zsh feat\/terminal-tabs/ })
   await expect(tab).toBeVisible()
   await page.keyboard.type('exit')
   await page.keyboard.press('Enter')

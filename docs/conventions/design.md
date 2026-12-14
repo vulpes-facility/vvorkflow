@@ -19,6 +19,13 @@ There is no separate design file.
    It does not check raw sizes or opacity modifiers such as `bg-primary/80`, so check those in review.\
    When you add a semantic color, add its pairs to that test.
 
+## Related information
+
+Use spacing, alignment and text weight to group related fields.
+The app MUST NOT insert middle dots between fields.
+When space is tight, put secondary information on a separate line.
+Keep punctuation in user content, commit messages and terminal output intact.
+
 ## Accessibility
 
 The app MUST conform to WCAG 2.2 Level AA.

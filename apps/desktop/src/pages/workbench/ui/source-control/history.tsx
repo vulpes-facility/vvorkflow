@@ -76,16 +76,17 @@ export function History({ source, tree, head, open }: Props) {
                     className="mt-0.5 size-icon-sm shrink-0 text-subtle-foreground"
                   />
                   <span className="min-w-0 flex-1">
-                    <span className="block truncate">
-                      {item.summary || '(no message)'}
-                    </span>
-                    <span className="flex gap-2 text-xs text-muted-foreground">
-                      <span className="min-w-0 flex-1 truncate">
-                        {item.author} · {when}
+                    <span className="flex items-baseline justify-between gap-3">
+                      <span className="truncate">
+                        {item.summary || '(no message)'}
                       </span>
-                      <span className="font-mono">
+                      <span className="shrink-0 font-mono text-xs text-muted-foreground">
                         {item.commit.slice(0, 8)}
                       </span>
+                    </span>
+                    <span className="flex items-baseline justify-between gap-3 text-xs text-muted-foreground">
+                      <span className="truncate">{item.author}</span>
+                      <time className="shrink-0 tabular-nums">{when}</time>
                     </span>
                   </span>
                 </button>

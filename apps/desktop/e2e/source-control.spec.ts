@@ -56,7 +56,10 @@ test('recent commits open read-only comparisons beside the editable file', async
   const side = page.getByRole('tabpanel', { name: 'Source Control' })
   await side.getByRole('button', { name: 'Open file scratch.md' }).click()
   await expect(page.locator('.cm-content[contenteditable=true]')).toBeVisible()
-  await side.getByRole('button', { name: /Add the job queue/ }).click()
+  const entry = side.getByRole('button', { name: /Add the job queue/ })
+  await expect(entry).not.toContainText('\u00b7')
+  await expect(entry.locator('time')).toBeVisible()
+  await entry.click()
   const compare = side.getByRole('button', {
     name: 'Compare scratch.md at a1b2c3d4',
   })
@@ -116,6 +119,9 @@ test('line attribution follows the cursor, marks edits and never enters saved te
   await expect(note).toContainText('Author 1')
   await expect(note).toContainText('a1b2c3d4')
   await expect(note).toContainText('On feat/terminal-tabs')
+  await expect(note.locator('span')).toHaveCount(4)
+  await expect(note).not.toContainText('\u00b7')
+  await expect(note).not.toHaveAttribute('title', /\u00b7/)
   await expect(note).toHaveAttribute(
     'title',
     /Current branch: feat\/terminal-tabs\nLocal branches containing this commit: feat\/terminal-tabs, demo/,

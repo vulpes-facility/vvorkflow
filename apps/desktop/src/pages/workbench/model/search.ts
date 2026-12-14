@@ -68,16 +68,16 @@ export async function replaceResults(
   current: () => boolean,
 ) {
   let changed = 0
-  const errors: string[] = []
+  const errors: { worktree: string; path: string; message: string }[] = []
   for (const { worktree, path, matches } of files) {
     if (!current()) break
     if (dirty(worktree, path)) {
-      errors.push(path + ' has unsaved edits.')
+      errors.push({ worktree, path, message: 'Unsaved edits.' })
       continue
     }
     const expected = matches[0]?.version
     if (!expected) {
-      errors.push(path + ' has no version.')
+      errors.push({ worktree, path, message: 'Missing file version.' })
       continue
     }
     try {
@@ -90,11 +90,11 @@ export async function replaceResults(
       })
       changed += matches.length
     } catch (reason) {
-      errors.push(
-        path +
-          ' · ' +
-          (reason instanceof Error ? reason.message : String(reason)),
-      )
+      errors.push({
+        worktree,
+        path,
+        message: reason instanceof Error ? reason.message : String(reason),
+      })
     }
   }
   return { changed, errors }
