@@ -6,6 +6,7 @@ fn main() {
             "request",
             "stream",
             "media_base",
+            "read_document",
             "set_menus",
             "ack",
             "startup_folders",

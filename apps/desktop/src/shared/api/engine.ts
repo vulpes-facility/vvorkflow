@@ -363,6 +363,14 @@ export function listDirectory(
   return request('directory.list', { worktree, path })
 }
 
+export async function readDocument(
+  worktree: string,
+  path: string,
+): Promise<Uint8Array> {
+  const bytes = await invoke<ArrayBuffer>('read_document', { worktree, path })
+  return new Uint8Array(bytes)
+}
+
 /**
  * Reads the text of a file of an open worktree, byte for byte, and its
  * version.

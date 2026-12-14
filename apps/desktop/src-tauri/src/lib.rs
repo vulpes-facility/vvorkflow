@@ -1,4 +1,5 @@
 mod browser;
+mod document;
 mod engine_file;
 mod engines;
 mod external_entry;
@@ -405,6 +406,7 @@ pub fn run() {
             ack,
             startup_folders,
             media_base,
+            document::read_document,
             set_menus,
             open_link,
             external_entry::open_external_entry,

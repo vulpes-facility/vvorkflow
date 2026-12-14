@@ -85,6 +85,7 @@ import {
   type CloseRequest,
 } from '../model/close-guard'
 import { languageOf } from '../model/languages'
+import { isDocument } from '../model/documents'
 import { mediaKind } from '../model/media'
 import { LanguagePicker } from './settings/languages'
 import { isDialogKey } from '../model/dialog-keys'
@@ -268,7 +269,8 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
   const associations = settings.data?.associations
   const code =
     file &&
-    (file.kind === 'diff' || (file.kind === 'file' && !mediaKind(file.path)))
+    (file.kind === 'diff' ||
+      (file.kind === 'file' && !mediaKind(file.path) && !isDocument(file.path)))
       ? file
       : undefined
   const chooseMode = code ? () => chooseLanguage(true) : undefined
@@ -364,7 +366,7 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
     ...command(
       'find',
       'Find',
-      active?.kind === 'file' ? () => void findInActiveEditor() : undefined,
+      code ? () => void findInActiveEditor() : undefined,
       'mod+f',
     ),
     ...command(

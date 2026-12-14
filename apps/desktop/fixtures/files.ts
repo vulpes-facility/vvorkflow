@@ -16,6 +16,7 @@ export const fileRepositories: SampleRepository[] = repositories.map(
             ...worktree,
             children: [
               ...worktree.children,
+              { kind: 'file', id: 'tt/report.pdf', name: 'report.pdf' },
               { kind: 'file', id: 'tt/photo.jpg', name: 'photo.jpg' },
               { kind: 'file', id: 'tt/clip.webm', name: 'clip.webm' },
             ],
@@ -87,6 +88,7 @@ export function sampleFiles(): SampleFiles {
   }
   return {
     id: 'sample',
+    document: async () => samplePdf(),
     read: (worktree, path) =>
       path.endsWith('.png')
         ? Promise.reject(new Error(`${path} is not a text file.`))
@@ -123,4 +125,38 @@ export function sampleFiles(): SampleFiles {
       },
     },
   }
+}
+
+/** Two pages with searchable text. All bytes are ASCII, including the offsets. */
+function samplePdf() {
+  const page = (id: number) =>
+    '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 400 600] /Resources << /Font << /F1 5 0 R >> >> /Contents ' +
+    id +
+    ' 0 R >>'
+  const content = (text: string) => {
+    const line = 'BT /F1 22 Tf 40 500 Td (' + text + ') Tj ET'
+    return '<< /Length ' + line.length + ' >>\nstream\n' + line + '\nendstream'
+  }
+  const objects = [
+    '<< /Type /Catalog /Pages 2 0 R >>',
+    '<< /Type /Pages /Kids [3 0 R 4 0 R] /Count 2 >>',
+    page(6),
+    page(7),
+    '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>',
+    content('Field report'),
+    content('Overview of results'),
+  ]
+  let pdf = '%PDF-1.4\n'
+  let table = 'xref\n0 8\n0000000000 65535 f \n'
+  objects.forEach((body, index) => {
+    table += String(pdf.length).padStart(10, '0') + ' 00000 n \n'
+    pdf += index + 1 + ' 0 obj\n' + body + '\nendobj\n'
+  })
+  return new TextEncoder().encode(
+    pdf +
+      table +
+      'trailer\n<< /Size 8 /Root 1 0 R >>\nstartxref\n' +
+      pdf.length +
+      '\n%%EOF\n',
+  )
 }

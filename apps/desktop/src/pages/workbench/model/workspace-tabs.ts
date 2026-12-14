@@ -10,12 +10,20 @@ const editorState = z.object({
 })
 export type EditorSnapshot = z.infer<typeof editorState>
 
+const viewerState = z.object({
+  page: z.number().int().positive(),
+  zoom: z.number().min(25).max(400),
+  top: z.number().nonnegative(),
+  left: z.number().nonnegative(),
+})
+export type ViewerSnapshot = z.infer<typeof viewerState>
 const tab = z.union([
   z.object({
     kind: z.enum(['file', 'diff', 'preview']),
     worktree: z.string(),
     path: z.string(),
     language: z.string().optional(),
+    viewer: viewerState.optional(),
     editor: editorState.optional(),
   }),
   z.object({ kind: z.literal('terminal'), sessionId: z.string() }),
@@ -90,6 +98,7 @@ export interface TabParams {
   worktree?: string
   path?: string
   language?: string
+  viewer?: ViewerSnapshot
   editor?: EditorSnapshot
   sessionId?: string
   browserId?: string
@@ -126,6 +135,7 @@ export function tabOf(params: TabParams | undefined): WorkspaceTab | undefined {
       kind,
       worktree,
       path,
+      ...(params?.viewer && { viewer: params.viewer }),
       ...(params?.language && { language: params.language }),
       ...(params?.editor && { editor: params.editor }),
     }

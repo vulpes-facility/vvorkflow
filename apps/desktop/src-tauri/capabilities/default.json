@@ -19,6 +19,7 @@
     "allow-ack",
     "allow-startup-folders",
     "allow-media-base",
+    "allow-read-document",
     "allow-set-menus",
     "allow-open-link",
     "allow-external-terminals",

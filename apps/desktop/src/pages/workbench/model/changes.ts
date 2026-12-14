@@ -48,7 +48,7 @@ export function readsAgain(change: WorktreeChange, key: readonly unknown[]) {
       key[3] === worktree &&
       (paths === null || paths.some((path) => parentOf(path) === key[4]))
     )
-  if (kind === 'file')
+  if (kind === 'file' || kind === 'document')
     return (
       key[2] === worktree &&
       (paths === null || paths.includes(key[3] as string))

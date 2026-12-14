@@ -2,6 +2,7 @@ import type { FileSource } from '../model/files'
 import {
   EngineRequestError,
   mediaUrl,
+  readDocument,
   readFile,
   showFile,
   writeFile,
@@ -16,6 +17,7 @@ import {
 export const engineFiles: FileSource = {
   id: 'engine',
   read: readFile,
+  document: readDocument,
   mediaUrl,
   async write(worktree, path, text, expected) {
     try {

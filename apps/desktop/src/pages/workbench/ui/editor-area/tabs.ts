@@ -80,6 +80,7 @@ function addFile(
   position?: AddPanelPositionOptions,
   editor?: EditorTabParams['editor'],
   language?: string,
+  viewer?: EditorTabParams['viewer'],
 ): IDockviewPanel {
   const name = path.split('/').at(-1) ?? path
   const params: EditorTabParams = {
@@ -89,6 +90,7 @@ function addFile(
     reveal,
     editor,
     language,
+    viewer,
   }
   return api.addPanel({
     id: filePanelId(kind, worktree, path),
@@ -283,6 +285,7 @@ function addTab(
     position,
     kept.editor,
     kept.language,
+    kept.viewer,
   )
 }
 

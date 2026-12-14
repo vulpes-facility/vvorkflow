@@ -31,7 +31,8 @@ import {
   LogoMark,
 } from '@/shared/ui'
 import { CloseGuardContext } from '../../model/close-guard'
-import type { EditorSnapshot } from '../../model/workspace-tabs'
+import type { EditorSnapshot, ViewerSnapshot } from '../../model/workspace-tabs'
+import { isDocument } from '../../model/documents'
 import { isMarkdown, TabActions } from '../../model/tab-actions'
 import type { Reveal } from '../editor/reveal'
 
@@ -57,6 +58,7 @@ export interface EditorTabParams {
   /** The path of a file or a diff panel, relative to its worktree. */
   path?: string
   language?: string
+  viewer?: ViewerSnapshot
   editor?: EditorSnapshot
   /** A match to select in a file panel, such as a match of the search. */
   reveal?: Reveal
@@ -274,6 +276,7 @@ function TabMenuItems({
         </ContextMenuItem>
       )}
       {openChanges &&
+        !isDocument(path ?? '') &&
         params.kind === 'file' &&
         worktree !== undefined &&
         path && (

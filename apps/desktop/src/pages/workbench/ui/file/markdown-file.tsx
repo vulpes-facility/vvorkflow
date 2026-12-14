@@ -14,11 +14,14 @@ import { EmptyState } from '@/shared/ui'
 import type { FileSource } from '../../model/files'
 import { localImagePaths, pathInWorktree } from '../../model/markdown-urls'
 import { mediaKind } from '../../model/media'
+import { useViewer } from './use-viewer'
 import { MarkdownPreview } from '../markdown-preview/markdown-preview'
 
 const idle = () => () => {}
 
 interface MarkdownFileProps {
+  panel: import('dockview-react').DockviewPanelApi
+  initial?: import('../../model/workspace-tabs').ViewerSnapshot
   source: FileSource
   worktree: string
   /** The path of the document, relative to the worktree. */
@@ -36,12 +39,15 @@ interface MarkdownFileProps {
  * file; the remote images wait for the user.
  */
 export function MarkdownFile({
+  initial,
+  panel,
   source,
   worktree,
   path,
   onOpenFile,
   onOpenLink,
 }: MarkdownFileProps) {
+  const { remember } = useViewer(panel, initial)
   const file = useQuery({
     queryKey: ['file', source.id, worktree, path],
     queryFn: () => source.read(worktree, path),
@@ -97,6 +103,8 @@ export function MarkdownFile({
   if (text === undefined) return <div className="h-full bg-editor" />
   return (
     <MarkdownPreview
+      initialTop={initial?.top}
+      onScroll={remember}
       text={text}
       resolveImage={resolveImage}
       remoteImages={remoteImages}

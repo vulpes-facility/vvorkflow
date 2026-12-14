@@ -30,6 +30,7 @@ export {
   openLink,
   openStream,
   pickEngine,
+  readDocument,
   readFile,
   readSettings,
   readStatus,

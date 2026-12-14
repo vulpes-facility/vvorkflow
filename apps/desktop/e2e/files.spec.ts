@@ -441,3 +441,37 @@ test('file associations and a manual language mode leave the draft intact', asyn
   await expect(editor).toContainText('const value = 7')
   await expect(tab(page)).toHaveAccessibleDescription('Unsaved changes')
 })
+
+test('a PDF preview renders pages, zooms and finds text without an editor', async ({
+  page,
+}) => {
+  await page.goto(story)
+  await page.getByRole('treeitem', { name: /^report\.pdf/ }).press('Enter')
+  const preview = page.getByRole('region', { name: 'Document preview' })
+  await expect(preview.locator('canvas')).toHaveAttribute(
+    'aria-label',
+    'Page 1',
+  )
+  await preview.getByRole('button', { name: 'Next page', exact: true }).click()
+  await expect(preview.locator('canvas')).toHaveAttribute(
+    'aria-label',
+    'Page 2',
+  )
+  const pageNumber = preview.getByRole('spinbutton')
+  await pageNumber.fill('')
+  await pageNumber.press('Enter')
+  await expect(preview.locator('canvas')).toHaveAttribute(
+    'aria-label',
+    'Page 2',
+  )
+  await preview.getByRole('button', { name: 'Zoom in' }).click()
+  await expect(preview.getByText('125%')).toBeVisible()
+  await preview.getByRole('searchbox').fill('field')
+  await preview.getByRole('searchbox').press('Enter')
+  await expect(preview.locator('mark')).toHaveText('Field')
+  await expect(preview.locator('canvas')).toHaveAttribute(
+    'aria-label',
+    'Page 1',
+  )
+  await expect(page.locator('.cm-editor')).toHaveCount(0)
+})

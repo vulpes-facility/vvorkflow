@@ -852,7 +852,7 @@ A setting changes each one.
 | M11 Workspace lifetime | [Workspace backups](#workspace-backups), draft recovery, tab layout, isolated search and terminal sessions across workspace changes.                          | Done    |
 | M12 Markdown and keys  | Live Markdown preview, split view, code block colors and configurable shortcuts.                                                                              | Done    |
 | M13 Editor languages   | Language detection, manual selection and file associations.                                                                                                   | Done    |
-| M14 PDF                | Read PDF files in a tab with navigation, zoom and text search.                                                                                                | Planned |
+| M14 PDF                | Read PDF files in a tab with navigation, zoom and text search.                                                                                                | Done    |
 | M15 Office             | View presentations, documents and spreadsheets in read-only tabs.                                                                                             | Planned |
 
 ### Editor and viewer requirements
@@ -876,3 +876,9 @@ The file tab menu also has **Preview to the side**.\
 In Settings, select a command in **Keyboard shortcuts**, focus the shortcut field and press the keys.\
 The app keeps the overrides in `settings.json`.\
 The editor, terminal and system shortcuts keep their own bindings.
+
+The desktop app reads a document through the engine in ranges of one revision.
+It limits the document to 64 MiB.
+The PDF viewer renders one page at a time.
+Search checks the text of each page.
+It cannot read text from a scanned image without a text layer.

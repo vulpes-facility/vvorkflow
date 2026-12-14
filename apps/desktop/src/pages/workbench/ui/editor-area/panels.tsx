@@ -4,6 +4,8 @@ import { JournalContext } from '../../model/workspace-journal'
 import { CloseGuardContext } from '../../model/close-guard'
 import { COMMAND_PALETTE_SHORTCUT } from '../../model/commands'
 import { languageOf } from '../../model/languages'
+import { isDocument } from '../../model/documents'
+import { DocumentFile } from '../file/document-file'
 import { mediaKind } from '../../model/media'
 import { BrowserView } from '../browser/browser-view'
 import { FileView } from '../file/file-view'
@@ -118,11 +120,27 @@ export function FilePanel({
   if (params.kind === 'preview')
     return (
       <MarkdownFile
+        panel={api}
+        initial={params.viewer}
         source={props.files}
         worktree={worktree}
         path={params.path}
         onOpenFile={(path) => openFile(containerApi, worktree, path)}
         onOpenLink={props.onOpenLink}
+      />
+    )
+  if (
+    params.kind === 'file' &&
+    !params.editor?.draft &&
+    isDocument(params.path)
+  )
+    return (
+      <DocumentFile
+        source={props.files}
+        worktree={worktree}
+        path={params.path}
+        panel={api}
+        initial={params.viewer}
       />
     )
   const kind = mediaKind(params.path)
