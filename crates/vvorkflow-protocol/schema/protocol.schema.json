@@ -455,6 +455,45 @@
         "version"
       ]
     },
+    "git_commit": {
+      "type": "object",
+      "properties": {
+        "author": {
+          "type": "string"
+        },
+        "commit": {
+          "type": "string"
+        },
+        "summary": {
+          "type": "string"
+        },
+        "time": {
+          "type": "integer",
+          "format": "int64"
+        }
+      },
+      "required": [
+        "commit",
+        "author",
+        "time",
+        "summary"
+      ]
+    },
+    "git_commit_files": {
+      "type": "object",
+      "properties": {
+        "commit": {
+          "type": "string"
+        },
+        "worktree": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "worktree",
+        "commit"
+      ]
+    },
     "git_patch": {
       "type": "object",
       "properties": {
@@ -472,6 +511,26 @@
         "worktree",
         "path",
         "staged"
+      ]
+    },
+    "git_snapshot": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "string"
+        },
+        "revision": {
+          "description": "The index, a full commit ID or its first parent.",
+          "type": "string"
+        },
+        "worktree": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "worktree",
+        "path",
+        "revision"
       ]
     },
     "git_state": {
@@ -1196,6 +1255,93 @@
                 "worktree",
                 "path",
                 "staged"
+              ]
+            }
+          },
+          "required": [
+            "method",
+            "params"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "method": {
+              "type": "string",
+              "const": "git.history"
+            },
+            "params": {
+              "description": "Names an open worktree.",
+              "type": "object",
+              "properties": {
+                "worktree": {
+                  "description": "The absolute path of the worktree, as `folder.open` answered it.",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "worktree"
+              ]
+            }
+          },
+          "required": [
+            "method",
+            "params"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "method": {
+              "type": "string",
+              "const": "git.commitFiles"
+            },
+            "params": {
+              "type": "object",
+              "properties": {
+                "commit": {
+                  "type": "string"
+                },
+                "worktree": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "worktree",
+                "commit"
+              ]
+            }
+          },
+          "required": [
+            "method",
+            "params"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "method": {
+              "type": "string",
+              "const": "git.snapshot"
+            },
+            "params": {
+              "type": "object",
+              "properties": {
+                "path": {
+                  "type": "string"
+                },
+                "revision": {
+                  "description": "The index, a full commit ID or its first parent.",
+                  "type": "string"
+                },
+                "worktree": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "worktree",
+                "path",
+                "revision"
               ]
             }
           },
@@ -2659,6 +2805,9 @@
     "git_state",
     "git_update",
     "git_patch",
+    "git_snapshot",
+    "git_commit_files",
+    "git_commit",
     "patch",
     "git_blame",
     "attribution",
@@ -2696,5 +2845,5 @@
     "save_workspace_state",
     "engine_error"
   ],
-  "x-protocol-version": 7
+  "x-protocol-version": 8
 }

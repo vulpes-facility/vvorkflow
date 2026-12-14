@@ -7,6 +7,27 @@ export function sampleGit(): GitSource {
   let version = 0
   const branches = [branch, 'demo']
   return {
+    history: async () => [
+      {
+        commit: 'a1b2c3d4'.repeat(5),
+        author: 'Alex Kim',
+        time: 1700000000,
+        summary: 'Add the job queue',
+      },
+    ],
+    commitFiles: async () => ({ paths: ['scratch.md'], truncated: false }),
+    snapshot: async (_, path, revision) => {
+      if (revision.endsWith('^')) return null
+      const text =
+        revision === 'disk'
+          ? 'working text'
+          : revision === 'index'
+            ? 'index text'
+            : revision === 'HEAD'
+              ? 'original text'
+              : 'committed text'
+      return { text, version: path + revision }
+    },
     state: async () => ({
       revision: String(version),
       head: 'abc12345',

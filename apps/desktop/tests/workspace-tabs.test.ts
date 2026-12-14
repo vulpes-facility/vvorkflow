@@ -20,6 +20,19 @@ const page = {
 }
 
 describe('the tabs of a workspace', () => {
+  it('restores distinct working, staged and committed comparisons of the same file', () => {
+    const reviews = ['working', 'staged', 'a'.repeat(40)].map((comparison) => ({
+      params: { ...readme.params, kind: 'review', comparison },
+    }))
+    const snapshot = captureTabs([
+      { panels: [readme, ...reviews], activePanel: reviews[1] },
+    ])
+    expect(parseTabs(snapshot)?.groups[0]).toEqual({
+      tabs: [readme.params, ...reviews.map((review) => review.params)],
+      active: 2,
+    })
+  })
+
   it('restores a viewer position and a language choice on their own tabs', () => {
     const viewer = { page: 2, zoom: 125, top: 158, left: 32 }
     const document = {

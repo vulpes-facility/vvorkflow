@@ -189,6 +189,9 @@ impl Engine {
             }
             Request::ListDirectory(ListDirectory { worktree, .. })
             | Request::GitState(WorktreeRef { worktree })
+            | Request::GitHistory(WorktreeRef { worktree })
+            | Request::GitCommitFiles(vvorkflow_protocol::GitCommitFiles { worktree, .. })
+            | Request::GitSnapshot(vvorkflow_protocol::GitSnapshot { worktree, .. })
             | Request::GitUpdate(vvorkflow_protocol::GitUpdate { worktree, .. })
             | Request::GitPatch(vvorkflow_protocol::GitPatch { worktree, .. })
             | Request::GitBlame(vvorkflow_protocol::GitBlame { worktree, .. })
@@ -282,6 +285,9 @@ impl Engine {
                 Response::Done(Done {})
             }
             Request::GitPatch(patch) => Response::Patch(self.git_patch(patch)?),
+            Request::GitHistory(tree) => Response::History(self.git_history(&tree.worktree)?),
+            Request::GitCommitFiles(files) => Response::Files(self.git_commit_files(files)?),
+            Request::GitSnapshot(snapshot) => Response::Text(self.git_snapshot(snapshot)?),
             Request::GitBlame(blame) => Response::Blame(self.git_blame(blame)?),
             Request::ReadStatus(read) => Response::Status(self.read_status(read)?),
             Request::CreateSession(create) => Response::Session(self.create_session(create)?),
@@ -909,8 +915,16 @@ impl Engine {
     /// (`permissionDenied`); and has the other limits and errors of
     /// [`Engine::read_file`].
     pub fn show_file(&self, request: ShowFile) -> Result<FileText, EngineError> {
-        let root = self.root(&request.worktree)?;
-        let shown = &request.path;
+        self.git_text(&request.worktree, &request.path, "HEAD")
+    }
+
+    fn git_text(
+        &self,
+        worktree: &str,
+        shown: &str,
+        revision: &str,
+    ) -> Result<FileText, EngineError> {
+        let root = self.root(worktree)?;
         let path = files::file_path(shown)?;
         files::refuse_git_name(path, shown)?;
         let Some(git_dir) = &root.git_dir else {
@@ -925,7 +939,7 @@ impl Engine {
                 format!("{} is no longer the open folder.", root.path.display()),
             ));
         }
-        let bytes = git::show(git_dir, &root.path, shown, TEXT_LIMIT)?;
+        let bytes = git::show(git_dir, &root.path, revision, shown, TEXT_LIMIT)?;
         let version = files::version(&bytes);
         Ok(FileText {
             text: files::text(bytes, shown)?,

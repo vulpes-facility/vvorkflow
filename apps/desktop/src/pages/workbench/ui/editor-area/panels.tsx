@@ -12,6 +12,7 @@ import { FileView } from '../file/file-view'
 import { MarkdownFile } from '../file/markdown-file'
 import { MediaFile } from '../file/media-file'
 import { PageProps } from '../page-props'
+import { Review } from '../source-control/review'
 import { SettingsView } from '../settings/settings-view'
 import { TerminalView } from '../terminal/terminal-view'
 import { Welcome } from '../welcome/welcome'
@@ -117,6 +118,18 @@ export function FilePanel({
   if (!props) throw new Error('FilePanel renders only inside WorkbenchPage')
   if (!props.files || params.worktree === undefined || !params.path) return null
   const { worktree } = params
+  if (params.kind === 'review' && params.comparison)
+    return props.git ? (
+      <Review
+        source={props.git}
+        tree={worktree}
+        path={params.path}
+        comparison={params.comparison}
+        platform={props.platform}
+        language={languageOf(params.path, props.associations)}
+        panel={api}
+      />
+    ) : null
   if (params.kind === 'preview')
     return (
       <MarkdownFile

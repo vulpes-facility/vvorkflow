@@ -44,6 +44,7 @@ export interface EditorTabParams {
     | 'terminal'
     | 'file'
     | 'diff'
+    | 'review'
     | 'preview'
     | 'settings'
     | 'browser'
@@ -57,6 +58,7 @@ export interface EditorTabParams {
   worktree?: string
   /** The path of a file or a diff panel, relative to its worktree. */
   path?: string
+  comparison?: string
   language?: string
   viewer?: ViewerSnapshot
   editor?: EditorSnapshot
@@ -109,7 +111,7 @@ export function EditorTab({
             className="size-icon-sm shrink-0 text-subtle-foreground"
           />
         )}
-        {params.kind === 'diff' && (
+        {(params.kind === 'diff' || params.kind === 'review') && (
           <GitCompare
             aria-hidden
             strokeWidth={1.75}

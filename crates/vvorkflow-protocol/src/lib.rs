@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 
 /// The version of this protocol. It changes at each change that an older
 /// client or engine cannot read, also a new method.
-pub const PROTOCOL_VERSION: u32 = 7;
+pub const PROTOCOL_VERSION: u32 = 8;
 
 /// The first protocol version whose session requests, frames, and session
 /// events keep their shape in each later version, so that an app can use the
@@ -49,6 +49,12 @@ pub enum Request {
     GitUpdate(GitUpdate),
     #[serde(rename = "git.patch")]
     GitPatch(GitPatch),
+    #[serde(rename = "git.history")]
+    GitHistory(WorktreeRef),
+    #[serde(rename = "git.commitFiles")]
+    GitCommitFiles(GitCommitFiles),
+    #[serde(rename = "git.snapshot")]
+    GitSnapshot(GitSnapshot),
     #[serde(rename = "git.blame")]
     GitBlame(GitBlame),
     /// Starts a terminal session. Answers its [`SessionInfo`].
@@ -174,6 +180,7 @@ pub enum Response {
     Status(Vec<ChangedPath>),
     Git(GitState),
     Patch(Patch),
+    History(Vec<GitCommit>),
     Blame(Attribution),
     Session(SessionInfo),
     Sessions(Vec<SessionInfo>),
@@ -790,6 +797,28 @@ pub struct GitUpdate {
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
+pub struct GitSnapshot {
+    pub worktree: String,
+    pub path: String,
+    /// The index, a full commit ID or its first parent.
+    pub revision: String,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
+pub struct GitCommitFiles {
+    pub worktree: String,
+    pub commit: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct GitCommit {
+    pub commit: String,
+    pub author: String,
+    pub time: i64,
+    pub summary: String,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
 pub struct GitPatch {
     pub worktree: String,
     pub path: String,
@@ -970,6 +999,9 @@ pub fn schema() -> schemars::Schema {
         git_state: GitState,
         git_update: GitUpdate,
         git_patch: GitPatch,
+        git_snapshot: GitSnapshot,
+        git_commit_files: GitCommitFiles,
+        git_commit: GitCommit,
         patch: Patch,
         git_blame: GitBlame,
         attribution: Attribution,

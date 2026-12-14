@@ -716,7 +716,18 @@ The `app` and `app-windows` jobs of CI check the connection manager in the real 
 The Source Control view reads `git.state` for one open worktree.
 The response includes the local branches, HEAD and the index and working tree status of each changed path.
 The engine uses literal paths for file operations.
-The view uses `git.patch` for a staged or working tree diff and opens an untracked file in the editor.
+Selecting a path opens a read-only editor tab scoped to the workspace, worktree, path and comparison.
+The tab uses `git.snapshot` to read the index or a version from a commit.
+It also uses `git.show` for HEAD and `file.read` for the saved working file.
+For an addition or deletion the missing side is empty.
+When both texts are the same, `git.patch` can show metadata changes.
+A file button opens the editable tab independently of the comparison.
+
+The same view shows up to 40 commits reachable from HEAD with `git.history`.
+Expanding one commit reads up to 2,000 paths with `git.commitFiles`.
+A merge compares with its first parent.
+A root commit compares with an empty tree.
+A review tab stores only its identity in the workspace and can reopen even if the file no longer exists on disk.
 
 A `git.update` request MUST specify the action and the revision of the Git status that the user saw.
 The engine checks the revision again before the action.
@@ -941,7 +952,7 @@ and [GitLens history navigation](https://help.gitkraken.com/gitlens/gitlens-star
 | M16 Quick Open         | Find and open a file by name or path in the current workspace.                                                                                                | Done    |
 | M17 Advanced search    | Filter files, search across lines and replace confirmed matches.                                                                                              | Done    |
 | M18 Source Control     | Manage local changes, commits and branches. Show line attribution in the editor.                                                                              | Done    |
-| M19 Git review         | Open working and staged diffs in editor tabs and browse recent commits in Source Control.                                                                     | Planned |
+| M19 Git review         | Open working and staged diffs in editor tabs and browse recent commits in Source Control.                                                                     | Done    |
 | M20 Partial staging    | Stage or unstage selected lines and hunks and inspect changes from the editor gutter.                                                                         | Planned |
 | M21 Line history       | Navigate from inline blame to commit details, line history and file revisions.                                                                                | Planned |
 | M22 Commit graph       | Explore branches, merges, commit details and comparisons across revisions.                                                                                    | Planned |

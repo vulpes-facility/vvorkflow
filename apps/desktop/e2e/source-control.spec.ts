@@ -13,9 +13,24 @@ test('Source Control separates staged changes and requires a confirmed commit an
     side.getByRole('button', { name, exact: true })
   await button('Working diff scratch.md').click()
   const dialog = page.getByRole('dialog')
-  await expect(dialog).toContainText('+new')
-  await page.keyboard.press('Escape')
+  const diff = page.locator('[data-diff-host]:visible')
+  await expect(dialog).not.toBeVisible()
+  await expect(diff).toContainText('index text')
+  await expect(diff).toContainText('working text')
+  // CodeMirror keeps both sides focusable for selection and copying.
+  const panes = diff.locator('.cm-content')
+  await expect(panes.locator('visible=true')).toHaveCount(2)
+  for (const pane of await panes.all()) {
+    await expect(pane).toHaveAttribute('aria-readonly', 'true')
+    const before = await pane.textContent()
+    await pane.press('x')
+    await expect(pane).toHaveText(before!)
+  }
   await button('Stage scratch.md').click()
+  await button('Staged diff scratch.md').click()
+  await expect(diff).toContainText('original text')
+  await expect(diff).toContainText('index text')
+  await expect(diff).not.toContainText('working text')
   await button('Unstage scratch.md').click()
   await button('Stage scratch.md').click()
   const message = side.getByLabel('Commit message')
@@ -27,11 +42,70 @@ test('Source Control separates staged changes and requires a confirmed commit an
   await button('Commit staged (1)').click()
   await dialog.getByRole('button', { name: 'Commit', exact: true }).click()
   await expect(side.getByText('No changes')).toBeVisible()
+  await button('Branches on feat/terminal-tabs').click()
   await side.getByLabel('Local branch').selectOption('demo')
   await button('Switch').click()
   await dialog.getByRole('button', { name: 'Switch branch' }).click()
   await expect(side.getByText('demo', { exact: true })).toBeVisible()
 })
+test('recent commits open read-only comparisons beside the editable file', async ({
+  page,
+}) => {
+  await page.goto(story)
+  await page.getByRole('tab', { name: 'Source Control' }).click()
+  const side = page.getByRole('tabpanel', { name: 'Source Control' })
+  await side.getByRole('button', { name: 'Open file scratch.md' }).click()
+  await expect(page.locator('.cm-content[contenteditable=true]')).toBeVisible()
+  await side.getByRole('button', { name: /Add the job queue/ }).click()
+  const compare = side.getByRole('button', {
+    name: 'Compare scratch.md at a1b2c3d4',
+  })
+  await compare.click()
+  await expect(page.locator('[data-diff-host]:visible')).toContainText(
+    'committed text',
+  )
+  await compare.click()
+  await expect(
+    page.getByRole('tab', { name: /scratch.md .*a1b2c3d4/ }),
+  ).toHaveCount(1)
+  await expect(
+    side.getByRole('button', { name: 'Stage scratch.md' }),
+  ).toBeVisible()
+  await expect(page.getByRole('dialog')).not.toBeVisible()
+})
+
+test('the file menu and Source Control keep distinct diff tabs for one path', async ({
+  page,
+}) => {
+  await page.goto(story)
+  await page.getByRole('tab', { name: 'Source Control' }).click()
+  const side = page.getByRole('tabpanel', { name: 'Source Control' })
+  await side.getByRole('button', { name: 'Working diff scratch.md' }).click()
+  const review = page.getByRole('tab', {
+    name: 'scratch.md (Working Tree)',
+    exact: true,
+  })
+  await expect(review).toBeVisible()
+  await side.getByRole('button', { name: 'Open file scratch.md' }).click()
+  await page
+    .getByRole('tab', { name: 'scratch.md', exact: true })
+    .click({ button: 'right' })
+  await page.getByRole('menuitem', { name: 'Open changes' }).click()
+  const changes = page.getByRole('tab', {
+    name: 'scratch.md (changes)',
+    exact: true,
+  })
+  await expect(changes).toBeVisible()
+  const right = page.locator('[data-diff-host]:visible .cm-content').last()
+  await expect(right).toContainText('Job queue')
+  await right.press('x')
+  await expect(right).toContainText('x# Job queue')
+  await review.click()
+  await expect(right).toContainText('working text')
+  await changes.click()
+  await expect(right).toContainText('x# Job queue')
+})
+
 test('line attribution follows the cursor, marks edits and never enters saved text', async ({
   page,
 }) => {

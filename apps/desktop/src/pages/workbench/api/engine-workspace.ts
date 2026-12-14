@@ -53,10 +53,10 @@ async function existingTabs(
     ...(parsed.unavailable ?? []),
     ...parsed.groups.flatMap((group) => group.tabs),
   ].filter(
-    (tab) => 'worktree' in tab && tab.editor?.draft && !roots.has(tab.worktree),
+    (tab) => 'editor' in tab && tab.editor?.draft && !roots.has(tab.worktree),
   )
   const found = (parsed.unavailable ?? []).filter(
-    (tab) => 'worktree' in tab && tab.editor?.draft && roots.has(tab.worktree),
+    (tab) => 'editor' in tab && tab.editor?.draft && roots.has(tab.worktree),
   )
   if (found.length) parsed.groups.push({ tabs: found })
   const listings = new Map<string, Promise<Set<string>>>()
@@ -83,7 +83,7 @@ async function existingTabs(
         group.tabs.map(async (tab) => {
           if (tab.kind === 'terminal' || tab.kind === 'browser') return true
           if (!roots.has(tab.worktree)) return false
-          if (tab.editor?.draft) return true
+          if (tab.kind === 'review' || tab.editor?.draft) return true
           const slash = tab.path.lastIndexOf('/')
           const folder = slash < 0 ? '' : tab.path.slice(0, slash)
           return (await names(tab.worktree, folder)).has(

@@ -37,6 +37,35 @@ export function openFile(
   addFile(api, kind, worktree, path, reveal)
 }
 
+export function openReview(
+  api: DockviewApi,
+  worktree: string,
+  path: string,
+  comparison: string,
+  position?: AddPanelPositionOptions,
+) {
+  const id = filePanelId('review:' + comparison, worktree, path)
+  const open = api.getPanel(id)
+  if (open) {
+    if (!position) open.api.setActive()
+    return open
+  }
+  const label =
+    comparison === 'working'
+      ? 'Working Tree'
+      : comparison === 'staged'
+        ? 'Index'
+        : comparison.slice(0, 8)
+  const params: EditorTabParams = { kind: 'review', worktree, path, comparison }
+  return api.addPanel({
+    id,
+    component: 'review',
+    title: path.split('/').at(-1) + ' (' + label + ')',
+    params,
+    position,
+  })
+}
+
 export function filePanelId(
   kind: string,
   worktree: string,
@@ -253,6 +282,8 @@ function addTab(
   shown: Set<string>,
   position: AddPanelPositionOptions | undefined,
 ): IDockviewPanel | undefined {
+  if (kept.kind === 'review')
+    return openReview(api, kept.worktree, kept.path, kept.comparison, position)
   if (kept.kind === 'terminal') {
     const session = sessions.find(({ id }) => id === kept.sessionId)
     if (!session || api.getPanel(terminalPanelId(session.id))) return

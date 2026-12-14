@@ -56,6 +56,7 @@ import {
   closeWorkspaceTabs,
   openBrowser,
   openFile,
+  openReview,
   showPreview,
   openSettings,
   openTerminals,
@@ -116,6 +117,7 @@ const panelComponents: Record<
   terminal: TerminalPanel,
   file: FilePanel,
   diff: FilePanel,
+  review: FilePanel,
   preview: FilePanel,
 }
 
@@ -759,10 +761,12 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
                   guard.has(panel.id),
               )
             }
-            open={(tree, path) => {
+            open={(tree, path, comparison) => {
               if (editor.current) {
                 if (drawer) setSideBarOpen(false)
-                openFile(editor.current, tree, path)
+                if (comparison)
+                  openReview(editor.current, tree, path, comparison)
+                else openFile(editor.current, tree, path)
               }
             }}
           />

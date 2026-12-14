@@ -5,8 +5,8 @@ use std::{
     process::{Command, Stdio},
 };
 use vvorkflow_protocol::{
-    Attribution, EngineError, ErrorCode, GitAction, GitBlame, GitChange, GitPatch, GitState,
-    GitUpdate, Patch,
+    Attribution, EngineError, ErrorCode, FileList, FileText, GitAction, GitBlame, GitChange,
+    GitCommit, GitCommitFiles, GitPatch, GitSnapshot, GitState, GitUpdate, Patch,
 };
 
 fn invalid(message: &str) -> EngineError {
@@ -15,6 +15,13 @@ fn invalid(message: &str) -> EngineError {
 fn failed(message: impl ToString) -> EngineError {
     error(ErrorCode::FailedPrecondition, message.to_string())
 }
+fn check_commit(id: &str) -> Result<(), EngineError> {
+    if !matches!(id.len(), 40 | 64) || !id.bytes().all(|c| c.is_ascii_hexdigit()) {
+        return Err(invalid("Choose a full commit ID."));
+    }
+    Ok(())
+}
+
 fn check_path(path: &str) -> Result<(), EngineError> {
     files::refuse_git_name(files::file_path(path)?, path)
 }
@@ -46,6 +53,37 @@ impl Root {
             return Err(failed(String::from_utf8_lossy(&output.stderr).trim()));
         }
         Ok(output.stdout)
+    }
+
+    fn bounded_output(&self, args: &[&str]) -> Result<Vec<u8>, EngineError> {
+        let mut child = self
+            .command(args)?
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .map_err(failed)?;
+        let mut bytes = Vec::new();
+        let read = child
+            .stdout
+            .take()
+            .unwrap()
+            .take(TEXT_LIMIT as u64 + 1)
+            .read_to_end(&mut bytes);
+        if read.is_err() || bytes.len() > TEXT_LIMIT {
+            let _ = child.kill();
+        }
+        let status = child.wait().map_err(failed)?;
+        read.map_err(failed)?;
+        if bytes.len() > TEXT_LIMIT {
+            return Err(error(
+                ErrorCode::TooLarge,
+                "This Git result exceeds 4 MiB.".into(),
+            ));
+        }
+        if !status.success() {
+            return Err(failed("Git could not read this revision."));
+        }
+        Ok(bytes)
     }
 
     fn branches(&self, commit: Option<&str>) -> Result<Vec<String>, EngineError> {
@@ -204,6 +242,77 @@ impl Engine {
         Ok(())
     }
 
+    pub fn git_snapshot(&self, request: GitSnapshot) -> Result<FileText, EngineError> {
+        let revision = request.revision.as_str();
+        let spec = if revision == "index" {
+            ":0"
+        } else {
+            check_commit(revision.strip_suffix('^').unwrap_or(revision))?;
+            revision
+        };
+        self.git_text(&request.worktree, &request.path, spec)
+    }
+
+    pub fn git_history(&self, worktree: &str) -> Result<Vec<GitCommit>, EngineError> {
+        let root = self.root(worktree)?;
+        let bytes = root.bounded_output(&[
+            "log",
+            "--no-show-signature",
+            "--no-notes",
+            "-n",
+            "40",
+            "-z",
+            "--format=%H%x00%an%x00%at%x00%s",
+            "HEAD",
+            "--",
+        ])?;
+        let text = String::from_utf8_lossy(&bytes);
+        let mut fields = text.split_terminator('\0');
+        let mut history = Vec::new();
+        while let Some(commit) = fields.next() {
+            check_commit(commit)?;
+            let mut next = || {
+                fields
+                    .next()
+                    .ok_or_else(|| failed("Incomplete commit data."))
+            };
+            history.push(GitCommit {
+                commit: commit.into(),
+                author: next()?.into(),
+                time: next()?.parse().map_err(failed)?,
+                summary: next()?.into(),
+            });
+        }
+        Ok(history)
+    }
+
+    pub fn git_commit_files(&self, request: GitCommitFiles) -> Result<FileList, EngineError> {
+        check_commit(&request.commit)?;
+        let root = self.root(&request.worktree)?;
+        let bytes = root.bounded_output(&[
+            "show",
+            "--no-show-signature",
+            "--no-notes",
+            "--format=",
+            "--name-only",
+            "--no-renames",
+            "--no-ext-diff",
+            "--no-textconv",
+            "--diff-merges=first-parent",
+            "-z",
+            &format!("{}^{{commit}}", request.commit),
+            "--",
+        ])?;
+        let text =
+            std::str::from_utf8(&bytes).map_err(|_| failed("A changed file name is not UTF-8."))?;
+        let mut names = text.split_terminator('\0');
+        let paths = names.by_ref().take(2000).map(str::to_owned).collect();
+        Ok(FileList {
+            paths,
+            truncated: names.next().is_some(),
+        })
+    }
+
     pub fn git_patch(&self, request: GitPatch) -> Result<Patch, EngineError> {
         let root = self.root(&request.worktree)?;
         check_path(&request.path)?;
@@ -218,33 +327,7 @@ impl Engine {
             args.push("--cached");
         }
         args.extend(["--", &request.path]);
-        let mut child = root
-            .command(&args)?
-            .stdout(Stdio::piped())
-            .stderr(Stdio::null())
-            .spawn()
-            .map_err(failed)?;
-        let mut bytes = Vec::new();
-        let read = child
-            .stdout
-            .take()
-            .unwrap()
-            .take(TEXT_LIMIT as u64 + 1)
-            .read_to_end(&mut bytes);
-        if read.is_err() || bytes.len() > TEXT_LIMIT {
-            let _ = child.kill();
-        }
-        let status = child.wait().map_err(failed)?;
-        read.map_err(failed)?;
-        if bytes.len() > TEXT_LIMIT {
-            return Err(error(
-                ErrorCode::TooLarge,
-                "This diff exceeds 4 MiB.".into(),
-            ));
-        }
-        if !status.success() {
-            return Err(failed("Git could not read this diff."));
-        }
+        let bytes = root.bounded_output(&args)?;
         Ok(Patch {
             patch: String::from_utf8_lossy(&bytes).into_owned(),
         })

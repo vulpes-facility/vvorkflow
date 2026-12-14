@@ -343,9 +343,23 @@ export const protocol = z.object({
     version: z.string(),
     worktree: z.string(),
   }),
+  git_commit: z.object({
+    author: z.string(),
+    commit: z.string(),
+    summary: z.string(),
+    time: z.number().int(),
+  }),
+  git_commit_files: z.object({ commit: z.string(), worktree: z.string() }),
   git_patch: z.object({
     path: z.string(),
     staged: z.boolean(),
+    worktree: z.string(),
+  }),
+  git_snapshot: z.object({
+    path: z.string(),
+    revision: z
+      .string()
+      .describe('The index, a full commit ID or its first parent.'),
     worktree: z.string(),
   }),
   git_state: z
@@ -743,6 +757,32 @@ export const protocol = z.object({
           params: z.object({
             path: z.string(),
             staged: z.boolean(),
+            worktree: z.string(),
+          }),
+        }),
+        z.object({
+          method: z.literal('git.history'),
+          params: z
+            .object({
+              worktree: z
+                .string()
+                .describe(
+                  'The absolute path of the worktree, as `folder.open` answered it.',
+                ),
+            })
+            .describe('Names an open worktree.'),
+        }),
+        z.object({
+          method: z.literal('git.commitFiles'),
+          params: z.object({ commit: z.string(), worktree: z.string() }),
+        }),
+        z.object({
+          method: z.literal('git.snapshot'),
+          params: z.object({
+            path: z.string(),
+            revision: z
+              .string()
+              .describe('The index, a full commit ID or its first parent.'),
             worktree: z.string(),
           }),
         }),
