@@ -37,8 +37,38 @@ export function openFile(
   addFile(api, kind, worktree, path, reveal)
 }
 
-function filePanelId(kind: string, worktree: string, path: string): string {
+export function filePanelId(
+  kind: string,
+  worktree: string,
+  path: string,
+): string {
   return `${kind}\0${worktree}\0${path}`
+}
+
+export function showPreview(
+  api: DockviewApi,
+  worktree: string,
+  path: string,
+  split = false,
+) {
+  const source = api.getPanel(filePanelId('file', worktree, path))
+  const preview = api.getPanel(filePanelId('preview', worktree, path))
+  if (preview) {
+    if (split && source && source.group === preview.group)
+      preview.api.moveTo({ group: source.group, position: 'right' })
+    preview.api.setActive()
+  } else {
+    addFile(
+      api,
+      'preview',
+      worktree,
+      path,
+      undefined,
+      source
+        ? { referencePanel: source, direction: split ? 'right' : 'within' }
+        : undefined,
+    )
+  }
 }
 
 function addFile(

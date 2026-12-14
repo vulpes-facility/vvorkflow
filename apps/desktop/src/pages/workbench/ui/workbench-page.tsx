@@ -55,6 +55,7 @@ import {
   closeWorkspaceTabs,
   openBrowser,
   openFile,
+  showPreview,
   openSettings,
   openTerminals,
   openWelcome,
@@ -77,14 +78,14 @@ import { CloseDialog } from './editor-area/close-dialog'
 import { StatusBar, type StatusItem } from './status-bar/status-bar'
 import { MenuBar } from './title-bar/menu-bar'
 import { TitleBar } from './title-bar/title-bar'
-import { isDialogKey } from '../model/dialog-keys'
 import { useLayout } from '../model/layout'
 import {
   CloseGuard,
   CloseGuardContext,
   type CloseRequest,
 } from '../model/close-guard'
-import { TabActions } from '../model/tab-actions'
+import { isDialogKey } from '../model/dialog-keys'
+import { LiveDocuments, isMarkdown, TabActions } from '../model/tab-actions'
 import { entryOfNodeId, type ExplorerRepository } from '../model/explorer'
 import { ChangesContext, useReadAfterChanges } from '../model/changes'
 import { useActionShortcuts } from '../model/use-action-shortcuts'
@@ -220,9 +221,12 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
   })
   const [installing, setInstalling] = useState(false)
   const [updateProblem, setUpdateProblem] = useState<string>()
+  const editor = useRef<DockviewApi | undefined>(undefined)
+  const [documents] = useState(() => new LiveDocuments())
   const [paletteOpen, setPaletteOpen] = useState(false)
   const [active, setActive] = useState<{
     panel: IDockviewPanel
+    dock: DockviewApi
     kind?: string
   }>()
   useActionShortcuts(platform, {
@@ -246,7 +250,40 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
     activeId === undefined ? false : guard.has(activeId),
   )
   const closeWindow = windowControls?.close
+  const file = tabOf(activePanel?.params)
+  const markdown =
+    file &&
+    (file.kind === 'file' || file.kind === 'preview') &&
+    isMarkdown(file.path)
+      ? file
+      : undefined
+  const togglePreview = markdown
+    ? () => {
+        const api = active?.dock
+        if (!api) return
+        if (markdown.kind === 'preview') {
+          openFile(api, markdown.worktree, markdown.path)
+          activePanel?.api.close()
+        } else showPreview(api, markdown.worktree, markdown.path)
+      }
+    : undefined
   const table = [
+    ...command(
+      'markdown-preview',
+      'Toggle Markdown preview',
+      togglePreview,
+      'ctrl+shift+v',
+    ),
+    ...command(
+      'markdown-split',
+      'Open Markdown preview to the side',
+      markdown?.kind === 'file'
+        ? () => {
+            if (active?.dock)
+              showPreview(active?.dock, markdown.worktree, markdown.path, true)
+          }
+        : undefined,
+    ),
     ...command('new-project', 'New project…', onNewProject, 'mod+n'),
     ...command('open-folder', 'Open folder…', onOpenFolder, 'mod+o'),
     ...command('open-workspace', 'Open workspace…', onOpenWorkspace),
@@ -345,6 +382,37 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
       latestTable.current.find((entry) => entry.id === id)?.run?.(),
     [],
   )
+  useEffect(() => {
+    const press = (event: KeyboardEvent) => {
+      if (
+        !event.ctrlKey ||
+        !event.shiftKey ||
+        event.altKey ||
+        event.metaKey ||
+        event.code !== 'KeyV' ||
+        isDialogKey(event) ||
+        event.isComposing
+      )
+        return
+      const action = latestTable.current.find(
+        (item) => item.id === 'markdown-preview',
+      )?.run
+      if (
+        !action ||
+        !(
+          (event.target instanceof Element &&
+            event.target.closest('main[aria-label="Editor"]')) ||
+          event.target === document.body
+        )
+      )
+        return
+      event.preventDefault()
+      event.stopPropagation()
+      if (!event.repeat) action()
+    }
+    window.addEventListener('keydown', press, true)
+    return () => window.removeEventListener('keydown', press, true)
+  }, [])
   const menuBarSource = props.menuBar
   useEffect(() => {
     if (menuBarSource) menuBarSource.set(JSON.parse(menusKey))
@@ -383,7 +451,6 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
     return () => window.removeEventListener('keydown', onKeyDown)
   }, [drawer, setSideBarOpen])
 
-  const editor = useRef<DockviewApi | undefined>(undefined)
   useEffect(() => {
     if (settingsAsked > 0 && editor.current) openSettings(editor.current)
   }, [settingsAsked])
@@ -433,11 +500,12 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
             if (editor.current) openFile(editor.current, worktree, path, 'diff')
           }
         : undefined,
-      openPreview: (worktree: string, path: string) => {
-        if (editor.current) openFile(editor.current, worktree, path, 'preview')
+      documents,
+      openPreview: (worktree: string, path: string, split?: boolean) => {
+        if (editor.current) showPreview(editor.current, worktree, path, split)
       },
     }),
-    [canDiff],
+    [canDiff, documents],
   )
   // The window does not close over unsaved edits with no question.
   useEffect(
@@ -523,6 +591,7 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
         setActive(
           panel && {
             panel,
+            dock: api,
             kind: (panel.params as { kind?: string } | undefined)?.kind,
           },
         )

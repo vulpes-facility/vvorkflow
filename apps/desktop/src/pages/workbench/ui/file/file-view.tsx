@@ -112,6 +112,7 @@ export function FileView({
   const editorProps: CodeEditorProps = {
     ref: editor,
     path,
+    documentId: panel.id,
     memory: journal && { id: panel.id, journal, initial },
     text: file.disk?.text ?? '',
     version: file.disk?.version ?? UNAVAILABLE_VERSION,

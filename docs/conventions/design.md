@@ -257,7 +257,7 @@ The only loads that they allow are the URLs that the host gives (`resolveImage` 
    A footnote link scrolls the preview and moves the focus, and does not change the URL of the window.\
    Each preview prefixes its footnote ids, so that two previews do not share an id.
 5. A task list shows a shape (a checked or an empty square) and a name, and has no input.
-6. The preview is a focusable scroll region with a readable measure (`--vv-measure`) and selectable text.\
+6. The preview is a focusable scroll region with the width of the panel and 1 rem of padding on each side and selectable text.\
    A table and a code block scroll inside themselves.
 7. The image viewer fits the view and never enlarges.\
    Its buttons and the keys `+`, `-`, and `0` zoom, and its pixel size shows as data.\
@@ -274,7 +274,7 @@ The only loads that they allow are the URLs that the host gives (`resolveImage` 
 
 Known gaps:
 
-- A code block has no syntax highlighting.
+- A fenced block without a known language or with more than 100,000 characters uses plain text.
 - The WebKit build of Playwright on Linux does not always report VP9 support, so the video tests skip there when `canPlayType` says no.
 
 ## Stories and screens

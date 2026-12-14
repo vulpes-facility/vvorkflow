@@ -1,3 +1,4 @@
+import { Fence } from './fence'
 import type { Components } from 'react-markdown'
 import { cn } from '@/shared/lib'
 import { Checkbox, Heading, Link } from './markdown-elements'
@@ -54,11 +55,14 @@ export const markdownComponents: Components = {
       className="my-4 overflow-x-auto rounded-md bg-muted p-3 font-mono text-xs leading-normal outline-none focus-visible:ring-1 focus-visible:ring-ring [&_code]:bg-transparent [&_code]:p-0 [&_code]:[font-size:inherit]"
     />
   ),
-  code: ({ node: _node, ...props }) => (
-    <code
-      {...props}
-      className="rounded-sm bg-muted px-1 py-0.5 font-mono text-[length:var(--vv-code-size)]"
-    />
+  code: ({ children, className }) => (
+    <code className="rounded-sm bg-muted px-1 py-0.5 font-mono text-[length:var(--vv-code-size)]">
+      {className?.startsWith('language-') && typeof children === 'string' ? (
+        <Fence language={className.slice(9)} text={children} />
+      ) : (
+        children
+      )}
+    </code>
   ),
   table: ({ node: _node, ...props }) => (
     // The table scrolls inside itself, so that the page does not (SC 1.4.10).

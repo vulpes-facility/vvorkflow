@@ -76,7 +76,7 @@ export function MarkdownPreview({
         tabIndex={0}
         className="h-full overflow-auto bg-editor text-sm leading-relaxed text-foreground outline-none select-text focus-visible:ring-1 focus-visible:ring-ring focus-visible:ring-inset"
       >
-        <article className="mx-auto max-w-measure px-6 py-8 wrap-anywhere">
+        <article className="w-full px-4 py-5 wrap-anywhere">
           {onAllowRemoteImages && !remoteImages && remoteCount > 0 && (
             <div className="mb-4 flex justify-end">
               <IconButton

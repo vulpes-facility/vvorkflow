@@ -1,6 +1,8 @@
-import { EditorState } from '@codemirror/state'
+import { TabActions, isMarkdown } from '../../model/tab-actions'
+import { EditorState, StateEffect } from '@codemirror/state'
 import { EditorView } from '@codemirror/view'
 import {
+  useContext,
   useEffect,
   useId,
   useImperativeHandle,
@@ -45,6 +47,7 @@ export interface EditorHandle {
 
 /** The props of the code editor. */
 export interface CodeEditorProps {
+  documentId?: string
   memory?: EditorMemory
   /** The path of the file, relative to its worktree, such as `src/app.ts`. Its name picks the language. */
   path: string
@@ -96,6 +99,7 @@ export function CodeEditor({
   text,
   version,
   memory,
+  documentId,
   readOnly = false,
   platform,
   onDirtyChange,
@@ -103,6 +107,7 @@ export function CodeEditor({
   onSave,
   ref,
 }: CodeEditorProps) {
+  const { documents } = useContext(TabActions)
   const initialMemory = useRef(memory)
   const host = useRef<HTMLDivElement>(null)
   const hint = useId()
@@ -170,6 +175,20 @@ export function CodeEditor({
       initialMemory.current,
     )
 
+    const publish =
+      documentId && documents && isMarkdown(first.path)
+        ? () => documents.publish(documentId, created.state.doc)
+        : undefined
+    if (publish) {
+      publish()
+      created.dispatch({
+        effects: StateEffect.appendConfig.of(
+          EditorView.updateListener.of((update) => {
+            if (update.docChanged) publish()
+          }),
+        ),
+      })
+    }
     // The scheme changes the class of the root: CodeMirror needs its flag.
     const scheme = new MutationObserver(() =>
       created.dispatch({
@@ -180,13 +199,14 @@ export function CodeEditor({
     const stopScroll = keepScroll(element, () => created.requestMeasure())
 
     return () => {
+      if (publish && documentId) documents?.publish(documentId)
       forget?.()
       stopScroll()
       scheme.disconnect()
       created.destroy()
       view.current = null
     }
-  }, [])
+  }, [documents, documentId])
 
   // The platform changes the keys. The content, the selection, and the history stay.
   useEffect(() => {

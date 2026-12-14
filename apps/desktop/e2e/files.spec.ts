@@ -347,3 +347,41 @@ test('the menu of a Markdown tab opens its preview, which shows each save', asyn
   await preview.click()
   await expect(page.getByRole('heading', { name: 'Task queue' })).toBeVisible()
 })
+
+test('Ctrl+Shift+V toggles a full-width live preview and keeps the draft', async ({
+  page,
+}) => {
+  const editor = await openScratch(page)
+  const before = await disk(page)
+  await editor.press('Meta+a')
+  await page.keyboard.insertText(
+    '# Unsaved draft\n\n~~~js\nconst value = 4\n~~~',
+  )
+  await editor.press('Control+Shift+v')
+  const preview = page.getByRole('region', { name: 'Markdown preview' })
+  await expect(
+    preview.getByRole('heading', { name: 'Unsaved draft' }),
+  ).toBeVisible()
+  await expect(preview.locator('pre code span').first()).toHaveText('const')
+  const inset = await preview.evaluate(
+    (node) =>
+      node.querySelector('h1')!.getBoundingClientRect().left -
+      node.getBoundingClientRect().left,
+  )
+  expect(inset).toBeLessThanOrEqual(17)
+  await preview.press('Control+Shift+v')
+  await expect(editor).toBeVisible()
+  await expect(preview).toHaveCount(0)
+  await expect(tab(page)).toHaveAccessibleDescription('Unsaved changes')
+  expect(await disk(page)).toBe(before)
+  await tab(page).click({ button: 'right' })
+  await page.getByRole('menuitem', { name: 'Preview to the side' }).click()
+  await expect(editor).toBeVisible()
+  await expect(preview).toBeVisible()
+  await editor.press('Meta+a')
+  await page.keyboard.insertText('# New heading')
+  await expect(
+    preview.getByRole('heading', { name: 'New heading' }),
+  ).toBeVisible()
+  expect(await disk(page)).toBe(before)
+})
