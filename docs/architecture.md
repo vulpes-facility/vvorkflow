@@ -903,28 +903,49 @@ A setting changes each one.
   A commit records no original branch.
   The UI MUST identify the current branch separately from branches that contain the commit.
 
+### Integrated Git review
+
+Source Control MUST be the single activity for changes, commits and history.
+It MUST use the same selected worktree for each section.
+The reference workflows are [VS Code change review](https://code.visualstudio.com/docs/sourcecontrol/staging-commits)
+and [GitLens history navigation](https://help.gitkraken.com/gitlens/gitlens-start-here/).
+
+- Selecting a change MUST open a comparison in the editor.
+  Staged changes compare HEAD with the index.
+  Other changes compare the index with the saved working file.
+  Opening the editable file is a separate action.
+- The user SHOULD be able to follow a line annotation to a commit, inspect its files and compare each file with its previous revision.
+  The interface MUST distinguish the current branch from the branches that contain a commit.
+- Looking at a change, changing the selection and refreshing a view MUST NOT stage, discard, commit or transmit changes.
+  A command that discards edits MUST require explicit confirmation.
+
 ## Roadmap
 
-| Step                   | Scope                                                                                                                                                         | Status |
-| ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------ |
-| M1 Shell               | The design tokens, the window shell, accessibility, the tabs and the menus, and the icon.                                                                     | Done   |
-| M2 Engine base         | The protocol, the roots, the folders, git, and the Explorer on real folders.                                                                                  | Done   |
-| M3 Engine process      | The protocol envelope with the version check, the projects root and the project list, the engine as a daemon, and the local socket.                           | Done   |
-| M4 Terminals           | The sessions of the engine: the pseudo-terminal, the screen state, attach and detach, and the terminal tabs on real sessions.                                 | Done   |
-| M5 Editor and viewers  | Open, edit, and save files, the diff, the Markdown preview, the media viewer, the file watch, and the Explorer menus.                                         | Done   |
-| M6 Remote              | The headless install of `vvorkflow-server`, WebSocket, the token, and the connection manager.                                                                 | Done   |
-| M7 Tools               | Search, the command palette, the settings, and the browser panel.                                                                                             | Done   |
-| M8 Release             | Signing, updates, the packages of each platform, and the checks on macOS and Windows.                                                                         | Done   |
-| M9 Workspaces          | The workspaces with their tabs and their settings, the project settings, and the engines of two versions at the same time, so that an update ends no session. | Done   |
-| M10 Explorer actions   | [Open a file in its default app and show a file or folder in the system file manager](#external-apps-and-file-managers).                                      | Done   |
-| M11 Workspace lifetime | [Workspace backups](#workspace-backups), draft recovery, tab layout, isolated search and terminal sessions across workspace changes.                          | Done   |
-| M12 Markdown and keys  | Live Markdown preview, split view, code block colors and configurable shortcuts.                                                                              | Done   |
-| M13 Editor languages   | Language detection, manual selection and file associations.                                                                                                   | Done   |
-| M14 PDF                | Read PDF files in a tab with navigation, zoom and text search.                                                                                                | Done   |
-| M15 Office             | View presentations, documents and spreadsheets in read-only tabs.                                                                                             | Done   |
-| M16 Quick Open         | Find and open a file by name or path in the current workspace.                                                                                                | Done   |
-| M17 Advanced search    | Filter files, search across lines and replace confirmed matches.                                                                                              | Done   |
-| M18 Source Control     | Manage local changes, commits and branches. Show line attribution in the editor.                                                                              | Done   |
+| Step                   | Scope                                                                                                                                                         | Status  |
+| ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------- |
+| M1 Shell               | The design tokens, the window shell, accessibility, the tabs and the menus, and the icon.                                                                     | Done    |
+| M2 Engine base         | The protocol, the roots, the folders, git, and the Explorer on real folders.                                                                                  | Done    |
+| M3 Engine process      | The protocol envelope with the version check, the projects root and the project list, the engine as a daemon, and the local socket.                           | Done    |
+| M4 Terminals           | The sessions of the engine: the pseudo-terminal, the screen state, attach and detach, and the terminal tabs on real sessions.                                 | Done    |
+| M5 Editor and viewers  | Open, edit, and save files, the diff, the Markdown preview, the media viewer, the file watch, and the Explorer menus.                                         | Done    |
+| M6 Remote              | The headless install of `vvorkflow-server`, WebSocket, the token, and the connection manager.                                                                 | Done    |
+| M7 Tools               | Search, the command palette, the settings, and the browser panel.                                                                                             | Done    |
+| M8 Release             | Signing, updates, the packages of each platform, and the checks on macOS and Windows.                                                                         | Done    |
+| M9 Workspaces          | The workspaces with their tabs and their settings, the project settings, and the engines of two versions at the same time, so that an update ends no session. | Done    |
+| M10 Explorer actions   | [Open a file in its default app and show a file or folder in the system file manager](#external-apps-and-file-managers).                                      | Done    |
+| M11 Workspace lifetime | [Workspace backups](#workspace-backups), draft recovery, tab layout, isolated search and terminal sessions across workspace changes.                          | Done    |
+| M12 Markdown and keys  | Live Markdown preview, split view, code block colors and configurable shortcuts.                                                                              | Done    |
+| M13 Editor languages   | Language detection, manual selection and file associations.                                                                                                   | Done    |
+| M14 PDF                | Read PDF files in a tab with navigation, zoom and text search.                                                                                                | Done    |
+| M15 Office             | View presentations, documents and spreadsheets in read-only tabs.                                                                                             | Done    |
+| M16 Quick Open         | Find and open a file by name or path in the current workspace.                                                                                                | Done    |
+| M17 Advanced search    | Filter files, search across lines and replace confirmed matches.                                                                                              | Done    |
+| M18 Source Control     | Manage local changes, commits and branches. Show line attribution in the editor.                                                                              | Done    |
+| M19 Git review         | Open working and staged diffs in editor tabs and browse recent commits in Source Control.                                                                     | Planned |
+| M20 Partial staging    | Stage or unstage selected lines and hunks and inspect changes from the editor gutter.                                                                         | Planned |
+| M21 Line history       | Navigate from inline blame to commit details, line history and file revisions.                                                                                | Planned |
+| M22 Commit graph       | Explore branches, merges, commit details and comparisons across revisions.                                                                                    | Planned |
+| M23 Git operations     | Fetch, pull, push and sync. Manage remotes, branches, stashes and tags.                                                                                       | Planned |
 
 ### Editor and viewer requirements
 
