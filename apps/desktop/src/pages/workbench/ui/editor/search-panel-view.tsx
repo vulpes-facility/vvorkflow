@@ -1,3 +1,4 @@
+import { commandKey } from '../../model/command-input'
 import {
   closeSearchPanel,
   findNext,
@@ -163,14 +164,20 @@ export function SearchPanelView({
   function onKeyDown(event: KeyboardEvent<HTMLElement>) {
     // A key of an IME composition is not a command: Enter confirms the text,
     // and Escape cancels it. WebKit sends the confirming Enter with key code 229.
-    if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229)
-      return
+    if (!commandKey(event.nativeEvent)) return
     // The keys of the search scope: Escape, mod+F, F3, and mod+G.
     if (runScopeHandlers(view, event.nativeEvent, 'search-panel')) {
       event.preventDefault()
       return
     }
-    if (event.key !== 'Enter' || !(event.target instanceof HTMLInputElement))
+    if (
+      event.key !== 'Enter' ||
+      event.ctrlKey ||
+      event.metaKey ||
+      event.altKey ||
+      !(event.target instanceof HTMLInputElement) ||
+      (event.shiftKey && event.target.name === 'replace')
+    )
       return
     event.preventDefault()
     if (event.target.name === 'replace') replaceNext(view)

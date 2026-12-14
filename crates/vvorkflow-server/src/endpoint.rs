@@ -39,6 +39,17 @@ pub type ClientStream = tokio::net::UnixStream;
 #[cfg(windows)]
 pub type ClientStream = tokio::net::windows::named_pipe::NamedPipeClient;
 
+// A debug build can already use a new protocol while the installed app
+// still has the same release number. Keep its sessions on its own endpoint.
+fn engine_name() -> String {
+    let release = crate::ENGINE_VERSION;
+    if cfg!(debug_assertions) {
+        format!("engine-{release}-d{}", vvorkflow_protocol::PROTOCOL_VERSION)
+    } else {
+        format!("engine-{release}")
+    }
+}
+
 impl Endpoint {
     /// The endpoint of the user that runs this process.
     ///
@@ -51,7 +62,7 @@ impl Endpoint {
         #[cfg(unix)]
         {
             let runtime = std::env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from);
-            let socket = format!("engine-{}.sock", crate::ENGINE_VERSION);
+            let socket = format!("{}.sock", engine_name());
             Ok(Endpoint::in_folder(unix_folder(
                 runtime,
                 std::env::temp_dir(),
@@ -74,7 +85,7 @@ impl Endpoint {
     pub fn in_folder(folder: PathBuf) -> Endpoint {
         Endpoint {
             folder,
-            name: format!("engine-{}", crate::ENGINE_VERSION),
+            name: engine_name(),
         }
     }
 

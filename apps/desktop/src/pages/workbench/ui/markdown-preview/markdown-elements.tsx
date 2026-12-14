@@ -1,3 +1,4 @@
+import { localKey } from '../../model/command-input'
 import { Copy, Square, SquareCheck } from 'lucide-react'
 import { cn } from '@/shared/lib'
 import {
@@ -71,6 +72,7 @@ export function Link({
       }}
       onAuxClick={(event) => event.preventDefault()}
       onKeyDown={(event) => {
+        if (!localKey(event.nativeEvent, event.key === 'F10')) return
         if (event.key === 'Enter') {
           event.preventDefault()
           activate()

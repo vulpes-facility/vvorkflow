@@ -8,8 +8,8 @@ import {
   bracketMatching,
   indentOnInput,
   indentUnit,
-  LanguageDescription,
 } from '@codemirror/language'
+import { languageOf } from '../../model/languages'
 import { languages } from '@codemirror/language-data'
 import { search, searchKeymap } from '@codemirror/search'
 import {
@@ -143,9 +143,12 @@ export function accessExtension(options: {
  *
  * @returns The language, or an empty extension when no language fits the name or the language does not load.
  */
-export async function loadLanguage(path: string): Promise<Extension> {
-  const name = path.slice(path.lastIndexOf('/') + 1)
-  const description = LanguageDescription.matchFilename(languages, name)
+export async function loadLanguage(
+  path: string,
+  mode?: string,
+): Promise<Extension> {
+  const name = mode ?? languageOf(path)
+  const description = languages.find((item) => item.name === name)
   if (!description) return []
   try {
     return await description.load()
@@ -249,6 +252,8 @@ export interface KitOptions {
   diff?: boolean
   /** The line separator of the text. The default is LF. */
   separator?: LineSeparator
+  /** A diff layout can start with the history of the previous layout. */
+  initialHistory?: Extension
 }
 
 /** The key bindings of the platform of the app: save, and the keymaps of CodeMirror. */
@@ -320,7 +325,7 @@ export function editorExtensions(
     lineNumbers(),
     highlightActiveLineGutter(),
     highlightSpecialChars(),
-    kit.history.of(history()),
+    kit.history.of([history(), options.initialHistory ?? []]),
     drawSelection(),
     EditorState.allowMultipleSelections.of(true),
     indentOnInput(),

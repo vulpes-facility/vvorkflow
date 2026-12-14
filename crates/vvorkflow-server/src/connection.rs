@@ -373,17 +373,8 @@ async fn read<S>(
             Request::Shutdown(shutdown) => {
                 let sessions = Arc::clone(shared.engine.sessions());
                 let force = shutdown.force == Some(true);
-                let count = sessions.count();
-                if !force && count > 0 {
-                    let message = format!(
-                        "The engine has {count} terminal sessions: close them, or stop the engine and end them."
-                    );
-                    answer(
-                        send,
-                        id,
-                        Err(refusal(ErrorCode::FailedPrecondition, message)),
-                    )
-                    .await;
+                if !force && let Err(error) = sessions.close_if_idle() {
+                    answer(send, id, Err(error)).await;
                     continue;
                 }
                 stopping.store(true, Ordering::Release);
@@ -404,6 +395,25 @@ async fn read<S>(
                 )
                 .await;
             }
+            Request::ListSessions(list) if list.watch_ends == Some(true) => {
+                // Register before returning each id. A shell that already
+                // ended belongs neither in the answer nor in a new watch.
+                let mut live = shared.engine.list_sessions(list);
+                {
+                    let mut watched = attached.sessions();
+                    live.retain(|info| {
+                        let Ok(session) = shared.engine.sessions().get(&info.id) else {
+                            return false;
+                        };
+                        if !session.watch_end(attached.client, attached.waker()) {
+                            return false;
+                        }
+                        watched.insert(info.id.clone(), session);
+                        true
+                    });
+                }
+                answer(send, id, Ok(Response::Sessions(live))).await;
+            }
             Request::AttachSession(target) => {
                 let value = shared
                     .engine
@@ -423,8 +433,13 @@ async fn read<S>(
                 }
             }
             Request::DetachSession(target) => {
-                if let Some(session) = attached.sessions().remove(&target.session) {
-                    session.detach(attached.client);
+                {
+                    let mut sessions = attached.sessions();
+                    if let Some(session) = sessions.get(&target.session)
+                        && !session.detach_output(attached.client)
+                    {
+                        sessions.remove(&target.session);
+                    }
                 }
                 answer(send, id, Ok(Response::Done(Done {}))).await;
             }

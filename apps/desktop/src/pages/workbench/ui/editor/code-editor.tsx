@@ -1,6 +1,10 @@
-import { EditorState } from '@codemirror/state'
+import { TabActions, isMarkdown } from '../../model/tab-actions'
+import { lineBlame, type BlameTarget } from './line-blame'
+import { ChangesContext } from '../../model/changes'
+import { Compartment, EditorState, StateEffect } from '@codemirror/state'
 import { EditorView } from '@codemirror/view'
 import {
+  useContext,
   useEffect,
   useId,
   useImperativeHandle,
@@ -21,6 +25,7 @@ import {
   schemeExtension,
   type Kit,
 } from './editor-kit'
+import { rememberEditor, type EditorMemory } from './remember-editor'
 import { keepScroll } from './keep-scroll'
 import { revealMatch, type Reveal } from './reveal'
 import { TextSession, type SaveText } from './text-session'
@@ -44,6 +49,10 @@ export interface EditorHandle {
 
 /** The props of the code editor. */
 export interface CodeEditorProps {
+  blame?: BlameTarget
+  language?: string
+  documentId?: string
+  memory?: EditorMemory
   /** The path of the file, relative to its worktree, such as `src/app.ts`. Its name picks the language. */
   path: string
   /**
@@ -90,9 +99,13 @@ export const editorHint =
  * - A new `text` from the disk never discards unsaved edits (see `version`).
  */
 export function CodeEditor({
+  blame,
   path,
   text,
   version,
+  memory,
+  language: mode,
+  documentId,
   readOnly = false,
   platform,
   onDirtyChange,
@@ -100,6 +113,11 @@ export function CodeEditor({
   onSave,
   ref,
 }: CodeEditorProps) {
+  const [blameSlot] = useState(() => new Compartment())
+  const { git, panel, worktree } = blame ?? {}
+  const changes = useContext(ChangesContext)
+  const { documents } = useContext(TabActions)
+  const initialMemory = useRef(memory)
   const host = useRef<HTMLDivElement>(null)
   const hint = useId()
   const view = useRef<EditorView | null>(null)
@@ -153,13 +171,36 @@ export function CodeEditor({
       parent: element,
       state: EditorState.create({
         doc: current.document(),
-        extensions: editorExtensions(parts, first.platform, hooks.current, {
-          separator: current.separator,
-        }),
+        extensions: [
+          blameSlot.of([]),
+          editorExtensions(parts, first.platform, hooks.current, {
+            separator: current.separator,
+          }),
+        ],
       }),
     })
     view.current = created
+    const forget = rememberEditor(
+      created,
+      current,
+      parts.history,
+      initialMemory.current,
+    )
 
+    const publish =
+      documentId && documents && isMarkdown(first.path)
+        ? () => documents.publish(documentId, created.state.doc)
+        : undefined
+    if (publish) {
+      publish()
+      created.dispatch({
+        effects: StateEffect.appendConfig.of(
+          EditorView.updateListener.of((update) => {
+            if (update.docChanged) publish()
+          }),
+        ),
+      })
+    }
     // The scheme changes the class of the root: CodeMirror needs its flag.
     const scheme = new MutationObserver(() =>
       created.dispatch({
@@ -170,12 +211,27 @@ export function CodeEditor({
     const stopScroll = keepScroll(element, () => created.requestMeasure())
 
     return () => {
+      if (publish && documentId) documents?.publish(documentId)
+      forget?.()
       stopScroll()
       scheme.disconnect()
       created.destroy()
       view.current = null
     }
-  }, [])
+  }, [documents, documentId, blameSlot])
+
+  useEffect(() => {
+    const target = view.current
+    if (!target) return
+    const plugin =
+      git && panel && worktree
+        ? lineBlame({ git, panel, worktree }, path, changes, () => ({
+            version: latest.current.version,
+            contents: session.current.draft(target)?.text,
+          }))
+        : []
+    target.dispatch({ effects: blameSlot.reconfigure(plugin) })
+  }, [blameSlot, git, panel, worktree, path, changes, documents, documentId])
 
   // The platform changes the keys. The content, the selection, and the history stay.
   useEffect(() => {
@@ -195,7 +251,7 @@ export function CodeEditor({
 
   useEffect(() => {
     let stale = false
-    void loadLanguage(path).then((language) => {
+    void loadLanguage(path, mode).then((language) => {
       const current = view.current
       if (stale || !current) return
       current.dispatch({ effects: kit.current.language.reconfigure(language) })
@@ -203,7 +259,7 @@ export function CodeEditor({
     return () => {
       stale = true
     }
-  }, [path])
+  }, [path, mode])
 
   // A new version of the text from the disk: process each one once.
   useEffect(() => {

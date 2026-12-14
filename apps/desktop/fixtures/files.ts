@@ -16,6 +16,8 @@ export const fileRepositories: SampleRepository[] = repositories.map(
             ...worktree,
             children: [
               ...worktree.children,
+              { kind: 'file', id: 'tt/report.pdf', name: 'report.pdf' },
+              { kind: 'file', id: 'tt/slides.pptx', name: 'slides.pptx' },
               { kind: 'file', id: 'tt/photo.jpg', name: 'photo.jpg' },
               { kind: 'file', id: 'tt/clip.webm', name: 'clip.webm' },
             ],
@@ -69,19 +71,28 @@ export function sampleFiles(): SampleFiles {
       for (const listener of listeners) listener({ worktree, paths: [path] })
     }, 100)
   }
-  let count = 0
-  const version = () => `v${++count}`
+  // Like a content hash, the same bytes always give the same version.
+  const versions = new Map<string, string>()
+  const snapshot = (text: string) => {
+    const version = versions.get(text) ?? `v${versions.size + 1}`
+    versions.set(text, version)
+    return { text, version }
+  }
   const current = (worktree: string, path: string) => {
     const key = `${worktree}\0${path}`
     let file = files.get(key)
     if (!file) {
-      file = { text: sampleText(path), version: version() }
+      file = snapshot(sampleText(path))
       files.set(key, file)
     }
     return file
   }
   return {
     id: 'sample',
+    document: async (worktree, path) => {
+      current(worktree, path)
+      return samplePdf()
+    },
     read: (worktree, path) =>
       path.endsWith('.png')
         ? Promise.reject(new Error(`${path} is not a text file.`))
@@ -89,7 +100,7 @@ export function sampleFiles(): SampleFiles {
     write: (worktree, path, text, expected) => {
       if (current(worktree, path).version !== expected)
         return Promise.resolve({ conflict: true })
-      const written = { text, version: version() }
+      const written = snapshot(text)
       files.set(`${worktree}\0${path}`, written)
       tell(worktree, path)
       return Promise.resolve({ version: written.version })
@@ -106,7 +117,7 @@ export function sampleFiles(): SampleFiles {
     change: (path, text, watched = true) => {
       for (const key of files.keys())
         if (key.endsWith(`\0${path}`)) {
-          files.set(key, { text, version: version() })
+          files.set(key, snapshot(text))
           if (watched) tell(key.slice(0, key.indexOf('\0')), path)
         }
     },
@@ -118,4 +129,38 @@ export function sampleFiles(): SampleFiles {
       },
     },
   }
+}
+
+/** Two pages with searchable text. All bytes are ASCII, including the offsets. */
+function samplePdf() {
+  const page = (id: number) =>
+    '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 400 600] /Resources << /Font << /F1 5 0 R >> >> /Contents ' +
+    id +
+    ' 0 R >>'
+  const content = (text: string) => {
+    const line = 'BT /F1 22 Tf 40 500 Td (' + text + ') Tj ET'
+    return '<< /Length ' + line.length + ' >>\nstream\n' + line + '\nendstream'
+  }
+  const objects = [
+    '<< /Type /Catalog /Pages 2 0 R >>',
+    '<< /Type /Pages /Kids [3 0 R 4 0 R] /Count 2 >>',
+    page(6),
+    page(7),
+    '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>',
+    content('Field report'),
+    content('Overview of results'),
+  ]
+  let pdf = '%PDF-1.4\n'
+  let table = 'xref\n0 8\n0000000000 65535 f \n'
+  objects.forEach((body, index) => {
+    table += String(pdf.length).padStart(10, '0') + ' 00000 n \n'
+    pdf += index + 1 + ' 0 obj\n' + body + '\nendobj\n'
+  })
+  return new TextEncoder().encode(
+    pdf +
+      table +
+      'trailer\n<< /Size 8 /Root 1 0 R >>\nstartxref\n' +
+      pdf.length +
+      '\n%%EOF\n',
+  )
 }

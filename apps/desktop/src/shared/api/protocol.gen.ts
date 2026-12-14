@@ -1,6 +1,14 @@
 import { z } from 'zod'
 
 export const protocol = z.object({
+  attribution: z.object({
+    author: z.string(),
+    branch: z.string(),
+    commit: z.string().describe('Empty for a line that has no commit.'),
+    contains: z.array(z.string()),
+    summary: z.string(),
+    time: z.number().int(),
+  }),
   changed_path: z
     .object({
       path: z.string(),
@@ -275,6 +283,9 @@ export const protocol = z.object({
     .describe(
       'A message that the engine sends without a request, to the clients that\nwatch its subject, as a text frame. The app core also sends\n`connection.closed` to the web UI; the engine never sends it.',
     ),
+  file_list: z
+    .object({ paths: z.array(z.string()), truncated: z.boolean() })
+    .describe('The paths relative to one open worktree.'),
   file_range: z
     .object({
       data: z
@@ -311,6 +322,55 @@ export const protocol = z.object({
         ),
     })
     .describe('The version of a file after a write.'),
+  git_blame: z.object({
+    contents: z
+      .union([
+        z
+          .string()
+          .describe(
+            'Only send the live buffer if the editor has unsaved changes.',
+          ),
+        z
+          .null()
+          .describe(
+            'Only send the live buffer if the editor has unsaved changes.',
+          ),
+      ])
+      .describe('Only send the live buffer if the editor has unsaved changes.')
+      .optional(),
+    line: z.number().int().gte(0),
+    path: z.string(),
+    version: z.string(),
+    worktree: z.string(),
+  }),
+  git_patch: z.object({
+    path: z.string(),
+    staged: z.boolean(),
+    worktree: z.string(),
+  }),
+  git_state: z
+    .object({
+      branch: z.string(),
+      branches: z.array(z.string()),
+      changes: z.array(
+        z.object({ index: z.string(), path: z.string(), working: z.string() }),
+      ),
+      head: z.string(),
+      revision: z.string(),
+    })
+    .describe('A snapshot of HEAD and the two columns of git status.'),
+  git_update: z.object({
+    action: z.enum([
+      'stage',
+      'unstage',
+      'commit',
+      'createBranch',
+      'switchBranch',
+    ]),
+    expected: z.string(),
+    value: z.string().describe('One path, a commit message, or a branch name.'),
+    worktree: z.string(),
+  }),
   hello: z
     .object({ protocol: z.number().int().gte(0) })
     .describe('Starts a connection with the protocol version of the client.'),
@@ -336,7 +396,25 @@ export const protocol = z.object({
     .record(z.string(), z.any())
     .describe('Lists the recent workspaces of the engine.'),
   list_sessions: z
-    .record(z.string(), z.any())
+    .object({
+      watchEnds: z
+        .union([
+          z
+            .boolean()
+            .describe(
+              'Keep receiving session.ended for each listed session after detach.',
+            ),
+          z
+            .null()
+            .describe(
+              'Keep receiving session.ended for each listed session after detach.',
+            ),
+        ])
+        .describe(
+          'Keep receiving session.ended for each listed session after detach.',
+        )
+        .optional(),
+    })
     .describe('Lists the terminal sessions.'),
   open_folder: z
     .object({
@@ -356,6 +434,7 @@ export const protocol = z.object({
         ),
     })
     .describe('Opens a workspace (`docs/architecture.md`, "Workspaces").'),
+  patch: z.object({ patch: z.string() }),
   project: z
     .object({
       git: z.boolean().describe('True when the folder has a `.git` entry.'),
@@ -465,6 +544,35 @@ export const protocol = z.object({
     .describe(
       'Gives a file, a folder, or a symbolic link a new path in its worktree.',
     ),
+  replace_matches: z
+    .object({
+      count: z.number().int().gte(0),
+      expected: z.string(),
+      path: z.string(),
+      replacement: z.string(),
+      search: z
+        .object({
+          exclude: z.string().default(''),
+          folder: z.string().default(''),
+          include: z.string().default(''),
+          includeIgnored: z.boolean().default(false),
+          matchCase: z.boolean().describe('Whether the letter case counts.'),
+          query: z.string().describe('1 to 1,000 characters.'),
+          regex: z
+            .boolean()
+            .describe(
+              'Whether the query is a regular expression of the Rust crate `regex`.',
+            ),
+          wholeWord: z.boolean().describe('Whether a match is a whole word.'),
+          worktree: z
+            .string()
+            .describe(
+              'The absolute path of the worktree, as `folder.open` answered it.',
+            ),
+        })
+        .describe('Finds text in the selected files of one open worktree.'),
+    })
+    .describe('Confirmed matches in a single snapshot of a file.'),
   repository: z
     .object({
       git: z
@@ -579,6 +687,18 @@ export const protocol = z.object({
           .describe('Answers each [`DirectoryEntry`] of the folder.'),
         z
           .object({
+            method: z.literal('entry.resolve'),
+            params: z
+              .object({ path: z.string(), worktree: z.string() })
+              .describe(
+                'An entry of an open worktree, or the worktree itself for an empty path.',
+              ),
+          })
+          .describe(
+            'Checks an entry for a local desktop action. Answers a [`ResolvedEntry`].',
+          ),
+        z
+          .object({
             method: z.literal('git.status'),
             params: z
               .object({
@@ -589,6 +709,69 @@ export const protocol = z.object({
               .describe('Reads the git status of a worktree.'),
           })
           .describe('Answers each [`ChangedPath`] of the worktree.'),
+        z.object({
+          method: z.literal('git.state'),
+          params: z
+            .object({
+              worktree: z
+                .string()
+                .describe(
+                  'The absolute path of the worktree, as `folder.open` answered it.',
+                ),
+            })
+            .describe('Names an open worktree.'),
+        }),
+        z.object({
+          method: z.literal('git.update'),
+          params: z.object({
+            action: z.enum([
+              'stage',
+              'unstage',
+              'commit',
+              'createBranch',
+              'switchBranch',
+            ]),
+            expected: z.string(),
+            value: z
+              .string()
+              .describe('One path, a commit message, or a branch name.'),
+            worktree: z.string(),
+          }),
+        }),
+        z.object({
+          method: z.literal('git.patch'),
+          params: z.object({
+            path: z.string(),
+            staged: z.boolean(),
+            worktree: z.string(),
+          }),
+        }),
+        z.object({
+          method: z.literal('git.blame'),
+          params: z.object({
+            contents: z
+              .union([
+                z
+                  .string()
+                  .describe(
+                    'Only send the live buffer if the editor has unsaved changes.',
+                  ),
+                z
+                  .null()
+                  .describe(
+                    'Only send the live buffer if the editor has unsaved changes.',
+                  ),
+              ])
+              .describe(
+                'Only send the live buffer if the editor has unsaved changes.',
+              )
+              .optional(),
+            line: z.number().int().gte(0),
+            path: z.string(),
+            version: z.string(),
+            worktree: z.string(),
+          }),
+        }),
         z
           .object({
             method: z.literal('session.create'),
@@ -662,7 +845,25 @@ export const protocol = z.object({
           .object({
             method: z.literal('session.list'),
             params: z
-              .record(z.string(), z.any())
+              .object({
+                watchEnds: z
+                  .union([
+                    z
+                      .boolean()
+                      .describe(
+                        'Keep receiving session.ended for each listed session after detach.',
+                      ),
+                    z
+                      .null()
+                      .describe(
+                        'Keep receiving session.ended for each listed session after detach.',
+                      ),
+                  ])
+                  .describe(
+                    'Keep receiving session.ended for each listed session after detach.',
+                  )
+                  .optional(),
+              })
               .describe('Lists the terminal sessions.'),
           })
           .describe(
@@ -981,6 +1182,10 @@ export const protocol = z.object({
             method: z.literal('search.text'),
             params: z
               .object({
+                exclude: z.string().default(''),
+                folder: z.string().default(''),
+                include: z.string().default(''),
+                includeIgnored: z.boolean().default(false),
                 matchCase: z
                   .boolean()
                   .describe('Whether the letter case counts.'),
@@ -1000,12 +1205,64 @@ export const protocol = z.object({
                   ),
               })
               .describe(
-                'Finds a text in the files of an open worktree that git does not ignore.',
+                'Finds text in the selected files of one open worktree.',
               ),
           })
           .describe(
             'Finds a text in the files of a worktree. Answers a [`SearchResult`].',
           ),
+        z
+          .object({
+            method: z.literal('search.files'),
+            params: z
+              .object({
+                worktree: z
+                  .string()
+                  .describe(
+                    'The absolute path of the worktree, as `folder.open` answered it.',
+                  ),
+              })
+              .describe('Names an open worktree.'),
+          })
+          .describe('Lists the files for Quick Open.'),
+        z.object({
+          method: z.literal('search.replace'),
+          params: z
+            .object({
+              count: z.number().int().gte(0),
+              expected: z.string(),
+              path: z.string(),
+              replacement: z.string(),
+              search: z
+                .object({
+                  exclude: z.string().default(''),
+                  folder: z.string().default(''),
+                  include: z.string().default(''),
+                  includeIgnored: z.boolean().default(false),
+                  matchCase: z
+                    .boolean()
+                    .describe('Whether the letter case counts.'),
+                  query: z.string().describe('1 to 1,000 characters.'),
+                  regex: z
+                    .boolean()
+                    .describe(
+                      'Whether the query is a regular expression of the Rust crate `regex`.',
+                    ),
+                  wholeWord: z
+                    .boolean()
+                    .describe('Whether a match is a whole word.'),
+                  worktree: z
+                    .string()
+                    .describe(
+                      'The absolute path of the worktree, as `folder.open` answered it.',
+                    ),
+                })
+                .describe(
+                  'Finds text in the selected files of one open worktree.',
+                ),
+            })
+            .describe('Confirmed matches in a single snapshot of a file.'),
+        }),
         z
           .object({
             method: z.literal('workspace.open'),
@@ -1087,7 +1344,7 @@ export const protocol = z.object({
                 state: z
                   .any()
                   .describe(
-                    'The state, which the engine keeps as it is: at most 1 MiB as JSON.',
+                    'The state, which the engine keeps as it is: at most 16 MiB as JSON.',
                   ),
               })
               .describe('Keeps the state of the tabs of a workspace.'),
@@ -1151,13 +1408,23 @@ export const protocol = z.object({
       session: z.string(),
     })
     .describe('A new size of a session.'),
+  resolve_entry: z
+    .object({ path: z.string(), worktree: z.string() })
+    .describe(
+      'An entry of an open worktree, or the worktree itself for an empty path.',
+    ),
+  resolved_entry: z
+    .object({ kind: z.enum(['file', 'folder']), path: z.string() })
+    .describe(
+      'The absolute path and kind of the entry after the engine checked it.',
+    ),
   save_workspace_state: z
     .object({
       key: z.string().describe('The key of the workspace.'),
       state: z
         .any()
         .describe(
-          'The state, which the engine keeps as it is: at most 1 MiB as JSON.',
+          'The state, which the engine keeps as it is: at most 16 MiB as JSON.',
         ),
     })
     .describe('Keeps the state of the tabs of a workspace.'),
@@ -1188,6 +1455,7 @@ export const protocol = z.object({
               .int()
               .gte(0)
               .describe('The start of the match in the preview.'),
+            version: z.string(),
           })
           .describe(
             'One match of a search. Each column, start, and length counts UTF-16 code\nunits.',
@@ -1204,6 +1472,10 @@ export const protocol = z.object({
     ),
   search_text: z
     .object({
+      exclude: z.string().default(''),
+      folder: z.string().default(''),
+      include: z.string().default(''),
+      includeIgnored: z.boolean().default(false),
       matchCase: z.boolean().describe('Whether the letter case counts.'),
       query: z.string().describe('1 to 1,000 characters.'),
       regex: z
@@ -1218,9 +1490,7 @@ export const protocol = z.object({
           'The absolute path of the worktree, as `folder.open` answered it.',
         ),
     })
-    .describe(
-      'Finds a text in the files of an open worktree that git does not ignore.',
-    ),
+    .describe('Finds text in the selected files of one open worktree.'),
   session_info: z
     .object({
       columns: z.number().int().gte(0).lte(65535),

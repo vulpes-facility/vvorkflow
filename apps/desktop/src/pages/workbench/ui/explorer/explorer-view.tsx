@@ -1,5 +1,14 @@
 import { useQueries, useQueryClient } from '@tanstack/react-query'
-import { useContext, useRef, useState } from 'react'
+import { JournalContext } from '../../model/workspace-journal'
+import { useContext, useRef, useState, useEffect } from 'react'
+import type { Platform } from '@/shared/lib'
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+} from '@/shared/ui'
 import {
   buildTree,
   entryNodeId,
@@ -11,6 +20,7 @@ import {
   type ExplorerRepository,
   type ExplorerSource,
   type FolderToRead,
+  type OpenExternalEntry,
   type RowPlace,
 } from '../../model/explorer'
 import { ChangesContext } from '../../model/changes'
@@ -19,6 +29,8 @@ import { ExplorerTree, type RowActions } from './explorer-tree'
 import { TrashDialog } from './trash-dialog'
 
 interface ExplorerViewProps {
+  platform: Platform
+  onOpenExternalEntry?: OpenExternalEntry
   /** The accessible name of the tree. */
   label: string
   repositories: ExplorerRepository[]
@@ -71,6 +83,8 @@ function oneName(name: string) {
  */
 export function ExplorerView({
   label,
+  platform,
+  onOpenExternalEntry,
   repositories,
   source,
   defaultExpanded,
@@ -78,14 +92,20 @@ export function ExplorerView({
   onOpenInTerminal,
   onRemoveRepository,
 }: ExplorerViewProps) {
+  const journal = useContext(JournalContext)
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(
     () => new Set(defaultExpanded ?? repositories.flatMap(opened)),
   )
+  useEffect(() => {
+    if (journal) {
+      journal.expand([...expanded])
+    }
+  }, [expanded, journal])
   // A repository that appears later opens with its current worktree.
   const [known, setKnown] = useState(repositories)
   if (known !== repositories) {
     setKnown(repositories)
-    if (!defaultExpanded) {
+    if (journal || !defaultExpanded) {
       const before = new Set(known.map(repositoryNodeId))
       const added = repositories.filter(
         (repository) => !before.has(repositoryNodeId(repository)),
@@ -154,9 +174,22 @@ export function ExplorerView({
   const reachedKeys = reached.map(folderKey).join('\0')
   if (reachedKeys !== wanted.map(folderKey).join('\0')) setWanted(reached)
 
-  // The menu of a row: each action asks first, and the Explorer reads again
-  // after it.
+  // Changes ask first. Local actions open immediately and report errors.
   const [asked, setAsked] = useState<Asked>()
+  const [openError, setOpenError] = useState<string>()
+  const target = useRef<string | undefined>(undefined)
+  const external = (action: 'open' | 'reveal') =>
+    onOpenExternalEntry &&
+    ((place: RowPlace) => {
+      void onOpenExternalEntry(place.worktree, place.path, action).catch(
+        (error: unknown) => {
+          target.current = place.path
+            ? entryNodeId(place.worktree, place.path)
+            : worktreeNodeId(place.worktree)
+          setOpenError(error instanceof Error ? error.message : String(error))
+        },
+      )
+    })
   const ask = (kind: Asked['kind']) => (place: RowPlace) =>
     setAsked({ kind, place })
   const actions: RowActions = {
@@ -164,6 +197,8 @@ export function ExplorerView({
     newFolder: source.createDirectory && ask('new-folder'),
     rename: source.renameEntry && ask('rename'),
     trash: source.deleteEntry && ask('trash'),
+    openInApp: external('open'),
+    reveal: external('reveal'),
     openInTerminal:
       onOpenInTerminal &&
       ((place) =>
@@ -184,7 +219,6 @@ export function ExplorerView({
   // After an action, the focus goes to its row, or to the row with the tab
   // stop of the tree when the row is gone.
   const area = useRef<HTMLDivElement>(null)
-  const target = useRef<string | undefined>(undefined)
   const rowFocus = () => {
     const rows = [
       ...(area.current?.querySelectorAll<HTMLElement>('[role="treeitem"]') ??
@@ -224,6 +258,7 @@ export function ExplorerView({
       <div ref={area} className="contents">
         <ExplorerTree
           label={label}
+          platform={platform}
           nodes={nodes}
           expanded={expanded}
           onExpandedChange={setExpanded}
@@ -231,6 +266,21 @@ export function ExplorerView({
           actions={actions}
         />
       </div>
+      <Dialog
+        open={openError !== undefined}
+        onOpenChange={(next) => {
+          if (!next) setOpenError(undefined)
+        }}
+      >
+        <DialogContent finalFocus={() => rowFocus() ?? true}>
+          <DialogHeader>
+            <DialogTitle>Could not open the item</DialogTitle>
+            <DialogDescription className="wrap-anywhere">
+              {openError}
+            </DialogDescription>
+          </DialogHeader>
+        </DialogContent>
+      </Dialog>
       <NameDialog
         open={naming !== undefined}
         onOpenChange={(next) => {

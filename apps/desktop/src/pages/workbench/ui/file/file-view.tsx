@@ -1,6 +1,8 @@
 import type { DockviewPanelApi } from 'dockview-react'
 import { FileX } from 'lucide-react'
-import { useEffect, useRef, useState } from 'react'
+import type { EditorSnapshot } from '../../model/workspace-tabs'
+import { JournalContext } from '../../model/workspace-journal'
+import { useContext, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { Platform } from '@/shared/lib'
 import { Button, EmptyState } from '@/shared/ui'
 import type { CloseGuard } from '../../model/close-guard'
@@ -10,11 +12,15 @@ import {
   type CodeEditorProps,
   type EditorHandle,
 } from '../editor/code-editor'
+import { UNAVAILABLE_VERSION } from '../editor/text-session'
 import { DiffEditor } from '../editor/diff-editor'
 import { ConflictDialog } from './conflict-dialog'
 import type { Reveal } from '../editor/reveal'
 
 interface FileViewProps {
+  git?: import('../../model/source-control').GitSource
+  language?: string
+  initial?: EditorSnapshot
   source: FileSource
   /** The path of the worktree, as the engine opened it. */
   worktree: string
@@ -38,15 +44,19 @@ interface FileViewProps {
  * rule 8).
  */
 export function FileView({
+  git,
+  language,
   source,
   worktree,
   path,
   platform,
   panel,
   guard,
+  initial,
   diff = false,
   reveal,
 }: FileViewProps) {
+  const journal = useContext(JournalContext)
   const file = useOpenFile(source, worktree, path, diff)
   const { reread, save } = file
   const editor = useRef<EditorHandle>(null)
@@ -60,7 +70,18 @@ export function FileView({
     return () => visibility.dispose()
   }, [panel, reread])
 
-  useEffect(() => () => guard.mark(panel.id, undefined), [guard, panel.id])
+  // A restored tab can close before the first file read completes.
+  useLayoutEffect(() => {
+    if (initial?.draft)
+      guard.mark(panel.id, {
+        title: name,
+        save: async () => {
+          panel.setActive()
+          return false
+        },
+      })
+    return () => guard.mark(panel.id, undefined)
+  }, [guard, panel, name, initial?.draft])
 
   // A match shows once the editor has the text; the same match again shows
   // again, with a new `at`.
@@ -79,7 +100,8 @@ export function FileView({
     })
   }
 
-  if (file.failure !== undefined)
+  const recovering = initial?.draft !== undefined && file.failure !== undefined
+  if (file.failure !== undefined && !recovering)
     return (
       <div className="flex h-full items-center justify-center bg-editor">
         <EmptyState icon={FileX} title={file.failure}>
@@ -89,15 +111,21 @@ export function FileView({
         </EmptyState>
       </div>
     )
-  if (!file.disk || (diff && file.original === undefined))
+  if (!recovering && (!file.disk || (diff && file.original === undefined)))
     return <div className="h-full bg-editor" />
   const editorProps: CodeEditorProps = {
     ref: editor,
+    blame: git && { git, worktree, panel },
     path,
-    text: file.disk.text,
-    version: file.disk.version,
+    documentId: panel.id,
+    language,
+    memory: journal && { id: panel.id, journal, initial },
+    text: file.disk?.text ?? '',
+    version: file.disk?.version ?? UNAVAILABLE_VERSION,
+
     platform,
-    onDirtyChange: (dirty) =>
+    onDirtyChange: (dirty) => {
+      journal?.changed()
       guard.mark(
         panel.id,
         dirty
@@ -111,7 +139,8 @@ export function FileView({
               },
             }
           : undefined,
-      ),
+      )
+    },
     onConflictChange: setChanged,
     onSave: (text, expected) => void save(text, expected),
   }
@@ -131,12 +160,12 @@ export function FileView({
           </Button>
         </div>
       )}
-      {file.problem && (
+      {(file.problem || recovering) && (
         <p
           role="alert"
           className="border-b border-hairline px-3 py-1.5 text-xs text-destructive"
         >
-          {file.problem}
+          {file.problem ?? file.failure}
         </p>
       )}
       <div className="min-h-0 flex-1">

@@ -57,6 +57,7 @@ fn search(engine: &Engine, worktree: &str, query: &str) -> SearchResult {
             match_case: false,
             whole_word: false,
             regex: false,
+            ..SearchText::default()
         })
         .unwrap()
 }
@@ -81,6 +82,14 @@ fn a_repository_leaves_out_the_ignored_binary_large_and_linked_files() {
         .unwrap();
     let result = search(&engine, &worktree, "job");
     assert!(!result.truncated);
+    let listed = engine.search_files(&worktree).unwrap();
+    assert!(listed.paths.iter().any(|p| p == "src/queue.ts"));
+    assert!(
+        !listed
+            .paths
+            .iter()
+            .any(|p| p.starts_with("node_modules/") || p == "secret.txt")
+    );
     // The untracked notes count; the ignored folder does not.
     assert_eq!(
         paths(&result),
@@ -132,4 +141,58 @@ fn the_search_stops_at_2000_matches() {
     let result = search(&engine, &worktree, "job");
     assert!(result.truncated);
     assert_eq!(result.matches.len(), 2_000);
+}
+
+#[test]
+fn filters_and_confirmed_multiline_replacement_keep_other_bytes_and_refuse_stale_files() {
+    let base = tempfile::tempdir().unwrap();
+    let worktree = folder(base.path(), true);
+    let engine = Engine::new(base.path()).unwrap();
+    engine
+        .open_folder(OpenFolder {
+            path: worktree.clone(),
+        })
+        .unwrap();
+    let mut search = SearchText {
+        worktree: worktree.clone(),
+        query: "job".into(),
+        include: "**/*.{ts,js}, *.md".into(),
+        exclude: "notes.md".into(),
+        include_ignored: true,
+        ..Default::default()
+    };
+    let result = engine.search_text(search.clone()).unwrap();
+    assert_eq!(result.matches.len(), 3);
+    search.folder = "src".into();
+    assert_eq!(engine.search_text(search.clone()).unwrap().matches.len(), 2);
+    search.query = r"(job)\nnext".into();
+    search.regex = true;
+    let file = Path::new(&worktree).join("src/queue.ts");
+    std::fs::write(&file, "😀 job\r\nnext\nrest\r\njob\nnext\n").unwrap();
+    let result = engine.search_text(search.clone()).unwrap();
+    assert_eq!(result.matches.len(), 2);
+    assert_eq!(
+        (
+            result.matches[0].column,
+            result.matches[0].length,
+            result.matches[1].line
+        ),
+        (3, 8, 4)
+    );
+    let edit = vvorkflow_protocol::ReplaceMatches {
+        search,
+        path: "src/queue.ts".into(),
+        replacement: "[$1]".into(),
+        expected: result.matches[0].version.clone(),
+        count: 2,
+    };
+    engine.replace_matches(edit.clone()).unwrap();
+    assert_eq!(
+        std::fs::read_to_string(&file).unwrap(),
+        "😀 [job]\nrest\r\n[job]\n"
+    );
+    assert_eq!(
+        engine.replace_matches(edit).unwrap_err().code,
+        vvorkflow_protocol::ErrorCode::Conflict
+    );
 }

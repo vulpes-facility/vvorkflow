@@ -23,11 +23,11 @@ The engine continues when the app closes, so its terminal sessions continue.
 
 ## Transports
 
-| Transport    | Between                                                                                                                          | Status       |
-| ------------ | -------------------------------------------------------------------------------------------------------------------------------- | ------------ |
-| Tauri IPC    | The web UI and the app core.                                                                                                     | Done         |
-| Local socket | The app core and the engine on the same computer: a Unix socket, or a named pipe on Windows ([Engine process](#engine-process)). | Done (M3)    |
-| SSH tunnel   | The app core and a remote engine, through an SSH tunnel that the user opens. It requires a token.                                | Planned (M6) |
+| Transport    | Between                                                                                                                          | Status    |
+| ------------ | -------------------------------------------------------------------------------------------------------------------------------- | --------- |
+| Tauri IPC    | The web UI and the app core.                                                                                                     | Done      |
+| Local socket | The app core and the engine on the same computer: a Unix socket, or a named pipe on Windows ([Engine process](#engine-process)). | Done (M3) |
+| SSH tunnel   | The app core and a remote engine, through an SSH tunnel that the user opens. It requires a token.                                | Done (M6) |
 
 Each connection of the app core carries WebSocket frames, on the local socket and in the SSH tunnel.\
 A text frame holds one JSON message of the protocol.\
@@ -161,23 +161,49 @@ open another one ──► its tabs take the place of the last tabs; the termina
    It writes each state to `.vvorkflow/state/` in the projects root, in a file whose name is the SHA-256 of the key.\
    The state is not in a project, so that a change of the tabs changes no file of a repository.\
    The name `.vvorkflow` starts with `.`, so it is not a project ([Projects root](#projects-root), rule 3).
-4. `workspace.saveState` writes the state of a workspace, which has at most 1 MiB.\
-   The web UI sends it after a change of the tabs, at most once a second, and when the current workspace changes.
-5. When a workspace becomes current, its tabs come back from its state.\
-   A file tab opens its file again, and a terminal tab attaches its session.\
-   A tab whose file is gone, or whose session ended, does not come back.
-6. Before the current workspace changes, the window asks about each tab with unsaved edits, as before such a tab closes.\
-   Then the tabs of the last workspace close in the window, and their terminals continue in the engine.
+4. The state saved by `workspace.saveState` has a 16 MiB limit, including the key and JSON overhead.\
+   A workspace file still has a 1 MiB limit.
+5. When a workspace becomes current, the window restores its groups, tab order, active tabs and split sizes.\
+   It waits for the list of live sessions before it restores terminal tabs.\
+   A tab with no live session or a missing file without a draft does not come back.
+6. Closing a file tab with edits MUST ask whether to save, discard or cancel.\
+   Switching workspaces and closing the window MUST keep the edits in a [workspace backup](#workspace-backups).
+
+### Workspace backups
+
+The window starts a backup 750 ms after the first change.\
+It waits for the last write before switching workspaces, closing the window, changing engines or installing an update.\
+If an edit arrives during a write, the window writes the new state before it leaves.\
+If the engine refuses a write, the window MUST stay open with the edits and show the error.\
+An unexpected exit can lose changes since the last successful write.
+
+The engine keeps one JSON file per workspace in `.vvorkflow/state/` under the projects root.\
+It writes a new file and replaces the old file by rename.\
+The file contains plain text, including drafts, and only its owner has access on Unix.\
+Two clients that edit the same workspace share the backup and the last write wins.
+
+A file or diff tab records its selection and scroll position.\
+A draft also records the edited text and the version of the original file.\
+The app keeps the undo and redo history of a draft when its serialized length is below 262144 UTF-16 code units.\
+If the original changes, the editor MUST keep the draft and check its original version on Save.\
+If the worktree is unavailable, the app retains the draft until that worktree opens again.\
+The Explorer keeps the expanded folders.\
+Search keeps the query and options and reads new results only from the worktrees in this workspace.
+
+Removing a project asks about its edited files and lets the user end its terminals or keep them running.\
+The Welcome tab lists the terminals that the user kept.\
+A failed terminal close shows the error and leaves the tab available.
 
 ### Terminals of a workspace
 
 1. A session belongs to the workspace in which the user starts it.\
    `session.create` takes the key of the current workspace, and `session.list` answers the key of each session.\
-   Both are optional fields of protocol 5, as rule 6 of [Engine versions](#engine-versions) allows.
+   Both fields have been optional since protocol 5, as rule 6 of [Engine versions](#engine-versions) allows.
 2. When a workspace becomes current, each of its sessions has a tab.\
    The close of a terminal tab ends its session, after a question with two choices, End terminal and Cancel; the close of the window and a change of the workspace close no session ([Decisions](core-values.md#decisions)).\
    A tab and its session are one: when the shell of a session ends, its tab closes with no question, and the session leaves the command palette and the list of terminals of the Welcome tab.\
-   The command palette has Show terminal for each session of the current workspace that has no tab, such as a session that another client started.
+   The command palette has Show terminal for each session of the current workspace that has no tab.\
+   When the user adds a project and saves a workspace file, the new workspace also restores the sessions named in its saved tabs.
 3. A session with no key, such as a session of an engine of protocol 4, shows in the current workspace when a project of that workspace holds the folder of the session.\
    A session with no key and no such project shows in the list of terminals of the Welcome tab, which shows it in the current workspace.
 
@@ -245,6 +271,7 @@ app core ──► engine of its own version: projects, files, watches, workspac
    The engine of each version has its own endpoint, so the engines of two versions can run at the same time.\
    The engine of the version of the app does each request, except a request for a session of another engine.
 2. The version in the names of an engine is the version of its release, which release-please writes to the configuration of Tauri; the build script of `vvorkflow-server` reads it, so the engine and the app core of one release have the same version.\
+   A debug build adds `-d<protocol>` to the endpoint name so that it can coexist with an installed release of the same version.\
    An engine from before this rule uses `engine.lock`, `engine.sock`, and `engine.pipe`, with protocol 4 or earlier, and the app finds it as it finds the engines of the other versions.
 3. Each time the web UI lists the sessions, the app core looks for the endpoints of the other versions in the folder of the engine, and connects to each new one that answers.\
    It says `hello` with its own protocol version.\
@@ -253,7 +280,12 @@ app core ──► engine of its own version: projects, files, watches, workspac
 4. To an engine of another version, the app core sends only the session requests of rule 6 and `shutdown`.\
    It never starts a session there, and never opens a folder, a file, or a workspace there.
 5. When an engine of another version has no session, the app core sends it `shutdown` without `force`, on a connection of its own, before `hello`, and closes its connection to it.\
-   That engine refuses the `shutdown` when it has a session again, for example from an app of its own version.
+   The last `session.ended` event triggers the check without a timer or a new request from the web UI.\
+   That engine refuses the `shutdown` when it has a session again, for example from an app of its own version.\
+   After a refusal the router requests the live sessions once to watch their ends.\
+   With protocol 4 or 5, only attached sessions report their end.\
+   The app keeps an attached terminal connected after a successful kill until its shell ends.\
+   If a detached session ends silently on such an engine, the next session list detects its end.
 6. The session requests keep their shape from protocol 4: `session.list`, `session.attach`, `session.detach`, `session.write`, `session.resize`, and `session.kill`, with their params and their results, the binary frames, and the events `session.resized` and `session.ended`.\
    A later protocol MAY add a request or an optional field, and MUST NOT change or remove one, so that an app can use the sessions of an engine of an earlier version.
 7. For the web UI, the app core is one engine:
@@ -371,7 +403,11 @@ close tab (after a question) / end of the shell ──► the session ends
    The writer of the connection sends the answers before the frames that are ready at the same time, so that the answer of a request comes before the frames that it causes.\
    `session.attach` on an attached session asks for the screen again.\
    A session that ended answers `notFound`, and sends nothing.
-2. `session.detach`, and the end of the connection, remove the client; the session continues.
+2. `session.detach` stops the screen and output for this client.\
+   From protocol 6, the router sets `watchEnds` to true in `session.list` for other local engine versions.\
+   Each listed session sends the connection one `session.ended` even if the terminal never attaches or detaches before it ends.\
+   An end watch alone receives no output and leaves terminal queries to the engine.\
+   Closing the connection removes the watch and the session continues.
 3. Terminal output is a binary frame.\
    Byte 0 is the kind, and bytes 1 to 16 are the session id.\
    Kind 0 is output: the other bytes are the next bytes of the program.\
@@ -401,7 +437,8 @@ close tab (after a question) / end of the shell ──► the session ends
    After it, each attached client gets the event `session.ended` once, with the exit code (a number from 0 to 4,294,967,295, or none) and the signal that ended the shell (a number, or none; always none on Windows), and no frame of that session after it.\
    Then the engine removes the session and closes the pseudo-terminal, also while a job that outlives the shell keeps it open: the engine stops the read and the write of the pseudo-terminal, and the jobs that are left get the hangup of their terminal, as when the user closes a terminal window.
 9. `session.kill` does what the close of a terminal window does: the engine sends SIGHUP to the shell and to the foreground job, and closes the pseudo-terminal when the shell ends.\
-   After 3 seconds, it sends SIGKILL to the shell and to the foreground job that still run.\
+   A condition variable wakes the waiting thread when the session ends.\
+   If the session is still running at the 3-second deadline, the engine sends SIGKILL to the shell and the foreground job.\
    On Windows, it closes the ConPTY, which ends the programs in it; the read of the output continues on its own thread until the end.\
    Known limit: a program that left the terminal, or a background job that ignores SIGHUP, can continue.
 
@@ -438,6 +475,7 @@ an image, a video ──► the app core reads the file in ranges for the web UI
 | `directory.create` | `{worktree, path}`                            | `{}`                     |
 | `entry.rename`     | `{worktree, from, to}`                        | `{}`                     |
 | `entry.delete`     | `{worktree, path}`                            | `{}`                     |
+| `entry.resolve`    | `{worktree, path}`                            | `{path, kind}`           |
 | `worktree.watch`   | `{worktree}`                                  | `{}`                     |
 | `worktree.unwatch` | `{worktree}`                                  | `{}`                     |
 
@@ -574,6 +612,28 @@ The listener of rule 7 of Ranges is done for WebKitGTK, in `apps/desktop/src-tau
 The `app-windows` job checks the same media from the scheme in the real app on Windows: WebView2 plays them, so Windows needs no listener.\
 The `app-macos` job checks a video of one part and a video of more than one part from the scheme on WKWebView, with the app core built with a page of the check in the place of the web UI (`apps/desktop/e2e-app/macos.test.ts`): WKWebView plays them, so macOS needs no listener.
 
+### External apps and file managers
+
+The [roadmap](#roadmap) includes two actions in the Explorer menu for local worktrees (M10).
+
+1. **Open in default app** MUST open the selected file with the app that the operating system assigns to its file type.\
+   The action MUST use the file on disk and leave unsaved edits in the editor.
+2. **Reveal in Finder** on macOS, **Show in File Explorer** on Windows, and **Show in File Manager** on Linux MUST show the selected file or folder in its parent folder.\
+   If the file manager cannot select the entry, the action MUST open the parent folder.
+
+The app core MUST check that the entry belongs to an open local worktree before it asks the operating system to open or show it.\
+The Explorer MUST hide both actions for remote worktrees.
+
+The app core sends `entry.resolve` (protocol 6) to the local engine.\
+An empty path selects the worktree itself.\
+The engine resolves symbolic links through the handle of the worktree and checks that the root still names that folder.\
+It refuses remote requests, paths outside the worktree, and paths in the git data.\
+The operating system takes a path, so the time between the check and the operation has the same limit as a move to the trash ([Engine rules](conventions/engine.md), rule 8).
+
+Status: done (M10).\
+The `open_external_entry` command in `apps/desktop/src-tauri/src/external_entry.rs` calls the system opener.\
+The web UI has no direct permission to start an external app.
+
 ## Remote access
 
 A headless engine on a remote machine is the same process, `vvorkflow-server`, with remote access on.\
@@ -622,14 +682,21 @@ The `app` and `app-windows` jobs of CI check the connection manager in the real 
 ### Search
 
 1. The Search view of the side bar finds a text in the files of each open worktree, with the request `search.text`.\
-   Its params are `{worktree, query, matchCase, wholeWord, regex}`, and its answer is `{matches, truncated}`.\
-   Each match has `{path, line, column, preview, start, length}`: the line from 1, the column of the match in the line from 0, and the match in `preview`, a part of the line of at most 200 characters on each side of the match.\
+   Its params are `{worktree, query, matchCase, wholeWord, regex, folder, include, exclude, includeIgnored}`, and its answer is `{matches, truncated}`.\
+   Each match has `{path, version, line, column, preview, start, length}`: the line from 1, the column of the match in the line from 0, and the match in `preview`, a part of the line of at most 200 characters on each side of the match.\
    Each column, start, and length counts UTF-16 code units, as the web UI does.
 2. The query has 1 to 1,000 characters.\
    As a regular expression, it uses the syntax of the Rust crate `regex`, which takes linear time, so no query can stop the engine.\
    A query that is not a valid expression is refused (`invalidArgument`), with the reason.\
-   A match never goes over the end of a line.
+   Shift+Enter inserts a newline.
+   The matcher uses LF for a line break, including CRLF in a file.
+   A match MAY span lines.
 3. The files of a worktree of git are those that `git ls-files --cached --others --exclude-standard` lists, so the folders that git ignores are left out.\
+   **Include Git-ignored files** removes `--exclude-standard`.
+   The folder is a relative path.
+   The include and exclude fields take comma-separated globs, such as `**/*.{ts,tsx}`.
+   A name without a slash matches at any depth.
+   Exclusions take priority.
    The files of a plain folder are each file of the folder, with no `.git` entry.\
    The engine reads each file through the handle of the root, follows no symbolic link, and reads only a regular file of at most 1 MiB.\
    It leaves out a file that has a NUL byte in its first 8 KiB, and it decodes the rest as UTF-8, with a replacement for each byte that is not.
@@ -637,6 +704,52 @@ The `app` and `app-windows` jobs of CI check the connection manager in the real 
 5. The web UI searches the open worktrees one after the other, and shows the matches in a tree, by worktree and by file.\
    A new search makes the answers of the last one stale.\
    A match opens its file in a tab, with the match selected.
+
+6. Replace All requires a complete result set, an explicit confirmation and the file version from the search.
+   Each `search.replace` request replaces the nonempty matches in one file.
+   Regex replacements accept capture references such as `$1`.
+   Each file is a separate write.
+   A failure leaves successful writes in place and the app reports the skipped files.
+
+### Source Control
+
+The Source Control view reads `git.state` for one open worktree.
+The response includes the local branches, HEAD and the index and working tree status of each changed path.
+The engine uses literal paths for file operations.
+The view uses `git.patch` for a staged or working tree diff and opens an untracked file in the editor.
+
+A `git.update` request MUST specify the action and the revision of the Git status that the user saw.
+The engine checks the revision again before the action.
+This check includes the staged object IDs.
+It does not cover the contents of unstaged files or lock out external Git processes.
+The view requires confirmation for a commit, branch creation or branch switch.
+A commit takes only staged changes.
+The view blocks a branch change while the worktree has unsaved edits.
+
+The editor requests `git.blame` after a change to the current line, document, tab visibility or watched Git data.
+It waits 220 ms after the last event and drops stale responses.
+The engine uses the unsaved text when supplied.
+Otherwise it checks the saved file version before it runs Git.
+The line note belongs to the editor view and never enters the document.
+
+### Commands and input
+
+The application layer owns the commands of the workbench.
+An input adapter MUST translate a deliberate shortcut, a menu selection or a button activation to a command.
+The workbench model MUST check that the command is available for the current target when it runs.
+A delayed palette selection MUST expire if the workspace or the target tab changes.
+A modal dialog MUST keep the commands of the window from changing the workbench behind it.
+
+A control MUST keep the input it owns.
+A key that an input method or another control handled MUST NOT trigger an application command.
+Holding a key MAY repeat navigation or text input.
+It MUST NOT repeat a command that closes a tab or accepts a dialog.
+An editor, a terminal and the Explorer each have commands local to their focus and selection.
+
+The end of a session, a file change and a workspace switch are separate events.
+They MUST NOT imply consent to discard edits or stop a running terminal.
+The API adapter sends requests to the engine.
+The engine MUST check the worktree boundary and the expected file revision independently of the UI.
 
 ### Command palette
 
@@ -764,28 +877,88 @@ A setting changes each one.
 
 ## Security
 
-| Subject       | Rule                                                                                                                                                                                                                                                                                                                                                                                                                  | Status                                 |
-| ------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------- |
-| Access        | Remote access is off by default. When it is on, the engine listens only on 127.0.0.1 and requires a token. A remote client comes through an SSH tunnel. The engine checks the token in the WebSocket handshake, before each request, also before `shutdown`.                                                                                                                                                          | Done for the engine (M6)               |
-| Paths         | A request can reach only the folders that the user opened, and the worktrees of their repositories. The engine reads the folders through directory handles, and runs git only with the git directory that it found when the folder opened. It also reads and writes the workspace files that the user opens, and the state of the workspaces in `.vvorkflow/state/` in the projects root ([Workspaces](#workspaces)). | Done; the workspaces are not done (M9) |
-| Projects root | The engine also lists the [projects root](#projects-root) and makes new projects in it, through a directory handle. A remote client can open only the projects in it.                                                                                                                                                                                                                                                 | Done                                   |
-| Installs      | The app does not run installs for the user.                                                                                                                                                                                                                                                                                                                                                                           | Done                                   |
-| Commands      | The app types a command in the terminal, and the user presses Enter. A session has no command of its own: its program is the shell of the user.                                                                                                                                                                                                                                                                       | Done for the engine (M4)               |
-| Previews      | The Markdown preview removes HTML and scripts from the document. It blocks remote images by default, and the user can allow them for each document. A link opens outside the app only with `http`, `https`, or `mailto`, and the app core checks it again.                                                                                                                                                            | Done                                   |
-| Files         | A request reads and writes only in the open worktrees, through their handles, and never in a `.git` folder; a write also refuses a file with a second name. A write needs the version that the client read. A delete goes to the trash. A file from the file scheme of the app core is only an image or media, and never a document.                                                                                  | Done                                   |
-| Sessions      | A session runs as the user that runs the engine. Each client of the engine is the same owner and can use each session. So the token of a remote engine gives a shell as that user: the roots limit the requests for files and the folder where a session starts, not the commands in a shell.                                                                                                                         | Done (M4)                              |
-| Updates       | The app installs only an update that comes over HTTPS from GitHub Releases, and whose signature the public key in the app verifies. Without that key, the app does not check for updates ([`release.md`](conventions/release.md)).                                                                                                                                                                                    | Done (M8)                              |
+| Subject       | Rule                                                                                                                                                                                                                                                                                                                                                                                                                  | Status                   |
+| ------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------ |
+| Access        | Remote access is off by default. When it is on, the engine listens only on 127.0.0.1 and requires a token. A remote client comes through an SSH tunnel. The engine checks the token in the WebSocket handshake, before each request, also before `shutdown`.                                                                                                                                                          | Done for the engine (M6) |
+| Paths         | A request can reach only the folders that the user opened, and the worktrees of their repositories. The engine reads the folders through directory handles, and runs git only with the git directory that it found when the folder opened. It also reads and writes the workspace files that the user opens, and the state of the workspaces in `.vvorkflow/state/` in the projects root ([Workspaces](#workspaces)). | Done (M9)                |
+| Projects root | The engine also lists the [projects root](#projects-root) and makes new projects in it, through a directory handle. A remote client can open only the projects in it.                                                                                                                                                                                                                                                 | Done                     |
+| Installs      | The app does not run installs for the user.                                                                                                                                                                                                                                                                                                                                                                           | Done                     |
+| Commands      | The app types a command in the terminal, and the user presses Enter. A session has no command of its own: its program is the shell of the user.                                                                                                                                                                                                                                                                       | Done for the engine (M4) |
+| Previews      | The Markdown preview removes HTML and scripts from the document. It blocks remote images by default, and the user can allow them for each document. A link opens outside the app only with `http`, `https`, or `mailto`, and the app core checks it again.                                                                                                                                                            | Done                     |
+| Files         | A request reads and writes only in the open worktrees, through their handles, and never in a `.git` folder; a write also refuses a file with a second name. A write needs the version that the client read. A delete goes to the trash. A file from the file scheme of the app core is only an image or media, and never a document.                                                                                  | Done                     |
+| Sessions      | A session runs as the user that runs the engine. Each client of the engine is the same owner and can use each session. So the token of a remote engine gives a shell as that user: the roots limit the requests for files and the folder where a session starts, not the commands in a shell.                                                                                                                         | Done (M4)                |
+| Updates       | The app installs only an update that comes over HTTPS from GitHub Releases, and whose signature the public key in the app verifies. Without that key, the app does not check for updates ([`release.md`](conventions/release.md)).                                                                                                                                                                                    | Done (M8)                |
+
+## File navigation, search and source control
+
+- Quick Open MUST list files of the current workspace on `mod+P`.
+  It MUST filter by file name or relative path and show the worktree for ambiguous names.
+  The command palette keeps `mod+Shift+P`.
+- Search MUST accept include and exclude globs, a folder scope, an option to search ignored files and multiline queries.
+  Replace All MUST require confirmation and check the version of each file.
+  It MUST leave unsaved edits and changed files alone and report partial results.
+- Source Control MUST separate staged and unstaged files per worktree.
+  The user can stage, unstage, inspect changes, commit the index, create a branch and switch branches.
+  The editor MUST show the author, date, commit and branch context of the current line on cursor, document and Git changes.
+  A commit records no original branch.
+  The UI MUST identify the current branch separately from branches that contain the commit.
 
 ## Roadmap
 
-| Step                  | Scope                                                                                                                                                         | Status |
-| --------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------ |
-| M1 Shell              | The design tokens, the window shell, accessibility, the tabs and the menus, and the icon.                                                                     | Done   |
-| M2 Engine base        | The protocol, the roots, the folders, git, and the Explorer on real folders.                                                                                  | Done   |
-| M3 Engine process     | The protocol envelope with the version check, the projects root and the project list, the engine as a daemon, and the local socket.                           | Done   |
-| M4 Terminals          | The sessions of the engine: the pseudo-terminal, the screen state, attach and detach, and the terminal tabs on real sessions.                                 | Done   |
-| M5 Editor and viewers | Open, edit, and save files, the diff, the Markdown preview, the media viewer, the file watch, and the Explorer menus.                                         | Done   |
-| M6 Remote             | The headless install of `vvorkflow-server`, WebSocket, the token, and the connection manager.                                                                 | Done   |
-| M7 Tools              | Search, the command palette, the settings, and the browser panel.                                                                                             | Done   |
-| M8 Release            | Signing, updates, the packages of each platform, and the checks on macOS and Windows.                                                                         | Done   |
-| M9 Workspaces         | The workspaces with their tabs and their settings, the project settings, and the engines of two versions at the same time, so that an update ends no session. | Done   |
+| Step                   | Scope                                                                                                                                                         | Status |
+| ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------ |
+| M1 Shell               | The design tokens, the window shell, accessibility, the tabs and the menus, and the icon.                                                                     | Done   |
+| M2 Engine base         | The protocol, the roots, the folders, git, and the Explorer on real folders.                                                                                  | Done   |
+| M3 Engine process      | The protocol envelope with the version check, the projects root and the project list, the engine as a daemon, and the local socket.                           | Done   |
+| M4 Terminals           | The sessions of the engine: the pseudo-terminal, the screen state, attach and detach, and the terminal tabs on real sessions.                                 | Done   |
+| M5 Editor and viewers  | Open, edit, and save files, the diff, the Markdown preview, the media viewer, the file watch, and the Explorer menus.                                         | Done   |
+| M6 Remote              | The headless install of `vvorkflow-server`, WebSocket, the token, and the connection manager.                                                                 | Done   |
+| M7 Tools               | Search, the command palette, the settings, and the browser panel.                                                                                             | Done   |
+| M8 Release             | Signing, updates, the packages of each platform, and the checks on macOS and Windows.                                                                         | Done   |
+| M9 Workspaces          | The workspaces with their tabs and their settings, the project settings, and the engines of two versions at the same time, so that an update ends no session. | Done   |
+| M10 Explorer actions   | [Open a file in its default app and show a file or folder in the system file manager](#external-apps-and-file-managers).                                      | Done   |
+| M11 Workspace lifetime | [Workspace backups](#workspace-backups), draft recovery, tab layout, isolated search and terminal sessions across workspace changes.                          | Done   |
+| M12 Markdown and keys  | Live Markdown preview, split view, code block colors and configurable shortcuts.                                                                              | Done   |
+| M13 Editor languages   | Language detection, manual selection and file associations.                                                                                                   | Done   |
+| M14 PDF                | Read PDF files in a tab with navigation, zoom and text search.                                                                                                | Done   |
+| M15 Office             | View presentations, documents and spreadsheets in read-only tabs.                                                                                             | Done   |
+| M16 Quick Open         | Find and open a file by name or path in the current workspace.                                                                                                | Done   |
+| M17 Advanced search    | Filter files, search across lines and replace confirmed matches.                                                                                              | Done   |
+| M18 Source Control     | Manage local changes, commits and branches. Show line attribution in the editor.                                                                              | Done   |
+
+### Editor and viewer requirements
+
+- **M12** The Markdown preview MUST use the available width with small side margins.\
+  Ctrl+Shift+V MUST switch between the source and its preview without saving the file or losing edits.\
+  The user MAY open the preview beside the source.\
+  The preview MUST follow unsaved edits, highlight recognized fenced code and preserve the existing link and image policy.\
+  Settings MUST support changing and resetting keyboard shortcuts and report conflicts.
+- **M13** The editor and diff MUST detect languages by filename or extension.\
+  A user choice in the status bar MUST override the association in Settings, which overrides automatic detection.\
+  The user MUST be able to return to automatic detection or select plain text.
+- **M14** The PDF viewer MUST show the current page and page count and support previous, next, go to page, zoom and text search.
+- **M15** The app MUST provide read-only previews of PowerPoint, Word and Excel files.\
+  The viewer MUST keep the original unchanged and MUST NOT send documents to an online conversion service.\
+  It MUST explain any missing local dependency or unsupported file.
+- The workspace MUST restore language overrides and the page, scroll position and zoom of an open viewer where applicable.
+
+In a Markdown tab, Ctrl+Shift+V opens the preview and returns to the source from the preview.\
+The file tab menu also has **Preview to the side**.\
+In Settings, select a command in **Keyboard shortcuts**, focus the shortcut field and press the keys.\
+The app keeps the overrides in `settings.json`.\
+The editor, terminal and system shortcuts keep their own bindings.
+
+The desktop app reads a document through the engine in ranges of one revision.
+It limits the document to 64 MiB.
+The PDF viewer renders one page at a time.
+Search checks the text of each page.
+It cannot read text from a scanned image without a text layer.
+
+For PPT, PPTX, DOC, DOCX, XLS and XLSX, the user selects **Preview with LibreOffice**.
+Only this command or an explicit retry MAY start the local converter.
+Restoring a workspace or receiving a file change MUST NOT start it.
+The desktop app gives LibreOffice a temporary copy and a separate profile with macros disabled.
+It removes the copy, the profile and the PDF after it reads the result.
+The viewer restores its page, zoom and scroll position when the user requests the preview again.
+LibreOffice can lay out a document differently if a font is missing.
+Password-protected files are unsupported.

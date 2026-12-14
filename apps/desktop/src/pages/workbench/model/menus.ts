@@ -39,6 +39,7 @@ const editItems: ItemSource[] = [
 
 const fileItems: ItemSource[] = [
   { command: 'new-project' },
+  { command: 'quick-open' },
   { command: 'open-folder' },
   { command: 'open-workspace' },
   { command: 'add-project' },
@@ -58,7 +59,11 @@ const viewItems: ItemSource[] = [
   'separator',
   { command: 'show-explorer' },
   { command: 'show-search' },
+  { command: 'show-source-control' },
   { command: 'toggle-side-bar' },
+  { command: 'markdown-preview' },
+  { command: 'markdown-split' },
+  { command: 'language-mode' },
   'separator',
   { command: 'engines' },
 ]

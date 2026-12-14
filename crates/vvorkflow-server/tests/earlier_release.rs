@@ -17,8 +17,8 @@ use tokio::sync::mpsc;
 use tokio_tungstenite::WebSocketStream;
 use tokio_tungstenite::tungstenite::Message;
 use vvorkflow_protocol::{
-    CreateSession, FIRST_SESSION_PROTOCOL, ListSessions, PROTOCOL_VERSION, Request, SessionRef,
-    Shutdown,
+    CreateSession, FIRST_SESSION_PROTOCOL, ListSessions, OpenWorkspace, PROTOCOL_VERSION, Request,
+    SessionRef, Shutdown,
 };
 use vvorkflow_server::{ClientStream, Endpoint, EngineRouter};
 
@@ -126,7 +126,7 @@ async fn answer(socket: &mut Socket, id: u64) -> Value {
 /// A connection of an app of the earlier release: `hello` with each protocol
 /// of this app down to the first protocol of the sessions, each on a new
 /// connection, as the router does.
-async fn earlier_app(endpoint: &Endpoint) -> Socket {
+async fn earlier_app(endpoint: &Endpoint) -> (Socket, u32) {
     for protocol in (FIRST_SESSION_PROTOCOL..=PROTOCOL_VERSION).rev() {
         let stream = endpoint.connect().await.unwrap();
         let (mut socket, _) = tokio_tungstenite::client_async("ws://localhost/", stream)
@@ -138,7 +138,7 @@ async fn earlier_app(endpoint: &Endpoint) -> Socket {
         )
         .await;
         if answer(&mut socket, 1).await.get("result").is_some() {
-            return socket;
+            return (socket, protocol);
         }
     }
     panic!("the earlier engine takes no protocol of this app");
@@ -178,16 +178,33 @@ async fn the_session_of_an_engine_of_an_earlier_release_stays_until_it_ends() {
     let endpoint = earlier_endpoint(&place.folder()).await;
 
     // An app of the earlier release starts a session there.
-    let mut app = earlier_app(&endpoint).await;
+    let (mut app, protocol) = earlier_app(&endpoint).await;
+    let project = place.root.join("project");
+    std::fs::create_dir(&project).unwrap();
+    let key = project.to_str().unwrap();
+    let mut params = json!({"columns":80,"rows":24});
+    if protocol >= 5 {
+        send(
+            &mut app,
+            json!({"id":3,"method":"workspace.open","params":{"path":key}}),
+        )
+        .await;
+        assert_eq!(answer(&mut app, 3).await["result"]["key"], key);
+        params["workspace"] = json!(key);
+    }
     send(
         &mut app,
-        json!({"id": 2, "method": "session.create", "params": {"columns": 80, "rows": 24}}),
+        json!({"id": 2, "method": "session.create", "params": params}),
     )
     .await;
     let old = answer(&mut app, 2).await["result"]["id"]
         .as_str()
         .expect("the earlier engine starts a session")
         .to_owned();
+    if protocol >= 5 {
+        send(&mut app,json!({"id":4,"method":"workspace.saveState","params":{"key":key,"state":{"groups":[{"tabs":[{"kind":"terminal","sessionId":old}]}]}}})).await;
+        assert!(answer(&mut app, 4).await.get("result").is_some());
+    }
     drop(app);
 
     // The app of this version starts the engine of its version, and uses
@@ -206,8 +223,19 @@ async fn the_session_of_an_engine_of_an_earlier_release_stays_until_it_ends() {
     router.stream(move |bytes| {
         let _ = sink.send(bytes);
     });
-    let list = || Request::ListSessions(ListSessions {});
-    assert_eq!(ids(&router.request(list()).await.unwrap()), [old.as_str()]);
+    let list = || Request::ListSessions(ListSessions::default());
+    let active = router.request(list()).await.unwrap();
+    assert_eq!(ids(&active), [old.as_str()]);
+    if protocol >= 5 {
+        let opened = router
+            .request(Request::OpenWorkspace(OpenWorkspace {
+                path: key.to_owned(),
+            }))
+            .await
+            .unwrap();
+        assert_eq!(active[0]["workspace"], key);
+        assert_eq!(opened["state"]["groups"][0]["tabs"][0]["sessionId"], old);
+    }
     router
         .request(Request::AttachSession(SessionRef {
             session: old.clone(),
@@ -220,7 +248,7 @@ async fn the_session_of_an_engine_of_an_earlier_release_stays_until_it_ends() {
             rows: 24,
             worktree: None,
             profile: None,
-            workspace: None,
+            workspace: Some(key.to_owned()),
         }))
         .await
         .unwrap()["id"]
@@ -240,13 +268,13 @@ async fn the_session_of_an_engine_of_an_earlier_release_stays_until_it_ends() {
         .await
         .unwrap();
     ended(&mut stream, &old).await;
-    assert_eq!(ids(&router.request(list()).await.unwrap()), [new.as_str()]);
     let deadline = Instant::now() + Duration::from_secs(10);
     while earlier.0.try_wait().unwrap().is_none() {
         assert!(Instant::now() < deadline, "the earlier engine stops");
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
 
+    assert_eq!(ids(&router.request(list()).await.unwrap()), [new.as_str()]);
     router
         .request(Request::Shutdown(Shutdown { force: Some(true) }))
         .await

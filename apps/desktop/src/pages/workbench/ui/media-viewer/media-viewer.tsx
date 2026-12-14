@@ -1,3 +1,4 @@
+import { commandKey } from '../../model/command-input'
 import { FileAudio, Maximize2, Scan, ZoomIn, ZoomOut } from 'lucide-react'
 import {
   useCallback,
@@ -228,6 +229,7 @@ function ImageViewer({
   }
 
   function onKeyDown(event: React.KeyboardEvent) {
+    if (!commandKey(event.nativeEvent)) return
     const action = zoomKeyAction(event)
     if (!action) return
     event.preventDefault()

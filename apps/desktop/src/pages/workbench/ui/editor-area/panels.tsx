@@ -1,7 +1,11 @@
 import type { IDockviewPanelProps } from 'dockview-react'
 import { useContext, useEffect, useState } from 'react'
+import { JournalContext } from '../../model/workspace-journal'
 import { CloseGuardContext } from '../../model/close-guard'
 import { COMMAND_PALETTE_SHORTCUT } from '../../model/commands'
+import { languageOf } from '../../model/languages'
+import { isDocument } from '../../model/documents'
+import { DocumentFile } from '../file/document-file'
 import { mediaKind } from '../../model/media'
 import { BrowserView } from '../browser/browser-view'
 import { FileView } from '../file/file-view'
@@ -16,6 +20,7 @@ import { openFile } from './tabs'
 
 export function WelcomePanel() {
   const props = useContext(PageProps)
+  const journal = useContext(JournalContext)
   if (!props) throw new Error('WelcomePanel renders only inside WorkbenchPage')
   return (
     <Welcome
@@ -34,13 +39,19 @@ export function WelcomePanel() {
           const session = props.otherTerminals?.find(
             ({ id }) => id === terminal.id,
           )
-          if (session) props.onShowTerminal?.(session)
+          if (session) {
+            journal?.adopt(session.id)
+            props.onShowTerminal?.(session)
+          }
         })
       }
       onNewTerminal={props.onNewTerminal}
       onAddWorktree={props.onAddWorktree}
       onOpenProject={props.onOpenProject}
-      commandPaletteShortcut={COMMAND_PALETTE_SHORTCUT}
+      hotkeys={props.hotkeys}
+      commandPaletteShortcut={
+        props.hotkeys?.['command-palette'] ?? COMMAND_PALETTE_SHORTCUT
+      }
     />
   )
 }
@@ -54,9 +65,11 @@ const TERMINAL_DROP_TIME = 5 * 60 * 1000
 
 export function TerminalPanel({
   api,
+  containerApi,
   params,
 }: IDockviewPanelProps<EditorTabParams>) {
   const props = useContext(PageProps)
+  const guard = useContext(CloseGuardContext)
   const [kept, setKept] = useState(true)
   useEffect(() => {
     let timer: ReturnType<typeof setTimeout> | undefined
@@ -84,7 +97,10 @@ export function TerminalPanel({
       platform={props.platform}
       // The tab shows the title that the program sets.
       onTitleChange={(title) => api.setTitle(title)}
-      onEnd={() => api.close()}
+      onEnd={() => {
+        const panel = containerApi.getPanel(api.id)
+        if (panel?.api === api) guard.release(panel, 'session-ended')
+      }}
       screenReaderMode={props.terminalScreenReader}
       onOpenLink={props.onOpenLink}
     />
@@ -104,11 +120,27 @@ export function FilePanel({
   if (params.kind === 'preview')
     return (
       <MarkdownFile
+        panel={api}
+        initial={params.viewer}
         source={props.files}
         worktree={worktree}
         path={params.path}
         onOpenFile={(path) => openFile(containerApi, worktree, path)}
         onOpenLink={props.onOpenLink}
+      />
+    )
+  if (
+    params.kind === 'file' &&
+    !params.editor?.draft &&
+    isDocument(params.path)
+  )
+    return (
+      <DocumentFile
+        source={props.files}
+        worktree={worktree}
+        path={params.path}
+        panel={api}
+        initial={params.viewer}
       />
     )
   const kind = mediaKind(params.path)
@@ -125,12 +157,22 @@ export function FilePanel({
     )
   return (
     <FileView
+      git={
+        props.repositories?.some(
+          (repo) =>
+            repo.git && repo.worktrees.some((tree) => tree.path === worktree),
+        )
+          ? props.git
+          : undefined
+      }
+      language={languageOf(params.path, props.associations, params.language)}
       source={props.files}
       worktree={params.worktree}
       path={params.path}
       platform={props.platform}
       panel={api}
       guard={guard}
+      initial={params.editor}
       reveal={params.reveal}
       diff={params.kind === 'diff'}
     />
@@ -164,6 +206,7 @@ export function SettingsPanel() {
     )
   return (
     <SettingsView
+      platform={props.platform}
       source={props.settings}
       profiles={props.terminalProfiles}
       defaultProfile={props.defaultTerminalProfile}

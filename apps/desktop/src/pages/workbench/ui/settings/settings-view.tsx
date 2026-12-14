@@ -1,3 +1,6 @@
+import type { Platform } from '@/shared/lib'
+import { LanguageSettings } from './languages'
+import { KeyboardSettings } from './keyboard-settings'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useId, useState } from 'react'
 import {
@@ -30,12 +33,14 @@ const themes: { value: ColorTheme; label: string }[] = [
  *   current workspace and its projects, each with its own control.
  */
 export function SettingsView({
+  platform,
   source,
   profiles = [],
   defaultProfile,
   terminalApps,
   layers = [],
 }: {
+  platform: Platform
   source: SettingsSource
   profiles?: string[]
   defaultProfile?: string
@@ -258,6 +263,15 @@ export function SettingsView({
             </select>
           </div>
         )}
+        <LanguageSettings
+          rules={settings.associations}
+          save={(associations) => void change({ ...settings, associations })}
+        />
+        <KeyboardSettings
+          platform={platform}
+          changes={settings.hotkeys}
+          save={(hotkeys) => void change({ ...settings, hotkeys })}
+        />
         {problem && (
           <p role="alert" className="text-xs text-destructive">
             {problem}

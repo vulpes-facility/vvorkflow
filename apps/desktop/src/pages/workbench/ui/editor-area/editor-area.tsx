@@ -24,7 +24,22 @@ interface EditorAreaProps {
  */
 export function EditorArea({ components, onReady }: EditorAreaProps) {
   return (
-    <main aria-label="Editor" className="h-full min-h-0 min-w-0">
+    <main
+      aria-label="Editor"
+      className="h-full min-h-0 min-w-0"
+      onKeyDownCapture={(event) => {
+        // Dockview closes a focused tab directly on these keys, bypassing
+        // the unsaved-edit and terminal guards. Leave content keys alone.
+        if (
+          (event.key === 'Backspace' || event.key === 'Delete') &&
+          event.target instanceof Element &&
+          event.target.matches('.dv-tab[role="tab"]')
+        ) {
+          event.preventDefault()
+          event.stopPropagation()
+        }
+      }}
+    >
       <DockviewReact
         className="h-full"
         theme={theme}

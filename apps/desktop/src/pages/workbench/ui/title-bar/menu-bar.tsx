@@ -9,7 +9,7 @@ import {
   MenubarSeparator,
   MenubarTrigger,
 } from '@/shared/ui'
-import { isDialogKey } from '../../model/dialog-keys'
+import { commandKey, hasModal } from '../../model/command-input'
 import { runEditAction } from './edit-action'
 
 interface MenuBarProps {
@@ -44,7 +44,12 @@ export function MenuBar({ menus, platform, onCommand }: MenuBarProps) {
         ?.focus()
     }
     const plain = (event: KeyboardEvent) =>
-      !event.ctrlKey && !event.shiftKey && !event.metaKey && !isDialogKey(event)
+      !event.ctrlKey &&
+      !event.shiftKey &&
+      !event.metaKey &&
+      commandKey(event) &&
+      !hasModal() &&
+      !(event.target instanceof Element && event.target.closest('.xterm'))
     let altAlone = false
     const down = (event: KeyboardEvent) => {
       altAlone = event.key === 'Alt' && plain(event)
@@ -54,7 +59,7 @@ export function MenuBar({ menus, platform, onCommand }: MenuBarProps) {
       }
     }
     const up = (event: KeyboardEvent) => {
-      if (event.key === 'Alt' && altAlone) {
+      if (event.key === 'Alt' && altAlone && plain(event)) {
         event.preventDefault()
         enter()
       }

@@ -45,6 +45,10 @@ export interface ChangedItem {
 export interface ExplorerSource {
   id: string
   listDirectory: (worktree: string, path: string) => Promise<DirectoryItem[]>
+  replaceMatches?: import('./search').ReplaceMatches
+  searchFiles?: (
+    worktree: string,
+  ) => Promise<{ paths: string[]; truncated: boolean }>
   readStatus: (worktree: string) => Promise<ChangedItem[]>
   /**
    * Finds a text in the files of a worktree that git does not ignore. Rejects
@@ -74,6 +78,13 @@ export interface RowPlace {
   /** The path relative to the worktree; empty for the worktree itself. */
   path: string
 }
+
+/** A local file in its default app, or an entry in the file manager. */
+export type OpenExternalEntry = (
+  worktree: string,
+  path: string,
+  action: 'open' | 'reveal',
+) => Promise<void>
 
 /** The place of a row, or none for the row of a repository. */
 export function placeOf(

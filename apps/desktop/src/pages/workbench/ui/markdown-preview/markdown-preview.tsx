@@ -1,5 +1,5 @@
 import { ImageDown } from 'lucide-react'
-import { useId, useMemo, useRef } from 'react'
+import { useLayoutEffect, useId, useMemo, useRef } from 'react'
 import Markdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import { IconButton } from '@/shared/ui'
@@ -10,6 +10,8 @@ import { PreviewContext, type PreviewState } from './preview-context'
 
 /** The props of the Markdown preview. */
 export interface MarkdownPreviewProps {
+  initialTop?: number
+  onScroll?: (change: { top: number }) => void
   /** The Markdown text of the document. */
   text: string
   /**
@@ -51,6 +53,8 @@ export interface MarkdownPreviewProps {
  * - It is a scroll region that takes the focus, and its text can be selected.
  */
 export function MarkdownPreview({
+  initialTop,
+  onScroll,
   text,
   resolveImage,
   remoteImages,
@@ -58,6 +62,21 @@ export function MarkdownPreview({
   onOpenLink,
 }: MarkdownPreviewProps) {
   const region = useRef<HTMLDivElement>(null)
+  const start = useRef(initialTop)
+  useLayoutEffect(() => {
+    const node = region.current
+    if (!node || !start.current) return
+    const restore = () => {
+      if (node.clientHeight) {
+        node.scrollTop = start.current ?? 0
+        observer.disconnect()
+      }
+    }
+    const observer = new ResizeObserver(restore)
+    observer.observe(node)
+    restore()
+    return () => observer.disconnect()
+  }, [])
   // The id of a React instance has characters that a footnote id should not have.
   const prefix = `md-${useId().replace(/\W/g, '')}-`
   const remoteCount = useMemo(() => countRemoteImages(text), [text])
@@ -71,12 +90,13 @@ export function MarkdownPreview({
       {/* The scroll area takes the focus, so that the keyboard can scroll it. */}
       <div
         ref={region}
+        onScroll={(event) => onScroll?.({ top: event.currentTarget.scrollTop })}
         role="region"
         aria-label="Markdown preview"
         tabIndex={0}
         className="h-full overflow-auto bg-editor text-sm leading-relaxed text-foreground outline-none select-text focus-visible:ring-1 focus-visible:ring-ring focus-visible:ring-inset"
       >
-        <article className="mx-auto max-w-measure px-6 py-8 wrap-anywhere">
+        <article className="w-full px-4 py-5 wrap-anywhere">
           {onAllowRemoteImages && !remoteImages && remoteCount > 0 && (
             <div className="mb-4 flex justify-end">
               <IconButton

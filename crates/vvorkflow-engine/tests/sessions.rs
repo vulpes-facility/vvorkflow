@@ -92,7 +92,7 @@ fn waker() -> Arc<dyn Fn() + Send + Sync> {
 fn a_session_runs_the_shell_of_the_user() {
     let (root, engine) = engine();
     let session = create(&engine, 80, 24);
-    let list = engine.list_sessions(ListSessions {});
+    let list = engine.list_sessions(ListSessions::default());
     assert_eq!(list.len(), 1);
     assert_eq!(list[0].id.len(), 16);
     assert!(
@@ -239,7 +239,7 @@ fn the_end_of_the_shell_ends_the_session() {
     // A client that got the end finds no session, also before the
     // pseudo-terminal closed: a shutdown then needs no force.
     assert_eq!(engine.sessions().count(), 0);
-    assert!(engine.list_sessions(ListSessions {}).is_empty());
+    assert!(engine.list_sessions(ListSessions::default()).is_empty());
     assert_eq!(
         session.attach(1, waker()).unwrap_err().code,
         ErrorCode::NotFound
@@ -316,7 +316,7 @@ fn a_session_starts_only_in_an_open_folder() {
         })
         .unwrap_err();
     assert_eq!(refused.code, ErrorCode::PermissionDenied);
-    assert!(engine.list_sessions(ListSessions {}).is_empty());
+    assert!(engine.list_sessions(ListSessions::default()).is_empty());
 }
 
 /// A job that outlives the shell does not keep the session: the session
@@ -342,4 +342,80 @@ fn a_job_that_outlives_the_shell_does_not_keep_the_session() {
         assert!(Instant::now() < deadline, "a thread keeps the session");
         std::thread::sleep(Duration::from_millis(50));
     }
+}
+
+#[test]
+fn an_end_watch_has_no_output_and_survives_detach() {
+    let (_root, engine) = engine();
+    let session = create(&engine, 80, 24);
+    assert!(session.watch_end(1, waker()));
+    assert!(session.watch_end(1, waker()));
+    session.resize(81, 25).unwrap();
+    assert!(session.take(1).is_empty());
+    session.attach(1, waker()).unwrap();
+    assert!(matches!(
+        session.take(1).first(),
+        Some(Delivery::Screen { .. })
+    ));
+    assert!(session.detach_output(1));
+    session.resize(82, 26).unwrap();
+    session.write(b"echo hello\rexit 0\r").unwrap();
+    let messages = take_until(&session, 1, |all| {
+        matches!(all.last(), Some(Delivery::Ended(_)))
+    });
+    assert!(matches!(messages.as_slice(), [Delivery::Ended(_)]));
+    assert!(session.take(1).is_empty());
+    assert!(!session.watch_end(1, waker()));
+}
+
+#[test]
+fn reserving_an_idle_shutdown_blocks_a_new_shell() {
+    let (_root, engine) = engine();
+    engine.sessions().close_if_idle().unwrap();
+    let error = engine
+        .create_session(CreateSession {
+            columns: 80,
+            rows: 24,
+            worktree: None,
+            profile: None,
+            workspace: None,
+        })
+        .unwrap_err();
+    assert_eq!(error.code, ErrorCode::FailedPrecondition);
+    assert_eq!(engine.sessions().count(), 0);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_shell_that_ignores_hangup_reaches_the_kill_deadline() {
+    use vvorkflow_engine::session::KILL_TIME;
+    let (root, engine) = engine();
+    let shell = vvorkflow_protocol::TerminalProfile {
+        name: "wait".into(),
+        program: "/bin/sh".into(),
+        arguments: vec!["-c".into(), "trap '' HUP; echo ready; exec sleep 30".into()],
+        default: false,
+    };
+    let info = engine
+        .sessions()
+        .create(root.path(), 80, 24, &shell, None)
+        .unwrap();
+    let session = engine.sessions().get(&info.id).unwrap();
+    session.attach(1, waker()).unwrap();
+    take_until(&session, 1, |all| {
+        all.iter().any(|message| {
+            let bytes = match message {
+                Delivery::Screen { bytes, .. } | Delivery::Output(bytes) => bytes,
+                _ => return false,
+            };
+            bytes.windows(5).any(|word| word == b"ready")
+        })
+    });
+    let started = Instant::now();
+    session.kill();
+    let messages = take_until(&session, 1, |all| {
+        matches!(all.last(), Some(Delivery::Ended(_)))
+    });
+    assert!(started.elapsed() >= KILL_TIME);
+    assert!(matches!(messages.last(), Some(Delivery::Ended(exit)) if exit.signal == Some(9)));
 }

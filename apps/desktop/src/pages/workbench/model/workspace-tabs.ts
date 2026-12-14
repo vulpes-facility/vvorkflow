@@ -1,10 +1,30 @@
 import { z } from 'zod'
 
+const editorState = z.object({
+  anchor: z.number().int().nonnegative(),
+  head: z.number().int().nonnegative(),
+  top: z.number().nonnegative(),
+  left: z.number().nonnegative(),
+  history: z.string().optional(),
+  draft: z.object({ text: z.string(), expected: z.string() }).optional(),
+})
+export type EditorSnapshot = z.infer<typeof editorState>
+
+const viewerState = z.object({
+  page: z.number().int().positive(),
+  zoom: z.number().min(25).max(400),
+  top: z.number().nonnegative(),
+  left: z.number().nonnegative(),
+})
+export type ViewerSnapshot = z.infer<typeof viewerState>
 const tab = z.union([
   z.object({
     kind: z.enum(['file', 'diff', 'preview']),
     worktree: z.string(),
     path: z.string(),
+    language: z.string().optional(),
+    viewer: viewerState.optional(),
+    editor: editorState.optional(),
   }),
   z.object({ kind: z.literal('terminal'), sessionId: z.string() }),
   z.object({
@@ -15,9 +35,34 @@ const tab = z.union([
 ])
 
 const tabs = z.object({
+  expanded: z.array(z.string()).optional(),
+  search: z
+    .object({
+      query: z.string(),
+      matchCase: z.boolean(),
+      wholeWord: z.boolean(),
+      regex: z.boolean(),
+      include: z.string().optional(),
+      exclude: z.string().optional(),
+      folder: z.string().optional(),
+      includeIgnored: z.boolean().optional(),
+      root: z.string().optional(),
+    })
+    .optional(),
+  detached: z.array(z.string()).optional(),
+  unavailable: z.array(tab).optional(),
+  activeGroup: z.number().int().nonnegative().optional(),
   groups: z.array(
     z.object({
       tabs: z.array(tab),
+      position: z
+        .object({
+          reference: z.number().int().nonnegative(),
+          direction: z.enum(['right', 'below']),
+          width: z.number().positive().max(1),
+          height: z.number().positive().max(1),
+        })
+        .optional(),
       /** The index of the active tab of the group. */
       active: z.number().int().nonnegative().optional(),
     }),
@@ -49,7 +94,7 @@ export interface WorkspaceView {
    */
   continues?: boolean
   /** Keeps the state of the tabs of a workspace. */
-  save: (key: string, state: WorkspaceTabs) => void
+  save: (key: string, state: WorkspaceTabs) => void | Promise<void>
 }
 
 /** The parameters of a panel of the editor area that tell its tab. */
@@ -57,6 +102,9 @@ export interface TabParams {
   kind?: string
   worktree?: string
   path?: string
+  language?: string
+  viewer?: ViewerSnapshot
+  editor?: EditorSnapshot
   sessionId?: string
   browserId?: string
   url?: string
@@ -88,7 +136,14 @@ export function tabOf(params: TabParams | undefined): WorkspaceTab | undefined {
     worktree !== undefined &&
     path !== undefined
   )
-    return { kind, worktree, path }
+    return {
+      kind,
+      worktree,
+      path,
+      ...(params?.viewer && { viewer: params.viewer }),
+      ...(params?.language && { language: params.language }),
+      ...(params?.editor && { editor: params.editor }),
+    }
   if (kind === 'terminal' && sessionId !== undefined) return { kind, sessionId }
   if (kind === 'browser' && browserId !== undefined)
     return url === undefined ? { kind, browserId } : { kind, browserId, url }

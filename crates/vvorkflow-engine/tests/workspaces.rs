@@ -155,13 +155,13 @@ fn the_state_of_a_workspace_comes_back_with_it_and_only_with_it() {
 }
 
 #[test]
-fn a_state_of_more_than_1_mib_is_refused() {
+fn a_state_of_more_than_16_mib_is_refused() {
     let place = place();
     let refused = place
         .engine
         .save_workspace_state(SaveWorkspaceState {
             key: text(&place.root.join("api")),
-            state: json!("x".repeat(1024 * 1024)),
+            state: json!("x".repeat(16 * 1024 * 1024)),
         })
         .unwrap_err();
     assert_eq!(refused.code, ErrorCode::TooLarge);
@@ -263,7 +263,7 @@ fn a_session_keeps_the_key_of_its_workspace() {
         })
         .unwrap();
     assert_eq!(created.workspace, Some(key.clone()));
-    let listed = place.engine.list_sessions(ListSessions {});
+    let listed = place.engine.list_sessions(ListSessions::default());
     assert_eq!(listed[0].workspace, Some(key));
     place.engine.sessions().get(&created.id).unwrap().kill();
 }

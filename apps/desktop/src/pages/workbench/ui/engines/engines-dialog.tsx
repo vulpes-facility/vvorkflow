@@ -26,7 +26,7 @@ interface EnginesDialogProps {
 /**
  * The connection manager: the local engine and the remote engines, the one
  * that the app uses, and the form that adds a remote engine. To use another
- * engine asks first about unsaved edits, because the app starts again on it.
+ * engine waits for the workspace backup, because the app starts again on it.
  */
 export function EnginesDialog({
   open,
@@ -179,7 +179,7 @@ function AddEngineForm({
       className="grid gap-3 border-t border-hairline pt-4"
       onSubmit={(event) => {
         event.preventDefault()
-        void add()
+        if (!pending && complete) void add()
       }}
     >
       <h3 id={heading} className="text-xs font-medium">

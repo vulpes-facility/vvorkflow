@@ -1,8 +1,29 @@
+import { localKey } from '../../model/command-input'
 import { CaseSensitive, ChevronRight, Regex, WholeWord } from 'lucide-react'
-import { useId, useRef, useState, type KeyboardEvent } from 'react'
-import { cn } from '@/shared/lib'
-import { IconButton, Input } from '@/shared/ui'
+import { JournalContext } from '../../model/workspace-journal'
 import {
+  useEffect,
+  useEffectEvent,
+  useContext,
+  useId,
+  useRef,
+  useState,
+  type KeyboardEvent,
+} from 'react'
+import { cn } from '@/shared/lib'
+import {
+  Button,
+  Dialog,
+  DialogContent,
+  DialogTitle,
+  DialogDescription,
+  DialogFooter,
+  IconButton,
+  Input,
+} from '@/shared/ui'
+import {
+  replaceResults,
+  type ReplaceMatches,
   filesOf,
   type SearchFile,
   type SearchMatch,
@@ -11,6 +32,9 @@ import {
 } from '../../model/search'
 
 interface SearchViewProps {
+  replace?: ReplaceMatches
+  dirty: (worktree: string, path: string) => boolean
+  initial?: SearchOptions & { query: string; root?: string }
   /** The open worktrees, in the order of the Explorer. */
   worktrees: { path: string; name: string }[]
   search: (
@@ -38,14 +62,37 @@ const fileId = (file: SearchFile) => `${file.worktree}\0${file.path}`
 export function SearchView({
   worktrees,
   search,
+  replace,
+  dirty,
   onOpenMatch,
+  initial,
 }: SearchViewProps) {
-  const [query, setQuery] = useState('')
+  const journal = useContext(JournalContext)
+  const [query, setQuery] = useState(initial?.query ?? '')
   const [options, setOptions] = useState<SearchOptions>({
-    matchCase: false,
-    wholeWord: false,
-    regex: false,
+    matchCase: initial?.matchCase ?? false,
+    wholeWord: initial?.wholeWord ?? false,
+    regex: initial?.regex ?? false,
+    include: initial?.include ?? '',
+    exclude: initial?.exclude ?? '',
+    folder: initial?.folder ?? '',
+    includeIgnored: initial?.includeIgnored ?? false,
   })
+  const [root, setRoot] = useState(initial?.root ?? '')
+  const [filters, setFilters] = useState(
+    Boolean(
+      root ||
+      options.include ||
+      options.exclude ||
+      options.folder ||
+      options.includeIgnored,
+    ),
+  )
+  const [replacing, setReplacing] = useState(false)
+  const [replacement, setReplacement] = useState('')
+  const [confirm, setConfirm] = useState(false)
+  const [pending, setPending] = useState(false)
+  const [report, setReport] = useState('')
   const [files, setFiles] = useState<SearchFile[]>([])
   const [state, setState] = useState<'idle' | 'searching' | 'done'>('idle')
   const [truncated, setTruncated] = useState(false)
@@ -55,6 +102,14 @@ export function SearchView({
   const run = useRef(0)
   const items = useRef(new Map<string, HTMLElement>())
   const alert = useId()
+
+  function reset() {
+    run.current++
+    setState('idle')
+    setError(undefined)
+    setReport('')
+    setFiles([])
+  }
 
   async function start(text: string, next: SearchOptions) {
     const current = ++run.current
@@ -68,7 +123,13 @@ export function SearchView({
       return
     }
     setState('searching')
+    if (root && !worktrees.some((tree) => tree.path === root)) {
+      setError('This worktree is unavailable. Select a different search scope.')
+      setState('idle')
+      return
+    }
     for (const worktree of worktrees) {
+      if (root && root !== worktree.path) continue
       try {
         const result = await search(worktree.path, text, next)
         if (run.current !== current) return
@@ -84,7 +145,30 @@ export function SearchView({
     if (run.current === current) setState('done')
   }
 
-  const toggle = (key: keyof SearchOptions) => {
+  useEffect(() => {
+    if (journal) {
+      journal.searched({ query, ...options, root })
+    }
+  }, [journal, query, options, root])
+  // A saved query is local to this workspace. Always read fresh results.
+  const restore = useEffectEvent(() => {
+    if (query) void start(query, options)
+  })
+  useEffect(() => {
+    const generation = run
+    let active = true
+    queueMicrotask(() => {
+      if (active) restore()
+    })
+    return () => {
+      active = false
+      generation.current++
+    }
+  }, [])
+  const toggle = (
+    key: 'regex' | 'matchCase' | 'wholeWord' | 'includeIgnored',
+  ) => {
+    setReport('')
     const next = { ...options, [key]: !options[key] }
     setOptions(next)
     if (query) void start(query, next)
@@ -106,6 +190,33 @@ export function SearchView({
   })
   const tabStop = rows.find((row) => row.id === active)?.id ?? rows[0]?.id
   const count = files.reduce((sum, file) => sum + file.matches.length, 0)
+  const canReplace =
+    !!replace && state === 'done' && count > 0 && !truncated && !pending
+  async function apply() {
+    if (!canReplace || !replace || !confirm) return
+    const token = run.current
+    setPending(true)
+    const { changed, errors } = await replaceResults(
+      files,
+      { ...options, query },
+      replacement,
+      replace,
+      dirty,
+      () => token === run.current,
+    )
+    if (run.current !== token) return
+    setPending(false)
+    setConfirm(false)
+    setReport(
+      'Replaced ' +
+        changed +
+        ' matches. ' +
+        (errors.length
+          ? 'Skipped ' + errors.length + '. ' + errors.slice(0, 3).join(' ')
+          : ''),
+    )
+    void start(query, options)
+  }
   const several = worktrees.length > 1
   const nameOf = (path: string) =>
     worktrees.find((worktree) => worktree.path === path)?.name ?? path
@@ -123,6 +234,7 @@ export function SearchView({
     setCollapsed(next)
   }
   const onKeyDown = (event: KeyboardEvent<HTMLUListElement>) => {
+    if (!localKey(event.nativeEvent)) return
     const index = rows.findIndex((row) => row.id === tabStop)
     const row = rows[index]
     if (!row) return
@@ -162,17 +274,19 @@ export function SearchView({
     // The column can be narrower than a long preview, which then truncates.
     <div className="grid grid-cols-[minmax(0,1fr)] content-start gap-2 px-3 py-2">
       <div className="flex items-center gap-0.5">
-        <Input
-          type="search"
+        <textarea
+          role="searchbox"
+          rows={Math.min(4, query.split('\n').length)}
           aria-label="Search text"
           placeholder="Search"
           value={query}
           onChange={(event) => {
+            reset()
             setQuery(event.target.value)
             setError(undefined)
           }}
           onKeyDown={(event) => {
-            if (event.key !== 'Enter') return
+            if (event.key !== 'Enter' || !localKey(event.nativeEvent)) return
             event.preventDefault()
             void start(query, options)
           }}
@@ -181,7 +295,7 @@ export function SearchView({
           spellCheck={false}
           aria-invalid={error ? true : undefined}
           aria-describedby={error ? alert : undefined}
-          className="min-w-0 flex-1"
+          className="min-h-8 min-w-0 flex-1 resize-y rounded-md border border-input bg-editor px-2 py-1 text-ui focus-visible:outline-ring"
         />
         <IconButton
           icon={CaseSensitive}
@@ -202,6 +316,172 @@ export function SearchView({
           onClick={() => toggle('regex')}
         />
       </div>
+      <div className="flex flex-wrap items-center gap-1">
+        <Button
+          size="sm"
+          variant="ghost"
+          aria-expanded={filters}
+          onClick={() => setFilters(!filters)}
+        >
+          Filters
+        </Button>
+        {replace && (
+          <Button
+            size="sm"
+            variant="ghost"
+            aria-expanded={replacing}
+            onClick={() => setReplacing(!replacing)}
+          >
+            Replace
+          </Button>
+        )}
+        <Button
+          size="sm"
+          variant="outline"
+          disabled={!query || pending}
+          onClick={() => {
+            setReport('')
+            void start(query, options)
+          }}
+        >
+          Search
+        </Button>
+      </div>
+      {filters && (
+        <div
+          className="grid min-w-0 gap-2 text-xs"
+          onKeyDown={(event) => {
+            if (
+              event.key === 'Enter' &&
+              event.target instanceof HTMLInputElement &&
+              event.target.type !== 'checkbox' &&
+              localKey(event.nativeEvent)
+            ) {
+              event.preventDefault()
+              setReport('')
+              void start(query, options)
+            }
+          }}
+        >
+          {(several || root) && (
+            <select
+              className="h-8 min-w-0 rounded-md border border-input bg-editor px-1"
+              aria-label="Search in"
+              value={root}
+              onChange={(event) => {
+                reset()
+                setRoot(event.target.value)
+              }}
+            >
+              <option value="">All worktrees</option>
+              {worktrees.map((tree) => (
+                <option key={tree.path} value={tree.path}>
+                  {tree.path}
+                </option>
+              ))}
+            </select>
+          )}
+          {(['folder', 'include', 'exclude'] as const).map((key) => (
+            <label key={key} className="grid min-w-0 gap-1">
+              {key === 'folder'
+                ? 'Folder'
+                : key === 'include'
+                  ? 'Files to include'
+                  : 'Files to exclude'}
+              <Input
+                placeholder={
+                  key === 'folder'
+                    ? 'src'
+                    : key === 'include'
+                      ? '**/*.{ts,tsx}'
+                      : 'dist, **/*.test.ts'
+                }
+                value={options[key] ?? ''}
+                onChange={(event) => {
+                  reset()
+                  setOptions({ ...options, [key]: event.target.value })
+                }}
+              />
+            </label>
+          ))}
+          <label className="flex min-h-6 items-center gap-2">
+            <input
+              className="size-6"
+              type="checkbox"
+              checked={!!options.includeIgnored}
+              onChange={() => toggle('includeIgnored')}
+            />
+            Include Git-ignored files
+          </label>
+          <p className="text-muted-foreground">
+            Separate patterns with commas. Shift+Enter adds a line in the search
+            box.
+          </p>
+        </div>
+      )}
+      {replacing && (
+        <div className="grid min-w-0 gap-1">
+          <textarea
+            aria-label="Replace with"
+            rows={1}
+            className="min-h-8 resize-y rounded-md border border-input bg-editor px-2 py-1 text-ui focus-visible:outline-ring"
+            placeholder={
+              options.regex ? 'Replace with ($1, $2…)' : 'Replace with'
+            }
+            value={replacement}
+            onChange={(event) => setReplacement(event.target.value)}
+          />
+          <Button
+            variant="outline"
+            size="sm"
+            disabled={!canReplace}
+            onClick={() => setConfirm(true)}
+          >
+            Replace All…
+          </Button>
+          {truncated && (
+            <p className="text-xs">
+              Narrow your search before replacing all matches.
+            </p>
+          )}
+        </div>
+      )}
+      <Dialog
+        open={confirm}
+        onOpenChange={(value) => {
+          if (!pending) setConfirm(value)
+        }}
+      >
+        <DialogContent>
+          <DialogTitle>
+            Replace {count} matches in {files.length} files?
+          </DialogTitle>
+          <DialogDescription>
+            This writes directly to disk. Files with unsaved edits or newer
+            versions will be skipped.
+          </DialogDescription>
+          <pre className="max-h-40 overflow-auto text-ui whitespace-pre-wrap">
+            {query} → {replacement || '(delete)'}
+          </pre>
+          <DialogFooter>
+            <Button
+              variant="ghost"
+              disabled={pending}
+              onClick={() => setConfirm(false)}
+            >
+              Cancel
+            </Button>
+            <Button disabled={!canReplace} onClick={() => void apply()}>
+              {pending ? 'Replacing…' : 'Replace All'}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+      {report && (
+        <p role="status" className="text-xs wrap-anywhere">
+          {report}
+        </p>
+      )}
       {error && (
         <p id={alert} role="alert" className="text-xs text-destructive">
           {error}

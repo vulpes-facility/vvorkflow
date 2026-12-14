@@ -1,3 +1,4 @@
+import { localKey } from '../../model/command-input'
 import type { DockviewPanelApi } from 'dockview-react'
 import { ArrowLeft, ArrowRight, Globe, RotateCw } from 'lucide-react'
 import { useEffect, useId, useRef, useState } from 'react'
@@ -149,7 +150,7 @@ export function BrowserView({ id, url, source, panel }: BrowserViewProps) {
             setError(undefined)
           }}
           onKeyDown={(event) => {
-            if (event.key !== 'Enter') return
+            if (event.key !== 'Enter' || !localKey(event.nativeEvent)) return
             event.preventDefault()
             void go()
           }}

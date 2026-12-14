@@ -132,3 +132,40 @@ test('the arrow keys move in the list, no match says so, and Escape gives the fo
   await expect(page.getByRole('dialog')).toBeHidden()
   await expect(explorer).toBeFocused()
 })
+
+test('unintended keys cannot start commands or change a window behind a dialog', async ({
+  page,
+}) => {
+  await page.goto(story)
+  const explorer = page.getByRole('tab', { name: 'Explorer' })
+  await explorer.focus()
+  for (const flags of [
+    { repeat: true },
+    { isComposing: true },
+    { ctrlKey: true },
+    { altKey: true },
+  ]) {
+    await explorer.dispatchEvent('keydown', { key: 'F1', ...flags })
+  }
+  await expect(page.getByRole('dialog')).toHaveCount(0)
+  await page.keyboard.press('F1')
+  const field = page.getByRole('combobox', { name: 'Command' })
+  await field.fill('show search')
+  for (const flags of [
+    { repeat: true },
+    { isComposing: true },
+    { shiftKey: true },
+  ]) {
+    await field.dispatchEvent('keydown', { key: 'Enter', ...flags })
+    await expect(field).toBeFocused()
+  }
+  await page.locator('body').dispatchEvent('keydown', {
+    key: 'f',
+    code: 'KeyF',
+    metaKey: true,
+    shiftKey: true,
+  })
+  await expect(field).toBeFocused()
+  await field.press('Escape')
+  await expect(explorer).toHaveAttribute('aria-selected', 'true')
+})

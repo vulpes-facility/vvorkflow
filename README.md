@@ -16,6 +16,10 @@ The design follows the [core values](docs/core-values.md), [`docs/architecture.m
   It installs Rust 1.99.1 with rustfmt and clippy, from `rust-toolchain.toml`.
 - The system dependencies of Tauri 2 for your operating system, from the [Tauri prerequisites](https://v2.tauri.app/start/prerequisites/).\
   On Ubuntu, these are `libwebkit2gtk-4.1-dev`, `build-essential`, `file`, `libxdo-dev`, `libssl-dev`, `libayatana-appindicator3-dev`, and `librsvg2-dev`.
+- For read-only Office previews, install LibreOffice in its default location on the computer that runs the desktop app.
+  Open a PPT, PPTX, DOC, DOCX, XLS or XLSX file and select **Preview with LibreOffice**.
+  The viewer also opens PDF files directly.
+  The input file and the converted PDF must each fit in 64 MiB.
 - For the screen capture only: the Playwright browsers.\
   Install them with `pnpm --filter @vvorkflow/desktop exec playwright install --with-deps chromium webkit`.
 
@@ -27,15 +31,61 @@ pnpm dev
 ```
 
 `pnpm dev` builds the engine process, `vvorkflow-server`, and opens the desktop app in a Tauri window.\
-The app starts the engine process, which continues after the app closes and stops 5 minutes after the last app leaves.\
+The local engine continues after the app closes.\
+It can stop after 5 minutes without clients if no terminal session is running and remote access is off.\
 The engine keeps the projects in `~/vvorkflow`.\
 To use a different folder, set `VVORKFLOW_ROOT` to its absolute path, as `.env.example` shows.\
 To open only the web UI in a browser, run `pnpm --filter @vvorkflow/desktop dev:web`.
 
+## Find files, search and review changes
+
+- Press `Cmd+P` on macOS or `Ctrl+P` on Windows and Linux to open a file by name or path.
+  Add Shift to open the command palette.
+- Open Search with `Cmd+Shift+F` on macOS or `Ctrl+Shift+F` on Windows and Linux.
+  Use **Filters** to select a worktree or folder, include `**/*.{ts,tsx}`, exclude `**/*.test.ts`, or include Git-ignored files.
+  Press `Shift+Enter` for a line break.
+  Review the matches before you confirm **Replace All**.
+  The app skips files with unsaved edits or changes since the search.
+- Press `Ctrl+Shift+G` to open Source Control.
+  Select a worktree, inspect each diff, stage or unstage files, and commit the staged changes.
+  You can also switch to a local branch or create one.
+  Git runs on the engine computer and uses its Git configuration.
+- In the editor, put the cursor on a line to see its author, date, commit and current branch.
+  Hover over the note to see the commit summary, full ID and local branches that contain the commit.
+  Git does not record which branch the author used to make the commit.
+
+## Resume work
+
+Open a folder on its own or open a workspace file.\
+When you switch workspaces or close the window, vvorkflow backs up the open tabs and unsaved text on the engine computer.\
+Use Save to write the original file.\
+Closing a file tab directly still asks whether to save or discard your edits.
+
+The backup is plain text under `VVORKFLOW_ROOT/.vvorkflow/state/`, separate from the workspace file.\
+Keep that directory private and out of version control.\
+If a backup fails or exceeds 16 MiB, save the affected files and retry before leaving.\
+After a crash, edits since the last successful backup can be lost.
+
+A desktop update restarts the app.\
+The new engine opens the workspace and starts new terminals.\
+The app reconnects to the live terminals of the earlier local engine.\
+Restarting the computer that runs the engine ends those processes.\
+You can still recover files and drafts from the workspace backup.
+
+## Local files
+
+In the Explorer, right-click a file or press Shift+F10 to open its menu.\
+**Open in default app** opens the file on disk and keeps unsaved edits in vvorkflow.\
+To see a file or folder in its parent folder, select **Reveal in Finder** on macOS, **Show in File Explorer** on Windows, or **Show in File Manager** on Linux.\
+These actions are available only with the local engine.
+
 ## Remote engine
 
-The engine also runs headless on a remote machine, with remote access on ([Remote access](docs/architecture.md#remote-access)).
-On that machine:
+The engine can run headless on a remote machine with [remote access](docs/architecture.md#remote-access) enabled.\
+The app and the remote engine MUST use the same protocol version (currently 7).\
+When you update from protocol 6 or earlier, rebuild the remote engine from the same release as the app.
+
+Run these commands on the remote machine.
 
 ```sh
 cargo build --release -p vvorkflow-server

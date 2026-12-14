@@ -72,3 +72,46 @@ test('a query that is not a valid expression tells why, and no result is no resu
   )
   await expect(field).toHaveAttribute('aria-invalid', 'true')
 })
+
+test('filters scope Replace All, which needs confirmation and skips changed files', async ({
+  page,
+}) => {
+  const field = await searchFor(page, 'Job queue')
+  const panel = page.getByRole('tabpanel', { name: 'Search' })
+  await panel.getByRole('button', { name: 'Filters' }).click()
+  await panel.getByLabel('Files to include').fill('scratch.md')
+  const exclude = panel.getByLabel('Files to exclude')
+  await exclude.fill('*.md')
+  await exclude.press('Enter')
+  await expect(panel.getByText('No results.')).toBeVisible()
+  await exclude.clear()
+  await field.press('Enter')
+  await expect(panel.getByRole('treeitem', { level: 1 })).toHaveCount(1)
+  await panel.getByRole('button', { name: 'Replace', exact: true }).click()
+  await panel.getByLabel('Replace with').fill('New title')
+  const request = panel.getByRole('button', { name: 'Replace All…' })
+  await request.click()
+  const dialog = page.getByRole('dialog')
+  await dialog.getByText('Cancel').click()
+  const disk = () =>
+    page.evaluate(
+      async () =>
+        (
+          await window.sampleFiles!.read(
+            '~/code/vvorkflow.terminal-tabs',
+            'scratch.md',
+          )
+        ).text,
+    )
+  await expect.poll(disk).toContain('Job queue')
+  await request.click()
+  await page.evaluate(() =>
+    window.sampleFiles!.change('scratch.md', 'Job queue changed'),
+  )
+  await dialog.getByRole('button', { name: 'Replace All' }).click()
+  await expect(panel.getByText(/Skipped 1/)).toBeVisible()
+  await expect.poll(disk).toBe('Job queue changed')
+  await request.click()
+  await dialog.getByRole('button', { name: 'Replace All' }).click()
+  await expect.poll(disk).toBe('New title changed')
+})

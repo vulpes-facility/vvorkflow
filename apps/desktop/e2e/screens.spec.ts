@@ -25,6 +25,7 @@ const screens = [
   'screens-workbench--zoomed-200',
   'screens-workbench--reflow-320',
   'screens-workbench--explorer',
+  'screens-workbench--remote-explorer',
   'screens-workbench--explorer-light',
   'screens-workbench--recent-workspaces',
   'screens-workbench--recent-workspaces-light',
@@ -47,6 +48,8 @@ const screens = [
   'screens-workbench--settings-layers',
   'screens-workbench--command-palette',
   'screens-workbench--command-palette-light',
+  'screens-workbench--source-control',
+  'screens-workbench--quick-open',
   'screens-workbench--search',
   'screens-workbench--search-light',
   'screens-workbench--engines',
@@ -144,6 +147,11 @@ for (const id of screens) {
         }
         // Turn on a toggle, to show its pressed state.
         await page.getByRole('button', { name: 'Match case' }).click()
+        // A tooltip that fades out still belongs to the axe scope.
+        await page.mouse.move(0, 0)
+        await expect(page.locator('[data-slot="tooltip-content"]')).toHaveCount(
+          0,
+        )
       }
     }
 
@@ -214,9 +222,26 @@ for (const id of screens) {
         ),
       )
     }
+    if (id === 'screens-workbench--source-control') {
+      await page.getByRole('treeitem', { name: /^scratch\.md/ }).press('Enter')
+      await page.locator('.cm-line-blame').waitFor()
+      await page.getByRole('tab', { name: 'Source Control' }).click()
+      await page.getByRole('button', { name: 'Stage scratch.md' }).waitFor()
+    }
+    if (id === 'screens-workbench--quick-open') {
+      await page.getByRole('treeitem', { name: /^scratch\.md/ }).press('Meta+p')
+      await page.getByRole('combobox', { name: 'File name or path' }).fill('md')
+      await page.getByRole('option').first().waitFor()
+      await page.evaluate(() =>
+        Promise.allSettled(
+          document.getAnimations().map((animation) => animation.finished),
+        ),
+      )
+    }
     if (id.startsWith('screens-workbench--search')) {
       await page.getByRole('tab', { name: 'Search' }).click()
       const field = page.getByRole('searchbox', { name: 'Search text' })
+      await page.getByRole('button', { name: 'Filters', exact: true }).click()
       await field.fill('retry')
       await field.press('Enter')
       await page.getByRole('tree', { name: 'Results' }).waitFor()

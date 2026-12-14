@@ -48,7 +48,7 @@ export function readsAgain(change: WorktreeChange, key: readonly unknown[]) {
       key[3] === worktree &&
       (paths === null || paths.some((path) => parentOf(path) === key[4]))
     )
-  if (kind === 'file')
+  if (kind === 'file' || kind === 'document')
     return (
       key[2] === worktree &&
       (paths === null || paths.includes(key[3] as string))
@@ -80,9 +80,10 @@ export function useReadAfterChanges(changes: ChangeSource | undefined) {
           timers.delete(worktree)
           void queryClient.invalidateQueries({
             predicate: ({ queryKey }) =>
-              queryKey[0] === 'explorer' &&
-              queryKey[2] === 'status' &&
-              queryKey[3] === worktree,
+              (queryKey[0] === 'git' && queryKey[1] === worktree) ||
+              (queryKey[0] === 'explorer' &&
+                queryKey[2] === 'status' &&
+                queryKey[3] === worktree),
           })
         }, STATUS_DELAY),
       )

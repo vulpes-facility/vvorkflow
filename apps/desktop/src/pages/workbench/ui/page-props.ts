@@ -4,7 +4,11 @@ import type { Platform } from '@/shared/lib'
 import type { BrowserSource } from '../model/browser'
 import type { ChangeSource } from '../model/changes'
 import type { EngineSource } from '../model/engines'
-import type { ExplorerRepository, ExplorerSource } from '../model/explorer'
+import type {
+  ExplorerRepository,
+  ExplorerSource,
+  OpenExternalEntry,
+} from '../model/explorer'
 import type { FileSource } from '../model/files'
 import type { MenuBarSource } from '../model/menus'
 import type {
@@ -13,12 +17,17 @@ import type {
   SettingsSource,
 } from '../model/settings'
 import type { UpdateSource } from '../model/updates'
+import type { WorkspaceJournal } from '../model/workspace-journal'
 import type { WorkspaceView } from '../model/workspace-tabs'
 import type { StatusItem } from './status-bar/status-bar'
 import type { WindowContext } from './title-bar/title-bar'
 import type { WelcomeProject, WelcomeWorkspace } from './welcome/welcome'
 
 export interface WorkbenchPageProps {
+  journal?: WorkspaceJournal
+  terminalProblem?: string
+  associations?: Record<string, string>
+  hotkeys?: Record<string, string>
   platform: Platform
   /** The native window. Without it, as in a browser, the title bar has no window buttons. */
   windowControls?: WindowControls
@@ -32,6 +41,7 @@ export interface WorkbenchPageProps {
   /** The open repositories of the Explorer. Without them, the view shows its empty state. */
   repositories?: ExplorerRepository[]
   /** Where the Explorer reads the folders and the git status. */
+  git?: import('../model/source-control').GitSource
   explorer?: ExplorerSource
   /** The worktree and folder ids that the Explorer shows open at the start. */
   expandedPaths?: string[]
@@ -60,7 +70,10 @@ export interface WorkbenchPageProps {
    * Takes the project of a repository of the Explorer away from the current
    * workspace. Without it, the Explorer has no Remove from workspace.
    */
-  onRemoveProject?: (repository: ExplorerRepository) => void
+  onRemoveProject?: (
+    repository: ExplorerRepository,
+    detached: string[],
+  ) => void | Promise<boolean>
   /** The projects of the current workspace that did not open, with why. */
   projectErrors?: { project: string; message: string }[]
   /** The terminal sessions of no workspace, on the Welcome tab. */
@@ -142,8 +155,9 @@ export interface WorkbenchPageProps {
    * Explorer offer it only while the app uses the local engine.
    */
   onOpenExternalTerminal?: (folder?: string) => void
+  onOpenExternalEntry?: OpenExternalEntry
   /** Ends a terminal session, as the close of a terminal window does. */
-  onKillTerminal?: (sessionId: string) => void
+  onKillTerminal?: (sessionId: string) => void | Promise<void>
   onOpenProject?: (project: WelcomeProject) => void
   onOpenSettings?: () => void
 }

@@ -28,3 +28,16 @@ export function matchCommands(commands: Command[], text: string): Command[] {
     return wanted.every((part) => words.some((word) => word.startsWith(part)))
   })
 }
+
+/** Recheck availability when an input runs, including after a palette closes. */
+export function dispatchCommand(
+  entries: readonly { id: string; run?: () => void }[],
+  id: string,
+  blocked: boolean,
+) {
+  if (blocked) return false
+  const command = entries.find((entry) => entry.id === id)
+  if (!command?.run) return false
+  command.run()
+  return true
+}

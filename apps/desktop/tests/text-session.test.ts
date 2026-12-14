@@ -877,3 +877,28 @@ describe('the invariants against a model, in a long random sequence', () => {
     })
   }
 })
+
+it('a backup keeps CRLF bytes, the selection and the old base on a conflict', () => {
+  const { session, editor, events } = makeEditor('Changed on disk')
+  const draft = { text: '한글\r\nsecond', expected: 'earlier' }
+  session.restore(editor, { draft, anchor: 1, head: 2, top: 0, left: 0 })
+  expect(session.draft(editor)).toEqual(draft)
+  expect(editor.state.selection.main.anchor).toBe(1)
+  expect(editor.state.selection.main.head).toBe(2)
+  expect(events).toEqual(['dirty:true', 'conflict:true'])
+  session.applyDisk(editor, draft.text, 'saved')
+  expect(session.draft(editor)).toBeUndefined()
+})
+
+it('releases the close guard when the disk already contains the draft', () => {
+  const { session, editor, events } = makeEditor('Saved')
+  session.restore(editor, {
+    draft: { text: 'Saved', expected: 'earlier' },
+    anchor: 0,
+    head: 0,
+    top: 0,
+    left: 0,
+  })
+  expect(session.draft(editor)).toBeUndefined()
+  expect(events).toEqual(['dirty:false'])
+})

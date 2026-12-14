@@ -146,6 +146,70 @@ test('a save over a file that another program changed asks first', async ({
   await expect(tab(page)).toHaveAccessibleDescription('')
 })
 
+for (const restored of [false, true]) {
+  test(`after an external edit a save checks the version the editor loaded (restored: ${restored})`, async ({
+    page,
+  }) => {
+    const editor = await openScratch(page)
+    await editor.press('Control+Home')
+    await page.keyboard.type('First. ')
+    await page.keyboard.press('Meta+s')
+    await expect(tab(page)).toHaveAccessibleDescription('')
+    const first = await disk(page)
+    await page.evaluate(() =>
+      window.sampleFiles!.change('scratch.md', 'External.\n'),
+    )
+    await expect(editor).toHaveText('External.')
+    await editor.press('Control+Home')
+    await page.keyboard.type('Second. ')
+    if (restored)
+      await page.evaluate(
+        (first) => window.sampleFiles!.change('scratch.md', first, false),
+        first,
+      )
+    await page.keyboard.press('Meta+s')
+    if (restored) {
+      await expect(
+        page.getByRole('dialog', { name: 'scratch.md changed on the disk' }),
+      ).toBeVisible()
+      expect(await disk(page)).toBe(first)
+    } else {
+      await expect(tab(page)).toHaveAccessibleDescription('')
+      expect(await disk(page)).toBe('Second. External.\n')
+    }
+  })
+}
+
+for (const choice of ['Use disk version', 'Overwrite']) {
+  test(`a failed read after choosing ${choice} keeps the edits and the close guard`, async ({
+    page,
+  }) => {
+    const editor = await openScratch(page)
+    await editor.press('Control+Home')
+    await page.keyboard.type('Keep. ')
+    await page.evaluate(() =>
+      window.sampleFiles!.change('scratch.md', 'External.\n', false),
+    )
+    await page.keyboard.press('Meta+s')
+    const dialog = page.getByRole('dialog', {
+      name: 'scratch.md changed on the disk',
+    })
+    await expect(dialog).toBeVisible()
+    await page.evaluate(() => {
+      window.sampleFiles!.read = () =>
+        Promise.reject(new Error('File unavailable'))
+    })
+    await dialog.getByRole('button', { name: choice }).click()
+    await expect(page.getByText('File unavailable')).toBeVisible()
+    await expect(editor).toContainText('Keep.')
+    await expect(tab(page)).toHaveAccessibleDescription('Unsaved changes')
+    await editor.press('Meta+w')
+    await expect(
+      page.getByRole('dialog', { name: 'Save the changes to scratch.md?' }),
+    ).toBeVisible()
+  })
+}
+
 test('a change with no word reads again when the tab shows: a clean file takes it, an edited one tells it', async ({
   page,
 }) => {
@@ -283,3 +347,227 @@ test('the menu of a Markdown tab opens its preview, which shows each save', asyn
   await preview.click()
   await expect(page.getByRole('heading', { name: 'Task queue' })).toBeVisible()
 })
+
+test('Ctrl+Shift+V toggles a full-width live preview and keeps the draft', async ({
+  page,
+}) => {
+  const editor = await openScratch(page)
+  const before = await disk(page)
+  await editor.press('Meta+a')
+  await page.keyboard.insertText(
+    '# Unsaved draft\n\n~~~js\nconst value = 4\n~~~',
+  )
+  await editor.press('Control+Shift+v')
+  const preview = page.getByRole('region', { name: 'Markdown preview' })
+  await expect(
+    preview.getByRole('heading', { name: 'Unsaved draft' }),
+  ).toBeVisible()
+  await expect(preview.locator('pre code span').first()).toHaveText('const')
+  const inset = await preview.evaluate(
+    (node) =>
+      node.querySelector('h1')!.getBoundingClientRect().left -
+      node.getBoundingClientRect().left,
+  )
+  expect(inset).toBeLessThanOrEqual(17)
+  await preview.press('Control+Shift+v')
+  await expect(editor).toBeVisible()
+  await expect(preview).toHaveCount(0)
+  await expect(tab(page)).toHaveAccessibleDescription('Unsaved changes')
+  expect(await disk(page)).toBe(before)
+  await tab(page).click({ button: 'right' })
+  await page.getByRole('menuitem', { name: 'Preview to the side' }).click()
+  await expect(editor).toBeVisible()
+  await expect(preview).toBeVisible()
+  await editor.press('Meta+a')
+  await page.keyboard.insertText('# New heading')
+  await expect(
+    preview.getByRole('heading', { name: 'New heading' }),
+  ).toBeVisible()
+  expect(await disk(page)).toBe(before)
+})
+
+test('a shortcut can be changed and reset without stealing Save', async ({
+  page,
+}) => {
+  const editor = await openScratch(page)
+  await editor.press('Meta+,')
+  const shortcut = page.getByRole('textbox', { name: 'Keyboard shortcut' })
+  await expect(shortcut).toBeVisible()
+  await shortcut.press('Meta+s')
+  await expect(page.getByText(/reserved for/)).toBeVisible()
+  await shortcut.press('Control+Shift+k')
+  await expect(shortcut).toHaveValue(/K$/)
+  await tab(page).click()
+  await editor.press('Control+Shift+v')
+  await expect(
+    page.getByRole('region', { name: 'Markdown preview' }),
+  ).toHaveCount(0)
+  await editor.press('Control+Shift+k')
+  const preview = page.getByRole('region', { name: 'Markdown preview' })
+  await expect(preview).toBeVisible()
+  await preview.press('Meta+,')
+  await page.getByRole('button', { name: 'Reset shortcut' }).click()
+  await expect(shortcut).toHaveValue(/V$/)
+  await tab(page).click()
+  await editor.press('Control+Shift+v')
+  await expect(preview).toBeVisible()
+})
+
+test('file associations and a manual language mode leave the draft intact', async ({
+  page,
+}) => {
+  const editor = await openScratch(page)
+  const status = page.getByRole('contentinfo')
+  await editor.press('Meta+a')
+  await page.keyboard.insertText('const value = 7')
+  await status.getByRole('button', { name: /Markdown/ }).click()
+  await page
+    .getByLabel('Language mode', { exact: true })
+    .selectOption('JavaScript')
+  await expect(
+    editor
+      .locator('span')
+      .filter({ hasText: /^const$/ })
+      .first(),
+  ).toBeVisible()
+  await editor.press('Meta+,')
+  await page.getByLabel('File extension').fill('.md')
+  await page.getByLabel('Associated language').selectOption('Rust')
+  await page.getByRole('button', { name: 'Add association' }).click()
+  await tab(page).click()
+  await status.getByRole('button', { name: /JavaScript/ }).click()
+  await page.getByLabel('Language mode', { exact: true }).selectOption('')
+  await expect(status.getByRole('button', { name: /Rust/ })).toBeVisible()
+  await expect(editor).toContainText('const value = 7')
+  await expect(tab(page)).toHaveAccessibleDescription('Unsaved changes')
+})
+
+test('a PDF preview renders pages, zooms and finds text without an editor', async ({
+  page,
+}) => {
+  await page.goto(story)
+  await page.getByRole('treeitem', { name: /^report\.pdf/ }).press('Enter')
+  const preview = page.getByRole('region', { name: 'Document preview' })
+  await expect(preview.locator('canvas')).toHaveAttribute(
+    'aria-label',
+    'Page 1',
+  )
+  await preview.getByRole('button', { name: 'Next page', exact: true }).click()
+  await expect(preview.locator('canvas')).toHaveAttribute(
+    'aria-label',
+    'Page 2',
+  )
+  const pageNumber = preview.getByRole('spinbutton')
+  await pageNumber.fill('')
+  await pageNumber.press('Enter')
+  await expect(preview.locator('canvas')).toHaveAttribute(
+    'aria-label',
+    'Page 2',
+  )
+  await preview.getByRole('button', { name: 'Zoom in' }).click()
+  await expect(preview.getByText('125%')).toBeVisible()
+  await preview.getByRole('searchbox').fill('field')
+  await preview.getByRole('searchbox').press('Enter')
+  await expect(preview.locator('mark')).toHaveText('Field')
+  await expect(preview.locator('canvas')).toHaveAttribute(
+    'aria-label',
+    'Page 1',
+  )
+  await expect(page.locator('.cm-editor')).toHaveCount(0)
+})
+
+test('invalid input cannot open a file or close the current tab', async ({
+  page,
+}) => {
+  await page.goto(story)
+  const row = page.getByRole('treeitem', { name: /^scratch\.md/ })
+  await row.focus()
+  for (const flags of [
+    { repeat: true },
+    { isComposing: true },
+    { ctrlKey: true },
+    { shiftKey: true },
+  ]) {
+    await row.dispatchEvent('keydown', { key: 'Enter', ...flags })
+    await expect(tab(page)).toHaveCount(0)
+  }
+  await row.press('Enter')
+  await tab(page).focus()
+  for (const flags of [
+    { repeat: true },
+    { isComposing: true },
+    { ctrlKey: true },
+    { altKey: true },
+  ]) {
+    await tab(page).dispatchEvent('keydown', {
+      key: 'w',
+      code: 'KeyW',
+      metaKey: true,
+      ...flags,
+    })
+    await expect(tab(page)).toBeVisible()
+  }
+  await tab(page).press('Meta+w')
+  await expect(tab(page)).toHaveCount(0)
+})
+
+test('Office conversion requires an explicit request and keeps the view across tab changes', async ({
+  page,
+}) => {
+  await page.goto(story)
+  await page.getByRole('treeitem', { name: /^slides\.pptx/ }).press('Enter')
+  const request = page.getByRole('button', { name: 'Preview with LibreOffice' })
+  await expect(request).toBeVisible()
+  await expect(page.locator('canvas')).toHaveCount(0)
+  await request.click()
+  const preview = page.getByRole('region', { name: 'Document preview' })
+  await preview.getByRole('button', { name: 'Next page', exact: true }).click()
+  await preview.getByRole('button', { name: 'Zoom in' }).click()
+  await expect(preview.locator('canvas')).toHaveAttribute(
+    'aria-label',
+    'Page 2',
+  )
+  await page.getByRole('treeitem', { name: /^scratch\.md/ }).press('Enter')
+  await expect(tab(page)).toBeVisible()
+  await page.getByRole('tab', { name: 'slides.pptx' }).click()
+  await expect(preview.locator('canvas')).toHaveAttribute(
+    'aria-label',
+    'Page 2',
+  )
+  await expect(preview.getByText('125%')).toBeVisible()
+  await page.evaluate(() =>
+    window.sampleFiles!.change('slides.pptx', 'updated'),
+  )
+  await expect(request).toBeVisible()
+  await expect(preview).toHaveCount(0)
+  await request.click()
+  await expect(preview.locator('canvas')).toHaveAttribute(
+    'aria-label',
+    'Page 2',
+  )
+})
+
+for (const [platform, mod] of [
+  ['macos', 'Meta'],
+  ['linux', 'Control'],
+] as const)
+  test(
+    'Quick Open finds files and leaves the command palette separate on ' +
+      platform,
+    async ({ page }) => {
+      await page.goto(story + '&args=platform:' + platform)
+      await page.getByRole('treeitem', { name: /^scratch\.md/ }).focus()
+      await page.keyboard.press(mod + '+p')
+      const input = page.getByRole('combobox', { name: 'File name or path' })
+      await input.fill('sctmd')
+      await expect(
+        page.getByRole('option', { name: /scratch\.md/ }),
+      ).toBeVisible()
+      await input.press('Enter')
+      await expect(tab(page)).toBeVisible()
+      await page.keyboard.press(mod + '+Shift+p')
+      await expect(
+        page.getByRole('combobox', { name: 'Command' }),
+      ).toBeFocused()
+    },
+  )

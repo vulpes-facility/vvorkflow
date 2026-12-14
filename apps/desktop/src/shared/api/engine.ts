@@ -7,7 +7,7 @@ import { protocol } from './protocol.gen.ts'
 const types = protocol.shape
 
 /** The protocol version of this client, which `hello` sends to the engine. */
-export const PROTOCOL_VERSION = 5
+export const PROTOCOL_VERSION = 7
 
 /**
  * The params and the value of each method of the engine. The generator types
@@ -26,6 +26,10 @@ export const methods = {
     params: types.list_directory,
     result: types.directory_entry.array(),
   },
+  'git.state': { params: types.worktree_ref, result: types.git_state },
+  'git.update': { params: types.git_update, result: types.done },
+  'git.patch': { params: types.git_patch, result: types.patch },
+  'git.blame': { params: types.git_blame, result: types.attribution },
   'git.status': {
     params: types.read_status,
     result: types.changed_path.array(),
@@ -54,8 +58,17 @@ export const methods = {
   'directory.create': { params: types.create_directory, result: types.done },
   'entry.rename': { params: types.rename_entry, result: types.done },
   'entry.delete': { params: types.delete_entry, result: types.done },
+  'entry.resolve': {
+    params: types.resolve_entry,
+    result: types.resolved_entry,
+  },
   'worktree.watch': { params: types.worktree_ref, result: types.done },
   'worktree.unwatch': { params: types.worktree_ref, result: types.done },
+  'search.files': { params: types.worktree_ref, result: types.file_list },
+  'search.replace': {
+    params: types.replace_matches,
+    result: types.file_version,
+  },
   'search.text': { params: types.search_text, result: types.search_result },
   'workspace.open': { params: types.open_workspace, result: types.workspace },
   'workspace.write': { params: types.write_workspace, result: types.workspace },
@@ -178,6 +191,8 @@ async function command<T>(
 }
 
 const appSettings = z.object({
+  associations: z.record(z.string(), z.string()).optional(),
+  hotkeys: z.record(z.string(), z.string()).optional(),
   colorTheme: z.enum(['system', 'light', 'dark']),
   terminalScreenReader: z.boolean(),
   terminalProfile: z.string().nullable(),
@@ -245,6 +260,19 @@ export function listExternalTerminals(): Promise<ExternalTerminal[]> {
  */
 export async function openExternalTerminal(folder: string): Promise<void> {
   await command('open_external_terminal', { folder }, z.null())
+}
+
+/** The app core asks the local engine for the system path of this entry. */
+export async function openExternalEntry(
+  worktree: string,
+  path: string,
+  action: 'open' | 'reveal',
+): Promise<void> {
+  await command(
+    'open_external_entry',
+    { entry: { worktree, path }, action },
+    z.null(),
+  )
 }
 
 /** The remote engines of the connection manager, and the one in use. */
@@ -342,6 +370,18 @@ export function listDirectory(
   path: string,
 ): Promise<DirectoryEntry[]> {
   return request('directory.list', { worktree, path })
+}
+
+export async function readDocument(
+  worktree: string,
+  path: string,
+): Promise<Uint8Array> {
+  try {
+    const bytes = await invoke<ArrayBuffer>('read_document', { worktree, path })
+    return new Uint8Array(bytes)
+  } catch (reason) {
+    throw new Error(String(reason), { cause: reason })
+  }
 }
 
 /**
@@ -481,6 +521,14 @@ export async function deleteEntry(
 /** The matches of a search, and whether the engine stopped at its limit. */
 export type SearchResult = z.infer<typeof types.search_result>
 
+export function replaceMatches(edit: z.input<typeof types.replace_matches>) {
+  return request('search.replace', edit)
+}
+
+export function searchFiles(worktree: string) {
+  return request('search.files', { worktree })
+}
+
 /**
  * Finds a text in the files of an open worktree that git does not ignore.
  *
@@ -491,7 +539,7 @@ export type SearchResult = z.infer<typeof types.search_result>
 export function searchText(
   worktree: string,
   query: string,
-  options: { matchCase: boolean; wholeWord: boolean; regex: boolean },
+  options: Omit<z.input<typeof types.search_text>, 'worktree' | 'query'>,
 ): Promise<SearchResult> {
   return request('search.text', { worktree, query, ...options })
 }
@@ -761,4 +809,28 @@ export async function resizeSession(
 /** Ends a session, as the close of a terminal window does. */
 export async function killSession(session: string): Promise<void> {
   await request('session.kill', { session })
+}
+
+export type GitState = z.infer<typeof types.git_state>
+export type GitAction = z.infer<typeof types.git_update>['action']
+export type Attribution = z.infer<typeof types.attribution>
+export const gitSource = {
+  state: (worktree: string) => request('git.state', { worktree }),
+  update: async (
+    worktree: string,
+    action: GitAction,
+    value: string,
+    expected: string,
+  ) => {
+    await request('git.update', { worktree, action, value, expected })
+  },
+  patch: async (worktree: string, path: string, staged: boolean) =>
+    (await request('git.patch', { worktree, path, staged })).patch,
+  blame: (
+    worktree: string,
+    path: string,
+    line: number,
+    version: string,
+    contents?: string,
+  ) => request('git.blame', { worktree, path, line, version, contents }),
 }

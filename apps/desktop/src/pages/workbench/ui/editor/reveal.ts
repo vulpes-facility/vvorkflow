@@ -22,7 +22,7 @@ export function revealMatch(
   const { doc } = view.state
   const target = doc.line(Math.min(Math.max(line, 1), doc.lines))
   const from = Math.min(target.from + column, target.to)
-  const to = Math.min(from + length, target.to)
+  const to = Math.min(from + length, doc.length)
   view.dispatch({
     selection: { anchor: from, head: to },
     effects: EditorView.scrollIntoView(from, { y: 'center' }),

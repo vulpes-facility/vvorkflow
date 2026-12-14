@@ -144,7 +144,7 @@ function NameForm({
       className="grid gap-4"
       onSubmit={(event) => {
         event.preventDefault()
-        void create()
+        if (!pending && !signal.aborted && name.trim()) void create()
       }}
     >
       <DialogHeader>

@@ -31,7 +31,9 @@ import {
   LogoMark,
 } from '@/shared/ui'
 import { CloseGuardContext } from '../../model/close-guard'
-import { TabActions } from '../../model/tab-actions'
+import type { EditorSnapshot, ViewerSnapshot } from '../../model/workspace-tabs'
+import { isDocument } from '../../model/documents'
+import { isMarkdown, TabActions } from '../../model/tab-actions'
 import type { Reveal } from '../editor/reveal'
 
 /** The parameters of an editor panel that its tab reads. */
@@ -55,6 +57,9 @@ export interface EditorTabParams {
   worktree?: string
   /** The path of a file or a diff panel, relative to its worktree. */
   path?: string
+  language?: string
+  viewer?: ViewerSnapshot
+  editor?: EditorSnapshot
   /** A match to select in a file panel, such as a match of the search. */
   reveal?: Reveal
 }
@@ -227,7 +232,7 @@ function TabMenuItems({
 }) {
   const { openChanges, openPreview } = useContext(TabActions)
   const { worktree, path } = params
-  const markdown = path !== undefined && /\.(md|markdown)$/i.test(path)
+  const markdown = path !== undefined && isMarkdown(path)
   const groups = editor.groups
   const index = groups.indexOf(api.group)
   const others = api.group.panels.filter((panel) => panel.api !== api)
@@ -271,6 +276,7 @@ function TabMenuItems({
         </ContextMenuItem>
       )}
       {openChanges &&
+        !isDocument(path ?? '') &&
         params.kind === 'file' &&
         worktree !== undefined &&
         path && (
@@ -286,9 +292,14 @@ function TabMenuItems({
         markdown &&
         worktree !== undefined &&
         path && (
-          <ContextMenuItem onClick={() => openPreview(worktree, path)}>
-            Open preview
-          </ContextMenuItem>
+          <>
+            <ContextMenuItem onClick={() => openPreview(worktree, path)}>
+              Open preview
+            </ContextMenuItem>
+            <ContextMenuItem onClick={() => openPreview(worktree, path, true)}>
+              Preview to the side
+            </ContextMenuItem>
+          </>
         )}
     </>
   )

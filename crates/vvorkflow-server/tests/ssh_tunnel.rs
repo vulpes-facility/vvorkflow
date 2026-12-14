@@ -95,7 +95,7 @@ async fn the_app_reaches_a_remote_engine_through_an_ssh_tunnel() {
         .unwrap()
         .to_owned();
     let list = client
-        .request(Request::ListSessions(ListSessions {}))
+        .request(Request::ListSessions(ListSessions::default()))
         .await
         .unwrap();
     assert_eq!(list[0]["id"], session.as_str());

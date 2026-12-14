@@ -49,6 +49,7 @@ interface StartAction {
 }
 
 interface WelcomeProps {
+  hotkeys?: Record<string, string>
   platform: Platform
   projects: WelcomeProject[]
   /** The message of an engine that did not start. It shows in place of the projects. */
@@ -82,6 +83,7 @@ interface WelcomeProps {
  * moves to the first project, or to the tab (WCAG 2.2 SC 2.4.3).
  */
 export function Welcome({
+  hotkeys,
   platform,
   projects,
   engineError,
@@ -101,13 +103,13 @@ export function Welcome({
     onNewProject && {
       label: 'New project…',
       icon: Plus,
-      shortcut: 'mod+n',
+      shortcut: hotkeys?.['new-project'] ?? 'mod+n',
       onSelect: onNewProject,
     },
     onOpenFolder && {
       label: 'Open folder…',
       icon: FolderOpen,
-      shortcut: 'mod+o',
+      shortcut: hotkeys?.['open-folder'] ?? 'mod+o',
       onSelect: onOpenFolder,
     },
     onOpenWorkspace && {
@@ -118,7 +120,7 @@ export function Welcome({
     onNewTerminal && {
       label: 'New terminal',
       icon: SquareTerminal,
-      shortcut: 'mod+shift+t',
+      shortcut: hotkeys?.['new-terminal'] ?? 'mod+shift+t',
       onSelect: onNewTerminal,
     },
     onAddWorktree && {
@@ -197,7 +199,12 @@ export function Welcome({
                       <li key={action.label}>
                         <button
                           type="button"
-                          onClick={action.onSelect}
+                          onClick={(event) => {
+                            // WebKit does not focus a button on a pointer
+                            // click. Give the dialog a focus to return to.
+                            event.currentTarget.focus({ preventScroll: true })
+                            action.onSelect()
+                          }}
                           className="group flex min-h-8 w-full items-center gap-2.5 rounded-md px-2 py-1 text-left text-ui text-foreground outline-none hover:bg-hover focus-visible:ring-1 focus-visible:ring-ring"
                         >
                           <action.icon

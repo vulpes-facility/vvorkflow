@@ -4,7 +4,7 @@
 //! state of the tabs of each workspace, and the recent workspaces, in
 //! `.vvorkflow/state/` of the projects root, through the handle of the root.
 
-use std::io::Read as _;
+use std::io::{Read as _, Write as _};
 use std::path::{Component, Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
@@ -26,7 +26,10 @@ const STATE: &str = ".vvorkflow/state";
 /// The file of the recent workspaces in [`STATE`].
 const RECENT: &str = "recent.json";
 
-/// The most bytes of a workspace file, and of the state of a workspace.
+/// Allow several edited files, with room for the protocol envelope.
+const MAX_STATE: u64 = 16 * 1024 * 1024;
+
+/// The most bytes of a workspace file.
 const MAX_BYTES: u64 = 1024 * 1024;
 
 /// The most recent workspaces that the engine keeps.
@@ -207,7 +210,7 @@ impl Engine {
 
     /// Keeps the state of the tabs of a workspace, in place of the last one.
     ///
-    /// Refuses a state of more than 1 MiB as JSON (`tooLarge`), and fails
+    /// Refuses a state of more than 16 MiB as JSON (`tooLarge`), and fails
     /// when the engine cannot write in the projects root.
     pub fn save_workspace_state(&self, request: SaveWorkspaceState) -> Result<(), EngineError> {
         let file = state_file(&request.key);
@@ -216,10 +219,10 @@ impl Engine {
             state: request.state,
         })
         .map_err(|failure| error(ErrorCode::InvalidArgument, failure.to_string()))?;
-        if text.len() as u64 > MAX_BYTES {
+        if text.len() as u64 > MAX_STATE {
             return Err(error(
                 ErrorCode::TooLarge,
-                "The state of a workspace has at most 1 MiB.".to_owned(),
+                "The state of a workspace has at most 16 MiB.".to_owned(),
             ));
         }
         self.write_state(&file, &text)
@@ -270,10 +273,10 @@ impl Engine {
         state
             .open(file)
             .ok()?
-            .take(MAX_BYTES + 1)
+            .take(MAX_STATE + 1)
             .read_to_string(&mut text)
             .ok()?;
-        (text.len() as u64 <= MAX_BYTES).then_some(text)
+        (text.len() as u64 <= MAX_STATE).then_some(text)
     }
 
     /// Writes a file of [`STATE`] through the handle of the projects root, as
@@ -291,9 +294,21 @@ impl Engine {
         self.projects.dir.create_dir_all(STATE).map_err(failed)?;
         let state = self.projects.dir.open_dir(STATE).map_err(failed)?;
         let temporary = format!(".{file}.{}", std::process::id());
-        state
-            .write(&temporary, text)
-            .and_then(|()| state.rename(&temporary, &state, file))
+        let mut options = cap_std::fs::OpenOptions::new();
+        options.write(true).create_new(true);
+        #[cfg(unix)]
+        {
+            use cap_std::fs::OpenOptionsExt as _;
+            options.mode(0o600);
+        }
+        let mut output = state.open_with(&temporary, &options).map_err(failed)?;
+        output
+            .write_all(text.as_bytes())
+            .and_then(|()| output.sync_all())
+            .and_then(|()| {
+                drop(output);
+                state.rename(&temporary, &state, file)
+            })
             .map_err(|failure| {
                 let _ = state.remove_file(&temporary);
                 failed(failure)

@@ -12,6 +12,7 @@ mod locale;
 mod profiles;
 mod search;
 pub mod session;
+mod source_control;
 pub mod terminal;
 pub mod watch;
 mod workspaces;
@@ -27,9 +28,9 @@ use vvorkflow_protocol::{
     ChangedPath, CreateDirectory, CreateProject, CreateSession, DeleteEntry, DirectoryEntry, Done,
     EngineError, EntryKind, ErrorCode, FileRange, FileText, FileVersion, Hello, ListDirectory,
     ListProfiles, ListProjects, ListSessions, MAX_OFFSET, MAX_RANGE, OpenFolder, PROTOCOL_VERSION,
-    Project, ReadFile, ReadRange, ReadStatus, RenameEntry, Repository, Request, Response,
-    SearchResult, SearchText, SessionInfo, SessionRef, ShowFile, TerminalProfile, Welcome,
-    Worktree, WorktreeRef, WriteFile,
+    Project, ReadFile, ReadRange, ReadStatus, RenameEntry, Repository, Request, ResolveEntry,
+    ResolvedEntry, Response, SearchResult, SearchText, SessionInfo, SessionRef, ShowFile,
+    TerminalProfile, Welcome, Worktree, WorktreeRef, WriteFile,
 };
 
 pub use files::TEXT_LIMIT;
@@ -174,6 +175,12 @@ impl Engine {
     /// that reaches no folder.
     pub fn refuse_outside_projects(&self, request: &Request) -> Result<(), EngineError> {
         let worktree = match request {
+            Request::ResolveEntry(_) => {
+                return Err(error(
+                    ErrorCode::PermissionDenied,
+                    "Only the local app can ask for a system path.".to_owned(),
+                ));
+            }
             Request::OpenFolder(open) => {
                 let folder = absolute(&open.path)?
                     .canonicalize()
@@ -181,6 +188,10 @@ impl Engine {
                 return self.inside_projects(&folder, &open.path);
             }
             Request::ListDirectory(ListDirectory { worktree, .. })
+            | Request::GitState(WorktreeRef { worktree })
+            | Request::GitUpdate(vvorkflow_protocol::GitUpdate { worktree, .. })
+            | Request::GitPatch(vvorkflow_protocol::GitPatch { worktree, .. })
+            | Request::GitBlame(vvorkflow_protocol::GitBlame { worktree, .. })
             | Request::ReadStatus(ReadStatus { worktree })
             | Request::ReadFile(ReadFile { worktree, .. })
             | Request::WriteFile(WriteFile { worktree, .. })
@@ -189,6 +200,11 @@ impl Engine {
             | Request::CreateDirectory(CreateDirectory { worktree, .. })
             | Request::RenameEntry(RenameEntry { worktree, .. })
             | Request::DeleteEntry(DeleteEntry { worktree, .. })
+            | Request::ReplaceMatches(vvorkflow_protocol::ReplaceMatches {
+                search: SearchText { worktree, .. },
+                ..
+            })
+            | Request::SearchFiles(WorktreeRef { worktree })
             | Request::SearchText(SearchText { worktree, .. })
             | Request::WatchWorktree(WorktreeRef { worktree })
             | Request::UnwatchWorktree(WorktreeRef { worktree })
@@ -259,6 +275,14 @@ impl Engine {
             Request::CreateProject(create) => Response::Project(self.create_project(create)?),
             Request::OpenFolder(open) => Response::Repository(self.open_folder(open)?),
             Request::ListDirectory(list) => Response::Entries(self.list_directory(list)?),
+            Request::ResolveEntry(entry) => Response::Entry(self.resolve_entry(entry)?),
+            Request::GitState(tree) => Response::Git(self.git_state(&tree.worktree)?),
+            Request::GitUpdate(edit) => {
+                self.git_update(edit)?;
+                Response::Done(Done {})
+            }
+            Request::GitPatch(patch) => Response::Patch(self.git_patch(patch)?),
+            Request::GitBlame(blame) => Response::Blame(self.git_blame(blame)?),
             Request::ReadStatus(read) => Response::Status(self.read_status(read)?),
             Request::CreateSession(create) => Response::Session(self.create_session(create)?),
             Request::ListSessions(list) => Response::Sessions(self.list_sessions(list)),
@@ -271,6 +295,8 @@ impl Engine {
             Request::WriteFile(write) => Response::Version(self.write_file(write)?),
             Request::ShowFile(show) => Response::Text(self.show_file(show)?),
             Request::ReadRange(read) => Response::Range(self.read_range(read)?),
+            Request::ReplaceMatches(edit) => Response::Version(self.replace_matches(edit)?),
+            Request::SearchFiles(tree) => Response::Files(self.search_files(&tree.worktree)?),
             Request::SearchText(search) => Response::Search(self.search_text(search)?),
             Request::CreateDirectory(create) => {
                 self.create_directory(create)?;
@@ -617,6 +643,53 @@ impl Engine {
         Ok(list)
     }
 
+    /// Checks an entry through the handle of an open worktree. The desktop
+    /// gets a system path, never a command to run.
+    pub fn resolve_entry(&self, request: ResolveEntry) -> Result<ResolvedEntry, EngineError> {
+        let root = self.root(&request.worktree)?;
+        let _changes = self.changes();
+        let shown = &request.path;
+        let (path, kind) = if shown.is_empty() {
+            (root.path.clone(), EntryKind::Folder)
+        } else {
+            let path = files::file_path(shown)?;
+            files::refuse_git_name(path, shown)?;
+            files::refuse_git(&root.dir, path, shown)?;
+            let relative = root
+                .dir
+                .canonicalize(path)
+                .map_err(|err| io_error(err, shown))?;
+            let meta = root
+                .dir
+                .metadata(path)
+                .map_err(|err| io_error(err, shown))?;
+            let kind = if meta.is_file() {
+                EntryKind::File
+            } else if meta.is_dir() {
+                EntryKind::Folder
+            } else {
+                return Err(error(
+                    ErrorCode::InvalidArgument,
+                    format!("{shown} is not a file or folder."),
+                ));
+            };
+            (root.path.join(relative), kind)
+        };
+        if !same_folder(&root.dir, &root.path) {
+            return Err(error(
+                ErrorCode::PermissionDenied,
+                format!("{} is no longer the open folder.", root.path.display()),
+            ));
+        }
+        let path = path.into_os_string().into_string().map_err(|_| {
+            error(
+                ErrorCode::InvalidArgument,
+                "The path is not UTF-8.".to_owned(),
+            )
+        })?;
+        Ok(ResolvedEntry { path, kind })
+    }
+
     /// Reads the git status of an opened worktree: each changed, untracked,
     /// conflicted, or ignored path. Git reports an untracked or an ignored
     /// folder as one path that ends with `/`, so the list stays short also for
@@ -642,6 +715,54 @@ impl Engine {
         git::status(git_dir, &root.path)
     }
 
+    /// List regular files only. Git can also list deleted files and submodules.
+    pub fn search_files(
+        &self,
+        worktree: &str,
+    ) -> Result<vvorkflow_protocol::FileList, EngineError> {
+        self.selected_files(worktree, &SearchText::default())
+    }
+
+    fn selected_files(
+        &self,
+        worktree: &str,
+        options: &SearchText,
+    ) -> Result<vvorkflow_protocol::FileList, EngineError> {
+        let filter = search::Filter::new(options)?;
+        let root = self.root(worktree)?;
+        let (mut paths, truncated) = match &root.git_dir {
+            Some(git_dir) => {
+                // Git takes a path, not the handle: check that the path is
+                // still the opened folder just before git runs.
+                if !same_folder(&root.dir, &root.path) {
+                    return Err(error(
+                        ErrorCode::PermissionDenied,
+                        format!("{} is no longer the open folder.", root.path.display()),
+                    ));
+                }
+                let mut files = git::files(git_dir, &root.path, options.include_ignored)?;
+                files.retain(|name| filter.accepts(name));
+                let more = files.len() > search::FILES_LIMIT;
+                files.truncate(search::FILES_LIMIT);
+                (files, more)
+            }
+            None => search::plain_files(&root.dir, &filter),
+        };
+        if root.git_dir.is_some() {
+            paths.retain(|shown| {
+                let Ok(path) = files::file_path(shown) else {
+                    return false;
+                };
+                files::refuse_git_name(path, shown).is_ok()
+                    && root
+                        .dir
+                        .symlink_metadata(path)
+                        .is_ok_and(|metadata| metadata.is_file())
+            });
+        }
+        Ok(vvorkflow_protocol::FileList { paths, truncated })
+    }
+
     /// Finds a text in the files of an opened worktree (`docs/architecture.md`,
     /// "Tools", "Search"): for a worktree of git, the files that git does not
     /// ignore; for a plain folder, each file but the `.git` entry. It reads
@@ -655,23 +776,10 @@ impl Engine {
     pub fn search_text(&self, request: SearchText) -> Result<SearchResult, EngineError> {
         let root = self.root(&request.worktree)?;
         let matcher = search::matcher(&request)?;
-        let (paths, mut truncated) = match &root.git_dir {
-            Some(git_dir) => {
-                // Git takes a path, not the handle: check that the path is
-                // still the opened folder just before git runs.
-                if !same_folder(&root.dir, &root.path) {
-                    return Err(error(
-                        ErrorCode::PermissionDenied,
-                        format!("{} is no longer the open folder.", root.path.display()),
-                    ));
-                }
-                let mut files = git::files(git_dir, &root.path)?;
-                let more = files.len() > search::FILES_LIMIT;
-                files.truncate(search::FILES_LIMIT);
-                (files, more)
-            }
-            None => search::plain_files(&root.dir),
-        };
+        let vvorkflow_protocol::FileList {
+            paths,
+            mut truncated,
+        } = self.selected_files(&request.worktree, &request)?;
         let mut matches = Vec::new();
         for shown in &paths {
             let Ok(path) = files::file_path(shown) else {
@@ -695,6 +803,36 @@ impl Engine {
             }
         }
         Ok(SearchResult { matches, truncated })
+    }
+
+    pub fn replace_matches(
+        &self,
+        edit: vvorkflow_protocol::ReplaceMatches,
+    ) -> Result<FileVersion, EngineError> {
+        let worktree = &edit.search.worktree;
+        if !search::Filter::new(&edit.search)?.accepts(&edit.path) {
+            return Err(error(
+                ErrorCode::InvalidArgument,
+                "The file is outside the search.".into(),
+            ));
+        }
+        let original = self.read_file(ReadFile {
+            worktree: worktree.clone(),
+            path: edit.path.clone(),
+        })?;
+        if original.version != edit.expected {
+            return Err(error(
+                ErrorCode::Conflict,
+                format!("{} changed since the search.", edit.path),
+            ));
+        }
+        let text = search::replace(&edit, &original.text)?;
+        self.write_file(WriteFile {
+            worktree: worktree.clone(),
+            path: edit.path,
+            text,
+            expected: Some(edit.expected),
+        })
     }
 
     /// Reads the text of a file of an opened worktree, and its version.

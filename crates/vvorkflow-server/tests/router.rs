@@ -94,7 +94,7 @@ fn create() -> Request {
 }
 
 fn list() -> Request {
-    Request::ListSessions(ListSessions {})
+    Request::ListSessions(ListSessions::default())
 }
 
 fn session(id: &str) -> SessionRef {
@@ -198,17 +198,132 @@ async fn the_sessions_of_an_earlier_engine_stay_until_they_end() {
         .await
         .unwrap();
     ended(&mut stream, &old).await;
-    assert_eq!(ids(&router.request(list()).await.unwrap()), [new.as_str()]);
     let stopped = tokio::time::timeout(Duration::from_secs(10), earlier_engine)
         .await
         .expect("the earlier engine stops");
     assert_eq!(stopped.unwrap(), Ok(()));
     assert!(!own_engine.is_finished());
+    assert_eq!(ids(&router.request(list()).await.unwrap()), [new.as_str()]);
 
     router
         .request(Request::KillSession(session(&new)))
         .await
         .unwrap();
+    own_engine.abort();
+}
+
+/// The old engine can have a terminal in a hidden workspace and a second
+/// terminal that the UI detached. Neither needs a screen to wake the router.
+#[tokio::test(flavor = "multi_thread")]
+async fn only_the_last_background_end_retires_an_earlier_engine() {
+    let place = place();
+    let earlier = own(&place).unversioned();
+    let earlier_engine = engine(&place, earlier.clone());
+    listening(&earlier).await;
+    let previous = client(earlier);
+    let first = previous.request(create()).await.unwrap()["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let second = previous.request(create()).await.unwrap()["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let own_engine = engine(&place, own(&place));
+    listening(&own(&place)).await;
+    let router = router(&place);
+    let mut stream = stream_of(&router);
+    assert_eq!(
+        ids(&router.request(list()).await.unwrap()),
+        [first.as_str(), second.as_str()]
+    );
+    router
+        .request(Request::AttachSession(session(&second)))
+        .await
+        .unwrap();
+    assert_eq!(next_for(&mut stream, &second).await[0], 1);
+    router
+        .request(Request::DetachSession(session(&second)))
+        .await
+        .unwrap();
+    previous
+        .request(Request::KillSession(session(&first)))
+        .await
+        .unwrap();
+    ended(&mut stream, &first).await;
+    assert_eq!(
+        ids(&previous.request(list()).await.unwrap()),
+        [second.as_str()]
+    );
+    assert!(!earlier_engine.is_finished());
+    // A natural shell exit goes through the same event as session.kill.
+    previous
+        .request(Request::WriteSession(vvorkflow_protocol::WriteSession {
+            session: second.clone(),
+            data: "ZXhpdCAwDQ==".to_owned(), // exit 0 followed by CR
+        }))
+        .await
+        .unwrap();
+    ended(&mut stream, &second).await;
+    tokio::time::timeout(Duration::from_secs(10), earlier_engine)
+        .await
+        .expect("the last end retires the old engine without another list")
+        .unwrap()
+        .unwrap();
+    assert!(!own_engine.is_finished());
+    assert!(
+        stream.try_recv().is_err(),
+        "no duplicate end or connection.closed"
+    );
+    own_engine.abort();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn another_apps_new_session_survives_the_last_known_end() {
+    let place = place();
+    let earlier = own(&place).unversioned();
+    let earlier_engine = engine(&place, earlier.clone());
+    listening(&earlier).await;
+    let previous = client(earlier);
+    let first = previous.request(create()).await.unwrap()["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let own_engine = engine(&place, own(&place));
+    listening(&own(&place)).await;
+    let router = router(&place);
+    let mut stream = stream_of(&router);
+    assert_eq!(
+        ids(&router.request(list()).await.unwrap()),
+        [first.as_str()]
+    );
+    // The earlier app starts another session after the router took its list.
+    let second = previous.request(create()).await.unwrap()["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    previous
+        .request(Request::KillSession(session(&first)))
+        .await
+        .unwrap();
+    ended(&mut stream, &first).await;
+    router
+        .request(Request::AttachSession(session(&second)))
+        .await
+        .unwrap();
+    assert_eq!(next_for(&mut stream, &second).await[0], 1);
+    assert!(!earlier_engine.is_finished());
+    previous
+        .request(Request::KillSession(session(&second)))
+        .await
+        .unwrap();
+    ended(&mut stream, &second).await;
+    tokio::time::timeout(Duration::from_secs(10), earlier_engine)
+        .await
+        .expect("the earlier engine stops once idle")
+        .unwrap()
+        .unwrap();
+    assert!(!own_engine.is_finished());
     own_engine.abort();
 }
 

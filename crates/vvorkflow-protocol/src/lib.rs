@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 
 /// The version of this protocol. It changes at each change that an older
 /// client or engine cannot read, also a new method.
-pub const PROTOCOL_VERSION: u32 = 5;
+pub const PROTOCOL_VERSION: u32 = 7;
 
 /// The first protocol version whose session requests, frames, and session
 /// events keep their shape in each later version, so that an app can use the
@@ -37,9 +37,20 @@ pub enum Request {
     /// Answers each [`DirectoryEntry`] of the folder.
     #[serde(rename = "directory.list")]
     ListDirectory(ListDirectory),
+    /// Checks an entry for a local desktop action. Answers a [`ResolvedEntry`].
+    #[serde(rename = "entry.resolve")]
+    ResolveEntry(ResolveEntry),
     /// Answers each [`ChangedPath`] of the worktree.
     #[serde(rename = "git.status")]
     ReadStatus(ReadStatus),
+    #[serde(rename = "git.state")]
+    GitState(WorktreeRef),
+    #[serde(rename = "git.update")]
+    GitUpdate(GitUpdate),
+    #[serde(rename = "git.patch")]
+    GitPatch(GitPatch),
+    #[serde(rename = "git.blame")]
+    GitBlame(GitBlame),
     /// Starts a terminal session. Answers its [`SessionInfo`].
     #[serde(rename = "session.create")]
     CreateSession(CreateSession),
@@ -99,6 +110,11 @@ pub enum Request {
     /// Finds a text in the files of a worktree. Answers a [`SearchResult`].
     #[serde(rename = "search.text")]
     SearchText(SearchText),
+    /// Lists the files for Quick Open.
+    #[serde(rename = "search.files")]
+    SearchFiles(WorktreeRef),
+    #[serde(rename = "search.replace")]
+    ReplaceMatches(ReplaceMatches),
     /// Opens a workspace: a workspace file or a folder. Answers its
     /// [`Workspace`], and makes it the first of the recent workspaces.
     #[serde(rename = "workspace.open")]
@@ -154,7 +170,11 @@ pub enum Response {
     Project(Project),
     Repository(Repository),
     Entries(Vec<DirectoryEntry>),
+    Entry(ResolvedEntry),
     Status(Vec<ChangedPath>),
+    Git(GitState),
+    Patch(Patch),
+    Blame(Attribution),
     Session(SessionInfo),
     Sessions(Vec<SessionInfo>),
     Profiles(Vec<TerminalProfile>),
@@ -162,6 +182,7 @@ pub enum Response {
     Version(FileVersion),
     Range(FileRange),
     Search(SearchResult),
+    Files(FileList),
     Workspace(Workspace),
     RecentWorkspaces(Vec<RecentWorkspace>),
     Done(Done),
@@ -283,6 +304,20 @@ pub enum EntryKind {
     Folder,
 }
 
+/// An entry of an open worktree, or the worktree itself for an empty path.
+#[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
+pub struct ResolveEntry {
+    pub worktree: String,
+    pub path: String,
+}
+
+/// The absolute path and kind of the entry after the engine checked it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct ResolvedEntry {
+    pub path: String,
+    pub kind: EntryKind,
+}
+
 /// Reads the git status of a worktree.
 #[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
@@ -354,9 +389,13 @@ pub struct TerminalProfile {
 }
 
 /// Lists the terminal sessions.
-#[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
-pub struct ListSessions {}
+pub struct ListSessions {
+    /// Keep receiving session.ended for each listed session after detach.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub watch_ends: Option<bool>,
+}
 
 /// Names a terminal session.
 #[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
@@ -475,7 +514,7 @@ pub struct RecentWorkspace {
 pub struct SaveWorkspaceState {
     /// The key of the workspace.
     pub key: String,
-    /// The state, which the engine keeps as it is: at most 1 MiB as JSON.
+    /// The state, which the engine keeps as it is: at most 16 MiB as JSON.
     pub state: serde_json::Value,
 }
 
@@ -714,8 +753,85 @@ pub struct RenameEntry {
     pub to: String,
 }
 
-/// Finds a text in the files of an open worktree that git does not ignore.
+/// A snapshot of HEAD and the two columns of git status.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct GitState {
+    pub revision: String,
+    pub branch: String,
+    pub head: String,
+    pub branches: Vec<String>,
+    pub changes: Vec<GitChange>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct GitChange {
+    pub path: String,
+    pub index: String,
+    pub working: String,
+}
+
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub enum GitAction {
+    Stage,
+    Unstage,
+    Commit,
+    CreateBranch,
+    SwitchBranch,
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
+pub struct GitUpdate {
+    pub worktree: String,
+    pub action: GitAction,
+    /// One path, a commit message, or a branch name.
+    pub value: String,
+    pub expected: String,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
+pub struct GitPatch {
+    pub worktree: String,
+    pub path: String,
+    pub staged: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct Patch {
+    pub patch: String,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
+pub struct GitBlame {
+    pub worktree: String,
+    pub path: String,
+    pub line: u32,
+    pub version: String,
+    /// Only send the live buffer if the editor has unsaved changes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub contents: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct Attribution {
+    pub author: String,
+    pub time: i64,
+    /// Empty for a line that has no commit.
+    pub commit: String,
+    pub summary: String,
+    pub branch: String,
+    pub contains: Vec<String>,
+}
+
+/// The paths relative to one open worktree.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct FileList {
+    pub paths: Vec<String>,
+    pub truncated: bool,
+}
+
+/// Finds text in the selected files of one open worktree.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct SearchText {
     /// The absolute path of the worktree, as `folder.open` answered it.
@@ -728,6 +844,24 @@ pub struct SearchText {
     pub whole_word: bool,
     /// Whether the query is a regular expression of the Rust crate `regex`.
     pub regex: bool,
+    #[serde(default)]
+    pub include: String,
+    #[serde(default)]
+    pub exclude: String,
+    #[serde(default)]
+    pub folder: String,
+    #[serde(default)]
+    pub include_ignored: bool,
+}
+
+/// Confirmed matches in a single snapshot of a file.
+#[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
+pub struct ReplaceMatches {
+    pub search: SearchText,
+    pub path: String,
+    pub replacement: String,
+    pub expected: String,
+    pub count: u32,
 }
 
 /// The matches of a search, in the order of the paths and the lines.
@@ -744,6 +878,7 @@ pub struct SearchResult {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct SearchMatch {
+    pub version: String,
     /// The file, relative to the worktree, with `/` between the names.
     pub path: String,
     /// The line, from 1.
@@ -829,7 +964,15 @@ pub fn schema() -> schemars::Schema {
         repository: Repository,
         list_directory: ListDirectory,
         directory_entry: DirectoryEntry,
+        resolve_entry: ResolveEntry,
+        resolved_entry: ResolvedEntry,
         read_status: ReadStatus,
+        git_state: GitState,
+        git_update: GitUpdate,
+        git_patch: GitPatch,
+        patch: Patch,
+        git_blame: GitBlame,
+        attribution: Attribution,
         changed_path: ChangedPath,
         create_session: CreateSession,
         list_sessions: ListSessions,
@@ -851,7 +994,9 @@ pub fn schema() -> schemars::Schema {
         rename_entry: RenameEntry,
         delete_entry: DeleteEntry,
         worktree_ref: WorktreeRef,
+        file_list: FileList,
         search_text: SearchText,
+        replace_matches: ReplaceMatches,
         search_result: SearchResult,
         open_workspace: OpenWorkspace,
         write_workspace: WriteWorkspace,

@@ -1,4 +1,5 @@
 import { useEffect } from 'react'
+import { localKey, hasModal } from './command-input'
 
 /** Opens the menu of a tab at the tab, as a right-click there would. */
 function openMenu(tab: Element) {
@@ -32,7 +33,8 @@ export function useTabMenuKeys() {
     function onKeyDown(event: KeyboardEvent) {
       const menuKey =
         event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10')
-      if (!menuKey || event.ctrlKey || event.metaKey || event.altKey) return
+      if (!menuKey || !localKey(event, event.key === 'F10') || hasModal())
+        return
       const tab = tabOf(document.activeElement)
       if (tab && openMenu(tab)) event.preventDefault()
     }

@@ -1,13 +1,28 @@
 import { useQueries, useQuery } from '@tanstack/react-query'
 import { FileX } from 'lucide-react'
-import { useCallback, useMemo, useState } from 'react'
+import { ChangesContext } from '../../model/changes'
+import { TabActions } from '../../model/tab-actions'
+import { filePanelId } from '../editor-area/tabs'
+import {
+  useCallback,
+  useContext,
+  useDeferredValue,
+  useSyncExternalStore,
+  useMemo,
+  useState,
+} from 'react'
 import { EmptyState } from '@/shared/ui'
 import type { FileSource } from '../../model/files'
 import { localImagePaths, pathInWorktree } from '../../model/markdown-urls'
 import { mediaKind } from '../../model/media'
+import { useViewer } from './use-viewer'
 import { MarkdownPreview } from '../markdown-preview/markdown-preview'
 
+const idle = () => () => {}
+
 interface MarkdownFileProps {
+  panel: import('dockview-react').DockviewPanelApi
+  initial?: import('../../model/workspace-tabs').ViewerSnapshot
   source: FileSource
   worktree: string
   /** The path of the document, relative to the worktree. */
@@ -19,24 +34,40 @@ interface MarkdownFileProps {
 }
 
 /**
- * The preview of a Markdown file of a worktree. It shows the text of the
- * disk, as the tab of the file reads and saves it, and a local image of the
+ * The preview of a Markdown file of a worktree. It shows the live text of
+ * the source editor or the disk text when that editor is closed, and a local image of the
  * worktree from the scheme `vvfile`. A link to a relative path opens that
  * file; the remote images wait for the user.
  */
 export function MarkdownFile({
+  initial,
+  panel,
   source,
   worktree,
   path,
   onOpenFile,
   onOpenLink,
 }: MarkdownFileProps) {
+  const { remember } = useViewer(panel, initial)
+  const changes = useContext(ChangesContext)
   const file = useQuery({
     queryKey: ['file', source.id, worktree, path],
-    queryFn: () => source.read(worktree, path),
+    queryFn: async () => {
+      await changes?.watch(worktree)
+      return source.read(worktree, path)
+    },
   })
   const [remoteImages, setRemoteImages] = useState(false)
-  const text = file.data?.text
+  const { documents } = useContext(TabActions)
+  const live = useDeferredValue(
+    useSyncExternalStore(documents?.subscribe ?? idle, () =>
+      documents?.read(filePanelId('file', worktree, path)),
+    ),
+  )
+  const text = useMemo(
+    () => live?.toString() ?? file.data?.text,
+    [live, file.data],
+  )
   const images = useMemo(() => {
     const paths = (text === undefined ? [] : localImagePaths(text))
       .map((written) => pathInWorktree(path, written))
@@ -68,7 +99,7 @@ export function MarkdownFile({
     [path, resolved],
   )
 
-  if (file.data === undefined && file.error)
+  if (text === undefined && file.error)
     return (
       <div className="flex h-full items-center justify-center bg-editor">
         <EmptyState icon={FileX} title={file.error.message} />
@@ -77,6 +108,8 @@ export function MarkdownFile({
   if (text === undefined) return <div className="h-full bg-editor" />
   return (
     <MarkdownPreview
+      initialTop={initial?.top}
+      onScroll={remember}
       text={text}
       resolveImage={resolveImage}
       remoteImages={remoteImages}

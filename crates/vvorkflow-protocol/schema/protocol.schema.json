@@ -3,6 +3,42 @@
   "title": "Protocol",
   "type": "object",
   "properties": {
+    "attribution": {
+      "type": "object",
+      "properties": {
+        "author": {
+          "type": "string"
+        },
+        "branch": {
+          "type": "string"
+        },
+        "commit": {
+          "description": "Empty for a line that has no commit.",
+          "type": "string"
+        },
+        "contains": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "summary": {
+          "type": "string"
+        },
+        "time": {
+          "type": "integer",
+          "format": "int64"
+        }
+      },
+      "required": [
+        "author",
+        "time",
+        "commit",
+        "summary",
+        "branch",
+        "contains"
+      ]
+    },
     "changed_path": {
       "description": "A path with a git status, relative to its worktree, with `/` between the\nnames. A folder that git reports as a whole, such as an ignored or an\nuntracked folder, ends with `/`.",
       "type": "object",
@@ -312,6 +348,25 @@
         }
       ]
     },
+    "file_list": {
+      "description": "The paths relative to one open worktree.",
+      "type": "object",
+      "properties": {
+        "paths": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "truncated": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "paths",
+        "truncated"
+      ]
+    },
     "file_range": {
       "description": "A part of a file, its size, and its revision.",
       "type": "object",
@@ -368,6 +423,138 @@
         "version"
       ]
     },
+    "git_blame": {
+      "type": "object",
+      "properties": {
+        "contents": {
+          "description": "Only send the live buffer if the editor has unsaved changes.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "line": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "path": {
+          "type": "string"
+        },
+        "version": {
+          "type": "string"
+        },
+        "worktree": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "worktree",
+        "path",
+        "line",
+        "version"
+      ]
+    },
+    "git_patch": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "string"
+        },
+        "staged": {
+          "type": "boolean"
+        },
+        "worktree": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "worktree",
+        "path",
+        "staged"
+      ]
+    },
+    "git_state": {
+      "description": "A snapshot of HEAD and the two columns of git status.",
+      "type": "object",
+      "properties": {
+        "branch": {
+          "type": "string"
+        },
+        "branches": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "changes": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "index": {
+                "type": "string"
+              },
+              "path": {
+                "type": "string"
+              },
+              "working": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "path",
+              "index",
+              "working"
+            ]
+          }
+        },
+        "head": {
+          "type": "string"
+        },
+        "revision": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "revision",
+        "branch",
+        "head",
+        "branches",
+        "changes"
+      ]
+    },
+    "git_update": {
+      "type": "object",
+      "properties": {
+        "action": {
+          "type": "string",
+          "enum": [
+            "stage",
+            "unstage",
+            "commit",
+            "createBranch",
+            "switchBranch"
+          ]
+        },
+        "expected": {
+          "type": "string"
+        },
+        "value": {
+          "description": "One path, a commit message, or a branch name.",
+          "type": "string"
+        },
+        "worktree": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "worktree",
+        "action",
+        "value",
+        "expected"
+      ]
+    },
     "hello": {
       "description": "Starts a connection with the protocol version of the client.",
       "type": "object",
@@ -414,7 +601,16 @@
     },
     "list_sessions": {
       "description": "Lists the terminal sessions.",
-      "type": "object"
+      "type": "object",
+      "properties": {
+        "watchEnds": {
+          "description": "Keep receiving session.ended for each listed session after detach.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        }
+      }
     },
     "open_folder": {
       "description": "Opens a folder: a git repository, or a plain folder.\nThe engine adds the folder, and each worktree of its repository, to the\nroots that later requests can reach (core value 6).",
@@ -440,6 +636,17 @@
       },
       "required": [
         "path"
+      ]
+    },
+    "patch": {
+      "type": "object",
+      "properties": {
+        "patch": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "patch"
       ]
     },
     "project": {
@@ -578,6 +785,82 @@
         "worktree",
         "from",
         "to"
+      ]
+    },
+    "replace_matches": {
+      "description": "Confirmed matches in a single snapshot of a file.",
+      "type": "object",
+      "properties": {
+        "count": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "expected": {
+          "type": "string"
+        },
+        "path": {
+          "type": "string"
+        },
+        "replacement": {
+          "type": "string"
+        },
+        "search": {
+          "description": "Finds text in the selected files of one open worktree.",
+          "type": "object",
+          "properties": {
+            "exclude": {
+              "type": "string",
+              "default": ""
+            },
+            "folder": {
+              "type": "string",
+              "default": ""
+            },
+            "include": {
+              "type": "string",
+              "default": ""
+            },
+            "includeIgnored": {
+              "type": "boolean",
+              "default": false
+            },
+            "matchCase": {
+              "description": "Whether the letter case counts.",
+              "type": "boolean"
+            },
+            "query": {
+              "description": "1 to 1,000 characters.",
+              "type": "string"
+            },
+            "regex": {
+              "description": "Whether the query is a regular expression of the Rust crate `regex`.",
+              "type": "boolean"
+            },
+            "wholeWord": {
+              "description": "Whether a match is a whole word.",
+              "type": "boolean"
+            },
+            "worktree": {
+              "description": "The absolute path of the worktree, as `folder.open` answered it.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "worktree",
+            "query",
+            "matchCase",
+            "wholeWord",
+            "regex"
+          ]
+        }
+      },
+      "required": [
+        "search",
+        "path",
+        "replacement",
+        "expected",
+        "count"
       ]
     },
     "repository": {
@@ -763,6 +1046,36 @@
           ]
         },
         {
+          "description": "Checks an entry for a local desktop action. Answers a [`ResolvedEntry`].",
+          "type": "object",
+          "properties": {
+            "method": {
+              "type": "string",
+              "const": "entry.resolve"
+            },
+            "params": {
+              "description": "An entry of an open worktree, or the worktree itself for an empty path.",
+              "type": "object",
+              "properties": {
+                "path": {
+                  "type": "string"
+                },
+                "worktree": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "worktree",
+                "path"
+              ]
+            }
+          },
+          "required": [
+            "method",
+            "params"
+          ]
+        },
+        {
           "description": "Answers each [`ChangedPath`] of the worktree.",
           "type": "object",
           "properties": {
@@ -781,6 +1094,153 @@
               },
               "required": [
                 "worktree"
+              ]
+            }
+          },
+          "required": [
+            "method",
+            "params"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "method": {
+              "type": "string",
+              "const": "git.state"
+            },
+            "params": {
+              "description": "Names an open worktree.",
+              "type": "object",
+              "properties": {
+                "worktree": {
+                  "description": "The absolute path of the worktree, as `folder.open` answered it.",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "worktree"
+              ]
+            }
+          },
+          "required": [
+            "method",
+            "params"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "method": {
+              "type": "string",
+              "const": "git.update"
+            },
+            "params": {
+              "type": "object",
+              "properties": {
+                "action": {
+                  "type": "string",
+                  "enum": [
+                    "stage",
+                    "unstage",
+                    "commit",
+                    "createBranch",
+                    "switchBranch"
+                  ]
+                },
+                "expected": {
+                  "type": "string"
+                },
+                "value": {
+                  "description": "One path, a commit message, or a branch name.",
+                  "type": "string"
+                },
+                "worktree": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "worktree",
+                "action",
+                "value",
+                "expected"
+              ]
+            }
+          },
+          "required": [
+            "method",
+            "params"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "method": {
+              "type": "string",
+              "const": "git.patch"
+            },
+            "params": {
+              "type": "object",
+              "properties": {
+                "path": {
+                  "type": "string"
+                },
+                "staged": {
+                  "type": "boolean"
+                },
+                "worktree": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "worktree",
+                "path",
+                "staged"
+              ]
+            }
+          },
+          "required": [
+            "method",
+            "params"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "method": {
+              "type": "string",
+              "const": "git.blame"
+            },
+            "params": {
+              "type": "object",
+              "properties": {
+                "contents": {
+                  "description": "Only send the live buffer if the editor has unsaved changes.",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "line": {
+                  "type": "integer",
+                  "format": "uint32",
+                  "minimum": 0
+                },
+                "path": {
+                  "type": "string"
+                },
+                "version": {
+                  "type": "string"
+                },
+                "worktree": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "worktree",
+                "path",
+                "line",
+                "version"
               ]
             }
           },
@@ -858,7 +1318,16 @@
             },
             "params": {
               "description": "Lists the terminal sessions.",
-              "type": "object"
+              "type": "object",
+              "properties": {
+                "watchEnds": {
+                  "description": "Keep receiving session.ended for each listed session after detach.",
+                  "type": [
+                    "boolean",
+                    "null"
+                  ]
+                }
+              }
             }
           },
           "required": [
@@ -1360,9 +1829,25 @@
               "const": "search.text"
             },
             "params": {
-              "description": "Finds a text in the files of an open worktree that git does not ignore.",
+              "description": "Finds text in the selected files of one open worktree.",
               "type": "object",
               "properties": {
+                "exclude": {
+                  "type": "string",
+                  "default": ""
+                },
+                "folder": {
+                  "type": "string",
+                  "default": ""
+                },
+                "include": {
+                  "type": "string",
+                  "default": ""
+                },
+                "includeIgnored": {
+                  "type": "boolean",
+                  "default": false
+                },
                 "matchCase": {
                   "description": "Whether the letter case counts.",
                   "type": "boolean"
@@ -1390,6 +1875,122 @@
                 "matchCase",
                 "wholeWord",
                 "regex"
+              ]
+            }
+          },
+          "required": [
+            "method",
+            "params"
+          ]
+        },
+        {
+          "description": "Lists the files for Quick Open.",
+          "type": "object",
+          "properties": {
+            "method": {
+              "type": "string",
+              "const": "search.files"
+            },
+            "params": {
+              "description": "Names an open worktree.",
+              "type": "object",
+              "properties": {
+                "worktree": {
+                  "description": "The absolute path of the worktree, as `folder.open` answered it.",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "worktree"
+              ]
+            }
+          },
+          "required": [
+            "method",
+            "params"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "method": {
+              "type": "string",
+              "const": "search.replace"
+            },
+            "params": {
+              "description": "Confirmed matches in a single snapshot of a file.",
+              "type": "object",
+              "properties": {
+                "count": {
+                  "type": "integer",
+                  "format": "uint32",
+                  "minimum": 0
+                },
+                "expected": {
+                  "type": "string"
+                },
+                "path": {
+                  "type": "string"
+                },
+                "replacement": {
+                  "type": "string"
+                },
+                "search": {
+                  "description": "Finds text in the selected files of one open worktree.",
+                  "type": "object",
+                  "properties": {
+                    "exclude": {
+                      "type": "string",
+                      "default": ""
+                    },
+                    "folder": {
+                      "type": "string",
+                      "default": ""
+                    },
+                    "include": {
+                      "type": "string",
+                      "default": ""
+                    },
+                    "includeIgnored": {
+                      "type": "boolean",
+                      "default": false
+                    },
+                    "matchCase": {
+                      "description": "Whether the letter case counts.",
+                      "type": "boolean"
+                    },
+                    "query": {
+                      "description": "1 to 1,000 characters.",
+                      "type": "string"
+                    },
+                    "regex": {
+                      "description": "Whether the query is a regular expression of the Rust crate `regex`.",
+                      "type": "boolean"
+                    },
+                    "wholeWord": {
+                      "description": "Whether a match is a whole word.",
+                      "type": "boolean"
+                    },
+                    "worktree": {
+                      "description": "The absolute path of the worktree, as `folder.open` answered it.",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "worktree",
+                    "query",
+                    "matchCase",
+                    "wholeWord",
+                    "regex"
+                  ]
+                }
+              },
+              "required": [
+                "search",
+                "path",
+                "replacement",
+                "expected",
+                "count"
               ]
             }
           },
@@ -1509,7 +2110,7 @@
                   "type": "string"
                 },
                 "state": {
-                  "description": "The state, which the engine keeps as it is: at most 1 MiB as JSON."
+                  "description": "The state, which the engine keeps as it is: at most 16 MiB as JSON."
                 }
               },
               "required": [
@@ -1577,6 +2178,42 @@
         "rows"
       ]
     },
+    "resolve_entry": {
+      "description": "An entry of an open worktree, or the worktree itself for an empty path.",
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "string"
+        },
+        "worktree": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "worktree",
+        "path"
+      ]
+    },
+    "resolved_entry": {
+      "description": "The absolute path and kind of the entry after the engine checked it.",
+      "type": "object",
+      "properties": {
+        "kind": {
+          "type": "string",
+          "enum": [
+            "file",
+            "folder"
+          ]
+        },
+        "path": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "path",
+        "kind"
+      ]
+    },
     "save_workspace_state": {
       "description": "Keeps the state of the tabs of a workspace.",
       "type": "object",
@@ -1586,7 +2223,7 @@
           "type": "string"
         },
         "state": {
-          "description": "The state, which the engine keeps as it is: at most 1 MiB as JSON."
+          "description": "The state, which the engine keeps as it is: at most 16 MiB as JSON."
         }
       },
       "required": [
@@ -1634,9 +2271,13 @@
                 "type": "integer",
                 "format": "uint32",
                 "minimum": 0
+              },
+              "version": {
+                "type": "string"
               }
             },
             "required": [
+              "version",
               "path",
               "line",
               "column",
@@ -1657,9 +2298,25 @@
       ]
     },
     "search_text": {
-      "description": "Finds a text in the files of an open worktree that git does not ignore.",
+      "description": "Finds text in the selected files of one open worktree.",
       "type": "object",
       "properties": {
+        "exclude": {
+          "type": "string",
+          "default": ""
+        },
+        "folder": {
+          "type": "string",
+          "default": ""
+        },
+        "include": {
+          "type": "string",
+          "default": ""
+        },
+        "includeIgnored": {
+          "type": "boolean",
+          "default": false
+        },
         "matchCase": {
           "description": "Whether the letter case counts.",
           "type": "boolean"
@@ -1996,7 +2653,15 @@
     "repository",
     "list_directory",
     "directory_entry",
+    "resolve_entry",
+    "resolved_entry",
     "read_status",
+    "git_state",
+    "git_update",
+    "git_patch",
+    "patch",
+    "git_blame",
+    "attribution",
     "changed_path",
     "create_session",
     "list_sessions",
@@ -2018,7 +2683,9 @@
     "rename_entry",
     "delete_entry",
     "worktree_ref",
+    "file_list",
     "search_text",
+    "replace_matches",
     "search_result",
     "open_workspace",
     "write_workspace",
@@ -2029,5 +2696,5 @@
     "save_workspace_state",
     "engine_error"
   ],
-  "x-protocol-version": 5
+  "x-protocol-version": 7
 }
