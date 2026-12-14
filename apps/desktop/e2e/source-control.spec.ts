@@ -44,11 +44,29 @@ test('Source Control separates staged changes and requires a confirmed commit an
   await dialog.getByRole('button', { name: 'Commit', exact: true }).click()
   await expect(side.getByText('No changes')).toBeVisible()
   await button('Branches on feat/terminal-tabs').click()
-  await side.getByLabel('Local branch').selectOption('demo')
+  await side.getByRole('button', { name: /Local branch/ }).click()
+  const branch = page.getByRole('combobox', { name: 'Local branch' })
+  await branch.fill('demo')
+  await branch.press('Enter')
+  await expect(dialog).not.toBeVisible()
   await button('Switch').click()
   await dialog.getByRole('button', { name: 'Switch branch' }).click()
   await expect(side.getByText('demo', { exact: true })).toBeVisible()
 })
+test('the Git worktree palette switches the Source Control view', async ({
+  page,
+}) => {
+  await page.goto(story)
+  await page.getByRole('tab', { name: 'Source Control' }).click()
+  const worktree = page.getByRole('button', { name: /Git worktree/ })
+  await worktree.press('Enter')
+  const filter = page.getByRole('combobox', { name: 'Git worktree' })
+  await filter.fill('vvorkflow.explorer')
+  await filter.press('Enter')
+  await expect(worktree).toHaveText('~/code/vvorkflow.explorer')
+  await expect(worktree).toBeFocused()
+})
+
 test('recent commits open read-only comparisons beside the editable file', async ({
   page,
 }) => {

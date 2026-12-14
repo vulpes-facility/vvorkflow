@@ -1,3 +1,4 @@
+import { ChoiceButton } from '../command-palette/command-palette'
 import { localKey } from '../../model/command-input'
 import { CaseSensitive, ChevronRight, Regex, WholeWord } from 'lucide-react'
 import { JournalContext } from '../../model/workspace-journal'
@@ -358,22 +359,19 @@ export function SearchView({
           }}
         >
           {(several || root) && (
-            <select
-              className="h-8 min-w-0 rounded-md border border-input bg-editor px-1"
-              aria-label="Search in"
+            <ChoiceButton
+              label="Search in"
               value={root}
-              onChange={(event) => {
+              choose={(path) => {
+                if (path === root) return
                 reset()
-                setRoot(event.target.value)
+                setRoot(path)
               }}
-            >
-              <option value="">All worktrees</option>
-              {worktrees.map((tree) => (
-                <option key={tree.path} value={tree.path}>
-                  {tree.path}
-                </option>
-              ))}
-            </select>
+              options={[
+                { id: '', name: 'All worktrees' },
+                ...worktrees.map(({ path }) => ({ id: path, name: path })),
+              ]}
+            />
           )}
           {(['folder', 'include', 'exclude'] as const).map((key) => (
             <label key={key} className="grid min-w-0 gap-1">

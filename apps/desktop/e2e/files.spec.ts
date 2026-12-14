@@ -421,6 +421,14 @@ test('a shortcut can be changed and reset without stealing Save', async ({
   await editor.press('Meta+,')
   const shortcut = page.getByRole('textbox', { name: 'Keyboard shortcut' })
   await expect(shortcut).toBeVisible()
+  const picker = page.getByRole('button', { name: /Shortcut command/ })
+  await picker.click()
+  const filter = page.getByRole('combobox', { name: 'Shortcut command' })
+  await filter.fill('language')
+  await filter.press('Enter')
+  await expect(picker).toHaveText('Change language mode')
+  await picker.click()
+  await page.getByRole('option', { name: 'Toggle Markdown preview' }).click()
   await shortcut.press('Meta+s')
   await expect(page.getByText(/reserved for/)).toBeVisible()
   await shortcut.press('Control+Shift+k')
@@ -441,6 +449,36 @@ test('a shortcut can be changed and reset without stealing Save', async ({
   await expect(preview).toBeVisible()
 })
 
+test('Change language mode opens a searchable palette and Escape keeps the current language', async ({
+  page,
+}) => {
+  const editor = await openScratch(page)
+  await editor.press('Meta+Shift+p')
+  const command = page.getByRole('combobox', { name: 'Command' })
+  await command.fill('change lang')
+  await command.press('Enter')
+  const mode = page.getByRole('combobox', { name: 'Language mode' })
+  await expect(mode).toBeFocused()
+  await mode.fill('no-such-language')
+  await expect(page.getByText('No matching options.')).toBeVisible()
+  await mode.press('Enter')
+  await expect(mode).toBeFocused()
+  await mode.fill('c++')
+  await expect(page.getByRole('option').first()).toHaveText('C++')
+  await mode.press('Escape')
+  await expect(editor).toBeFocused()
+  const language = page
+    .getByRole('contentinfo')
+    .getByRole('button', { name: /Markdown/ })
+  await language.click()
+  await mode.fill('ts')
+  await mode.press('Enter')
+  await expect(
+    page.getByRole('contentinfo').getByRole('button', { name: /TypeScript/ }),
+  ).toBeVisible()
+  await expect(editor).toBeFocused()
+})
+
 test('file associations and a manual language mode leave the draft intact', async ({
   page,
 }) => {
@@ -449,9 +487,15 @@ test('file associations and a manual language mode leave the draft intact', asyn
   await editor.press('Meta+a')
   await page.keyboard.insertText('const value = 7')
   await status.getByRole('button', { name: /Markdown/ }).click()
-  await page
-    .getByLabel('Language mode', { exact: true })
-    .selectOption('JavaScript')
+  const mode = page.getByRole('combobox', { name: 'Language mode' })
+  await expect(mode).toBeFocused()
+  await expect(
+    page.getByRole('option', { name: 'Automatic (Markdown)' }),
+  ).toHaveAttribute('aria-current', 'true')
+  await mode.fill('js')
+  await expect(page.getByRole('option').first()).toHaveText('JavaScript')
+  await mode.press('Enter')
+  await expect(editor).toBeFocused()
   await expect(
     editor
       .locator('span')
@@ -460,11 +504,16 @@ test('file associations and a manual language mode leave the draft intact', asyn
   ).toBeVisible()
   await editor.press('Meta+,')
   await page.getByLabel('File extension').fill('.md')
-  await page.getByLabel('Associated language').selectOption('Rust')
+  await page.getByRole('button', { name: /Associated language/ }).click()
+  await page.getByRole('combobox', { name: 'Associated language' }).fill('.rs')
+  await page.getByRole('option', { name: 'Rust', exact: true }).click()
   await page.getByRole('button', { name: 'Add association' }).click()
   await tab(page).click()
   await status.getByRole('button', { name: /JavaScript/ }).click()
-  await page.getByLabel('Language mode', { exact: true }).selectOption('')
+  await expect(
+    page.getByRole('option', { name: 'JavaScript', exact: true }),
+  ).toHaveAttribute('aria-current', 'true')
+  await page.getByRole('option', { name: 'Automatic (Rust)' }).click()
   await expect(status.getByRole('button', { name: /Rust/ })).toBeVisible()
   await expect(editor).toContainText('const value = 7')
   await expect(tab(page)).toHaveAccessibleDescription('Unsaved changes')

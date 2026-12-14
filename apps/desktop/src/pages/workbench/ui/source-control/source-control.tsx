@@ -1,3 +1,4 @@
+import { ChoiceButton } from '../command-palette/command-palette'
 import { useState } from 'react'
 import {
   GitBranch,
@@ -34,8 +35,6 @@ interface Props {
   dirty: (tree: string, path?: string) => boolean
   open: (tree: string, path: string, comparison?: string) => void
 }
-const selectClass =
-  'h-8 min-w-0 flex-1 rounded-md border border-input bg-editor px-1 text-ui focus-visible:outline-ring'
 export function SourceControl({ trees, active, ...props }: Props) {
   const [choice, select] = useState<string>()
   const selected =
@@ -46,18 +45,12 @@ export function SourceControl({ trees, active, ...props }: Props) {
   return (
     <div className="grid grid-cols-[minmax(0,1fr)] gap-2 px-3 py-2 text-ui">
       {trees.length > 1 && (
-        <select
-          className={selectClass}
-          aria-label="Git worktree"
+        <ChoiceButton
+          label="Git worktree"
           value={selected}
-          onChange={(e) => select(e.target.value)}
-        >
-          {trees.map((tree) => (
-            <option key={tree.path} value={tree.path}>
-              {tree.path}
-            </option>
-          ))}
-        </select>
+          choose={select}
+          options={trees.map(({ path }) => ({ id: path, name: path }))}
+        />
       )}
       <Changes key={selected} {...props} tree={selected} />
     </div>
@@ -229,19 +222,18 @@ function Changes({
               onChange={(e) => rename(e.target.value)}
             />
           ) : (
-            <select
-              aria-label="Local branch"
-              className={selectClass}
+            <ChoiceButton
+              label="Local branch"
               value={branch}
-              onChange={(e) => choose(e.target.value)}
-            >
-              <option value="">Select branch…</option>
-              {state.branches
-                .filter((b) => b !== state.branch)
-                .map((b) => (
-                  <option key={b}>{b}</option>
-                ))}
-            </select>
+              choose={choose}
+              className="flex-1"
+              options={[
+                { id: '', name: 'Select branch…' },
+                ...state.branches
+                  .filter((b) => b !== state.branch)
+                  .map((name) => ({ id: name, name })),
+              ]}
+            />
           )}
           <Button
             size="sm"

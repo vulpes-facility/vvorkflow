@@ -1,3 +1,4 @@
+import { ChoiceButton } from '../command-palette/command-palette'
 import { commandKey } from '../../model/command-input'
 import { useState } from 'react'
 import { formatShortcut, type Platform } from '@/shared/lib'
@@ -25,21 +26,18 @@ export function KeyboardSettings({
         Ctrl{platform === 'macos' ? ' or Command' : ''}. Changes apply
         immediately.
       </p>
-      <select
-        aria-label="Command"
-        className="h-8 max-w-full rounded-md border border-input bg-editor px-2 text-ui focus-visible:outline-ring"
+      <ChoiceButton
+        label="Shortcut command"
         value={id}
-        onChange={(event) => {
-          select(event.target.value)
+        choose={(code) => {
+          select(code)
           report('')
         }}
-      >
-        {Object.entries(bindings).map(([code, item]) => (
-          <option value={code} key={code}>
-            {item.name}
-          </option>
-        ))}
-      </select>
+        options={Object.entries(bindings).map(([id, item]) => ({
+          id,
+          name: item.name,
+        }))}
+      />
       <div className="flex flex-wrap gap-2">
         <input
           aria-label="Keyboard shortcut"

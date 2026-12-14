@@ -1,3 +1,4 @@
+import { ChoiceButton } from '../command-palette/command-palette'
 import type { Platform } from '@/shared/lib'
 import { LanguageSettings } from './languages'
 import { KeyboardSettings } from './keyboard-settings'
@@ -80,30 +81,27 @@ export function SettingsView({
   }
   const profileSelect = (
     id: string,
+    label: string,
     value: string | null,
     unset: string,
     onChange: (next: string | null) => void,
     describedBy?: string,
   ) => (
-    <select
+    <ChoiceButton
+      label={label}
       id={id}
       value={value ?? ''}
-      onChange={(event) => onChange(event.target.value || null)}
-      aria-describedby={describedBy}
-      className="h-8 w-full max-w-xs min-w-0 rounded-md border border-input bg-transparent px-2.5 text-ui text-foreground outline-none focus-visible:border-ring focus-visible:ring-1 focus-visible:ring-ring"
-    >
-      <option value="">{unset}</option>
-      {profiles.map((name) => (
-        <option key={name} value={name}>
-          {name}
-        </option>
-      ))}
-      {value !== null && !profiles.includes(value) && (
-        // A kept profile that this engine does not have stays visible, so
-        // that the control shows the setting.
-        <option value={value}>{`${value} (not on this engine)`}</option>
-      )}
-    </select>
+      choose={(next) => onChange(next || null)}
+      describedBy={describedBy}
+      className="w-full max-w-xs"
+      options={[
+        { id: '', name: unset },
+        ...profiles.map((name) => ({ id: name, name })),
+        ...(value !== null && !profiles.includes(value)
+          ? [{ id: value, name: value + ' (not on this engine)' }]
+          : []),
+      ]}
+    />
   )
   const defaultLabel = defaultProfile
     ? `Default (${defaultProfile})`
@@ -190,6 +188,7 @@ export function SettingsView({
             </p>
             {profileSelect(
               ids.profile,
+              'Terminal profile',
               profile,
               defaultLabel,
               (next) => void change({ ...settings, terminalProfile: next }),
@@ -210,6 +209,7 @@ export function SettingsView({
               </label>
               {profileSelect(
                 ids.profile,
+                'App',
                 profile,
                 defaultLabel,
                 (next) => void change({ ...settings, terminalProfile: next }),
@@ -221,6 +221,7 @@ export function SettingsView({
                   control={(id) =>
                     profileSelect(
                       id,
+                      layer.label,
                       layer.terminalProfile,
                       'Not set',
                       (next) => void changeLayer(layer, next),
@@ -240,30 +241,28 @@ export function SettingsView({
               The app that Open in external terminal uses. Default is the
               terminal app that the operating system names.
             </p>
-            <select
+            <ChoiceButton
+              label="External terminal"
               id={ids.app}
               value={app ?? ''}
-              onChange={(event) =>
-                void change({
-                  ...settings,
-                  externalTerminal: event.target.value || null,
-                })
+              choose={(next) =>
+                void change({ ...settings, externalTerminal: next || null })
               }
-              aria-describedby={ids.appHint}
-              className="h-8 w-full max-w-xs min-w-0 rounded-md border border-input bg-transparent px-2.5 text-ui text-foreground outline-none focus-visible:border-ring focus-visible:ring-1 focus-visible:ring-ring"
-            >
-              <option value="">
-                {defaultApp ? `Default (${defaultApp.name})` : 'Default'}
-              </option>
-              {terminalApps.map((candidate) => (
-                <option key={candidate.id} value={candidate.id}>
-                  {candidate.name}
-                </option>
-              ))}
-              {missingApp && (
-                <option value={app}>{`${app} (not on this computer)`}</option>
-              )}
-            </select>
+              describedBy={ids.appHint}
+              className="w-full max-w-xs"
+              options={[
+                {
+                  id: '',
+                  name: defaultApp
+                    ? 'Default (' + defaultApp.name + ')'
+                    : 'Default',
+                },
+                ...terminalApps.map(({ id, name }) => ({ id, name })),
+                ...(missingApp && app
+                  ? [{ id: app, name: app + ' (not on this computer)' }]
+                  : []),
+              ]}
+            />
           </div>
         )}
         <LanguageSettings

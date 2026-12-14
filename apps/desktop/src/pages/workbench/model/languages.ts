@@ -8,6 +8,18 @@ export const modes = [
     languages.map((mode) => mode.name).sort((a, b) => a.localeCompare(b)),
   ),
 ]
+export const languageChoices = modes.map((name) => {
+  const mode = languages.find((item) => item.name === name)
+  return {
+    id: name,
+    name,
+    aliases: mode && [
+      ...mode.alias,
+      ...mode.extensions.flatMap((ext) => [ext, '.' + ext]),
+    ],
+  }
+})
+
 export function languageOf(
   path: string,
   associations: Record<string, string> = {},

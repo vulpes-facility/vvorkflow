@@ -1,10 +1,17 @@
+import { Check, ChevronDown } from 'lucide-react'
 import { useQueries } from '@tanstack/react-query'
 import { matchFiles } from '../../model/quick-open'
 import type { ExplorerSource } from '../../model/explorer'
 import { localKey } from '../../model/command-input'
-import { useEffect, useId, useRef, useState } from 'react'
+import { useCallback, useEffect, useId, useRef, useState } from 'react'
 import { cn, type Platform } from '@/shared/lib'
-import { Dialog, DialogContent, DialogTitle, Shortcut } from '@/shared/ui'
+import {
+  Button,
+  Dialog,
+  DialogContent,
+  DialogTitle,
+  Shortcut,
+} from '@/shared/ui'
 import { matchCommands, type Command } from '../../model/commands'
 
 interface FilePicker {
@@ -14,12 +21,89 @@ interface FilePicker {
   open: (worktree: string, path: string) => void
 }
 
+interface Choice {
+  id: string
+  name: string
+  aliases?: readonly string[]
+}
+
+interface Choices {
+  label: string
+  value: string
+  options: Choice[]
+  choose: (id: string) => void
+}
+
+export type PaletteSource =
+  | { commands: Command[]; platform: Platform }
+  | { files: FilePicker }
+  | { choices: Choices }
+
 interface CommandPaletteProps {
-  open: boolean
-  onOpenChange: (open: boolean) => void
-  files?: FilePicker
-  commands: Command[]
-  platform: Platform
+  source?: PaletteSource
+  onClose: () => void
+}
+
+/** The standard trigger for a single choice in a view or a form. */
+export function ChoiceButton({
+  id,
+  describedBy,
+  className,
+  ...choices
+}: Choices & {
+  id?: string
+  describedBy?: string
+  className?: string
+}) {
+  const [open, setOpen] = useState(false)
+  const name =
+    choices.options.find((option) => option.id === choices.value)?.name ??
+    choices.value
+  return (
+    <>
+      <Button
+        id={id}
+        type="button"
+        variant="outline"
+        aria-haspopup="dialog"
+        aria-expanded={open}
+        aria-label={choices.label + ' ' + name}
+        aria-describedby={describedBy}
+        className={cn(
+          'min-w-0 justify-between bg-editor text-ui font-normal',
+          className,
+        )}
+        onClick={() => setOpen(true)}
+      >
+        <span className="truncate" title={name}>
+          {name}
+        </span>
+        <ChevronDown aria-hidden />
+      </Button>
+      <CommandPalette
+        source={open ? { choices } : undefined}
+        onClose={() => setOpen(false)}
+      />
+    </>
+  )
+}
+
+function matchChoices({ options, choose }: Choices, text: string): Command[] {
+  const query = text.trim().toLowerCase()
+  const words = query.split(/\s+/)
+  const exact: Choice[] = []
+  const matches: Choice[] = []
+  for (const option of options) {
+    const name = option.name.toLowerCase()
+    if (query && (name === query || option.aliases?.includes(query)))
+      exact.push(option)
+    else if (words.every((word) => name.includes(word))) matches.push(option)
+  }
+  return [...exact, ...matches].map(({ id, name }) => ({
+    id,
+    name,
+    run: () => choose(id),
+  }))
 }
 
 /**
@@ -28,23 +112,27 @@ interface CommandPaletteProps {
  * combobox and the active command as its active descendant. Enter runs the
  * active command after the palette closes.
  */
-export function CommandPalette({
-  open,
-  onOpenChange,
-  commands,
-  files,
-  platform,
-}: CommandPaletteProps) {
+export function CommandPalette({ source, onClose }: CommandPaletteProps) {
   // The element that had the focus before the palette took it.
-  const [before, setBefore] = useState<HTMLElement | null>(null)
+  const before = useRef<HTMLElement | null>(null)
+  const remember = useCallback((element: HTMLElement) => {
+    before.current = element
+  }, [])
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
+    <Dialog
+      open={!!source}
+      onOpenChange={(open) => {
+        if (!open) onClose()
+      }}
+    >
       <DialogContent
         showCloseButton={false}
         className="top-[12%] translate-y-0 gap-0 p-0 sm:max-w-lg"
         finalFocus={() => {
           // As Base UI does for `true`, a focus that a command moved out of
           // the palette stays there.
+          const target = before.current
+          before.current = null
           const active = document.activeElement
           if (
             active instanceof HTMLElement &&
@@ -53,21 +141,26 @@ export function CommandPalette({
             !active.closest('[data-slot="dialog-content"][data-closed]')
           )
             return false
-          return before?.isConnected ? before : true
+          return target?.isConnected ? target : true
         }}
       >
-        {open && (
+        {source && (
           <Palette
-            files={files}
-            commands={commands}
-            platform={platform}
-            onFocus={setBefore}
+            key={
+              'choices' in source
+                ? source.choices.label
+                : 'files' in source
+                  ? 'files'
+                  : 'commands'
+            }
+            source={source}
+            onFocus={remember}
             onRun={(command) => {
-              onOpenChange(false)
-              // The command runs after the palette gave the focus back, so
-              // that a dialog of the command keeps its own focus.
-              if (files) command.run()
-              else setTimeout(command.run, 0)
+              onClose()
+              // Dispatch a window command after React closes this dialog.
+              // The command can open the palette again with a list of choices.
+              if ('commands' in source) setTimeout(command.run, 0)
+              else command.run()
             }}
           />
         )}
@@ -77,21 +170,25 @@ export function CommandPalette({
 }
 
 function Palette({
-  commands,
-  files,
-  platform,
+  source,
   onFocus,
   onRun,
 }: {
-  files?: FilePicker
-  commands: Command[]
-  platform: Platform
-  /** Called with the element that had the focus before the combobox took it. */
-  onFocus: (before: HTMLElement | null) => void
+  source: PaletteSource
+  onFocus: (before: HTMLElement) => void
   onRun: (command: Command) => void
 }) {
   const [text, setText] = useState('')
-  const [active, setActive] = useState(0)
+  const files = 'files' in source ? source.files : undefined
+  const choices = 'choices' in source ? source.choices : undefined
+  const [active, setActive] = useState(() =>
+    choices
+      ? Math.max(
+          0,
+          choices.options.findIndex((option) => option.id === choices.value),
+        )
+      : 0,
+  )
   const list = useId()
   const optionId = (index: number) => `${list}-${index}`
   const lists = useQueries({
@@ -109,23 +206,26 @@ function Palette({
       (lists.some((item) => item.data?.truncated)
         ? 'File limit reached. Some paths are omitted.'
         : ''))
-  const shown: (Command & { detail?: string })[] = files
-    ? matchFiles(
-        lists.flatMap((item) => (item.data ? [item.data] : [])),
-        text,
-      ).map(({ worktree, path }) => ({
-        id: worktree + '\0' + path,
-        name: path.split('/').at(-1)!,
-        detail: [
-          files.worktrees.length > 1 ? worktree : '',
-          path.split('/').slice(0, -1).join('/'),
-        ]
-          .filter(Boolean)
-          .join('/'),
-        run: () => files.open(worktree, path),
-      }))
-    : matchCommands(commands, text)
-  const title = files ? 'Quick Open' : 'Commands'
+  const shown: (Command & { detail?: string })[] =
+    'files' in source
+      ? matchFiles(
+          lists.flatMap((item) => (item.data ? [item.data] : [])),
+          text,
+        ).map(({ worktree, path }) => ({
+          id: worktree + '\0' + path,
+          name: path.split('/').at(-1)!,
+          detail: [
+            source.files.worktrees.length > 1 ? worktree : '',
+            path.split('/').slice(0, -1).join('/'),
+          ]
+            .filter(Boolean)
+            .join('/'),
+          run: () => source.files.open(worktree, path),
+        }))
+      : 'choices' in source
+        ? matchChoices(source.choices, text)
+        : matchCommands(source.commands, text)
+  const title = choices?.label ?? (files ? 'Quick Open' : 'Commands')
   const current = Math.min(active, shown.length - 1)
   const input = useRef<HTMLInputElement>(null)
 
@@ -137,7 +237,14 @@ function Palette({
   // element before for `finalFocus`.
   useEffect(() => {
     const active = document.activeElement
-    onFocus(active instanceof HTMLElement ? active : null)
+    // A command can reopen this palette for a choice before the closing
+    // dialog has returned focus. Keep the original control across that step.
+    if (
+      active instanceof HTMLElement &&
+      active !== document.body &&
+      !active.closest('[data-slot="dialog-content"]')
+    )
+      onFocus(active)
     input.current?.focus()
   }, [onFocus])
 
@@ -154,18 +261,26 @@ function Palette({
       <input
         ref={input}
         role="combobox"
-        aria-label={files ? 'File name or path' : 'Command'}
+        aria-label={choices?.label ?? (files ? 'File name or path' : 'Command')}
         aria-expanded
         aria-controls={list}
         aria-autocomplete="list"
         aria-activedescendant={current >= 0 ? optionId(current) : undefined}
-        placeholder={files ? 'Find a file by name or path' : 'Type a command'}
+        placeholder={
+          choices
+            ? choices.label + '…'
+            : files
+              ? 'Find a file by name or path'
+              : 'Type a command'
+        }
         value={text}
         onChange={(event) => {
           setText(event.target.value)
           setActive(0)
         }}
         onKeyDown={(event) => {
+          // Portals still bubble to the enclosing form or Search view.
+          if (event.key === 'Enter') event.stopPropagation()
           if (!localKey(event.nativeEvent)) return
           const count = shown.length
           if (event.key === 'ArrowDown' && count > 0) {
@@ -197,6 +312,7 @@ function Palette({
             role="option"
             title={command.detail}
             aria-selected={index === current}
+            aria-current={choices?.value === command.id || undefined}
             onPointerMove={() => setActive(index)}
             onClick={() => onRun(command)}
             className={cn(
@@ -210,8 +326,11 @@ function Palette({
                 <bdi>{command.detail}</bdi>
               </span>
             )}
-            {command.shortcut && (
-              <Shortcut keys={command.shortcut} platform={platform} />
+            {choices?.value === command.id && (
+              <Check className="size-4" aria-hidden />
+            )}
+            {command.shortcut && 'platform' in source && (
+              <Shortcut keys={command.shortcut} platform={source.platform} />
             )}
           </li>
         ))}
@@ -223,7 +342,11 @@ function Palette({
       )}
       {!notice && shown.length === 0 && (
         <p role="status" className="px-3 pb-3 text-xs text-muted-foreground">
-          {files ? 'No matching files.' : 'No command has this name.'}
+          {choices
+            ? 'No matching options.'
+            : files
+              ? 'No matching files.'
+              : 'No command has this name.'}
         </p>
       )}
     </>

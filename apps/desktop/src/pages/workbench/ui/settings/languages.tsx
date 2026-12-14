@@ -1,33 +1,11 @@
 import { useState } from 'react'
 import { Button } from '@/shared/ui'
-import { modes, plain } from '../../model/languages'
+import { ChoiceButton } from '../command-palette/command-palette'
+import { languageChoices, plain } from '../../model/languages'
 
 const control =
   'h-8 min-w-0 rounded-md border border-input bg-editor px-2 text-ui focus-visible:outline-ring'
 
-export function LanguagePicker({
-  value,
-  choose,
-  automatic,
-}: {
-  value: string
-  choose: (value: string) => void
-  automatic?: string
-}) {
-  return (
-    <select
-      aria-label={automatic ? 'Language mode' : 'Associated language'}
-      className={control}
-      value={value}
-      onChange={(event) => choose(event.target.value)}
-    >
-      {automatic && <option value="">Automatic ({automatic})</option>}
-      {modes.map((name) => (
-        <option key={name}>{name}</option>
-      ))}
-    </select>
-  )
-}
 export function LanguageSettings({
   rules = {},
   save,
@@ -67,7 +45,12 @@ export function LanguageSettings({
           value={suffix}
           onChange={(event) => edit(event.target.value)}
         />
-        <LanguagePicker value={language} choose={pick} />
+        <ChoiceButton
+          label="Associated language"
+          options={languageChoices}
+          value={language}
+          choose={pick}
+        />
         <Button size="sm" variant="outline" disabled={!valid} type="submit">
           {Object.hasOwn(rules, ext) ? 'Update' : 'Add association'}
         </Button>

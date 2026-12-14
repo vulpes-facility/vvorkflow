@@ -101,7 +101,11 @@ The shell follows value 5 of the [core values](../core-values.md).
 6. A question to the user, such as the name of a new project, is a modal dialog over a scrim (`--scrim`).\
    The dialog keeps the focus and its keys: the shortcuts of the window do nothing while the focus is in a dialog (`isDialogKey`).\
    Escape closes it, and the focus goes back to the control that opened it.\
-   A dialog starts empty each time it opens.
+   A dialog starts empty each time it opens.\
+   A control that opens a list for a single choice SHOULD use the command palette (`ChoiceButton`).\
+   The palette MUST mark the current value separately from the option under the keyboard cursor.\
+   Filtering and moving through options MUST NOT change the value.\
+   Escape MUST cancel the choice and return focus to the control that opened the palette.
 7. Do not write a description under a title, an item, or an empty state.\
    The name, the icon, and the data, such as a path, are sufficient.\
    An error shows as a warning icon, with its message in a tooltip on hover and on keyboard focus, and in an alert for assistive technology.\

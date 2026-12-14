@@ -770,6 +770,13 @@ The engine MUST check the worktree boundary and the expected file revision indep
 3. The text of the combobox filters the commands: each word of the text is the start of a word of the name of the command.\
    The arrow keys move in the list, Enter runs the command, and Escape closes the palette and gives the focus back.
 4. The palette follows the combobox pattern of the WAI-ARIA Authoring Practices, with `aria-activedescendant`, and the focus stays in the combobox.
+5. The workbench SHOULD use this palette for lists of choices.\
+   The language mode, file associations, keyboard shortcut commands, terminal profiles, external terminal apps, Git worktrees, local branches and search scopes use it.\
+   Selecting a branch MUST NOT switch branches until the user confirms the switch.
+6. The language indicator in the status bar and **Change language mode** open the same list for the active editor.\
+   The user can search for a language by name, alias or extension.\
+   **Automatic** shows the language from file associations or the filename.\
+   Selecting a language MUST preserve edits and return focus to the editor.
 
 ### Menus
 
