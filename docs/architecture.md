@@ -271,6 +271,7 @@ app core ──► engine of its own version: projects, files, watches, workspac
    The engine of each version has its own endpoint, so the engines of two versions can run at the same time.\
    The engine of the version of the app does each request, except a request for a session of another engine.
 2. The version in the names of an engine is the version of its release, which release-please writes to the configuration of Tauri; the build script of `vvorkflow-server` reads it, so the engine and the app core of one release have the same version.\
+   A debug build adds `-d<protocol>` to the endpoint name so that it can coexist with an installed release of the same version.\
    An engine from before this rule uses `engine.lock`, `engine.sock`, and `engine.pipe`, with protocol 4 or earlier, and the app finds it as it finds the engines of the other versions.
 3. Each time the web UI lists the sessions, the app core looks for the endpoints of the other versions in the folder of the engine, and connects to each new one that answers.\
    It says `hello` with its own protocol version.\
@@ -887,7 +888,7 @@ A setting changes each one.
 | M13 Editor languages   | Language detection, manual selection and file associations.                                                                                                   | Done    |
 | M14 PDF                | Read PDF files in a tab with navigation, zoom and text search.                                                                                                | Done    |
 | M15 Office             | View presentations, documents and spreadsheets in read-only tabs.                                                                                             | Done    |
-| M16 Quick Open         | Find and open a file by name or path in the current workspace.                                                                                                | Planned |
+| M16 Quick Open         | Find and open a file by name or path in the current workspace.                                                                                                | Done    |
 | M17 Advanced search    | Filter files, search across lines and replace confirmed matches.                                                                                              | Planned |
 | M18 Source Control     | Manage local changes, commits and branches. Show line attribution in the editor.                                                                              | Planned |
 

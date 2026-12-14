@@ -13,6 +13,7 @@ import {
   openFolder,
   readStatus,
   renameEntry,
+  searchFiles,
   searchText,
   writeFile,
   type Repository,
@@ -34,6 +35,7 @@ const engineSource: ExplorerSource = {
   createDirectory,
   renameEntry,
   deleteEntry,
+  searchFiles,
   searchText,
 }
 

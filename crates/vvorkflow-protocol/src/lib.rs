@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 
 /// The version of this protocol. It changes at each change that an older
 /// client or engine cannot read, also a new method.
-pub const PROTOCOL_VERSION: u32 = 6;
+pub const PROTOCOL_VERSION: u32 = 7;
 
 /// The first protocol version whose session requests, frames, and session
 /// events keep their shape in each later version, so that an app can use the
@@ -102,6 +102,9 @@ pub enum Request {
     /// Finds a text in the files of a worktree. Answers a [`SearchResult`].
     #[serde(rename = "search.text")]
     SearchText(SearchText),
+    /// Lists the files for Quick Open.
+    #[serde(rename = "search.files")]
+    SearchFiles(WorktreeRef),
     /// Opens a workspace: a workspace file or a folder. Answers its
     /// [`Workspace`], and makes it the first of the recent workspaces.
     #[serde(rename = "workspace.open")]
@@ -166,6 +169,7 @@ pub enum Response {
     Version(FileVersion),
     Range(FileRange),
     Search(SearchResult),
+    Files(FileList),
     Workspace(Workspace),
     RecentWorkspaces(Vec<RecentWorkspace>),
     Done(Done),
@@ -736,6 +740,13 @@ pub struct RenameEntry {
     pub to: String,
 }
 
+/// The paths relative to one open worktree.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct FileList {
+    pub paths: Vec<String>,
+    pub truncated: bool,
+}
+
 /// Finds a text in the files of an open worktree that git does not ignore.
 #[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
@@ -875,6 +886,7 @@ pub fn schema() -> schemars::Schema {
         rename_entry: RenameEntry,
         delete_entry: DeleteEntry,
         worktree_ref: WorktreeRef,
+        file_list: FileList,
         search_text: SearchText,
         search_result: SearchResult,
         open_workspace: OpenWorkspace,

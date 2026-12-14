@@ -65,8 +65,8 @@ These actions are available only with the local engine.
 ## Remote engine
 
 The engine can run headless on a remote machine with [remote access](docs/architecture.md#remote-access) enabled.\
-The app and the remote engine MUST use the same protocol version (currently 6).\
-When you update from protocol 5, rebuild the remote engine from the same release as the app.
+The app and the remote engine MUST use the same protocol version (currently 7).\
+When you update from protocol 6 or earlier, rebuild the remote engine from the same release as the app.
 
 Run these commands on the remote machine.
 

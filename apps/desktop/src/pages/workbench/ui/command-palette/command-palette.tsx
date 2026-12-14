@@ -1,12 +1,23 @@
+import { useQueries } from '@tanstack/react-query'
+import { matchFiles } from '../../model/quick-open'
+import type { ExplorerSource } from '../../model/explorer'
 import { localKey } from '../../model/command-input'
 import { useEffect, useId, useRef, useState } from 'react'
 import { cn, type Platform } from '@/shared/lib'
 import { Dialog, DialogContent, DialogTitle, Shortcut } from '@/shared/ui'
 import { matchCommands, type Command } from '../../model/commands'
 
+interface FilePicker {
+  source: string
+  worktrees: string[]
+  list: NonNullable<ExplorerSource['searchFiles']>
+  open: (worktree: string, path: string) => void
+}
+
 interface CommandPaletteProps {
   open: boolean
   onOpenChange: (open: boolean) => void
+  files?: FilePicker
   commands: Command[]
   platform: Platform
 }
@@ -21,6 +32,7 @@ export function CommandPalette({
   open,
   onOpenChange,
   commands,
+  files,
   platform,
 }: CommandPaletteProps) {
   // The element that had the focus before the palette took it.
@@ -46,6 +58,7 @@ export function CommandPalette({
       >
         {open && (
           <Palette
+            files={files}
             commands={commands}
             platform={platform}
             onFocus={setBefore}
@@ -53,7 +66,8 @@ export function CommandPalette({
               onOpenChange(false)
               // The command runs after the palette gave the focus back, so
               // that a dialog of the command keeps its own focus.
-              setTimeout(command.run, 0)
+              if (files) command.run()
+              else setTimeout(command.run, 0)
             }}
           />
         )}
@@ -64,10 +78,12 @@ export function CommandPalette({
 
 function Palette({
   commands,
+  files,
   platform,
   onFocus,
   onRun,
 }: {
+  files?: FilePicker
   commands: Command[]
   platform: Platform
   /** Called with the element that had the focus before the combobox took it. */
@@ -78,7 +94,33 @@ function Palette({
   const [active, setActive] = useState(0)
   const list = useId()
   const optionId = (index: number) => `${list}-${index}`
-  const shown = matchCommands(commands, text)
+  const lists = useQueries({
+    queries: (files?.worktrees ?? []).map((worktree) => ({
+      queryKey: ['quick-open', files?.source, worktree],
+      queryFn: async () => ({ worktree, ...(await files!.list(worktree)) }),
+      gcTime: 0,
+      retry: false,
+      refetchOnWindowFocus: false,
+    })),
+  })
+  const notice = lists.some((item) => item.isPending)
+    ? 'Finding files…'
+    : (lists.find((item) => item.error)?.error?.message ??
+      (lists.some((item) => item.data?.truncated)
+        ? 'File limit reached. Some paths are omitted.'
+        : ''))
+  const shown: (Command & { detail?: string })[] = files
+    ? matchFiles(
+        lists.flatMap((item) => (item.data ? [item.data] : [])),
+        text,
+      ).map(({ worktree, path }) => ({
+        id: worktree + '\0' + path,
+        name: path.split('/').at(-1)!,
+        detail: files.worktrees.length > 1 ? worktree + '/' + path : path,
+        run: () => files.open(worktree, path),
+      }))
+    : matchCommands(commands, text)
+  const title = files ? 'Quick Open' : 'Commands'
   const current = Math.min(active, shown.length - 1)
   const input = useRef<HTMLInputElement>(null)
 
@@ -103,16 +145,16 @@ function Palette({
 
   return (
     <>
-      <DialogTitle className="sr-only">Commands</DialogTitle>
+      <DialogTitle className="sr-only">{title}</DialogTitle>
       <input
         ref={input}
         role="combobox"
-        aria-label="Command"
+        aria-label={files ? 'File name or path' : 'Command'}
         aria-expanded
         aria-controls={list}
         aria-autocomplete="list"
         aria-activedescendant={current >= 0 ? optionId(current) : undefined}
-        placeholder="Type a command"
+        placeholder={files ? 'Find a file by name or path' : 'Type a command'}
         value={text}
         onChange={(event) => {
           setText(event.target.value)
@@ -140,7 +182,7 @@ function Palette({
       <ul
         role="listbox"
         id={list}
-        aria-label="Commands"
+        aria-label={title}
         className="max-h-80 overflow-y-auto p-1"
       >
         {shown.map((command, index) => (
@@ -148,6 +190,7 @@ function Palette({
             key={command.id}
             id={optionId(index)}
             role="option"
+            title={command.detail}
             aria-selected={index === current}
             onPointerMove={() => setActive(index)}
             onClick={() => onRun(command)}
@@ -157,15 +200,25 @@ function Palette({
             )}
           >
             <span className="min-w-0 flex-1 truncate">{command.name}</span>
+            {command.detail && (
+              <span dir="rtl" className="max-w-3/5 truncate text-xs opacity-80">
+                <bdi>{command.detail}</bdi>
+              </span>
+            )}
             {command.shortcut && (
               <Shortcut keys={command.shortcut} platform={platform} />
             )}
           </li>
         ))}
       </ul>
-      {shown.length === 0 && (
+      {notice && (
+        <p role="status" className="px-3 pb-3 text-xs">
+          {notice}
+        </p>
+      )}
+      {!notice && shown.length === 0 && (
         <p role="status" className="px-3 pb-3 text-xs text-muted-foreground">
-          No command has this name.
+          {files ? 'No matching files.' : 'No command has this name.'}
         </p>
       )}
     </>

@@ -12,6 +12,7 @@ export const bindings: Record<string, { name: string; key?: string }> = {
   'new-browser-tab': { name: 'New browser tab' },
   engines: { name: 'Engines' },
   settings: { name: 'Settings', key: 'mod+,' },
+  'quick-open': { name: 'Quick Open', key: 'mod+p' },
   'command-palette': { name: 'Command palette', key: 'mod+shift+p' },
 }
 

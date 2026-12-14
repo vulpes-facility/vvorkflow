@@ -546,3 +546,28 @@ test('Office conversion requires an explicit request and keeps the view across t
     'Page 2',
   )
 })
+
+for (const [platform, mod] of [
+  ['macos', 'Meta'],
+  ['linux', 'Control'],
+] as const)
+  test(
+    'Quick Open finds files and leaves the command palette separate on ' +
+      platform,
+    async ({ page }) => {
+      await page.goto(story + '&args=platform:' + platform)
+      await page.getByRole('treeitem', { name: /^scratch\.md/ }).focus()
+      await page.keyboard.press(mod + '+p')
+      const input = page.getByRole('combobox', { name: 'File name or path' })
+      await input.fill('sctmd')
+      await expect(
+        page.getByRole('option', { name: /scratch\.md/ }),
+      ).toBeVisible()
+      await input.press('Enter')
+      await expect(tab(page)).toBeVisible()
+      await page.keyboard.press(mod + '+Shift+p')
+      await expect(
+        page.getByRole('combobox', { name: 'Command' }),
+      ).toBeFocused()
+    },
+  )

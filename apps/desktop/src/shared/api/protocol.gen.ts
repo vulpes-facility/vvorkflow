@@ -275,6 +275,9 @@ export const protocol = z.object({
     .describe(
       'A message that the engine sends without a request, to the clients that\nwatch its subject, as a text frame. The app core also sends\n`connection.closed` to the web UI; the engine never sends it.',
     ),
+  file_list: z
+    .object({ paths: z.array(z.string()), truncated: z.boolean() })
+    .describe('The paths relative to one open worktree.'),
   file_range: z
     .object({
       data: z
@@ -1054,6 +1057,20 @@ export const protocol = z.object({
           .describe(
             'Finds a text in the files of a worktree. Answers a [`SearchResult`].',
           ),
+        z
+          .object({
+            method: z.literal('search.files'),
+            params: z
+              .object({
+                worktree: z
+                  .string()
+                  .describe(
+                    'The absolute path of the worktree, as `folder.open` answered it.',
+                  ),
+              })
+              .describe('Names an open worktree.'),
+          })
+          .describe('Lists the files for Quick Open.'),
         z
           .object({
             method: z.literal('workspace.open'),

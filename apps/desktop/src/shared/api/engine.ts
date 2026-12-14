@@ -7,7 +7,7 @@ import { protocol } from './protocol.gen.ts'
 const types = protocol.shape
 
 /** The protocol version of this client, which `hello` sends to the engine. */
-export const PROTOCOL_VERSION = 6
+export const PROTOCOL_VERSION = 7
 
 /**
  * The params and the value of each method of the engine. The generator types
@@ -60,6 +60,7 @@ export const methods = {
   },
   'worktree.watch': { params: types.worktree_ref, result: types.done },
   'worktree.unwatch': { params: types.worktree_ref, result: types.done },
+  'search.files': { params: types.worktree_ref, result: types.file_list },
   'search.text': { params: types.search_text, result: types.search_result },
   'workspace.open': { params: types.open_workspace, result: types.workspace },
   'workspace.write': { params: types.write_workspace, result: types.workspace },
@@ -511,6 +512,10 @@ export async function deleteEntry(
  */
 /** The matches of a search, and whether the engine stopped at its limit. */
 export type SearchResult = z.infer<typeof types.search_result>
+
+export function searchFiles(worktree: string) {
+  return request('search.files', { worktree })
+}
 
 /**
  * Finds a text in the files of an open worktree that git does not ignore.

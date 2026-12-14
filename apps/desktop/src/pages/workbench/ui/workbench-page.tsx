@@ -224,6 +224,14 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
   const [updateProblem, setUpdateProblem] = useState<string>()
   const editor = useRef<DockviewApi | undefined>(undefined)
   const [documents] = useState(() => new LiveDocuments())
+  const [quickOpen, setQuickOpen] = useState(false)
+  const worktrees = [
+    ...new Set(
+      repositories?.flatMap((repo) => repo.worktrees.map((tree) => tree.path)),
+    ),
+  ]
+  const listFiles =
+    props.files && worktrees.length ? props.explorer?.searchFiles : undefined
   const [paletteOpen, setPaletteOpen] = useState(false)
   const [active, setActive] = useState<{
     panel: IDockviewPanel
@@ -288,6 +296,12 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
               showPreview(active?.dock, markdown.worktree, markdown.path, true)
           }
         : undefined,
+    ),
+    ...command(
+      'quick-open',
+      'Quick Open',
+      listFiles && (() => setQuickOpen(true)),
+      'mod+p',
     ),
     ...command('new-project', 'New project…', onNewProject, 'mod+n'),
     ...command('open-folder', 'Open folder…', onOpenFolder, 'mod+o'),
@@ -992,6 +1006,26 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
                     title="New project"
                     action="Create"
                     onSubmit={onCreateProject}
+                  />
+                )}
+                {listFiles && (
+                  <CommandPalette
+                    key={workspace?.key}
+                    open={quickOpen}
+                    onOpenChange={setQuickOpen}
+                    commands={[]}
+                    platform={platform}
+                    files={{
+                      source: props.explorer!.id,
+                      worktrees,
+                      list: listFiles,
+                      open: (worktree, path) => {
+                        if (editor.current && worktrees.includes(worktree)) {
+                          if (drawer) setSideBarOpen(false)
+                          openFile(editor.current, worktree, path)
+                        }
+                      },
+                    }}
                   />
                 )}
                 <CommandPalette

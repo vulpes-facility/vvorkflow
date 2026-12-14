@@ -312,6 +312,25 @@
         }
       ]
     },
+    "file_list": {
+      "description": "The paths relative to one open worktree.",
+      "type": "object",
+      "properties": {
+        "paths": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "truncated": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "paths",
+        "truncated"
+      ]
+    },
     "file_range": {
       "description": "A part of a file, its size, and its revision.",
       "type": "object",
@@ -1447,6 +1466,33 @@
           ]
         },
         {
+          "description": "Lists the files for Quick Open.",
+          "type": "object",
+          "properties": {
+            "method": {
+              "type": "string",
+              "const": "search.files"
+            },
+            "params": {
+              "description": "Names an open worktree.",
+              "type": "object",
+              "properties": {
+                "worktree": {
+                  "description": "The absolute path of the worktree, as `folder.open` answered it.",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "worktree"
+              ]
+            }
+          },
+          "required": [
+            "method",
+            "params"
+          ]
+        },
+        {
           "description": "Opens a workspace: a workspace file or a folder. Answers its\n[`Workspace`], and makes it the first of the recent workspaces.",
           "type": "object",
           "properties": {
@@ -2104,6 +2150,7 @@
     "rename_entry",
     "delete_entry",
     "worktree_ref",
+    "file_list",
     "search_text",
     "search_result",
     "open_workspace",
@@ -2115,5 +2162,5 @@
     "save_workspace_state",
     "engine_error"
   ],
-  "x-protocol-version": 6
+  "x-protocol-version": 7
 }

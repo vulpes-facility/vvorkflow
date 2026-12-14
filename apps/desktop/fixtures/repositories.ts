@@ -264,6 +264,12 @@ export function sampleSource(
   }
   return {
     id: 'sample',
+    searchFiles:
+      read &&
+      (async (path) => ({
+        paths: filesOf(worktree(path)?.children ?? []),
+        truncated: false,
+      })),
     searchText: read && searchText,
     listDirectory: (path, relative) =>
       Promise.resolve(

@@ -195,6 +195,7 @@ impl Engine {
             | Request::CreateDirectory(CreateDirectory { worktree, .. })
             | Request::RenameEntry(RenameEntry { worktree, .. })
             | Request::DeleteEntry(DeleteEntry { worktree, .. })
+            | Request::SearchFiles(WorktreeRef { worktree })
             | Request::SearchText(SearchText { worktree, .. })
             | Request::WatchWorktree(WorktreeRef { worktree })
             | Request::UnwatchWorktree(WorktreeRef { worktree })
@@ -278,6 +279,7 @@ impl Engine {
             Request::WriteFile(write) => Response::Version(self.write_file(write)?),
             Request::ShowFile(show) => Response::Text(self.show_file(show)?),
             Request::ReadRange(read) => Response::Range(self.read_range(read)?),
+            Request::SearchFiles(tree) => Response::Files(self.search_files(&tree.worktree)?),
             Request::SearchText(search) => Response::Search(self.search_text(search)?),
             Request::CreateDirectory(create) => {
                 self.create_directory(create)?;
@@ -696,20 +698,13 @@ impl Engine {
         git::status(git_dir, &root.path)
     }
 
-    /// Finds a text in the files of an opened worktree (`docs/architecture.md`,
-    /// "Tools", "Search"): for a worktree of git, the files that git does not
-    /// ignore; for a plain folder, each file but the `.git` entry. It reads
-    /// each file through the handle of the root, follows no symbolic link,
-    /// and leaves out a binary file and a file of more than 1 MiB.
-    ///
-    /// Returns at most 2,000 matches of at most 20,000 files, and whether it
-    /// stopped there. Refuses a query that is empty, longer than 1,000
-    /// characters, or not a valid expression (`invalidArgument`), and a
-    /// worktree that is not open (`permissionDenied`).
-    pub fn search_text(&self, request: SearchText) -> Result<SearchResult, EngineError> {
-        let root = self.root(&request.worktree)?;
-        let matcher = search::matcher(&request)?;
-        let (paths, mut truncated) = match &root.git_dir {
+    /// List regular files only. Git can also list deleted files and submodules.
+    pub fn search_files(
+        &self,
+        worktree: &str,
+    ) -> Result<vvorkflow_protocol::FileList, EngineError> {
+        let root = self.root(worktree)?;
+        let (mut paths, truncated) = match &root.git_dir {
             Some(git_dir) => {
                 // Git takes a path, not the handle: check that the path is
                 // still the opened folder just before git runs.
@@ -726,6 +721,38 @@ impl Engine {
             }
             None => search::plain_files(&root.dir),
         };
+        if root.git_dir.is_some() {
+            paths.retain(|shown| {
+                let Ok(path) = files::file_path(shown) else {
+                    return false;
+                };
+                files::refuse_git_name(path, shown).is_ok()
+                    && root
+                        .dir
+                        .symlink_metadata(path)
+                        .is_ok_and(|metadata| metadata.is_file())
+            });
+        }
+        Ok(vvorkflow_protocol::FileList { paths, truncated })
+    }
+
+    /// Finds a text in the files of an opened worktree (`docs/architecture.md`,
+    /// "Tools", "Search"): for a worktree of git, the files that git does not
+    /// ignore; for a plain folder, each file but the `.git` entry. It reads
+    /// each file through the handle of the root, follows no symbolic link,
+    /// and leaves out a binary file and a file of more than 1 MiB.
+    ///
+    /// Returns at most 2,000 matches of at most 20,000 files, and whether it
+    /// stopped there. Refuses a query that is empty, longer than 1,000
+    /// characters, or not a valid expression (`invalidArgument`), and a
+    /// worktree that is not open (`permissionDenied`).
+    pub fn search_text(&self, request: SearchText) -> Result<SearchResult, EngineError> {
+        let root = self.root(&request.worktree)?;
+        let matcher = search::matcher(&request)?;
+        let vvorkflow_protocol::FileList {
+            paths,
+            mut truncated,
+        } = self.search_files(&request.worktree)?;
         let mut matches = Vec::new();
         for shown in &paths {
             let Ok(path) = files::file_path(shown) else {

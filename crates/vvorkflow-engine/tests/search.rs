@@ -81,6 +81,14 @@ fn a_repository_leaves_out_the_ignored_binary_large_and_linked_files() {
         .unwrap();
     let result = search(&engine, &worktree, "job");
     assert!(!result.truncated);
+    let listed = engine.search_files(&worktree).unwrap();
+    assert!(listed.paths.iter().any(|p| p == "src/queue.ts"));
+    assert!(
+        !listed
+            .paths
+            .iter()
+            .any(|p| p.starts_with("node_modules/") || p == "secret.txt")
+    );
     // The untracked notes count; the ignored folder does not.
     assert_eq!(
         paths(&result),

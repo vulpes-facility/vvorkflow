@@ -45,6 +45,9 @@ export interface ChangedItem {
 export interface ExplorerSource {
   id: string
   listDirectory: (worktree: string, path: string) => Promise<DirectoryItem[]>
+  searchFiles?: (
+    worktree: string,
+  ) => Promise<{ paths: string[]; truncated: boolean }>
   readStatus: (worktree: string) => Promise<ChangedItem[]>
   /**
    * Finds a text in the files of a worktree that git does not ignore. Rejects
