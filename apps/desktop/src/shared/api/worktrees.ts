@@ -1,11 +1,15 @@
-import { watchWorktree, type WorktreeChange } from './engine'
+import { unwatchWorktree, watchWorktree, type WorktreeChange } from './engine'
 
 /** Calls the engine for the watches of the worktrees. */
 export interface WatchRequests {
+  unwatch?: (worktree: string) => Promise<void>
   watch: (worktree: string) => Promise<void>
 }
 
-const engineRequests: WatchRequests = { watch: watchWorktree }
+const engineRequests: WatchRequests = {
+  watch: watchWorktree,
+  unwatch: unwatchWorktree,
+}
 
 /**
  * The watches of the worktrees on the connection of the app core
@@ -16,6 +20,7 @@ const engineRequests: WatchRequests = { watch: watchWorktree }
 export class WorktreeWatch {
   private readonly requests: WatchRequests
   /** The watch of each worktree on this connection. */
+  private readonly stopping = new Map<string, Promise<void>>()
   private readonly watched = new Map<string, Promise<void>>()
   private readonly listeners = new Set<(change: WorktreeChange) => void>()
 
@@ -34,11 +39,29 @@ export class WorktreeWatch {
   watch(worktree: string): Promise<void> {
     const known = this.watched.get(worktree)
     if (known) return known
-    const watch = this.requests.watch(worktree).catch(() => {
+    const previous = this.stopping.get(worktree)
+    const start = () => this.requests.watch(worktree)
+    const watch = (previous ? previous.then(start) : start()).catch(() => {
       if (this.watched.get(worktree) === watch) this.watched.delete(worktree)
     })
     this.watched.set(worktree, watch)
     return watch
+  }
+
+  /** Stop obsolete watches in order, including on a rapid switch back. */
+  sync(paths: Set<string>): void {
+    for (const [path, started] of this.watched) {
+      if (paths.has(path)) continue
+      this.watched.delete(path)
+      const stopped = started
+        .then(() => this.requests.unwatch?.(path))
+        .catch(() => {})
+        .finally(() => {
+          if (this.stopping.get(path) === stopped) this.stopping.delete(path)
+        })
+      this.stopping.set(path, stopped)
+    }
+    for (const path of paths) void this.watch(path)
   }
 
   /**

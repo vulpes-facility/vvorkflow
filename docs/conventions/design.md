@@ -19,6 +19,13 @@ There is no separate design file.
    It does not check raw sizes or opacity modifiers such as `bg-primary/80`, so check those in review.\
    When you add a semantic color, add its pairs to that test.
 
+## Related information
+
+Use spacing, alignment and text weight to group related fields.
+The app MUST NOT insert middle dots between fields.
+When space is tight, put secondary information on a separate line.
+Keep punctuation in user content, commit messages and terminal output intact.
+
 ## Accessibility
 
 The app MUST conform to WCAG 2.2 Level AA.
@@ -37,6 +44,10 @@ The app MUST conform to WCAG 2.2 Level AA.
 3. Each control MUST work with the keyboard, and MUST show the focus with the opaque `--ring` color.\
    Do not put an opacity modifier on a focus color, such as `ring-ring/50`.\
    When a change removes the focused element, hides it, or makes it inert, move the focus to a visible control, as `useFocusRescue` does for the side bar and its views.\
+   When the user opens a new tab, its main control MUST receive keyboard focus inside the app.\
+   A diff gives focus to the changed text.\
+   A slow read MUST NOT take focus back after the user moves it.\
+   Workspace restoration and session list updates MUST NOT request focus or activate the window.\
    A composite control, such as a tree, has one tab stop, and the arrow keys move in it.\
    A view that holds one turns off the focus of its scroll area (`contentFocusable`).\
    F6 and Shift+F6 move the focus between the regions of the window, in this order: the activity bar, the side bar, the tabs of the editor area, the content of the editor area, and the status bar (`useRegionShortcuts`).\
@@ -73,7 +84,8 @@ The shell follows value 5 of the [core values](../core-values.md).
 1. The activity bar and the side bar take the full window height.\
    Their top row is a strip with the height, the background, and the bottom border of the title bar, and no vertical border.\
    So the strip and the title bar stay separate elements but look like one header row across the window.\
-   The strip holds the mark of vvorkflow, and on macOS also the system window buttons before it.\
+   The mark of vvorkflow MUST align with the activity icons when the system window buttons are absent.
+   When macOS shows the buttons, the mark follows them in the open side bar.\
    The view title of the side bar is in the row below the strip, at the height of the editor tabs.
 2. On macOS the window has an overlay title bar, and the system window buttons are in the top-left corner.\
    On Windows and Linux the window has no decorations, and the title bar holds the window buttons of the platform.\
@@ -82,13 +94,18 @@ The shell follows value 5 of the [core values](../core-values.md).
 4. When the side bar is closed on macOS, the window buttons reach into the title bar, so the title bar content starts after them.
 5. Actions open from context menus, as value 5 says.\
    A menu shows only the actions that apply now, and hides the others.\
+   When an action opens a new tab, its content receives focus after the menu closes.\
    When an action takes away the element that opened the menu, the focus goes to the element that is active after it.\
    Otherwise the focus goes back to the element that had it before the menu opened.\
    A press that opens a menu on a part that cannot take the focus, such as the side bar header, keeps the focus where it is.
 6. A question to the user, such as the name of a new project, is a modal dialog over a scrim (`--scrim`).\
    The dialog keeps the focus and its keys: the shortcuts of the window do nothing while the focus is in a dialog (`isDialogKey`).\
    Escape closes it, and the focus goes back to the control that opened it.\
-   A dialog starts empty each time it opens.
+   A dialog starts empty each time it opens.\
+   A control that opens a list for a single choice SHOULD use the command palette (`ChoiceButton`).\
+   The palette MUST mark the current value separately from the option under the keyboard cursor.\
+   Filtering and moving through options MUST NOT change the value.\
+   Escape MUST cancel the choice and return focus to the control that opened the palette.
 7. Do not write a description under a title, an item, or an empty state.\
    The name, the icon, and the data, such as a path, are sufficient.\
    An error shows as a warning icon, with its message in a tooltip on hover and on keyboard focus, and in an alert for assistive technology.\
@@ -115,6 +132,19 @@ The Explorer follows value 4 of the [core values](../core-values.md).
    An empty folder has no expanded state.\
    When an update takes away the focused row, the focus and the selection move to its next sibling, its previous sibling, or its nearest visible ancestor, in this order.
 
+## Search view
+
+1. The search field MUST use the width of the side bar.\
+   Put the search action at the end of the field.\
+   When the user opens **Replace**, show the replacement field below the query and move focus to it.\
+   **Replace All** MUST still ask for confirmation.
+2. Group the match options together and keep **Replace** and **Filters** on the same row when space permits.\
+   Show the number of active filters even when the filter fields are hidden.
+3. Group matches by file.\
+   Align the counts and line numbers in separate columns.\
+   A long line MUST show the match before the surrounding text.\
+   The full line preview and file path SHOULD be available on hover.
+
 ## Terminal
 
 A terminal is a tab of the editor area (value 5 of the [core values](../core-values.md)).\
@@ -133,8 +163,9 @@ An agent runs its real TUI in it (value 3).
    - On Windows and Linux, the Ctrl+Shift letters go to the workbench, as in Windows Terminal and GNOME Terminal, and Ctrl+Shift+C copies the selection.
      The other Ctrl shortcuts, such as Ctrl+W, go to the program.
    - The shortcut of the Explorer (`mod+Shift+E`) is one of those keys, and it moves the focus out of the terminal (SC 2.1.2).
-4. While a terminal has the focus, the status bar shows that the shortcut of the Explorer leaves it.\
-   The input of the terminal tells the same in its accessible description.
+4. The Explorer tooltip and the **Show Explorer** command in the palette show the shortcut.\
+   The accessible description of the terminal input explains how to move focus to the Explorer.\
+   The status bar MUST NOT repeat this shortcut when the terminal has focus.
 5. The cursor does not blink (SC 2.2.2).
 6. The input of the terminal is invisible and takes the keys and the IME.\
    The screen capture leaves it out of the target size check, because the pointer target is the whole terminal.

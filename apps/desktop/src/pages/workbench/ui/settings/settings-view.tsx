@@ -1,3 +1,5 @@
+import { Button } from '@/shared/ui'
+import { ChoiceButton } from '../command-palette/command-palette'
 import type { Platform } from '@/shared/lib'
 import { LanguageSettings } from './languages'
 import { KeyboardSettings } from './keyboard-settings'
@@ -80,30 +82,27 @@ export function SettingsView({
   }
   const profileSelect = (
     id: string,
+    label: string,
     value: string | null,
     unset: string,
     onChange: (next: string | null) => void,
     describedBy?: string,
   ) => (
-    <select
+    <ChoiceButton
+      label={label}
       id={id}
       value={value ?? ''}
-      onChange={(event) => onChange(event.target.value || null)}
-      aria-describedby={describedBy}
-      className="h-8 w-full max-w-xs min-w-0 rounded-md border border-input bg-transparent px-2.5 text-ui text-foreground outline-none focus-visible:border-ring focus-visible:ring-1 focus-visible:ring-ring"
-    >
-      <option value="">{unset}</option>
-      {profiles.map((name) => (
-        <option key={name} value={name}>
-          {name}
-        </option>
-      ))}
-      {value !== null && !profiles.includes(value) && (
-        // A kept profile that this engine does not have stays visible, so
-        // that the control shows the setting.
-        <option value={value}>{`${value} (not on this engine)`}</option>
-      )}
-    </select>
+      choose={(next) => onChange(next || null)}
+      describedBy={describedBy}
+      className="w-full max-w-xs"
+      options={[
+        { id: '', name: unset },
+        ...profiles.map((name) => ({ id: name, name })),
+        ...(value !== null && !profiles.includes(value)
+          ? [{ id: value, name: value + ' (not on this engine)' }]
+          : []),
+      ]}
+    />
   )
   const defaultLabel = defaultProfile
     ? `Default (${defaultProfile})`
@@ -115,6 +114,13 @@ export function SettingsView({
     queryClient.setQueryData(['settings'], next)
     try {
       queryClient.setQueryData(['settings'], await source.write(next))
+      setChanged(undefined)
+      if (
+        next.worktreeRoot !== settings.worktreeRoot ||
+        next.approvedWorktrees !== settings.approvedWorktrees
+      ) {
+        await queryClient.invalidateQueries({ queryKey: ['engine', 'open'] })
+      }
     } catch (thrown) {
       setProblem(thrown instanceof Error ? thrown.message : String(thrown))
       setChanged(undefined)
@@ -140,6 +146,9 @@ export function SettingsView({
                   type="radio"
                   name={ids.theme}
                   value={value}
+                  data-tab-focus={
+                    settings.colorTheme === value ? '' : undefined
+                  }
                   checked={settings.colorTheme === value}
                   onChange={() =>
                     void change({ ...settings, colorTheme: value })
@@ -187,6 +196,7 @@ export function SettingsView({
             </p>
             {profileSelect(
               ids.profile,
+              'Terminal profile',
               profile,
               defaultLabel,
               (next) => void change({ ...settings, terminalProfile: next }),
@@ -207,6 +217,7 @@ export function SettingsView({
               </label>
               {profileSelect(
                 ids.profile,
+                'App',
                 profile,
                 defaultLabel,
                 (next) => void change({ ...settings, terminalProfile: next }),
@@ -218,6 +229,7 @@ export function SettingsView({
                   control={(id) =>
                     profileSelect(
                       id,
+                      layer.label,
                       layer.terminalProfile,
                       'Not set',
                       (next) => void changeLayer(layer, next),
@@ -237,31 +249,101 @@ export function SettingsView({
               The app that Open in external terminal uses. Default is the
               terminal app that the operating system names.
             </p>
-            <select
+            <ChoiceButton
+              label="External terminal"
               id={ids.app}
               value={app ?? ''}
-              onChange={(event) =>
-                void change({
-                  ...settings,
-                  externalTerminal: event.target.value || null,
-                })
+              choose={(next) =>
+                void change({ ...settings, externalTerminal: next || null })
               }
-              aria-describedby={ids.appHint}
-              className="h-8 w-full max-w-xs min-w-0 rounded-md border border-input bg-transparent px-2.5 text-ui text-foreground outline-none focus-visible:border-ring focus-visible:ring-1 focus-visible:ring-ring"
-            >
-              <option value="">
-                {defaultApp ? `Default (${defaultApp.name})` : 'Default'}
-              </option>
-              {terminalApps.map((candidate) => (
-                <option key={candidate.id} value={candidate.id}>
-                  {candidate.name}
-                </option>
-              ))}
-              {missingApp && (
-                <option value={app}>{`${app} (not on this computer)`}</option>
-              )}
-            </select>
+              describedBy={ids.appHint}
+              className="w-full max-w-xs"
+              options={[
+                {
+                  id: '',
+                  name: defaultApp
+                    ? 'Default (' + defaultApp.name + ')'
+                    : 'Default',
+                },
+                ...terminalApps.map(({ id, name }) => ({ id, name })),
+                ...(missingApp && app
+                  ? [{ id: app, name: app + ' (not on this computer)' }]
+                  : []),
+              ]}
+            />
           </div>
+        )}
+        {source.chooseWorktreeRoot && (
+          <fieldset className="grid gap-2">
+            <legend className="font-medium">Git worktrees</legend>
+            <p className="text-xs text-muted-foreground">
+              Automatically open linked worktrees inside the project or this
+              local folder.
+            </p>
+            <div className="flex flex-wrap items-center gap-2">
+              <code className="min-w-0 flex-1 text-ui wrap-anywhere">
+                {settings.worktreeRoot ?? '.worktrees in the projects root'}
+              </code>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={async () => {
+                  try {
+                    const path = await source.chooseWorktreeRoot?.()
+                    if (path) await change({ ...settings, worktreeRoot: path })
+                  } catch (error) {
+                    setProblem(
+                      error instanceof Error ? error.message : String(error),
+                    )
+                  }
+                }}
+              >
+                Choose folder…
+              </Button>
+              {settings.worktreeRoot && (
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={() =>
+                    void change({ ...settings, worktreeRoot: null })
+                  }
+                >
+                  Reset
+                </Button>
+              )}
+            </div>
+            {settings.approvedWorktrees?.map((entry) => (
+              <div
+                key={JSON.stringify(entry)}
+                className="flex items-center gap-3 text-ui"
+              >
+                <div className="grid min-w-0 flex-1 wrap-anywhere">
+                  <span>{entry.path}</span>
+                  <span className="text-xs text-muted-foreground">
+                    {entry.project} ({entry.engine ?? 'Local'})
+                  </span>
+                </div>
+                <Button
+                  size="sm"
+                  type="button"
+                  variant="outline"
+                  aria-label={`Forget approval for ${entry.path}`}
+                  onClick={() =>
+                    void change({
+                      ...settings,
+                      approvedWorktrees: settings.approvedWorktrees?.filter(
+                        (item) => item !== entry,
+                      ),
+                    })
+                  }
+                >
+                  Forget
+                </Button>
+              </div>
+            ))}
+          </fieldset>
         )}
         <LanguageSettings
           rules={settings.associations}

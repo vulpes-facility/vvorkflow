@@ -15,6 +15,7 @@ import {
   type WorkspaceTabs,
 } from '../../model/workspace-tabs'
 import type { Reveal } from '../editor/reveal'
+import { focusTab } from './focus-tab'
 import type { EditorTabParams } from './editor-tab'
 
 /**
@@ -32,9 +33,47 @@ export function openFile(
   if (open) {
     if (reveal) open.api.updateParameters({ reveal })
     open.api.setActive()
+    if (reveal) focusTab(open)
     return
   }
-  addFile(api, kind, worktree, path, reveal)
+  focusTab(addFile(api, kind, worktree, path, reveal))
+}
+
+export function openReview(
+  api: DockviewApi,
+  worktree: string,
+  path: string,
+  comparison: string,
+) {
+  const panel = addReview(api, worktree, path, comparison)
+  panel.api.setActive()
+  focusTab(panel)
+}
+
+function addReview(
+  api: DockviewApi,
+  worktree: string,
+  path: string,
+  comparison: string,
+  position?: AddPanelPositionOptions,
+) {
+  const id = filePanelId('review:' + comparison, worktree, path)
+  const open = api.getPanel(id)
+  if (open) return open
+  const label =
+    comparison === 'working'
+      ? 'Working Tree'
+      : comparison === 'staged'
+        ? 'Index'
+        : comparison.slice(0, 8)
+  const params: EditorTabParams = { kind: 'review', worktree, path, comparison }
+  return api.addPanel({
+    id,
+    component: 'review',
+    title: path.split('/').at(-1) + ' (' + label + ')',
+    params,
+    position,
+  })
 }
 
 export function filePanelId(
@@ -58,15 +97,17 @@ export function showPreview(
       preview.api.moveTo({ group: source.group, position: 'right' })
     preview.api.setActive()
   } else {
-    addFile(
-      api,
-      'preview',
-      worktree,
-      path,
-      undefined,
-      source
-        ? { referencePanel: source, direction: split ? 'right' : 'within' }
-        : undefined,
+    focusTab(
+      addFile(
+        api,
+        'preview',
+        worktree,
+        path,
+        undefined,
+        source
+          ? { referencePanel: source, direction: split ? 'right' : 'within' }
+          : undefined,
+      ),
     )
   }
 }
@@ -253,6 +294,8 @@ function addTab(
   shown: Set<string>,
   position: AddPanelPositionOptions | undefined,
 ): IDockviewPanel | undefined {
+  if (kept.kind === 'review')
+    return addReview(api, kept.worktree, kept.path, kept.comparison, position)
   if (kept.kind === 'terminal') {
     const session = sessions.find(({ id }) => id === kept.sessionId)
     if (!session || api.getPanel(terminalPanelId(session.id))) return
@@ -297,24 +340,28 @@ export function openSettings(api: DockviewApi) {
     return
   }
   const params: EditorTabParams = { kind: 'settings' }
-  api.addPanel({
-    id: 'settings',
-    component: 'settings',
-    title: 'Settings',
-    params,
-  })
+  focusTab(
+    api.addPanel({
+      id: 'settings',
+      component: 'settings',
+      title: 'Settings',
+      params,
+    }),
+  )
 }
 
 /** Opens a new browser tab, with a new id for its page. */
 export function openBrowser(api: DockviewApi) {
   const browserId = `b-${crypto.randomUUID().slice(0, 8)}`
   const params: EditorTabParams = { kind: 'browser', browserId }
-  api.addPanel({
-    id: `browser\0${browserId}`,
-    component: 'browser',
-    title: 'Browser',
-    params,
-  })
+  focusTab(
+    api.addPanel({
+      id: `browser\0${browserId}`,
+      component: 'browser',
+      title: 'Browser',
+      params,
+    }),
+  )
 }
 
 export function openWelcome(event: DockviewReadyEvent) {

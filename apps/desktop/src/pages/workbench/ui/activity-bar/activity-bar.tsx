@@ -13,6 +13,7 @@ import {
 
 interface ActivityBarProps {
   platform: Platform
+  showLogo: boolean
   activities: Activity[]
   /** The view that the side bar shows, or shows when it opens again. */
   activeId: string
@@ -34,6 +35,7 @@ interface ActivityBarProps {
  */
 export function ActivityBar({
   platform,
+  showLogo,
   activities,
   activeId,
   open,
@@ -82,7 +84,7 @@ export function ActivityBar({
         data-tauri-drag-region
         className="flex h-titlebar w-full shrink-0 items-center justify-center border-b border-hairline"
       >
-        {platform !== 'macos' && (
+        {showLogo && (
           <LogoMark className="pointer-events-none size-5 text-foreground" />
         )}
       </div>

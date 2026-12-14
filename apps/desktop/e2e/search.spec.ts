@@ -73,6 +73,31 @@ test('a query that is not a valid expression tells why, and no result is no resu
   await expect(field).toHaveAttribute('aria-invalid', 'true')
 })
 
+test('the scope palette filters worktrees without starting a search', async ({
+  page,
+}) => {
+  await page.goto(story)
+  await page.getByRole('tab', { name: 'Search' }).click()
+  const panel = page.getByRole('tabpanel', { name: 'Search' })
+  const field = panel.getByRole('searchbox', { name: 'Search text' })
+  await field.fill('Job queue')
+  await panel.getByRole('button', { name: 'Filters' }).click()
+  const scope = panel.getByRole('button', { name: /Search in/ })
+  await scope.press('Enter')
+  const filter = page.getByRole('combobox', { name: 'Search in' })
+  await filter.fill('terminal-tabs')
+  await filter.press('Enter')
+  await expect(scope).toHaveText('~/code/vvorkflow.terminal-tabs')
+  await expect(scope).toBeFocused()
+  await panel.getByRole('button', { name: /Filters/ }).click()
+  await expect(panel.getByRole('button', { name: /Filters/ })).toHaveText(
+    /Filters\s*1/,
+  )
+  await expect(panel.getByRole('treeitem')).toHaveCount(0)
+  await field.press('Enter')
+  await expect(panel.getByRole('treeitem').first()).toBeVisible()
+})
+
 test('filters scope Replace All, which needs confirmation and skips changed files', async ({
   page,
 }) => {
@@ -88,7 +113,8 @@ test('filters scope Replace All, which needs confirmation and skips changed file
   await field.press('Enter')
   await expect(panel.getByRole('treeitem', { level: 1 })).toHaveCount(1)
   await panel.getByRole('button', { name: 'Replace', exact: true }).click()
-  await panel.getByLabel('Replace with').fill('New title')
+  await expect(panel.getByLabel('Replace with')).toBeFocused()
+  await page.keyboard.insertText('New title')
   const request = panel.getByRole('button', { name: 'Replace All…' })
   await request.click()
   const dialog = page.getByRole('dialog')
@@ -110,6 +136,9 @@ test('filters scope Replace All, which needs confirmation and skips changed file
   )
   await dialog.getByRole('button', { name: 'Replace All' }).click()
   await expect(panel.getByText(/Skipped 1/)).toBeVisible()
+  const report = panel.getByRole('status').filter({ hasText: 'Skipped 1' })
+  await expect(report.getByText('scratch.md', { exact: true })).toBeVisible()
+  await expect(report).not.toContainText('\u00b7')
   await expect.poll(disk).toBe('Job queue changed')
   await request.click()
   await dialog.getByRole('button', { name: 'Replace All' }).click()

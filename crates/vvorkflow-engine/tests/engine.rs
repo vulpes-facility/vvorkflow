@@ -79,9 +79,25 @@ fn a_repository_opens_with_its_worktrees_and_the_current_one() {
     let main = repository(base.path());
     let engine = engine();
 
+    let sibling = text(&base.path().join("app.feature"));
+    let initial = engine
+        .open_folder(OpenFolder {
+            path: text(&main),
+            ..Default::default()
+        })
+        .unwrap();
+    assert_eq!(initial.pending, std::slice::from_ref(&sibling));
+    assert_eq!(initial.worktrees.len(), 1);
+    assert_eq!(
+        engine.search_files(&sibling).unwrap_err().code,
+        ErrorCode::PermissionDenied
+    );
+
     let opened = engine
         .open_folder(OpenFolder {
             path: text(&main.join("src")),
+            approved: vec![sibling.clone()],
+            ..Default::default()
         })
         .unwrap();
     assert_eq!(opened.name, "app");
@@ -105,7 +121,9 @@ fn a_repository_opens_with_its_worktrees_and_the_current_one() {
 
     let linked = engine
         .open_folder(OpenFolder {
-            path: text(&base.path().join("app.feature")),
+            path: sibling,
+            approved: vec![text(&main)],
+            ..Default::default()
         })
         .unwrap();
     assert_eq!(linked.name, "app");
@@ -129,6 +147,7 @@ fn a_plain_folder_opens_as_one_worktree_without_git() {
     let opened = engine
         .open_folder(OpenFolder {
             path: text(&folder),
+            ..Default::default()
         })
         .unwrap();
     assert_eq!(opened.name, "notes");
@@ -148,13 +167,17 @@ fn a_plain_folder_opens_as_one_worktree_without_git() {
 fn open_folder_refuses_a_relative_or_a_missing_path() {
     let engine = engine();
     let relative = engine
-        .open_folder(OpenFolder { path: "app".into() })
+        .open_folder(OpenFolder {
+            path: "app".into(),
+            ..Default::default()
+        })
         .unwrap_err();
     assert_eq!(relative.code, ErrorCode::InvalidArgument);
     let base = tempfile::tempdir().unwrap();
     let missing = engine
         .open_folder(OpenFolder {
             path: base.path().join("missing").to_string_lossy().into_owned(),
+            ..Default::default()
         })
         .unwrap_err();
     assert_eq!(missing.code, ErrorCode::NotFound);
@@ -168,7 +191,10 @@ fn a_folder_lists_its_folders_first_without_the_git_folder() {
     write(&main.join("Assets/icon.svg"), "<svg/>\n");
     let engine = engine();
     engine
-        .open_folder(OpenFolder { path: text(&main) })
+        .open_folder(OpenFolder {
+            path: text(&main),
+            ..Default::default()
+        })
         .unwrap();
 
     let listed = engine
@@ -217,7 +243,10 @@ fn a_request_cannot_leave_the_open_folders() {
     assert_eq!(closed.code, ErrorCode::PermissionDenied);
 
     engine
-        .open_folder(OpenFolder { path: text(&main) })
+        .open_folder(OpenFolder {
+            path: text(&main),
+            ..Default::default()
+        })
         .unwrap();
     let up = engine
         .list_directory(ListDirectory {
@@ -245,7 +274,10 @@ fn a_symbolic_link_cannot_lead_a_request_out_of_the_open_folder() {
     symlink(&outside, main.join("link")).unwrap();
     let engine = engine();
     engine
-        .open_folder(OpenFolder { path: text(&main) })
+        .open_folder(OpenFolder {
+            path: text(&main),
+            ..Default::default()
+        })
         .unwrap();
 
     let linked = engine
@@ -287,6 +319,7 @@ fn git_does_not_look_above_an_open_repository() {
     engine
         .open_folder(OpenFolder {
             path: text(&nested),
+            ..Default::default()
         })
         .unwrap();
 
@@ -325,7 +358,10 @@ fn the_status_has_each_kind_of_change_and_short_folder_entries() {
     write(&main.join("node_modules/x/index.js"), "x\n");
     let engine = engine();
     engine
-        .open_folder(OpenFolder { path: text(&main) })
+        .open_folder(OpenFolder {
+            path: text(&main),
+            ..Default::default()
+        })
         .unwrap();
 
     let mut status = engine
@@ -360,7 +396,10 @@ fn a_repository_opens_without_a_worktree_whose_folder_is_gone() {
     let engine = engine();
 
     let opened = engine
-        .open_folder(OpenFolder { path: text(&main) })
+        .open_folder(OpenFolder {
+            path: text(&main),
+            ..Default::default()
+        })
         .unwrap();
     assert_eq!(
         opened
@@ -381,7 +420,10 @@ fn a_link_to_a_folder_in_the_root_lists_as_a_folder() {
     std::os::unix::fs::symlink("../shared", main.join("src/link")).unwrap();
     let engine = engine();
     engine
-        .open_folder(OpenFolder { path: text(&main) })
+        .open_folder(OpenFolder {
+            path: text(&main),
+            ..Default::default()
+        })
         .unwrap();
 
     let listed = engine
@@ -426,7 +468,11 @@ fn a_branch_keeps_a_name_that_starts_like_a_reference() {
         ]
     ));
     let opened = engine()
-        .open_folder(OpenFolder { path: text(&main) })
+        .open_folder(OpenFolder {
+            path: text(&main),
+            worktree_root: Some(text(base.path())),
+            ..Default::default()
+        })
         .unwrap();
     let topic = opened
         .worktrees
@@ -719,4 +765,120 @@ fn a_name_that_is_not_utf8_is_not_a_project() {
     std::fs::create_dir(&not_text).unwrap();
     let refused = projects_root(Some(not_text.into()), None).unwrap_err();
     assert_eq!(refused.code, ErrorCode::FailedPrecondition);
+}
+
+#[test]
+fn linked_checkouts_are_separate_from_their_parent_and_git_data() {
+    let base = tempfile::tempdir().unwrap();
+    let main = repository(base.path());
+    let nested = main.join(".claude/worktrees/task");
+    let managed = base.path().join(".worktrees/app/test");
+    for path in [&nested, &managed] {
+        assert!(git(
+            &main,
+            &["worktree", "add", "--detach", path.to_str().unwrap()]
+        ));
+    }
+    write(&main.join(".claude/worktrees/notes.txt"), "unrelated");
+    let engine = Engine::new(&base.path().canonicalize().unwrap()).unwrap();
+    let opened = engine
+        .open_folder(OpenFolder {
+            path: text(&main),
+            ..Default::default()
+        })
+        .unwrap();
+    assert_eq!(opened.worktrees.len(), 3);
+    for path in [&nested, &managed] {
+        assert!(
+            engine
+                .search_files(&text(path))
+                .unwrap()
+                .paths
+                .contains(&"README.md".into())
+        );
+    }
+    assert_eq!(
+        engine
+            .read_file(vvorkflow_protocol::ReadFile {
+                worktree: text(&main),
+                path: ".claude/worktrees/task/README.md".into()
+            })
+            .unwrap_err()
+            .code,
+        ErrorCode::PermissionDenied
+    );
+    let entries = engine
+        .list_directory(ListDirectory {
+            worktree: text(&main),
+            path: ".claude/worktrees".into(),
+        })
+        .unwrap();
+    assert_eq!(entries.len(), 1);
+    assert_eq!(entries[0].name, "notes.txt");
+    assert!(
+        !engine
+            .search_files(&text(&main))
+            .unwrap()
+            .paths
+            .iter()
+            .any(|p| p.starts_with(".claude/worktrees/task/"))
+    );
+    assert_eq!(
+        engine
+            .open_folder(OpenFolder {
+                path: text(&main.join(".git/worktrees")),
+                ..Default::default()
+            })
+            .unwrap_err()
+            .code,
+        ErrorCode::PermissionDenied
+    );
+    assert_eq!(
+        engine
+            .delete_entry(vvorkflow_protocol::DeleteEntry {
+                worktree: text(&main),
+                path: ".claude".into()
+            })
+            .unwrap_err()
+            .code,
+        ErrorCode::PermissionDenied
+    );
+}
+
+#[test]
+fn remote_discovery_omits_even_approved_paths_outside_the_projects_root() {
+    let base = tempfile::tempdir().unwrap();
+    let main = repository(base.path());
+    let engine = Engine::new(&main.canonicalize().unwrap()).unwrap();
+    let outside = text(&base.path().join("app.feature"));
+    let opened = engine
+        .open_remote_folder(OpenFolder {
+            path: text(&main),
+            worktree_root: Some(text(base.path())),
+            approved: vec![outside.clone()],
+        })
+        .unwrap();
+    assert_eq!(opened.worktrees.len(), 1);
+    assert!(opened.pending.is_empty());
+    assert_eq!(
+        engine.search_files(&outside).unwrap_err().code,
+        ErrorCode::PermissionDenied
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn a_symlink_cannot_expand_the_managed_root() {
+    let base = tempfile::tempdir().unwrap();
+    let main = repository(base.path());
+    let engine = Engine::new(base.path()).unwrap();
+    std::os::unix::fs::symlink(base.path(), base.path().join(".worktrees")).unwrap();
+    let opened = engine
+        .open_folder(OpenFolder {
+            path: text(&main),
+            ..Default::default()
+        })
+        .unwrap();
+    assert_eq!(opened.worktrees.len(), 1);
+    assert_eq!(opened.pending, [text(&base.path().join("app.feature"))]);
 }

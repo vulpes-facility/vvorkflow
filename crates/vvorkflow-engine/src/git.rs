@@ -77,8 +77,13 @@ pub fn worktrees(top: &Path) -> Result<Vec<(PathBuf, Option<String>)>, EngineErr
         let field = String::from_utf8_lossy(field);
         if field.is_empty() {
             // An empty field ends a worktree.
-            if let Some(path) = path.take().filter(|_| !bare) {
-                list.push((path.canonicalize().unwrap_or(path), branch.take()));
+            // A stale registration or an unresolved link cannot grant access.
+            if let Some(path) = path
+                .take()
+                .filter(|_| !bare)
+                .and_then(|path| path.canonicalize().ok())
+            {
+                list.push((path, branch.take()));
             }
             branch = None;
             bare = false;
@@ -119,7 +124,7 @@ fn failed(message: String) -> EngineError {
     }
 }
 
-/// The bytes of a file in the commit `HEAD` of a worktree, as git keeps them,
+/// The bytes of a file in a commit or in the index, as git keeps them,
 /// with no filter: at most `limit` bytes.
 ///
 /// Refuses a path that is not a file in that commit, and a repository with
@@ -128,16 +133,17 @@ fn failed(message: String) -> EngineError {
 pub fn show(
     git_dir: &Path,
     worktree: &Path,
+    revision: &str,
     path: &str,
     limit: usize,
 ) -> Result<Vec<u8>, EngineError> {
     let absent = || EngineError {
         code: ErrorCode::NotFound,
-        message: format!("{path} is not in the commit HEAD."),
+        message: format!("{path} is not in {revision}."),
     };
     // `HEAD:<path>` names the exact path from the root of the tree, with no
     // pattern. With `--quiet`, a name that does not resolve exits with 1.
-    let name = format!("HEAD:{path}");
+    let name = format!("{revision}:{path}");
     let arguments = ["rev-parse", "--verify", "--quiet", name.as_str()];
     let found = in_worktree(git_dir, worktree)
         .args(arguments)
@@ -193,7 +199,7 @@ pub fn show(
         if size > limit {
             return Err(EngineError {
                 code: ErrorCode::TooLarge,
-                message: format!("{path} in the commit HEAD is larger than 4 MiB."),
+                message: format!("{path} in {revision} is larger than 4 MiB."),
             });
         }
         let mut bytes = vec![0; size];

@@ -10,7 +10,6 @@ import {
   Download,
   FolderOpen,
   GitBranch,
-  Keyboard,
   Laptop,
   Search,
   Server,
@@ -26,7 +25,7 @@ import {
   useSyncExternalStore,
 } from 'react'
 import type { TerminalSession } from '@/shared/api'
-import { formatShortcut, readPixelToken, type Platform } from '@/shared/lib'
+import { readPixelToken } from '@/shared/lib'
 import {
   Button,
   Dialog,
@@ -56,6 +55,7 @@ import {
   closeWorkspaceTabs,
   openBrowser,
   openFile,
+  openReview,
   showPreview,
   openSettings,
   openTerminals,
@@ -72,7 +72,11 @@ import { NameDialog } from './name-dialog/name-dialog'
 import { EnginesDialog } from './engines/engines-dialog'
 import { SourceControl } from './source-control/source-control'
 import { SearchView } from './search/search-view'
-import { CommandPalette } from './command-palette/command-palette'
+import { focusTab } from './editor-area/focus-tab'
+import {
+  CommandPalette,
+  type PaletteSource,
+} from './command-palette/command-palette'
 import { COMMAND_PALETTE_SHORTCUT } from '../model/commands'
 import { menusFor, type CommandEntry } from '../model/menus'
 import { findInActiveEditor } from './editor/find'
@@ -87,10 +91,9 @@ import {
   CloseGuardContext,
   type CloseRequest,
 } from '../model/close-guard'
-import { languageOf } from '../model/languages'
+import { languageChoices, languageOf } from '../model/languages'
 import { isDocument } from '../model/documents'
 import { mediaKind } from '../model/media'
-import { LanguagePicker } from './settings/languages'
 import { localKey, hasModal } from '../model/command-input'
 import { LiveDocuments, isMarkdown, TabActions } from '../model/tab-actions'
 import { entryOfNodeId, type ExplorerRepository } from '../model/explorer'
@@ -100,7 +103,7 @@ import { useFocusRescue } from '../model/use-focus-rescue'
 import { useNarrowWindow } from '../model/use-narrow-window'
 import { useRegionShortcuts } from '../model/use-region-shortcuts'
 import { useTabMenuKeys } from '../model/use-tab-menu-keys'
-import { EXPLORER_SHORTCUT, views } from '../model/views'
+import { views } from '../model/views'
 import { JournalContext, WorkspaceJournal } from '../model/workspace-journal'
 import { parseTabs, tabOf } from '../model/workspace-tabs'
 const sideBarId = 'workbench-side-bar'
@@ -116,6 +119,7 @@ const panelComponents: Record<
   terminal: TerminalPanel,
   file: FilePanel,
   diff: FilePanel,
+  review: FilePanel,
   preview: FilePanel,
 }
 
@@ -131,7 +135,7 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
     () => windowControls?.watchFullscreen(setFullscreen),
     [windowControls],
   )
-  const windowButtons = platform === 'macos' && !fullscreen
+  const windowButtons = platform === 'macos' && !!windowControls && !fullscreen
   // An explicit tab close asks about its edits. Leaving the workspace
   // instead waits for the backup of every open editor.
   const [closeRequest, setCloseRequest] = useState<CloseRequest>()
@@ -227,7 +231,7 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
   const [updateProblem, setUpdateProblem] = useState<string>()
   const editor = useRef<DockviewApi | undefined>(undefined)
   const [documents] = useState(() => new LiveDocuments())
-  const [quickOpen, setQuickOpen] = useState(false)
+  const [palette, setPalette] = useState<'commands' | 'files' | 'language'>()
   const worktrees = [
     ...new Set(
       repositories?.flatMap((repo) => repo.worktrees.map((tree) => tree.path)),
@@ -235,7 +239,6 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
   ]
   const listFiles =
     props.files && worktrees.length ? props.explorer?.searchFiles : undefined
-  const [paletteOpen, setPaletteOpen] = useState(false)
   const [active, setActive] = useState<{
     panel: IDockviewPanel
     dock: DockviewApi
@@ -273,7 +276,6 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
         } else showPreview(api, markdown.worktree, markdown.path)
       }
     : undefined
-  const [choosingLanguage, chooseLanguage] = useState(false)
   const associations = settings.data?.associations
   const code =
     file &&
@@ -281,7 +283,7 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
       (file.kind === 'file' && !mediaKind(file.path) && !isDocument(file.path)))
       ? file
       : undefined
-  const chooseMode = code ? () => chooseLanguage(true) : undefined
+  const chooseMode = code ? () => setPalette('language') : undefined
   const table = [
     ...command('language-mode', 'Change language mode', chooseMode),
     ...command(
@@ -303,7 +305,7 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
     ...command(
       'quick-open',
       'Quick Open',
-      listFiles && (() => setQuickOpen(true)),
+      listFiles && (() => setPalette('files')),
       'mod+p',
     ),
     ...command('new-project', 'New project…', onNewProject, 'mod+n'),
@@ -386,7 +388,7 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
     ...command(
       'command-palette',
       'Command palette',
-      () => setPaletteOpen(true),
+      () => setPalette('commands'),
       COMMAND_PALETTE_SHORTCUT,
     ),
   ]
@@ -458,9 +460,20 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
     if (browserAsked > 0 && editor.current) openBrowser(editor.current)
   }, [browserAsked])
   useEffect(() => {
-    if (terminalAsked && editor.current)
-      openTerminals(editor.current, [terminalAsked.session])
+    if (!terminalAsked || !editor.current) return
+    openTerminals(editor.current, [terminalAsked.session])
+    const panel = editor.current.getPanel(
+      terminalPanelId(terminalAsked.session.id),
+    )
+    if (panel) focusTab(panel)
   }, [terminalAsked])
+  useEffect(() => {
+    if (!props.requestedTerminal) return
+    const panel = editor.current?.getPanel(
+      terminalPanelId(props.requestedTerminal),
+    )
+    if (panel) focusTab(panel)
+  }, [props.requestedTerminal])
   const getEditor = useCallback(() => editor.current, [])
   const updateItem: StatusItem[] = update.data
     ? [
@@ -588,6 +601,7 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
       panels()
       const activate = () => {
         const panel = api.activePanel
+        setPalette((current) => (current === 'language' ? undefined : current))
         if (panel && tabOf(panel.params)) {
           lastTabs.set(panel.group, panel.id)
           journal.changed()
@@ -607,7 +621,7 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
       api.onDidLayoutChange(journal.changed)
       api.onDidRemovePanel(journal.changed)
     },
-    [showWorkspace, openNewTerminals, journal, lastTabs],
+    [showWorkspace, openNewTerminals, journal, lastTabs, setPalette],
   )
   useLayoutEffect(() => {
     latestTerminals.current = terminals
@@ -692,7 +706,6 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
     (view === 'search' && searchText)
   )
   useFocusRescue(root, { sideBarOpen, drawer, view, contentFocusable })
-  // While a terminal has the focus, the status bar tells the way out of it.
   const projectErrors = props.projectErrors ?? []
   const sideBarContent = (
     <>
@@ -755,14 +768,16 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
               !!editor.current?.panels.some(
                 (panel) =>
                   panel.params?.worktree === tree &&
-                  (!path || panel.params.path === path) &&
+                  panel.params.path === path &&
                   guard.has(panel.id),
               )
             }
-            open={(tree, path) => {
+            open={(tree, path, comparison) => {
               if (editor.current) {
                 if (drawer) setSideBarOpen(false)
-                openFile(editor.current, tree, path)
+                if (comparison)
+                  openReview(editor.current, tree, path, comparison)
+                else openFile(editor.current, tree, path)
               }
             }}
           />
@@ -801,12 +816,49 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
         ))}
     </>
   )
+  let paletteSource: PaletteSource | undefined
+  if (palette === 'commands') paletteSource = { commands, platform }
+  if (palette === 'files' && listFiles) {
+    paletteSource = {
+      files: {
+        source: props.explorer!.id,
+        worktrees,
+        list: listFiles,
+        open: (worktree, path) => {
+          if (editor.current && worktrees.includes(worktree)) {
+            if (drawer) setSideBarOpen(false)
+            openFile(editor.current, worktree, path)
+          }
+        },
+      },
+    }
+  }
+  if (palette === 'language' && code && activePanel) {
+    paletteSource = {
+      choices: {
+        label: 'Language mode',
+        value: code.language ?? '',
+        options: [
+          {
+            id: '',
+            name: 'Automatic (' + languageOf(code.path, associations) + ')',
+          },
+          ...languageChoices,
+        ],
+        choose: (language) => {
+          activePanel.api.updateParameters({ language })
+          setActive((current) => current && { ...current })
+          journal.changed()
+          focusTab(activePanel)
+        },
+      },
+    }
+  }
   const menuBar = !menuBarSource && platform !== 'macos' && (
     <MenuBar menus={menus} platform={platform} onCommand={runCommand} />
   )
   const sideBar = (
     <SideBar
-      platform={platform}
       besideWindowButtons={windowButtons}
       menuBar={docked ? menuBar : undefined}
       focusRequest={focusRequest}
@@ -830,7 +882,6 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
 
   const sideBarDrawer = drawer && (
     <SideBar
-      platform={platform}
       focusRequest={focusRequest}
       open
       withTopStrip={false}
@@ -894,6 +945,7 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
                 >
                   <ActivityBar
                     platform={platform}
+                    showLogo={!windowButtons}
                     activities={views.map((activity) => ({
                       ...activity,
                       shortcut:
@@ -1014,9 +1066,6 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
                           <StatusBar
                             start={[...engineItem, ...(status?.start ?? [])]}
                             end={[
-                              ...(terminalFocused
-                                ? [terminalKeysHint(platform)]
-                                : []),
                               ...(code
                                 ? [
                                     {
@@ -1049,31 +1098,10 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
                     onSubmit={onCreateProject}
                   />
                 )}
-                {listFiles && (
-                  <CommandPalette
-                    key={workspace?.key}
-                    open={quickOpen}
-                    onOpenChange={setQuickOpen}
-                    commands={[]}
-                    platform={platform}
-                    files={{
-                      source: props.explorer!.id,
-                      worktrees,
-                      list: listFiles,
-                      open: (worktree, path) => {
-                        if (editor.current && worktrees.includes(worktree)) {
-                          if (drawer) setSideBarOpen(false)
-                          openFile(editor.current, worktree, path)
-                        }
-                      },
-                    }}
-                  />
-                )}
                 <CommandPalette
-                  open={paletteOpen}
-                  onOpenChange={setPaletteOpen}
-                  commands={commands}
-                  platform={platform}
+                  key={workspace?.key}
+                  source={paletteSource}
+                  onClose={() => setPalette(undefined)}
                 />
                 {engines && (
                   <EnginesDialog
@@ -1124,29 +1152,6 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
                   </DialogFooter>
                 </DialogContent>
               </Dialog>
-              {code && (
-                <Dialog open={choosingLanguage} onOpenChange={chooseLanguage}>
-                  <DialogContent>
-                    <DialogHeader>
-                      <DialogTitle>Change language mode</DialogTitle>
-                      <DialogDescription>
-                        Override highlighting for this tab. Automatic uses
-                        Settings and the filename.
-                      </DialogDescription>
-                    </DialogHeader>
-                    <LanguagePicker
-                      value={code.language ?? ''}
-                      automatic={languageOf(code.path, associations)}
-                      choose={(language) => {
-                        activePanel?.api.updateParameters({ language })
-                        setActive((current) => current && { ...current })
-                        journal.changed()
-                        chooseLanguage(false)
-                      }}
-                    />
-                  </DialogContent>
-                </Dialog>
-              )}
               <CloseDialog
                 request={closeRequest}
                 onDone={() => setCloseRequest(undefined)}
@@ -1157,18 +1162,4 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
       </JournalContext.Provider>
     </PageProps.Provider>
   )
-}
-
-/**
- * The way out of a terminal, which takes the Tab and F6 keys
- * (WCAG 2.2 SC 2.1.2).
- */
-function terminalKeysHint(platform: Platform): StatusItem {
-  const shortcut = formatShortcut(EXPLORER_SHORTCUT, platform)
-  return {
-    id: 'terminal-keys',
-    label: `${shortcut} leaves the terminal`,
-    icon: Keyboard,
-    description: `The terminal takes the Tab and F6 keys. ${shortcut} moves the focus to the Explorer.`,
-  }
 }

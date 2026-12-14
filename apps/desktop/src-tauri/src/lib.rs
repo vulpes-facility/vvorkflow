@@ -87,8 +87,15 @@ fn engine_client(engines: &Engines) -> EngineState {
 #[tauri::command]
 async fn request(
     engine: State<'_, EngineState>,
-    request: Request,
+    engines: State<'_, Engines>,
+    settings: State<'_, SettingsFile>,
+    mut request: Request,
 ) -> Result<serde_json::Value, EngineError> {
+    if let Request::OpenFolder(open) = &mut request {
+        settings
+            .read()
+            .scope_folder(open, engines.list().current.as_deref());
+    }
     engine
         .inner()
         .as_ref()

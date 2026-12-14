@@ -103,7 +103,18 @@ The events and the binary frames of the engine, the channel of the Tauri IPC wit
    Its name is one name that Linux, macOS, and Windows accept as a file name, and it does not start with `.`.\
    The engine refuses a name that is in the root already, and does not change that folder.\
    The engine does not run `git init`: the user does that in a terminal.
-5. The worktrees of one repository are in one group in the Explorer.
+5. Explorer groups the open worktrees of one repository by the hash of its common Git directory.\
+   The engine reads `git worktree list --porcelain -z` to find linked checkouts.\
+   It MUST check the real path and the repository before it opens a checkout.\
+   It MUST open registered checkouts inside the selected checkout, including `.claude/worktrees/<name>`, and in the managed folder.\
+   The default managed folder is `.worktrees` in the projects root.\
+   The user MAY select another local folder in Settings.\
+   The engine lists other paths as pending until the user selects and confirms a path in Explorer.\
+   The app keeps this approval for the engine, project and exact checkout path in app settings.\
+   Project and workspace settings MUST NOT grant approval.\
+   The engine MUST omit paths outside the remote projects root from both lists on a remote connection.\
+   A nested checkout has its own Explorer tree, search results and file events.\
+   Git stores registration data in `.git/worktrees`. The app MUST NOT open this directory as a checkout.
 6. The desktop app can also open other folders on its own computer, as in VS Code.\
    A remote client can open only the projects in the root.
 
@@ -566,6 +577,7 @@ M5 adds three error codes: `conflict`, the state is not the state that the clien
 ### Changes
 
 1. `worktree.watch` tells the engine that this connection watches an open worktree, and `worktree.unwatch` ends that; each one is safe to repeat.\
+   The app stops the watches for checkouts that leave the active workspace.\
    The end of the connection ends its watches.\
    The web UI watches a worktree before it reads it, so that no change is lost between the read and the watch, and watches again after `connection.closed`.
 2. The engine watches a worktree while a connection watches it, with one watch of the system for all its connections.\
@@ -576,6 +588,7 @@ M5 adds three error codes: `conflict`, the state is not the state that the clien
    `paths` is `null` when each path can be new: for more than 256 paths, when the system lost changes, when a folder was made, renamed, or deleted, when an ignore rule changed, and when the path of the worktree no longer leads to its handle.
 4. A connection has at most one event that waits for each worktree: the engine adds the new paths to it, up to the limit, and never waits for a client.
 5. The engine also watches the git data of the worktree, in the folders that git names: `HEAD`, the index, the references, and `packed-refs`, but not the objects.\
+   The engine watches the common Git directory for the first linked checkout and the `worktrees` directory for registrations, moves and removals.\
    A change there sends `worktree.changed` with `paths` as `null`.\
    This watch gives a client no way to read the git data.
 6. After an event, the web UI reads again: the folders of the Explorer that the paths are in, the open files and diffs among them, and, 300 ms after the last event, the git status.\
@@ -714,17 +727,33 @@ The `app` and `app-windows` jobs of CI check the connection manager in the real 
 ### Source Control
 
 The Source Control view reads `git.state` for one open worktree.
-The response includes the local branches, HEAD and the index and working tree status of each changed path.
+The response includes the current branch, HEAD and the index and working tree status of each changed path.
+The branch name is read-only.
+Selecting a worktree changes only the worktree that the view shows.
+Use an external Git client such as GitHub Desktop or the Git CLI to create or switch branches.
+When the worktree watch reports a change to HEAD, the view reads the current branch again.
 The engine uses literal paths for file operations.
-The view uses `git.patch` for a staged or working tree diff and opens an untracked file in the editor.
+Selecting a path opens a read-only editor tab scoped to the workspace, worktree, path and comparison.
+The tab uses `git.snapshot` to read the index or a version from a commit.
+It also uses `git.show` for HEAD and `file.read` for the saved working file.
+For an addition or deletion the missing side is empty.
+When both texts are the same, `git.patch` can show metadata changes.
+A file button opens the editable tab independently of the comparison.
+
+The same view shows up to 40 commits reachable from HEAD with `git.history`.
+Expanding one commit reads up to 2,000 paths with `git.commitFiles`.
+A merge compares with its first parent.
+A root commit compares with an empty tree.
+A review tab stores only its identity in the workspace and can reopen even if the file no longer exists on disk.
 
 A `git.update` request MUST specify the action and the revision of the Git status that the user saw.
 The engine checks the revision again before the action.
 This check includes the staged object IDs.
 It does not cover the contents of unstaged files or lock out external Git processes.
-The view requires confirmation for a commit, branch creation or branch switch.
+The engine accepts only `stage`, `unstage` and `commit` as actions of `git.update`.
+The view requires confirmation for a commit.
 A commit takes only staged changes.
-The view blocks a branch change while the worktree has unsaved edits.
+An external branch switch invalidates the previous revision even when both branches point to the same commit.
 
 The editor requests `git.blame` after a change to the current line, document, tab visibility or watched Git data.
 It waits 220 ms after the last event and drops stale responses.
@@ -759,6 +788,12 @@ The engine MUST check the worktree boundary and the expected file revision indep
 3. The text of the combobox filters the commands: each word of the text is the start of a word of the name of the command.\
    The arrow keys move in the list, Enter runs the command, and Escape closes the palette and gives the focus back.
 4. The palette follows the combobox pattern of the WAI-ARIA Authoring Practices, with `aria-activedescendant`, and the focus stays in the combobox.
+5. The workbench SHOULD use this palette for lists of choices.\
+   The language mode, file associations, keyboard shortcut commands, terminal profiles, external terminal apps, Git worktrees and search scopes use it.
+6. The language indicator in the status bar and **Change language mode** open the same list for the active editor.\
+   The user can search for a language by name, alias or extension.\
+   **Automatic** shows the language from file associations or the filename.\
+   Selecting a language MUST preserve edits and return focus to the editor.
 
 ### Menus
 
@@ -898,33 +933,56 @@ A setting changes each one.
   Replace All MUST require confirmation and check the version of each file.
   It MUST leave unsaved edits and changed files alone and report partial results.
 - Source Control MUST separate staged and unstaged files per worktree.
-  The user can stage, unstage, inspect changes, commit the index, create a branch and switch branches.
+  The user can stage, unstage, inspect changes and commit the index.
+  Source Control MUST NOT create or switch branches.
   The editor MUST show the author, date, commit and branch context of the current line on cursor, document and Git changes.
   A commit records no original branch.
   The UI MUST identify the current branch separately from branches that contain the commit.
 
+### Integrated Git review
+
+Source Control MUST be the single activity for changes, commits and history.
+It MUST use the same selected worktree for each section.
+The reference workflows are [VS Code change review](https://code.visualstudio.com/docs/sourcecontrol/staging-commits)
+and [GitLens history navigation](https://help.gitkraken.com/gitlens/gitlens-start-here/).
+
+- Selecting a change MUST open a comparison in the editor.
+  Staged changes compare HEAD with the index.
+  Other changes compare the index with the saved working file.
+  Opening the editable file is a separate action.
+- The user SHOULD be able to follow a line annotation to a commit, inspect its files and compare each file with its previous revision.
+  The interface MUST distinguish the current branch from the branches that contain a commit.
+- Looking at a change, changing the selection and refreshing a view MUST NOT stage, discard, commit or transmit changes.
+  A command that discards edits MUST require explicit confirmation.
+
 ## Roadmap
 
-| Step                   | Scope                                                                                                                                                         | Status |
-| ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------ |
-| M1 Shell               | The design tokens, the window shell, accessibility, the tabs and the menus, and the icon.                                                                     | Done   |
-| M2 Engine base         | The protocol, the roots, the folders, git, and the Explorer on real folders.                                                                                  | Done   |
-| M3 Engine process      | The protocol envelope with the version check, the projects root and the project list, the engine as a daemon, and the local socket.                           | Done   |
-| M4 Terminals           | The sessions of the engine: the pseudo-terminal, the screen state, attach and detach, and the terminal tabs on real sessions.                                 | Done   |
-| M5 Editor and viewers  | Open, edit, and save files, the diff, the Markdown preview, the media viewer, the file watch, and the Explorer menus.                                         | Done   |
-| M6 Remote              | The headless install of `vvorkflow-server`, WebSocket, the token, and the connection manager.                                                                 | Done   |
-| M7 Tools               | Search, the command palette, the settings, and the browser panel.                                                                                             | Done   |
-| M8 Release             | Signing, updates, the packages of each platform, and the checks on macOS and Windows.                                                                         | Done   |
-| M9 Workspaces          | The workspaces with their tabs and their settings, the project settings, and the engines of two versions at the same time, so that an update ends no session. | Done   |
-| M10 Explorer actions   | [Open a file in its default app and show a file or folder in the system file manager](#external-apps-and-file-managers).                                      | Done   |
-| M11 Workspace lifetime | [Workspace backups](#workspace-backups), draft recovery, tab layout, isolated search and terminal sessions across workspace changes.                          | Done   |
-| M12 Markdown and keys  | Live Markdown preview, split view, code block colors and configurable shortcuts.                                                                              | Done   |
-| M13 Editor languages   | Language detection, manual selection and file associations.                                                                                                   | Done   |
-| M14 PDF                | Read PDF files in a tab with navigation, zoom and text search.                                                                                                | Done   |
-| M15 Office             | View presentations, documents and spreadsheets in read-only tabs.                                                                                             | Done   |
-| M16 Quick Open         | Find and open a file by name or path in the current workspace.                                                                                                | Done   |
-| M17 Advanced search    | Filter files, search across lines and replace confirmed matches.                                                                                              | Done   |
-| M18 Source Control     | Manage local changes, commits and branches. Show line attribution in the editor.                                                                              | Done   |
+| Step                   | Scope                                                                                                                                                         | Status  |
+| ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------- |
+| M1 Shell               | The design tokens, the window shell, accessibility, the tabs and the menus, and the icon.                                                                     | Done    |
+| M2 Engine base         | The protocol, the roots, the folders, git, and the Explorer on real folders.                                                                                  | Done    |
+| M3 Engine process      | The protocol envelope with the version check, the projects root and the project list, the engine as a daemon, and the local socket.                           | Done    |
+| M4 Terminals           | The sessions of the engine: the pseudo-terminal, the screen state, attach and detach, and the terminal tabs on real sessions.                                 | Done    |
+| M5 Editor and viewers  | Open, edit, and save files, the diff, the Markdown preview, the media viewer, the file watch, and the Explorer menus.                                         | Done    |
+| M6 Remote              | The headless install of `vvorkflow-server`, WebSocket, the token, and the connection manager.                                                                 | Done    |
+| M7 Tools               | Search, the command palette, the settings, and the browser panel.                                                                                             | Done    |
+| M8 Release             | Signing, updates, the packages of each platform, and the checks on macOS and Windows.                                                                         | Done    |
+| M9 Workspaces          | The workspaces with their tabs and their settings, the project settings, and the engines of two versions at the same time, so that an update ends no session. | Done    |
+| M10 Explorer actions   | [Open a file in its default app and show a file or folder in the system file manager](#external-apps-and-file-managers).                                      | Done    |
+| M11 Workspace lifetime | [Workspace backups](#workspace-backups), draft recovery, tab layout, isolated search and terminal sessions across workspace changes.                          | Done    |
+| M12 Markdown and keys  | Live Markdown preview, split view, code block colors and configurable shortcuts.                                                                              | Done    |
+| M13 Editor languages   | Language detection, manual selection and file associations.                                                                                                   | Done    |
+| M14 PDF                | Read PDF files in a tab with navigation, zoom and text search.                                                                                                | Done    |
+| M15 Office             | View presentations, documents and spreadsheets in read-only tabs.                                                                                             | Done    |
+| M16 Quick Open         | Find and open a file by name or path in the current workspace.                                                                                                | Done    |
+| M17 Advanced search    | Filter files, search across lines and replace confirmed matches.                                                                                              | Done    |
+| M18 Source Control     | Review changes and history, stage, unstage and commit. Show the current branch and line attribution.                                                          | Done    |
+| M19 Git review         | Open working and staged diffs in editor tabs and browse recent commits in Source Control.                                                                     | Done    |
+| M20 Partial staging    | Stage or unstage selected lines and hunks and inspect changes from the editor gutter.                                                                         | Planned |
+| M21 Line history       | Navigate from inline blame to commit details, line history and file revisions.                                                                                | Planned |
+| M22 Commit graph       | Explore branches, merges, commit details and comparisons across revisions.                                                                                    | Planned |
+| M23 Git operations     | Use external Git tools to manage branches, create or remove worktrees, fetch, pull, push, sync, and manage remotes, stashes and tags.                         | External |
+| M24 Linked worktrees   | Detect linked checkouts, group approved paths in Explorer and keep nested checkouts separate in Search and file watches.                                      | Done    |
 
 ### Editor and viewer requirements
 

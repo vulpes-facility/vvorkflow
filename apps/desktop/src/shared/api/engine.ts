@@ -7,7 +7,7 @@ import { protocol } from './protocol.gen.ts'
 const types = protocol.shape
 
 /** The protocol version of this client, which `hello` sends to the engine. */
-export const PROTOCOL_VERSION = 7
+export const PROTOCOL_VERSION = 10
 
 /**
  * The params and the value of each method of the engine. The generator types
@@ -29,6 +29,15 @@ export const methods = {
   'git.state': { params: types.worktree_ref, result: types.git_state },
   'git.update': { params: types.git_update, result: types.done },
   'git.patch': { params: types.git_patch, result: types.patch },
+  'git.snapshot': { params: types.git_snapshot, result: types.file_text },
+  'git.history': {
+    params: types.worktree_ref,
+    result: types.git_commit.array(),
+  },
+  'git.commitFiles': {
+    params: types.git_commit_files,
+    result: types.file_list,
+  },
   'git.blame': { params: types.git_blame, result: types.attribution },
   'git.status': {
     params: types.read_status,
@@ -191,6 +200,16 @@ async function command<T>(
 }
 
 const appSettings = z.object({
+  worktreeRoot: z.string().nullable().optional(),
+  approvedWorktrees: z
+    .array(
+      z.object({
+        engine: z.string().nullable(),
+        project: z.string(),
+        path: z.string(),
+      }),
+    )
+    .optional(),
   associations: z.record(z.string(), z.string()).optional(),
   hotkeys: z.record(z.string(), z.string()).optional(),
   colorTheme: z.enum(['system', 'light', 'dark']),
@@ -352,7 +371,7 @@ export function createProject(name: string): Promise<Project> {
 
 /**
  * Opens a folder in the engine. After it, the requests can reach the folder
- * and each worktree of its repository.
+ * and the admitted worktrees of its repository.
  *
  * @returns The repository and its worktrees; a plain folder has `git: false`.
  */
@@ -555,6 +574,10 @@ export function searchText(
  */
 export async function watchWorktree(worktree: string): Promise<void> {
   await request('worktree.watch', { worktree })
+}
+
+export async function unwatchWorktree(worktree: string): Promise<void> {
+  await request('worktree.unwatch', { worktree })
 }
 
 export function readStatus(worktree: string): Promise<ChangedPath[]> {
@@ -815,6 +838,20 @@ export type GitState = z.infer<typeof types.git_state>
 export type GitAction = z.infer<typeof types.git_update>['action']
 export type Attribution = z.infer<typeof types.attribution>
 export const gitSource = {
+  history: (worktree: string) => request('git.history', { worktree }),
+  commitFiles: (worktree: string, commit: string) =>
+    request('git.commitFiles', { worktree, commit }),
+  snapshot: async (worktree: string, path: string, revision: string) => {
+    try {
+      if (revision === 'disk') return await readFile(worktree, path)
+      if (revision === 'HEAD') return await showFile(worktree, path)
+      return await request('git.snapshot', { worktree, path, revision })
+    } catch (reason) {
+      if (reason instanceof EngineRequestError && reason.code === 'notFound')
+        return null
+      throw reason
+    }
+  },
   state: (worktree: string) => request('git.state', { worktree }),
   update: async (
     worktree: string,

@@ -276,6 +276,7 @@ export function DiffEditor({
       })
       made = { layout, main, destroy: () => main.destroy() }
     }
+    made.main.contentDOM.dataset.tabFocus = ''
     handle.current = made
     const forget = rememberEditor(
       made.main,

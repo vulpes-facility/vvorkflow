@@ -60,6 +60,7 @@ impl Place {
         engine
             .open_folder(OpenFolder {
                 path: worktree.clone(),
+                ..Default::default()
             })
             .unwrap();
         Place {
@@ -199,6 +200,22 @@ fn an_ignored_folder_sends_no_change() {
     assert_eq!(place.paths(1, &["a.txt"]), owned(&["a.txt"]));
 }
 
+#[test]
+fn an_external_branch_switch_notifies_the_worktree_even_at_the_same_commit() {
+    let place = Place::new();
+    git(&place.root, &["branch", "demo"]);
+    place.watch(1);
+    place.settle(1);
+    let state = || place.engine.git_state(&place.worktree).unwrap();
+    let before = state();
+    git(&place.root, &["switch", "-q", "demo"]);
+    assert_eq!(place.paths(1, &[]), None);
+    let after = state();
+    assert_eq!(after.branch, "demo");
+    assert_eq!(after.head, before.head);
+    assert_ne!(after.revision, before.revision);
+}
+
 /// A new folder, a change of the git data, and a change of an ignore rule
 /// each tell that each path can be new.
 #[test]
@@ -277,4 +294,23 @@ fn each_client_that_watches_gets_the_change() {
     std::fs::write(place.root.join("a.txt"), "three\n").unwrap();
     place.paths(3, &["a.txt"]);
     assert!(place.engine.take_changes(1).is_empty());
+}
+
+#[test]
+fn the_registry_reports_detached_worktrees_and_parent_events_skip_nested_files() {
+    let place = Place::new();
+    place.watch(1);
+    let nested = ".claude/worktrees/example";
+    git(&place.root, &["worktree", "add", "--detach", nested]);
+    assert_eq!(place.paths(1, &[]), None);
+    place.settle(1);
+    std::fs::write(place.root.join(nested).join("a.txt"), "edit").unwrap();
+    std::fs::write(place.root.join("b.txt"), "edit").unwrap();
+    assert_eq!(place.paths(1, &["b.txt"]), owned(&["b.txt"]));
+    place.settle(1);
+    git(&place.root, &["worktree", "add", "--detach", "../second"]);
+    assert_eq!(place.paths(1, &[]), None);
+    place.settle(1);
+    git(&place.root, &["worktree", "remove", "../second"]);
+    assert_eq!(place.paths(1, &[]), None);
 }

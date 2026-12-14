@@ -34,5 +34,7 @@ it('does not write dirty files or continue after a change of workspace', async (
     expect.objectContaining({ path: 'clean', expected: 'v1' }),
   )
   expect(result.changed).toBe(1)
-  expect(result.errors[0]).toContain('unsaved')
+  expect(result.errors).toEqual([
+    { worktree: '/w', path: 'dirty', message: 'Unsaved edits.' },
+  ])
 })

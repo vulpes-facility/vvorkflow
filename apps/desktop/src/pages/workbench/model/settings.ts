@@ -3,6 +3,8 @@ export type ColorTheme = 'system' | 'light' | 'dark'
 
 /** The settings of the app (`docs/architecture.md`, "Tools", "Settings"). */
 export interface Settings {
+  worktreeRoot?: string | null
+  approvedWorktrees?: { engine: string | null; project: string; path: string }[]
   associations?: Record<string, string>
   hotkeys?: Record<string, string>
   colorTheme: ColorTheme
@@ -55,6 +57,7 @@ export interface SettingsLayer {
 
 /** Where the settings stay, such as the app core. */
 export interface SettingsSource {
+  chooseWorktreeRoot?: () => Promise<string | null>
   read: () => Promise<Settings>
   /** Keeps new settings, and gives them back. Rejects with the reason. */
   write: (settings: Settings) => Promise<Settings>

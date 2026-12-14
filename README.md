@@ -46,9 +46,21 @@ To open only the web UI in a browser, run `pnpm --filter @vvorkflow/desktop dev:
   Press `Shift+Enter` for a line break.
   Review the matches before you confirm **Replace All**.
   The app skips files with unsaved edits or changes since the search.
+- Create and remove linked worktrees with Git or another external tool.\
+  Explorer automatically opens registered worktrees inside the project, including `.claude/worktrees/<name>`, and under `.worktrees` in the projects root.\
+  Change the local folder in **Settings** under **Git worktrees**.\
+  For a checkout elsewhere, select **Open linked worktree…** in Explorer and confirm the path.\
+  Use **Forget** in Settings to stop opening that path automatically.\
+  A remote engine excludes paths outside its projects root.
 - Press `Ctrl+Shift+G` to open Source Control.
   Select a worktree, inspect each diff, stage or unstage files, and commit the staged changes.
-  You can also switch to a local branch or create one.
+  Select a file under **Changes** to compare the index with the saved file.
+  Select it under **Staged Changes** to compare HEAD with the index.
+  Use the file icon to edit the file.
+  Expand a commit under **Recent Commits** to compare its files with its first parent.
+  Source Control shows the current branch of the selected worktree.
+  Use GitHub Desktop or the Git CLI to create or switch branches.
+  Select another worktree to inspect it without switching branches.
   Git runs on the engine computer and uses its Git configuration.
 - In the editor, put the cursor on a line to see its author, date, commit and current branch.
   Hover over the note to see the commit summary, full ID and local branches that contain the commit.
@@ -82,8 +94,8 @@ These actions are available only with the local engine.
 ## Remote engine
 
 The engine can run headless on a remote machine with [remote access](docs/architecture.md#remote-access) enabled.\
-The app and the remote engine MUST use the same protocol version (currently 7).\
-When you update from protocol 6 or earlier, rebuild the remote engine from the same release as the app.
+The app and the remote engine MUST use the same protocol version (currently 10).\
+When you update from protocol 9 or earlier, rebuild the remote engine from the same release as the app.
 
 Run these commands on the remote machine.
 

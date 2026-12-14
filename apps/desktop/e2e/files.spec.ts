@@ -8,6 +8,7 @@ declare global {
   interface Window {
     /** The sample files of the story (`fixtures/files.ts`). */
     sampleFiles?: {
+      document: (worktree: string, path: string) => Promise<Uint8Array>
       read: (worktree: string, path: string) => Promise<{ text: string }>
       change: (path: string, text: string, watched?: boolean) => void
     }
@@ -46,7 +47,8 @@ test('a file opens from the Explorer, and mod+S saves its edits', async ({
   const editor = await openScratch(page)
   await expect(tab(page)).toHaveAccessibleName('scratch.md')
 
-  await editor.press('Control+Home')
+  await expect(editor).toBeFocused()
+  await page.keyboard.press('Control+Home')
   await page.keyboard.type('Draft. ')
   await expect(tab(page)).toHaveAccessibleDescription('Unsaved changes')
   await page.keyboard.press('Meta+S')
@@ -57,6 +59,30 @@ test('a file opens from the Explorer, and mod+S saves its edits', async ({
   await page.getByRole('treeitem', { name: /^scratch\.md/ }).focus()
   await page.keyboard.press('Enter')
   await expect(page.getByRole('tab', { name: /^scratch\.md/ })).toHaveCount(1)
+})
+
+test('a late read leaves focus where the user moved it', async ({ page }) => {
+  await page.goto(story)
+  const row = page.getByRole('treeitem', { name: /^scratch\.md/ })
+  await row.waitFor()
+  await page.evaluate(() => {
+    const files = window.sampleFiles!
+    const read = files.read.bind(files)
+    const pending = new Promise<void>((resolve) =>
+      window.addEventListener('finish-read', () => resolve(), { once: true }),
+    )
+    files.read = async (...args) => {
+      await pending
+      return read(...args)
+    }
+  })
+  await row.press('Enter')
+  await expect(tab(page)).toBeVisible()
+  await expect(row).not.toBeFocused()
+  await row.focus()
+  await page.evaluate(() => window.dispatchEvent(new Event('finish-read')))
+  await expect(page.getByRole('textbox', { name: 'scratch.md' })).toBeVisible()
+  await expect(row).toBeFocused()
 })
 
 test('a close with unsaved edits asks first, and keeps or drops them', async ({
@@ -279,6 +305,7 @@ test('the menu of a file tab opens its diff with the text of HEAD', async ({
 
   const diffTab = page.getByRole('tab', { name: 'editor-area.tsx (changes)' })
   await expect(diffTab).toBeVisible()
+  await expect(page.locator('.cm-content').last()).toBeFocused()
   // The original at the left has the older retry delay of HEAD.
   await expect(page.locator('.cm-content').first()).toContainText(
     'const RETRY_DELAY_MS = 100',
@@ -320,6 +347,7 @@ test('an image and a video of the Explorer open in the media viewer', async ({
   await page.getByRole('treeitem', { name: /^photo\.jpg/ }).focus()
   await page.keyboard.press('Enter')
   await expect(page.getByRole('img', { name: 'photo.jpg' })).toBeVisible()
+  await expect(page.locator('[data-viewer-focus]:visible')).toBeFocused()
 
   await page.getByRole('treeitem', { name: /^clip\.webm/ }).focus()
   await page.keyboard.press('Enter')
@@ -362,6 +390,7 @@ test('Ctrl+Shift+V toggles a full-width live preview and keeps the draft', async
   await expect(
     preview.getByRole('heading', { name: 'Unsaved draft' }),
   ).toBeVisible()
+  await expect(preview).toBeFocused()
   await expect(preview.locator('pre code span').first()).toHaveText('const')
   const inset = await preview.evaluate(
     (node) =>
@@ -377,7 +406,7 @@ test('Ctrl+Shift+V toggles a full-width live preview and keeps the draft', async
   await tab(page).click({ button: 'right' })
   await page.getByRole('menuitem', { name: 'Preview to the side' }).click()
   await expect(editor).toBeVisible()
-  await expect(preview).toBeVisible()
+  await expect(preview).toBeFocused()
   await editor.press('Meta+a')
   await page.keyboard.insertText('# New heading')
   await expect(
@@ -393,6 +422,14 @@ test('a shortcut can be changed and reset without stealing Save', async ({
   await editor.press('Meta+,')
   const shortcut = page.getByRole('textbox', { name: 'Keyboard shortcut' })
   await expect(shortcut).toBeVisible()
+  const picker = page.getByRole('button', { name: /Shortcut command/ })
+  await picker.click()
+  const filter = page.getByRole('combobox', { name: 'Shortcut command' })
+  await filter.fill('language')
+  await filter.press('Enter')
+  await expect(picker).toHaveText('Change language mode')
+  await picker.click()
+  await page.getByRole('option', { name: 'Toggle Markdown preview' }).click()
   await shortcut.press('Meta+s')
   await expect(page.getByText(/reserved for/)).toBeVisible()
   await shortcut.press('Control+Shift+k')
@@ -413,6 +450,36 @@ test('a shortcut can be changed and reset without stealing Save', async ({
   await expect(preview).toBeVisible()
 })
 
+test('Change language mode opens a searchable palette and Escape keeps the current language', async ({
+  page,
+}) => {
+  const editor = await openScratch(page)
+  await editor.press('Meta+Shift+p')
+  const command = page.getByRole('combobox', { name: 'Command' })
+  await command.fill('change lang')
+  await command.press('Enter')
+  const mode = page.getByRole('combobox', { name: 'Language mode' })
+  await expect(mode).toBeFocused()
+  await mode.fill('no-such-language')
+  await expect(page.getByText('No matching options.')).toBeVisible()
+  await mode.press('Enter')
+  await expect(mode).toBeFocused()
+  await mode.fill('c++')
+  await expect(page.getByRole('option').first()).toHaveText('C++')
+  await mode.press('Escape')
+  await expect(editor).toBeFocused()
+  const language = page
+    .getByRole('contentinfo')
+    .getByRole('button', { name: /Markdown/ })
+  await language.click()
+  await mode.fill('ts')
+  await mode.press('Enter')
+  await expect(
+    page.getByRole('contentinfo').getByRole('button', { name: /TypeScript/ }),
+  ).toBeVisible()
+  await expect(editor).toBeFocused()
+})
+
 test('file associations and a manual language mode leave the draft intact', async ({
   page,
 }) => {
@@ -421,9 +488,15 @@ test('file associations and a manual language mode leave the draft intact', asyn
   await editor.press('Meta+a')
   await page.keyboard.insertText('const value = 7')
   await status.getByRole('button', { name: /Markdown/ }).click()
-  await page
-    .getByLabel('Language mode', { exact: true })
-    .selectOption('JavaScript')
+  const mode = page.getByRole('combobox', { name: 'Language mode' })
+  await expect(mode).toBeFocused()
+  await expect(
+    page.getByRole('option', { name: 'Automatic (Markdown)' }),
+  ).toHaveAttribute('aria-current', 'true')
+  await mode.fill('js')
+  await expect(page.getByRole('option').first()).toHaveText('JavaScript')
+  await mode.press('Enter')
+  await expect(editor).toBeFocused()
   await expect(
     editor
       .locator('span')
@@ -432,11 +505,16 @@ test('file associations and a manual language mode leave the draft intact', asyn
   ).toBeVisible()
   await editor.press('Meta+,')
   await page.getByLabel('File extension').fill('.md')
-  await page.getByLabel('Associated language').selectOption('Rust')
+  await page.getByRole('button', { name: /Associated language/ }).click()
+  await page.getByRole('combobox', { name: 'Associated language' }).fill('.rs')
+  await page.getByRole('option', { name: 'Rust', exact: true }).click()
   await page.getByRole('button', { name: 'Add association' }).click()
   await tab(page).click()
   await status.getByRole('button', { name: /JavaScript/ }).click()
-  await page.getByLabel('Language mode', { exact: true }).selectOption('')
+  await expect(
+    page.getByRole('option', { name: 'JavaScript', exact: true }),
+  ).toHaveAttribute('aria-current', 'true')
+  await page.getByRole('option', { name: 'Automatic (Rust)' }).click()
   await expect(status.getByRole('button', { name: /Rust/ })).toBeVisible()
   await expect(editor).toContainText('const value = 7')
   await expect(tab(page)).toHaveAccessibleDescription('Unsaved changes')
@@ -452,6 +530,7 @@ test('a PDF preview renders pages, zooms and finds text without an editor', asyn
     'aria-label',
     'Page 1',
   )
+  await expect(preview.getByRole('region', { name: 'Page view' })).toBeFocused()
   await preview.getByRole('button', { name: 'Next page', exact: true }).click()
   await expect(preview.locator('canvas')).toHaveAttribute(
     'aria-label',
@@ -469,6 +548,9 @@ test('a PDF preview renders pages, zooms and finds text without an editor', asyn
   await preview.getByRole('searchbox').fill('field')
   await preview.getByRole('searchbox').press('Enter')
   await expect(preview.locator('mark')).toHaveText('Field')
+  await expect(
+    preview.getByRole('status').filter({ hasText: 'matching pages' }),
+  ).not.toContainText('\u00b7')
   await expect(preview.locator('canvas')).toHaveAttribute(
     'aria-label',
     'Page 1',
@@ -511,6 +593,35 @@ test('invalid input cannot open a file or close the current tab', async ({
   await expect(tab(page)).toHaveCount(0)
 })
 
+test('Office conversion leaves focus where the user moved it', async ({
+  page,
+}) => {
+  await page.goto(story)
+  const row = page.getByRole('treeitem', { name: /^slides\.pptx/ })
+  await row.press('Enter')
+  await page.evaluate(() => {
+    const files = window.sampleFiles!
+    const convert = files.document.bind(files)
+    const pending = new Promise<void>((resolve) =>
+      window.addEventListener('finish-conversion', () => resolve(), {
+        once: true,
+      }),
+    )
+    files.document = async (...args) => {
+      await pending
+      return convert(...args)
+    }
+  })
+  await page.getByRole('button', { name: 'Preview with LibreOffice' }).click()
+  await expect(page.getByText('Opening document…')).toBeVisible()
+  await row.focus()
+  await page.evaluate(() =>
+    window.dispatchEvent(new Event('finish-conversion')),
+  )
+  await expect(page.getByRole('region', { name: 'Page view' })).toBeVisible()
+  await expect(row).toBeFocused()
+})
+
 test('Office conversion requires an explicit request and keeps the view across tab changes', async ({
   page,
 }) => {
@@ -521,6 +632,7 @@ test('Office conversion requires an explicit request and keeps the view across t
   await expect(page.locator('canvas')).toHaveCount(0)
   await request.click()
   const preview = page.getByRole('region', { name: 'Document preview' })
+  await expect(preview.getByRole('region', { name: 'Page view' })).toBeFocused()
   await preview.getByRole('button', { name: 'Next page', exact: true }).click()
   await preview.getByRole('button', { name: 'Zoom in' }).click()
   await expect(preview.locator('canvas')).toHaveAttribute(
@@ -564,7 +676,9 @@ for (const [platform, mod] of [
         page.getByRole('option', { name: /scratch\.md/ }),
       ).toBeVisible()
       await input.press('Enter')
-      await expect(tab(page)).toBeVisible()
+      await expect(
+        page.getByRole('textbox', { name: 'scratch.md' }),
+      ).toBeFocused()
       await page.keyboard.press(mod + '+Shift+p')
       await expect(
         page.getByRole('combobox', { name: 'Command' }),

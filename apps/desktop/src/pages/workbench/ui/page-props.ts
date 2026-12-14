@@ -51,6 +51,8 @@ export interface WorkbenchPageProps {
    * palette shows again a session whose tab the user closed.
    */
   terminals?: TerminalSession[]
+  /** A session opened by the user, independent of session list refreshes. */
+  requestedTerminal?: string
   /**
    * The current workspace (`docs/architecture.md`, "Workspaces"). When its
    * key changes, the tabs of the last workspace close in the window, and

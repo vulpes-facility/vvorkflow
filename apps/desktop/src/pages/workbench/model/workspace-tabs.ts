@@ -26,6 +26,14 @@ const tab = z.union([
     viewer: viewerState.optional(),
     editor: editorState.optional(),
   }),
+  z.object({
+    kind: z.literal('review'),
+    worktree: z.string(),
+    path: z.string(),
+    comparison: z
+      .string()
+      .regex(/^(working|staged|[0-9a-f]{40}|[0-9a-f]{64})$/),
+  }),
   z.object({ kind: z.literal('terminal'), sessionId: z.string() }),
   z.object({
     kind: z.literal('browser'),
@@ -100,6 +108,7 @@ export interface WorkspaceView {
 /** The parameters of a panel of the editor area that tell its tab. */
 export interface TabParams {
   kind?: string
+  comparison?: string
   worktree?: string
   path?: string
   language?: string
@@ -144,6 +153,8 @@ export function tabOf(params: TabParams | undefined): WorkspaceTab | undefined {
       ...(params?.language && { language: params.language }),
       ...(params?.editor && { editor: params.editor }),
     }
+  if (kind === 'review' && worktree && path && params?.comparison)
+    return { kind, worktree, path, comparison: params.comparison }
   if (kind === 'terminal' && sessionId !== undefined) return { kind, sessionId }
   if (kind === 'browser' && browserId !== undefined)
     return url === undefined ? { kind, browserId } : { kind, browserId, url }

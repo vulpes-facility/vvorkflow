@@ -72,6 +72,7 @@ impl Place {
         engine
             .open_folder(OpenFolder {
                 path: path_text(&worktree),
+                ..Default::default()
             })
             .unwrap();
         Place {

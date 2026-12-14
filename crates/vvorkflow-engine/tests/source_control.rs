@@ -1,7 +1,9 @@
 //! Run only on temporary repositories. No user identity, hooks or signing.
 use std::{fs, process::Command};
 use vvorkflow_engine::Engine;
-use vvorkflow_protocol::{ErrorCode, GitAction::*, GitBlame, GitPatch, GitUpdate, OpenFolder};
+use vvorkflow_protocol::{
+    ErrorCode, GitAction::*, GitBlame, GitCommitFiles, GitPatch, GitSnapshot, GitUpdate, OpenFolder,
+};
 
 #[test]
 fn git_actions_are_explicit_and_blame_follows_inserted_lines() {
@@ -34,6 +36,7 @@ fn git_actions_are_explicit_and_blame_follows_inserted_lines() {
     engine
         .open_folder(OpenFolder {
             path: worktree.clone(),
+            ..Default::default()
         })
         .unwrap();
     let state = || engine.git_state(&worktree).unwrap();
@@ -64,7 +67,13 @@ fn git_actions_are_explicit_and_blame_follows_inserted_lines() {
     run(Commit, "initial");
     assert!(state().changes.is_empty());
     let head = state().head;
-    run(CreateBranch, "feature/demo");
+    let previous = state().revision;
+    git(&["switch", "-q", "-c", "feature/demo"]);
+    assert_eq!(state().branch, "feature/demo");
+    assert_eq!(
+        invoke(Stage, path, previous).unwrap_err().code,
+        ErrorCode::Conflict
+    );
     let blame = |line| {
         engine
             .git_blame(GitBlame {
@@ -111,6 +120,20 @@ fn git_actions_are_explicit_and_blame_follows_inserted_lines() {
             .unwrap()
             .patch
     };
+    let read = |revision: &str| {
+        engine.git_snapshot(GitSnapshot {
+            worktree: worktree.clone(),
+            path: path.into(),
+            revision: revision.into(),
+        })
+    };
+    assert_eq!(read("index").unwrap().text, "staged\n");
+    assert_eq!(read(&head).unwrap().text, "one\ntwo\n");
+    assert_eq!(read("main").unwrap_err().code, ErrorCode::InvalidArgument);
+    assert_eq!(
+        read(&format!("{head}^")).unwrap_err().code,
+        ErrorCode::NotFound
+    );
     assert!(patch(true).contains("+staged"));
     assert!(patch(false).contains("+working"));
     assert_eq!(
@@ -125,13 +148,24 @@ fn git_actions_are_explicit_and_blame_follows_inserted_lines() {
     run(Unstage, path);
     run(Stage, path);
     run(Commit, "second");
-    run(SwitchBranch, "main");
-    assert_eq!(state().branch, "main");
-    assert!(invoke(SwitchBranch, "--discard-changes", state().revision).is_err());
-    fs::write(tree.join(path), "local changes\n").unwrap();
-    assert!(invoke(SwitchBranch, "feature/demo", state().revision).is_err());
+    let log = engine.git_history(&worktree).unwrap();
+    assert_eq!(log.len(), 2);
+    assert_eq!(log[0].summary, "second");
+    assert_eq!(log[1].commit, head);
     assert_eq!(
-        fs::read_to_string(tree.join(path)).unwrap(),
-        "local changes\n"
+        read(&format!("{}^", log[0].commit)).unwrap().text,
+        "one\ntwo\n"
     );
+    for entry in log {
+        let files = engine
+            .git_commit_files(GitCommitFiles {
+                worktree: worktree.clone(),
+                commit: entry.commit,
+            })
+            .unwrap();
+        assert_eq!(files.paths, [path]);
+    }
+    git(&["switch", "-q", "main"]);
+    assert_eq!(state().branch, "main");
+    assert_eq!(state().head, head);
 }

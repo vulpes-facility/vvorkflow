@@ -33,7 +33,6 @@ export function BrowserView({ id, url, source, panel }: BrowserViewProps) {
   const [opened, setOpened] = useState(false)
   const [error, setError] = useState<string>()
   const area = useRef<HTMLDivElement>(null)
-  const field = useRef<HTMLInputElement>(null)
   const alert = useId()
 
   // A new tab waits for an address; a tab with an address opens it.
@@ -41,10 +40,7 @@ export function BrowserView({ id, url, source, panel }: BrowserViewProps) {
   useEffect(() => {
     const element = area.current
     const start = first.current
-    if (!start || !element) {
-      field.current?.focus()
-      return
-    }
+    if (!start || !element) return
     const { x, y, width, height } = element.getBoundingClientRect()
     source.open(id, start, { x, y, width, height }).then(
       () => setOpened(true),
@@ -141,7 +137,7 @@ export function BrowserView({ id, url, source, panel }: BrowserViewProps) {
           onClick={() => step('reload')}
         />
         <Input
-          ref={field}
+          data-tab-focus
           aria-label="Address"
           placeholder="Address, as localhost:5173"
           value={address}

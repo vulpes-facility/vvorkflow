@@ -1,5 +1,13 @@
+import { ChoiceButton } from '../command-palette/command-palette'
 import { localKey } from '../../model/command-input'
-import { CaseSensitive, ChevronRight, Regex, WholeWord } from 'lucide-react'
+import {
+  CaseSensitive,
+  ChevronRight,
+  Regex,
+  WholeWord,
+  Search,
+  ReplaceAll,
+} from 'lucide-react'
 import { JournalContext } from '../../model/workspace-journal'
 import {
   useEffect,
@@ -30,6 +38,9 @@ import {
   type SearchOptions,
   type SearchResult,
 } from '../../model/search'
+
+const fieldClass =
+  'min-h-8 max-h-24 min-w-0 flex-1 field-sizing-content resize-none rounded-md border border-input bg-editor py-1.5 pr-8 pl-2 text-ui text-foreground placeholder:text-muted-foreground focus-visible:border-ring focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring aria-invalid:border-destructive'
 
 interface SearchViewProps {
   replace?: ReplaceMatches
@@ -79,20 +90,24 @@ export function SearchView({
     includeIgnored: initial?.includeIgnored ?? false,
   })
   const [root, setRoot] = useState(initial?.root ?? '')
-  const [filters, setFilters] = useState(
-    Boolean(
-      root ||
-      options.include ||
-      options.exclude ||
-      options.folder ||
-      options.includeIgnored,
-    ),
-  )
+  const filterCount = [
+    root,
+    options.folder,
+    options.include,
+    options.exclude,
+    options.includeIgnored,
+  ].filter(Boolean).length
+  const [filters, setFilters] = useState(filterCount > 0)
   const [replacing, setReplacing] = useState(false)
+  const replaceField = useRef<HTMLTextAreaElement>(null)
+  useEffect(() => {
+    if (replacing) replaceField.current?.focus()
+  }, [replacing])
   const [replacement, setReplacement] = useState('')
   const [confirm, setConfirm] = useState(false)
   const [pending, setPending] = useState(false)
-  const [report, setReport] = useState('')
+  const [report, setReport] =
+    useState<Awaited<ReturnType<typeof replaceResults>>>()
   const [files, setFiles] = useState<SearchFile[]>([])
   const [state, setState] = useState<'idle' | 'searching' | 'done'>('idle')
   const [truncated, setTruncated] = useState(false)
@@ -107,7 +122,7 @@ export function SearchView({
     run.current++
     setState('idle')
     setError(undefined)
-    setReport('')
+    setReport(undefined)
     setFiles([])
   }
 
@@ -168,7 +183,7 @@ export function SearchView({
   const toggle = (
     key: 'regex' | 'matchCase' | 'wholeWord' | 'includeIgnored',
   ) => {
-    setReport('')
+    setReport(undefined)
     const next = { ...options, [key]: !options[key] }
     setOptions(next)
     if (query) void start(query, next)
@@ -196,7 +211,7 @@ export function SearchView({
     if (!canReplace || !replace || !confirm) return
     const token = run.current
     setPending(true)
-    const { changed, errors } = await replaceResults(
+    const result = await replaceResults(
       files,
       { ...options, query },
       replacement,
@@ -207,14 +222,7 @@ export function SearchView({
     if (run.current !== token) return
     setPending(false)
     setConfirm(false)
-    setReport(
-      'Replaced ' +
-        changed +
-        ' matches. ' +
-        (errors.length
-          ? 'Skipped ' + errors.length + '. ' + errors.slice(0, 3).join(' ')
-          : ''),
-    )
+    setReport(result)
     void start(query, options)
   }
   const several = worktrees.length > 1
@@ -273,83 +281,134 @@ export function SearchView({
   return (
     // The column can be narrower than a long preview, which then truncates.
     <div className="grid grid-cols-[minmax(0,1fr)] content-start gap-2 px-3 py-2">
-      <div className="flex items-center gap-0.5">
-        <textarea
-          role="searchbox"
-          rows={Math.min(4, query.split('\n').length)}
-          aria-label="Search text"
-          placeholder="Search"
-          value={query}
-          onChange={(event) => {
-            reset()
-            setQuery(event.target.value)
-            setError(undefined)
-          }}
-          onKeyDown={(event) => {
-            if (event.key !== 'Enter' || !localKey(event.nativeEvent)) return
-            event.preventDefault()
-            void start(query, options)
-          }}
-          autoComplete="off"
-          autoCapitalize="off"
-          spellCheck={false}
-          aria-invalid={error ? true : undefined}
-          aria-describedby={error ? alert : undefined}
-          className="min-h-8 min-w-0 flex-1 resize-y rounded-md border border-input bg-editor px-2 py-1 text-ui focus-visible:outline-ring"
-        />
-        <IconButton
-          icon={CaseSensitive}
-          label="Match case"
-          pressed={options.matchCase}
-          onClick={() => toggle('matchCase')}
-        />
-        <IconButton
-          icon={WholeWord}
-          label="Match whole word"
-          pressed={options.wholeWord}
-          onClick={() => toggle('wholeWord')}
-        />
-        <IconButton
-          icon={Regex}
-          label="Use regular expression"
-          pressed={options.regex}
-          onClick={() => toggle('regex')}
-        />
-      </div>
-      <div className="flex flex-wrap items-center gap-1">
-        <Button
-          size="sm"
-          variant="ghost"
-          aria-expanded={filters}
-          onClick={() => setFilters(!filters)}
-        >
-          Filters
-        </Button>
-        {replace && (
-          <Button
-            size="sm"
-            variant="ghost"
-            aria-expanded={replacing}
-            onClick={() => setReplacing(!replacing)}
-          >
-            Replace
-          </Button>
+      <div className="grid min-w-0 gap-1">
+        <div className="relative flex min-w-0">
+          <textarea
+            role="searchbox"
+            rows={Math.min(4, query.split('\n').length)}
+            aria-label="Search text"
+            placeholder="Search"
+            title="Enter to search, Shift+Enter for a new line"
+            value={query}
+            onChange={(event) => {
+              reset()
+              setQuery(event.target.value)
+            }}
+            onKeyDown={(event) => {
+              if (event.key !== 'Enter' || !localKey(event.nativeEvent)) return
+              event.preventDefault()
+              void start(query, options)
+            }}
+            autoComplete="off"
+            autoCapitalize="off"
+            spellCheck={false}
+            aria-invalid={error ? true : undefined}
+            aria-describedby={error ? alert : undefined}
+            className={fieldClass}
+          />
+          <IconButton
+            icon={Search}
+            label="Search"
+            keys="Enter"
+            className="absolute top-1 right-1"
+            disabled={!query || pending}
+            onClick={() => {
+              setReport(undefined)
+              void start(query, options)
+            }}
+          />
+        </div>
+        {replacing && (
+          <div className="grid min-w-0 gap-1">
+            <div className="relative flex min-w-0">
+              <textarea
+                ref={replaceField}
+                aria-label="Replace with"
+                rows={Math.min(4, replacement.split('\n').length)}
+                className={fieldClass}
+                placeholder={
+                  options.regex ? 'Replace with ($1, $2…)' : 'Replace with'
+                }
+                value={replacement}
+                onChange={(event) => setReplacement(event.target.value)}
+              />
+              <IconButton
+                icon={ReplaceAll}
+                label="Replace All…"
+                disabled={!canReplace}
+                className="absolute top-1 right-1"
+                onClick={() => setConfirm(true)}
+              />
+            </div>
+            {truncated && (
+              <p className="text-xs">
+                Narrow your search before replacing all matches.
+              </p>
+            )}
+          </div>
         )}
-        <Button
-          size="sm"
-          variant="outline"
-          disabled={!query || pending}
-          onClick={() => {
-            setReport('')
-            void start(query, options)
-          }}
-        >
-          Search
-        </Button>
+
+        <div className="flex min-w-0 flex-wrap items-center justify-between gap-y-1">
+          <div className="flex items-center gap-0.5">
+            <IconButton
+              icon={CaseSensitive}
+              label="Match case"
+              pressed={options.matchCase}
+              onClick={() => toggle('matchCase')}
+            />
+            <IconButton
+              icon={WholeWord}
+              label="Match whole word"
+              pressed={options.wholeWord}
+              onClick={() => toggle('wholeWord')}
+            />
+            <IconButton
+              icon={Regex}
+              label="Use regular expression"
+              pressed={options.regex}
+              onClick={() => toggle('regex')}
+            />
+          </div>
+          <div className="flex items-center gap-0.5">
+            {replace && (
+              <Button
+                size="xs"
+                variant="ghost"
+                aria-expanded={replacing}
+                onClick={() => setReplacing(!replacing)}
+                className="gap-0.5 px-0.5 text-muted-foreground aria-expanded:text-foreground"
+              >
+                <ChevronRight
+                  aria-hidden
+                  className={cn('size-icon-sm', replacing && 'rotate-90')}
+                />
+                Replace
+              </Button>
+            )}
+            <Button
+              size="xs"
+              variant="ghost"
+              aria-expanded={filters}
+              onClick={() => setFilters(!filters)}
+              className="gap-0.5 px-0.5 text-muted-foreground aria-expanded:text-foreground"
+            >
+              <ChevronRight
+                aria-hidden
+                className={cn('size-icon-sm', filters && 'rotate-90')}
+              />
+              Filters
+              {filterCount > 0 && (
+                <span className="ml-0.5 font-medium text-foreground tabular-nums">
+                  {filterCount}
+                </span>
+              )}
+            </Button>
+          </div>
+        </div>
       </div>
       {filters && (
         <div
-          className="grid min-w-0 gap-2 text-xs"
+          className="grid min-w-0 gap-1.5 text-xs"
           onKeyDown={(event) => {
             if (
               event.key === 'Enter' &&
@@ -358,43 +417,47 @@ export function SearchView({
               localKey(event.nativeEvent)
             ) {
               event.preventDefault()
-              setReport('')
+              setReport(undefined)
               void start(query, options)
             }
           }}
         >
           {(several || root) && (
-            <select
-              className="h-8 min-w-0 rounded-md border border-input bg-editor px-1"
-              aria-label="Search in"
+            <ChoiceButton
+              label="Search in"
               value={root}
-              onChange={(event) => {
+              choose={(path) => {
+                if (path === root) return
                 reset()
-                setRoot(event.target.value)
+                setRoot(path)
               }}
-            >
-              <option value="">All worktrees</option>
-              {worktrees.map((tree) => (
-                <option key={tree.path} value={tree.path}>
-                  {tree.path}
-                </option>
-              ))}
-            </select>
+              options={[
+                { id: '', name: 'All worktrees' },
+                ...worktrees.map(({ path }) => ({ id: path, name: path })),
+              ]}
+            />
           )}
           {(['folder', 'include', 'exclude'] as const).map((key) => (
-            <label key={key} className="grid min-w-0 gap-1">
-              {key === 'folder'
-                ? 'Folder'
-                : key === 'include'
-                  ? 'Files to include'
-                  : 'Files to exclude'}
+            <label
+              key={key}
+              className="grid min-w-0 grid-cols-[auto_minmax(0,1fr)] items-center gap-2 text-muted-foreground"
+            >
+              <span className="w-12">
+                {key === 'folder'
+                  ? 'Folder'
+                  : key === 'include'
+                    ? 'Include'
+                    : 'Exclude'}
+              </span>
               <Input
+                aria-label={key === 'folder' ? 'Folder' : 'Files to ' + key}
+                className="h-7 bg-editor px-2"
                 placeholder={
                   key === 'folder'
                     ? 'src'
                     : key === 'include'
-                      ? '**/*.{ts,tsx}'
-                      : 'dist, **/*.test.ts'
+                      ? '*.ts, *.tsx'
+                      : 'dist, *.test.ts'
                 }
                 value={options[key] ?? ''}
                 onChange={(event) => {
@@ -413,37 +476,6 @@ export function SearchView({
             />
             Include Git-ignored files
           </label>
-          <p className="text-muted-foreground">
-            Separate patterns with commas. Shift+Enter adds a line in the search
-            box.
-          </p>
-        </div>
-      )}
-      {replacing && (
-        <div className="grid min-w-0 gap-1">
-          <textarea
-            aria-label="Replace with"
-            rows={1}
-            className="min-h-8 resize-y rounded-md border border-input bg-editor px-2 py-1 text-ui focus-visible:outline-ring"
-            placeholder={
-              options.regex ? 'Replace with ($1, $2…)' : 'Replace with'
-            }
-            value={replacement}
-            onChange={(event) => setReplacement(event.target.value)}
-          />
-          <Button
-            variant="outline"
-            size="sm"
-            disabled={!canReplace}
-            onClick={() => setConfirm(true)}
-          >
-            Replace All…
-          </Button>
-          {truncated && (
-            <p className="text-xs">
-              Narrow your search before replacing all matches.
-            </p>
-          )}
         </div>
       )}
       <Dialog
@@ -478,16 +510,39 @@ export function SearchView({
         </DialogContent>
       </Dialog>
       {report && (
-        <p role="status" className="text-xs wrap-anywhere">
-          {report}
-        </p>
+        <div role="status" className="grid min-w-0 gap-2 text-xs wrap-anywhere">
+          <div className="flex flex-wrap gap-x-3 tabular-nums">
+            <span>Replaced {report.changed} matches.</span>
+            {report.errors.length > 0 && (
+              <span>Skipped {report.errors.length}.</span>
+            )}
+          </div>
+          {report.errors.slice(0, 3).map(({ worktree, path, message }) => (
+            <div key={worktree + '\0' + path} className="grid gap-0.5">
+              {several && (
+                <span className="text-muted-foreground">
+                  {nameOf(worktree)}
+                </span>
+              )}
+              <span className="font-medium">{path}</span>
+              <span className="text-muted-foreground">{message}</span>
+            </div>
+          ))}
+        </div>
       )}
       {error && (
-        <p id={alert} role="alert" className="text-xs text-destructive">
+        <p
+          id={alert}
+          role="alert"
+          className="text-xs wrap-anywhere text-destructive"
+        >
           {error}
         </p>
       )}
-      <p role="status" className="text-xs text-muted-foreground">
+      <p
+        role="status"
+        className="border-t border-hairline pt-2 text-xs text-muted-foreground tabular-nums empty:hidden"
+      >
         {state === 'searching'
           ? 'Searching…'
           : state === 'done'
@@ -515,9 +570,7 @@ export function SearchView({
               const open = !collapsed.has(row.id)
               const slash = file.path.lastIndexOf('/')
               const folder = slash < 0 ? '' : file.path.slice(0, slash)
-              const where = [folder, several ? nameOf(file.worktree) : '']
-                .filter(Boolean)
-                .join(' · ')
+              const worktree = several && !root ? nameOf(file.worktree) : ''
               return (
                 <li
                   key={row.id}
@@ -531,36 +584,59 @@ export function SearchView({
                   aria-selected={row.id === tabStop}
                   onClick={() => setOpen(file, !open)}
                   {...props}
-                  className={cn(props.className, 'pl-2')}
+                  className={cn(
+                    props.className,
+                    'mt-2 items-start pl-2 first:mt-0',
+                  )}
                 >
                   <ChevronRight
                     aria-hidden
-                    className={cn('size-icon-sm shrink-0', open && 'rotate-90')}
+                    className={cn(
+                      'mt-1 size-icon-sm shrink-0',
+                      open && 'rotate-90',
+                    )}
                   />
-                  {/* The name stays whole, and the folder truncates first. */}
-                  <span className="max-w-full min-w-0 shrink-0 truncate">
-                    {file.path.slice(slash + 1)}
-                  </span>
-                  {where && (
-                    <span className="min-w-0 truncate text-xs text-muted-foreground">
-                      {where}
+                  <span
+                    className="min-w-0 flex-1 py-0.5"
+                    title={file.worktree + '/' + file.path}
+                  >
+                    <span className="flex items-baseline justify-between gap-2">
+                      <span className="truncate font-medium">
+                        {file.path.slice(slash + 1)}
+                      </span>
+                      <span className="shrink-0 rounded-md bg-selection px-1.5 text-xs text-foreground tabular-nums">
+                        {file.matches.length}
+                      </span>
                     </span>
-                  )}
-                  <span className="ml-auto pl-2 text-xs text-muted-foreground tabular-nums">
-                    {file.matches.length}
+                    {(worktree || folder) && (
+                      <span className="flex justify-between gap-2 text-xs text-muted-foreground">
+                        {worktree && (
+                          <span
+                            dir="rtl"
+                            className={cn(
+                              'truncate',
+                              folder && 'max-w-1/2 shrink-0',
+                            )}
+                          >
+                            <bdi>{worktree}</bdi>
+                          </span>
+                        )}
+                        {folder && (
+                          <span dir="rtl" className="min-w-0 truncate">
+                            <bdi>{folder}</bdi>
+                          </span>
+                        )}
+                      </span>
+                    )}
                   </span>
                 </li>
               )
             }
             const { match } = row
             const { preview, start, length } = match
-            // A short part before the match, so that the match shows in a
-            // narrow side bar.
-            const before = Array.from(preview.slice(0, start).trimStart())
-            const lead =
-              before.length > 30
-                ? `…${before.slice(-30).join('')}`
-                : before.join('')
+            // Truncate the start of a long prefix. A nonbreaking space at its
+            // end keeps the gap next to the match in the right-to-left box.
+            const lead = preview.slice(0, start).trimStart()
             return (
               <li
                 key={row.id}
@@ -573,18 +649,30 @@ export function SearchView({
                 aria-selected={row.id === tabStop}
                 onClick={() => onOpenMatch(row.file.worktree, match)}
                 {...props}
-                className={cn(props.className, 'pl-8')}
+                className={cn(props.className, 'gap-2 pl-3')}
               >
-                <span className="shrink-0 text-xs text-muted-foreground tabular-nums">
+                <span className="min-w-6 shrink-0 text-right font-mono text-xs text-muted-foreground tabular-nums">
                   <span className="sr-only">Line </span>
                   {match.line}
                 </span>
-                <span className="min-w-0 truncate whitespace-pre">
-                  {lead}
-                  <mark className="rounded-xs bg-editor-match font-semibold text-foreground">
+                <span
+                  title={preview}
+                  className="flex min-w-0 flex-1 items-baseline overflow-hidden font-mono text-xs whitespace-pre"
+                >
+                  {lead && (
+                    <span
+                      dir="rtl"
+                      className="max-w-1/3 shrink-0 overflow-hidden text-ellipsis"
+                    >
+                      <bdi>{lead.replace(/ $/, '\u00a0')}</bdi>
+                    </span>
+                  )}
+                  <mark className="min-w-0 overflow-hidden rounded-xs bg-editor-match font-semibold text-ellipsis text-foreground">
                     {preview.slice(start, start + length)}
                   </mark>
-                  {preview.slice(start + length)}
+                  <span className="min-w-0 flex-1 overflow-hidden text-ellipsis">
+                    {preview.slice(start + length)}
+                  </span>
                 </span>
               </li>
             )

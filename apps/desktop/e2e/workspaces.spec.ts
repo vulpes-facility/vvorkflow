@@ -25,8 +25,8 @@ const tab = (page: Page, name: string | RegExp) =>
   page.getByRole('tab', { name, exact: typeof name === 'string' })
 const readme = (page: Page) => tab(page, 'README.md')
 const scratch = (page: Page) => tab(page, 'scratch.md')
-const agent = (page: Page) => tab(page, /^codex · feat\/explorer/)
-const shell = (page: Page) => tab(page, /^zsh · feat\/terminal-tabs/)
+const agent = (page: Page) => tab(page, /^codex feat\/explorer/)
+const shell = (page: Page) => tab(page, /^zsh feat\/terminal-tabs/)
 
 /** Opens a recent workspace from the Welcome tab. */
 async function openRecent(page: Page, name: string) {
@@ -210,8 +210,11 @@ test('the Welcome tab shows the recent workspaces and the terminals of no worksp
   ).toBeVisible()
   await welcome
     .getByRole('region', { name: 'Terminals' })
-    .getByRole('button', { name: /^codex · feat\/explorer/ })
+    .getByRole('button', { name: /^codex feat\/explorer/ })
     .click()
+  await expect(
+    page.getByRole('textbox', { name: 'Terminal input' }),
+  ).toBeFocused()
   expect(await page.evaluate(() => window.shownTerminals)).toEqual([
     'agent-explorer',
   ])
@@ -243,9 +246,7 @@ test('a language mode belongs to its tab and workspace', async ({ page }) => {
   await readme(page).click()
   const status = page.getByRole('contentinfo')
   await status.getByRole('button', { name: /Markdown/ }).click()
-  await page
-    .getByLabel('Language mode', { exact: true })
-    .selectOption('Plain Text')
+  await page.getByRole('option', { name: 'Plain Text' }).click()
   await openRecent(page, 'atlas-api')
   await scratch(page).click()
   await expect(status.getByRole('button', { name: /Markdown/ })).toBeVisible()

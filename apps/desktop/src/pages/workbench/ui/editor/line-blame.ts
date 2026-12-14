@@ -31,25 +31,36 @@ class LineNote extends WidgetType {
     const { author, time, commit, summary, branch, contains } = this.info
     const node = document.createElement('span')
     node.className =
-      'cm-line-blame ml-6 cursor-help font-sans text-xs text-muted-foreground select-none'
+      'cm-line-blame ml-6 inline-flex cursor-help items-baseline gap-3 align-baseline font-sans text-xs whitespace-nowrap text-muted-foreground select-none'
     const date = new Date(time * 1000).toLocaleString(undefined, {
       dateStyle: 'short',
       timeStyle: 'short',
     })
-    const label = commit
-      ? [author, date, commit.slice(0, 8), 'On ' + branch].join(' · ')
-      : 'Uncommitted · On ' + branch
-    node.textContent = label
+    const field = (value: string, className: string) => {
+      const span = document.createElement('span')
+      span.className = className
+      span.textContent = value
+      node.append(span)
+    }
+    if (commit) {
+      field(author, 'max-w-48 truncate font-medium')
+      field(date, 'tabular-nums')
+      field(commit.slice(0, 8), 'font-mono')
+    } else {
+      field('Uncommitted', 'font-medium')
+    }
+    field('On ' + branch, 'max-w-56 truncate')
     node.title = commit
       ? [
           summary,
-          author + ' · ' + date,
+          author,
+          date,
           commit,
           'Current branch: ' + branch,
           'Local branches containing this commit: ' +
             (contains.join(', ') || 'none'),
         ].join('\n')
-      : label
+      : 'Uncommitted\nCurrent branch: ' + branch
     return node
   }
 }

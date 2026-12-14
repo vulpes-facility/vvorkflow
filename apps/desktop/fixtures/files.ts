@@ -43,7 +43,8 @@ export type SampleFiles = FileSource & {
    * in a folder that git ignores, the change comes without a word.
    */
   change: (path: string, text: string, watched?: boolean) => void
-  /** The changes of the files: each change and each save. */
+  gitChanged: (worktree: string) => void
+  /** The changes of the files and the Git data of each worktree. */
   changes: ChangeSource
 }
 
@@ -120,6 +121,9 @@ export function sampleFiles(): SampleFiles {
           files.set(key, snapshot(text))
           if (watched) tell(key.slice(0, key.indexOf('\0')), path)
         }
+    },
+    gitChanged: (worktree) => {
+      for (const listener of listeners) listener({ worktree, paths: null })
     },
     changes: {
       watch: () => Promise.resolve(),

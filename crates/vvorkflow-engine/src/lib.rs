@@ -105,6 +105,8 @@ pub fn projects_root(
 
 /// A folder that a request can reach.
 struct Root {
+    /// Other checkouts inside this one, relative to this root.
+    nested: Vec<PathBuf>,
     path: PathBuf,
     /// The folder, opened when the user opened it. The engine reads through
     /// this handle, so a path that changes later, for example to a symbolic
@@ -114,6 +116,36 @@ struct Root {
     /// opened, or None for a plain folder. Git runs with it, so git never
     /// looks for a repository above the folder.
     git_dir: Option<PathBuf>,
+}
+
+impl Root {
+    fn in_nested_tree(&self, path: &Path) -> bool {
+        self.nested.iter().any(|tree| path.starts_with(tree))
+    }
+
+    fn check_entry(&self, path: &Path, shown: &str) -> Result<(), EngineError> {
+        if self.in_nested_tree(path) {
+            return Err(error(
+                ErrorCode::PermissionDenied,
+                "Open this entry in its own worktree.".into(),
+            ));
+        }
+        files::refuse_git(&self.dir, path, shown)
+    }
+
+    fn protect_worktrees(&self, path: &Path) -> Result<(), EngineError> {
+        if self
+            .nested
+            .iter()
+            .any(|tree| tree.starts_with(path) || path.starts_with(tree))
+        {
+            return Err(error(
+                ErrorCode::PermissionDenied,
+                "This entry contains or belongs to another worktree.".into(),
+            ));
+        }
+        Ok(())
+    }
 }
 
 /// The engine of one machine. It keeps the projects root, and the roots that
@@ -189,6 +221,9 @@ impl Engine {
             }
             Request::ListDirectory(ListDirectory { worktree, .. })
             | Request::GitState(WorktreeRef { worktree })
+            | Request::GitHistory(WorktreeRef { worktree })
+            | Request::GitCommitFiles(vvorkflow_protocol::GitCommitFiles { worktree, .. })
+            | Request::GitSnapshot(vvorkflow_protocol::GitSnapshot { worktree, .. })
             | Request::GitUpdate(vvorkflow_protocol::GitUpdate { worktree, .. })
             | Request::GitPatch(vvorkflow_protocol::GitPatch { worktree, .. })
             | Request::GitBlame(vvorkflow_protocol::GitBlame { worktree, .. })
@@ -282,6 +317,9 @@ impl Engine {
                 Response::Done(Done {})
             }
             Request::GitPatch(patch) => Response::Patch(self.git_patch(patch)?),
+            Request::GitHistory(tree) => Response::History(self.git_history(&tree.worktree)?),
+            Request::GitCommitFiles(files) => Response::Files(self.git_commit_files(files)?),
+            Request::GitSnapshot(snapshot) => Response::Text(self.git_snapshot(snapshot)?),
             Request::GitBlame(blame) => Response::Blame(self.git_blame(blame)?),
             Request::ReadStatus(read) => Response::Status(self.read_status(read)?),
             Request::CreateSession(create) => Response::Session(self.create_session(create)?),
@@ -508,8 +546,7 @@ impl Engine {
         })
     }
 
-    /// Opens a folder and adds it, and each worktree of its repository, to the
-    /// roots.
+    /// Opens a folder and the admitted worktrees of its repository.
     ///
     /// Returns the repository with its worktrees, where the worktree that
     /// holds the folder is current. A folder that is not in a git repository,
@@ -517,6 +554,19 @@ impl Engine {
     /// Refuses a relative path (`invalidArgument`) and a path that is not a
     /// folder (`notFound`).
     pub fn open_folder(&self, request: OpenFolder) -> Result<Repository, EngineError> {
+        self.open_scoped_folder(request, false)
+    }
+
+    /// A remote connection must never see a linked path outside the projects root.
+    pub fn open_remote_folder(&self, request: OpenFolder) -> Result<Repository, EngineError> {
+        self.open_scoped_folder(request, true)
+    }
+
+    fn open_scoped_folder(
+        &self,
+        request: OpenFolder,
+        remote: bool,
+    ) -> Result<Repository, EngineError> {
         let path = absolute(&request.path)?;
         let folder = path
             .canonicalize()
@@ -527,55 +577,108 @@ impl Engine {
                 format!("{} is not a folder.", request.path),
             ));
         }
+        files::refuse_git_name(&folder, &request.path)?;
+        if remote {
+            self.inside_projects(&folder, &request.path)?;
+        }
         let (repository, roots) = match git::toplevel(&folder) {
             Some(top) => {
-                let mut worktrees = git::worktrees(&top)?;
-                let name = name_of(worktrees.first().map_or(&top, |main| &main.0));
-                // Git also lists a worktree whose folder is gone until it is
-                // pruned: leave such a worktree out, but not the opened one.
+                if remote {
+                    self.inside_projects(&top, &request.path)?;
+                }
+                // Compare canonical checkout paths to the base selected earlier.
+                // Do not follow a replacement symlink at the managed base.
+                let managed = request
+                    .worktree_root
+                    .as_deref()
+                    .map(PathBuf::from)
+                    .unwrap_or_else(|| self.projects.canonical.join(".worktrees"));
+                let entries = git::worktrees(&top)?;
+                let main = entries.first().map_or(&top, |entry| &entry.0);
+                let common = git::common_dir(&git::git_dir(&top)?, &top)?;
+                let mut repository = Repository {
+                    repository_id: Some(files::version(display(&common).as_bytes())),
+                    name: name_of(if remote && !main.starts_with(&self.projects.canonical) {
+                        &top
+                    } else {
+                        main
+                    }),
+                    git: true,
+                    worktrees: Vec::new(),
+                    pending: Vec::new(),
+                };
                 let mut roots = Vec::new();
-                let mut available = Vec::new();
-                for (path, branch) in worktrees.drain(..) {
-                    let root = open_dir(path.as_path()).and_then(|dir| {
+                for (path, branch) in entries {
+                    if (remote && !path.starts_with(&self.projects.canonical))
+                        || files::refuse_git_name(&path, &display(&path)).is_err()
+                        || !path.is_dir()
+                    {
+                        continue;
+                    }
+                    let shown = display(&path);
+                    if !path.starts_with(&top)
+                        && !(managed.is_absolute() && path.starts_with(&managed))
+                        && !request.approved.contains(&shown)
+                    {
+                        repository.pending.push(shown);
+                        continue;
+                    }
+                    // A stale registration can now point at a different checkout.
+                    let open = || -> Result<Root, EngineError> {
+                        let dir = open_dir(&path)?;
+                        let git_dir = git::git_dir(&path)?;
+                        if path != top
+                            && (git::toplevel(&path).as_ref() != Some(&path)
+                                || git::common_dir(&git_dir, &path)? != common)
+                        {
+                            return Err(error(
+                                ErrorCode::PermissionDenied,
+                                "The worktree no longer belongs to this repository.".into(),
+                            ));
+                        }
                         Ok(Root {
                             dir,
-                            git_dir: Some(git::git_dir(&path)?),
+                            git_dir: Some(git_dir),
                             path: path.clone(),
+                            nested: Vec::new(),
                         })
-                    });
-                    match root {
+                    };
+                    match open() {
                         Ok(root) => {
                             roots.push(root);
-                            available.push((path, branch));
+                            repository.worktrees.push(Worktree {
+                                current: path == top,
+                                path: shown,
+                                branch,
+                            });
                         }
                         Err(error) if path == top => return Err(error),
                         Err(_) => {}
                     }
                 }
-                let worktrees = available;
-                let repository = Repository {
-                    name,
-                    git: true,
-                    worktrees: worktrees
-                        .into_iter()
-                        .map(|(path, branch)| Worktree {
-                            current: path == top,
-                            path: display(&path),
-                            branch,
-                        })
-                        .collect(),
-                };
+                for root in &mut roots {
+                    root.nested = repository
+                        .worktrees
+                        .iter()
+                        .filter_map(|tree| Path::new(&tree.path).strip_prefix(&root.path).ok())
+                        .filter(|path| !path.as_os_str().is_empty())
+                        .map(Path::to_owned)
+                        .collect();
+                }
                 (repository, roots)
             }
             None => {
                 let root = Root {
+                    nested: Vec::new(),
                     dir: open_dir(&folder)?,
                     git_dir: None,
                     path: folder.clone(),
                 };
                 let repository = Repository {
+                    repository_id: None,
                     name: name_of(&folder),
                     git: false,
+                    pending: Vec::new(),
                     worktrees: vec![Worktree {
                         path: display(&folder),
                         branch: None,
@@ -605,6 +708,12 @@ impl Engine {
     ) -> Result<Vec<DirectoryEntry>, EngineError> {
         let root = self.root(&request.worktree)?;
         let relative = plain_relative(&request.path)?;
+        if root.in_nested_tree(relative) {
+            return Err(error(
+                ErrorCode::PermissionDenied,
+                "Open this folder in its own worktree.".into(),
+            ));
+        }
         let folder = if relative.as_os_str().is_empty() {
             root.dir.try_clone()
         } else {
@@ -616,7 +725,10 @@ impl Engine {
             .map_err(|error| io_error(error, &request.path))?;
         let mut list: Vec<DirectoryEntry> = entries
             .filter_map(Result::ok)
-            .filter(|entry| entry.file_name() != ".git")
+            .filter(|entry| {
+                entry.file_name() != ".git"
+                    && !root.in_nested_tree(&relative.join(entry.file_name()))
+            })
             .map(|entry| {
                 let name = entry.file_name();
                 // A link to a folder in the root opens as a folder, also when
@@ -654,7 +766,7 @@ impl Engine {
         } else {
             let path = files::file_path(shown)?;
             files::refuse_git_name(path, shown)?;
-            files::refuse_git(&root.dir, path, shown)?;
+            root.check_entry(path, shown)?;
             let relative = root
                 .dir
                 .canonicalize(path)
@@ -741,7 +853,7 @@ impl Engine {
                     ));
                 }
                 let mut files = git::files(git_dir, &root.path, options.include_ignored)?;
-                files.retain(|name| filter.accepts(name));
+                files.retain(|name| !root.in_nested_tree(Path::new(name)) && filter.accepts(name));
                 let more = files.len() > search::FILES_LIMIT;
                 files.truncate(search::FILES_LIMIT);
                 (files, more)
@@ -850,7 +962,7 @@ impl Engine {
         let path = files::file_path(shown)?;
         let mut file = {
             let _changes = self.changes();
-            files::refuse_git(&root.dir, path, shown)?;
+            root.check_entry(path, shown)?;
             files::open_file(&root.dir, path, shown, false)?
         };
         let bytes = files::read_limited(&mut file, shown)?;
@@ -879,7 +991,7 @@ impl Engine {
             return Err(files::too_large("The text"));
         }
         let _changes = self.changes();
-        files::refuse_git(&root.dir, path, shown)?;
+        root.check_entry(path, shown)?;
         match &request.expected {
             Some(expected) => {
                 let mut file = match files::open_file(&root.dir, path, shown, true) {
@@ -909,8 +1021,16 @@ impl Engine {
     /// (`permissionDenied`); and has the other limits and errors of
     /// [`Engine::read_file`].
     pub fn show_file(&self, request: ShowFile) -> Result<FileText, EngineError> {
-        let root = self.root(&request.worktree)?;
-        let shown = &request.path;
+        self.git_text(&request.worktree, &request.path, "HEAD")
+    }
+
+    fn git_text(
+        &self,
+        worktree: &str,
+        shown: &str,
+        revision: &str,
+    ) -> Result<FileText, EngineError> {
+        let root = self.root(worktree)?;
         let path = files::file_path(shown)?;
         files::refuse_git_name(path, shown)?;
         let Some(git_dir) = &root.git_dir else {
@@ -925,7 +1045,7 @@ impl Engine {
                 format!("{} is no longer the open folder.", root.path.display()),
             ));
         }
-        let bytes = git::show(git_dir, &root.path, shown, TEXT_LIMIT)?;
+        let bytes = git::show(git_dir, &root.path, revision, shown, TEXT_LIMIT)?;
         let version = files::version(&bytes);
         Ok(FileText {
             text: files::text(bytes, shown)?,
@@ -954,7 +1074,7 @@ impl Engine {
         }
         let mut file = {
             let _changes = self.changes();
-            files::refuse_git(&root.dir, path, shown)?;
+            root.check_entry(path, shown)?;
             files::open_file(&root.dir, path, shown, false)?
         };
         let range = files::read_range(
@@ -980,7 +1100,7 @@ impl Engine {
         let shown = &request.path;
         let path = files::file_path(shown)?;
         let _changes = self.changes();
-        files::refuse_git(&root.dir, path, shown)?;
+        root.check_entry(path, shown)?;
         entries::create_directory(&root.dir, path, shown)
     }
 
@@ -997,6 +1117,8 @@ impl Engine {
         let from = files::file_path(&request.from)?;
         let to = files::file_path(&request.to)?;
         let _changes = self.changes();
+        root.protect_worktrees(from)?;
+        root.protect_worktrees(to)?;
         files::refuse_git(&root.dir, from, &request.from)?;
         files::refuse_git(&root.dir, to, &request.to)?;
         entries::rename(
@@ -1020,7 +1142,8 @@ impl Engine {
         let shown = &request.path;
         let path = files::file_path(shown)?;
         let _changes = self.changes();
-        files::refuse_git(&root.dir, path, shown)?;
+        root.check_entry(path, shown)?;
+        root.protect_worktrees(path)?;
         entries::delete(&root.dir, &root.path, path, shown)
     }
 

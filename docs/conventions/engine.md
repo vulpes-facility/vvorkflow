@@ -3,7 +3,8 @@
 The engine follows values 2 and 6 of the [core values](../core-values.md).\
 These rules keep each request of the protocol inside the folders that the user opened.
 
-1. A request can reach only a root: a folder that the user opened, or a worktree of its repository.\
+1. A request can reach only a root: a folder that the user opened, or a worktree that the engine admitted under [Projects root](../architecture.md#projects-root).\
+   A Git registration alone MUST NOT grant access to an external checkout.\
    A path in a request is absolute for a root, and relative to the root for a folder in it.\
    A relative path MUST hold plain names only, with no `..`, no `.`, and no root.
 2. The engine also reaches the projects root, only to list its projects and to make a new, empty project folder in it.\

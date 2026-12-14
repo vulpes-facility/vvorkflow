@@ -27,6 +27,7 @@ test('the Settings button opens the Settings tab, and a change is kept at once',
   ).toBeVisible()
   const theme = page.getByRole('group', { name: 'Color theme' })
   await expect(theme.getByRole('radio', { name: 'System' })).toBeChecked()
+  await expect(theme.getByRole('radio', { name: 'System' })).toBeFocused()
   const results = await new AxeBuilder({ page })
     .include('.dv-content-container')
     .withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa'])
@@ -47,32 +48,35 @@ test('the Settings button opens the Settings tab, and a change is kept at once',
     .toBe(true)
 
   // The terminal profile offers the profiles of the engine.
-  const profile = page.getByRole('combobox', { name: 'Terminal profile' })
+  const profile = page.getByRole('button', { name: 'Terminal profile' })
   await expect(profile).toHaveAccessibleDescription(/shell of a new terminal/)
-  await expect(profile.getByRole('option')).toHaveText([
+  await profile.click()
+  await expect(page.getByRole('option')).toHaveText([
     'Default (zsh)',
     'zsh',
     'bash',
     'sh',
   ])
-  await profile.selectOption('bash')
+  await page.getByRole('option', { name: 'bash' }).click()
   await expect
     .poll(() => page.evaluate(() => window.keptSettings?.terminalProfile))
     .toBe('bash')
-  await profile.selectOption('')
+  await profile.click()
+  await page.getByRole('option', { name: 'Default (zsh)' }).click()
   await expect
     .poll(() => page.evaluate(() => window.keptSettings?.terminalProfile))
     .toBe(null)
 
   // The external terminal offers the apps that the operating system names.
-  const app = page.getByRole('combobox', { name: 'External terminal' })
+  const app = page.getByRole('button', { name: 'External terminal' })
   await expect(app).toHaveAccessibleDescription(/Open in external terminal/)
-  await expect(app.getByRole('option')).toHaveText([
+  await app.click()
+  await expect(page.getByRole('option')).toHaveText([
     'Default (iTerm)',
     'iTerm',
     'Terminal',
   ])
-  await app.selectOption('com.apple.Terminal')
+  await page.getByRole('option', { name: 'Terminal', exact: true }).click()
   await expect
     .poll(() => page.evaluate(() => window.keptSettings?.externalTerminal))
     .toBe('com.apple.Terminal')
@@ -92,41 +96,47 @@ test('the terminal profile has a control for the app, the workspace, and each pr
   await page.getByRole('button', { name: 'Settings' }).click()
   const group = page.getByRole('group', { name: 'Terminal profile' })
   await expect(group).toHaveAccessibleDescription(/A project takes the place/)
-  const app = group.getByRole('combobox', { name: 'App' })
-  const workspace = group.getByRole('combobox', { name: 'Workspace vvorkflow' })
-  const project = group.getByRole('combobox', { name: 'Project vvorkflow' })
-  await expect(app.getByRole('option')).toHaveText([
+  const app = group.getByRole('button', { name: 'App' })
+  const workspace = group.getByRole('button', { name: 'Workspace vvorkflow' })
+  const project = group.getByRole('button', { name: 'Project vvorkflow' })
+  await app.click()
+  await expect(page.getByRole('option')).toHaveText([
     'Default (zsh)',
     'zsh',
     'bash',
     'sh',
   ])
-  await expect(workspace.getByRole('option')).toHaveText([
+  await page.keyboard.press('Escape')
+  await workspace.click()
+  await expect(page.getByRole('option')).toHaveText([
     'Not set',
     'zsh',
     'bash',
     'sh',
   ])
-  await expect(project).toHaveValue('bash')
+  await page.keyboard.press('Escape')
+  await expect(project).toHaveText('bash')
   await expect(
-    group.getByRole('combobox', { name: 'Project atlas-api' }),
-  ).toHaveValue('')
+    group.getByRole('button', { name: 'Project atlas-api' }),
+  ).toHaveText('Not set')
   const results = await new AxeBuilder({ page })
     .include('.dv-content-container')
     .withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa'])
     .analyze()
   expect(results.violations.map(({ id }) => id)).toEqual([])
 
-  await workspace.selectOption('sh')
+  await workspace.click()
+  await page.getByRole('option', { name: 'sh', exact: true }).click()
   await expect
     .poll(() => page.evaluate(() => window.layerProfiles?.workspace))
     .toBe('sh')
-  await expect(workspace).toHaveValue('sh')
-  await project.selectOption('')
+  await expect(workspace).toHaveText('sh')
+  await project.click()
+  await page.getByRole('option', { name: 'Not set' }).click()
   await expect
     .poll(() =>
       page.evaluate(() => window.layerProfiles?.['project-vvorkflow']),
     )
     .toBe(null)
-  await expect(project).toHaveValue('')
+  await expect(project).toHaveText('Not set')
 })

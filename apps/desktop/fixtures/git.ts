@@ -1,17 +1,47 @@
 import type { GitSource } from '../src/pages/workbench'
 
+declare global {
+  interface Window {
+    externalBranchChange?: (tree: string, name: string) => void
+  }
+}
+
 export function sampleGit(): GitSource {
   let staged = false
   let changed = true
   let branch = 'feat/terminal-tabs'
   let version = 0
-  const branches = [branch, 'demo']
+  window.externalBranchChange = (tree, name) => {
+    branch = name
+    version++
+    window.sampleFiles?.gitChanged(tree)
+  }
   return {
+    history: async () => [
+      {
+        commit: 'a1b2c3d4'.repeat(5),
+        author: 'Alex Kim',
+        time: 1700000000,
+        summary: 'Add the job queue',
+      },
+    ],
+    commitFiles: async () => ({ paths: ['scratch.md'], truncated: false }),
+    snapshot: async (_, path, revision) => {
+      if (revision.endsWith('^')) return null
+      const text =
+        revision === 'disk'
+          ? 'working text'
+          : revision === 'index'
+            ? 'index text'
+            : revision === 'HEAD'
+              ? 'original text'
+              : 'committed text'
+      return { text, version: path + revision }
+    },
     state: async () => ({
       revision: String(version),
       head: 'abc12345',
       branch,
-      branches: [...branches],
       changes: changed
         ? [
             {
@@ -22,14 +52,12 @@ export function sampleGit(): GitSource {
           ]
         : [],
     }),
-    update: async (_, action, value, expected) => {
+    update: async (_, action, _value, expected) => {
       if (expected !== String(version)) throw new Error('Git changed.')
       version++
       if (action === 'stage' || action === 'unstage')
         staged = action === 'stage'
       if (action === 'commit') changed = false
-      if (action === 'createBranch') branches.push(value)
-      if (action === 'createBranch' || action === 'switchBranch') branch = value
     },
     patch: async () => '-old\n+new',
     blame: async (_, path, line, _version, contents) => ({
@@ -38,7 +66,7 @@ export function sampleGit(): GitSource {
       summary: 'Edit ' + path,
       commit: contents ? '' : 'a1b2c3d4e5f6',
       branch,
-      contains: branches,
+      contains: ['feat/terminal-tabs', 'demo'],
     }),
   }
 }

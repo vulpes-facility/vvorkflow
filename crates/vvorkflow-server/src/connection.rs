@@ -504,6 +504,9 @@ async fn read<S>(
                             engine.refuse_outside_projects(&request)?;
                         }
                         match request {
+                            Request::OpenFolder(open) if remote => {
+                                engine.open_remote_folder(open).map(Response::Repository)
+                            }
                             Request::WatchWorktree(target) => engine
                                 .watch_worktree(&target.worktree, client, wake)
                                 .map(|()| Response::Done(Done {})),
