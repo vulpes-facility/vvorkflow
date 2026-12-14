@@ -102,7 +102,10 @@ export function Review({
           Reading changes…
         </p>
       ) : 'patch' in data ? (
-        <pre className="min-h-0 overflow-auto p-3 font-mono text-xs select-text">
+        <pre
+          tabIndex={0}
+          className="min-h-0 overflow-auto p-3 font-mono text-xs select-text"
+        >
           {data.patch}
         </pre>
       ) : data.before && data.after && data.before.text === data.after.text ? (

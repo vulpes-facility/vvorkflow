@@ -20,6 +20,7 @@ test('Source Control separates staged changes and requires a confirmed commit an
   // CodeMirror keeps both sides focusable for selection and copying.
   const panes = diff.locator('.cm-content')
   await expect(panes.locator('visible=true')).toHaveCount(2)
+  await expect(panes.last()).toBeFocused()
   for (const pane of await panes.all()) {
     await expect(pane).toHaveAttribute('aria-readonly', 'true')
     const before = await pane.textContent()

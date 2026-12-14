@@ -212,6 +212,9 @@ test('the Welcome tab shows the recent workspaces and the terminals of no worksp
     .getByRole('region', { name: 'Terminals' })
     .getByRole('button', { name: /^codex feat\/explorer/ })
     .click()
+  await expect(
+    page.getByRole('textbox', { name: 'Terminal input' }),
+  ).toBeFocused()
   expect(await page.evaluate(() => window.shownTerminals)).toEqual([
     'agent-explorer',
   ])

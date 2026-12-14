@@ -223,6 +223,7 @@ export function TerminalView({
         return
       opened = true
       terminal.open(element)
+      terminal.textarea?.setAttribute('data-tab-focus', '')
       terminal.textarea?.setAttribute('aria-describedby', hint)
       removeBridge = bridgeHangulComposition(terminal)
       fitHost()

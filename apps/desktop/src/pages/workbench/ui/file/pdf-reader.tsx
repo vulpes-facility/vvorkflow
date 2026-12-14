@@ -291,6 +291,7 @@ export default function PdfReader({
         ref={view}
         role="region"
         tabIndex={0}
+        data-tab-focus
         aria-label="Page view"
         className="min-h-0 flex-1 overflow-auto bg-muted p-3 focus-visible:outline-ring"
         onScroll={(e) =>

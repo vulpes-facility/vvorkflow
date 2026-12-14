@@ -73,6 +73,7 @@ import { NameDialog } from './name-dialog/name-dialog'
 import { EnginesDialog } from './engines/engines-dialog'
 import { SourceControl } from './source-control/source-control'
 import { SearchView } from './search/search-view'
+import { focusTab } from './editor-area/focus-tab'
 import { CommandPalette } from './command-palette/command-palette'
 import { COMMAND_PALETTE_SHORTCUT } from '../model/commands'
 import { menusFor, type CommandEntry } from '../model/menus'
@@ -460,9 +461,20 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
     if (browserAsked > 0 && editor.current) openBrowser(editor.current)
   }, [browserAsked])
   useEffect(() => {
-    if (terminalAsked && editor.current)
-      openTerminals(editor.current, [terminalAsked.session])
+    if (!terminalAsked || !editor.current) return
+    openTerminals(editor.current, [terminalAsked.session])
+    const panel = editor.current.getPanel(
+      terminalPanelId(terminalAsked.session.id),
+    )
+    if (panel) focusTab(panel)
   }, [terminalAsked])
+  useEffect(() => {
+    if (!props.requestedTerminal) return
+    const panel = editor.current?.getPanel(
+      terminalPanelId(props.requestedTerminal),
+    )
+    if (panel) focusTab(panel)
+  }, [props.requestedTerminal])
   const getEditor = useCallback(() => editor.current, [])
   const updateItem: StatusItem[] = update.data
     ? [

@@ -416,6 +416,20 @@ export const RecentWorkspaces: Story = {
     otherTerminals,
     onShowTerminal: showTerminal,
   },
+  render: function Render(args) {
+    const [session, setSession] = useState<(typeof otherTerminals)[number]>()
+    return (
+      <SampleWorkbench
+        {...args}
+        terminals={session ? [session] : []}
+        requestedTerminal={session?.id}
+        onShowTerminal={(next) => {
+          args.onShowTerminal?.(next)
+          setSession(next)
+        }}
+      />
+    )
+  },
 }
 
 /** The same Welcome tab in the light theme. */

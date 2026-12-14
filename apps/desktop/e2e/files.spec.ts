@@ -46,7 +46,8 @@ test('a file opens from the Explorer, and mod+S saves its edits', async ({
   const editor = await openScratch(page)
   await expect(tab(page)).toHaveAccessibleName('scratch.md')
 
-  await editor.press('Control+Home')
+  await expect(editor).toBeFocused()
+  await page.keyboard.press('Control+Home')
   await page.keyboard.type('Draft. ')
   await expect(tab(page)).toHaveAccessibleDescription('Unsaved changes')
   await page.keyboard.press('Meta+S')
@@ -57,6 +58,30 @@ test('a file opens from the Explorer, and mod+S saves its edits', async ({
   await page.getByRole('treeitem', { name: /^scratch\.md/ }).focus()
   await page.keyboard.press('Enter')
   await expect(page.getByRole('tab', { name: /^scratch\.md/ })).toHaveCount(1)
+})
+
+test('a late read leaves focus where the user moved it', async ({ page }) => {
+  await page.goto(story)
+  const row = page.getByRole('treeitem', { name: /^scratch\.md/ })
+  await row.waitFor()
+  await page.evaluate(() => {
+    const files = window.sampleFiles!
+    const read = files.read.bind(files)
+    const pending = new Promise<void>((resolve) =>
+      window.addEventListener('finish-read', () => resolve(), { once: true }),
+    )
+    files.read = async (...args) => {
+      await pending
+      return read(...args)
+    }
+  })
+  await row.press('Enter')
+  await expect(tab(page)).toBeVisible()
+  await expect(row).not.toBeFocused()
+  await row.focus()
+  await page.evaluate(() => window.dispatchEvent(new Event('finish-read')))
+  await expect(page.getByRole('textbox', { name: 'scratch.md' })).toBeVisible()
+  await expect(row).toBeFocused()
 })
 
 test('a close with unsaved edits asks first, and keeps or drops them', async ({
@@ -279,6 +304,7 @@ test('the menu of a file tab opens its diff with the text of HEAD', async ({
 
   const diffTab = page.getByRole('tab', { name: 'editor-area.tsx (changes)' })
   await expect(diffTab).toBeVisible()
+  await expect(page.locator('.cm-content').last()).toBeFocused()
   // The original at the left has the older retry delay of HEAD.
   await expect(page.locator('.cm-content').first()).toContainText(
     'const RETRY_DELAY_MS = 100',
@@ -320,6 +346,7 @@ test('an image and a video of the Explorer open in the media viewer', async ({
   await page.getByRole('treeitem', { name: /^photo\.jpg/ }).focus()
   await page.keyboard.press('Enter')
   await expect(page.getByRole('img', { name: 'photo.jpg' })).toBeVisible()
+  await expect(page.locator('[data-viewer-focus]:visible')).toBeFocused()
 
   await page.getByRole('treeitem', { name: /^clip\.webm/ }).focus()
   await page.keyboard.press('Enter')
@@ -362,6 +389,7 @@ test('Ctrl+Shift+V toggles a full-width live preview and keeps the draft', async
   await expect(
     preview.getByRole('heading', { name: 'Unsaved draft' }),
   ).toBeVisible()
+  await expect(preview).toBeFocused()
   await expect(preview.locator('pre code span').first()).toHaveText('const')
   const inset = await preview.evaluate(
     (node) =>
@@ -377,7 +405,7 @@ test('Ctrl+Shift+V toggles a full-width live preview and keeps the draft', async
   await tab(page).click({ button: 'right' })
   await page.getByRole('menuitem', { name: 'Preview to the side' }).click()
   await expect(editor).toBeVisible()
-  await expect(preview).toBeVisible()
+  await expect(preview).toBeFocused()
   await editor.press('Meta+a')
   await page.keyboard.insertText('# New heading')
   await expect(
@@ -452,6 +480,7 @@ test('a PDF preview renders pages, zooms and finds text without an editor', asyn
     'aria-label',
     'Page 1',
   )
+  await expect(preview.getByRole('region', { name: 'Page view' })).toBeFocused()
   await preview.getByRole('button', { name: 'Next page', exact: true }).click()
   await expect(preview.locator('canvas')).toHaveAttribute(
     'aria-label',
@@ -524,6 +553,7 @@ test('Office conversion requires an explicit request and keeps the view across t
   await expect(page.locator('canvas')).toHaveCount(0)
   await request.click()
   const preview = page.getByRole('region', { name: 'Document preview' })
+  await expect(preview.getByRole('region', { name: 'Page view' })).toBeFocused()
   await preview.getByRole('button', { name: 'Next page', exact: true }).click()
   await preview.getByRole('button', { name: 'Zoom in' }).click()
   await expect(preview.locator('canvas')).toHaveAttribute(
@@ -567,7 +597,9 @@ for (const [platform, mod] of [
         page.getByRole('option', { name: /scratch\.md/ }),
       ).toBeVisible()
       await input.press('Enter')
-      await expect(tab(page)).toBeVisible()
+      await expect(
+        page.getByRole('textbox', { name: 'scratch.md' }),
+      ).toBeFocused()
       await page.keyboard.press(mod + '+Shift+p')
       await expect(
         page.getByRole('combobox', { name: 'Command' }),

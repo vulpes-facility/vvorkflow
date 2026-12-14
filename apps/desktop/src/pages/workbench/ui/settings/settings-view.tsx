@@ -140,6 +140,9 @@ export function SettingsView({
                   type="radio"
                   name={ids.theme}
                   value={value}
+                  data-tab-focus={
+                    settings.colorTheme === value ? '' : undefined
+                  }
                   checked={settings.colorTheme === value}
                   onChange={() =>
                     void change({ ...settings, colorTheme: value })

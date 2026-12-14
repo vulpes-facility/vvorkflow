@@ -123,6 +123,7 @@ export function useEngineTerminals(
   { sessions, change }: ReturnType<typeof useSessionList>,
 ) {
   const [problem, setProblem] = useState<string>()
+  const [requestedTerminal, requestTerminal] = useState<string>()
   // The sessions that the user showed from Welcome, and
   // the sessions that started in a window with no workspace.
   const [adopted, setAdopted] = useState<{
@@ -176,6 +177,7 @@ export function useEngineTerminals(
         .then((profile) => createSession(80, 24, start, profile, key))
         .then((info) => {
           change(info.id, info)
+          requestTerminal(info.id)
           setProblem(undefined)
           if (!info.workspace) adopt(info.id)
         })
@@ -193,7 +195,10 @@ export function useEngineTerminals(
     [change],
   )
   const showTerminal = useCallback(
-    (session: TerminalSession) => adopt(session.id),
+    (session: TerminalSession) => {
+      adopt(session.id)
+      requestTerminal(session.id)
+    },
     [adopt],
   )
   return available
@@ -202,6 +207,7 @@ export function useEngineTerminals(
         otherTerminals,
         problem,
         showTerminal,
+        requestedTerminal,
         profiles: profiles?.map((profile) => profile.name),
         defaultProfile: profiles?.find((profile) => profile.default)?.name,
         newTerminal,

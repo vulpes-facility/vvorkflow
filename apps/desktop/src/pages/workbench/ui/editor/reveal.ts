@@ -12,8 +12,8 @@ export interface Reveal {
 }
 
 /**
- * Selects a match, scrolls it to the middle of the view, and gives the view
- * the focus. A line or a column past the end stops at the end.
+ * Selects a match and scrolls it to the middle of the view.
+ * A line or a column past the end stops at the end.
  */
 export function revealMatch(
   view: EditorView,
@@ -27,5 +27,4 @@ export function revealMatch(
     selection: { anchor: from, head: to },
     effects: EditorView.scrollIntoView(from, { y: 'center' }),
   })
-  view.focus()
 }

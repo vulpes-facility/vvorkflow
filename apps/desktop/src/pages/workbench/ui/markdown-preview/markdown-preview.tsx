@@ -92,6 +92,7 @@ export function MarkdownPreview({
         ref={region}
         onScroll={(event) => onScroll?.({ top: event.currentTarget.scrollTop })}
         role="region"
+        data-tab-focus
         aria-label="Markdown preview"
         tabIndex={0}
         className="h-full overflow-auto bg-editor text-sm leading-relaxed text-foreground outline-none select-text focus-visible:ring-1 focus-visible:ring-ring focus-visible:ring-inset"

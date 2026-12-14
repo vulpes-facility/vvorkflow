@@ -73,6 +73,7 @@ export function Workbench({ platform, windowControls }: WorkbenchProps) {
     terminals,
     otherTerminals,
     showTerminal,
+    requestedTerminal,
     profiles,
     defaultProfile,
     newTerminal,
@@ -127,6 +128,7 @@ export function Workbench({ platform, windowControls }: WorkbenchProps) {
       }
       onOpenFolder={workspaces.openFolder}
       terminals={terminals}
+      requestedTerminal={requestedTerminal}
       otherTerminals={otherTerminals}
       onShowTerminal={showTerminal}
       terminalProfiles={profiles}

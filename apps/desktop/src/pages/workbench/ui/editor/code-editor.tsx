@@ -179,6 +179,7 @@ export function CodeEditor({
         ],
       }),
     })
+    created.contentDOM.dataset.tabFocus = ''
     view.current = created
     const forget = rememberEditor(
       created,

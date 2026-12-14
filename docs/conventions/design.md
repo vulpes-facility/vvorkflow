@@ -44,6 +44,10 @@ The app MUST conform to WCAG 2.2 Level AA.
 3. Each control MUST work with the keyboard, and MUST show the focus with the opaque `--ring` color.\
    Do not put an opacity modifier on a focus color, such as `ring-ring/50`.\
    When a change removes the focused element, hides it, or makes it inert, move the focus to a visible control, as `useFocusRescue` does for the side bar and its views.\
+   When the user opens a new tab, its main control MUST receive keyboard focus inside the app.\
+   A diff gives focus to the changed text.\
+   A slow read MUST NOT take focus back after the user moves it.\
+   Workspace restoration and session list updates MUST NOT request focus or activate the window.\
    A composite control, such as a tree, has one tab stop, and the arrow keys move in it.\
    A view that holds one turns off the focus of its scroll area (`contentFocusable`).\
    F6 and Shift+F6 move the focus between the regions of the window, in this order: the activity bar, the side bar, the tabs of the editor area, the content of the editor area, and the status bar (`useRegionShortcuts`).\
@@ -90,6 +94,7 @@ The shell follows value 5 of the [core values](../core-values.md).
 4. When the side bar is closed on macOS, the window buttons reach into the title bar, so the title bar content starts after them.
 5. Actions open from context menus, as value 5 says.\
    A menu shows only the actions that apply now, and hides the others.\
+   When an action opens a new tab, its content receives focus after the menu closes.\
    When an action takes away the element that opened the menu, the focus goes to the element that is active after it.\
    Otherwise the focus goes back to the element that had it before the menu opened.\
    A press that opens a menu on a part that cannot take the focus, such as the side bar header, keeps the focus where it is.
