@@ -18,6 +18,7 @@ import { ConflictDialog } from './conflict-dialog'
 import type { Reveal } from '../editor/reveal'
 
 interface FileViewProps {
+  language?: string
   initial?: EditorSnapshot
   source: FileSource
   /** The path of the worktree, as the engine opened it. */
@@ -42,6 +43,7 @@ interface FileViewProps {
  * rule 8).
  */
 export function FileView({
+  language,
   source,
   worktree,
   path,
@@ -113,6 +115,7 @@ export function FileView({
     ref: editor,
     path,
     documentId: panel.id,
+    language,
     memory: journal && { id: panel.id, journal, initial },
     text: file.disk?.text ?? '',
     version: file.disk?.version ?? UNAVAILABLE_VERSION,

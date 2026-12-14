@@ -104,6 +104,7 @@ export function DiffEditor({
   version,
   original,
   memory,
+  language: mode,
   readOnly = false,
   platform,
   onDirtyChange,
@@ -391,7 +392,7 @@ export function DiffEditor({
 
   useEffect(() => {
     let stale = false
-    void loadLanguage(path).then((language) => {
+    void loadLanguage(path, mode).then((language) => {
       const made = handle.current
       if (stale || !made) return
       for (const view of [made.main, made.original])
@@ -400,7 +401,7 @@ export function DiffEditor({
     return () => {
       stale = true
     }
-  }, [path, layout])
+  }, [path, mode, layout])
 
   // A new version of the text from the disk: process each one once. A layout
   // switch in the same render does not lose it, because the version is

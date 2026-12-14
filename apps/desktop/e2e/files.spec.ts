@@ -412,3 +412,32 @@ test('a shortcut can be changed and reset without stealing Save', async ({
   await editor.press('Control+Shift+v')
   await expect(preview).toBeVisible()
 })
+
+test('file associations and a manual language mode leave the draft intact', async ({
+  page,
+}) => {
+  const editor = await openScratch(page)
+  const status = page.getByRole('contentinfo')
+  await editor.press('Meta+a')
+  await page.keyboard.insertText('const value = 7')
+  await status.getByRole('button', { name: /Markdown/ }).click()
+  await page
+    .getByLabel('Language mode', { exact: true })
+    .selectOption('JavaScript')
+  await expect(
+    editor
+      .locator('span')
+      .filter({ hasText: /^const$/ })
+      .first(),
+  ).toBeVisible()
+  await editor.press('Meta+,')
+  await page.getByLabel('File extension').fill('.md')
+  await page.getByLabel('Associated language').selectOption('Rust')
+  await page.getByRole('button', { name: 'Add association' }).click()
+  await tab(page).click()
+  await status.getByRole('button', { name: /JavaScript/ }).click()
+  await page.getByLabel('Language mode', { exact: true }).selectOption('')
+  await expect(status.getByRole('button', { name: /Rust/ })).toBeVisible()
+  await expect(editor).toContainText('const value = 7')
+  await expect(tab(page)).toHaveAccessibleDescription('Unsaved changes')
+})

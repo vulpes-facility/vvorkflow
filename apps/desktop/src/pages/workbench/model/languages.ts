@@ -1,0 +1,28 @@
+import { LanguageDescription } from '@codemirror/language'
+import { languages } from '@codemirror/language-data'
+
+export const plain = 'Plain Text'
+export const modes = [
+  plain,
+  ...new Set(
+    languages.map((mode) => mode.name).sort((a, b) => a.localeCompare(b)),
+  ),
+]
+export function languageOf(
+  path: string,
+  associations: Record<string, string> = {},
+  override?: string,
+) {
+  const name = path.split('/').at(-1) ?? path
+  if (override && modes.includes(override)) return override
+  const suffix = Object.keys(associations)
+    .filter((ext) => name.toLowerCase().endsWith('.' + ext))
+    .sort((a, b) => b.length - a.length)[0]
+  const match = suffix && associations[suffix]
+  if (match && modes.includes(match)) return match
+  return (
+    LanguageDescription.matchFilename(languages, name)?.name ??
+    LanguageDescription.matchFilename(languages, name.toLowerCase())?.name ??
+    plain
+  )
+}

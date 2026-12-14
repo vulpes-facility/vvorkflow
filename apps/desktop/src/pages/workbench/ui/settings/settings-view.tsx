@@ -1,4 +1,5 @@
 import type { Platform } from '@/shared/lib'
+import { LanguageSettings } from './languages'
 import { KeyboardSettings } from './keyboard-settings'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useId, useState } from 'react'
@@ -262,6 +263,10 @@ export function SettingsView({
             </select>
           </div>
         )}
+        <LanguageSettings
+          rules={settings.associations}
+          save={(associations) => void change({ ...settings, associations })}
+        />
         <KeyboardSettings
           platform={platform}
           changes={settings.hotkeys}

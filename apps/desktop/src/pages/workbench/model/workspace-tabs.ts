@@ -15,6 +15,7 @@ const tab = z.union([
     kind: z.enum(['file', 'diff', 'preview']),
     worktree: z.string(),
     path: z.string(),
+    language: z.string().optional(),
     editor: editorState.optional(),
   }),
   z.object({ kind: z.literal('terminal'), sessionId: z.string() }),
@@ -88,6 +89,7 @@ export interface TabParams {
   kind?: string
   worktree?: string
   path?: string
+  language?: string
   editor?: EditorSnapshot
   sessionId?: string
   browserId?: string
@@ -124,6 +126,7 @@ export function tabOf(params: TabParams | undefined): WorkspaceTab | undefined {
       kind,
       worktree,
       path,
+      ...(params?.language && { language: params.language }),
       ...(params?.editor && { editor: params.editor }),
     }
   if (kind === 'terminal' && sessionId !== undefined) return { kind, sessionId }

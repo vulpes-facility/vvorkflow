@@ -851,7 +851,7 @@ A setting changes each one.
 | M10 Explorer actions   | [Open a file in its default app and show a file or folder in the system file manager](#external-apps-and-file-managers).                                      | Done    |
 | M11 Workspace lifetime | [Workspace backups](#workspace-backups), draft recovery, tab layout, isolated search and terminal sessions across workspace changes.                          | Done    |
 | M12 Markdown and keys  | Live Markdown preview, split view, code block colors and configurable shortcuts.                                                                              | Done    |
-| M13 Editor languages   | Language detection, manual selection and file associations.                                                                                                   | Planned |
+| M13 Editor languages   | Language detection, manual selection and file associations.                                                                                                   | Done    |
 | M14 PDF                | Read PDF files in a tab with navigation, zoom and text search.                                                                                                | Planned |
 | M15 Office             | View presentations, documents and spreadsheets in read-only tabs.                                                                                             | Planned |
 

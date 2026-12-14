@@ -3,6 +3,7 @@ import { useContext, useEffect, useState } from 'react'
 import { JournalContext } from '../../model/workspace-journal'
 import { CloseGuardContext } from '../../model/close-guard'
 import { COMMAND_PALETTE_SHORTCUT } from '../../model/commands'
+import { languageOf } from '../../model/languages'
 import { mediaKind } from '../../model/media'
 import { BrowserView } from '../browser/browser-view'
 import { FileView } from '../file/file-view'
@@ -138,6 +139,7 @@ export function FilePanel({
     )
   return (
     <FileView
+      language={languageOf(params.path, props.associations, params.language)}
       source={props.files}
       worktree={params.worktree}
       path={params.path}

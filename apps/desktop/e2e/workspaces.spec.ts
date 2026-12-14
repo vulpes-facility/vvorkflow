@@ -238,3 +238,18 @@ test('Backspace and Delete never close a focused tab or discard edits', async ({
   await expect(readme(page)).toHaveAccessibleDescription('Unsaved changes')
   await expect(editor).toContainText('Draft')
 })
+
+test('a language mode belongs to its tab and workspace', async ({ page }) => {
+  await readme(page).click()
+  const status = page.getByRole('contentinfo')
+  await status.getByRole('button', { name: /Markdown/ }).click()
+  await page
+    .getByLabel('Language mode', { exact: true })
+    .selectOption('Plain Text')
+  await openRecent(page, 'atlas-api')
+  await scratch(page).click()
+  await expect(status.getByRole('button', { name: /Markdown/ })).toBeVisible()
+  await openRecent(page, 'vvorkflow')
+  await readme(page).click()
+  await expect(status.getByRole('button', { name: /Plain Text/ })).toBeVisible()
+})

@@ -56,6 +56,7 @@ export interface EditorTabParams {
   worktree?: string
   /** The path of a file or a diff panel, relative to its worktree. */
   path?: string
+  language?: string
   editor?: EditorSnapshot
   /** A match to select in a file panel, such as a match of the search. */
   reveal?: Reveal

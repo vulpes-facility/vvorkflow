@@ -84,6 +84,9 @@ import {
   CloseGuardContext,
   type CloseRequest,
 } from '../model/close-guard'
+import { languageOf } from '../model/languages'
+import { mediaKind } from '../model/media'
+import { LanguagePicker } from './settings/languages'
 import { isDialogKey } from '../model/dialog-keys'
 import { LiveDocuments, isMarkdown, TabActions } from '../model/tab-actions'
 import { entryOfNodeId, type ExplorerRepository } from '../model/explorer'
@@ -261,7 +264,16 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
         } else showPreview(api, markdown.worktree, markdown.path)
       }
     : undefined
+  const [choosingLanguage, chooseLanguage] = useState(false)
+  const associations = settings.data?.associations
+  const code =
+    file &&
+    (file.kind === 'diff' || (file.kind === 'file' && !mediaKind(file.path)))
+      ? file
+      : undefined
+  const chooseMode = code ? () => chooseLanguage(true) : undefined
   const table = [
+    ...command('language-mode', 'Change language mode', chooseMode),
     ...command(
       'markdown-preview',
       'Toggle Markdown preview',
@@ -784,6 +796,7 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
         onOpenWorkspace,
         onOpenRecentWorkspace,
         onNewProject,
+        associations,
         hotkeys,
         terminalScreenReader: settings.data?.terminalScreenReader ?? false,
       }}
@@ -929,6 +942,20 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
                               ...(terminalFocused
                                 ? [terminalKeysHint(platform)]
                                 : []),
+                              ...(code
+                                ? [
+                                    {
+                                      id: 'language',
+                                      label: languageOf(
+                                        code.path,
+                                        associations,
+                                        code.language,
+                                      ),
+                                      description: 'Change language mode',
+                                      onClick: chooseMode,
+                                    },
+                                  ]
+                                : []),
                               ...(status?.end ?? []),
                               ...updateItem,
                             ]}
@@ -1002,6 +1029,29 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
                   </DialogFooter>
                 </DialogContent>
               </Dialog>
+              {code && (
+                <Dialog open={choosingLanguage} onOpenChange={chooseLanguage}>
+                  <DialogContent>
+                    <DialogHeader>
+                      <DialogTitle>Change language mode</DialogTitle>
+                      <DialogDescription>
+                        Override highlighting for this tab. Automatic uses
+                        Settings and the filename.
+                      </DialogDescription>
+                    </DialogHeader>
+                    <LanguagePicker
+                      value={code.language ?? ''}
+                      automatic={languageOf(code.path, associations)}
+                      choose={(language) => {
+                        activePanel?.api.updateParameters({ language })
+                        setActive((current) => current && { ...current })
+                        journal.changed()
+                        chooseLanguage(false)
+                      }}
+                    />
+                  </DialogContent>
+                </Dialog>
+              )}
               <CloseDialog
                 request={closeRequest}
                 onDone={() => setCloseRequest(undefined)}

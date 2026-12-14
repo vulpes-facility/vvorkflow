@@ -79,9 +79,17 @@ function addFile(
   reveal?: Reveal,
   position?: AddPanelPositionOptions,
   editor?: EditorTabParams['editor'],
+  language?: string,
 ): IDockviewPanel {
   const name = path.split('/').at(-1) ?? path
-  const params: EditorTabParams = { kind, worktree, path, reveal, editor }
+  const params: EditorTabParams = {
+    kind,
+    worktree,
+    path,
+    reveal,
+    editor,
+    language,
+  }
   return api.addPanel({
     id: filePanelId(kind, worktree, path),
     component: kind,
@@ -274,6 +282,7 @@ function addTab(
     undefined,
     position,
     kept.editor,
+    kept.language,
   )
 }
 

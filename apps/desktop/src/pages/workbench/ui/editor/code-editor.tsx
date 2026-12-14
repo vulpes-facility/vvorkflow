@@ -47,6 +47,7 @@ export interface EditorHandle {
 
 /** The props of the code editor. */
 export interface CodeEditorProps {
+  language?: string
   documentId?: string
   memory?: EditorMemory
   /** The path of the file, relative to its worktree, such as `src/app.ts`. Its name picks the language. */
@@ -99,6 +100,7 @@ export function CodeEditor({
   text,
   version,
   memory,
+  language: mode,
   documentId,
   readOnly = false,
   platform,
@@ -226,7 +228,7 @@ export function CodeEditor({
 
   useEffect(() => {
     let stale = false
-    void loadLanguage(path).then((language) => {
+    void loadLanguage(path, mode).then((language) => {
       const current = view.current
       if (stale || !current) return
       current.dispatch({ effects: kit.current.language.reconfigure(language) })
@@ -234,7 +236,7 @@ export function CodeEditor({
     return () => {
       stale = true
     }
-  }, [path])
+  }, [path, mode])
 
   // A new version of the text from the disk: process each one once.
   useEffect(() => {
