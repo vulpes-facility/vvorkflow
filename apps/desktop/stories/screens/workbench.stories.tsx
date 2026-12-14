@@ -1,9 +1,13 @@
 import type { Meta, StoryObj } from '@storybook/react-vite'
 import { useMemo, useRef, useState } from 'react'
 import { fn } from 'storybook/test'
-import type { WorkspaceTabs } from '../../src/pages/workbench'
+import { WorkbenchPage, type WorkspaceTabs } from '../../src/pages/workbench'
 import { MacTrafficLights } from '../../fixtures/mac-traffic-lights'
-import { expandedPaths, repositories } from '../../fixtures/repositories'
+import {
+  expandedPaths,
+  repositories,
+  sampleSource,
+} from '../../fixtures/repositories'
 import { fileRepositories, sampleFiles } from '../../fixtures/files'
 import { sampleEngines, sampleEngineList } from '../../fixtures/engines'
 import { sampleGit } from '../../fixtures/git'
@@ -230,6 +234,46 @@ export const Reflow320: Story = {}
  * worktree is open down to a deep folder, and it shows every git status.
  */
 export const Explorer: Story = { args: { repositories, expandedPaths } }
+
+/** A linked checkout waits for the user's approval before the Explorer opens it. */
+export const LinkedWorktree: Story = {
+  args: { onOpenSettings: undefined },
+  render: function Render(args) {
+    const [allowed, allow] = useState(false)
+    const [settings] = useState(() => ({
+      ...sampleSettings(),
+      chooseWorktreeRoot: async () => '/code/linked',
+    }))
+    const project = '/code/app'
+    const path = '/outside/review'
+    const [source] = useState(() => ({
+      ...sampleSource([]),
+      approveWorktree: async (folder: string, chosen: string) => {
+        if (folder === project && chosen === path) allow(true)
+      },
+    }))
+    const trees = [
+      { path: project, branch: 'main', current: true },
+      ...(allowed ? [{ path, branch: 'review', current: false }] : []),
+    ]
+    return (
+      <WorkbenchPage
+        {...args}
+        settings={settings}
+        explorer={source}
+        repositories={[
+          {
+            name: 'app',
+            project,
+            git: true,
+            worktrees: trees,
+            pending: allowed ? [] : [path],
+          },
+        ]}
+      />
+    )
+  },
+}
 
 /** The same tree on another computer, with no local actions. */
 export const RemoteExplorer: Story = {

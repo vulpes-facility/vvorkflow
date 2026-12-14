@@ -1,8 +1,11 @@
+import { ChoiceButton } from '../command-palette/command-palette'
 import { useQueries, useQueryClient } from '@tanstack/react-query'
 import { JournalContext } from '../../model/workspace-journal'
 import { useContext, useRef, useState, useEffect } from 'react'
 import type { Platform } from '@/shared/lib'
 import {
+  Button,
+  DialogFooter,
   Dialog,
   DialogContent,
   DialogDescription,
@@ -252,9 +255,79 @@ export function ExplorerView({
     if (asked.kind === 'new-file') onOpenFile?.(target.current)
   }
 
+  const pending = repositories.flatMap(({ pending, project }) =>
+    project ? (pending ?? []).map((path) => ({ project, path })) : [],
+  )
+  const [selected, select] = useState<string>()
+  const [approving, setApproving] = useState(false)
+  const candidate = pending.find((item) => item.path === selected)
+  async function approve() {
+    if (!candidate || !source.approveWorktree || approving) return
+    setApproving(true)
+    try {
+      await source.approveWorktree(candidate.project, candidate.path)
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ['settings'] }),
+        queryClient.invalidateQueries({
+          queryKey: ['engine', 'open', candidate.project],
+        }),
+      ])
+    } catch (error) {
+      setOpenError(error instanceof Error ? error.message : String(error))
+    } finally {
+      setApproving(false)
+      select(undefined)
+    }
+  }
+
   const naming = asked && asked.kind !== 'trash' ? asked : undefined
   return (
     <>
+      {source.approveWorktree && pending.length > 0 && (
+        <div className="px-2 py-1">
+          <ChoiceButton
+            label="External worktrees"
+            className="w-full"
+            value={`Open linked worktree… (${pending.length})`}
+            options={pending.map(({ path }) => ({ id: path, name: path }))}
+            choose={select}
+          />
+        </div>
+      )}
+      <Dialog
+        open={!!candidate}
+        onOpenChange={(next) => {
+          if (!next && !approving) select(undefined)
+        }}
+      >
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Open linked worktree?</DialogTitle>
+            <DialogDescription className="wrap-anywhere">
+              Open {candidate?.path} and remember this path for{' '}
+              {candidate?.project} on this engine. Files will appear in Explorer
+              and Search.
+            </DialogDescription>
+          </DialogHeader>
+          <DialogFooter>
+            <Button
+              type="button"
+              variant="outline"
+              disabled={approving}
+              onClick={() => select(undefined)}
+            >
+              Cancel
+            </Button>
+            <Button
+              type="button"
+              disabled={approving}
+              onClick={() => void approve()}
+            >
+              Open worktree
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
       <div ref={area} className="contents">
         <ExplorerTree
           label={label}

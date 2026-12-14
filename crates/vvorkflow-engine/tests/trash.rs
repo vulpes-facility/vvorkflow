@@ -27,6 +27,7 @@ fn a_delete_moves_the_entry_to_the_freedesktop_trash() {
     engine
         .open_folder(OpenFolder {
             path: worktree.clone(),
+            ..Default::default()
         })
         .unwrap();
 

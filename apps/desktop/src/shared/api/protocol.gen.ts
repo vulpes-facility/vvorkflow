@@ -425,12 +425,33 @@ export const protocol = z.object({
     .describe('Lists the terminal sessions.'),
   open_folder: z
     .object({
+      approved: z
+        .array(z.string())
+        .describe('Exact linked worktree paths approved for this project.')
+        .optional(),
       path: z
         .string()
         .describe('An absolute path on the machine of the engine.'),
+      worktreeRoot: z
+        .union([
+          z
+            .string()
+            .describe(
+              'The user-selected base for linked worktrees on this machine.',
+            ),
+          z
+            .null()
+            .describe(
+              'The user-selected base for linked worktrees on this machine.',
+            ),
+        ])
+        .describe(
+          'The user-selected base for linked worktrees on this machine.',
+        )
+        .optional(),
     })
     .describe(
-      'Opens a folder: a git repository, or a plain folder.\nThe engine adds the folder, and each worktree of its repository, to the\nroots that later requests can reach (core value 6).',
+      'Opens a folder: a git repository, or a plain folder.\nOnly the selected folder and the admitted worktrees become roots.',
     ),
   open_workspace: z
     .object({
@@ -586,6 +607,25 @@ export const protocol = z.object({
         .boolean()
         .describe('False for a plain folder, which has no git status.'),
       name: z.string().describe('The name of the folder of the main worktree.'),
+      pending: z
+        .array(z.string())
+        .describe('Git lists these paths, but the engine has not opened them.')
+        .optional(),
+      repositoryId: z
+        .union([
+          z
+            .string()
+            .describe(
+              'Stable group key even if the main checkout is not open.',
+            ),
+          z
+            .null()
+            .describe(
+              'Stable group key even if the main checkout is not open.',
+            ),
+        ])
+        .describe('Stable group key even if the main checkout is not open.')
+        .optional(),
       worktrees: z.array(
         z
           .object({
@@ -664,12 +704,35 @@ export const protocol = z.object({
             method: z.literal('folder.open'),
             params: z
               .object({
+                approved: z
+                  .array(z.string())
+                  .describe(
+                    'Exact linked worktree paths approved for this project.',
+                  )
+                  .optional(),
                 path: z
                   .string()
                   .describe('An absolute path on the machine of the engine.'),
+                worktreeRoot: z
+                  .union([
+                    z
+                      .string()
+                      .describe(
+                        'The user-selected base for linked worktrees on this machine.',
+                      ),
+                    z
+                      .null()
+                      .describe(
+                        'The user-selected base for linked worktrees on this machine.',
+                      ),
+                  ])
+                  .describe(
+                    'The user-selected base for linked worktrees on this machine.',
+                  )
+                  .optional(),
               })
               .describe(
-                'Opens a folder: a git repository, or a plain folder.\nThe engine adds the folder, and each worktree of its repository, to the\nroots that later requests can reach (core value 6).',
+                'Opens a folder: a git repository, or a plain folder.\nOnly the selected folder and the admitted worktrees become roots.',
               ),
           })
           .describe('Answers a [`Repository`].'),

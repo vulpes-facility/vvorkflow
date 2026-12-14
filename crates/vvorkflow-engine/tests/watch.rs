@@ -60,6 +60,7 @@ impl Place {
         engine
             .open_folder(OpenFolder {
                 path: worktree.clone(),
+                ..Default::default()
             })
             .unwrap();
         Place {
@@ -293,4 +294,23 @@ fn each_client_that_watches_gets_the_change() {
     std::fs::write(place.root.join("a.txt"), "three\n").unwrap();
     place.paths(3, &["a.txt"]);
     assert!(place.engine.take_changes(1).is_empty());
+}
+
+#[test]
+fn the_registry_reports_detached_worktrees_and_parent_events_skip_nested_files() {
+    let place = Place::new();
+    place.watch(1);
+    let nested = ".claude/worktrees/example";
+    git(&place.root, &["worktree", "add", "--detach", nested]);
+    assert_eq!(place.paths(1, &[]), None);
+    place.settle(1);
+    std::fs::write(place.root.join(nested).join("a.txt"), "edit").unwrap();
+    std::fs::write(place.root.join("b.txt"), "edit").unwrap();
+    assert_eq!(place.paths(1, &["b.txt"]), owned(&["b.txt"]));
+    place.settle(1);
+    git(&place.root, &["worktree", "add", "--detach", "../second"]);
+    assert_eq!(place.paths(1, &[]), None);
+    place.settle(1);
+    git(&place.root, &["worktree", "remove", "../second"]);
+    assert_eq!(place.paths(1, &[]), None);
 }

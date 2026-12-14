@@ -7,7 +7,7 @@ import { protocol } from './protocol.gen.ts'
 const types = protocol.shape
 
 /** The protocol version of this client, which `hello` sends to the engine. */
-export const PROTOCOL_VERSION = 9
+export const PROTOCOL_VERSION = 10
 
 /**
  * The params and the value of each method of the engine. The generator types
@@ -200,6 +200,16 @@ async function command<T>(
 }
 
 const appSettings = z.object({
+  worktreeRoot: z.string().nullable().optional(),
+  approvedWorktrees: z
+    .array(
+      z.object({
+        engine: z.string().nullable(),
+        project: z.string(),
+        path: z.string(),
+      }),
+    )
+    .optional(),
   associations: z.record(z.string(), z.string()).optional(),
   hotkeys: z.record(z.string(), z.string()).optional(),
   colorTheme: z.enum(['system', 'light', 'dark']),
@@ -361,7 +371,7 @@ export function createProject(name: string): Promise<Project> {
 
 /**
  * Opens a folder in the engine. After it, the requests can reach the folder
- * and each worktree of its repository.
+ * and the admitted worktrees of its repository.
  *
  * @returns The repository and its worktrees; a plain folder has `git: false`.
  */
@@ -564,6 +574,10 @@ export function searchText(
  */
 export async function watchWorktree(worktree: string): Promise<void> {
   await request('worktree.watch', { worktree })
+}
+
+export async function unwatchWorktree(worktree: string): Promise<void> {
+  await request('worktree.unwatch', { worktree })
 }
 
 export function readStatus(worktree: string): Promise<ChangedPath[]> {

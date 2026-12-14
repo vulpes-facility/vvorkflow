@@ -10,6 +10,9 @@ import {
   deleteEntry,
   isTauri,
   listDirectory,
+  listEngines,
+  readSettings,
+  writeSettings,
   openFolder,
   readStatus,
   renameEntry,
@@ -28,6 +31,26 @@ import { worktreeWatch } from './engine-stream'
  */
 const engineSource: ExplorerSource = {
   id: 'engine',
+  async approveWorktree(project, path) {
+    const [{ current: engine }, settings] = await Promise.all([
+      listEngines(),
+      readSettings(),
+    ])
+    const previous = settings.approvedWorktrees ?? []
+    if (
+      previous.some(
+        (entry) =>
+          entry.engine === engine &&
+          entry.project === project &&
+          entry.path === path,
+      )
+    )
+      return
+    await writeSettings({
+      ...settings,
+      approvedWorktrees: [...previous, { engine, project, path }],
+    })
+  },
   listDirectory,
   readStatus,
   createFile: async (worktree, path) => {
@@ -81,6 +104,14 @@ export function useEngineExplorer(projects: string[]) {
       ({ data }, index) => data && { ...data, project: projects[index] },
     ),
   )
+  // Keep the registry live when Explorer is hidden. A removed checkout
+  // must not regain its old watch when the connection is restored.
+  const scope = JSON.stringify(
+    repositories.flatMap((repo) => repo.worktrees.map((tree) => tree.path)),
+  )
+  useEffect(() => {
+    if (tauri) worktreeWatch.sync(new Set<string>(JSON.parse(scope)))
+  }, [tauri, scope])
   const errors = opened.flatMap(({ error }, index) =>
     error ? [{ project: projects[index] ?? '', message: error.message }] : [],
   )

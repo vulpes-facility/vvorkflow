@@ -274,6 +274,7 @@ async fn a_text_of_4_mib_goes_both_ways() {
     client
         .request(Request::OpenFolder(OpenFolder {
             path: worktree.clone(),
+            ..Default::default()
         }))
         .await
         .unwrap();

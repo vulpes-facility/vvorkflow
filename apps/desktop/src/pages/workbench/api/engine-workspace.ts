@@ -158,7 +158,8 @@ export function useEngineWorkspace(
             .fetchQuery({
               queryKey: ['engine', 'open', project],
               queryFn: () => openFolder(project),
-              staleTime: Infinity,
+              // Changes while this workspace was closed were not watched.
+              staleTime: 0,
             })
             .catch(() => undefined),
         ),

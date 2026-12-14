@@ -15,6 +15,8 @@ export interface ExplorerWorktree {
 
 /** An open folder: a repository and its worktrees, or a plain folder. */
 export interface ExplorerRepository {
+  repositoryId?: string | null
+  pending?: string[]
   name: string
   /** The path of the project of the workspace that opened it. */
   project?: string
@@ -43,6 +45,7 @@ export interface ChangedItem {
  * so a new source with a new id reads everything again.
  */
 export interface ExplorerSource {
+  approveWorktree?: (project: string, path: string) => Promise<void>
   id: string
   listDirectory: (worktree: string, path: string) => Promise<DirectoryItem[]>
   replaceMatches?: import('./search').ReplaceMatches
@@ -202,20 +205,34 @@ export function pathStatus(
 export function uniqueRepositories(
   opened: (ExplorerRepository | undefined)[],
 ): ExplorerRepository[] {
-  const seen = new Set<string>()
+  const groups = new Map<string, ExplorerRepository>()
   const repositories: ExplorerRepository[] = []
   for (const data of opened) {
-    const main = data?.worktrees[0]?.path
-    if (!data || !main || seen.has(main)) continue
-    seen.add(main)
-    repositories.push(data)
+    const key = data?.repositoryId ?? data?.worktrees[0]?.path
+    if (!data || !key) continue
+    const previous = groups.get(key)
+    if (!previous) {
+      const group = { ...data }
+      repositories.push(group)
+      groups.set(key, group)
+      continue
+    }
+    // Two explicitly opened projects can each admit a different checkout.
+    const paths = new Set(previous.worktrees.map((tree) => tree.path))
+    for (const tree of data.worktrees) {
+      if (paths.has(tree.path)) continue
+      previous.worktrees = [...previous.worktrees, { ...tree, current: false }]
+      paths.add(tree.path)
+    }
+    if (previous.pending)
+      previous.pending = previous.pending.filter((path) => !paths.has(path))
   }
   return repositories
 }
 
 /** The id of the row of a repository. */
 export function repositoryNodeId(repository: ExplorerRepository): string {
-  return `repository\0${repository.worktrees[0]?.path ?? repository.name}`
+  return `repository\0${repository.repositoryId ?? repository.worktrees[0]?.path ?? repository.name}`
 }
 
 /** The id of the row of a worktree. */

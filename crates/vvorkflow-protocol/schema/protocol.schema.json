@@ -663,12 +663,26 @@
       }
     },
     "open_folder": {
-      "description": "Opens a folder: a git repository, or a plain folder.\nThe engine adds the folder, and each worktree of its repository, to the\nroots that later requests can reach (core value 6).",
+      "description": "Opens a folder: a git repository, or a plain folder.\nOnly the selected folder and the admitted worktrees become roots.",
       "type": "object",
       "properties": {
+        "approved": {
+          "description": "Exact linked worktree paths approved for this project.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
         "path": {
           "description": "An absolute path on the machine of the engine.",
           "type": "string"
+        },
+        "worktreeRoot": {
+          "description": "The user-selected base for linked worktrees on this machine.",
+          "type": [
+            "string",
+            "null"
+          ]
         }
       },
       "required": [
@@ -925,6 +939,20 @@
           "description": "The name of the folder of the main worktree.",
           "type": "string"
         },
+        "pending": {
+          "description": "Git lists these paths, but the engine has not opened them.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "repositoryId": {
+          "description": "Stable group key even if the main checkout is not open.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "worktrees": {
           "type": "array",
           "items": {
@@ -1045,12 +1073,26 @@
               "const": "folder.open"
             },
             "params": {
-              "description": "Opens a folder: a git repository, or a plain folder.\nThe engine adds the folder, and each worktree of its repository, to the\nroots that later requests can reach (core value 6).",
+              "description": "Opens a folder: a git repository, or a plain folder.\nOnly the selected folder and the admitted worktrees become roots.",
               "type": "object",
               "properties": {
+                "approved": {
+                  "description": "Exact linked worktree paths approved for this project.",
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
                 "path": {
                   "description": "An absolute path on the machine of the engine.",
                   "type": "string"
+                },
+                "worktreeRoot": {
+                  "description": "The user-selected base for linked worktrees on this machine.",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
                 }
               },
               "required": [
@@ -2834,5 +2876,5 @@
     "save_workspace_state",
     "engine_error"
   ],
-  "x-protocol-version": 9
+  "x-protocol-version": 10
 }

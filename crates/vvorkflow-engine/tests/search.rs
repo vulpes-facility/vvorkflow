@@ -78,6 +78,7 @@ fn a_repository_leaves_out_the_ignored_binary_large_and_linked_files() {
     engine
         .open_folder(OpenFolder {
             path: worktree.clone(),
+            ..Default::default()
         })
         .unwrap();
     let result = search(&engine, &worktree, "job");
@@ -111,6 +112,7 @@ fn a_plain_folder_leaves_out_the_git_entry_but_not_the_ignore_rules() {
     engine
         .open_folder(OpenFolder {
             path: worktree.clone(),
+            ..Default::default()
         })
         .ok();
     let result = search(&engine, &worktree, "job");
@@ -136,6 +138,7 @@ fn the_search_stops_at_2000_matches() {
     engine
         .open_folder(OpenFolder {
             path: worktree.clone(),
+            ..Default::default()
         })
         .unwrap();
     let result = search(&engine, &worktree, "job");
@@ -151,6 +154,7 @@ fn filters_and_confirmed_multiline_replacement_keep_other_bytes_and_refuse_stale
     engine
         .open_folder(OpenFolder {
             path: worktree.clone(),
+            ..Default::default()
         })
         .unwrap();
     let mut search = SearchText {

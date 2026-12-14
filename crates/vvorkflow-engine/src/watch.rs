@@ -104,7 +104,7 @@ pub(crate) struct Spot {
     pub(crate) git: Option<(PathBuf, PathBuf)>,
 }
 
-fn lock(state: &Mutex<State>) -> MutexGuard<'_, State> {
+fn lock<T>(state: &Mutex<T>) -> MutexGuard<'_, T> {
     state
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner())
@@ -231,6 +231,8 @@ fn start(spot: Spot, state: Weak<Mutex<State>>) -> notify::Result<Arc<Mutex<Reco
     )?));
     let mut sight = Sight {
         ignored: ignored(&spot),
+        nested: nested(&spot),
+        registry: false,
         spot,
         watched: BTreeSet::new(),
     };
@@ -250,8 +252,23 @@ struct Sight {
     spot: Spot,
     /// The folders that git ignores, relative to the worktree.
     ignored: BTreeSet<String>,
+    nested: BTreeSet<String>,
+    registry: bool,
     /// The folders with a watch of their own, on Linux.
     watched: BTreeSet<PathBuf>,
+}
+
+/// A linked checkout can be inside this worktree without being ignored.
+fn nested(spot: &Spot) -> BTreeSet<String> {
+    if spot.git.is_none() {
+        return BTreeSet::new();
+    }
+    crate::git::worktrees(&spot.root)
+        .unwrap_or_default()
+        .into_iter()
+        .filter_map(|(path, _)| relative(&path, &spot.root))
+        .filter(|name| !name.is_empty())
+        .collect()
 }
 
 /// The folders that git ignores in a worktree: the ignored paths that end
@@ -288,6 +305,7 @@ fn relative(path: &Path, folder: &Path) -> Option<String> {
 /// What one event of the system tells.
 enum Seen {
     Nothing,
+    Registry,
     Path(String),
     /// Each path can be new; `folder` is a new folder, and `rules` an ignore
     /// rule that changed.
@@ -304,6 +322,7 @@ impl Sight {
             || self
                 .ignored
                 .iter()
+                .chain(&self.nested)
                 .any(|folder| path == folder || path.starts_with(&format!("{folder}/")))
     }
 
@@ -324,7 +343,22 @@ impl Sight {
                 system.watch(&refs, RecursiveMode::Recursive)?;
             }
         }
+        self.watch_registry(system);
         Ok(())
+    }
+
+    // Git creates this folder with the first worktree and can remove it
+    // with the last. The common directory stays watched throughout.
+    fn watch_registry(&mut self, system: &mut RecommendedWatcher) {
+        let Some((_, common)) = &self.spot.git else {
+            return;
+        };
+        let registry = common.join("worktrees");
+        if !registry.is_dir() {
+            self.registry = false;
+        } else if !self.registry {
+            self.registry = system.watch(&registry, RecursiveMode::Recursive).is_ok();
+        }
     }
 
     /// On Linux, watches a folder of the worktree and each folder in it that
@@ -392,6 +426,18 @@ impl Sight {
             let named = |name: &Option<String>, names: &[&str]| {
                 name.as_deref().is_some_and(|name| names.contains(&name))
             };
+            // An add, move or removal changes a registration or its gitdir.
+            // Ignore other checkouts' index and lock file traffic.
+            if in_common
+                .as_deref()
+                .and_then(|s| s.strip_prefix("worktrees/"))
+                .is_some_and(|name| {
+                    !name.contains('/') || name.ends_with("/gitdir") || name.ends_with("/HEAD")
+                })
+                || named(&in_common, &["worktrees"])
+            {
+                return Seen::Registry;
+            }
             if named(&in_git, &["HEAD", "index"])
                 || named(&in_common, &["HEAD", "packed-refs"])
                 || in_common
@@ -453,9 +499,11 @@ fn collect(
         let mut paths = Paths::default();
         let mut folders = Vec::new();
         let mut rules = false;
+        let mut registry = false;
         let mut take = |event: notify::Result<Event>| {
             // A watch that lost events: each path can be new.
             let Ok(event) = event else {
+                registry = true;
                 paths.add(&Paths {
                     all: true,
                     ..Paths::default()
@@ -465,6 +513,13 @@ fn collect(
             for seen in sight.see(&event) {
                 match seen {
                     Seen::Nothing => {}
+                    Seen::Registry => {
+                        registry = true;
+                        paths.add(&Paths {
+                            all: true,
+                            ..Paths::default()
+                        });
+                    }
                     Seen::Path(path) => paths.add(&Paths {
                         paths: BTreeSet::from([path]),
                         all: false,
@@ -495,6 +550,14 @@ fn collect(
                 Err(RecvTimeoutError::Timeout) => break,
                 Err(RecvTimeoutError::Disconnected) => return,
             }
+        }
+        if registry {
+            let Some(watcher) = watcher.upgrade() else {
+                return;
+            };
+            sight.watch_registry(&mut lock(&watcher));
+            sight.nested = nested(&sight.spot);
+            rules = true;
         }
         if rules {
             sight.ignored = ignored(&sight.spot);

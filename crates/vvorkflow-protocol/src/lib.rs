@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 
 /// The version of this protocol. It changes at each change that an older
 /// client or engine cannot read, also a new method.
-pub const PROTOCOL_VERSION: u32 = 9;
+pub const PROTOCOL_VERSION: u32 = 10;
 
 /// The first protocol version whose session requests, frames, and session
 /// events keep their shape in each later version, so that an app can use the
@@ -251,24 +251,35 @@ pub struct CreateProject {
 }
 
 /// Opens a folder: a git repository, or a plain folder.
-/// The engine adds the folder, and each worktree of its repository, to the
-/// roots that later requests can reach (core value 6).
-#[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
+/// Only the selected folder and the admitted worktrees become roots.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct OpenFolder {
     /// An absolute path on the machine of the engine.
     pub path: String,
+    /// The user-selected base for linked worktrees on this machine.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub worktree_root: Option<String>,
+    /// Exact linked worktree paths approved for this project.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub approved: Vec<String>,
 }
 
 /// A repository and its worktrees, or a plain folder as one worktree.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct Repository {
+    /// Stable group key even if the main checkout is not open.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub repository_id: Option<String>,
     /// The name of the folder of the main worktree.
     pub name: String,
     /// False for a plain folder, which has no git status.
     pub git: bool,
     pub worktrees: Vec<Worktree>,
+    /// Git lists these paths, but the engine has not opened them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub pending: Vec<String>,
 }
 
 /// One worktree of a repository.
@@ -1070,6 +1081,7 @@ mod tests {
             id: 7,
             request: Request::OpenFolder(OpenFolder {
                 path: "/code/app".to_owned(),
+                ..Default::default()
             }),
         };
         let text = json!({"id": 7, "method": "folder.open", "params": {"path": "/code/app"}});

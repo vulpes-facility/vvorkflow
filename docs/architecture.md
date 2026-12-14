@@ -103,7 +103,18 @@ The events and the binary frames of the engine, the channel of the Tauri IPC wit
    Its name is one name that Linux, macOS, and Windows accept as a file name, and it does not start with `.`.\
    The engine refuses a name that is in the root already, and does not change that folder.\
    The engine does not run `git init`: the user does that in a terminal.
-5. The worktrees of one repository are in one group in the Explorer.
+5. Explorer groups the open worktrees of one repository by the hash of its common Git directory.\
+   The engine reads `git worktree list --porcelain -z` to find linked checkouts.\
+   It MUST check the real path and the repository before it opens a checkout.\
+   It MUST open registered checkouts inside the selected checkout, including `.claude/worktrees/<name>`, and in the managed folder.\
+   The default managed folder is `.worktrees` in the projects root.\
+   The user MAY select another local folder in Settings.\
+   The engine lists other paths as pending until the user selects and confirms a path in Explorer.\
+   The app keeps this approval for the engine, project and exact checkout path in app settings.\
+   Project and workspace settings MUST NOT grant approval.\
+   The engine MUST omit paths outside the remote projects root from both lists on a remote connection.\
+   A nested checkout has its own Explorer tree, search results and file events.\
+   Git stores registration data in `.git/worktrees`. The app MUST NOT open this directory as a checkout.
 6. The desktop app can also open other folders on its own computer, as in VS Code.\
    A remote client can open only the projects in the root.
 
@@ -566,6 +577,7 @@ M5 adds three error codes: `conflict`, the state is not the state that the clien
 ### Changes
 
 1. `worktree.watch` tells the engine that this connection watches an open worktree, and `worktree.unwatch` ends that; each one is safe to repeat.\
+   The app stops the watches for checkouts that leave the active workspace.\
    The end of the connection ends its watches.\
    The web UI watches a worktree before it reads it, so that no change is lost between the read and the watch, and watches again after `connection.closed`.
 2. The engine watches a worktree while a connection watches it, with one watch of the system for all its connections.\
@@ -576,6 +588,7 @@ M5 adds three error codes: `conflict`, the state is not the state that the clien
    `paths` is `null` when each path can be new: for more than 256 paths, when the system lost changes, when a folder was made, renamed, or deleted, when an ignore rule changed, and when the path of the worktree no longer leads to its handle.
 4. A connection has at most one event that waits for each worktree: the engine adds the new paths to it, up to the limit, and never waits for a client.
 5. The engine also watches the git data of the worktree, in the folders that git names: `HEAD`, the index, the references, and `packed-refs`, but not the objects.\
+   The engine watches the common Git directory for the first linked checkout and the `worktrees` directory for registrations, moves and removals.\
    A change there sends `worktree.changed` with `paths` as `null`.\
    This watch gives a client no way to read the git data.
 6. After an event, the web UI reads again: the folders of the Explorer that the paths are in, the open files and diffs among them, and, 300 ms after the last event, the git status.\
@@ -968,7 +981,8 @@ and [GitLens history navigation](https://help.gitkraken.com/gitlens/gitlens-star
 | M20 Partial staging    | Stage or unstage selected lines and hunks and inspect changes from the editor gutter.                                                                         | Planned |
 | M21 Line history       | Navigate from inline blame to commit details, line history and file revisions.                                                                                | Planned |
 | M22 Commit graph       | Explore branches, merges, commit details and comparisons across revisions.                                                                                    | Planned |
-| M23 Git operations     | Use external Git tools for branch and worktree management, fetch, pull, push, sync, remotes, stashes and tags.                                                | External |
+| M23 Git operations     | Use external Git tools to manage branches, create or remove worktrees, fetch, pull, push, sync, and manage remotes, stashes and tags.                         | External |
+| M24 Linked worktrees   | Detect linked checkouts, group approved paths in Explorer and keep nested checkouts separate in Search and file watches.                                      | Done    |
 
 ### Editor and viewer requirements
 

@@ -77,8 +77,13 @@ pub fn worktrees(top: &Path) -> Result<Vec<(PathBuf, Option<String>)>, EngineErr
         let field = String::from_utf8_lossy(field);
         if field.is_empty() {
             // An empty field ends a worktree.
-            if let Some(path) = path.take().filter(|_| !bare) {
-                list.push((path.canonicalize().unwrap_or(path), branch.take()));
+            // A stale registration or an unresolved link cannot grant access.
+            if let Some(path) = path
+                .take()
+                .filter(|_| !bare)
+                .and_then(|path| path.canonicalize().ok())
+            {
+                list.push((path, branch.take()));
             }
             branch = None;
             bare = false;

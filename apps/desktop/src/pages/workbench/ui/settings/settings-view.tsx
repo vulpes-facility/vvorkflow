@@ -1,3 +1,4 @@
+import { Button } from '@/shared/ui'
 import { ChoiceButton } from '../command-palette/command-palette'
 import type { Platform } from '@/shared/lib'
 import { LanguageSettings } from './languages'
@@ -113,6 +114,13 @@ export function SettingsView({
     queryClient.setQueryData(['settings'], next)
     try {
       queryClient.setQueryData(['settings'], await source.write(next))
+      setChanged(undefined)
+      if (
+        next.worktreeRoot !== settings.worktreeRoot ||
+        next.approvedWorktrees !== settings.approvedWorktrees
+      ) {
+        await queryClient.invalidateQueries({ queryKey: ['engine', 'open'] })
+      }
     } catch (thrown) {
       setProblem(thrown instanceof Error ? thrown.message : String(thrown))
       setChanged(undefined)
@@ -264,6 +272,78 @@ export function SettingsView({
               ]}
             />
           </div>
+        )}
+        {source.chooseWorktreeRoot && (
+          <fieldset className="grid gap-2">
+            <legend className="font-medium">Git worktrees</legend>
+            <p className="text-xs text-muted-foreground">
+              Automatically open linked worktrees inside the project or this
+              local folder.
+            </p>
+            <div className="flex flex-wrap items-center gap-2">
+              <code className="min-w-0 flex-1 text-ui wrap-anywhere">
+                {settings.worktreeRoot ?? '.worktrees in the projects root'}
+              </code>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={async () => {
+                  try {
+                    const path = await source.chooseWorktreeRoot?.()
+                    if (path) await change({ ...settings, worktreeRoot: path })
+                  } catch (error) {
+                    setProblem(
+                      error instanceof Error ? error.message : String(error),
+                    )
+                  }
+                }}
+              >
+                Choose folder…
+              </Button>
+              {settings.worktreeRoot && (
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={() =>
+                    void change({ ...settings, worktreeRoot: null })
+                  }
+                >
+                  Reset
+                </Button>
+              )}
+            </div>
+            {settings.approvedWorktrees?.map((entry) => (
+              <div
+                key={JSON.stringify(entry)}
+                className="flex items-center gap-3 text-ui"
+              >
+                <div className="grid min-w-0 flex-1 wrap-anywhere">
+                  <span>{entry.path}</span>
+                  <span className="text-xs text-muted-foreground">
+                    {entry.project} ({entry.engine ?? 'Local'})
+                  </span>
+                </div>
+                <Button
+                  size="sm"
+                  type="button"
+                  variant="outline"
+                  aria-label={`Forget approval for ${entry.path}`}
+                  onClick={() =>
+                    void change({
+                      ...settings,
+                      approvedWorktrees: settings.approvedWorktrees?.filter(
+                        (item) => item !== entry,
+                      ),
+                    })
+                  }
+                >
+                  Forget
+                </Button>
+              </div>
+            ))}
+          </fieldset>
         )}
         <LanguageSettings
           rules={settings.associations}

@@ -46,6 +46,7 @@ export {
   searchText,
   showFile,
   startupFolders,
+  unwatchWorktree,
   watchWorktree,
   writeFile,
   writeSession,

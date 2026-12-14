@@ -18,11 +18,21 @@ pub enum ColorTheme {
     Dark,
 }
 
+/// The user opened one external checkout for this project on this engine.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WorktreeApproval {
+    pub engine: Option<String>,
+    pub project: String,
+    pub path: String,
+}
+
 /// The settings of the app. A setting that a file does not have takes its
 /// default.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct Settings {
+    pub worktree_root: Option<String>,
+    pub approved_worktrees: Vec<WorktreeApproval>,
     pub associations: std::collections::BTreeMap<String, String>,
     pub hotkeys: std::collections::BTreeMap<String, String>,
     pub color_theme: ColorTheme,
@@ -34,6 +44,23 @@ pub struct Settings {
     /// The id of the terminal app that opens a folder outside the app, or
     /// none for the default app of the operating system.
     pub external_terminal: Option<String>,
+}
+
+impl Settings {
+    /// Only app settings can grant access. A repository or workspace file cannot.
+    pub fn scope_folder(&self, open: &mut vvorkflow_protocol::OpenFolder, engine: Option<&str>) {
+        open.worktree_root = if engine.is_none() {
+            self.worktree_root.clone()
+        } else {
+            None
+        };
+        open.approved = self
+            .approved_worktrees
+            .iter()
+            .filter(|entry| entry.engine.as_deref() == engine && entry.project == open.path)
+            .map(|entry| entry.path.clone())
+            .collect();
+    }
 }
 
 /// The settings, and the file that keeps them.
@@ -70,7 +97,7 @@ impl SettingsFile {
     /// place of the file, so that a stop of the app leaves the old settings
     /// or the new ones. Fails when the app cannot write it
     /// (`failedPrecondition`), and then keeps the old settings.
-    pub fn write(&self, settings: Settings) -> Result<Settings, EngineError> {
+    pub fn write(&self, mut settings: Settings) -> Result<Settings, EngineError> {
         let mut current = self.lock();
         let failed = |message: std::io::Error| EngineError {
             code: ErrorCode::FailedPrecondition,
@@ -79,6 +106,18 @@ impl SettingsFile {
                 self.file.display()
             ),
         };
+        if current.worktree_root != settings.worktree_root
+            && let Some(base) = &mut settings.worktree_root
+        {
+            let path = std::fs::canonicalize(&*base).map_err(failed)?;
+            if !path.is_dir() {
+                return Err(EngineError {
+                    code: ErrorCode::InvalidArgument,
+                    message: "Select a folder for linked worktrees.".into(),
+                });
+            }
+            *base = path.to_string_lossy().into_owned();
+        }
         if let Some(folder) = self.file.parent() {
             std::fs::create_dir_all(folder).map_err(failed)?;
         }
@@ -104,6 +143,19 @@ mod tests {
         let first = SettingsFile::load(file.clone());
         assert_eq!(first.read(), Settings::default());
         let changed = Settings {
+            worktree_root: Some(
+                folder
+                    .path()
+                    .canonicalize()
+                    .unwrap()
+                    .to_string_lossy()
+                    .into_owned(),
+            ),
+            approved_worktrees: vec![super::WorktreeApproval {
+                engine: None,
+                project: "/code/app".into(),
+                path: "/code/other".into(),
+            }],
             associations: [("foo".to_owned(), "Rust".to_owned())].into(),
             hotkeys: [("markdown-preview".to_owned(), "ctrl+shift+k".to_owned())].into(),
             color_theme: ColorTheme::Light,
@@ -111,6 +163,19 @@ mod tests {
             terminal_profile: Some("bash".to_owned()),
             external_terminal: Some("com.googlecode.iterm2".to_owned()),
         };
+        let mut open = vvorkflow_protocol::OpenFolder {
+            path: "/code/app".into(),
+            ..Default::default()
+        };
+        changed.scope_folder(&mut open, None);
+        assert_eq!(open.approved, ["/code/other"]);
+        assert_eq!(open.worktree_root, changed.worktree_root);
+        changed.scope_folder(&mut open, Some("remote"));
+        assert!(open.approved.is_empty());
+        assert!(open.worktree_root.is_none());
+        open.path = "/code/another".into();
+        changed.scope_folder(&mut open, None);
+        assert!(open.approved.is_empty());
         first.write(changed.clone()).unwrap();
         assert_eq!(SettingsFile::load(file.clone()).read(), changed);
 

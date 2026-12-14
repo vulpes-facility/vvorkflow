@@ -36,6 +36,7 @@ fn git_actions_are_explicit_and_blame_follows_inserted_lines() {
     engine
         .open_folder(OpenFolder {
             path: worktree.clone(),
+            ..Default::default()
         })
         .unwrap();
     let state = || engine.git_state(&worktree).unwrap();

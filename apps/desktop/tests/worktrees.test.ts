@@ -100,3 +100,31 @@ describe('the route of the stream', () => {
     ])
   })
 })
+
+it('drops removed worktrees and orders a fast reopen after unwatch', async () => {
+  const calls: string[] = []
+  const watch = new WorktreeWatch({
+    watch: async (path) => {
+      calls.push('watch ' + path)
+    },
+    unwatch: async (path) => {
+      calls.push('stop ' + path)
+    },
+  })
+  watch.sync(new Set(['main', 'linked', 'gone']))
+  watch.sync(new Set(['main']))
+  watch.sync(new Set(['main', 'linked']))
+  await flush()
+  watch.closed()
+  await flush()
+  expect(calls).toEqual([
+    'watch main',
+    'watch linked',
+    'watch gone',
+    'stop linked',
+    'stop gone',
+    'watch linked',
+    'watch main',
+    'watch linked',
+  ])
+})

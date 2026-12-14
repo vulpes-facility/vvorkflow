@@ -2,6 +2,7 @@ import {
   openStream,
   routeStream,
   SessionHub,
+  unwatchWorktree,
   watchWorktree,
   WorktreeWatch,
 } from '@/shared/api'
@@ -14,6 +15,7 @@ export const sessionHub = new SessionHub()
  * that no change of the worktree is lost.
  */
 export const worktreeWatch = new WorktreeWatch({
+  unwatch: unwatchWorktree,
   watch: async (worktree) => {
     await openEngineStream()
     await watchWorktree(worktree)
