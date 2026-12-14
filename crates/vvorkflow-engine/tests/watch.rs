@@ -199,6 +199,22 @@ fn an_ignored_folder_sends_no_change() {
     assert_eq!(place.paths(1, &["a.txt"]), owned(&["a.txt"]));
 }
 
+#[test]
+fn an_external_branch_switch_notifies_the_worktree_even_at_the_same_commit() {
+    let place = Place::new();
+    git(&place.root, &["branch", "demo"]);
+    place.watch(1);
+    place.settle(1);
+    let state = || place.engine.git_state(&place.worktree).unwrap();
+    let before = state();
+    git(&place.root, &["switch", "-q", "demo"]);
+    assert_eq!(place.paths(1, &[]), None);
+    let after = state();
+    assert_eq!(after.branch, "demo");
+    assert_eq!(after.head, before.head);
+    assert_ne!(after.revision, before.revision);
+}
+
 /// A new folder, a change of the git data, and a change of an ignore rule
 /// each tell that each path can be new.
 #[test]

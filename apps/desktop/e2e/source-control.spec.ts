@@ -1,8 +1,15 @@
 import { expect, test } from '@playwright/test'
+
+declare global {
+  interface Window {
+    externalBranchChange?: (tree: string, name: string) => void
+  }
+}
+
 const story =
   '/iframe.html?id=screens-workbench--source-control&viewMode=story&globals=a11y.manual:!true'
 
-test('Source Control separates staged changes and requires a confirmed commit and branch switch', async ({
+test('Source Control separates staged changes and requires a confirmed commit', async ({
   page,
 }) => {
   await page.goto(story)
@@ -43,16 +50,37 @@ test('Source Control separates staged changes and requires a confirmed commit an
   await button('Commit staged (1)').click()
   await dialog.getByRole('button', { name: 'Commit', exact: true }).click()
   await expect(side.getByText('No changes')).toBeVisible()
-  await button('Branches on feat/terminal-tabs').click()
-  await side.getByRole('button', { name: /Local branch/ }).click()
-  const branch = page.getByRole('combobox', { name: 'Local branch' })
-  await branch.fill('demo')
-  await branch.press('Enter')
-  await expect(dialog).not.toBeVisible()
-  await button('Switch').click()
-  await dialog.getByRole('button', { name: 'Switch branch' }).click()
-  await expect(side.getByText('demo', { exact: true })).toBeVisible()
 })
+
+test('the current branch is read-only and follows an external switch', async ({
+  page,
+}) => {
+  await page.goto(story)
+  await page.getByRole('tab', { name: 'Source Control' }).click()
+  const side = page.getByRole('tabpanel', { name: 'Source Control' })
+  await expect(
+    side.getByText('feat/terminal-tabs', { exact: true }),
+  ).toBeVisible()
+  await expect(
+    side.getByRole('button', { name: /branch|feat\/terminal-tabs/i }),
+  ).toHaveCount(0)
+  await side.getByRole('button', { name: 'Stage scratch.md' }).click()
+  await side.getByLabel('Commit message').fill('Check the current branch')
+  await side.getByRole('button', { name: 'Commit staged (1)' }).click()
+  const dialog = page.getByRole('dialog')
+  const commit = dialog.getByRole('button', { name: 'Commit', exact: true })
+  await expect(commit).toBeEnabled()
+  await page.evaluate(() => {
+    window.externalBranchChange!('~/code/vvorkflow.terminal-tabs', 'demo')
+  })
+  await expect(commit).toBeDisabled()
+  await dialog.getByRole('button', { name: 'Cancel' }).click()
+  await expect(side.getByText('demo', { exact: true })).toBeVisible()
+  await expect(side.getByLabel('Commit message')).toHaveValue(
+    'Check the current branch',
+  )
+})
+
 test('the Git worktree palette switches the Source Control view', async ({
   page,
 }) => {

@@ -365,7 +365,6 @@ export const protocol = z.object({
   git_state: z
     .object({
       branch: z.string(),
-      branches: z.array(z.string()),
       changes: z.array(
         z.object({ index: z.string(), path: z.string(), working: z.string() }),
       ),
@@ -374,15 +373,9 @@ export const protocol = z.object({
     })
     .describe('A snapshot of HEAD and the two columns of git status.'),
   git_update: z.object({
-    action: z.enum([
-      'stage',
-      'unstage',
-      'commit',
-      'createBranch',
-      'switchBranch',
-    ]),
+    action: z.enum(['stage', 'unstage', 'commit']),
     expected: z.string(),
-    value: z.string().describe('One path, a commit message, or a branch name.'),
+    value: z.string().describe('One path or a commit message.'),
     worktree: z.string(),
   }),
   hello: z
@@ -738,17 +731,9 @@ export const protocol = z.object({
         z.object({
           method: z.literal('git.update'),
           params: z.object({
-            action: z.enum([
-              'stage',
-              'unstage',
-              'commit',
-              'createBranch',
-              'switchBranch',
-            ]),
+            action: z.enum(['stage', 'unstage', 'commit']),
             expected: z.string(),
-            value: z
-              .string()
-              .describe('One path, a commit message, or a branch name.'),
+            value: z.string().describe('One path or a commit message.'),
             worktree: z.string(),
           }),
         }),

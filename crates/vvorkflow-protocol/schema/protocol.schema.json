@@ -540,12 +540,6 @@
         "branch": {
           "type": "string"
         },
-        "branches": {
-          "type": "array",
-          "items": {
-            "type": "string"
-          }
-        },
         "changes": {
           "type": "array",
           "items": {
@@ -579,7 +573,6 @@
         "revision",
         "branch",
         "head",
-        "branches",
         "changes"
       ]
     },
@@ -591,16 +584,14 @@
           "enum": [
             "stage",
             "unstage",
-            "commit",
-            "createBranch",
-            "switchBranch"
+            "commit"
           ]
         },
         "expected": {
           "type": "string"
         },
         "value": {
-          "description": "One path, a commit message, or a branch name.",
+          "description": "One path or a commit message.",
           "type": "string"
         },
         "worktree": {
@@ -1202,16 +1193,14 @@
                   "enum": [
                     "stage",
                     "unstage",
-                    "commit",
-                    "createBranch",
-                    "switchBranch"
+                    "commit"
                   ]
                 },
                 "expected": {
                   "type": "string"
                 },
                 "value": {
-                  "description": "One path, a commit message, or a branch name.",
+                  "description": "One path or a commit message.",
                   "type": "string"
                 },
                 "worktree": {
@@ -2845,5 +2834,5 @@
     "save_workspace_state",
     "engine_error"
   ],
-  "x-protocol-version": 8
+  "x-protocol-version": 9
 }

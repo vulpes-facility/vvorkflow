@@ -66,7 +66,13 @@ fn git_actions_are_explicit_and_blame_follows_inserted_lines() {
     run(Commit, "initial");
     assert!(state().changes.is_empty());
     let head = state().head;
-    run(CreateBranch, "feature/demo");
+    let previous = state().revision;
+    git(&["switch", "-q", "-c", "feature/demo"]);
+    assert_eq!(state().branch, "feature/demo");
+    assert_eq!(
+        invoke(Stage, path, previous).unwrap_err().code,
+        ErrorCode::Conflict
+    );
     let blame = |line| {
         engine
             .git_blame(GitBlame {
@@ -158,13 +164,7 @@ fn git_actions_are_explicit_and_blame_follows_inserted_lines() {
             .unwrap();
         assert_eq!(files.paths, [path]);
     }
-    run(SwitchBranch, "main");
+    git(&["switch", "-q", "main"]);
     assert_eq!(state().branch, "main");
-    assert!(invoke(SwitchBranch, "--discard-changes", state().revision).is_err());
-    fs::write(tree.join(path), "local changes\n").unwrap();
-    assert!(invoke(SwitchBranch, "feature/demo", state().revision).is_err());
-    assert_eq!(
-        fs::read_to_string(tree.join(path)).unwrap(),
-        "local changes\n"
-    );
+    assert_eq!(state().head, head);
 }

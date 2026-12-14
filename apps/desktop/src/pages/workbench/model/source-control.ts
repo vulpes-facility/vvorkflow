@@ -23,17 +23,13 @@ export function canRun(state: GitState, command: GitCommand) {
         state.changes.some((c) => c.index) &&
         !state.changes.some((c) => c.working === 'U')
       )
-    case 'createBranch':
-      return !state.branches.includes(value)
-    case 'switchBranch':
-      return value !== state.branch && state.branches.includes(value)
   }
 }
 
 export function useSourceControl(
   source: GitSource,
   tree: string,
-  dirty: (tree: string, path?: string) => boolean,
+  dirty: (tree: string, path: string) => boolean,
 ) {
   const changes = useContext(ChangesContext)
   const client = useQueryClient()
@@ -53,15 +49,6 @@ export function useSourceControl(
     const { action, value, expected } = command
     if (action === 'stage' && dirty(tree, value)) {
       setProblem('Save the file before staging its changes.')
-      return false
-    }
-    if (
-      (action === 'createBranch' || action === 'switchBranch') &&
-      dirty(tree)
-    ) {
-      setProblem(
-        'Save the edited files in this worktree before changing branches.',
-      )
       return false
     }
     pending.current = true

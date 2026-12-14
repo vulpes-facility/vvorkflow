@@ -714,7 +714,11 @@ The `app` and `app-windows` jobs of CI check the connection manager in the real 
 ### Source Control
 
 The Source Control view reads `git.state` for one open worktree.
-The response includes the local branches, HEAD and the index and working tree status of each changed path.
+The response includes the current branch, HEAD and the index and working tree status of each changed path.
+The branch name is read-only.
+Selecting a worktree changes only the worktree that the view shows.
+Use an external Git client such as GitHub Desktop or the Git CLI to create or switch branches.
+When the worktree watch reports a change to HEAD, the view reads the current branch again.
 The engine uses literal paths for file operations.
 Selecting a path opens a read-only editor tab scoped to the workspace, worktree, path and comparison.
 The tab uses `git.snapshot` to read the index or a version from a commit.
@@ -733,9 +737,10 @@ A `git.update` request MUST specify the action and the revision of the Git statu
 The engine checks the revision again before the action.
 This check includes the staged object IDs.
 It does not cover the contents of unstaged files or lock out external Git processes.
-The view requires confirmation for a commit, branch creation or branch switch.
+The engine accepts only `stage`, `unstage` and `commit` as actions of `git.update`.
+The view requires confirmation for a commit.
 A commit takes only staged changes.
-The view blocks a branch change while the worktree has unsaved edits.
+An external branch switch invalidates the previous revision even when both branches point to the same commit.
 
 The editor requests `git.blame` after a change to the current line, document, tab visibility or watched Git data.
 It waits 220 ms after the last event and drops stale responses.
@@ -771,8 +776,7 @@ The engine MUST check the worktree boundary and the expected file revision indep
    The arrow keys move in the list, Enter runs the command, and Escape closes the palette and gives the focus back.
 4. The palette follows the combobox pattern of the WAI-ARIA Authoring Practices, with `aria-activedescendant`, and the focus stays in the combobox.
 5. The workbench SHOULD use this palette for lists of choices.\
-   The language mode, file associations, keyboard shortcut commands, terminal profiles, external terminal apps, Git worktrees, local branches and search scopes use it.\
-   Selecting a branch MUST NOT switch branches until the user confirms the switch.
+   The language mode, file associations, keyboard shortcut commands, terminal profiles, external terminal apps, Git worktrees and search scopes use it.
 6. The language indicator in the status bar and **Change language mode** open the same list for the active editor.\
    The user can search for a language by name, alias or extension.\
    **Automatic** shows the language from file associations or the filename.\
@@ -916,7 +920,8 @@ A setting changes each one.
   Replace All MUST require confirmation and check the version of each file.
   It MUST leave unsaved edits and changed files alone and report partial results.
 - Source Control MUST separate staged and unstaged files per worktree.
-  The user can stage, unstage, inspect changes, commit the index, create a branch and switch branches.
+  The user can stage, unstage, inspect changes and commit the index.
+  Source Control MUST NOT create or switch branches.
   The editor MUST show the author, date, commit and branch context of the current line on cursor, document and Git changes.
   A commit records no original branch.
   The UI MUST identify the current branch separately from branches that contain the commit.
@@ -958,12 +963,12 @@ and [GitLens history navigation](https://help.gitkraken.com/gitlens/gitlens-star
 | M15 Office             | View presentations, documents and spreadsheets in read-only tabs.                                                                                             | Done    |
 | M16 Quick Open         | Find and open a file by name or path in the current workspace.                                                                                                | Done    |
 | M17 Advanced search    | Filter files, search across lines and replace confirmed matches.                                                                                              | Done    |
-| M18 Source Control     | Manage local changes, commits and branches. Show line attribution in the editor.                                                                              | Done    |
+| M18 Source Control     | Review changes and history, stage, unstage and commit. Show the current branch and line attribution.                                                          | Done    |
 | M19 Git review         | Open working and staged diffs in editor tabs and browse recent commits in Source Control.                                                                     | Done    |
 | M20 Partial staging    | Stage or unstage selected lines and hunks and inspect changes from the editor gutter.                                                                         | Planned |
 | M21 Line history       | Navigate from inline blame to commit details, line history and file revisions.                                                                                | Planned |
 | M22 Commit graph       | Explore branches, merges, commit details and comparisons across revisions.                                                                                    | Planned |
-| M23 Git operations     | Fetch, pull, push and sync. Manage remotes, branches, stashes and tags.                                                                                       | Planned |
+| M23 Git operations     | Use external Git tools for branch and worktree management, fetch, pull, push, sync, remotes, stashes and tags.                                                | External |
 
 ### Editor and viewer requirements
 

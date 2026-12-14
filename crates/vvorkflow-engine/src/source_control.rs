@@ -86,17 +86,18 @@ impl Root {
         Ok(bytes)
     }
 
-    fn branches(&self, commit: Option<&str>) -> Result<Vec<String>, EngineError> {
-        let mut args = vec!["for-each-ref", "--format=%(refname:lstrip=2)"];
-        if let Some(hash) = commit {
-            args.extend(["--contains", hash]);
-        }
-        args.push("refs/heads/");
-        Ok(String::from_utf8(self.output(&args)?)
-            .map_err(failed)?
-            .lines()
-            .map(str::to_owned)
-            .collect())
+    fn branches_containing(&self, commit: &str) -> Result<Vec<String>, EngineError> {
+        Ok(String::from_utf8(self.output(&[
+            "for-each-ref",
+            "--format=%(refname:lstrip=2)",
+            "--contains",
+            commit,
+            "refs/heads/",
+        ])?)
+        .map_err(failed)?
+        .lines()
+        .map(str::to_owned)
+        .collect())
     }
 
     fn state(&self) -> Result<GitState, EngineError> {
@@ -114,7 +115,6 @@ impl Root {
             revision: files::version(&bytes),
             branch: String::new(),
             head: String::new(),
-            branches: self.branches(None)?,
             changes: Vec::new(),
         };
         let text =
@@ -210,33 +210,6 @@ impl Engine {
                     ));
                 }
                 root.output(&["commit", "-m", value])?;
-            }
-            GitAction::CreateBranch | GitAction::SwitchBranch => {
-                if value.starts_with('-') || value == "HEAD" || value.trim() != value {
-                    return Err(invalid("Invalid branch name."));
-                }
-                root.output(&["check-ref-format", &format!("refs/heads/{value}")])?;
-                if matches!(edit.action, GitAction::CreateBranch) {
-                    root.output(&[
-                        "switch",
-                        "--no-overwrite-ignore",
-                        "--no-recurse-submodules",
-                        "-c",
-                        value,
-                    ])?;
-                } else {
-                    if !state.branches.iter().any(|branch| branch == value) {
-                        return Err(invalid("Choose a local branch."));
-                    }
-                    root.output(&[
-                        "switch",
-                        "--no-guess",
-                        "--no-overwrite-ignore",
-                        "--no-recurse-submodules",
-                        "--",
-                        value,
-                    ])?;
-                }
             }
         }
         Ok(())
@@ -435,7 +408,7 @@ impl Engine {
             summary: field("summary "),
             commit: hash.into(),
             branch,
-            contains: root.branches(Some(hash))?,
+            contains: root.branches_containing(hash)?,
         })
     }
 }

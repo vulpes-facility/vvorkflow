@@ -12,7 +12,6 @@ import {
 import {
   Button,
   IconButton,
-  Input,
   Dialog,
   DialogContent,
   DialogTitle,
@@ -32,7 +31,7 @@ interface Props {
   source: GitSource
   trees: ExplorerWorktree[]
   active?: string
-  dirty: (tree: string, path?: string) => boolean
+  dirty: (tree: string, path: string) => boolean
   open: (tree: string, path: string, comparison?: string) => void
 }
 export function SourceControl({ trees, active, ...props }: Props) {
@@ -66,9 +65,6 @@ const status: Record<string, string> = {
   '?': 'Untracked',
 }
 const labels = {
-  commit: 'Commit',
-  createBranch: 'Create and switch',
-  switchBranch: 'Switch branch',
   stage: 'Stage',
   unstage: 'Unstage',
 }
@@ -80,11 +76,7 @@ function Changes({
 }: Omit<Props, 'trees' | 'active'> & { tree: string }) {
   const { git, run, busy, problem } = useSourceControl(source, tree, dirty)
   const [message, write] = useState('')
-  const [branch, choose] = useState('')
-  const [name, rename] = useState('')
-  const [creating, create] = useState(false)
   const [review, confirm] = useState<GitCommand>()
-  const [branches, setBranches] = useState(false)
   const [collapsed, collapse] = useState({ working: false, staged: false })
   const state = git.data
   const refresh = (
@@ -108,11 +100,7 @@ function Changes({
     expected: state.revision,
   })
   const commit = command('commit', message)
-  const switchTo = command(
-    creating ? 'createBranch' : 'switchBranch',
-    creating ? name.trim() : branch,
-  )
-  const target = review?.action === 'commit' ? state.branch : review?.value
+  const branch = state.branch || 'HEAD'
   const staged = state.changes.filter((c) => c.index)
   const working = state.changes.filter((c) => c.working)
   const list = (index: boolean, items: typeof staged) => {
@@ -185,66 +173,13 @@ function Changes({
   return (
     <>
       <div className="flex min-w-0 items-center gap-1">
-        <button
-          type="button"
-          title={tree}
-          aria-expanded={branches}
-          aria-label={'Branches on ' + (state.branch || 'HEAD')}
-          className="flex min-h-6 min-w-0 flex-1 items-center gap-1 rounded-sm font-medium hover:bg-hover focus-visible:outline-ring"
-          onClick={() => {
-            setBranches(!branches)
-            create(false)
-          }}
-        >
-          <GitBranch aria-hidden className="size-icon-sm shrink-0" />
-          <span className="truncate">{state.branch || 'HEAD'}</span>
-          <ChevronDown aria-hidden className="size-icon-sm shrink-0" />
-        </button>
-        <IconButton
-          label="New branch"
-          icon={Plus}
-          pressed={creating}
-          onClick={() => {
-            setBranches(!creating)
-            create(!creating)
-          }}
-          disabled={busy}
-        />
+        <GitBranch aria-hidden className="size-icon-sm shrink-0" />
+        <span className="sr-only">Current branch</span>
+        <span className="min-w-0 flex-1 truncate font-medium" title={branch}>
+          {branch}
+        </span>
         {refresh}
       </div>
-      {branches && (
-        <div className="flex min-w-0 flex-wrap items-center gap-1">
-          {creating ? (
-            <Input
-              aria-label="New branch name"
-              placeholder="Branch name"
-              value={name}
-              onChange={(e) => rename(e.target.value)}
-            />
-          ) : (
-            <ChoiceButton
-              label="Local branch"
-              value={branch}
-              choose={choose}
-              className="flex-1"
-              options={[
-                { id: '', name: 'Select branch…' },
-                ...state.branches
-                  .filter((b) => b !== state.branch)
-                  .map((name) => ({ id: name, name })),
-              ]}
-            />
-          )}
-          <Button
-            size="sm"
-            variant="outline"
-            disabled={busy || !canRun(state, switchTo)}
-            onClick={() => confirm(switchTo)}
-          >
-            {creating ? 'Create' : 'Switch'}
-          </Button>
-        </div>
-      )}
       <textarea
         rows={2}
         aria-label="Commit message"
@@ -282,21 +217,17 @@ function Changes({
       >
         <DialogContent>
           <DialogTitle className="flex flex-wrap items-baseline gap-x-3 gap-y-1 pr-6">
-            <span>{review && labels[review.action]}</span>
+            <span>Commit</span>
             <span className="inline-flex min-w-0 items-center gap-1.5 font-mono font-normal wrap-anywhere">
               <GitBranch aria-hidden className="size-icon-sm shrink-0" />
-              {target}
+              {branch}
             </span>
           </DialogTitle>
           <DialogDescription className="grid gap-1">
-            <span>
-              {review?.action === 'commit'
-                ? 'Only staged changes will be committed.'
-                : 'Git will update the files in this worktree.'}
-            </span>
+            <span>Only staged changes will be committed.</span>
             <span className="text-xs wrap-anywhere">{tree}</span>
           </DialogDescription>
-          {review?.action === 'commit' && (
+          {review && (
             <div className="max-h-64 overflow-auto text-ui">
               <p className="mb-2 whitespace-pre-wrap">{review.value}</p>
               {staged.map((c) => (
@@ -319,19 +250,11 @@ function Changes({
               <Button
                 disabled={busy || !canRun(state, review)}
                 onClick={async () => {
-                  if (await run(review)) {
-                    if (review.action === 'commit') write('')
-                    else {
-                      choose('')
-                      rename('')
-                      create(false)
-                      setBranches(false)
-                    }
-                  }
+                  if (await run(review)) write('')
                   confirm(undefined)
                 }}
               >
-                {busy ? 'Working…' : labels[review.action]}
+                {busy ? 'Committing…' : 'Commit'}
               </Button>
             )}
           </DialogFooter>

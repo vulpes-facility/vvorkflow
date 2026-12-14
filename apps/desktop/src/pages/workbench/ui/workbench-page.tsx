@@ -768,7 +768,7 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
               !!editor.current?.panels.some(
                 (panel) =>
                   panel.params?.worktree === tree &&
-                  (!path || panel.params.path === path) &&
+                  panel.params.path === path &&
                   guard.has(panel.id),
               )
             }

@@ -52,7 +52,9 @@ To open only the web UI in a browser, run `pnpm --filter @vvorkflow/desktop dev:
   Select it under **Staged Changes** to compare HEAD with the index.
   Use the file icon to edit the file.
   Expand a commit under **Recent Commits** to compare its files with its first parent.
-  Select the branch name to switch branches, or use the plus button beside it to create one.
+  Source Control shows the current branch of the selected worktree.
+  Use GitHub Desktop or the Git CLI to create or switch branches.
+  Select another worktree to inspect it without switching branches.
   Git runs on the engine computer and uses its Git configuration.
 - In the editor, put the cursor on a line to see its author, date, commit and current branch.
   Hover over the note to see the commit summary, full ID and local branches that contain the commit.
@@ -86,8 +88,8 @@ These actions are available only with the local engine.
 ## Remote engine
 
 The engine can run headless on a remote machine with [remote access](docs/architecture.md#remote-access) enabled.\
-The app and the remote engine MUST use the same protocol version (currently 8).\
-When you update from protocol 7 or earlier, rebuild the remote engine from the same release as the app.
+The app and the remote engine MUST use the same protocol version (currently 9).\
+When you update from protocol 8 or earlier, rebuild the remote engine from the same release as the app.
 
 Run these commands on the remote machine.
 

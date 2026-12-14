@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 
 /// The version of this protocol. It changes at each change that an older
 /// client or engine cannot read, also a new method.
-pub const PROTOCOL_VERSION: u32 = 8;
+pub const PROTOCOL_VERSION: u32 = 9;
 
 /// The first protocol version whose session requests, frames, and session
 /// events keep their shape in each later version, so that an app can use the
@@ -766,7 +766,6 @@ pub struct GitState {
     pub revision: String,
     pub branch: String,
     pub head: String,
-    pub branches: Vec<String>,
     pub changes: Vec<GitChange>,
 }
 
@@ -783,15 +782,13 @@ pub enum GitAction {
     Stage,
     Unstage,
     Commit,
-    CreateBranch,
-    SwitchBranch,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
 pub struct GitUpdate {
     pub worktree: String,
     pub action: GitAction,
-    /// One path, a commit message, or a branch name.
+    /// One path or a commit message.
     pub value: String,
     pub expected: String,
 }
@@ -1053,6 +1050,17 @@ mod tests {
 
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn git_update_rejects_branch_operations() {
+        for action in ["createBranch", "switchBranch"] {
+            let request = json!({
+                "id": 1, "method": "git.update",
+                "params": {"worktree": "/app", "action": action, "value": "demo", "expected": "v1"}
+            });
+            assert!(serde_json::from_value::<ClientMessage>(request).is_err());
+        }
+    }
 
     /// The envelope keeps `method` and `params` next to `id`, as
     /// `docs/architecture.md` shows.
