@@ -854,25 +854,42 @@ A setting changes each one.
 | Sessions      | A session runs as the user that runs the engine. Each client of the engine is the same owner and can use each session. So the token of a remote engine gives a shell as that user: the roots limit the requests for files and the folder where a session starts, not the commands in a shell.                                                                                                                         | Done (M4)                |
 | Updates       | The app installs only an update that comes over HTTPS from GitHub Releases, and whose signature the public key in the app verifies. Without that key, the app does not check for updates ([`release.md`](conventions/release.md)).                                                                                                                                                                                    | Done (M8)                |
 
+## File navigation, search and source control
+
+- Quick Open MUST list files of the current workspace on `mod+P`.
+  It MUST filter by file name or relative path and show the worktree for ambiguous names.
+  The command palette keeps `mod+Shift+P`.
+- Search MUST accept include and exclude globs, a folder scope, an option to search ignored files and multiline queries.
+  Replace All MUST require confirmation and check the version of each file.
+  It MUST leave unsaved edits and changed files alone and report partial results.
+- Source Control MUST separate staged and unstaged files per worktree.
+  The user can stage, unstage, inspect changes, commit the index, create a branch and switch branches.
+  The editor MUST show the author, date, commit and branch context of the current line on cursor, document and Git changes.
+  A commit records no original branch.
+  The UI MUST identify the current branch separately from branches that contain the commit.
+
 ## Roadmap
 
-| Step                   | Scope                                                                                                                                                         | Status |
-| ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------ |
-| M1 Shell               | The design tokens, the window shell, accessibility, the tabs and the menus, and the icon.                                                                     | Done   |
-| M2 Engine base         | The protocol, the roots, the folders, git, and the Explorer on real folders.                                                                                  | Done   |
-| M3 Engine process      | The protocol envelope with the version check, the projects root and the project list, the engine as a daemon, and the local socket.                           | Done   |
-| M4 Terminals           | The sessions of the engine: the pseudo-terminal, the screen state, attach and detach, and the terminal tabs on real sessions.                                 | Done   |
-| M5 Editor and viewers  | Open, edit, and save files, the diff, the Markdown preview, the media viewer, the file watch, and the Explorer menus.                                         | Done   |
-| M6 Remote              | The headless install of `vvorkflow-server`, WebSocket, the token, and the connection manager.                                                                 | Done   |
-| M7 Tools               | Search, the command palette, the settings, and the browser panel.                                                                                             | Done   |
-| M8 Release             | Signing, updates, the packages of each platform, and the checks on macOS and Windows.                                                                         | Done   |
-| M9 Workspaces          | The workspaces with their tabs and their settings, the project settings, and the engines of two versions at the same time, so that an update ends no session. | Done   |
-| M10 Explorer actions   | [Open a file in its default app and show a file or folder in the system file manager](#external-apps-and-file-managers).                                      | Done   |
-| M11 Workspace lifetime | [Workspace backups](#workspace-backups), draft recovery, tab layout, isolated search and terminal sessions across workspace changes.                          | Done   |
-| M12 Markdown and keys  | Live Markdown preview, split view, code block colors and configurable shortcuts.                                                                              | Done   |
-| M13 Editor languages   | Language detection, manual selection and file associations.                                                                                                   | Done   |
-| M14 PDF                | Read PDF files in a tab with navigation, zoom and text search.                                                                                                | Done   |
-| M15 Office             | View presentations, documents and spreadsheets in read-only tabs.                                                                                             | Done   |
+| Step                   | Scope                                                                                                                                                         | Status  |
+| ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------- |
+| M1 Shell               | The design tokens, the window shell, accessibility, the tabs and the menus, and the icon.                                                                     | Done    |
+| M2 Engine base         | The protocol, the roots, the folders, git, and the Explorer on real folders.                                                                                  | Done    |
+| M3 Engine process      | The protocol envelope with the version check, the projects root and the project list, the engine as a daemon, and the local socket.                           | Done    |
+| M4 Terminals           | The sessions of the engine: the pseudo-terminal, the screen state, attach and detach, and the terminal tabs on real sessions.                                 | Done    |
+| M5 Editor and viewers  | Open, edit, and save files, the diff, the Markdown preview, the media viewer, the file watch, and the Explorer menus.                                         | Done    |
+| M6 Remote              | The headless install of `vvorkflow-server`, WebSocket, the token, and the connection manager.                                                                 | Done    |
+| M7 Tools               | Search, the command palette, the settings, and the browser panel.                                                                                             | Done    |
+| M8 Release             | Signing, updates, the packages of each platform, and the checks on macOS and Windows.                                                                         | Done    |
+| M9 Workspaces          | The workspaces with their tabs and their settings, the project settings, and the engines of two versions at the same time, so that an update ends no session. | Done    |
+| M10 Explorer actions   | [Open a file in its default app and show a file or folder in the system file manager](#external-apps-and-file-managers).                                      | Done    |
+| M11 Workspace lifetime | [Workspace backups](#workspace-backups), draft recovery, tab layout, isolated search and terminal sessions across workspace changes.                          | Done    |
+| M12 Markdown and keys  | Live Markdown preview, split view, code block colors and configurable shortcuts.                                                                              | Done    |
+| M13 Editor languages   | Language detection, manual selection and file associations.                                                                                                   | Done    |
+| M14 PDF                | Read PDF files in a tab with navigation, zoom and text search.                                                                                                | Done    |
+| M15 Office             | View presentations, documents and spreadsheets in read-only tabs.                                                                                             | Done    |
+| M16 Quick Open         | Find and open a file by name or path in the current workspace.                                                                                                | Planned |
+| M17 Advanced search    | Filter files, search across lines and replace confirmed matches.                                                                                              | Planned |
+| M18 Source Control     | Manage local changes, commits and branches. Show line attribution in the editor.                                                                              | Planned |
 
 ### Editor and viewer requirements
 
