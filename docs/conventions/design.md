@@ -132,6 +132,19 @@ The Explorer follows value 4 of the [core values](../core-values.md).
    An empty folder has no expanded state.\
    When an update takes away the focused row, the focus and the selection move to its next sibling, its previous sibling, or its nearest visible ancestor, in this order.
 
+## Search view
+
+1. The search field MUST use the width of the side bar.\
+   Put the search action at the end of the field.\
+   When the user opens **Replace**, show the replacement field below the query and move focus to it.\
+   **Replace All** MUST still ask for confirmation.
+2. Group the match options together and keep **Replace** and **Filters** on the same row when space permits.\
+   Show the number of active filters even when the filter fields are hidden.
+3. Group matches by file.\
+   Align the counts and line numbers in separate columns.\
+   A long line MUST show the match before the surrounding text.\
+   The full line preview and file path SHOULD be available on hover.
+
 ## Terminal
 
 A terminal is a tab of the editor area (value 5 of the [core values](../core-values.md)).\

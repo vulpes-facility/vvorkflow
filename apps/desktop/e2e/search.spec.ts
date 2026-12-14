@@ -89,6 +89,10 @@ test('the scope palette filters worktrees without starting a search', async ({
   await filter.press('Enter')
   await expect(scope).toHaveText('~/code/vvorkflow.terminal-tabs')
   await expect(scope).toBeFocused()
+  await panel.getByRole('button', { name: /Filters/ }).click()
+  await expect(panel.getByRole('button', { name: /Filters/ })).toHaveText(
+    /Filters\s*1/,
+  )
   await expect(panel.getByRole('treeitem')).toHaveCount(0)
   await field.press('Enter')
   await expect(panel.getByRole('treeitem').first()).toBeVisible()
@@ -109,7 +113,8 @@ test('filters scope Replace All, which needs confirmation and skips changed file
   await field.press('Enter')
   await expect(panel.getByRole('treeitem', { level: 1 })).toHaveCount(1)
   await panel.getByRole('button', { name: 'Replace', exact: true }).click()
-  await panel.getByLabel('Replace with').fill('New title')
+  await expect(panel.getByLabel('Replace with')).toBeFocused()
+  await page.keyboard.insertText('New title')
   const request = panel.getByRole('button', { name: 'Replace All…' })
   await request.click()
   const dialog = page.getByRole('dialog')
