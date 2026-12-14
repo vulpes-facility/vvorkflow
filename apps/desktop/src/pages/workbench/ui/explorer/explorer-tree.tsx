@@ -8,7 +8,7 @@ import {
   type LucideIcon,
 } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { cn } from '@/shared/lib'
+import { cn, type Platform } from '@/shared/lib'
 import {
   ContextMenu,
   ContextMenuContent,
@@ -28,6 +28,7 @@ import {
 import { GitStatusMark } from './git-status-mark'
 
 interface ExplorerTreeProps {
+  platform: Platform
   /** The accessible name of the tree. */
   label: string
   nodes: TreeNode[]
@@ -50,6 +51,8 @@ export interface RowActions {
   newFolder?: (place: RowPlace) => void
   rename?: (place: RowPlace) => void
   trash?: (place: RowPlace) => void
+  openInApp?: (place: RowPlace) => void
+  reveal?: (place: RowPlace) => void
   /** Opens a worktree or a folder in the external terminal. */
   openInTerminal?: (place: RowPlace) => void
   /** Takes the repository of a row away from the workspace, by its node id. */
@@ -73,6 +76,7 @@ const statusText: Record<GitStatus, string> = {
  */
 export function ExplorerTree({
   label,
+  platform,
   nodes,
   expanded,
   onExpandedChange,
@@ -205,7 +209,10 @@ export function ExplorerTree({
   const canMake = place && (actions.newFile || actions.newFolder)
   const canChange =
     place && place.kind !== 'worktree' && (actions.rename || actions.trash)
-  const canOpen = place && place.kind !== 'file' && actions.openInTerminal
+  const canOpen =
+    place &&
+    (place.kind === 'file' ? actions.openInApp : actions.openInTerminal)
+  const canReveal = place && actions.reveal
   const tree = (
     <ul
       role="tree"
@@ -267,6 +274,8 @@ export function ExplorerTree({
     !actions.newFolder &&
     !actions.rename &&
     !actions.trash &&
+    !actions.openInApp &&
+    !actions.reveal &&
     !actions.openInTerminal &&
     !actions.removeRepository
   )
@@ -328,10 +337,23 @@ export function ExplorerTree({
             Move to trash
           </ContextMenuItem>
         )}
-        {canOpen && (canMake || canChange) && <ContextMenuSeparator />}
-        {canOpen && (
-          <ContextMenuItem onClick={() => actions.openInTerminal?.(place)}>
-            Open in external terminal
+        {(canOpen || canReveal) && (canMake || canChange) && (
+          <ContextMenuSeparator />
+        )}
+        {canOpen && place && (
+          <ContextMenuItem onClick={() => canOpen(place)}>
+            {place.kind === 'file'
+              ? 'Open in default app'
+              : 'Open in external terminal'}
+          </ContextMenuItem>
+        )}
+        {canReveal && place && (
+          <ContextMenuItem onClick={() => canReveal(place)}>
+            {platform === 'macos'
+              ? 'Reveal in Finder'
+              : platform === 'windows'
+                ? 'Show in File Explorer'
+                : 'Show in File Manager'}
           </ContextMenuItem>
         )}
         {menu && !place && actions.removeRepository && (

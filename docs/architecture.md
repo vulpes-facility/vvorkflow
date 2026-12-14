@@ -438,6 +438,7 @@ an image, a video ──► the app core reads the file in ranges for the web UI
 | `directory.create` | `{worktree, path}`                            | `{}`                     |
 | `entry.rename`     | `{worktree, from, to}`                        | `{}`                     |
 | `entry.delete`     | `{worktree, path}`                            | `{}`                     |
+| `entry.resolve`    | `{worktree, path}`                            | `{path, kind}`           |
 | `worktree.watch`   | `{worktree}`                                  | `{}`                     |
 | `worktree.unwatch` | `{worktree}`                                  | `{}`                     |
 
@@ -573,6 +574,28 @@ A link of the Markdown preview with the scheme `http`, `https`, or `mailto` open
 The listener of rule 7 of Ranges is done for WebKitGTK, in `apps/desktop/src-tauri/src/media_listener.rs`, and the `app` job of CI checks an image, a video of one part, and a video of more than one part in the real app on Linux.\
 The `app-windows` job checks the same media from the scheme in the real app on Windows: WebView2 plays them, so Windows needs no listener.\
 The `app-macos` job checks a video of one part and a video of more than one part from the scheme on WKWebView, with the app core built with a page of the check in the place of the web UI (`apps/desktop/e2e-app/macos.test.ts`): WKWebView plays them, so macOS needs no listener.
+
+### External apps and file managers
+
+The [roadmap](#roadmap) includes two actions in the Explorer menu for local worktrees (M10).
+
+1. **Open in default app** MUST open the selected file with the app that the operating system assigns to its file type.\
+   The action MUST use the file on disk and leave unsaved edits in the editor.
+2. **Reveal in Finder** on macOS, **Show in File Explorer** on Windows, and **Show in File Manager** on Linux MUST show the selected file or folder in its parent folder.\
+   If the file manager cannot select the entry, the action MUST open the parent folder.
+
+The app core MUST check that the entry belongs to an open local worktree before it asks the operating system to open or show it.\
+The Explorer MUST hide both actions for remote worktrees.
+
+The app core sends `entry.resolve` (protocol 6) to the local engine.\
+An empty path selects the worktree itself.\
+The engine resolves symbolic links through the handle of the worktree and checks that the root still names that folder.\
+It refuses remote requests, paths outside the worktree, and paths in the git data.\
+The operating system takes a path, so the time between the check and the operation has the same limit as a move to the trash ([Engine rules](conventions/engine.md), rule 8).
+
+Status: done (M10).\
+The `open_external_entry` command in `apps/desktop/src-tauri/src/external_entry.rs` calls the system opener.\
+The web UI has no direct permission to start an external app.
 
 ## Remote access
 
@@ -778,14 +801,15 @@ A setting changes each one.
 
 ## Roadmap
 
-| Step                  | Scope                                                                                                                                                         | Status |
-| --------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------ |
-| M1 Shell              | The design tokens, the window shell, accessibility, the tabs and the menus, and the icon.                                                                     | Done   |
-| M2 Engine base        | The protocol, the roots, the folders, git, and the Explorer on real folders.                                                                                  | Done   |
-| M3 Engine process     | The protocol envelope with the version check, the projects root and the project list, the engine as a daemon, and the local socket.                           | Done   |
-| M4 Terminals          | The sessions of the engine: the pseudo-terminal, the screen state, attach and detach, and the terminal tabs on real sessions.                                 | Done   |
-| M5 Editor and viewers | Open, edit, and save files, the diff, the Markdown preview, the media viewer, the file watch, and the Explorer menus.                                         | Done   |
-| M6 Remote             | The headless install of `vvorkflow-server`, WebSocket, the token, and the connection manager.                                                                 | Done   |
-| M7 Tools              | Search, the command palette, the settings, and the browser panel.                                                                                             | Done   |
-| M8 Release            | Signing, updates, the packages of each platform, and the checks on macOS and Windows.                                                                         | Done   |
-| M9 Workspaces         | The workspaces with their tabs and their settings, the project settings, and the engines of two versions at the same time, so that an update ends no session. | Done   |
+| Step                   | Scope                                                                                                                                                         | Status |
+| ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------ |
+| M1 Shell               | The design tokens, the window shell, accessibility, the tabs and the menus, and the icon.                                                                     | Done   |
+| M2 Engine base         | The protocol, the roots, the folders, git, and the Explorer on real folders.                                                                                  | Done   |
+| M3 Engine process      | The protocol envelope with the version check, the projects root and the project list, the engine as a daemon, and the local socket.                           | Done   |
+| M4 Terminals           | The sessions of the engine: the pseudo-terminal, the screen state, attach and detach, and the terminal tabs on real sessions.                                 | Done   |
+| M5 Editor and viewers  | Open, edit, and save files, the diff, the Markdown preview, the media viewer, the file watch, and the Explorer menus.                                         | Done   |
+| M6 Remote              | The headless install of `vvorkflow-server`, WebSocket, the token, and the connection manager.                                                                 | Done   |
+| M7 Tools               | Search, the command palette, the settings, and the browser panel.                                                                                             | Done   |
+| M8 Release             | Signing, updates, the packages of each platform, and the checks on macOS and Windows.                                                                         | Done   |
+| M9 Workspaces          | The workspaces with their tabs and their settings, the project settings, and the engines of two versions at the same time, so that an update ends no session. | Done   |
+| M10 Explorer actions   | [Open a file in its default app and show a file or folder in the system file manager](#external-apps-and-file-managers).                                      | Done   |

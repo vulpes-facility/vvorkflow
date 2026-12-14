@@ -4,6 +4,7 @@ import { expect, test, type Page } from '@playwright/test'
 declare global {
   interface Window {
     openedFolders?: string[]
+    externalEntries?: string[][]
   }
 }
 
@@ -38,6 +39,8 @@ test('a right click on a file opens its menu, which renames the file', async ({
     'New folder…',
     'Rename…',
     'Move to trash',
+    'Open in default app',
+    'Reveal in Finder',
   ])
   // The popup fades in, and its colors are final only after the animation.
   await page.evaluate(() =>
@@ -67,6 +70,64 @@ test('a right click on a file opens its menu, which renames the file', async ({
   await expect(row(page, /^scratch\.md/)).toHaveCount(0)
 })
 
+test('local actions send the selected entry and worktree to the app core', async ({
+  page,
+}) => {
+  await page.goto(story('explorer'))
+  const worktree = '~/code/vvorkflow.terminal-tabs'
+  for (const [rowName, command] of [
+    [/^editor-area\.tsx/, 'Open in default app'],
+    [/^scratch\.md/, 'Reveal in Finder'],
+    [/^desktop\b/, 'Reveal in Finder'],
+    [/^feat\/terminal-tabs/, 'Reveal in Finder'],
+  ] as const) {
+    const menu = await menuOf(page, rowName)
+    await menu.getByRole('menuitem', { name: command }).click()
+    await expect(menu).toBeHidden()
+  }
+  expect(await page.evaluate(() => window.externalEntries)).toEqual([
+    [worktree, 'apps/desktop/src/pages/workbench/editor-area.tsx', 'open'],
+    [worktree, 'scratch.md', 'reveal'],
+    [worktree, 'apps/desktop', 'reveal'],
+    [worktree, '', 'reveal'],
+  ])
+})
+
+test('a failed open shows the reason and returns focus to the file', async ({
+  page,
+}) => {
+  await page.goto(story('explorer'))
+  const menu = await menuOf(page, /^old-shell\.tsx/)
+  await menu.getByRole('menuitem', { name: 'Open in default app' }).click()
+  const dialog = page.getByRole('dialog', { name: 'Could not open the item' })
+  await expect(dialog).toContainText('old-shell.tsx does not exist.')
+  await page.keyboard.press('Escape')
+  await expect(row(page, /^old-shell\.tsx/)).toBeFocused()
+})
+
+for (const [platform, label] of [
+  ['windows', 'Show in File Explorer'],
+  ['linux', 'Show in File Manager'],
+]) {
+  test(`the ${platform} menu names the file manager`, async ({ page }) => {
+    await page.goto(story('explorer') + `&args=platform:${platform}`)
+    const menu = await menuOf(page, /^scratch\.md/)
+    await expect(menu.getByRole('menuitem', { name: label })).toBeVisible()
+  })
+}
+
+test('a remote Explorer has no local actions', async ({ page }) => {
+  await page.goto(story('remote-explorer'))
+  await expect(page.getByText('Build box', { exact: true })).toBeVisible()
+  const menu = await menuOf(page, /^scratch\.md/)
+  await expect(menu.getByRole('menuitem')).toHaveText([
+    'New file…',
+    'New folder…',
+    'Rename…',
+    'Move to trash',
+  ])
+})
+
 test('the menu of a worktree or a folder opens it in the external terminal', async ({
   page,
 }) => {
@@ -90,6 +151,7 @@ test('the menu of a worktree makes a folder, and a name that is there stays in t
     'New file…',
     'New folder…',
     'Open in external terminal',
+    'Reveal in Finder',
   ])
   await menu.getByRole('menuitem', { name: 'New folder…' }).click()
   const dialog = page.getByRole('dialog', { name: 'New folder' })

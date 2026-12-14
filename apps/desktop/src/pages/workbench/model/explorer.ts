@@ -75,6 +75,13 @@ export interface RowPlace {
   path: string
 }
 
+/** A local file in its default app, or an entry in the file manager. */
+export type OpenExternalEntry = (
+  worktree: string,
+  path: string,
+  action: 'open' | 'reveal',
+) => Promise<void>
+
 /** The place of a row, or none for the row of a repository. */
 export function placeOf(
   node: Pick<TreeNode, 'id' | 'kind'>,

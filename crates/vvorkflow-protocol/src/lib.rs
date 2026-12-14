@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 
 /// The version of this protocol. It changes at each change that an older
 /// client or engine cannot read, also a new method.
-pub const PROTOCOL_VERSION: u32 = 5;
+pub const PROTOCOL_VERSION: u32 = 6;
 
 /// The first protocol version whose session requests, frames, and session
 /// events keep their shape in each later version, so that an app can use the
@@ -37,6 +37,9 @@ pub enum Request {
     /// Answers each [`DirectoryEntry`] of the folder.
     #[serde(rename = "directory.list")]
     ListDirectory(ListDirectory),
+    /// Checks an entry for a local desktop action. Answers a [`ResolvedEntry`].
+    #[serde(rename = "entry.resolve")]
+    ResolveEntry(ResolveEntry),
     /// Answers each [`ChangedPath`] of the worktree.
     #[serde(rename = "git.status")]
     ReadStatus(ReadStatus),
@@ -154,6 +157,7 @@ pub enum Response {
     Project(Project),
     Repository(Repository),
     Entries(Vec<DirectoryEntry>),
+    Entry(ResolvedEntry),
     Status(Vec<ChangedPath>),
     Session(SessionInfo),
     Sessions(Vec<SessionInfo>),
@@ -281,6 +285,20 @@ pub struct DirectoryEntry {
 pub enum EntryKind {
     File,
     Folder,
+}
+
+/// An entry of an open worktree, or the worktree itself for an empty path.
+#[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
+pub struct ResolveEntry {
+    pub worktree: String,
+    pub path: String,
+}
+
+/// The absolute path and kind of the entry after the engine checked it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct ResolvedEntry {
+    pub path: String,
+    pub kind: EntryKind,
 }
 
 /// Reads the git status of a worktree.
@@ -829,6 +847,8 @@ pub fn schema() -> schemars::Schema {
         repository: Repository,
         list_directory: ListDirectory,
         directory_entry: DirectoryEntry,
+        resolve_entry: ResolveEntry,
+        resolved_entry: ResolvedEntry,
         read_status: ReadStatus,
         changed_path: ChangedPath,
         create_session: CreateSession,

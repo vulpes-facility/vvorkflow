@@ -579,6 +579,18 @@ export const protocol = z.object({
           .describe('Answers each [`DirectoryEntry`] of the folder.'),
         z
           .object({
+            method: z.literal('entry.resolve'),
+            params: z
+              .object({ path: z.string(), worktree: z.string() })
+              .describe(
+                'An entry of an open worktree, or the worktree itself for an empty path.',
+              ),
+          })
+          .describe(
+            'Checks an entry for a local desktop action. Answers a [`ResolvedEntry`].',
+          ),
+        z
+          .object({
             method: z.literal('git.status'),
             params: z
               .object({
@@ -1151,6 +1163,16 @@ export const protocol = z.object({
       session: z.string(),
     })
     .describe('A new size of a session.'),
+  resolve_entry: z
+    .object({ path: z.string(), worktree: z.string() })
+    .describe(
+      'An entry of an open worktree, or the worktree itself for an empty path.',
+    ),
+  resolved_entry: z
+    .object({ kind: z.enum(['file', 'folder']), path: z.string() })
+    .describe(
+      'The absolute path and kind of the entry after the engine checked it.',
+    ),
   save_workspace_state: z
     .object({
       key: z.string().describe('The key of the workspace.'),

@@ -163,12 +163,9 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
     queryFn: () => engines!.list(),
     enabled: engines !== undefined,
   })
-  // A folder of a remote engine is on another computer, which no terminal
-  // app of this computer opens.
-  const openExternalTerminal =
-    !engines || engineList.data?.current === null
-      ? props.onOpenExternalTerminal
-      : undefined
+  // Wait for the engine list before offering actions on this computer.
+  const local = !engines || engineList.data?.current === null
+  const openExternalTerminal = local ? props.onOpenExternalTerminal : undefined
   const engineItem: StatusItem[] = engines
     ? [
         {
@@ -556,6 +553,8 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
         (explorer && hasTree ? (
           <ExplorerView
             label="Explorer"
+            platform={platform}
+            onOpenExternalEntry={local ? props.onOpenExternalEntry : undefined}
             repositories={repositories ?? []}
             source={explorer}
             defaultExpanded={props.expandedPaths}

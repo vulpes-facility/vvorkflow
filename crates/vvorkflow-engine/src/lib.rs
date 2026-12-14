@@ -27,9 +27,9 @@ use vvorkflow_protocol::{
     ChangedPath, CreateDirectory, CreateProject, CreateSession, DeleteEntry, DirectoryEntry, Done,
     EngineError, EntryKind, ErrorCode, FileRange, FileText, FileVersion, Hello, ListDirectory,
     ListProfiles, ListProjects, ListSessions, MAX_OFFSET, MAX_RANGE, OpenFolder, PROTOCOL_VERSION,
-    Project, ReadFile, ReadRange, ReadStatus, RenameEntry, Repository, Request, Response,
-    SearchResult, SearchText, SessionInfo, SessionRef, ShowFile, TerminalProfile, Welcome,
-    Worktree, WorktreeRef, WriteFile,
+    Project, ReadFile, ReadRange, ReadStatus, RenameEntry, Repository, Request, ResolveEntry,
+    ResolvedEntry, Response, SearchResult, SearchText, SessionInfo, SessionRef, ShowFile,
+    TerminalProfile, Welcome, Worktree, WorktreeRef, WriteFile,
 };
 
 pub use files::TEXT_LIMIT;
@@ -174,6 +174,12 @@ impl Engine {
     /// that reaches no folder.
     pub fn refuse_outside_projects(&self, request: &Request) -> Result<(), EngineError> {
         let worktree = match request {
+            Request::ResolveEntry(_) => {
+                return Err(error(
+                    ErrorCode::PermissionDenied,
+                    "Only the local app can ask for a system path.".to_owned(),
+                ));
+            }
             Request::OpenFolder(open) => {
                 let folder = absolute(&open.path)?
                     .canonicalize()
@@ -259,6 +265,7 @@ impl Engine {
             Request::CreateProject(create) => Response::Project(self.create_project(create)?),
             Request::OpenFolder(open) => Response::Repository(self.open_folder(open)?),
             Request::ListDirectory(list) => Response::Entries(self.list_directory(list)?),
+            Request::ResolveEntry(entry) => Response::Entry(self.resolve_entry(entry)?),
             Request::ReadStatus(read) => Response::Status(self.read_status(read)?),
             Request::CreateSession(create) => Response::Session(self.create_session(create)?),
             Request::ListSessions(list) => Response::Sessions(self.list_sessions(list)),
@@ -615,6 +622,53 @@ impl Engine {
                 .cmp(&(b.kind != EntryKind::Folder, b.name.to_lowercase()))
         });
         Ok(list)
+    }
+
+    /// Checks an entry through the handle of an open worktree. The desktop
+    /// gets a system path, never a command to run.
+    pub fn resolve_entry(&self, request: ResolveEntry) -> Result<ResolvedEntry, EngineError> {
+        let root = self.root(&request.worktree)?;
+        let _changes = self.changes();
+        let shown = &request.path;
+        let (path, kind) = if shown.is_empty() {
+            (root.path.clone(), EntryKind::Folder)
+        } else {
+            let path = files::file_path(shown)?;
+            files::refuse_git_name(path, shown)?;
+            files::refuse_git(&root.dir, path, shown)?;
+            let relative = root
+                .dir
+                .canonicalize(path)
+                .map_err(|err| io_error(err, shown))?;
+            let meta = root
+                .dir
+                .metadata(path)
+                .map_err(|err| io_error(err, shown))?;
+            let kind = if meta.is_file() {
+                EntryKind::File
+            } else if meta.is_dir() {
+                EntryKind::Folder
+            } else {
+                return Err(error(
+                    ErrorCode::InvalidArgument,
+                    format!("{shown} is not a file or folder."),
+                ));
+            };
+            (root.path.join(relative), kind)
+        };
+        if !same_folder(&root.dir, &root.path) {
+            return Err(error(
+                ErrorCode::PermissionDenied,
+                format!("{} is no longer the open folder.", root.path.display()),
+            ));
+        }
+        let path = path.into_os_string().into_string().map_err(|_| {
+            error(
+                ErrorCode::InvalidArgument,
+                "The path is not UTF-8.".to_owned(),
+            )
+        })?;
+        Ok(ResolvedEntry { path, kind })
     }
 
     /// Reads the git status of an opened worktree: each changed, untracked,

@@ -23,6 +23,7 @@
     "allow-open-link",
     "allow-external-terminals",
     "allow-open-external-terminal",
+    "allow-open-external-entry",
     "allow-list-engines",
     "allow-add-engine",
     "allow-remove-engine",

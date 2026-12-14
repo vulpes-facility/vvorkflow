@@ -25,6 +25,7 @@ export {
   listSessions,
   mediaUrl,
   openFolder,
+  openExternalEntry,
   openExternalTerminal,
   openLink,
   openStream,

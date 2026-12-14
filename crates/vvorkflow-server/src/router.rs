@@ -75,6 +75,11 @@ impl EngineRouter {
         }
     }
 
+    /// Only a local engine can supply a path to an app on this computer.
+    pub fn is_local(&self) -> bool {
+        self.endpoint.is_some()
+    }
+
     /// The same router with another time that a new engine process has to
     /// listen, in place of 10 seconds.
     #[must_use]

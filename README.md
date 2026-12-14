@@ -32,10 +32,20 @@ The engine keeps the projects in `~/vvorkflow`.\
 To use a different folder, set `VVORKFLOW_ROOT` to its absolute path, as `.env.example` shows.\
 To open only the web UI in a browser, run `pnpm --filter @vvorkflow/desktop dev:web`.
 
+## Local files
+
+In the Explorer, right-click a file or press Shift+F10 to open its menu.\
+**Open in default app** opens the file on disk and keeps unsaved edits in vvorkflow.\
+To see a file or folder in its parent folder, select **Reveal in Finder** on macOS, **Show in File Explorer** on Windows, or **Show in File Manager** on Linux.\
+These actions are available only with the local engine.
+
 ## Remote engine
 
-The engine also runs headless on a remote machine, with remote access on ([Remote access](docs/architecture.md#remote-access)).
-On that machine:
+The engine can run headless on a remote machine with [remote access](docs/architecture.md#remote-access) enabled.\
+The app and the remote engine MUST use the same protocol version (currently 6).\
+When you update from protocol 5, rebuild the remote engine from the same release as the app.
+
+Run these commands on the remote machine.
 
 ```sh
 cargo build --release -p vvorkflow-server

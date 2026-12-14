@@ -763,6 +763,36 @@
           ]
         },
         {
+          "description": "Checks an entry for a local desktop action. Answers a [`ResolvedEntry`].",
+          "type": "object",
+          "properties": {
+            "method": {
+              "type": "string",
+              "const": "entry.resolve"
+            },
+            "params": {
+              "description": "An entry of an open worktree, or the worktree itself for an empty path.",
+              "type": "object",
+              "properties": {
+                "path": {
+                  "type": "string"
+                },
+                "worktree": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "worktree",
+                "path"
+              ]
+            }
+          },
+          "required": [
+            "method",
+            "params"
+          ]
+        },
+        {
           "description": "Answers each [`ChangedPath`] of the worktree.",
           "type": "object",
           "properties": {
@@ -1577,6 +1607,42 @@
         "rows"
       ]
     },
+    "resolve_entry": {
+      "description": "An entry of an open worktree, or the worktree itself for an empty path.",
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "string"
+        },
+        "worktree": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "worktree",
+        "path"
+      ]
+    },
+    "resolved_entry": {
+      "description": "The absolute path and kind of the entry after the engine checked it.",
+      "type": "object",
+      "properties": {
+        "kind": {
+          "type": "string",
+          "enum": [
+            "file",
+            "folder"
+          ]
+        },
+        "path": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "path",
+        "kind"
+      ]
+    },
     "save_workspace_state": {
       "description": "Keeps the state of the tabs of a workspace.",
       "type": "object",
@@ -1996,6 +2062,8 @@
     "repository",
     "list_directory",
     "directory_entry",
+    "resolve_entry",
+    "resolved_entry",
     "read_status",
     "changed_path",
     "create_session",
@@ -2029,5 +2097,5 @@
     "save_workspace_state",
     "engine_error"
   ],
-  "x-protocol-version": 5
+  "x-protocol-version": 6
 }

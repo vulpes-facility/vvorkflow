@@ -25,6 +25,7 @@ const screens = [
   'screens-workbench--zoomed-200',
   'screens-workbench--reflow-320',
   'screens-workbench--explorer',
+  'screens-workbench--remote-explorer',
   'screens-workbench--explorer-light',
   'screens-workbench--recent-workspaces',
   'screens-workbench--recent-workspaces-light',
@@ -144,6 +145,11 @@ for (const id of screens) {
         }
         // Turn on a toggle, to show its pressed state.
         await page.getByRole('button', { name: 'Match case' }).click()
+        // A tooltip that fades out still belongs to the axe scope.
+        await page.mouse.move(0, 0)
+        await expect(page.locator('[data-slot="tooltip-content"]')).toHaveCount(
+          0,
+        )
       }
     }
 

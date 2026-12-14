@@ -1,5 +1,10 @@
 import { useCallback, useMemo } from 'react'
-import { isTauri, openLink, type WindowControls } from '@/shared/api'
+import {
+  isTauri,
+  openExternalEntry,
+  openLink,
+  type WindowControls,
+} from '@/shared/api'
 import type { Platform } from '@/shared/lib'
 import { appSettings } from '../api/app-settings'
 import { appUpdates } from '../api/app-updates'
@@ -121,6 +126,7 @@ export function Workbench({ platform, windowControls }: WorkbenchProps) {
       onNewTerminalWith={newTerminalWith}
       externalTerminals={externalTerminals.apps}
       onOpenExternalTerminal={externalTerminals.open}
+      onOpenExternalEntry={isTauri() ? openExternalEntry : undefined}
       onKillTerminal={killTerminal}
     />
   )

@@ -181,3 +181,66 @@ fn a_delete_refuses_an_entry_that_is_not_there() {
     assert_eq!(code(place.delete("missing.txt")), ErrorCode::NotFound);
     assert_eq!(code(place.delete("")), ErrorCode::InvalidArgument);
 }
+
+#[test]
+fn the_desktop_gets_only_files_and_folders_of_an_open_worktree() {
+    use vvorkflow_protocol::{EntryKind, Request, ResolveEntry};
+    let place = Place::new();
+    place.put("dir with space/한글.txt", "hello");
+    let request = |path: &str| ResolveEntry {
+        worktree: text(&place.worktree),
+        path: path.to_owned(),
+    };
+    let resolve = |path: &str| place.engine.resolve_entry(request(path));
+    for (path, kind) in [
+        ("", EntryKind::Folder),
+        ("dir with space", EntryKind::Folder),
+        ("dir with space/한글.txt", EntryKind::File),
+    ] {
+        let entry = resolve(path).unwrap();
+        assert_eq!(Path::new(&entry.path), place.worktree.join(path));
+        assert_eq!(entry.kind, kind);
+    }
+    assert_eq!(
+        resolve("../outside").unwrap_err().code,
+        ErrorCode::InvalidArgument
+    );
+    assert_eq!(resolve("missing").unwrap_err().code, ErrorCode::NotFound);
+    place.put(".git/config", "test");
+    assert_eq!(
+        resolve(".git/config").unwrap_err().code,
+        ErrorCode::PermissionDenied
+    );
+    assert_eq!(
+        place
+            .engine
+            .refuse_outside_projects(&Request::ResolveEntry(request("")))
+            .unwrap_err()
+            .code,
+        ErrorCode::PermissionDenied
+    );
+    let unopened = ResolveEntry {
+        worktree: text(&place.worktree.join("dir with space")),
+        path: "한글.txt".to_owned(),
+    };
+    assert_eq!(
+        place.engine.resolve_entry(unopened).unwrap_err().code,
+        ErrorCode::PermissionDenied
+    );
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink("..", place.worktree.join("outside")).unwrap();
+        assert!(resolve("outside").is_err());
+        std::os::unix::fs::symlink(".git", place.worktree.join("data")).unwrap();
+        assert_eq!(
+            resolve("data/config").unwrap_err().code,
+            ErrorCode::PermissionDenied
+        );
+        std::fs::rename(&place.worktree, place.worktree.with_file_name("old")).unwrap();
+        place.put("dir with space/한글.txt", "replaced");
+        assert_eq!(
+            resolve("dir with space/한글.txt").unwrap_err().code,
+            ErrorCode::PermissionDenied
+        );
+    }
+}

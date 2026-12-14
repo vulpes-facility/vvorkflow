@@ -4,7 +4,11 @@ import type { Platform } from '@/shared/lib'
 import type { BrowserSource } from '../model/browser'
 import type { ChangeSource } from '../model/changes'
 import type { EngineSource } from '../model/engines'
-import type { ExplorerRepository, ExplorerSource } from '../model/explorer'
+import type {
+  ExplorerRepository,
+  ExplorerSource,
+  OpenExternalEntry,
+} from '../model/explorer'
 import type { FileSource } from '../model/files'
 import type { MenuBarSource } from '../model/menus'
 import type {
@@ -142,6 +146,7 @@ export interface WorkbenchPageProps {
    * Explorer offer it only while the app uses the local engine.
    */
   onOpenExternalTerminal?: (folder?: string) => void
+  onOpenExternalEntry?: OpenExternalEntry
   /** Ends a terminal session, as the close of a terminal window does. */
   onKillTerminal?: (sessionId: string) => void
   onOpenProject?: (project: WelcomeProject) => void

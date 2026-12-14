@@ -12,6 +12,7 @@ fn main() {
             "open_link",
             "external_terminals",
             "open_external_terminal",
+            "open_external_entry",
             "list_engines",
             "add_engine",
             "remove_engine",

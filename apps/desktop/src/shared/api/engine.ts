@@ -7,7 +7,7 @@ import { protocol } from './protocol.gen.ts'
 const types = protocol.shape
 
 /** The protocol version of this client, which `hello` sends to the engine. */
-export const PROTOCOL_VERSION = 5
+export const PROTOCOL_VERSION = 6
 
 /**
  * The params and the value of each method of the engine. The generator types
@@ -54,6 +54,10 @@ export const methods = {
   'directory.create': { params: types.create_directory, result: types.done },
   'entry.rename': { params: types.rename_entry, result: types.done },
   'entry.delete': { params: types.delete_entry, result: types.done },
+  'entry.resolve': {
+    params: types.resolve_entry,
+    result: types.resolved_entry,
+  },
   'worktree.watch': { params: types.worktree_ref, result: types.done },
   'worktree.unwatch': { params: types.worktree_ref, result: types.done },
   'search.text': { params: types.search_text, result: types.search_result },
@@ -245,6 +249,19 @@ export function listExternalTerminals(): Promise<ExternalTerminal[]> {
  */
 export async function openExternalTerminal(folder: string): Promise<void> {
   await command('open_external_terminal', { folder }, z.null())
+}
+
+/** The app core asks the local engine for the system path of this entry. */
+export async function openExternalEntry(
+  worktree: string,
+  path: string,
+  action: 'open' | 'reveal',
+): Promise<void> {
+  await command(
+    'open_external_entry',
+    { entry: { worktree, path }, action },
+    z.null(),
+  )
 }
 
 /** The remote engines of the connection manager, and the one in use. */

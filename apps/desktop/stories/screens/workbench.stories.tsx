@@ -5,7 +5,7 @@ import type { WorkspaceTabs } from '../../src/pages/workbench'
 import { MacTrafficLights } from '../../fixtures/mac-traffic-lights'
 import { expandedPaths, repositories } from '../../fixtures/repositories'
 import { fileRepositories, sampleFiles } from '../../fixtures/files'
-import { sampleEngines } from '../../fixtures/engines'
+import { sampleEngines, sampleEngineList } from '../../fixtures/engines'
 import { sampleSettings } from '../../fixtures/settings'
 import { sampleBrowser } from '../../fixtures/browser'
 import { sampleUpdates } from '../../fixtures/updates'
@@ -39,6 +39,12 @@ import {
   workspaceTerminals,
 } from '../../fixtures/workspaces'
 
+declare global {
+  interface Window {
+    externalEntries?: string[][]
+  }
+}
+
 const meta = {
   title: 'Screens/Workbench',
   // The page, with the sample repositories served as the engine would.
@@ -67,6 +73,15 @@ const meta = {
     onNewTerminalWith: startProfile,
     externalTerminals,
     onOpenExternalTerminal: openInTerminal,
+    onOpenExternalEntry: (worktree, path, action) => {
+      if (path.endsWith('/old-shell.tsx'))
+        return Promise.reject(new Error('old-shell.tsx does not exist.'))
+      window.externalEntries = [
+        ...(window.externalEntries ?? []),
+        [worktree, path, action],
+      ]
+      return Promise.resolve()
+    },
     onKillTerminal: endTerminal,
     onAddWorktree: fn(),
     onOpenProject: fn(),
@@ -207,6 +222,15 @@ export const Reflow320: Story = {}
  * worktree is open down to a deep folder, and it shows every git status.
  */
 export const Explorer: Story = { args: { repositories, expandedPaths } }
+
+/** The same tree on another computer, with no local actions. */
+export const RemoteExplorer: Story = {
+  args: {
+    repositories,
+    expandedPaths,
+    engines: sampleEngines({ ...sampleEngineList, current: '1' }),
+  },
+}
 
 /**
  * The Explorer with the sample text files: a file opens in a tab, where the
