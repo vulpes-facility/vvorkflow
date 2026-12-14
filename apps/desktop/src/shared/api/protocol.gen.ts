@@ -486,6 +486,35 @@ export const protocol = z.object({
     .describe(
       'Gives a file, a folder, or a symbolic link a new path in its worktree.',
     ),
+  replace_matches: z
+    .object({
+      count: z.number().int().gte(0),
+      expected: z.string(),
+      path: z.string(),
+      replacement: z.string(),
+      search: z
+        .object({
+          exclude: z.string().default(''),
+          folder: z.string().default(''),
+          include: z.string().default(''),
+          includeIgnored: z.boolean().default(false),
+          matchCase: z.boolean().describe('Whether the letter case counts.'),
+          query: z.string().describe('1 to 1,000 characters.'),
+          regex: z
+            .boolean()
+            .describe(
+              'Whether the query is a regular expression of the Rust crate `regex`.',
+            ),
+          wholeWord: z.boolean().describe('Whether a match is a whole word.'),
+          worktree: z
+            .string()
+            .describe(
+              'The absolute path of the worktree, as `folder.open` answered it.',
+            ),
+        })
+        .describe('Finds text in the selected files of one open worktree.'),
+    })
+    .describe('Confirmed matches in a single snapshot of a file.'),
   repository: z
     .object({
       git: z
@@ -1032,6 +1061,10 @@ export const protocol = z.object({
             method: z.literal('search.text'),
             params: z
               .object({
+                exclude: z.string().default(''),
+                folder: z.string().default(''),
+                include: z.string().default(''),
+                includeIgnored: z.boolean().default(false),
                 matchCase: z
                   .boolean()
                   .describe('Whether the letter case counts.'),
@@ -1051,7 +1084,7 @@ export const protocol = z.object({
                   ),
               })
               .describe(
-                'Finds a text in the files of an open worktree that git does not ignore.',
+                'Finds text in the selected files of one open worktree.',
               ),
           })
           .describe(
@@ -1071,6 +1104,44 @@ export const protocol = z.object({
               .describe('Names an open worktree.'),
           })
           .describe('Lists the files for Quick Open.'),
+        z.object({
+          method: z.literal('search.replace'),
+          params: z
+            .object({
+              count: z.number().int().gte(0),
+              expected: z.string(),
+              path: z.string(),
+              replacement: z.string(),
+              search: z
+                .object({
+                  exclude: z.string().default(''),
+                  folder: z.string().default(''),
+                  include: z.string().default(''),
+                  includeIgnored: z.boolean().default(false),
+                  matchCase: z
+                    .boolean()
+                    .describe('Whether the letter case counts.'),
+                  query: z.string().describe('1 to 1,000 characters.'),
+                  regex: z
+                    .boolean()
+                    .describe(
+                      'Whether the query is a regular expression of the Rust crate `regex`.',
+                    ),
+                  wholeWord: z
+                    .boolean()
+                    .describe('Whether a match is a whole word.'),
+                  worktree: z
+                    .string()
+                    .describe(
+                      'The absolute path of the worktree, as `folder.open` answered it.',
+                    ),
+                })
+                .describe(
+                  'Finds text in the selected files of one open worktree.',
+                ),
+            })
+            .describe('Confirmed matches in a single snapshot of a file.'),
+        }),
         z
           .object({
             method: z.literal('workspace.open'),
@@ -1263,6 +1334,7 @@ export const protocol = z.object({
               .int()
               .gte(0)
               .describe('The start of the match in the preview.'),
+            version: z.string(),
           })
           .describe(
             'One match of a search. Each column, start, and length counts UTF-16 code\nunits.',
@@ -1279,6 +1351,10 @@ export const protocol = z.object({
     ),
   search_text: z
     .object({
+      exclude: z.string().default(''),
+      folder: z.string().default(''),
+      include: z.string().default(''),
+      includeIgnored: z.boolean().default(false),
       matchCase: z.boolean().describe('Whether the letter case counts.'),
       query: z.string().describe('1 to 1,000 characters.'),
       regex: z
@@ -1293,9 +1369,7 @@ export const protocol = z.object({
           'The absolute path of the worktree, as `folder.open` answered it.',
         ),
     })
-    .describe(
-      'Finds a text in the files of an open worktree that git does not ignore.',
-    ),
+    .describe('Finds text in the selected files of one open worktree.'),
   session_info: z
     .object({
       columns: z.number().int().gte(0).lte(65535),

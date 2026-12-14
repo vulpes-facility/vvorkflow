@@ -682,14 +682,21 @@ The `app` and `app-windows` jobs of CI check the connection manager in the real 
 ### Search
 
 1. The Search view of the side bar finds a text in the files of each open worktree, with the request `search.text`.\
-   Its params are `{worktree, query, matchCase, wholeWord, regex}`, and its answer is `{matches, truncated}`.\
-   Each match has `{path, line, column, preview, start, length}`: the line from 1, the column of the match in the line from 0, and the match in `preview`, a part of the line of at most 200 characters on each side of the match.\
+   Its params are `{worktree, query, matchCase, wholeWord, regex, folder, include, exclude, includeIgnored}`, and its answer is `{matches, truncated}`.\
+   Each match has `{path, version, line, column, preview, start, length}`: the line from 1, the column of the match in the line from 0, and the match in `preview`, a part of the line of at most 200 characters on each side of the match.\
    Each column, start, and length counts UTF-16 code units, as the web UI does.
 2. The query has 1 to 1,000 characters.\
    As a regular expression, it uses the syntax of the Rust crate `regex`, which takes linear time, so no query can stop the engine.\
    A query that is not a valid expression is refused (`invalidArgument`), with the reason.\
-   A match never goes over the end of a line.
+   Shift+Enter inserts a newline.
+   The matcher uses LF for a line break, including CRLF in a file.
+   A match MAY span lines.
 3. The files of a worktree of git are those that `git ls-files --cached --others --exclude-standard` lists, so the folders that git ignores are left out.\
+   **Include Git-ignored files** removes `--exclude-standard`.
+   The folder is a relative path.
+   The include and exclude fields take comma-separated globs, such as `**/*.{ts,tsx}`.
+   A name without a slash matches at any depth.
+   Exclusions take priority.
    The files of a plain folder are each file of the folder, with no `.git` entry.\
    The engine reads each file through the handle of the root, follows no symbolic link, and reads only a regular file of at most 1 MiB.\
    It leaves out a file that has a NUL byte in its first 8 KiB, and it decodes the rest as UTF-8, with a replacement for each byte that is not.
@@ -697,6 +704,12 @@ The `app` and `app-windows` jobs of CI check the connection manager in the real 
 5. The web UI searches the open worktrees one after the other, and shows the matches in a tree, by worktree and by file.\
    A new search makes the answers of the last one stale.\
    A match opens its file in a tab, with the match selected.
+
+6. Replace All requires a complete result set, an explicit confirmation and the file version from the search.
+   Each `search.replace` request replaces the nonempty matches in one file.
+   Regex replacements accept capture references such as `$1`.
+   Each file is a separate write.
+   A failure leaves successful writes in place and the app reports the skipped files.
 
 ### Commands and input
 
@@ -889,7 +902,7 @@ A setting changes each one.
 | M14 PDF                | Read PDF files in a tab with navigation, zoom and text search.                                                                                                | Done    |
 | M15 Office             | View presentations, documents and spreadsheets in read-only tabs.                                                                                             | Done    |
 | M16 Quick Open         | Find and open a file by name or path in the current workspace.                                                                                                | Done    |
-| M17 Advanced search    | Filter files, search across lines and replace confirmed matches.                                                                                              | Planned |
+| M17 Advanced search    | Filter files, search across lines and replace confirmed matches.                                                                                              | Done    |
 | M18 Source Control     | Manage local changes, commits and branches. Show line attribution in the editor.                                                                              | Planned |
 
 ### Editor and viewer requirements

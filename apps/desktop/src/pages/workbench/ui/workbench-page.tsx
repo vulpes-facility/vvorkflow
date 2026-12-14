@@ -60,6 +60,7 @@ import {
   openTerminals,
   openWelcome,
   restoreTabs,
+  filePanelId,
   terminalPanelId,
   workspaceState,
 } from './editor-area/tabs'
@@ -749,6 +750,11 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
               })),
             )}
             search={searchText}
+            replace={explorer?.replaceMatches}
+            dirty={(tree, path) =>
+              guard.has(filePanelId('file', tree, path)) ||
+              guard.has(filePanelId('diff', tree, path))
+            }
             onOpenMatch={(worktree, { path, line, column, length }) => {
               if (props.files && editor.current)
                 openFile(editor.current, worktree, path, 'file', {

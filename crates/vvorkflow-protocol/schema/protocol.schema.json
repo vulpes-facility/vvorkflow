@@ -608,6 +608,82 @@
         "to"
       ]
     },
+    "replace_matches": {
+      "description": "Confirmed matches in a single snapshot of a file.",
+      "type": "object",
+      "properties": {
+        "count": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "expected": {
+          "type": "string"
+        },
+        "path": {
+          "type": "string"
+        },
+        "replacement": {
+          "type": "string"
+        },
+        "search": {
+          "description": "Finds text in the selected files of one open worktree.",
+          "type": "object",
+          "properties": {
+            "exclude": {
+              "type": "string",
+              "default": ""
+            },
+            "folder": {
+              "type": "string",
+              "default": ""
+            },
+            "include": {
+              "type": "string",
+              "default": ""
+            },
+            "includeIgnored": {
+              "type": "boolean",
+              "default": false
+            },
+            "matchCase": {
+              "description": "Whether the letter case counts.",
+              "type": "boolean"
+            },
+            "query": {
+              "description": "1 to 1,000 characters.",
+              "type": "string"
+            },
+            "regex": {
+              "description": "Whether the query is a regular expression of the Rust crate `regex`.",
+              "type": "boolean"
+            },
+            "wholeWord": {
+              "description": "Whether a match is a whole word.",
+              "type": "boolean"
+            },
+            "worktree": {
+              "description": "The absolute path of the worktree, as `folder.open` answered it.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "worktree",
+            "query",
+            "matchCase",
+            "wholeWord",
+            "regex"
+          ]
+        }
+      },
+      "required": [
+        "search",
+        "path",
+        "replacement",
+        "expected",
+        "count"
+      ]
+    },
     "repository": {
       "description": "A repository and its worktrees, or a plain folder as one worktree.",
       "type": "object",
@@ -1427,9 +1503,25 @@
               "const": "search.text"
             },
             "params": {
-              "description": "Finds a text in the files of an open worktree that git does not ignore.",
+              "description": "Finds text in the selected files of one open worktree.",
               "type": "object",
               "properties": {
+                "exclude": {
+                  "type": "string",
+                  "default": ""
+                },
+                "folder": {
+                  "type": "string",
+                  "default": ""
+                },
+                "include": {
+                  "type": "string",
+                  "default": ""
+                },
+                "includeIgnored": {
+                  "type": "boolean",
+                  "default": false
+                },
                 "matchCase": {
                   "description": "Whether the letter case counts.",
                   "type": "boolean"
@@ -1484,6 +1576,95 @@
               },
               "required": [
                 "worktree"
+              ]
+            }
+          },
+          "required": [
+            "method",
+            "params"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "method": {
+              "type": "string",
+              "const": "search.replace"
+            },
+            "params": {
+              "description": "Confirmed matches in a single snapshot of a file.",
+              "type": "object",
+              "properties": {
+                "count": {
+                  "type": "integer",
+                  "format": "uint32",
+                  "minimum": 0
+                },
+                "expected": {
+                  "type": "string"
+                },
+                "path": {
+                  "type": "string"
+                },
+                "replacement": {
+                  "type": "string"
+                },
+                "search": {
+                  "description": "Finds text in the selected files of one open worktree.",
+                  "type": "object",
+                  "properties": {
+                    "exclude": {
+                      "type": "string",
+                      "default": ""
+                    },
+                    "folder": {
+                      "type": "string",
+                      "default": ""
+                    },
+                    "include": {
+                      "type": "string",
+                      "default": ""
+                    },
+                    "includeIgnored": {
+                      "type": "boolean",
+                      "default": false
+                    },
+                    "matchCase": {
+                      "description": "Whether the letter case counts.",
+                      "type": "boolean"
+                    },
+                    "query": {
+                      "description": "1 to 1,000 characters.",
+                      "type": "string"
+                    },
+                    "regex": {
+                      "description": "Whether the query is a regular expression of the Rust crate `regex`.",
+                      "type": "boolean"
+                    },
+                    "wholeWord": {
+                      "description": "Whether a match is a whole word.",
+                      "type": "boolean"
+                    },
+                    "worktree": {
+                      "description": "The absolute path of the worktree, as `folder.open` answered it.",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "worktree",
+                    "query",
+                    "matchCase",
+                    "wholeWord",
+                    "regex"
+                  ]
+                }
+              },
+              "required": [
+                "search",
+                "path",
+                "replacement",
+                "expected",
+                "count"
               ]
             }
           },
@@ -1764,9 +1945,13 @@
                 "type": "integer",
                 "format": "uint32",
                 "minimum": 0
+              },
+              "version": {
+                "type": "string"
               }
             },
             "required": [
+              "version",
               "path",
               "line",
               "column",
@@ -1787,9 +1972,25 @@
       ]
     },
     "search_text": {
-      "description": "Finds a text in the files of an open worktree that git does not ignore.",
+      "description": "Finds text in the selected files of one open worktree.",
       "type": "object",
       "properties": {
+        "exclude": {
+          "type": "string",
+          "default": ""
+        },
+        "folder": {
+          "type": "string",
+          "default": ""
+        },
+        "include": {
+          "type": "string",
+          "default": ""
+        },
+        "includeIgnored": {
+          "type": "boolean",
+          "default": false
+        },
         "matchCase": {
           "description": "Whether the letter case counts.",
           "type": "boolean"
@@ -2152,6 +2353,7 @@
     "worktree_ref",
     "file_list",
     "search_text",
+    "replace_matches",
     "search_result",
     "open_workspace",
     "write_workspace",

@@ -105,6 +105,8 @@ pub enum Request {
     /// Lists the files for Quick Open.
     #[serde(rename = "search.files")]
     SearchFiles(WorktreeRef),
+    #[serde(rename = "search.replace")]
+    ReplaceMatches(ReplaceMatches),
     /// Opens a workspace: a workspace file or a folder. Answers its
     /// [`Workspace`], and makes it the first of the recent workspaces.
     #[serde(rename = "workspace.open")]
@@ -747,8 +749,8 @@ pub struct FileList {
     pub truncated: bool,
 }
 
-/// Finds a text in the files of an open worktree that git does not ignore.
-#[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
+/// Finds text in the selected files of one open worktree.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct SearchText {
     /// The absolute path of the worktree, as `folder.open` answered it.
@@ -761,6 +763,24 @@ pub struct SearchText {
     pub whole_word: bool,
     /// Whether the query is a regular expression of the Rust crate `regex`.
     pub regex: bool,
+    #[serde(default)]
+    pub include: String,
+    #[serde(default)]
+    pub exclude: String,
+    #[serde(default)]
+    pub folder: String,
+    #[serde(default)]
+    pub include_ignored: bool,
+}
+
+/// Confirmed matches in a single snapshot of a file.
+#[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
+pub struct ReplaceMatches {
+    pub search: SearchText,
+    pub path: String,
+    pub replacement: String,
+    pub expected: String,
+    pub count: u32,
 }
 
 /// The matches of a search, in the order of the paths and the lines.
@@ -777,6 +797,7 @@ pub struct SearchResult {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct SearchMatch {
+    pub version: String,
     /// The file, relative to the worktree, with `/` between the names.
     pub path: String,
     /// The line, from 1.
@@ -888,6 +909,7 @@ pub fn schema() -> schemars::Schema {
         worktree_ref: WorktreeRef,
         file_list: FileList,
         search_text: SearchText,
+        replace_matches: ReplaceMatches,
         search_result: SearchResult,
         open_workspace: OpenWorkspace,
         write_workspace: WriteWorkspace,

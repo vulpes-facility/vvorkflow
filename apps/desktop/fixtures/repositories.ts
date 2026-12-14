@@ -9,6 +9,7 @@ import {
   type ExplorerSource,
   type GitStatus,
   type SearchMatch,
+  type FileSource,
 } from '../src/pages/workbench'
 
 /** A sample file or folder: the whole tree at once, as the engine never sends it. */
@@ -176,7 +177,8 @@ export function sampleRepositories(
  */
 export function sampleSource(
   original: SampleRepository[],
-  read?: (worktree: string, path: string) => Promise<{ text: string }>,
+  read?: FileSource['read'],
+  write?: FileSource['write'],
 ): ExplorerSource {
   const samples = structuredClone(original)
   const worktree = (path: string) =>
@@ -230,7 +232,7 @@ export function sampleSource(
   const searchText: ExplorerSource['searchText'] = async (
     path,
     query,
-    { matchCase, wholeWord, regex },
+    { matchCase, wholeWord, regex, folder, include, exclude },
   ) => {
     let pattern = regex ? query : query.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
     if (wholeWord) pattern = `\\b(?:${pattern})\\b`
@@ -242,23 +244,38 @@ export function sampleSource(
     }
     const matches: SearchMatch[] = []
     for (const file of filesOf(worktree(path)?.children ?? [])) {
-      const text = await read!(path, file).then(
-        ({ text }) => text,
-        () => '',
+      const fits = (glob: string) =>
+        glob.split(',').some((part) => {
+          const pattern = part
+            .trim()
+            .replaceAll('.', '\\.')
+            .replaceAll('**/', '')
+            .replaceAll('*', '.*')
+          return new RegExp('(^|/)' + pattern + '($|/)').test(file)
+        })
+      if (
+        (folder && !file.startsWith(folder + '/')) ||
+        (include && !fits(include)) ||
+        (exclude && fits(exclude))
       )
-      text.split('\n').forEach((line, index) => {
-        for (const found of line.matchAll(matcher)) {
-          if (!found[0]) continue
-          matches.push({
-            path: file,
-            line: index + 1,
-            column: found.index,
-            preview: line,
-            start: found.index,
-            length: found[0].length,
-          })
-        }
-      })
+        continue
+      const snapshot = await read!(path, file).catch(() => undefined)
+      if (!snapshot) continue
+      const { text, version } = snapshot
+      for (const found of text.matchAll(matcher)) {
+        if (!found[0]) continue
+        const before = text.slice(0, found.index).split('\n')
+        const column = before.at(-1)!.length
+        matches.push({
+          version,
+          path: file,
+          line: before.length,
+          column,
+          preview: text.slice(found.index - column).split('\n')[0]!,
+          start: column,
+          length: found[0].length,
+        })
+      }
     }
     return { matches, truncated: false }
   }
@@ -270,6 +287,28 @@ export function sampleSource(
         paths: filesOf(worktree(path)?.children ?? []),
         truncated: false,
       })),
+    replaceMatches:
+      read &&
+      write &&
+      (async ({ search, path, expected, replacement }) => {
+        const { text } = await read(search.worktree, path)
+        const pattern = search.regex
+          ? search.query
+          : search.query.replace(/[.*+?^{}$()|[\]\\]/g, '\\$&')
+        const re = new RegExp(
+          search.wholeWord ? '\\b(?:' + pattern + ')\\b' : pattern,
+          search.matchCase ? 'gm' : 'gmi',
+        )
+        const result = await write(
+          search.worktree,
+          path,
+          search.regex
+            ? text.replace(re, replacement)
+            : text.replace(re, () => replacement),
+          expected,
+        )
+        if ('conflict' in result) throw new Error('File changed.')
+      }),
     searchText: read && searchText,
     listDirectory: (path, relative) =>
       Promise.resolve(

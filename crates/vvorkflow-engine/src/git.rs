@@ -58,7 +58,10 @@ pub fn git_dir(worktree: &Path) -> Result<PathBuf, EngineError> {
 /// references of each worktree.
 pub fn common_dir(git_dir: &Path, worktree: &Path) -> Result<PathBuf, EngineError> {
     let arguments = ["rev-parse", "--path-format=absolute", "--git-common-dir"];
-    let output = run(in_worktree(git_dir, worktree).args(arguments), &arguments)?;
+    let output = run(
+        in_worktree(git_dir, worktree).args(arguments.as_slice()),
+        &arguments,
+    )?;
     Ok(line_path(&output))
 }
 
@@ -207,15 +210,19 @@ pub fn show(
 
 /// The files of a worktree that git does not ignore: the tracked files and
 /// the untracked ones, sorted, each once.
-pub fn files(git_dir: &Path, worktree: &Path) -> Result<Vec<String>, EngineError> {
-    let arguments = [
-        "ls-files",
-        "-z",
-        "--cached",
-        "--others",
-        "--exclude-standard",
-    ];
-    let output = run(in_worktree(git_dir, worktree).args(arguments), &arguments)?;
+pub fn files(
+    git_dir: &Path,
+    worktree: &Path,
+    include_ignored: bool,
+) -> Result<Vec<String>, EngineError> {
+    let mut arguments = vec!["ls-files", "-z", "--cached", "--others"];
+    if !include_ignored {
+        arguments.push("--exclude-standard");
+    }
+    let output = run(
+        in_worktree(git_dir, worktree).args(arguments.as_slice()),
+        &arguments,
+    )?;
     let mut files: Vec<String> = output
         .split(|byte| *byte == 0)
         .filter(|path| !path.is_empty())
@@ -238,7 +245,10 @@ pub fn status(git_dir: &Path, worktree: &Path) -> Result<Vec<ChangedPath>, Engin
         "--untracked-files=normal",
         "--ignored=matching",
     ];
-    let output = run(in_worktree(git_dir, worktree).args(arguments), &arguments)?;
+    let output = run(
+        in_worktree(git_dir, worktree).args(arguments.as_slice()),
+        &arguments,
+    )?;
     let mut list = Vec::new();
     let mut fields = output.split(|byte| *byte == 0);
     while let Some(field) = fields.next() {

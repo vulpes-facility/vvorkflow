@@ -61,6 +61,10 @@ export const methods = {
   'worktree.watch': { params: types.worktree_ref, result: types.done },
   'worktree.unwatch': { params: types.worktree_ref, result: types.done },
   'search.files': { params: types.worktree_ref, result: types.file_list },
+  'search.replace': {
+    params: types.replace_matches,
+    result: types.file_version,
+  },
   'search.text': { params: types.search_text, result: types.search_result },
   'workspace.open': { params: types.open_workspace, result: types.workspace },
   'workspace.write': { params: types.write_workspace, result: types.workspace },
@@ -513,6 +517,10 @@ export async function deleteEntry(
 /** The matches of a search, and whether the engine stopped at its limit. */
 export type SearchResult = z.infer<typeof types.search_result>
 
+export function replaceMatches(edit: z.input<typeof types.replace_matches>) {
+  return request('search.replace', edit)
+}
+
 export function searchFiles(worktree: string) {
   return request('search.files', { worktree })
 }
@@ -527,7 +535,7 @@ export function searchFiles(worktree: string) {
 export function searchText(
   worktree: string,
   query: string,
-  options: { matchCase: boolean; wholeWord: boolean; regex: boolean },
+  options: Omit<z.input<typeof types.search_text>, 'worktree' | 'query'>,
 ): Promise<SearchResult> {
   return request('search.text', { worktree, query, ...options })
 }

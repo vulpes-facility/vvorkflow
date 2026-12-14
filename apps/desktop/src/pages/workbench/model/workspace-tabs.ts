@@ -42,6 +42,11 @@ const tabs = z.object({
       matchCase: z.boolean(),
       wholeWord: z.boolean(),
       regex: z.boolean(),
+      include: z.string().optional(),
+      exclude: z.string().optional(),
+      folder: z.string().optional(),
+      includeIgnored: z.boolean().optional(),
+      root: z.string().optional(),
     })
     .optional(),
   detached: z.array(z.string()).optional(),

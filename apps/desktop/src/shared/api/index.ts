@@ -37,6 +37,7 @@ export {
   removeEngine,
   renameEntry,
   resizeSession,
+  replaceMatches,
   searchFiles,
   searchText,
   showFile,

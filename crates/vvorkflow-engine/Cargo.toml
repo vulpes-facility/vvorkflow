@@ -15,6 +15,7 @@ vvorkflow-protocol = { version = "0.1.0", path = "../vvorkflow-protocol" }
 regex = "1"
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1"
+globset = { version = "0.4", default-features = false }
 
 [dev-dependencies]
 tempfile = "3.27.0"

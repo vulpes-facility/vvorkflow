@@ -52,15 +52,85 @@ pub fn matcher(request: &SearchText) -> Result<Regex, EngineError> {
         pattern
     };
     RegexBuilder::new(&pattern)
+        .multi_line(true)
         .case_insensitive(!request.match_case)
         .build()
         .map_err(|error| invalid(format!("The query is not a valid expression: {error}")))
 }
 
+pub struct Filter {
+    include: globset::GlobSet,
+    exclude: globset::GlobSet,
+    folder: String,
+}
+
+fn globs(text: &str) -> Result<globset::GlobSet, EngineError> {
+    if text.len() > 4096 {
+        return Err(invalid("Path filters are limited to 4096 bytes.".into()));
+    }
+    let mut set = globset::GlobSetBuilder::new();
+    // Commas inside braces and character classes belong to the glob.
+    let mut depth = 0usize;
+    let fail = |e: globset::Error| invalid(format!("Invalid file pattern. {e}"));
+    for part in text.split(|ch| match ch {
+        '{' | '[' => {
+            depth += 1;
+            false
+        }
+        '}' | ']' => {
+            depth = depth.saturating_sub(1);
+            false
+        }
+        ',' => depth == 0,
+        _ => false,
+    }) {
+        let part = part.trim().trim_end_matches('/');
+        if part.is_empty() {
+            continue;
+        }
+        let pattern = if part.contains('/') {
+            part.trim_start_matches("./").to_owned()
+        } else {
+            format!("**/{part}")
+        };
+        for value in [&pattern, &format!("{pattern}/**")] {
+            set.add(
+                globset::GlobBuilder::new(value)
+                    .literal_separator(true)
+                    .build()
+                    .map_err(fail)?,
+            );
+        }
+    }
+    set.build().map_err(fail)
+}
+impl Filter {
+    pub fn new(options: &SearchText) -> Result<Self, EngineError> {
+        let folder = options.folder.trim().trim_end_matches('/');
+        if !folder.is_empty() {
+            crate::files::file_path(folder)?;
+        }
+        Ok(Self {
+            include: globs(&options.include)?,
+            exclude: globs(&options.exclude)?,
+            folder: if folder.is_empty() {
+                String::new()
+            } else {
+                format!("{folder}/")
+            },
+        })
+    }
+    pub fn accepts(&self, path: &str) -> bool {
+        path.starts_with(&self.folder)
+            && (self.include.is_empty() || self.include.is_match(path))
+            && !self.exclude.is_match(path)
+    }
+}
+
 /// The files of a plain folder, through its handle, sorted, with no `.git`
 /// entry and no symbolic link. Returns whether the folder has more than
 /// [`FILES_LIMIT`] files, which are left out.
-pub fn plain_files(dir: &Dir) -> (Vec<String>, bool) {
+pub fn plain_files(dir: &Dir, filter: &Filter) -> (Vec<String>, bool) {
     let mut files = Vec::new();
     let mut folders = vec![String::new()];
     while let Some(folder) = folders.pop() {
@@ -85,7 +155,7 @@ pub fn plain_files(dir: &Dir) -> (Vec<String>, bool) {
             // The type of the entry itself: a link is neither.
             match entry.file_type() {
                 Ok(kind) if kind.is_dir() => folders.push(path),
-                Ok(kind) if kind.is_file() => files.push(path),
+                Ok(kind) if kind.is_file() && filter.accepts(&path) => files.push(path),
                 _ => {}
             }
         }
@@ -126,33 +196,118 @@ fn units(text: &str) -> u32 {
 /// Adds the matches of the text of the file `path` to `matches`, up to
 /// [`MATCH_LIMIT`]. Returns whether it reached the limit.
 pub fn find(matcher: &Regex, path: &str, text: &str, matches: &mut Vec<SearchMatch>) -> bool {
-    for (index, line) in text.split('\n').enumerate() {
-        let line = line.strip_suffix('\r').unwrap_or(line);
-        // A match of no character, as of `a*`, shows nothing.
-        for found in matcher.find_iter(line).filter(|found| !found.is_empty()) {
-            if matches.len() >= MATCH_LIMIT {
-                return true;
-            }
-            let from = line[..found.start()]
-                .char_indices()
-                .rev()
-                .nth(CONTEXT - 1)
-                .map_or(0, |(at, _)| at);
-            let to = line[found.end()..]
-                .char_indices()
-                .nth(CONTEXT)
-                .map_or(line.len(), |(at, _)| found.end() + at);
-            matches.push(SearchMatch {
-                path: path.to_owned(),
-                line: u32::try_from(index + 1).unwrap_or(u32::MAX),
-                column: units(&line[..found.start()]),
-                preview: line[from..to].to_owned(),
-                start: units(&line[from..found.start()]),
-                length: units(found.as_str()),
-            });
+    let normalized = text.replace("\r\n", "\n");
+    let mut version = None;
+    let (mut offset, mut line, mut column) = (0, 1, 0);
+    for found in matcher.find_iter(&normalized).filter(|m| !m.is_empty()) {
+        if matches.len() >= MATCH_LIMIT {
+            return true;
         }
+        let prefix = &normalized[offset..found.start()];
+        let lines = prefix.matches('\n').count() as u32;
+        line += lines;
+        column = if lines == 0 {
+            column + units(prefix)
+        } else {
+            units(prefix.rsplit('\n').next().unwrap_or_default())
+        };
+        offset = found.start();
+        let before = normalized[..offset].rsplit('\n').next().unwrap_or_default();
+        let before = &before[before
+            .char_indices()
+            .rev()
+            .nth(CONTEXT - 1)
+            .map_or(0, |(at, _)| at)..];
+        let after = normalized[found.end()..]
+            .split('\n')
+            .next()
+            .unwrap_or_default();
+        let mut preview = before.to_string();
+        preview.extend(found.as_str().chars().take(600));
+        if found.as_str().chars().nth(600).is_none() {
+            preview.extend(after.chars().take(CONTEXT));
+        }
+        matches.push(SearchMatch {
+            version: version
+                .get_or_insert_with(|| crate::files::version(text.as_bytes()))
+                .clone(),
+            path: path.to_owned(),
+            line,
+            column,
+            preview,
+            start: units(before),
+            length: units(found.as_str()),
+        });
     }
     false
+}
+
+/// Search uses the LF offsets of the editor. Copy untouched bytes from the
+/// original so that even mixed line endings survive a replacement.
+pub fn replace(
+    edit: &vvorkflow_protocol::ReplaceMatches,
+    original: &str,
+) -> Result<String, EngineError> {
+    let matcher = matcher(&edit.search)?;
+    let normalized = original.replace("\r\n", "\n");
+    let replacement = &edit.replacement;
+    let too_large = || invalid("The replacement is too large.".into());
+    if edit.count == 0
+        || edit.count as usize > MATCH_LIMIT
+        || original.len() > FILE_LIMIT
+        || replacement.len() > FILE_LIMIT
+    {
+        return Err(too_large());
+    }
+    let crlf = original.contains("\r\n");
+    let mut breaks = original.match_indices("\r\n").map(|(at, _)| at).peekable();
+    let mut extra = 0;
+    let mut raw = |offset: usize| {
+        while breaks.peek().is_some_and(|&at| at < offset + extra) {
+            extra += 1;
+            breaks.next();
+        }
+        offset + extra
+    };
+    let mut result = String::new();
+    let mut last = 0;
+    let mut count = 0;
+    let refs = replacement.matches('$').count();
+    for captures in matcher.captures_iter(&normalized) {
+        let m = captures.get(0).unwrap();
+        if m.is_empty() {
+            continue;
+        }
+        count += 1;
+        if count > edit.count {
+            break;
+        }
+        result.push_str(&original[last..raw(m.start())]);
+        last = raw(m.end());
+        let mut expanded = String::new();
+        let value = if edit.search.regex {
+            if refs.saturating_mul(m.len()) > crate::TEXT_LIMIT {
+                return Err(too_large());
+            }
+            captures.expand(replacement, &mut expanded);
+            &expanded
+        } else {
+            replacement
+        };
+        if crlf {
+            result.push_str(&value.replace('\n', "\r\n"));
+        } else {
+            result.push_str(value);
+        }
+        if result.len() > crate::TEXT_LIMIT {
+            return Err(too_large());
+        }
+    }
+    if count != edit.count {
+        return Err(invalid("The results changed. Search again.".into()));
+    }
+    result.push_str(&original[last..]);
+    Ok(result)
 }
 
 #[cfg(test)]
@@ -167,6 +322,7 @@ mod tests {
             match_case,
             whole_word,
             regex,
+            ..SearchText::default()
         }
     }
 

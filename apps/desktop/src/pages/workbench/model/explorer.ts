@@ -45,6 +45,7 @@ export interface ChangedItem {
 export interface ExplorerSource {
   id: string
   listDirectory: (worktree: string, path: string) => Promise<DirectoryItem[]>
+  replaceMatches?: import('./search').ReplaceMatches
   searchFiles?: (
     worktree: string,
   ) => Promise<{ paths: string[]; truncated: boolean }>

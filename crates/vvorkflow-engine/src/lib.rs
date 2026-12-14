@@ -195,6 +195,10 @@ impl Engine {
             | Request::CreateDirectory(CreateDirectory { worktree, .. })
             | Request::RenameEntry(RenameEntry { worktree, .. })
             | Request::DeleteEntry(DeleteEntry { worktree, .. })
+            | Request::ReplaceMatches(vvorkflow_protocol::ReplaceMatches {
+                search: SearchText { worktree, .. },
+                ..
+            })
             | Request::SearchFiles(WorktreeRef { worktree })
             | Request::SearchText(SearchText { worktree, .. })
             | Request::WatchWorktree(WorktreeRef { worktree })
@@ -279,6 +283,7 @@ impl Engine {
             Request::WriteFile(write) => Response::Version(self.write_file(write)?),
             Request::ShowFile(show) => Response::Text(self.show_file(show)?),
             Request::ReadRange(read) => Response::Range(self.read_range(read)?),
+            Request::ReplaceMatches(edit) => Response::Version(self.replace_matches(edit)?),
             Request::SearchFiles(tree) => Response::Files(self.search_files(&tree.worktree)?),
             Request::SearchText(search) => Response::Search(self.search_text(search)?),
             Request::CreateDirectory(create) => {
@@ -703,6 +708,15 @@ impl Engine {
         &self,
         worktree: &str,
     ) -> Result<vvorkflow_protocol::FileList, EngineError> {
+        self.selected_files(worktree, &SearchText::default())
+    }
+
+    fn selected_files(
+        &self,
+        worktree: &str,
+        options: &SearchText,
+    ) -> Result<vvorkflow_protocol::FileList, EngineError> {
+        let filter = search::Filter::new(options)?;
         let root = self.root(worktree)?;
         let (mut paths, truncated) = match &root.git_dir {
             Some(git_dir) => {
@@ -714,12 +728,13 @@ impl Engine {
                         format!("{} is no longer the open folder.", root.path.display()),
                     ));
                 }
-                let mut files = git::files(git_dir, &root.path)?;
+                let mut files = git::files(git_dir, &root.path, options.include_ignored)?;
+                files.retain(|name| filter.accepts(name));
                 let more = files.len() > search::FILES_LIMIT;
                 files.truncate(search::FILES_LIMIT);
                 (files, more)
             }
-            None => search::plain_files(&root.dir),
+            None => search::plain_files(&root.dir, &filter),
         };
         if root.git_dir.is_some() {
             paths.retain(|shown| {
@@ -752,7 +767,7 @@ impl Engine {
         let vvorkflow_protocol::FileList {
             paths,
             mut truncated,
-        } = self.search_files(&request.worktree)?;
+        } = self.selected_files(&request.worktree, &request)?;
         let mut matches = Vec::new();
         for shown in &paths {
             let Ok(path) = files::file_path(shown) else {
@@ -776,6 +791,36 @@ impl Engine {
             }
         }
         Ok(SearchResult { matches, truncated })
+    }
+
+    pub fn replace_matches(
+        &self,
+        edit: vvorkflow_protocol::ReplaceMatches,
+    ) -> Result<FileVersion, EngineError> {
+        let worktree = &edit.search.worktree;
+        if !search::Filter::new(&edit.search)?.accepts(&edit.path) {
+            return Err(error(
+                ErrorCode::InvalidArgument,
+                "The file is outside the search.".into(),
+            ));
+        }
+        let original = self.read_file(ReadFile {
+            worktree: worktree.clone(),
+            path: edit.path.clone(),
+        })?;
+        if original.version != edit.expected {
+            return Err(error(
+                ErrorCode::Conflict,
+                format!("{} changed since the search.", edit.path),
+            ));
+        }
+        let text = search::replace(&edit, &original.text)?;
+        self.write_file(WriteFile {
+            worktree: worktree.clone(),
+            path: edit.path,
+            text,
+            expected: Some(edit.expected),
+        })
     }
 
     /// Reads the text of a file of an opened worktree, and its version.

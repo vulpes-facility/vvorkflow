@@ -25,9 +25,10 @@ export function SampleWorkbench({
   const queryClient = useQueryClient()
   // The search reads the sample files, so that it finds their saves.
   const read = props.files?.read
+  const write = props.files?.write
   const source = useMemo(
-    () => sampleSource(repositories ?? [], read),
-    [repositories, read],
+    () => sampleSource(repositories ?? [], read, write),
+    [repositories, read, write],
   )
   // The queries keep their keys, so they show the old answers until they
   // read the new samples.
