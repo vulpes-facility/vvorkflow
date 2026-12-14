@@ -216,3 +216,25 @@ test('the Welcome tab shows the recent workspaces and the terminals of no worksp
     'agent-explorer',
   ])
 })
+
+test('Backspace and Delete never close a focused tab or discard edits', async ({
+  page,
+}) => {
+  await readme(page).click()
+  const editor = page.getByRole('textbox', { name: 'README.md' })
+  await editor.press('Control+Home')
+  await page.keyboard.type('DraftX')
+  await editor.press('Backspace')
+  await expect(editor).toContainText('Draft')
+  await expect(editor).not.toContainText('DraftX')
+  for (const target of [readme(page), shell(page)]) {
+    await target.focus()
+    for (const key of ['Backspace', 'Delete']) {
+      await page.keyboard.press(key)
+      await expect(target).toBeFocused({ timeout: 1000 })
+      await expect(page.getByRole('dialog')).toHaveCount(0)
+    }
+  }
+  await expect(readme(page)).toHaveAccessibleDescription('Unsaved changes')
+  await expect(editor).toContainText('Draft')
+})
