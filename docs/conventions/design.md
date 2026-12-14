@@ -150,8 +150,9 @@ An agent runs its real TUI in it (value 3).
    - On Windows and Linux, the Ctrl+Shift letters go to the workbench, as in Windows Terminal and GNOME Terminal, and Ctrl+Shift+C copies the selection.
      The other Ctrl shortcuts, such as Ctrl+W, go to the program.
    - The shortcut of the Explorer (`mod+Shift+E`) is one of those keys, and it moves the focus out of the terminal (SC 2.1.2).
-4. While a terminal has the focus, the status bar shows that the shortcut of the Explorer leaves it.\
-   The input of the terminal tells the same in its accessible description.
+4. The Explorer tooltip and the **Show Explorer** command in the palette show the shortcut.\
+   The accessible description of the terminal input explains how to move focus to the Explorer.\
+   The status bar MUST NOT repeat this shortcut when the terminal has focus.
 5. The cursor does not blink (SC 2.2.2).
 6. The input of the terminal is invisible and takes the keys and the IME.\
    The screen capture leaves it out of the target size check, because the pointer target is the whole terminal.

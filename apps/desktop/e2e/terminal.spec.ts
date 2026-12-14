@@ -28,7 +28,7 @@ test('on Linux, the Ctrl keys, Tab, and F6 go to the program, and Ctrl+Shift+E l
 }) => {
   const input = await openTerminal(page, 'linux')
   await expect(input).toHaveAccessibleDescription(/Ctrl\+Shift\+E/)
-  await expect(page.getByText('Ctrl+Shift+E leaves the terminal')).toBeVisible()
+  await expect(page.getByRole('contentinfo')).not.toContainText('Ctrl+Shift+E')
 
   // Ctrl+W deletes a word in a shell; it must not close the tab.
   await page.keyboard.press('Control+W')
@@ -59,7 +59,23 @@ test('on Linux, the Ctrl keys, Tab, and F6 go to the program, and Ctrl+Shift+E l
   await page.keyboard.press('Control+Shift+E')
   await expect(input).not.toBeFocused()
   await expect(page.locator('[data-region="side-bar"] :focus')).toHaveCount(1)
-  await expect(page.getByText('Ctrl+Shift+E leaves the terminal')).toBeHidden()
+})
+
+test('the Explorer shortcut is available in the tooltip and palette without a status bar hint', async ({
+  page,
+}) => {
+  const input = await openTerminal(page, 'macos')
+  await expect(input).toHaveAccessibleDescription(/⇧⌘E/)
+  await expect(page.getByRole('contentinfo')).not.toContainText('⇧⌘E')
+  await page.getByRole('tab', { name: 'Explorer', exact: true }).hover()
+  const keys = '[data-slot="kbd"]'
+  await expect(
+    page.locator('[data-slot="tooltip-content"]').locator(keys),
+  ).toHaveText(['⇧', '⌘', 'E'])
+  await expect(input).toBeFocused()
+  await page.keyboard.press('Meta+Shift+P')
+  const command = page.getByRole('option', { name: /Show Explorer/ })
+  await expect(command.locator(keys)).toHaveText(['⇧', '⌘', 'E'])
 })
 
 test('on macOS, the Command keys reach the workbench from a terminal', async ({

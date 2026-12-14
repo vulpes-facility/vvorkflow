@@ -10,7 +10,6 @@ import {
   Download,
   FolderOpen,
   GitBranch,
-  Keyboard,
   Laptop,
   Search,
   Server,
@@ -26,7 +25,7 @@ import {
   useSyncExternalStore,
 } from 'react'
 import type { TerminalSession } from '@/shared/api'
-import { formatShortcut, readPixelToken, type Platform } from '@/shared/lib'
+import { readPixelToken } from '@/shared/lib'
 import {
   Button,
   Dialog,
@@ -104,7 +103,7 @@ import { useFocusRescue } from '../model/use-focus-rescue'
 import { useNarrowWindow } from '../model/use-narrow-window'
 import { useRegionShortcuts } from '../model/use-region-shortcuts'
 import { useTabMenuKeys } from '../model/use-tab-menu-keys'
-import { EXPLORER_SHORTCUT, views } from '../model/views'
+import { views } from '../model/views'
 import { JournalContext, WorkspaceJournal } from '../model/workspace-journal'
 import { parseTabs, tabOf } from '../model/workspace-tabs'
 const sideBarId = 'workbench-side-bar'
@@ -707,7 +706,6 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
     (view === 'search' && searchText)
   )
   useFocusRescue(root, { sideBarOpen, drawer, view, contentFocusable })
-  // While a terminal has the focus, the status bar tells the way out of it.
   const projectErrors = props.projectErrors ?? []
   const sideBarContent = (
     <>
@@ -1068,9 +1066,6 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
                           <StatusBar
                             start={[...engineItem, ...(status?.start ?? [])]}
                             end={[
-                              ...(terminalFocused
-                                ? [terminalKeysHint(platform)]
-                                : []),
                               ...(code
                                 ? [
                                     {
@@ -1167,18 +1162,4 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
       </JournalContext.Provider>
     </PageProps.Provider>
   )
-}
-
-/**
- * The way out of a terminal, which takes the Tab and F6 keys
- * (WCAG 2.2 SC 2.1.2).
- */
-function terminalKeysHint(platform: Platform): StatusItem {
-  const shortcut = formatShortcut(EXPLORER_SHORTCUT, platform)
-  return {
-    id: 'terminal-keys',
-    label: `${shortcut} leaves the terminal`,
-    icon: Keyboard,
-    description: `The terminal takes the Tab and F6 keys. ${shortcut} moves the focus to the Explorer.`,
-  }
 }
