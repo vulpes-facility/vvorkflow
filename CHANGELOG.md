@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.7.0](https://github.com/vulpes-facility/vvorkflow/compare/v0.6.0...v0.7.0) (2026-12-14)
+
+
+### Features
+
+* improve Git review, scope linked worktrees and patch dependencies ([#91](https://github.com/vulpes-facility/vvorkflow/issues/91)) ([7f155f6](https://github.com/vulpes-facility/vvorkflow/commit/7f155f6081b67b422727098ffbd11fc40b1e2494))
+
 ## [0.6.0](https://github.com/vulpes-facility/vvorkflow/compare/v0.5.2...v0.6.0) (2026-12-14)
 
 
