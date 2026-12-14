@@ -159,7 +159,12 @@ export function useOpenFile(
         return write(text, done.ok ? done.version : expected)
       })()
       last.current = next
-      return next.then((done) => done.ok)
+      return next.then((done) => {
+        // Only a save already in the queue can inherit this version. A
+        // later save may start from a new read of another program's edits.
+        if (last.current === next) last.current = undefined
+        return done.ok
+      })
     },
     /** Writes the text of the conflict over the file that is on the disk now. */
     async overwrite(): Promise<boolean> {
@@ -167,7 +172,7 @@ export function useOpenFile(
       setConflict(undefined)
       if (text === undefined) return false
       const read = await query.refetch()
-      if (!read.data) return false
+      if (!read.isSuccess) return false
       const done = await write(text, read.data.version)
       return done.ok
     },
@@ -178,7 +183,9 @@ export function useOpenFile(
      */
     async takeDisk(): Promise<FileText | undefined> {
       setConflict(undefined)
-      return (await query.refetch()).data
+      const read = await query.refetch()
+      // A failed refetch can still carry the previous text from the cache.
+      return read.isSuccess ? read.data : undefined
     },
     cancelConflict() {
       setConflict(undefined)

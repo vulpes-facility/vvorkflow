@@ -146,6 +146,70 @@ test('a save over a file that another program changed asks first', async ({
   await expect(tab(page)).toHaveAccessibleDescription('')
 })
 
+for (const restored of [false, true]) {
+  test(`after an external edit a save checks the version the editor loaded (restored: ${restored})`, async ({
+    page,
+  }) => {
+    const editor = await openScratch(page)
+    await editor.press('Control+Home')
+    await page.keyboard.type('First. ')
+    await page.keyboard.press('Meta+s')
+    await expect(tab(page)).toHaveAccessibleDescription('')
+    const first = await disk(page)
+    await page.evaluate(() =>
+      window.sampleFiles!.change('scratch.md', 'External.\n'),
+    )
+    await expect(editor).toHaveText('External.')
+    await editor.press('Control+Home')
+    await page.keyboard.type('Second. ')
+    if (restored)
+      await page.evaluate(
+        (first) => window.sampleFiles!.change('scratch.md', first, false),
+        first,
+      )
+    await page.keyboard.press('Meta+s')
+    if (restored) {
+      await expect(
+        page.getByRole('dialog', { name: 'scratch.md changed on the disk' }),
+      ).toBeVisible()
+      expect(await disk(page)).toBe(first)
+    } else {
+      await expect(tab(page)).toHaveAccessibleDescription('')
+      expect(await disk(page)).toBe('Second. External.\n')
+    }
+  })
+}
+
+for (const choice of ['Use disk version', 'Overwrite']) {
+  test(`a failed read after choosing ${choice} keeps the edits and the close guard`, async ({
+    page,
+  }) => {
+    const editor = await openScratch(page)
+    await editor.press('Control+Home')
+    await page.keyboard.type('Keep. ')
+    await page.evaluate(() =>
+      window.sampleFiles!.change('scratch.md', 'External.\n', false),
+    )
+    await page.keyboard.press('Meta+s')
+    const dialog = page.getByRole('dialog', {
+      name: 'scratch.md changed on the disk',
+    })
+    await expect(dialog).toBeVisible()
+    await page.evaluate(() => {
+      window.sampleFiles!.read = () =>
+        Promise.reject(new Error('File unavailable'))
+    })
+    await dialog.getByRole('button', { name: choice }).click()
+    await expect(page.getByText('File unavailable')).toBeVisible()
+    await expect(editor).toContainText('Keep.')
+    await expect(tab(page)).toHaveAccessibleDescription('Unsaved changes')
+    await editor.press('Meta+w')
+    await expect(
+      page.getByRole('dialog', { name: 'Save the changes to scratch.md?' }),
+    ).toBeVisible()
+  })
+}
+
 test('a change with no word reads again when the tab shows: a clean file takes it, an edited one tells it', async ({
   page,
 }) => {

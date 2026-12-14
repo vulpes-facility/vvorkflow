@@ -69,13 +69,18 @@ export function sampleFiles(): SampleFiles {
       for (const listener of listeners) listener({ worktree, paths: [path] })
     }, 100)
   }
-  let count = 0
-  const version = () => `v${++count}`
+  // Like a content hash, the same bytes always give the same version.
+  const versions = new Map<string, string>()
+  const snapshot = (text: string) => {
+    const version = versions.get(text) ?? `v${versions.size + 1}`
+    versions.set(text, version)
+    return { text, version }
+  }
   const current = (worktree: string, path: string) => {
     const key = `${worktree}\0${path}`
     let file = files.get(key)
     if (!file) {
-      file = { text: sampleText(path), version: version() }
+      file = snapshot(sampleText(path))
       files.set(key, file)
     }
     return file
@@ -89,7 +94,7 @@ export function sampleFiles(): SampleFiles {
     write: (worktree, path, text, expected) => {
       if (current(worktree, path).version !== expected)
         return Promise.resolve({ conflict: true })
-      const written = { text, version: version() }
+      const written = snapshot(text)
       files.set(`${worktree}\0${path}`, written)
       tell(worktree, path)
       return Promise.resolve({ version: written.version })
@@ -106,7 +111,7 @@ export function sampleFiles(): SampleFiles {
     change: (path, text, watched = true) => {
       for (const key of files.keys())
         if (key.endsWith(`\0${path}`)) {
-          files.set(key, { text, version: version() })
+          files.set(key, snapshot(text))
           if (watched) tell(key.slice(0, key.indexOf('\0')), path)
         }
     },
