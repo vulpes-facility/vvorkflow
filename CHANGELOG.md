@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.6.0](https://github.com/vulpes-facility/vvorkflow/compare/v0.5.2...v0.6.0) (2026-12-14)
+
+
+### Features
+
+* restore workspace drafts and add document previews, advanced search and Git tools ([#89](https://github.com/vulpes-facility/vvorkflow/issues/89)) ([ab9c1d9](https://github.com/vulpes-facility/vvorkflow/commit/ab9c1d99c9eadc989eb2adfc0196f8105588499f))
+
 ## [0.5.2](https://github.com/vulpes-facility/vvorkflow/compare/v0.5.1...v0.5.2) (2026-12-11)
 
 
