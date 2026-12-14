@@ -44,10 +44,7 @@ pub type ClientStream = tokio::net::windows::named_pipe::NamedPipeClient;
 fn engine_name() -> String {
     let release = crate::ENGINE_VERSION;
     if cfg!(debug_assertions) {
-        format!(
-            "engine-{release}-d{}",
-            vvorkflow_protocol::PROTOCOL_VERSION
-        )
+        format!("engine-{release}-d{}", vvorkflow_protocol::PROTOCOL_VERSION)
     } else {
         format!("engine-{release}")
     }
