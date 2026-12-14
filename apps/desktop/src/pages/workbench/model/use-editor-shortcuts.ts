@@ -22,6 +22,10 @@ export function useEditorShortcuts(
       const mod = mac ? event.metaKey : event.ctrlKey
       if (
         !mod ||
+        event.defaultPrevented ||
+        event.isComposing ||
+        event.repeat ||
+        (mac ? event.ctrlKey : event.metaKey) ||
         (event.shiftKey && mac) ||
         event.altKey ||
         event.key.toLowerCase() !== 'w' ||

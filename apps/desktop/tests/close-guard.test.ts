@@ -131,3 +131,17 @@ it('keeps the terminal panel when the engine cannot end the session', async () =
   expect(closed).toEqual([])
   expect(errors).toEqual([new Error('session busy')])
 })
+
+it('a session end cannot dismiss a file or close a terminal twice', () => {
+  const { guard: closing } = guard()
+  const closed: string[] = []
+  const file = panel('draft', closed)
+  const shell = terminal('tab', 'one', closed)
+  closing.mark(file.id, saved(false))
+  closing.release(file, 'session-ended')
+  closing.release(file, 'preview-hidden')
+  expect(closing.has(file.id)).toBe(true)
+  closing.release(shell, 'session-ended')
+  closing.release(shell, 'session-ended')
+  expect(closed).toEqual(['tab'])
+})

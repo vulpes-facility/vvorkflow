@@ -62,9 +62,11 @@ const TERMINAL_DROP_TIME = 5 * 60 * 1000
 
 export function TerminalPanel({
   api,
+  containerApi,
   params,
 }: IDockviewPanelProps<EditorTabParams>) {
   const props = useContext(PageProps)
+  const guard = useContext(CloseGuardContext)
   const [kept, setKept] = useState(true)
   useEffect(() => {
     let timer: ReturnType<typeof setTimeout> | undefined
@@ -92,7 +94,10 @@ export function TerminalPanel({
       platform={props.platform}
       // The tab shows the title that the program sets.
       onTitleChange={(title) => api.setTitle(title)}
-      onEnd={() => api.close()}
+      onEnd={() => {
+        const panel = containerApi.getPanel(api.id)
+        if (panel?.api === api) guard.release(panel, 'session-ended')
+      }}
       screenReaderMode={props.terminalScreenReader}
       onOpenLink={props.onOpenLink}
     />

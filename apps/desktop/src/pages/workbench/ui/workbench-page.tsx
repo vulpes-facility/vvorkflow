@@ -257,7 +257,7 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
         if (!api) return
         if (markdown.kind === 'preview') {
           openFile(api, markdown.worktree, markdown.path)
-          activePanel?.api.close()
+          guard.release(activePanel, 'preview-hidden')
         } else showPreview(api, markdown.worktree, markdown.path)
       }
     : undefined
@@ -490,20 +490,25 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
   // tab the user closed does not open again by itself.
   const shownTerminals = useRef(new Set<string>())
 
-  const openNewTerminals = useCallback((api: DockviewApi) => {
-    const live = new Set(latestTerminals.current?.map((session) => session.id))
-    for (const id of shownTerminals.current) {
-      if (!live.has(id)) {
-        shownTerminals.current.delete(id)
-        api.getPanel(terminalPanelId(id))?.api.close()
+  const openNewTerminals = useCallback(
+    (api: DockviewApi) => {
+      const live = new Set(
+        latestTerminals.current?.map((session) => session.id),
+      )
+      for (const id of shownTerminals.current) {
+        if (!live.has(id)) {
+          shownTerminals.current.delete(id)
+          guard.release(api.getPanel(terminalPanelId(id)), 'session-ended')
+        }
       }
-    }
-    const fresh = (latestTerminals.current ?? []).filter(
-      (session) => !shownTerminals.current.has(session.id),
-    )
-    for (const session of fresh) shownTerminals.current.add(session.id)
-    openTerminals(api, fresh)
-  }, [])
+      const fresh = (latestTerminals.current ?? []).filter(
+        (session) => !shownTerminals.current.has(session.id),
+      )
+      for (const session of fresh) shownTerminals.current.add(session.id)
+      openTerminals(api, fresh)
+    },
+    [guard],
+  )
   // Opening a recent workspace first selects Welcome. Remember the workspace
   // tab that was active in that group before Welcome or Settings took focus.
   const [lastTabs] = useState(() => new WeakMap<DockviewGroupPanel, string>())
@@ -622,9 +627,12 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
         journal.expand(
           journal.expanded.filter((id) => !paths.has(id.split('\0')[1] ?? '')),
         )
-      for (const panel of files) panel.api.close()
+      for (const panel of files) guard.release(panel, 'project-removed')
       for (const session of related)
-        api.getPanel(terminalPanelId(session.id))?.api.close()
+        guard.release(
+          api.getPanel(terminalPanelId(session.id)),
+          'project-removed',
+        )
       await journal.flush()
       if (choice === 'end')
         for (const session of related) await props.onKillTerminal?.(session.id)

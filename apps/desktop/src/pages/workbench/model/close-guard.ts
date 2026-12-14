@@ -41,6 +41,7 @@ function sessionOf(panel: IDockviewPanel): string | undefined {
  * panel ends its terminal after the user agrees.
  */
 export class CloseGuard {
+  private readonly released = new WeakSet<IDockviewPanel>()
   private readonly unsaved = new Map<string, UnsavedPanel>()
   private readonly listeners = new Set<() => void>()
   /** Shows the question to the user. */
@@ -95,6 +96,31 @@ export class CloseGuard {
     return () => this.listeners.delete(listener)
   }
 
+  /** A lifecycle transition removes only the view. It never ends a shell
+   * or treats a workspace switch as consent to discard changes. */
+  release(
+    panel: IDockviewPanel | undefined,
+    reason:
+      | 'session-ended'
+      | 'workspace-saved'
+      | 'project-removed'
+      | 'preview-hidden',
+  ) {
+    if (!panel || this.released.has(panel)) return
+    const kind = panel.params?.kind
+    if (reason === 'session-ended' && kind !== 'terminal') return
+    if (reason === 'preview-hidden' && kind !== 'preview') return
+    if (kind === 'settings' || kind === 'welcome') return
+    this.remove(panel)
+  }
+
+  private remove(panel: IDockviewPanel) {
+    if (this.released.has(panel)) return
+    this.released.add(panel)
+    this.mark(panel.id, undefined)
+    panel.api.close()
+  }
+
   /**
    * Closes the panels, after the question when some have unsaved edits or
    * terminals. The close of a terminal panel ends its terminal.
@@ -102,13 +128,13 @@ export class CloseGuard {
   close(panels: IDockviewPanel[]) {
     const closeAll = (list: IDockviewPanel[]) => {
       for (const panel of list) {
-        this.unsaved.delete(panel.id)
+        if (this.released.has(panel)) continue
         const session = sessionOf(panel)
         const ending = session === undefined ? undefined : this.end(session)
-        if (ending) void ending.then(() => panel.api.close()).catch(this.failed)
-        else panel.api.close()
+        if (ending)
+          void ending.then(() => this.remove(panel)).catch(this.failed)
+        else this.remove(panel)
       }
-      for (const listener of this.listeners) listener()
     }
     const unsaved = panels.filter((panel) => this.unsaved.has(panel.id))
     const terminals = panels.filter((panel) => sessionOf(panel) !== undefined)
@@ -169,5 +195,5 @@ export class CloseGuard {
 
 /** The guard of the editor area of the workbench. */
 export const CloseGuardContext = createContext(
-  new CloseGuard((request) => request.discard()),
+  new CloseGuard((request) => request.cancel()),
 )

@@ -131,8 +131,7 @@ export function openTerminals(api: DockviewApi, sessions: TerminalSession[]) {
 export function closeWorkspaceTabs(api: DockviewApi, guard: CloseGuard) {
   for (const panel of [...api.panels]) {
     if (!tabOf(panel.params)) continue
-    guard.mark(panel.id, undefined)
-    panel.api.close()
+    guard.release(panel, 'workspace-saved')
   }
 }
 
