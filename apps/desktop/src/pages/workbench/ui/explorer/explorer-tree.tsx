@@ -1,3 +1,4 @@
+import { localKey } from '../../model/command-input'
 import {
   ChevronRight,
   File,
@@ -141,6 +142,12 @@ export function ExplorerTree({
   }
 
   function onKeyDown(event: React.KeyboardEvent) {
+    if (
+      !localKey(event.nativeEvent, event.key === 'F10') ||
+      !(event.target instanceof Element) ||
+      !event.target.matches('[role=treeitem]')
+    )
+      return
     const index = rows.findIndex((row) => row.node.id === activeId)
     const row = rows[index]
     if (!row) return

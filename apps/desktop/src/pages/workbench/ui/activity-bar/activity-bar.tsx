@@ -1,3 +1,4 @@
+import { localKey } from '../../model/command-input'
 import type { LucideIcon } from 'lucide-react'
 import { useRef } from 'react'
 import { cn, type Platform } from '@/shared/lib'
@@ -44,6 +45,7 @@ export function ActivityBar({
   const tabs = useRef<(HTMLButtonElement | null)[]>([])
 
   function onKeyDown(event: React.KeyboardEvent, index: number) {
+    if (!localKey(event.nativeEvent)) return
     const last = activities.length - 1
     const next =
       event.key === 'ArrowDown'

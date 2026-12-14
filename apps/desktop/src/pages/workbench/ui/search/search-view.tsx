@@ -1,3 +1,4 @@
+import { localKey } from '../../model/command-input'
 import { CaseSensitive, ChevronRight, Regex, WholeWord } from 'lucide-react'
 import { JournalContext } from '../../model/workspace-journal'
 import {
@@ -153,6 +154,7 @@ export function SearchView({
     setCollapsed(next)
   }
   const onKeyDown = (event: KeyboardEvent<HTMLUListElement>) => {
+    if (!localKey(event.nativeEvent)) return
     const index = rows.findIndex((row) => row.id === tabStop)
     const row = rows[index]
     if (!row) return
@@ -202,7 +204,7 @@ export function SearchView({
             setError(undefined)
           }}
           onKeyDown={(event) => {
-            if (event.key !== 'Enter') return
+            if (event.key !== 'Enter' || !localKey(event.nativeEvent)) return
             event.preventDefault()
             void start(query, options)
           }}

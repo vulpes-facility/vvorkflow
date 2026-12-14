@@ -475,3 +475,38 @@ test('a PDF preview renders pages, zooms and finds text without an editor', asyn
   )
   await expect(page.locator('.cm-editor')).toHaveCount(0)
 })
+
+test('invalid input cannot open a file or close the current tab', async ({
+  page,
+}) => {
+  await page.goto(story)
+  const row = page.getByRole('treeitem', { name: /^scratch\.md/ })
+  await row.focus()
+  for (const flags of [
+    { repeat: true },
+    { isComposing: true },
+    { ctrlKey: true },
+    { shiftKey: true },
+  ]) {
+    await row.dispatchEvent('keydown', { key: 'Enter', ...flags })
+    await expect(tab(page)).toHaveCount(0)
+  }
+  await row.press('Enter')
+  await tab(page).focus()
+  for (const flags of [
+    { repeat: true },
+    { isComposing: true },
+    { ctrlKey: true },
+    { altKey: true },
+  ]) {
+    await tab(page).dispatchEvent('keydown', {
+      key: 'w',
+      code: 'KeyW',
+      metaKey: true,
+      ...flags,
+    })
+    await expect(tab(page)).toBeVisible()
+  }
+  await tab(page).press('Meta+w')
+  await expect(tab(page)).toHaveCount(0)
+})

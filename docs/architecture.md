@@ -697,6 +697,25 @@ The `app` and `app-windows` jobs of CI check the connection manager in the real 
    A new search makes the answers of the last one stale.\
    A match opens its file in a tab, with the match selected.
 
+### Commands and input
+
+The application layer owns the commands of the workbench.
+An input adapter MUST translate a deliberate shortcut, a menu selection or a button activation to a command.
+The workbench model MUST check that the command is available for the current target when it runs.
+A delayed palette selection MUST expire if the workspace or the target tab changes.
+A modal dialog MUST keep the commands of the window from changing the workbench behind it.
+
+A control MUST keep the input it owns.
+A key that an input method or another control handled MUST NOT trigger an application command.
+Holding a key MAY repeat navigation or text input.
+It MUST NOT repeat a command that closes a tab or accepts a dialog.
+An editor, a terminal and the Explorer each have commands local to their focus and selection.
+
+The end of a session, a file change and a workspace switch are separate events.
+They MUST NOT imply consent to discard edits or stop a running terminal.
+The API adapter sends requests to the engine.
+The engine MUST check the worktree boundary and the expected file revision independently of the UI.
+
 ### Command palette
 
 1. `mod+Shift+P` and `F1` open the command palette: a dialog with a combobox and the list of the commands of the window, each with its shortcut.

@@ -70,7 +70,7 @@ import { NameDialog } from './name-dialog/name-dialog'
 import { EnginesDialog } from './engines/engines-dialog'
 import { SearchView } from './search/search-view'
 import { CommandPalette } from './command-palette/command-palette'
-import { COMMAND_PALETTE_SHORTCUT, type Command } from '../model/commands'
+import { COMMAND_PALETTE_SHORTCUT } from '../model/commands'
 import { menusFor, type CommandEntry } from '../model/menus'
 import { findInActiveEditor } from './editor/find'
 import { currentEngineName } from '../model/engines'
@@ -88,17 +88,15 @@ import { languageOf } from '../model/languages'
 import { isDocument } from '../model/documents'
 import { mediaKind } from '../model/media'
 import { LanguagePicker } from './settings/languages'
-import { isDialogKey } from '../model/dialog-keys'
+import { localKey, hasModal } from '../model/command-input'
 import { LiveDocuments, isMarkdown, TabActions } from '../model/tab-actions'
 import { entryOfNodeId, type ExplorerRepository } from '../model/explorer'
 import { ChangesContext, useReadAfterChanges } from '../model/changes'
-import { useActionShortcuts } from '../model/use-action-shortcuts'
-import { useEditorShortcuts } from '../model/use-editor-shortcuts'
+import { useWorkbenchCommands } from '../model/use-workbench-commands'
 import { useFocusRescue } from '../model/use-focus-rescue'
 import { useNarrowWindow } from '../model/use-narrow-window'
 import { useRegionShortcuts } from '../model/use-region-shortcuts'
 import { useTabMenuKeys } from '../model/use-tab-menu-keys'
-import { useViewShortcuts } from '../model/use-view-shortcuts'
 import { EXPLORER_SHORTCUT, views } from '../model/views'
 import { JournalContext, WorkspaceJournal } from '../model/workspace-journal'
 import { parseTabs, tabOf } from '../model/workspace-tabs'
@@ -198,7 +196,7 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
           label: currentEngineName(engineList.data),
           icon: engineList.data?.current ? Server : Laptop,
           description: 'the engine of the app',
-          onClick: () => setEnginesOpen(true),
+          onClick: () => runCommand('engines'),
         },
       ]
     : []
@@ -213,7 +211,6 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
   const selectView = useLayout((state) => state.selectView)
   const setSideBarOpen = useLayout((state) => state.setSideBarOpen)
   const toggleSideBar = useLayout((state) => state.toggleSideBar)
-  useViewShortcuts(platform, focusView, toggleSideBar)
   const narrow = useNarrowWindow(setSideBarOpen)
   // Wait for the workspace backup before an update restarts the app.
   const { updates } = props
@@ -376,21 +373,29 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
       COMMAND_PALETTE_SHORTCUT,
     ),
   ]
-  const commands = table.filter(
-    (entry): entry is Command => entry.run !== undefined,
+
+  const [removing, setRemoving] = useState(false)
+  const [terminalFocused, setTerminalFocused] = useState(false)
+  const [recording, setRecording] = useState(false)
+  const { commands, runCommand, action } = useWorkbenchCommands(
+    platform,
+    table,
+    removing || installing,
+    activePanel,
+    props.workspace?.key,
   )
-  const menus = menusFor(platform, table)
+  // macOS processes menu accelerators before the web view gets the key.
+  const menus = menusFor(
+    platform,
+    platform !== 'macos'
+      ? table
+      : table.map((entry) =>
+          recording || (terminalFocused && entry.shortcut?.startsWith('ctrl+'))
+            ? { ...entry, shortcut: undefined }
+            : entry,
+        ),
+  )
   const menusKey = JSON.stringify(menus)
-  const latestTable = useRef(table)
-  useEffect(() => {
-    latestTable.current = table
-  })
-  const runCommand = useCallback(
-    (id: string) =>
-      latestTable.current.find((entry) => entry.id === id)?.run?.(),
-    [],
-  )
-  useActionShortcuts(platform, table)
   const menuBarSource = props.menuBar
   useEffect(() => {
     if (menuBarSource) menuBarSource.set(JSON.parse(menusKey))
@@ -419,7 +424,7 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
   useEffect(() => {
     if (!drawer) return
     function onKeyDown(event: KeyboardEvent) {
-      if (event.key !== 'Escape' || isDialogKey(event)) return
+      if (event.key !== 'Escape' || !localKey(event) || hasModal()) return
       setSideBarOpen(false)
       root.current
         ?.querySelector<HTMLElement>('nav [role="tab"][tabindex="0"]')
@@ -463,7 +468,6 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
         },
       ]
     : []
-  useEditorShortcuts(platform, getEditor, guard)
   useReadAfterChanges(props.changes)
   const canDiff = props.files?.head !== undefined
   const onKillTerminal = props.onKillTerminal
@@ -609,7 +613,6 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
   )
   const keptState = journal.side(workspace?.key) ?? initialState
   const [removal, setRemoval] = useState<ExplorerRepository>()
-  const [removing, setRemoving] = useState(false)
   async function remove(
     repository: ExplorerRepository,
     choice?: 'keep' | 'end',
@@ -669,7 +672,6 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
   )
   useFocusRescue(root, { sideBarOpen, drawer, view, contentFocusable })
   // While a terminal has the focus, the status bar tells the way out of it.
-  const [terminalFocused, setTerminalFocused] = useState(false)
   const projectErrors = props.projectErrors ?? []
   const sideBarContent = (
     <>
@@ -715,7 +717,7 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
         ) : (
           <EmptyState icon={FolderOpen} title="No project open">
             {onOpenFolder && (
-              <Button size="sm" onClick={onOpenFolder}>
+              <Button size="sm" onClick={action('open-folder')}>
                 Open folder…
               </Button>
             )}
@@ -793,11 +795,12 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
     <PageProps.Provider
       value={{
         ...props,
-        onOpenFolder,
+        onOpenFolder: onOpenFolder && action('open-folder'),
         onOpenProject,
-        onOpenWorkspace,
+        onOpenWorkspace: onOpenWorkspace && action('open-workspace'),
         onOpenRecentWorkspace,
-        onNewProject,
+        onNewProject: onNewProject && action('new-project'),
+        onNewTerminal: props.onNewTerminal && action('new-terminal'),
         associations,
         hotkeys,
         terminalScreenReader: settings.data?.terminalScreenReader ?? false,
@@ -810,15 +813,30 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
               <TooltipProvider delay={600}>
                 <div
                   inert={removing || installing}
+                  onKeyDownCapture={(event) => {
+                    // Holding Enter must not submit a second form or accept a
+                    // dialog that has just opened. Editors own their Enter.
+                    if (
+                      event.repeat &&
+                      event.key === 'Enter' &&
+                      event.target instanceof Element &&
+                      event.target.closest('button,form input,[role=menuitem]')
+                    ) {
+                      event.preventDefault()
+                      event.stopPropagation()
+                    }
+                  }}
                   ref={root}
                   className="relative flex h-full bg-chrome text-foreground"
                   data-platform={platform}
-                  onFocus={(event) =>
+                  onFocus={(event) => {
+                    setRecording(!!event.target.closest('[data-record-key]'))
                     setTerminalFocused(
                       event.target.closest('[data-terminal]') !== null,
                     )
-                  }
+                  }}
                   onBlur={(event) => {
+                    setRecording(false)
                     if (!event.currentTarget.contains(event.relatedTarget))
                       setTerminalFocused(false)
                   }}
@@ -838,7 +856,7 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
                           label="Settings"
                           icon={Settings}
                           shortcut={hotkeys?.settings ?? 'mod+,'}
-                          onClick={onOpenSettings}
+                          onClick={action('settings')}
                         />
                       )
                     }
@@ -954,7 +972,7 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
                                         code.language,
                                       ),
                                       description: 'Change language mode',
-                                      onClick: chooseMode,
+                                      onClick: action('language-mode'),
                                     },
                                   ]
                                 : []),

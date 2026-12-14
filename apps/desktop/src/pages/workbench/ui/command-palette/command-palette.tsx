@@ -1,3 +1,4 @@
+import { localKey } from '../../model/command-input'
 import { useEffect, useId, useRef, useState } from 'react'
 import { cn, type Platform } from '@/shared/lib'
 import { Dialog, DialogContent, DialogTitle, Shortcut } from '@/shared/ui'
@@ -118,6 +119,7 @@ function Palette({
           setActive(0)
         }}
         onKeyDown={(event) => {
+          if (!localKey(event.nativeEvent)) return
           const count = shown.length
           if (event.key === 'ArrowDown' && count > 0) {
             setActive((current + 1) % count)

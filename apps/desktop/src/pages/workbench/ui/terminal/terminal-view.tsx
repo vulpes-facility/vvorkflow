@@ -1,3 +1,4 @@
+import { commandKey } from '../../model/command-input'
 import { FitAddon } from '@xterm/addon-fit'
 import { Unicode11Addon } from '@xterm/addon-unicode11'
 import { Terminal, type ITheme } from '@xterm/xterm'
@@ -136,7 +137,7 @@ export function TerminalView({
     terminal.attachCustomKeyEventHandler((event) => {
       const target = terminalKeyTarget(event, platform === 'macos')
       if (target === 'terminal') return true
-      if (target === 'copy' && event.type === 'keydown') {
+      if (target === 'copy' && event.type === 'keydown' && commandKey(event)) {
         event.preventDefault()
         const selection = terminal.getSelection()
         if (selection) void navigator.clipboard?.writeText(selection)

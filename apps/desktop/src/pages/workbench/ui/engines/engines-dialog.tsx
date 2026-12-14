@@ -179,7 +179,7 @@ function AddEngineForm({
       className="grid gap-3 border-t border-hairline pt-4"
       onSubmit={(event) => {
         event.preventDefault()
-        void add()
+        if (!pending && complete) void add()
       }}
     >
       <h3 id={heading} className="text-xs font-medium">

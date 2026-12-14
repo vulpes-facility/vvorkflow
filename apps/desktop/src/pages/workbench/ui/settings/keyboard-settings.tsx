@@ -1,3 +1,4 @@
+import { commandKey } from '../../model/command-input'
 import { useState } from 'react'
 import { formatShortcut, type Platform } from '@/shared/lib'
 import { Button } from '@/shared/ui'
@@ -48,11 +49,11 @@ export function KeyboardSettings({
           className="h-8 min-w-0 flex-1 rounded-md border border-input bg-editor px-2 font-mono text-ui focus-visible:outline-ring"
           onKeyDown={(event) => {
             if (event.key === 'Tab' || event.key === 'Escape') return
+            const available = commandKey(event.nativeEvent)
             event.stopPropagation()
             event.preventDefault()
             if (
-              event.repeat ||
-              event.nativeEvent.isComposing ||
+              !available ||
               ['Control', 'Alt', 'Meta', 'Shift'].includes(event.key)
             )
               return
