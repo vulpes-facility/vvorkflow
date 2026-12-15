@@ -333,8 +333,7 @@ async fn hooks_and_cli_exchange_mail_and_release_registrations() {
     let result = monitor.wait_with_output().unwrap();
     assert!(result.status.success());
     let notice = String::from_utf8(result.stdout).unwrap();
-    assert_eq!(notice.lines().count(), 1);
-    assert!(notice.contains("new mail") && !notice.contains("hello"));
+    assert_eq!(notice.lines().collect::<Vec<_>>(), ["vvorkflow: new mail."]);
     let remaining = execute(cli(), &["--conversation", &agy, "list"], None);
     assert_eq!(
         remaining["peers"],
@@ -495,7 +494,7 @@ async fn exchange(left: &Terminal, right: &Terminal, address: String, credential
     let notice = listener.wait_with_output().unwrap();
     assert!(notice.status.success());
     let notice = String::from_utf8(notice.stdout).unwrap();
-    assert!(notice.contains("new mail") && !notice.contains("check build"));
+    assert_eq!(notice.lines().collect::<Vec<_>>(), ["vvorkflow: new mail."]);
     assert_eq!(
         read(&["inbox"]),
         json!([{"id":id,"from":list["self"],"body":"check build"}])
