@@ -7,9 +7,7 @@
       "inputs": [
         "$TURBO_DEFAULT$",
         "$TURBO_ROOT$/crates/**",
-        "$TURBO_ROOT$/plugins/vvorkflow-mail/**",
-        "$TURBO_ROOT$/.agents/plugins/marketplace.json",
-        "$TURBO_ROOT$/.claude-plugin/marketplace.json"
+        "$TURBO_ROOT$/plugins/vvorkflow-mail/**"
       ]
     },
     "test": {
@@ -17,9 +15,7 @@
       "inputs": [
         "$TURBO_DEFAULT$",
         "$TURBO_ROOT$/crates/**",
-        "$TURBO_ROOT$/plugins/vvorkflow-mail/**",
-        "$TURBO_ROOT$/.agents/plugins/marketplace.json",
-        "$TURBO_ROOT$/.claude-plugin/marketplace.json"
+        "$TURBO_ROOT$/plugins/vvorkflow-mail/**"
       ]
     }
   }

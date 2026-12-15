@@ -44,8 +44,9 @@ This file gives only the rules that are different from that plugin, or that it d
     The [Android build](../../README.md#android-preview) uses its own frontend entry and the client features of the Rust library.\
     It MUST omit the sidecar and the local engine.
 14. The `lint` and `test` scripts of `apps/desktop` check the whole Cargo workspace.\
-    `apps/desktop/turbo.json` MUST include `crates/**`, the mail plugin and its two marketplace files in both tasks.
-    The Rust compiler embeds these files in the engine.\
+    `apps/desktop/turbo.json` MUST include `crates/**` and the mail plugin in both tasks.
+    The engine embeds the three version manifests and the shared skill.
+    The organization marketplace MUST use the plugin in this repository as its only source.\
     When a mail plugin file changes, increase the version in each affected agent manifest.
     A change to the shared skill requires a new version for all three agents.
 15. Check a change of the engine in the real app.\

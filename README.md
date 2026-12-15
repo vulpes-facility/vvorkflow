@@ -145,38 +145,25 @@ Version 0.8.0 supports the [CLI launcher](#start-a-registered-run) only.\
 Install the plugin on the computer that runs the engine.
 
 In a local workspace, open **Agents > Mail plugin**.\
-The view compares the version found on disk with the version included in the app for each agent.\
-Select **Install** or **Update** to run that agent's plugin command in a new terminal.\
-The action requires a detected executable without a custom launch command.\
-Read the result and press Enter to close the terminal and refresh the versions.\
-Review the hooks and start a new agent session.\
-An existing session can still use the previous version.\
-The updater keeps a plugin installed from the `vulpes` marketplace on that source.\
-If you registered a different marketplace named `vvorkflow`, update that source manually.
+The view shows the detected plugin version and the minimum for each agent.\
+Select **Install**, **Update** or **Switch to vulpes** to run the installer in a new terminal.\
+Use a detected executable without a custom launch command.\
+Read the result and press Enter to close the terminal and refresh the versions.
 
-For a manual installation from the root of this checkout, use the commands for your agent.
+The only source is the [organization marketplace](https://github.com/vulpes-facility/claude-plugins).\
+The installer first checks the source, plugin path and version in a temporary profile.\
+If the listing is missing, the version is too old or a different repository uses the name `vulpes`, keep your existing plugin.\
+You can use the [CLI launcher](#start-a-registered-run) while the plugin is unavailable.
 
-```sh
-# Claude Code
-claude plugin marketplace add "$PWD"
-claude plugin install vvorkflow-mail@vvorkflow
-
-# Codex
-codex plugin marketplace add "$PWD"
-codex plugin add vvorkflow-mail@vvorkflow
-
-# Antigravity
-agy plugin install "$PWD/plugins/vvorkflow-mail"
-```
-
-To update from this checkout, first bring the checkout up to date.\
-For Codex, run `codex plugin add vvorkflow-mail@vvorkflow` again.\
-For Claude Code, run `claude plugin update vvorkflow-mail@vvorkflow`.\
-For Antigravity, repeat the install command above.
+When switching from `vvorkflow-mail@vvorkflow`, the installer disables the previous plugin before it installs `vvorkflow-mail@vulpes`.\
+It removes the previous plugin only after the agent reports one working version.\
+If installation fails, check the terminal for the result of the recovery.\
+The installer leaves other plugins and marketplace registrations in place.\
+Antigravity installs from the verified plugin directory, using the same entry in the public catalog.
 
 Review the hooks before enabling them.\
 For mail during a Codex turn, use version 1.2.0 or later of the mail plugin and a new terminal from the updated engine.\
-In `/hooks`, review `SessionStart`, `UserPromptSubmit`, `PostToolUse`, `Stop`, `Interrupt` and `SessionEnd` from `vvorkflow-mail@vvorkflow`.\
+In `/hooks`, review `SessionStart`, `UserPromptSubmit`, `PostToolUse`, `Stop`, `Interrupt` and `SessionEnd` from `vvorkflow-mail@vulpes`.\
 Each command MUST run the bundled CLI with `msg hook codex` only when the terminal provides the CLI and mailbox key.\
 The four turn hooks also require `VVORKFLOW_CODEX_TURN=1`, which the engine sets in new workspace terminals.\
 Codex can receive the notice after the current model request and tool calls finish.\

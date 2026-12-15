@@ -140,7 +140,12 @@ export function Agents({
                   const program = programs.data?.find(
                     (p) => p.command === command,
                   )
-                  const verb = installed ? 'Update' : 'Install'
+                  const legacy = marketplace === 'vvorkflow'
+                  const verb = legacy
+                    ? 'Switch'
+                    : installed
+                      ? 'Update'
+                      : 'Install'
                   const canRun = program?.path && !configured(program)
                   return (
                     <div
@@ -151,15 +156,17 @@ export function Agents({
                         <span>{names[command]}</span>
                         <span className="text-xs text-muted-foreground">
                           {marketplace === 'both'
-                            ? 'Keep only one installation in your agent, vvorkflow or vulpes.'
+                            ? 'Two installations found. Keep one in your agent.'
                             : installed
                               ? 'Detected ' + installed
                               : 'Not detected'}
-                          {marketplace === 'vulpes' && (
-                            <span className="block">vulpes marketplace</span>
+                          {(legacy || marketplace === 'vulpes') && (
+                            <span className="block">
+                              {marketplace} marketplace
+                            </span>
                           )}
                           {marketplace !== 'both' && installed !== bundled && (
-                            <span className="block">Bundled {bundled}</span>
+                            <span className="block">Minimum {bundled}</span>
                           )}
                         </span>
                       </div>
@@ -172,11 +179,13 @@ export function Agents({
                             verb +
                             ' ' +
                             names[command] +
-                            ' mail plugin in a new terminal'
+                            ' mail plugin' +
+                            (legacy ? ' to vulpes' : '') +
+                            ' in a new terminal'
                           }
                           onClick={() => startMail?.(action)}
                         >
-                          {verb}
+                          {legacy ? 'Switch to vulpes' : verb}
                         </Button>
                       )}
                     </div>

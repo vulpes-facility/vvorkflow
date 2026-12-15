@@ -373,7 +373,7 @@ export const Agents: Story = {
             command: 'codex',
             installed: '1.1.1',
             bundled: '1.2.1',
-            marketplace: 'vulpes',
+            marketplace: 'vvorkflow',
             action: 'vvorkflow/plugin/codex',
           },
           {

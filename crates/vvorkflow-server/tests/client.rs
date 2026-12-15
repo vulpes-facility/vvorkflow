@@ -902,21 +902,57 @@ async fn direct_authentication_permissions_revocation_and_reattachment() {
 /// A test program records the source that the packaged installer supplied.
 #[cfg(unix)]
 #[tokio::test(flavor = "multi_thread")]
-async fn plugin_profile_installs_the_bundle_in_a_workspace_terminal() {
+async fn plugin_profile_checks_the_public_listing_before_installing_in_a_terminal() {
     use std::os::unix::fs::PermissionsExt;
     let place = place();
     let home = place.runtime.clone();
+    let git = home.join("git");
+    std::fs::write(&git, r#"#!/bin/sh
+set -eu
+test "$1" = clone
+test "$GIT_ALLOW_PROTOCOL" = https
+for arg; do prev="${last:-}"; last=$arg; done
+test "$prev" = https://github.com/vulpes-facility/claude-plugins.git
+/bin/mkdir -p "$last/.claude-plugin"
+/bin/cat > "$last/.claude-plugin/marketplace.json" <<'END'
+{"name":"vulpes","plugins":[{"name":"vvorkflow-mail","source":{"source":"git-subdir","url":"https://github.com/vulpes-facility/vvorkflow.git","path":"plugins/vvorkflow-mail"}}]}
+END
+"#).unwrap();
+    std::fs::set_permissions(git, std::fs::Permissions::from_mode(0o700)).unwrap();
     let agy = home.join("agy");
+    let data = include_str!("../../../plugins/vvorkflow-mail/.antigravity-plugin/plugin.json");
+    let manifest = serde_json::from_str::<Value>(data).unwrap();
+    let version = manifest["version"].as_str().unwrap();
     std::fs::write(
         &agy,
         r#"#!/bin/sh
 set -eu
-test -t 0
-test "$1" = plugin && test "$2" = install
-out="$HOME/.gemini/config/plugins/vvorkflow-mail/.antigravity-plugin"
-/bin/mkdir -p "$out"
-/bin/cp "$3/.antigravity-plugin/plugin.json" "$out/plugin.json"
-"#,
+test "$1" = plugin
+out="$HOME/.gemini/config/plugins/vvorkflow-mail"
+url=https://github.com/vulpes-facility/vvorkflow/tree/main/plugins/vvorkflow-mail
+case "$2" in
+  list) if test -f "$out/.antigravity-plugin/plugin.json"; then
+          echo '[{"name":"vvorkflow-mail","enabled":true,"version":"VERSION"}]'
+        else echo '[]'; fi ;;
+  validate) test "$3" = "$url"; test "$4" = --strict ;;
+  install)
+    if test "$3" = "$url"; then
+      test ! -t 0
+      /bin/mkdir -p "$out/.antigravity-plugin" "$out/skills/vvorkflow-mail"
+      /bin/cat > "$out/.antigravity-plugin/plugin.json" <<'END'
+MANIFEST
+END
+      echo skill > "$out/skills/vvorkflow-mail/SKILL.md"
+    else
+      test -t 0
+      /bin/mkdir -p "$HOME/.gemini/config/plugins"
+      /bin/cp -R "$3" "$out"
+    fi ;;
+  *) exit 1 ;;
+esac
+"#
+        .replace("VERSION", version)
+        .replace("MANIFEST", data.trim_end()),
     )
     .unwrap();
     std::fs::set_permissions(&agy, std::fs::Permissions::from_mode(0o700)).unwrap();
