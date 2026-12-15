@@ -239,7 +239,7 @@ Use a build with M30 on both computers.\
 For example, you can send a request from a macOS project to a different Windows workspace.
 
 1. On one computer, enable [remote access](#remote-engine) for the engine that owns the receiving terminal.\
-   On the other computer, set up secure forwarding and add that engine once in the connection manager.\
+   On the other computer, add that engine once in the connection manager with a [direct connection](#connect-directly-with-device-certificates) or a local forward.\
    Keep the connection open.
 2. Start the plugin or the CLI launcher in a workspace terminal on each computer.\
    The engines register active runs automatically.\
@@ -253,7 +253,7 @@ For example, you can send a request from a macOS project to a different Windows 
 Only add engines you trust.\
 All registered runs on the two engines can exchange mail across workspaces while connected.\
 The engines do not relay mail to a third engine.\
-Stop forwarding or remove the saved destination to end that connection.\
+Remove the saved destination or revoke its access to end that connection.\
 Each recipient retains previously delivered mail until acknowledgment or exit.
 
 ## Remote engine
@@ -270,13 +270,86 @@ Limit access to the intended devices and ports with firewall rules or [Tailscale
 On a home network, check the router's inbound rules, port forwards and IPv6 firewall.\
 [NAT alone does not guarantee isolation](https://www.rfc-editor.org/rfc/rfc4864.html#section-2.2).
 
-### Connect with the current build
+### Connect directly with device certificates
 
-The current engine listens on loopback only.\
-The app uses a plain WebSocket with a bearer token, so use a trusted local port with encrypted forwarding between computers.\
-Do not expose this port to the Internet.\
-The app cannot yet connect directly to a LAN or Tailscale address.\
-[Direct access with mutual TLS](docs/architecture.md#direct-remote-access-m31) is planned.
+The engine opens no network listener by default.\
+Use the same OS account for setup and for the engine.\
+Keep the configuration folder outside the projects root.
+
+1. On the engine computer, run `vvorkflow-server device`.\
+   From a source checkout, run `cargo run --locked -p vvorkflow-server -- device`.\
+   This prints the public certificate, its SHA-256 fingerprint and the path to `trusted.json`.
+2. On the app computer, open **Engines** in the status bar.\
+   Enter a name and an address such as `wss://100.64.0.2:7879`.\
+   Select **Show this computer’s certificate**.\
+   Copy the public certificate from each computer to the other through a trusted channel.\
+   Verify both values before accepting them.\
+   Never copy `device.json`.
+3. On the engine computer, create the indicated `trusted.json` file in UTF-8.\
+   Replace the placeholder below with the app computer's certificate on one line.\
+   This example grants peer mail only.
+
+   ```json
+   [
+     {
+       "certificate": "<app computer public certificate>",
+       "permissions": ["mail"]
+     }
+   ]
+   ```
+
+4. Start the engine with its own IP address and port.\
+   Replace the example IP with an address on the selected interface.
+
+   ```sh
+   VVORKFLOW_DIRECT_ADDR=100.64.0.2:7879 vvorkflow-server
+   ```
+
+   In PowerShell, use the following commands.
+
+   ```powershell
+   $env:VVORKFLOW_DIRECT_ADDR = '100.64.0.2:7879'
+   vvorkflow-server.exe
+   ```
+
+5. Paste the engine computer's certificate into **Remote device certificate** and select **Add**.\
+   For mail only, keep the app on the local engine.\
+   For a remote workbench, grant the permissions below and select **Use**.\
+   The workbench restarts on the selected engine.
+
+The engine checks the certificate of the connecting device.\
+Each permission applies to that device across workspaces.
+
+| Permission     | Operations |
+| -------------- | ---------- |
+| `mail`         | Exchange registered runs, messages and receipts between engines. |
+| `files.read`   | Open projects and workspaces, read files, search, watch changes and inspect Git history and diffs. |
+| `files.write`  | Create projects, modify files, apply Git changes and save workspace state. |
+| `terminal`     | List profiles and agent programs, start a shell, attach to existing sessions, send input, resize and stop sessions. |
+| `admin`        | Read owner activity in the Mail tab and shut down the engine. |
+
+For file editing, grant both `files.read` and `files.write`.\
+Each permission is independent.\
+The engine runs terminal commands with the OS user and groups of the engine process.\
+A device with `terminal` can use the shell to access files and local services available to that account, even outside the projects root.\
+Grant this permission only to devices you trust with the account.\
+vvorkflow MUST NOT request elevated privileges or store an administrator password.\
+If you need elevated privileges, run the command yourself in a terminal.\
+The OS controls that operation.
+
+To revoke a device, remove its entry from `trusted.json` and save the file.\
+Use `[]` to revoke every device.\
+The engine watches the directory for changes and closes connections that lost their grant.\
+A missing or invalid list disables incoming direct access.\
+Revocation does not undo commands or end running sessions.\
+If the engine address changes, register the new address with the same certificate.\
+If a certificate changes, verify the replacement before you grant access again.
+
+### Connect through a local forward
+
+A loopback forward with a bearer token grants full owner access.\
+Use a trusted local port with encrypted forwarding between computers.\
+Do not expose this port to the Internet.
 
 Run these commands on the remote machine.
 

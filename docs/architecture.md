@@ -9,7 +9,7 @@ The [roadmap](#roadmap) gives the order.
 ```text
 web UI (React) ──Tauri IPC──► app core (Rust) ──local socket──► engine on this computer
                                               └──WebSocket────► engine on a remote machine
-                                                 (owner-managed forwarding)
+                                                 (mutual TLS or owner-managed forwarding)
 ```
 
 | Part     | What it does                                                                                                                                                                              | Status                                                                                                                                                                                                   |
@@ -28,7 +28,7 @@ The engine continues when the app closes, so its terminal sessions continue.
 | Tauri IPC    | The web UI and the app core.                                                                                                     | Done      |
 | Local socket | The app core and the engine on the same computer: a Unix socket, or a named pipe on Windows ([Engine process](#engine-process)). | Done (M3) |
 | TCP          | The app core and a remote engine through a local port. The owner supplies secure forwarding.                                     | Done (M6) |
-| WSS          | The app core or a peer engine and a remote engine over a network the owner controls. Both devices authenticate with TLS.         | Planned (M31) |
+| WSS          | The app core or a peer engine and a remote engine over a network the owner controls. Both devices authenticate with TLS.         | Testing (M31) |
 
 Each connection of the app core carries WebSocket frames, on the local socket or over TCP.\
 A text frame holds one JSON message of the protocol.\
@@ -412,10 +412,12 @@ close tab (after a question) / end of the shell ──► the session ends
 
 1. Each registered run can see other runs in its workspace and the registered runs on directly connected engines.\
    The engine MUST NOT publish an ordinary terminal, another engine's roster, a full path, a native conversation ID or a terminal credential.
-2. The connection manager supplies the local daemon with loopback addresses and mail keys through the private local endpoint.\
-   It derives a separate mail key from each saved token.\
+2. The connection manager supplies addresses and credentials to the daemon through the private local endpoint.\
+   For loopback it derives a separate mail key from each saved token.\
+   For direct access it sends the pinned public certificate.\
+   Both endpoints derive the mail key from the TLS session with the exporter label `EXPORTER-vvorkflow-mail-v1`.\
    The engine removes `VVORKFLOW_TOKEN` from the terminal environment.
-3. The local engine connects through the configured local port when a run registers.\
+3. The local engine connects to the configured address when a run registers.\
    The remote listener accepts only the mail protocol at `/mailbox/peers/v1`.\
    The engines use `Noise_NNpsk0_25519_ChaChaPoly_SHA256` with the mail key and the protocol path as the prologue.\
    Both engines MUST authenticate before they exchange run IDs.\
@@ -740,37 +742,40 @@ The web UI has no direct permission to start an external app.
 
 A headless engine on a remote machine is the same process, `vvorkflow-server`, with remote access on.\
 The [owner](core-values.md#decisions) controls network access.\
-The current app takes a local address and a token.\
-The owner provides secure forwarding between the computers, for example through SSH.\
+The owner can select [direct access](#direct-remote-access-m31) with a device certificate.\
+For an existing token connection, the owner provides secure forwarding between the computers, for example through SSH.\
 The app does not start or manage a tunnel.
 
 ```text
+app core ──WSS with mutual TLS──► engine on a selected network interface
 app core ──WebSocket──► 127.0.0.1:7878 ══secure forwarding══► 127.0.0.1:7878 of the remote machine ──► engine
 ```
 
 ### Remote engine
 
 1. Remote access is off by default.\
-   It is on when the environment variable `VVORKFLOW_REMOTE_PORT` has a port from 1024 to 65535.\
-   The engine then listens on `127.0.0.1` at that port, in addition to its local endpoint, and on no other address.
-2. Remote access needs the token in the environment variable `VVORKFLOW_TOKEN`: 32 to 256 characters, each a letter, a digit, `-`, or `_`.\
+   The loopback listener is on when the environment variable `VVORKFLOW_REMOTE_PORT` has a port from 1024 to 65535.\
+   The engine then listens on `127.0.0.1` at that port, in addition to its local endpoint.\
+   The direct listener has a separate setting.
+2. The loopback listener needs the token in the environment variable `VVORKFLOW_TOKEN`: 32 to 256 characters, each a letter, a digit, `-`, or `_`.\
    For example, `openssl rand -base64 32 | tr '+/' '-_' | tr -d '='` makes one.\
    When the port is not correct, or when the token is missing or not correct, the engine writes the message to stderr and stops with exit code 1.\
    Without the port, the engine does not read the token, and it never writes the token to its log.
-3. A remote app client sends the token in the WebSocket handshake, in the header `Authorization: Bearer <token>`.\
+3. An app client on the loopback listener sends the token in the WebSocket handshake, in the header `Authorization: Bearer <token>`.\
    The engine compares it in constant time.\
    When the header is missing or the token is different, the engine refuses the handshake with the HTTP status 401.\
    No app request, including `hello` or `shutdown`, can run before the check.\
    The separate [mail path](#mail-between-engines) uses mutual authentication and accepts no app requests.
-4. A remote client has the limits of a local client ([Engine process](#engine-process), rule 7), and the 32 clients are the clients of both listeners.
+4. A remote client has the limits of a local client ([Engine process](#engine-process), rule 7), and the 32 clients are the clients of all listeners.
 5. A remote client can open and reach only the folders in the projects root, also after a symbolic link (`permissionDenied`).\
    A local client can open each folder of its computer, as in VS Code.
 6. With remote access on, the engine does not stop when no client is connected, because no app can start an engine on another machine: only `shutdown` stops it.
 
 ### Connection manager
 
-1. The connection manager of the app lists the engines: the local engine, and each remote engine that the user added with a name, an address, and a token.
-2. The address is a port on the loopback interface of the app computer: `127.0.0.1`, `[::1]`, or `localhost`, with the port.\
+1. The connection manager of the app lists the engines: the local engine, and each remote engine that the user added with a name, an address, and a device certificate or token.
+2. A direct address starts with `wss://` and contains an IP address and a port.\
+   A token connection uses a port on the loopback interface of the app computer: `127.0.0.1`, `[::1]`, or `localhost`, with the port.\
    The app MUST check each saved address before it reads the token.\
    The client MUST reject a non-loopback address before it opens a plain WebSocket.
 3. The app core keeps each token in the credential store of the system: the Keychain on macOS, the Credential Manager on Windows, and the Secret Service on Linux.\
@@ -810,6 +815,45 @@ vvorkflow MUST NOT open router ports, change firewall rules or require a specifi
 5. Test the workbench and mail on macOS and Windows with no SSH service.\
    Cover unknown and revoked devices, a changed certificate, denied actions, network loss, terminal reattachment and mail retries.\
    Keep the existing SSH test as a compatibility check for external forwarding.
+
+#### How the engine checks permissions
+
+The [setup guide](../README.md#connect-directly-with-device-certificates) shows how to exchange public certificates.\
+`VVORKFLOW_DIRECT_ADDR` selects the listener.\
+The app stores the expected engine certificate in the OS credential store.\
+The local app and daemon share a device identity per OS account.\
+Windows stores it in Credential Manager.\
+macOS and Linux use a private device file in a user-only folder.
+
+During TLS 1.3 setup, each side MUST validate the certificate chain and match the exact peer certificate before it sends WebSocket messages.\
+The address selects the route.\
+The certificate identifies the device.\
+The listener loads the device grants from `trusted.json` and watches its folder for replacements.\
+Each active connection has a reference to its grant.\
+Removing a grant or changing its permissions closes the affected connections.\
+An invalid trust file disables incoming direct access.
+
+The authenticated device is the principal for direct requests.\
+The engine checks the WebSocket path first.\
+The peer mail path requires `mail`.\
+A device with only that permission cannot open the workbench.\
+The agent CLI uses a separate local endpoint and session credentials.\
+The engine MUST NOT accept CLI requests over a direct WebSocket.
+
+For workbench requests, [the permission map](../crates/vvorkflow-server/src/direct/permissions.rs) matches every Rust `Request` variant before dispatch.\
+The JSON file lists grants, with no expressions or shell command rules.\
+A new request variant MUST specify its required permission.\
+For example, `file.write` requires `files.write`, `session.write` requires `terminal`, and `mail.read` and `shutdown` require `admin`.\
+The permissions do not imply one another.\
+The OS checks file access by a shell under the engine user's account.\
+A terminal can use all privileges of that account, including local services.\
+The user handles elevation in the terminal.
+
+Status: testing.\
+The direct client tests cover authentication, permissions, revocation and reattachment to the original terminal.\
+The mail tests use two real shells and retry a delivery over a new connection.\
+The macOS and Windows CI jobs run both tests without an SSH server.\
+A live check between a Mac and a Windows PC remains open.
 
 ## Tools
 
@@ -1093,14 +1137,14 @@ A setting changes each one.
 
 | Subject       | Rule                                                                                                                                                                                                                                                                                                                                                                                                                  | Status                   |
 | ------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------ |
-| Access        | Remote access is off by default. When it is on, the engine listens only on 127.0.0.1 and requires a token. The owner controls secure forwarding. The app authenticates at the WebSocket handshake. Peer mail uses a separate authenticated channel.                                                                                                                                                          | Done for the engine (M6) |
+| Access        | Remote access is off by default. Direct connections use mutual TLS and per-device permissions. The optional loopback listener uses a token for the app and a separate key for mail. The owner controls network exposure. | Testing (M31) |
 | Paths         | A request can reach only the folders that the user opened, and the worktrees of their repositories. The engine reads the folders through directory handles, and runs git only with the git directory that it found when the folder opened. It also reads and writes the workspace files that the user opens, and the state of the workspaces in `.vvorkflow/state/` in the projects root ([Workspaces](#workspaces)). | Done (M9)                |
 | Projects root | The engine also lists the [projects root](#projects-root) and makes new projects in it, through a directory handle. A remote client can open only the projects in it.                                                                                                                                                                                                                                                 | Done                     |
 | Installs      | The app does not run installs for the user.                                                                                                                                                                                                                                                                                                                                                                           | Done                     |
 | Commands      | The app types a command in the terminal, and the user presses Enter. A session has no command of its own: its program is the shell of the user.                                                                                                                                                                                                                                                                       | Done for the engine (M4) |
 | Previews      | The Markdown preview removes HTML and scripts from the document. It blocks remote images by default, and the user can allow them for each document. A link opens outside the app only with `http`, `https`, or `mailto`, and the app core checks it again.                                                                                                                                                            | Done                     |
 | Files         | A request reads and writes only in the open worktrees, through their handles, and never in a `.git` folder; a write also refuses a file with a second name. A write needs the version that the client read. A delete goes to the trash. A file from the file scheme of the app core is only an image or media, and never a document.                                                                                  | Done                     |
-| Sessions      | A session runs as the user that runs the engine. Each client of the engine is the same owner and can use each session. So the token of a remote engine gives a shell as that user: the roots limit the requests for files and the folder where a session starts, not the commands in a shell.                                                                                                                         | Done (M4)                |
+| Sessions      | A session runs as the OS user of the engine. Local owner access, a loopback token or a direct grant for `terminal` gives a shell as that user. The projects root limits file requests and the starting directory of a session. The OS controls shell commands. | Done (M4) |
 | Updates       | The app installs only an update that comes over HTTPS from GitHub Releases, and whose signature the public key in the app verifies. Without that key, the app does not check for updates ([`release.md`](conventions/release.md)).                                                                                                                                                                                    | Done (M8)                |
 
 ## File navigation, search and source control
@@ -1168,7 +1212,7 @@ and [GitLens history navigation](https://help.gitkraken.com/gitlens/gitlens-star
 | M28 Agent files        | Find and edit agent instructions and configuration files in the active workspace.                                                                             | Done    |
 | M29 Agent plugins      | Register ordinary terminal launches with workspace mail through plugins, a shared skill and the CLI.                                                          | Testing |
 | M30 Cross-engine mail  | Discover registered runs on trusted engines and exchange mail across workspaces, including macOS and Windows.                                                | Testing |
-| M31 Direct access      | [Connect directly](#direct-remote-access-m31) over WSS with device authentication and permissions on an owner-managed network.                              | Planned |
+| M31 Direct access      | [Connect directly](#direct-remote-access-m31) over WSS with device authentication and permissions on an owner-managed network.                              | Testing |
 
 ### Settings and agent requirements
 
