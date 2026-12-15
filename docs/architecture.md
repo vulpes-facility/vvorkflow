@@ -371,13 +371,14 @@ close tab (after a question) / end of the shell ──► the session ends
 3. The registration connection owns the mailbox.
    The engine MUST discard its address, pending messages, receipts and temporary files when the launcher disconnects or its terminal ends.
    Switching workspaces or closing the window leaves a live terminal registered.
-   Mail stays in memory on one engine version.
+   Each engine keeps its own runs and inboxes in memory.
    Restarting the engine discards it.
 4. The engine accepts at most 64 pending messages per recipient and 1,024 distinct sends per sender run.
    A message has a body of up to 4,096 UTF-8 bytes and a retry key of 1 to 128 bytes.
    Reusing the key with the same destination and body MUST return the original receipt, even after acknowledgment.
    A conflicting retry MUST fail.
-   A failed delivery does not spend the key.
+   A refusal does not spend the key.\
+   If a remote receipt is missing, the sender MUST keep the original message ID, key, destination and body digest for the retry.
 5. A change from an empty inbox to a nonempty inbox wakes listeners through a watch channel.
    A listener that starts later MUST also see the pending batch.
    A notice has fixed text.
@@ -405,6 +406,29 @@ close tab (after a question) / end of the shell ──► the session ends
    The CLI tracks the exit of its hook's parent with a kernel event on macOS and Linux.\
    Closing the terminal always drops its registrations.\
    If a harness does not forward the terminal environment or allow access to the engine endpoint, the user can still use `msg run`.
+
+### Mail between engines
+
+1. Each registered run can see other runs in its workspace and the registered runs on directly connected engines.\
+   The engine MUST NOT publish an ordinary terminal, another engine's roster, a full path, a native conversation ID or a terminal credential.
+2. The connection manager supplies the local daemon with loopback addresses and mail keys through the private local endpoint.\
+   It derives a separate mail key from each saved token.\
+   The engine removes `VVORKFLOW_TOKEN` from the terminal environment.
+3. The local engine connects through the existing SSH tunnel when a run registers.\
+   The remote listener accepts only the mail protocol at `/mailbox/peers/v1`.\
+   The engines use `Noise_NNpsk0_25519_ChaChaPoly_SHA256` with the mail key and the protocol path as the prologue.\
+   Both engines MUST authenticate before they exchange run IDs.\
+   The connection carries mail in both directions and cannot issue app or terminal commands.
+4. Registration and exit events update the roster.\
+   A new registration, a listener, a list request or a change to the saved engines can retry a failed connection.\
+   The engine MUST NOT poll the network.\
+   When the last local run ends, the outgoing connection closes.\
+   Removing a destination cancels its connection and removes its routes.
+5. The receiving engine MUST check that the sender belongs to the connection and that the recipient is a current local run.\
+   It returns a receipt after it accepts the message.\
+   Until the sender confirms that receipt, the recipient remembers the sender and message IDs even after the user acknowledges the message.\
+   A repeated delivery MUST NOT enqueue the message or send a second notice.\
+   The sender keeps the retry key on its own engine.
 
 ### Profiles
 
@@ -729,10 +753,11 @@ app core ──WebSocket──► 127.0.0.1:7878 ══SSH tunnel══► 127.0
    For example, `openssl rand -base64 32 | tr '+/' '-_' | tr -d '='` makes one.\
    When the port is not correct, or when the token is missing or not correct, the engine writes the message to stderr and stops with exit code 1.\
    Without the port, the engine does not read the token, and it never writes the token to its log.
-3. A remote client sends the token in the WebSocket handshake, in the header `Authorization: Bearer <token>`.\
+3. A remote app client sends the token in the WebSocket handshake, in the header `Authorization: Bearer <token>`.\
    The engine compares it in constant time.\
    When the header is missing or the token is different, the engine refuses the handshake with the HTTP status 401.\
-   So no message, also no `hello` and no `shutdown`, comes before the check.
+   No app request, including `hello` or `shutdown`, can run before the check.\
+   The separate [mail path](#mail-between-engines) uses mutual authentication and accepts no app requests.
 4. A remote client has the limits of a local client ([Engine process](#engine-process), rule 7), and the 32 clients are the clients of both listeners.
 5. A remote client can open and reach only the folders in the projects root, also after a symbolic link (`permissionDenied`).\
    A local client can open each folder of its computer, as in VS Code.
@@ -745,7 +770,7 @@ app core ──WebSocket──► 127.0.0.1:7878 ══SSH tunnel══► 127.0
    The app refuses each other address, because the token and the data go to it with no encryption.
 3. The app core keeps each token in the credential store of the system: the Keychain on macOS, the Credential Manager on Windows, and the Secret Service on Linux.\
    The web UI sends a token once, when the user adds the engine, and never gets it back.
-4. The app connects to one engine at a time.\
+4. The workbench shows one engine at a time.\
    When the user picks another engine, the window starts again on it, so that no state of the last engine stays.
 5. The app does not start, stop, or replace a remote engine.\
    When the protocol version of a remote engine differs, the app shows the error, and the user updates the engine on that machine.
@@ -1090,11 +1115,13 @@ and [GitLens history navigation](https://help.gitkraken.com/gitlens/gitlens-star
 | M27 Agents tab         | Find Claude Code, Codex and Antigravity on the active engine and configure their executable paths and start commands.                                         | Done    |
 | M28 Agent files        | Find and edit agent instructions and configuration files in the active workspace.                                                                             | Done    |
 | M29 Agent plugins      | Register ordinary terminal launches with workspace mail through plugins, a shared skill and the CLI.                                                          | Testing |
-| M30 Cross-engine mail  | Exchange mail between explicitly linked workspaces on different engines, including macOS and Windows.                                                         | Planned |
+| M30 Cross-engine mail  | Discover registered runs on trusted engines and exchange mail across workspaces, including macOS and Windows.                                                | Testing |
 
 ### Settings and agent requirements
 
 M26 through M28 are complete on the development branch and await release.\
+M29 and M30 have automated CLI and engine tests.\
+Manual checks with all three live harnesses and a macOS to Windows connection remain open.\
 Version 0.8.0 includes [workspace mail](#workspace-mail) through the CLI (M25).\
 It does not include the Agents tab.
 
@@ -1112,10 +1139,10 @@ It does not include the Agents tab.
   Ending the run or its terminal MUST remove the registration.\
   Launch from the Agents tab is optional.\
   The existing `msg run` command MUST remain available.
-- **M30** The user MUST explicitly link two different workspaces on different engines before their agents can exchange mail.\
-  For example, an agent in a macOS workspace can send mail to the linked Windows workspace for testing.\
+- **M30** The engine MUST automatically register active mail listeners on [trusted engines](#mail-between-engines) without a workspace invitation.\
+  For example, an agent in a macOS workspace can send mail to a Windows workspace on a registered engine for testing.\
   Matching workspace names, paths or Git remotes MUST NOT grant access.\
-  Removing the link MUST prevent further deliveries.\
+  Removing a saved engine MUST prevent further deliveries through that connection.\
   Delivery MUST preserve run IDs, retry keys, acknowledgments and event notifications.\
   A retry MUST NOT redirect a message to a replacement run.
 

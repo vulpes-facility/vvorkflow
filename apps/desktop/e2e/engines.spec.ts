@@ -31,6 +31,9 @@ test('the engine in the status bar opens the connection manager, and Escape give
   const rows = dialog
     .getByRole('list', { name: 'Engines' })
     .getByRole('listitem')
+  await expect(dialog).toHaveAccessibleDescription(
+    /mail across workspaces on connected engines/,
+  )
   await expect(rows).toHaveCount(2)
   await expect(rows.first()).toContainText('Local engine')
   await expect(rows.first()).toContainText('In use')

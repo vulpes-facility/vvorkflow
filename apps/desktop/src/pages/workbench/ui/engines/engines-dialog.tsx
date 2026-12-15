@@ -67,8 +67,8 @@ export function EnginesDialog({
         <DialogHeader>
           <DialogTitle>Engines</DialogTitle>
           <DialogDescription>
-            The app uses one engine at a time. To use another one, the app
-            starts again.
+            Switching engines restarts the app. Registered agents can exchange
+            mail across workspaces on connected engines.
           </DialogDescription>
         </DialogHeader>
         <ul aria-label="Engines" className="grid gap-1">

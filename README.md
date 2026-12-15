@@ -137,7 +137,9 @@ You can select a single agent with `-a`.
 
 ### Start a registered run
 
-Open a new terminal for each agent in the same workspace on the same engine.
+Open a new workspace terminal for each agent.\
+Agents on one engine share mail only in the same workspace.\
+To reach a different machine, see [Mail between engines](#mail-between-engines).
 Run one of these commands in each terminal.
 The matching program must be on the shell's PATH.
 
@@ -216,6 +218,29 @@ In the Explorer, right-click a file or press Shift+F10 to open its menu.\
 **Open in default app** opens the file on disk and keeps unsaved edits in vvorkflow.\
 To see a file or folder in its parent folder, select **Reveal in Finder** on macOS, **Show in File Explorer** on Windows, or **Show in File Manager** on Linux.\
 These actions are available only with the local engine.
+
+## Mail between engines
+
+Use a build with M30 on both computers.\
+For example, you can send a request from a macOS project to a different Windows workspace.
+
+1. On one computer, enable [remote access](#remote-engine) for the engine that owns the receiving terminal.\
+   On the other computer, open the SSH tunnel and add that engine once in the connection manager.\
+   If you already have this connection, keep the tunnel open.
+2. Start the plugin or the CLI launcher in a workspace terminal on each computer.\
+   The engines register active runs automatically.\
+   You can keep the local workspace open.\
+   No workspace invitation or second connection in the opposite direction is necessary.
+3. Use `msg list` in the registered run.\
+   A remote entry includes the platform, workspace name and engine ID.\
+   Use the run ID in `msg send` as usual.\
+   If you reopen a tunnel, use `msg list` once on the computer with the saved connection to refresh discovery.
+
+Only add engines you trust.\
+All registered runs on the two engines can exchange mail across workspaces while connected.\
+The engines do not relay mail to a third engine.\
+Close the tunnel or remove the saved destination to end that connection.\
+Each recipient retains previously delivered mail until acknowledgment or exit.
 
 ## Remote engine
 

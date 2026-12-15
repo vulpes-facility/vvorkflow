@@ -6,7 +6,11 @@ description: Use for vvorkflow workspace mail between Claude Code, Codex and Ant
 # vvorkflow Mail
 
 Use the current registration only.\
-Peers must be active in the same workspace on the same engine.\
+Local peers share the current workspace.\
+The engine also lists active runs on directly connected trusted engines.\
+Remote entries include the engine ID, platform and workspace name.\
+Use the public run ID to address a message.\
+Do not set up a tunnel, exchange tokens or invite another workspace.\
 If the mailbox is unavailable, tell the user to open a new vvorkflow workspace terminal and run `"$VVORKFLOW_CLI" msg run <agent>` with `claude`, `codex` or `agy`.\
 Do not start a nested agent, change permissions or expose credentials.
 
@@ -48,7 +52,7 @@ Only send or reply within the user's authorization.\
 Never send secrets or automatic replies.
 
 1. For a new send, resolve the peer by its public run ID from `list`.\
-   If several runs match, ask the user to select the ID.\
+   If several runs match, show their platforms, workspaces and run IDs and ask the user to select the ID.\
    Never redirect a failed send to a replacement run.
 2. Use a new key for each logical send or reply.\
    For a retry within this run, reuse the exact key, target and body.\
