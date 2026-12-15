@@ -1,5 +1,5 @@
-//! Lifecycle hooks are short lived. A local CLI process holds the existing
-//! registration socket and exits when the run, terminal or engine ends.
+//! The owner holds the registration socket until the run, terminal or engine
+//! ends. A Codex turn hook can also hold a single background wait.
 use super::*;
 use std::io::{BufRead, BufReader, Read};
 
@@ -126,6 +126,45 @@ pub(super) async fn own(name: &str, id: &str, _parent: &str) -> Result<(), Strin
     Ok(())
 }
 
+async fn codex_turn(native: Uuid, name: &str, input: &Value) -> Result<(), String> {
+    let Some(turn) = input["turn_id"].as_str().and_then(|s| s.parse().ok()) else {
+        return Ok(());
+    };
+    let event = match name {
+        "UserPromptSubmit" => codex::Event::Start,
+        // Rearm only after the CLI reports an empty inbox. Never send the
+        // command, its output, the user prompt or the assistant reply.
+        "PostToolUse"
+            if input["tool_response"].as_str().is_some_and(|output| {
+                output
+                    .lines()
+                    .any(|line| line.trim() == r#"{"remaining":0}"#)
+            }) =>
+        {
+            codex::Event::Rearm
+        }
+        "Stop" | "Interrupt" => codex::Event::Finish,
+        _ => return Ok(()),
+    };
+    let mut ws = request(
+        &Endpoint::of_user()?,
+        Request::Codex {
+            key: env_id("VVORKFLOW_MAILBOX_KEY")?,
+            native,
+            turn,
+            event,
+        },
+    )
+    .await?;
+    if matches!(read(&mut ws).await?, Response::Notice) {
+        println!(
+            "{}",
+            json!({"hookSpecificOutput":{"hookEventName":name,"additionalContext":NOTICE}})
+        );
+    }
+    Ok(())
+}
+
 pub(super) async fn hook(name: &str) -> Result<(), String> {
     if std::env::var_os("VVORKFLOW_MAILBOX_KEY").is_none()
         || std::env::var_os("VVORKFLOW_ACCESS").is_some()
@@ -134,8 +173,19 @@ pub(super) async fn hook(name: &str) -> Result<(), String> {
         return Ok(());
     }
     let agent = agent(name)?;
-    let input: Value =
-        serde_json::from_reader(std::io::stdin().lock().take(1024 * 1024)).map_err(error)?;
+    // A terminal can return large output to PostToolUse. Skip oversized
+    // events without treating truncated JSON as a hook failure.
+    const LIMIT: usize = 1024 * 1024;
+    let mut bytes = Vec::new();
+    std::io::stdin()
+        .lock()
+        .take((LIMIT + 1) as u64)
+        .read_to_end(&mut bytes)
+        .map_err(error)?;
+    if bytes.len() > LIMIT {
+        return Ok(());
+    }
+    let input: Value = serde_json::from_slice(&bytes).map_err(error)?;
     let (event, id) = if agent == Agent::Agy {
         if !input["rootConversationId"].is_null()
             && input["rootConversationId"] != input["conversationId"]
@@ -175,6 +225,11 @@ pub(super) async fn hook(name: &str) -> Result<(), String> {
                     json!({"hookSpecificOutput":{"hookEventName":"SessionStart","additionalContext":notice}})
                 );
             }
+        }
+        Some(event @ ("UserPromptSubmit" | "PostToolUse" | "Stop" | "Interrupt"))
+            if agent == Agent::Codex =>
+        {
+            codex_turn(native, event, &input).await?;
         }
         Some("SessionEnd") => {
             let mut ws = call(Some((agent, native)), None).await?;

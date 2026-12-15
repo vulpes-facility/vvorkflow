@@ -1,6 +1,6 @@
 {
   "name": "vvorkflow-mail",
-  "version": "1.1.2",
+  "version": "1.2.0",
   "description": "Send and receive mail in a vvorkflow workspace terminal.",
   "hooks": {
     "hooks": {
@@ -11,6 +11,55 @@
               "type": "command",
               "command": "/bin/sh -c 'if [ -n \"$VVORKFLOW_MAILBOX_KEY\" ] && [ -n \"$VVORKFLOW_CLI\" ]; then exec \"$VVORKFLOW_CLI\" msg hook codex; fi'",
               "commandWindows": "if ($env:VVORKFLOW_MAILBOX_KEY -and $env:VVORKFLOW_CLI) { & $env:VVORKFLOW_CLI msg hook codex }"
+            }
+          ]
+        }
+      ],
+      "UserPromptSubmit": [
+        {
+          "hooks": [
+            {
+              "type": "command",
+              "command": "/bin/sh -c 'if [ \"$VVORKFLOW_CODEX_TURN\" = 1 ] && [ -n \"$VVORKFLOW_MAILBOX_KEY\" ] && [ -n \"$VVORKFLOW_CLI\" ]; then exec \"$VVORKFLOW_CLI\" msg hook codex; fi'",
+              "commandWindows": "if ($env:VVORKFLOW_CODEX_TURN -eq '1' -and $env:VVORKFLOW_MAILBOX_KEY -and $env:VVORKFLOW_CLI) { & $env:VVORKFLOW_CLI msg hook codex }",
+              "async": true,
+              "timeout": 86400
+            }
+          ]
+        }
+      ],
+      "PostToolUse": [
+        {
+          "matcher": "Bash",
+          "hooks": [
+            {
+              "type": "command",
+              "command": "/bin/sh -c 'if [ \"$VVORKFLOW_CODEX_TURN\" = 1 ] && [ -n \"$VVORKFLOW_MAILBOX_KEY\" ] && [ -n \"$VVORKFLOW_CLI\" ]; then exec \"$VVORKFLOW_CLI\" msg hook codex; fi'",
+              "commandWindows": "if ($env:VVORKFLOW_CODEX_TURN -eq '1' -and $env:VVORKFLOW_MAILBOX_KEY -and $env:VVORKFLOW_CLI) { & $env:VVORKFLOW_CLI msg hook codex }",
+              "async": true,
+              "timeout": 86400
+            }
+          ]
+        }
+      ],
+      "Stop": [
+        {
+          "hooks": [
+            {
+              "type": "command",
+              "command": "/bin/sh -c 'if [ \"$VVORKFLOW_CODEX_TURN\" = 1 ] && [ -n \"$VVORKFLOW_MAILBOX_KEY\" ] && [ -n \"$VVORKFLOW_CLI\" ]; then exec \"$VVORKFLOW_CLI\" msg hook codex; fi'",
+              "commandWindows": "if ($env:VVORKFLOW_CODEX_TURN -eq '1' -and $env:VVORKFLOW_MAILBOX_KEY -and $env:VVORKFLOW_CLI) { & $env:VVORKFLOW_CLI msg hook codex }"
+            }
+          ]
+        }
+      ],
+      "Interrupt": [
+        {
+          "hooks": [
+            {
+              "type": "command",
+              "command": "/bin/sh -c 'if [ \"$VVORKFLOW_CODEX_TURN\" = 1 ] && [ -n \"$VVORKFLOW_MAILBOX_KEY\" ] && [ -n \"$VVORKFLOW_CLI\" ]; then exec \"$VVORKFLOW_CLI\" msg hook codex; fi'",
+              "commandWindows": "if ($env:VVORKFLOW_CODEX_TURN -eq '1' -and $env:VVORKFLOW_MAILBOX_KEY -and $env:VVORKFLOW_CLI) { & $env:VVORKFLOW_CLI msg hook codex }"
             }
           ]
         }
