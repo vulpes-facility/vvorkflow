@@ -1,13 +1,13 @@
 //! Read an immutable snapshot through the engine, including for remote worktrees.
 use base64::Engine as _;
-use tauri::{AppHandle, ipc::Response};
+use tauri::{Manager, Window, ipc::Response};
 use vvorkflow_protocol::{MAX_RANGE, ReadRange};
 
 const LIMIT: u64 = 64 * 1024 * 1024;
 
 #[tauri::command]
 pub(crate) async fn read_document(
-    app: AppHandle,
+    window: Window,
     worktree: String,
     path: String,
 ) -> Result<Response, String> {
@@ -27,9 +27,10 @@ pub(crate) async fn read_document(
         length: MAX_RANGE,
         revision: None,
     };
+    let engine = window.state::<crate::Workbenches>().router(window.label());
     let mut data = Vec::new();
     loop {
-        let part = crate::read_range(&app, read.clone())
+        let part = crate::read_range(engine.clone(), read.clone())
             .await
             .map_err(|error| error.message)?;
         if part.size > LIMIT {

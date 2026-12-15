@@ -119,7 +119,7 @@ async function checkAccess() {
     target: { name: '', address: '' },
     channel: `__CHANNEL__:${channel}`,
   }).catch(String)
-  if (refused !== 'Use a name of 1 to 64 characters.')
+  if (refused !== 'Turn on remote connections on this device first.')
     throw new Error(`pair_device: ${refused}`)
   const expired = await invoke('pairing_decision', {
     id,
@@ -129,8 +129,63 @@ async function checkAccess() {
     throw new Error(`pairing_decision: ${expired}`)
 }
 
+// Each window installs its own IPC stream before writing to its shell.
+// The first window must still receive output after the second attaches.
+async function windows(first) {
+  const label = first ? 'first' : 'second'
+  if (!first && (await invoke('claim_workspace', { key: 'first' })))
+    throw new Error('Duplicate workspace accepted')
+  if (!(await invoke('claim_workspace', { key: label })))
+    throw new Error('Workspace claim failed')
+  let text = ''
+  const output = new Promise((resolve, reject) => {
+    const callback = window.__TAURI_INTERNALS__.transformCallback(
+      ({ message }) => {
+        if (!message) return
+        const bytes = new Uint8Array(message)
+        void invoke('ack', { bytes: bytes.byteLength })
+        if (bytes[0] !== 0) return
+        text += new TextDecoder().decode(bytes.slice(17))
+        if (text.includes(first ? 'second-ok' : 'first-ok'))
+          reject(new Error('Crossed terminal streams'))
+        if (text.includes(label + '-ok')) resolve()
+      },
+    )
+    void invoke('stream', { channel: '__CHANNEL__:' + callback })
+      .then(() => tell(label + '-stream', true))
+      .catch(reject)
+  })
+  await go(label + '-stream')
+  const { id: session } = await request('session.create', {
+    columns: 80,
+    rows: 24,
+    workspace: label,
+  })
+  await request('session.attach', { session })
+  if (first) await invoke('new_window')
+  await tell(label + '-attached', true)
+  await go('second-attached')
+  await request('session.write', {
+    session,
+    data: btoa("printf '%s%s\\n' " + label + ' -ok\r'),
+  })
+  await output
+  await request('session.kill', { session })
+  await tell(label + '-received', true)
+  if (first) {
+    await go('second-received')
+    await request('shutdown', { force: false })
+    await tell('windows-done', true)
+  }
+}
+
 async function main() {
   try {
+    const folders = await invoke('startup_folders')
+    if (folders === null || folders[0]?.endsWith('/windows-check')) {
+      await windows(folders !== null)
+      return
+    }
     await tell('window', {
       screenX,
       screenY,
@@ -140,7 +195,7 @@ async function main() {
       outerHeight,
       devicePixelRatio,
     })
-    const [folder] = await invoke('startup_folders')
+    const [folder] = folders
     // Settings can be the first view to need the local engine.
     await checkAccess()
     const { worktrees } = await request('folder.open', { path: folder })

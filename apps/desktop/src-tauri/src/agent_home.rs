@@ -1,4 +1,4 @@
-use crate::EngineState;
+use crate::{EngineState, Workbenches};
 use tauri::State;
 use vvorkflow_server::agent_tools::{self, Inventory};
 
@@ -10,8 +10,11 @@ fn local(engine: &EngineState) -> Result<(), String> {
 }
 
 #[tauri::command]
-pub async fn agent_home(engine: State<'_, EngineState>) -> Result<Inventory, String> {
-    local(engine.inner())?;
+pub async fn agent_home(
+    window: tauri::Window,
+    views: State<'_, Workbenches>,
+) -> Result<Inventory, String> {
+    local(&views.router(window.label()))?;
     tauri::async_runtime::spawn_blocking(agent_tools::inventory)
         .await
         .map_err(|error| error.to_string())?
@@ -19,10 +22,11 @@ pub async fn agent_home(engine: State<'_, EngineState>) -> Result<Inventory, Str
 
 #[tauri::command]
 pub async fn read_agent_instruction(
-    engine: State<'_, EngineState>,
+    window: tauri::Window,
+    views: State<'_, Workbenches>,
     label: String,
 ) -> Result<String, String> {
-    local(engine.inner())?;
+    local(&views.router(window.label()))?;
     tauri::async_runtime::spawn_blocking(move || agent_tools::read_instruction(&label))
         .await
         .map_err(|error| error.to_string())?

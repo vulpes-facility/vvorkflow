@@ -29,8 +29,7 @@ export interface EngineSource {
   /** Removes a remote engine that the app does not use. */
   remove: (id: string) => Promise<void>
   /**
-   * Picks the engine of the app, `null` for the local engine. The app starts
-   * again on it, so the promise of the app does not resolve.
+   * Reload this window on the selected engine, or locally for `null`.
    */
   pick: (id: string | null) => Promise<void>
 }

@@ -50,6 +50,7 @@ export {
   searchText,
   showFile,
   startupFolders,
+  claimWorkspace,
   unwatchWorktree,
   watchWorktree,
   writeFile,

@@ -10,6 +10,8 @@ fn main() {
             "set_menus",
             "ack",
             "startup_folders",
+            "new_window",
+            "claim_workspace",
             "open_link",
             "external_terminals",
             "open_external_terminal",

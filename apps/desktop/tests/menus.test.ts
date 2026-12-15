@@ -5,6 +5,12 @@ import {
 } from '../src/pages/workbench/model/menus.ts'
 
 const entries: CommandEntry[] = [
+  {
+    id: 'new-window',
+    name: 'New window',
+    shortcut: 'mod+shift+n',
+    run: () => {},
+  },
   { id: 'new-project', name: 'New project…', shortcut: 'mod+n', run: () => {} },
   { id: 'save', name: 'Save', shortcut: 'mod+s' },
   { id: 'close-window', name: 'Close window', run: () => {} },
@@ -31,11 +37,13 @@ describe('the menus of the window', () => {
     ])
     expect(labels('windows')).toEqual(['File', 'Edit', 'View', 'Help'])
     expect(commandIds('macos', 'File')).toEqual([
+      'new-window',
       'new-project',
       'save',
       'close-window',
     ])
     expect(commandIds('windows', 'File')).toEqual([
+      'new-window',
       'new-project',
       'save',
       'settings',

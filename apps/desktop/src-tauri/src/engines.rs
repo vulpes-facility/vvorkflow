@@ -8,7 +8,9 @@ use std::sync::Mutex;
 
 use serde::{Deserialize, Serialize};
 use vvorkflow_protocol::{EngineError, ErrorCode};
-use vvorkflow_server::{Credential, Token, direct_address, validate_certificate};
+use vvorkflow_server::{Credential, Token, access, direct_address, validate_certificate};
+
+pub const PEER: &str = "peer-";
 
 /// The service of the tokens in the credential store.
 const SERVICE: &str = "vvorkflow";
@@ -69,6 +71,7 @@ pub struct Engines {
     list: Mutex<EngineList>,
     secrets: Box<dyn Secrets>,
     pub(crate) mail_sync: tokio::sync::Mutex<()>,
+    pub(crate) change: tokio::sync::Mutex<()>,
 }
 
 fn error(code: ErrorCode, message: String) -> EngineError {
@@ -88,6 +91,7 @@ impl Engines {
             list: Mutex::new(list),
             secrets,
             mail_sync: Default::default(),
+            change: Default::default(),
         }
     }
 
@@ -99,6 +103,34 @@ impl Engines {
 
     pub fn list(&self) -> EngineList {
         self.lock().clone()
+    }
+
+    /// Paired routes are derived from the daemon's grants. They never need
+    /// a second record or a credential-store write on the accepting computer.
+    pub fn catalog(&self) -> EngineList {
+        let mut result = self.list();
+        let peers = access::peers().unwrap_or_default();
+        for peer in peers {
+            let address = format!("wss://{}", peer.address);
+            result.engines.push(RemoteEngine {
+                id: format!("{PEER}{}", peer.id),
+                name: peer.name,
+                address,
+            });
+        }
+        result
+    }
+
+    pub fn find(&self, id: &str) -> Result<RemoteEngine, EngineError> {
+        let list = if id.starts_with(PEER) {
+            self.catalog()
+        } else {
+            self.list()
+        };
+        list.engines
+            .into_iter()
+            .find(|e| e.id == id)
+            .ok_or_else(|| error(ErrorCode::NotFound, format!("No engine has the id {id}.")))
     }
 
     /// Keep the trusted public certificate or the loopback bearer in the
@@ -178,15 +210,10 @@ impl Engines {
     /// engine, or none for the local engine. Refuses an unknown engine
     /// (`notFound`).
     pub fn select(&self, id: Option<&str>) -> Result<(), EngineError> {
-        let mut list = self.lock();
-        if let Some(id) = id
-            && list.engines.iter().all(|engine| engine.id != id)
-        {
-            return Err(error(
-                ErrorCode::NotFound,
-                format!("No engine has the id {id}."),
-            ));
+        if let Some(id) = id {
+            self.find(id)?;
         }
+        let mut list = self.lock();
         let mut next = list.clone();
         next.current = id.map(str::to_owned);
         self.save(&next)?;
@@ -208,6 +235,14 @@ impl Engines {
                 ),
             )
         };
+        if let Some(id) = engine.id.strip_prefix(PEER) {
+            let peer = access::peers()
+                .map_err(missing)?
+                .into_iter()
+                .find(|p| p.id == id && format!("wss://{}", p.address) == address)
+                .ok_or_else(|| missing("This device is no longer paired".into()))?;
+            return Ok((address, Credential::Direct(peer.certificate)));
+        }
         let value = self.secrets.get(&engine.id).map_err(missing)?;
         let auth = if address.starts_with("wss://") {
             let pin = value
@@ -222,11 +257,9 @@ impl Engines {
     }
 
     pub fn current(&self) -> Result<Option<(String, Credential)>, EngineError> {
-        let list = self.lock();
-        list.current
-            .as_ref()
-            .and_then(|id| list.engines.iter().find(|engine| &engine.id == id))
-            .map(|engine| self.target(engine))
+        let id = self.lock().current.clone();
+        id.as_deref()
+            .map(|id| self.target(&self.find(id)?))
             .transpose()
     }
 

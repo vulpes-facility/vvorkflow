@@ -1,0 +1,237 @@
+//! A workbench owns its router, byte acknowledgments, workspace lease and
+//! media listener. Local routers share the daemon, never their stream sinks.
+use crate::{
+    EngineState, MAIN_WEBVIEW, access, browser_error, engine_client, engines::Engines,
+    media_listener, read_range,
+};
+use std::{
+    collections::HashMap,
+    path::PathBuf,
+    sync::{
+        Mutex,
+        atomic::{AtomicU64, Ordering},
+    },
+};
+use tauri::{AppHandle, Manager, Window};
+use vvorkflow_protocol::EngineError;
+
+pub struct Workbench {
+    engine: EngineState,
+    current: Option<String>,
+    workspace: Option<String>,
+    media: Option<media_listener::MediaListener>,
+}
+
+impl Workbench {
+    pub fn new(engine: EngineState, current: Option<String>) -> Result<Self, EngineError> {
+        let media = if cfg!(target_os = "linux") {
+            let router = engine.clone();
+            Some(
+                media_listener::start(move |read| read_range(router.clone(), read))
+                    .map_err(|e| browser_error(e.to_string()))?,
+            )
+        } else {
+            None
+        };
+        Ok(Self {
+            engine,
+            current,
+            media,
+            workspace: None,
+        })
+    }
+}
+
+pub struct Workbenches {
+    views: Mutex<HashMap<String, Workbench>>,
+    next: AtomicU64,
+    pub settings: PathBuf,
+}
+
+impl Workbenches {
+    pub fn new(settings: PathBuf) -> Self {
+        Self {
+            views: Mutex::default(),
+            next: AtomicU64::new(1),
+            settings,
+        }
+    }
+
+    pub fn router(&self, label: &str) -> EngineState {
+        self.views
+            .lock()
+            .unwrap()
+            .get(label)
+            .ok_or_else(closed)?
+            .engine
+            .clone()
+    }
+    pub fn current(&self, label: &str) -> Option<String> {
+        self.views
+            .lock()
+            .unwrap()
+            .get(label)
+            .and_then(|v| v.current.clone())
+    }
+    pub fn media(&self, label: &str) -> Option<String> {
+        self.views
+            .lock()
+            .unwrap()
+            .get(label)
+            .and_then(|v| v.media.as_ref().map(|m| m.base.clone()))
+    }
+    pub fn contains(&self, label: &str) -> bool {
+        self.views.lock().unwrap().contains_key(label)
+    }
+    pub fn in_use(&self, id: &str) -> bool {
+        self.views
+            .lock()
+            .unwrap()
+            .values()
+            .any(|v| v.current.as_deref() == Some(id))
+    }
+    pub fn multiple(&self) -> bool {
+        self.views.lock().unwrap().len() > 1
+    }
+    // Leave the view open so the user can still copy unsaved text. Do not
+    // send an outstanding operation for a remote file to the local engine.
+    pub fn disconnect(&self) {
+        for view in self
+            .views
+            .lock()
+            .unwrap()
+            .values_mut()
+            .filter(|v| v.current.is_some())
+        {
+            view.engine = Err(browser_error(
+                "Remote connections are off. Return to the local engine or reconnect.".into(),
+            ));
+            view.media = None;
+        }
+    }
+
+    pub fn replace(&self, label: &str, view: Workbench) -> Result<(), EngineError> {
+        let mut views = self.views.lock().unwrap();
+        *views.get_mut(label).ok_or_else(closed)? = view;
+        Ok(())
+    }
+
+    fn claim(&self, label: &str, key: Option<String>) -> Result<Option<String>, EngineError> {
+        let mut views = self.views.lock().unwrap();
+        let current = &views.get(label).ok_or_else(closed)?.current;
+        if key.is_some()
+            && let Some((other, _)) = views.iter().find(|(id, view)| {
+                id.as_str() != label && &view.current == current && view.workspace == key
+            })
+        {
+            return Ok(Some(other.clone()));
+        }
+        views.get_mut(label).unwrap().workspace = key;
+        Ok(None)
+    }
+
+    pub fn remove(&self, label: &str) {
+        self.views.lock().unwrap().remove(label);
+    }
+}
+
+fn closed() -> EngineError {
+    browser_error("The workspace window closed.".into())
+}
+
+pub fn open(app: &AppHandle, main: bool) -> Result<(), EngineError> {
+    let views = app.state::<Workbenches>();
+    let engines = app.state::<Engines>();
+    let mut config = app
+        .config()
+        .app
+        .windows
+        .iter()
+        .find(|w| w.label == MAIN_WEBVIEW)
+        .cloned()
+        .ok_or_else(closed)?;
+    if !main {
+        config.label = format!("workbench-{}", views.next.fetch_add(1, Ordering::Relaxed));
+    }
+    let label = config.label.clone();
+    let selected = main && vvorkflow_server::access::configured(&views.settings);
+    let current = if selected {
+        engines.list().current
+    } else {
+        None
+    };
+    let target = if selected {
+        engines.current()
+    } else {
+        Ok(None)
+    };
+    let engine = target.and_then(|t| engine_client(t, views.settings.clone()));
+    let view = Workbench::new(engine, current)?;
+    views.views.lock().unwrap().insert(label.clone(), view);
+    let result = tauri::WebviewWindowBuilder::from_config(app, &config)
+        .and_then(|b| b.enable_clipboard_access().build());
+    if let Err(error) = result {
+        views.remove(&label);
+        return Err(browser_error(error.to_string()));
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn new_window(app: AppHandle) -> Result<(), EngineError> {
+    open(&app, false)
+}
+
+#[tauri::command]
+pub fn claim_workspace(window: Window, key: Option<String>) -> Result<bool, EngineError> {
+    let views = window.state::<Workbenches>();
+    if let Some(other) = views.claim(window.label(), key)? {
+        let target = window.get_window(&other).ok_or_else(closed)?;
+        let _ = target.unminimize();
+        target
+            .set_focus()
+            .map_err(|err| browser_error(err.to_string()))?;
+        return Ok(false);
+    }
+    Ok(true)
+}
+
+pub fn destroyed(window: &Window) {
+    window.state::<Workbenches>().remove(window.label());
+    window.state::<access::Pairing>().close(window.label());
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn only_one_window_can_write_a_workspace_on_each_engine() {
+        let views = Workbenches::new(PathBuf::new());
+        for (label, current) in [
+            ("main", None),
+            ("workbench-1", None),
+            ("workbench-2", Some("peer".into())),
+        ] {
+            views.views.lock().unwrap().insert(
+                label.to_owned(),
+                Workbench {
+                    current,
+                    engine: Err(closed()),
+                    workspace: None,
+                    media: None,
+                },
+            );
+        }
+        let key = || Some("work".to_string());
+        assert_eq!(views.claim("main", key()).unwrap(), None);
+        assert_eq!(
+            views.claim("workbench-1", key()).unwrap(),
+            Some("main".into())
+        );
+        assert_eq!(views.claim("workbench-2", key()).unwrap(), None);
+        views.remove("main");
+        assert_eq!(views.claim("workbench-1", key()).unwrap(), None);
+        assert!(views.claim("main", key()).is_err());
+        assert!(views.router("browser-main").is_err());
+    }
+}

@@ -346,6 +346,22 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
       listFiles && (() => setPalette('files')),
       'mod+p',
     ),
+    ...command(
+      'new-window',
+      'New window',
+      windowControls
+        ? () => {
+            void windowControls
+              .newWindow()
+              .catch((error: unknown) =>
+                setActionError(
+                  error instanceof Error ? error.message : String(error),
+                ),
+              )
+          }
+        : undefined,
+      'mod+shift+n',
+    ),
     ...command('new-project', 'New project…', onNewProject, 'mod+n'),
     ...command('open-folder', 'Open folder…', onOpenFolder, 'mod+o'),
     ...command('open-workspace', 'Open workspace…', onOpenWorkspace),
@@ -455,7 +471,11 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
   const menusKey = JSON.stringify(menus)
   const menuBarSource = props.menuBar
   useEffect(() => {
-    if (menuBarSource) menuBarSource.set(JSON.parse(menusKey))
+    if (!menuBarSource) return
+    const update = () => menuBarSource.set(JSON.parse(menusKey))
+    update()
+    window.addEventListener('focus', update)
+    return () => window.removeEventListener('focus', update)
   }, [menuBarSource, menusKey])
   useEffect(
     () => menuBarSource?.subscribe(runCommand),

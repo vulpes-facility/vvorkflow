@@ -6,7 +6,7 @@ use tauri::State;
 use tauri_plugin_opener::{open_path, reveal_item_in_dir};
 use vvorkflow_protocol::{EngineError, EntryKind, ErrorCode, Request, ResolveEntry, ResolvedEntry};
 
-use crate::EngineState;
+use crate::Workbenches;
 
 #[derive(serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -24,11 +24,12 @@ fn failed(message: String) -> EngineError {
 
 #[tauri::command]
 pub(crate) async fn open_external_entry(
-    engine: State<'_, EngineState>,
+    window: tauri::Window,
+    views: State<'_, Workbenches>,
     entry: ResolveEntry,
     action: Action,
 ) -> Result<(), EngineError> {
-    let router = engine.inner().as_ref().map_err(Clone::clone)?;
+    let router = views.router(window.label())?;
     // Never interpret an answer from another computer as a local path.
     if !router.is_local() {
         return Err(EngineError {
