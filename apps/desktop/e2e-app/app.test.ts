@@ -673,7 +673,8 @@ test(
         ).type(`127.0.0.1:${port}`)
         await (await session.wait('input[type="password"]')).type(token)
         const add = await until(
-          () => session.findText('button[type="submit"]', 'Add'),
+          () =>
+            session.findText('[role="dialog"] button[type="submit"]', 'Add'),
           'the Add button shows',
         )
         await add.click()
