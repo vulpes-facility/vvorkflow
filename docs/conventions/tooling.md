@@ -41,7 +41,11 @@ This file gives only the rules that are different from that plugin, or that it d
     `pnpm --filter @vvorkflow/desktop bundle` adds `src-tauri/tauri.bundle.json`, which puts the binary in the installer as a sidecar.\
     The sidecar is only in that file, because `tauri-build` copies each sidecar at each build of the app, also for the lint.\
     The script builds only for the host: it stops when Tauri builds for another target, and `tauri build --target` is not supported.
-14. The `lint` and `test` scripts of `apps/desktop` check the whole Cargo workspace, and `apps/desktop/turbo.json` adds `crates/**` to their inputs.
+14. The `lint` and `test` scripts of `apps/desktop` check the whole Cargo workspace.\
+    `apps/desktop/turbo.json` MUST include `crates/**`, the mail plugin and its two marketplace files in both tasks.
+    The Rust compiler embeds these files in the engine.\
+    When a mail plugin file changes, increase the version in each affected agent manifest.
+    A change to the shared skill requires a new version for all three agents.
 15. Check a change of the engine in the real app.\
     Run `pnpm --filter @vvorkflow/desktop tauri build --debug --no-bundle`, then `target/debug/vvorkflow-desktop <folder>`: each folder of the command line opens at start.\
     The build also makes `target/debug/vvorkflow-server`, and the app starts it as the engine process, which continues after the app closes.\

@@ -13,6 +13,22 @@ class SelectTests(unittest.TestCase):
         event.update(changes={"base": {}}, pull_request={"base": {"sha": "0" * 40}})
         self.assertEqual(ci.plan(event, True, ""), "full")
 
+    @patch("ci_plan.git", return_value='{"version":"1.1.2"}')
+    @patch("ci_plan.Path.read_text", return_value='{"version":"1.1.10"}')
+    def test_mail_changes_invalidate_the_affected_agent_caches(self, read, git):
+        root = "plugins/vvorkflow-mail/"
+        ci.mail_versions({root + "skills/vvorkflow-mail/SKILL.md"}, "before")
+        self.assertEqual(git.call_count, 3)
+        git.reset_mock()
+        ci.mail_versions({root + "monitors/monitors.json", "README.md"}, "before")
+        git.assert_called_once_with("show", "before:" + root + ".claude-plugin/plugin.json")
+        for version in ("1.1.2", "1.0.9", "1.1.03"):
+            read.return_value = json.dumps({"version": version})
+            with self.assertRaisesRegex(ValueError, "codex"):
+                ci.mail_versions({root + ".codex-plugin/plugin.json"}, "before")
+        with self.assertRaisesRegex(ValueError, "antigravity"):
+            ci.mail_versions({root + "hooks.json"}, "before")
+
     def test_select_by_scope(self):
         engine = {"crates/vvorkflow-engine/src/session.rs"}
         self.assertEqual(ci.select(engine, "", True), "native")
