@@ -14,6 +14,34 @@
   min-height: 100%;
 }
 
-[data-diff-host] .cm-mergeViewEditor + .cm-mergeViewEditor {
-  border-left: var(--vv-hairline-w) solid var(--hairline);
+/* The hit area stays clear of the scrollbar and the change gutter. */
+[data-diff-host] .diff-divider {
+  flex: 0 0 var(--vv-space-3);
+  cursor: col-resize;
+  touch-action: none;
+  user-select: none;
+  background: linear-gradient(var(--hairline), var(--hairline)) center /
+    var(--vv-hairline-w) 100% no-repeat;
+}
+
+[data-diff-host] .diff-divider::before {
+  content: '';
+  display: block;
+  position: sticky;
+  top: calc(50% - var(--vv-space-3));
+  margin-inline: auto;
+  width: var(--vv-space-1);
+  height: var(--vv-row-h);
+  border-radius: var(--vv-space-1);
+  background: var(--grip);
+}
+
+[data-diff-host] .diff-divider:is(:hover, [data-dragging], :focus-visible) {
+  background-image: linear-gradient(var(--indicator), var(--indicator));
+  background-size: var(--vv-focus-w) 100%;
+}
+
+[data-diff-host] .diff-divider:focus-visible {
+  outline: var(--vv-focus-w) solid var(--ring);
+  outline-offset: calc(-1 * var(--vv-focus-w));
 }

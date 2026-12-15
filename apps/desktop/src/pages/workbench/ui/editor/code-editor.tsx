@@ -1,3 +1,6 @@
+import { changedLines } from './changed-lines'
+import { LineHistory } from '../source-control/history'
+import type { Attribution } from '@/shared/api'
 import { TabActions, isMarkdown } from '../../model/tab-actions'
 import { lineBlame, type BlameTarget } from './line-blame'
 import { ChangesContext } from '../../model/changes'
@@ -49,6 +52,7 @@ export interface EditorHandle {
 
 /** The props of the code editor. */
 export interface CodeEditorProps {
+  location?: Pick<BlameTarget, 'panel' | 'worktree'>
   blame?: BlameTarget
   language?: string
   documentId?: string
@@ -99,6 +103,7 @@ export const editorHint =
  * - A new `text` from the disk never discards unsaved edits (see `version`).
  */
 export function CodeEditor({
+  location,
   blame,
   path,
   text,
@@ -113,10 +118,12 @@ export function CodeEditor({
   onSave,
   ref,
 }: CodeEditorProps) {
+  const [navigationSlot] = useState(() => new Compartment())
   const [blameSlot] = useState(() => new Compartment())
   const { git, panel, worktree } = blame ?? {}
   const changes = useContext(ChangesContext)
-  const { documents } = useContext(TabActions)
+  const { documents, openChanges, review, navigation } = useContext(TabActions)
+  const [note, inspect] = useState<Attribution>()
   const initialMemory = useRef(memory)
   const host = useRef<HTMLDivElement>(null)
   const hint = useId()
@@ -172,6 +179,7 @@ export function CodeEditor({
       state: EditorState.create({
         doc: current.document(),
         extensions: [
+          navigationSlot.of([]),
           blameSlot.of([]),
           editorExtensions(parts, first.platform, hooks.current, {
             separator: current.separator,
@@ -219,20 +227,79 @@ export function CodeEditor({
       created.destroy()
       view.current = null
     }
-  }, [documents, documentId, blameSlot])
+  }, [documents, documentId, blameSlot, navigationSlot])
+
+  const tree = location?.worktree
+  const tab = location?.panel
+  useEffect(() => {
+    const target = view.current
+    if (!navigation || !tab || !tree || !target) return
+    const visit = (jump: boolean) => {
+      if (!tab.isActive) return
+      const { doc, selection } = target.state
+      const head = selection.main.head
+      const line = doc.lineAt(head)
+      navigation.visit(
+        { worktree: tree, path, line: line.number, column: head - line.from },
+        jump,
+      )
+    }
+    const active = tab.onDidActiveChange((e) => {
+      if (e.isActive) visit(false)
+    })
+    target.dispatch({
+      effects: navigationSlot.reconfigure(
+        EditorView.updateListener.of((u) => {
+          if (u.selectionSet || (u.focusChanged && u.view.hasFocus)) {
+            const prev = u.startState.doc.lineAt(
+              u.startState.selection.main.head,
+            )
+            const next = u.state.doc.lineAt(u.state.selection.main.head)
+            visit(
+              u.selectionSet &&
+                !u.docChanged &&
+                (Math.abs(prev.number - next.number) > 1 ||
+                  u.transactions.some(
+                    (tr) =>
+                      !tr.isUserEvent('select') ||
+                      tr.isUserEvent('select.pointer'),
+                  )),
+            )
+          }
+        }),
+      ),
+    })
+    visit(false)
+    return () => active.dispose()
+  }, [navigationSlot, navigation, tab, tree, path, documents, documentId])
 
   useEffect(() => {
     const target = view.current
     if (!target) return
     const plugin =
       git && panel && worktree
-        ? lineBlame({ git, panel, worktree }, path, changes, () => ({
-            version: latest.current.version,
-            contents: session.current.draft(target)?.text,
-          }))
+        ? [
+            changedLines({ git, panel, worktree }, path, changes, () =>
+              openChanges?.(worktree, path),
+            ),
+            lineBlame({ git, panel, worktree }, path, changes, inspect, () => ({
+              version: latest.current.version,
+              contents: session.current.draft(target)?.text,
+            })),
+          ]
         : []
     target.dispatch({ effects: blameSlot.reconfigure(plugin) })
-  }, [blameSlot, git, panel, worktree, path, changes, documents, documentId])
+  }, [
+    blameSlot,
+    git,
+    panel,
+    worktree,
+    path,
+    changes,
+    openChanges,
+    documents,
+    documentId,
+  ])
 
   // The platform changes the keys. The content, the selection, and the history stay.
   useEffect(() => {
@@ -288,6 +355,16 @@ export function CodeEditor({
   return (
     <div className="h-full min-h-0 bg-editor">
       <div ref={host} className="h-full" />
+      {note && git && worktree && review && (
+        <LineHistory
+          tree={worktree}
+          source={git}
+          note={note}
+          open={review}
+          close={() => inspect(undefined)}
+          path={path}
+        />
+      )}
       <p id={hint} hidden>
         {editorHint}
       </p>

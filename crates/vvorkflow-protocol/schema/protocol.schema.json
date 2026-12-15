@@ -22,6 +22,14 @@
             "type": "string"
           }
         },
+        "original": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "path": {
+          "type": "string"
+        },
         "summary": {
           "type": "string"
         },
@@ -31,6 +39,8 @@
         }
       },
       "required": [
+        "original",
+        "path",
         "author",
         "time",
         "commit",
@@ -464,6 +474,15 @@
         "commit": {
           "type": "string"
         },
+        "parents": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "refs": {
+          "type": "string"
+        },
         "summary": {
           "type": "string"
         },
@@ -473,6 +492,8 @@
         }
       },
       "required": [
+        "parents",
+        "refs",
         "commit",
         "author",
         "time",
@@ -482,6 +503,12 @@
     "git_commit_files": {
       "type": "object",
       "properties": {
+        "base": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "commit": {
           "type": "string"
         },
@@ -492,6 +519,43 @@
       "required": [
         "worktree",
         "commit"
+      ]
+    },
+    "git_history": {
+      "type": "object",
+      "properties": {
+        "commit": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "graph": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "line": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint32",
+          "minimum": 0
+        },
+        "path": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "worktree": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "worktree"
       ]
     },
     "git_patch": {
@@ -589,6 +653,18 @@
         },
         "expected": {
           "type": "string"
+        },
+        "rows": {
+          "description": "Zero-based rows in the reviewed patch. Omit for whole-file operations.",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "integer",
+            "format": "uint32",
+            "minimum": 0
+          }
         },
         "value": {
           "description": "One path or a commit message.",
@@ -707,9 +783,13 @@
       "properties": {
         "patch": {
           "type": "string"
+        },
+        "revision": {
+          "type": "string"
         }
       },
       "required": [
+        "revision",
         "patch"
       ]
     },
@@ -1241,6 +1321,18 @@
                 "expected": {
                   "type": "string"
                 },
+                "rows": {
+                  "description": "Zero-based rows in the reviewed patch. Omit for whole-file operations.",
+                  "type": [
+                    "array",
+                    "null"
+                  ],
+                  "items": {
+                    "type": "integer",
+                    "format": "uint32",
+                    "minimum": 0
+                  }
+                },
                 "value": {
                   "description": "One path or a commit message.",
                   "type": "string"
@@ -1302,11 +1394,35 @@
               "const": "git.history"
             },
             "params": {
-              "description": "Names an open worktree.",
               "type": "object",
               "properties": {
+                "commit": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "graph": {
+                  "type": [
+                    "boolean",
+                    "null"
+                  ]
+                },
+                "line": {
+                  "type": [
+                    "integer",
+                    "null"
+                  ],
+                  "format": "uint32",
+                  "minimum": 0
+                },
+                "path": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
                 "worktree": {
-                  "description": "The absolute path of the worktree, as `folder.open` answered it.",
                   "type": "string"
                 }
               },
@@ -1330,6 +1446,12 @@
             "params": {
               "type": "object",
               "properties": {
+                "base": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
                 "commit": {
                   "type": "string"
                 },
@@ -1881,6 +2003,43 @@
             "method": {
               "type": "string",
               "const": "entry.rename"
+            },
+            "params": {
+              "description": "Gives a file, a folder, or a symbolic link a new path in its worktree.",
+              "type": "object",
+              "properties": {
+                "from": {
+                  "description": "The entry, relative to the worktree.",
+                  "type": "string"
+                },
+                "to": {
+                  "description": "The new path, relative to the worktree.",
+                  "type": "string"
+                },
+                "worktree": {
+                  "description": "The absolute path of the worktree, as `folder.open` answered it.",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "worktree",
+                "from",
+                "to"
+              ]
+            }
+          },
+          "required": [
+            "method",
+            "params"
+          ]
+        },
+        {
+          "description": "Copies an entry to a new path inside one worktree.",
+          "type": "object",
+          "properties": {
+            "method": {
+              "type": "string",
+              "const": "entry.copy"
             },
             "params": {
               "description": "Gives a file, a folder, or a symbolic link a new path in its worktree.",
@@ -2835,6 +2994,7 @@
     "read_status",
     "git_state",
     "git_update",
+    "git_history",
     "git_patch",
     "git_snapshot",
     "git_commit_files",
@@ -2876,5 +3036,5 @@
     "save_workspace_state",
     "engine_error"
   ],
-  "x-protocol-version": 10
+  "x-protocol-version": 11
 }

@@ -329,6 +329,16 @@ export function sampleSource(
         const { entries, name } = place(path, relative)
         entries.push(folder(`${path}/${relative}`, name, []))
       }),
+    copyEntry: (path, from, to) =>
+      change(() => {
+        const { parent, name } = split(from)
+        const original = entriesOf(path, parent)?.find(
+          (item) => item.name === name,
+        )
+        if (!original) throw new Error('The source no longer exists.')
+        const dest = place(path, to)
+        dest.entries.push({ ...structuredClone(original), name: dest.name })
+      }),
     renameEntry: (path, from, to) =>
       change(() => {
         const { entries, name } = place(path, to)

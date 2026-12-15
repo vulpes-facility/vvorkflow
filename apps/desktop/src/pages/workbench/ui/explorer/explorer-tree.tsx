@@ -1,4 +1,4 @@
-import { localKey } from '../../model/command-input'
+import { commandKey, localKey } from '../../model/command-input'
 import {
   ChevronRight,
   File,
@@ -18,6 +18,7 @@ import {
   ContextMenuTrigger,
 } from '@/shared/ui'
 import {
+  canTransfer,
   gitStatusNames,
   placeOf,
   survivingRow,
@@ -50,6 +51,10 @@ interface ExplorerTreeProps {
 export interface RowActions {
   newFile?: (place: RowPlace) => void
   newFolder?: (place: RowPlace) => void
+  copied?: RowPlace
+  copy?: (place: RowPlace) => void
+  paste?: (place: RowPlace) => void
+  move?: (from: RowPlace, to: RowPlace) => void
   rename?: (place: RowPlace) => void
   trash?: (place: RowPlace) => void
   openInApp?: (place: RowPlace) => void
@@ -141,7 +146,56 @@ export function ExplorerTree({
     else if (node.expandable) toggle(node.id)
   }
 
+  const drag = useRef<
+    | { from: RowPlace; id: number; x: number; y: number; active: boolean }
+    | undefined
+  >(undefined)
+  const [hover, highlight] = useState<string>()
+  function destination(event: React.PointerEvent) {
+    const id = document
+      .elementFromPoint(event.clientX, event.clientY)
+      ?.closest<HTMLElement>('[role=treeitem]')?.dataset.nodeId
+    const row = rows.find((item) => item.node.id === id)
+    const to = row && placeOf(row.node)
+    const start = drag.current
+    if (row && start && to && canTransfer(start.from, to, true))
+      return { id, to }
+  }
   function onKeyDown(event: React.KeyboardEvent) {
+    if (event.key === 'Escape' && drag.current) {
+      drag.current = undefined
+      highlight(undefined)
+      return
+    }
+    if (
+      event.target instanceof HTMLElement &&
+      event.target.matches('[role=treeitem]') &&
+      commandKey(event.nativeEvent) &&
+      !event.altKey &&
+      !event.shiftKey &&
+      (platform === 'macos'
+        ? event.metaKey && !event.ctrlKey
+        : event.ctrlKey && !event.metaKey)
+    ) {
+      const id = event.target.dataset.nodeId
+      const row = rows.find((item) => item.node.id === id)
+      const place = row && placeOf(row.node)
+      if (place && event.code === 'KeyC' && place.path && actions.copy) {
+        event.preventDefault()
+        actions.copy(place)
+      }
+      if (
+        place &&
+        event.code === 'KeyV' &&
+        actions.paste &&
+        actions.copied &&
+        canTransfer(actions.copied, place, false)
+      ) {
+        event.preventDefault()
+        actions.paste(place)
+      }
+      return
+    }
     if (
       !localKey(event.nativeEvent, event.key === 'F10') ||
       !(event.target instanceof Element) ||
@@ -225,6 +279,40 @@ export function ExplorerTree({
       role="tree"
       aria-label={label}
       onKeyDown={onKeyDown}
+      onPointerMove={(event) => {
+        const start = drag.current
+        if (!start || event.pointerId !== start.id || !(event.buttons & 1))
+          return
+        if (
+          !start.active &&
+          Math.hypot(event.clientX - start.x, event.clientY - start.y) > 6
+        ) {
+          event.currentTarget.setPointerCapture(event.pointerId)
+          start.active = true
+        }
+        if (start.active) highlight(destination(event)?.id)
+      }}
+      onPointerUp={(event) => {
+        const start = drag.current
+        const end = destination(event)
+        drag.current = undefined
+        highlight(undefined)
+        if (
+          start?.active &&
+          end &&
+          event.pointerId === start.id &&
+          event.button === 0
+        )
+          actions.move?.(start.from, end.to)
+      }}
+      onLostPointerCapture={() => {
+        drag.current = undefined
+        highlight(undefined)
+      }}
+      onPointerCancel={() => {
+        drag.current = undefined
+        highlight(undefined)
+      }}
       className="py-1 select-none"
     >
       {rows.map(({ node, level, position, siblings }) => {
@@ -239,6 +327,29 @@ export function ExplorerTree({
               else items.current.delete(node.id)
             }}
             role="treeitem"
+            onPointerDown={(event) => {
+              drag.current = undefined
+              const from = placeOf(node)
+              if (
+                actions.move &&
+                from?.path &&
+                event.isPrimary &&
+                event.pointerType === 'mouse' &&
+                event.button === 0 &&
+                !event.ctrlKey &&
+                !event.metaKey &&
+                !event.altKey &&
+                !event.shiftKey
+              ) {
+                drag.current = {
+                  from,
+                  id: event.pointerId,
+                  x: event.clientX,
+                  y: event.clientY,
+                  active: false,
+                }
+              }
+            }}
             data-node-id={node.id}
             aria-level={level}
             aria-setsize={siblings}
@@ -259,7 +370,10 @@ export function ExplorerTree({
                   focusedItem.current = null
               })
             }}
-            className="outline-none"
+            className={cn(
+              'outline-none',
+              hover === node.id && 'bg-hover ring-1 ring-ring ring-inset',
+            )}
           >
             <Row
               node={node}
@@ -279,6 +393,7 @@ export function ExplorerTree({
   if (
     !actions.newFile &&
     !actions.newFolder &&
+    !actions.copy &&
     !actions.rename &&
     !actions.trash &&
     !actions.openInApp &&
@@ -334,6 +449,19 @@ export function ExplorerTree({
           </ContextMenuItem>
         )}
         {canMake && canChange && <ContextMenuSeparator />}
+        {place && place.path && actions.copy && (
+          <ContextMenuItem onClick={() => actions.copy?.(place)}>
+            Copy
+          </ContextMenuItem>
+        )}
+        {place &&
+          actions.copied &&
+          actions.paste &&
+          canTransfer(actions.copied, place, false) && (
+            <ContextMenuItem onClick={() => actions.paste?.(place)}>
+              Paste…
+            </ContextMenuItem>
+          )}
         {canChange && actions.rename && (
           <ContextMenuItem onClick={() => actions.rename?.(place)}>
             Rename…

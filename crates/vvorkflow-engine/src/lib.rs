@@ -221,7 +221,7 @@ impl Engine {
             }
             Request::ListDirectory(ListDirectory { worktree, .. })
             | Request::GitState(WorktreeRef { worktree })
-            | Request::GitHistory(WorktreeRef { worktree })
+            | Request::GitHistory(vvorkflow_protocol::GitHistory { worktree, .. })
             | Request::GitCommitFiles(vvorkflow_protocol::GitCommitFiles { worktree, .. })
             | Request::GitSnapshot(vvorkflow_protocol::GitSnapshot { worktree, .. })
             | Request::GitUpdate(vvorkflow_protocol::GitUpdate { worktree, .. })
@@ -233,6 +233,7 @@ impl Engine {
             | Request::ShowFile(ShowFile { worktree, .. })
             | Request::ReadRange(ReadRange { worktree, .. })
             | Request::CreateDirectory(CreateDirectory { worktree, .. })
+            | Request::CopyEntry(RenameEntry { worktree, .. })
             | Request::RenameEntry(RenameEntry { worktree, .. })
             | Request::DeleteEntry(DeleteEntry { worktree, .. })
             | Request::ReplaceMatches(vvorkflow_protocol::ReplaceMatches {
@@ -317,7 +318,7 @@ impl Engine {
                 Response::Done(Done {})
             }
             Request::GitPatch(patch) => Response::Patch(self.git_patch(patch)?),
-            Request::GitHistory(tree) => Response::History(self.git_history(&tree.worktree)?),
+            Request::GitHistory(tree) => Response::History(self.git_history(tree)?),
             Request::GitCommitFiles(files) => Response::Files(self.git_commit_files(files)?),
             Request::GitSnapshot(snapshot) => Response::Text(self.git_snapshot(snapshot)?),
             Request::GitBlame(blame) => Response::Blame(self.git_blame(blame)?),
@@ -338,6 +339,10 @@ impl Engine {
             Request::SearchText(search) => Response::Search(self.search_text(search)?),
             Request::CreateDirectory(create) => {
                 self.create_directory(create)?;
+                Response::Done(Done {})
+            }
+            Request::CopyEntry(copy) => {
+                self.copy_entry(copy)?;
                 Response::Done(Done {})
             }
             Request::RenameEntry(rename) => {
@@ -1102,6 +1107,20 @@ impl Engine {
         let _changes = self.changes();
         root.check_entry(path, shown)?;
         entries::create_directory(&root.dir, path, shown)
+    }
+
+    /// Copy a file or folder inside one worktree, without replacing a destination.
+    pub fn copy_entry(&self, request: RenameEntry) -> Result<(), EngineError> {
+        let root = self.root(&request.worktree)?;
+        let from = files::file_path(&request.from)?;
+        let to = files::file_path(&request.to)?;
+        let _changes = self.changes();
+        for (path, shown) in [(from, &request.from), (to, &request.to)] {
+            root.protect_worktrees(path)?;
+            files::refuse_git_name(path, shown)?;
+            files::refuse_git(&root.dir, path, shown)?;
+        }
+        entries::copy(&root.dir, &root.path, from, to)
     }
 
     /// Gives a file, a folder, or a symbolic link of an opened worktree a new

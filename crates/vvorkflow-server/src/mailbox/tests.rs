@@ -1,0 +1,162 @@
+use super::*;
+
+fn send(id: Uuid, key: &str) -> Command {
+    Command::Send {
+        target: Target::Agent(id),
+        key: key.into(),
+        body: "private body".into(),
+    }
+}
+
+fn data(mail: &Mail, access: Uuid, command: Command) -> Value {
+    let Answer::Once(v) = mail.call(access, None, command).unwrap() else {
+        panic!("missing answer")
+    };
+    v
+}
+
+#[test]
+fn runs_are_private_and_a_new_run_does_not_take_the_old_address() {
+    let mail = Mail::default();
+    let (first, a, _) = mail.join("one".into(), Agent::Claude);
+    let (second, b, _) = mail.join("one".into(), Agent::Claude);
+    let (third, c, _) = mail.join("two".into(), Agent::Agy);
+    assert_ne!(first, second);
+    assert_eq!(
+        data(&mail, a, Command::List)["peers"],
+        json!([{"agent":"claude","id":second}])
+    );
+    assert!(mail.call(first, None, Command::List).is_err());
+    assert!(mail.call(a, None, send(first, "self")).is_err());
+    assert!(mail.call(a, None, send(third, "other")).is_err());
+    assert_eq!(data(&mail, c, Command::Inbox), json!([]));
+    mail.members().remove(&second);
+    let (new, _, _) = mail.join("one".into(), Agent::Claude);
+    assert_ne!(new, second);
+    assert!(mail.call(b, None, Command::List).is_err());
+    assert!(mail.call(a, None, send(second, "gone")).is_err());
+}
+
+#[test]
+fn retries_are_per_sender_and_keep_the_receipt_after_ack() {
+    let mail = Mail::default();
+    let (first, a, _) = mail.join("w".into(), Agent::Claude);
+    let (second, b, _) = mail.join("w".into(), Agent::Agy);
+    let receipt = data(&mail, a, send(second, "k"));
+    let id: Uuid = serde_json::from_value(receipt["id"].clone()).unwrap();
+    assert_eq!(
+        data(&mail, b, Command::Inbox),
+        json!([{"id":id,"from":first,"body":"private body"}])
+    );
+    let reply = || Command::Send {
+        target: Target::Reply(id),
+        key: "k".into(),
+        body: "answer".into(),
+    };
+    let answer = data(&mail, b, reply());
+    assert_eq!(data(&mail, a, Command::Inbox)[0]["reply_to"], json!(id));
+    assert_eq!(data(&mail, b, Command::Ack(id))["remaining"], 0);
+    assert_eq!(data(&mail, b, reply())["id"], answer["id"]);
+    assert_eq!(
+        data(&mail, a, send(second, "k")),
+        json!({"id":id,"duplicate":true})
+    );
+    assert_eq!(data(&mail, b, Command::Inbox), json!([]));
+    let conflict = Command::Send {
+        target: Target::Agent(second),
+        key: "k".into(),
+        body: "other".into(),
+    };
+    assert!(mail.call(a, None, conflict).is_err());
+}
+
+#[test]
+fn codex_uses_only_its_first_subscribed_thread_and_delivers_backlog() {
+    let mail = Mail::default();
+    let (_, a, _) = mail.join("w".into(), Agent::Claude);
+    let (second, b, rx) = mail.join("w".into(), Agent::Codex);
+    data(&mail, a, send(second, "before"));
+    assert!(rx.borrow().thread.is_none());
+    let thread = Uuid::new_v4();
+    assert!(mail.call(b, None, Command::List).is_err());
+    assert!(mail.call(b, Some(thread), Command::Inbox).is_err());
+    mail.call(b, Some(thread), Command::List).unwrap();
+    assert_eq!(rx.borrow().thread, Some(thread));
+    assert!(rx.borrow().batch.is_some());
+    assert!(mail.call(b, Some(Uuid::new_v4()), Command::List).is_err());
+    assert!(mail.call(a, Some(thread), Command::List).is_err());
+}
+
+#[tokio::test]
+async fn notices_coalesce_until_drained_and_do_not_contain_mail() {
+    use tokio_tungstenite::tungstenite::protocol::Role;
+    let mail = Mail::default();
+    let (_, a, _) = mail.join("w".into(), Agent::Claude);
+    let (second, b, _) = mail.join("w".into(), Agent::Agy);
+    let first = data(&mail, a, send(second, "one"));
+    let Answer::Listen(rx) = mail.call(b, None, Command::Listen).unwrap() else {
+        panic!()
+    };
+    let (writer, reader) = tokio::io::duplex(1024);
+    let mut reader = WebSocketStream::from_raw_socket(reader, Role::Client, None).await;
+    let mut writer = WebSocketStream::from_raw_socket(writer, Role::Server, None).await;
+    let task = tokio::spawn(async move { events(&mut writer, rx, false).await });
+    let notice = Message::text(r#""Notice""#);
+    assert_eq!(
+        timeout(Duration::from_secs(2), reader.next())
+            .await
+            .unwrap()
+            .unwrap()
+            .unwrap(),
+        notice
+    );
+    let next = data(&mail, a, send(second, "two"));
+    data(
+        &mail,
+        b,
+        Command::Ack(serde_json::from_value(first["id"].clone()).unwrap()),
+    );
+    assert!(
+        timeout(Duration::from_millis(30), reader.next())
+            .await
+            .is_err()
+    );
+    data(
+        &mail,
+        b,
+        Command::Ack(serde_json::from_value(next["id"].clone()).unwrap()),
+    );
+    data(&mail, a, send(second, "three"));
+    assert_eq!(
+        timeout(Duration::from_secs(2), reader.next())
+            .await
+            .unwrap()
+            .unwrap()
+            .unwrap(),
+        notice
+    );
+    mail.members().remove(&second);
+    timeout(Duration::from_secs(2), task)
+        .await
+        .unwrap()
+        .unwrap();
+}
+
+#[test]
+fn full_inboxes_refuse_delivery_without_spending_the_retry_key() {
+    let mail = Mail::default();
+    let (_, a, _) = mail.join("w".into(), Agent::Claude);
+    let (second, b, _) = mail.join("w".into(), Agent::Agy);
+    for i in 0..MAX_PENDING {
+        data(&mail, a, send(second, &i.to_string()));
+    }
+    assert!(mail.call(a, None, send(second, "later")).is_err());
+    let inbox = data(&mail, b, Command::Inbox);
+    assert_eq!(inbox.as_array().unwrap().len(), 8);
+    data(
+        &mail,
+        b,
+        Command::Ack(serde_json::from_value(inbox[0]["id"].clone()).unwrap()),
+    );
+    assert_eq!(data(&mail, a, send(second, "later"))["duplicate"], false);
+}

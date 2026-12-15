@@ -6,8 +6,10 @@ use std::{
 };
 use vvorkflow_protocol::{
     Attribution, EngineError, ErrorCode, FileList, FileText, GitAction, GitBlame, GitChange,
-    GitCommit, GitCommitFiles, GitPatch, GitSnapshot, GitState, GitUpdate, Patch,
+    GitCommit, GitCommitFiles, GitHistory, GitPatch, GitSnapshot, GitState, GitUpdate, Patch,
 };
+
+mod selection;
 
 fn invalid(message: &str) -> EngineError {
     error(ErrorCode::InvalidArgument, message.to_owned())
@@ -171,6 +173,14 @@ impl Engine {
         let root = self.root(&edit.worktree)?;
         let _changes = self.changes();
         let state = root.state()?;
+        if let Some(rows) = edit.rows {
+            let staged = match edit.action {
+                GitAction::Stage => false,
+                GitAction::Unstage => true,
+                GitAction::Commit => return Err(invalid("Cannot commit selected rows.")),
+            };
+            return root.apply_rows(&state, &edit.value, staged, &edit.expected, rows);
+        }
         if state.revision != edit.expected {
             return Err(error(
                 ErrorCode::Conflict,
@@ -226,19 +236,44 @@ impl Engine {
         self.git_text(&request.worktree, &request.path, spec)
     }
 
-    pub fn git_history(&self, worktree: &str) -> Result<Vec<GitCommit>, EngineError> {
-        let root = self.root(worktree)?;
-        let bytes = root.bounded_output(&[
+    pub fn git_history(&self, request: GitHistory) -> Result<Vec<GitCommit>, EngineError> {
+        let root = self.root(&request.worktree)?;
+        let mut args = vec![
             "log",
             "--no-show-signature",
             "--no-notes",
+            "--no-patch",
+            "--no-color",
+            "--no-ext-diff",
+            "--no-textconv",
             "-n",
             "40",
             "-z",
-            "--format=%H%x00%an%x00%at%x00%s",
-            "HEAD",
-            "--",
-        ])?;
+            "--format=%H%x00%an%x00%at%x00%s%x00%P%x00%D",
+        ];
+        let range;
+        if let Some(path) = &request.path {
+            check_path(path)?;
+            if let Some(line) = request.line {
+                let hash = request
+                    .commit
+                    .as_deref()
+                    .ok_or_else(|| invalid("Select a commit."))?;
+                check_commit(hash)?;
+                if line == 0 {
+                    return Err(invalid("Select a line."));
+                }
+                range = format!("{line},{line}:{path}");
+                args.extend(["-L", &range, hash]);
+            } else {
+                args.extend(["HEAD", "--", path]);
+            }
+        } else if request.graph.unwrap_or_default() {
+            args.extend(["--topo-order", "--branches", "--remotes", "HEAD", "--"]);
+        } else {
+            args.extend(["HEAD", "--"]);
+        }
+        let bytes = root.bounded_output(&args)?;
         let text = String::from_utf8_lossy(&bytes);
         let mut fields = text.split_terminator('\0');
         let mut history = Vec::new();
@@ -254,6 +289,8 @@ impl Engine {
                 author: next()?.into(),
                 time: next()?.parse().map_err(failed)?,
                 summary: next()?.into(),
+                parents: next()?.split_whitespace().map(str::to_owned).collect(),
+                refs: next()?.into(),
             });
         }
         Ok(history)
@@ -262,20 +299,29 @@ impl Engine {
     pub fn git_commit_files(&self, request: GitCommitFiles) -> Result<FileList, EngineError> {
         check_commit(&request.commit)?;
         let root = self.root(&request.worktree)?;
-        let bytes = root.bounded_output(&[
-            "show",
-            "--no-show-signature",
-            "--no-notes",
-            "--format=",
+        let mut args = if let Some(base) = &request.base {
+            check_commit(base)?;
+            vec!["diff", base.as_str()]
+        } else {
+            vec![
+                "show",
+                "--no-show-signature",
+                "--no-notes",
+                "--format=",
+                "--diff-merges=first-parent",
+            ]
+        };
+        let target = format!("{}^{{commit}}", request.commit);
+        args.extend([
             "--name-only",
             "--no-renames",
             "--no-ext-diff",
             "--no-textconv",
-            "--diff-merges=first-parent",
             "-z",
-            &format!("{}^{{commit}}", request.commit),
+            &target,
             "--",
-        ])?;
+        ]);
+        let bytes = root.bounded_output(&args)?;
         let text =
             std::str::from_utf8(&bytes).map_err(|_| failed("A changed file name is not UTF-8."))?;
         let mut names = text.split_terminator('\0');
@@ -288,22 +334,7 @@ impl Engine {
 
     pub fn git_patch(&self, request: GitPatch) -> Result<Patch, EngineError> {
         let root = self.root(&request.worktree)?;
-        check_path(&request.path)?;
-        let mut args = vec![
-            "diff",
-            "--no-color",
-            "--no-ext-diff",
-            "--no-textconv",
-            "--no-renames",
-        ];
-        if request.staged {
-            args.push("--cached");
-        }
-        args.extend(["--", &request.path]);
-        let bytes = root.bounded_output(&args)?;
-        Ok(Patch {
-            patch: String::from_utf8_lossy(&bytes).into_owned(),
-        })
+        root.review_patch(&root.state()?, &request.path, request.staged)
     }
 
     pub fn git_blame(&self, request: GitBlame) -> Result<Attribution, EngineError> {
@@ -341,6 +372,8 @@ impl Engine {
             branch
         };
         let uncommitted = || Attribution {
+            original: 0,
+            path: request.path.clone(),
             branch: branch.clone(),
             commit: String::new(),
             author: String::new(),
@@ -354,6 +387,8 @@ impl Engine {
         let line = format!("{0},{0}", request.line);
         let mut child = root
             .command(&[
+                "-c",
+                "core.quotePath=false",
                 "blame",
                 "--no-textconv",
                 "--porcelain",
@@ -403,6 +438,13 @@ impl Engine {
             return Ok(uncommitted());
         }
         Ok(Attribution {
+            original: text
+                .split_whitespace()
+                .nth(1)
+                .ok_or_else(|| failed("Missing line."))?
+                .parse()
+                .map_err(failed)?,
+            path: field("filename "),
             author: field("author "),
             time: field("author-time ").parse().map_err(failed)?,
             summary: field("summary "),

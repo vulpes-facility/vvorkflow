@@ -31,6 +31,7 @@ The desktop app has its design tokens, its window shell, the Welcome tab, the te
 - `apps/desktop/src/shared/api/worktrees.ts` - The watches of the worktrees on the connection of the app core, which watch each worktree before its first read and again after the connection ends.
 - `apps/desktop/src/shared/api/stream.ts` - The route of each message of the stream to the terminal sessions or to the watches of the worktrees.
 - `crates/vvorkflow-protocol/` - The protocol of the engine, as serde types, and its JSON Schema in `schema/`, the source of the TypeScript client.
+- `skills/vvorkflow-mail/SKILL.md` - The installable instructions for workspace mail in Claude Code, Codex and Antigravity.
 - `crates/vvorkflow-server/` - The engine process `vvorkflow-server`: its local endpoint with the version of its release, its lock, and its WebSocket connections with the envelope of each request, and the frames of the terminal sessions that each connection attaches to; and the client and the router of the app core, which use the engines of two versions as one.
 - `crates/vvorkflow-engine/` - The engine: the projects root, the folders, the worktrees, the files and their entries, the watch of the worktrees, and the git status, inside the roots that the user opened, the terminal sessions with the state of their screens and the shells of their profiles, and the workspaces with the state of their tabs.
 - `.env.example` - The environment variables of the engine, such as the projects root `VVORKFLOW_ROOT`.

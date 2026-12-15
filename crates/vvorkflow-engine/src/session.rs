@@ -114,6 +114,7 @@ struct Input {
 
 /// One terminal session.
 pub struct Session {
+    mailbox_key: uuid::Uuid,
     id: String,
     folder: String,
     shell: String,
@@ -164,6 +165,11 @@ pub fn check_size(columns: u16, rows: u16) -> Result<(), EngineError> {
 }
 
 impl Session {
+    /// Prove that a mailbox registration came from this shell.
+    pub fn admits_mailbox(&self, key: uuid::Uuid) -> bool {
+        self.mailbox_key == key && !lock(&self.state).ended
+    }
+
     pub fn id(&self) -> &str {
         &self.id
     }
@@ -618,6 +624,15 @@ impl Sessions {
         command.env("TERM", "xterm-256color");
         command.env("COLORTERM", "truecolor");
         command.env("TERM_PROGRAM", "vvorkflow");
+        let id = new_id(self.next.fetch_add(1, Ordering::Relaxed));
+        let mailbox_key = uuid::Uuid::new_v4();
+        if workspace.is_some()
+            && let Ok(cli) = std::env::current_exe()
+        {
+            command.env("VVORKFLOW_CLI", cli);
+            command.env("VVORKFLOW_SESSION", &id);
+            command.env("VVORKFLOW_MAILBOX_KEY", mailbox_key.to_string());
+        }
         if let Some((name, value)) = crate::locale::shell_locale() {
             command.env(name, value);
         }
@@ -634,11 +649,11 @@ impl Sessions {
             }
         };
 
-        let id = new_id(self.next.fetch_add(1, Ordering::Relaxed));
         let name = Path::new(&program)
             .file_name()
             .map_or(program.clone(), |name| name.to_string_lossy().into_owned());
         let session = Arc::new(Session {
+            mailbox_key,
             id,
             folder: folder.display().to_string(),
             shell: name,

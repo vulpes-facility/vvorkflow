@@ -1,3 +1,6 @@
+import { gotoLine } from '@codemirror/search'
+import { EditorView } from '@codemirror/view'
+import { Navigation } from '../model/navigation'
 import type {
   DockviewApi,
   DockviewReadyEvent,
@@ -61,6 +64,7 @@ import {
   openTerminals,
   openWelcome,
   restoreTabs,
+  moveEntry,
   filePanelId,
   terminalPanelId,
   workspaceState,
@@ -284,7 +288,35 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
       ? file
       : undefined
   const chooseMode = code ? () => setPalette('language') : undefined
+  const navigation = useMemo(
+    () => new Navigation(props.workspace?.key),
+    [props.workspace?.key],
+  )
+  const textFile = code?.kind === 'file' && activePanel
   const table = [
+    ...command(
+      'go-to-line',
+      'Go to line',
+      textFile
+        ? () => {
+            const host =
+              textFile.view.content.element.querySelector<HTMLElement>(
+                '.cm-editor',
+              )
+            const view = host && EditorView.findFromDOM(host)
+            if (view) gotoLine(view)
+          }
+        : undefined,
+      'ctrl+g',
+    ),
+    ...command(
+      'go-back',
+      'Go back',
+      textFile && active
+        ? () => returnToPrevious(navigation, worktrees, active.dock)
+        : undefined,
+      'ctrl+alt+b',
+    ),
     ...command('language-mode', 'Change language mode', chooseMode),
     ...command(
       'markdown-preview',
@@ -507,17 +539,21 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
   )
   const tabActions = useMemo(
     () => ({
+      review: (tree: string, path: string, comparison: string) => {
+        if (editor.current) openReview(editor.current, tree, path, comparison)
+      },
       openChanges: canDiff
         ? (worktree: string, path: string) => {
             if (editor.current) openFile(editor.current, worktree, path, 'diff')
           }
         : undefined,
       documents,
+      navigation,
       openPreview: (worktree: string, path: string, split?: boolean) => {
         if (editor.current) showPreview(editor.current, worktree, path, split)
       },
     }),
-    [canDiff, documents],
+    [canDiff, documents, navigation],
   )
   // The window does not close over unsaved edits with no question.
   useEffect(
@@ -736,6 +772,13 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
             onOpenExternalEntry={local ? props.onOpenExternalEntry : undefined}
             repositories={repositories ?? []}
             source={explorer}
+            onMove={async (tree, from, to) => {
+              const api = editor.current
+              if (!api || !explorer.renameEntry)
+                throw new Error('The workspace closed.')
+              await moveEntry(api, guard, tree, from, to, explorer.renameEntry)
+              navigation.move(tree, from, to)
+            }}
             defaultExpanded={props.expandedPaths ?? keptState?.expanded}
             onRemoveRepository={
               props.onRemoveProject && ((repository) => void remove(repository))
@@ -1162,4 +1205,19 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
       </JournalContext.Provider>
     </PageProps.Provider>
   )
+}
+
+function returnToPrevious(
+  navigation: Navigation,
+  worktrees: string[],
+  api: DockviewApi,
+) {
+  const previous = navigation.back(worktrees)
+  if (previous)
+    openFile(api, previous.worktree, previous.path, 'file', {
+      line: previous.line,
+      column: previous.column,
+      length: 0,
+      at: performance.now(),
+    })
 }

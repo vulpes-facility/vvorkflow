@@ -1,0 +1,379 @@
+//! Mail between explicitly registered programs on the same engine.
+//! The registration connection owns the address. Commands use short-lived
+//! connections and a separate credential, never the public address.
+mod cli;
+pub use cli::cli;
+
+use std::collections::{HashMap, VecDeque};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use futures_util::{SinkExt, StreamExt};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
+use tokio::io::{AsyncRead, AsyncWrite};
+use tokio::sync::{Notify, watch};
+use tokio::time::{Instant, timeout, timeout_at};
+use tokio_tungstenite::{WebSocketStream, tungstenite::Message};
+use uuid::Uuid;
+
+use crate::connection::Shared;
+
+pub(crate) const PATH: &str = "/mailbox/v1";
+const MAX_PENDING: usize = 64;
+const MAX_SENT: usize = 1024;
+
+#[derive(Copy, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum Agent {
+    Claude,
+    Codex,
+    Agy,
+}
+
+#[derive(Serialize, Deserialize)]
+enum Request {
+    Join {
+        session: String,
+        key: Uuid,
+        agent: Agent,
+    },
+    Call {
+        access: Uuid,
+        thread: Option<Uuid>,
+        command: Command,
+    },
+}
+
+#[derive(Serialize, Deserialize)]
+enum Command {
+    List,
+    Send {
+        target: Target,
+        key: String,
+        body: String,
+    },
+    Inbox,
+    Ack(Uuid),
+    Listen,
+}
+
+#[derive(Serialize, Deserialize, PartialEq)]
+enum Target {
+    Agent(Uuid),
+    Reply(Uuid),
+}
+
+#[derive(Serialize, Deserialize)]
+enum Response {
+    Joined {
+        id: Uuid,
+        directory: std::path::PathBuf,
+    },
+    Data(Value),
+    Notice,
+    Queue(Uuid),
+    Error(String),
+}
+
+#[derive(Serialize)]
+struct Letter {
+    id: Uuid,
+    from: Uuid,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    reply_to: Option<Uuid>,
+    body: String,
+}
+
+struct Receipt {
+    id: Uuid,
+    target: Target,
+    digest: [u8; 32],
+}
+
+// A new batch begins only on the empty-to-nonempty transition. A slow
+// listener can skip a whole drained batch without missing the next one.
+#[derive(Clone, Copy, Default)]
+struct Signal {
+    batch: Option<Uuid>,
+    thread: Option<Uuid>,
+}
+
+struct Member {
+    agent: Agent,
+    workspace: String,
+    access: Uuid,
+    pending: VecDeque<Letter>,
+    sent: HashMap<String, Receipt>,
+    signal: watch::Sender<Signal>,
+}
+
+#[derive(Default)]
+pub(crate) struct Mail(Mutex<HashMap<Uuid, Member>>);
+
+enum Answer {
+    Once(Value),
+    Listen(watch::Receiver<Signal>),
+}
+
+impl Mail {
+    fn members(&self) -> std::sync::MutexGuard<'_, HashMap<Uuid, Member>> {
+        self.0.lock().unwrap_or_else(|p| p.into_inner())
+    }
+
+    fn join(&self, workspace: String, agent: Agent) -> (Uuid, Uuid, watch::Receiver<Signal>) {
+        let id = Uuid::new_v4();
+        let access = Uuid::new_v4();
+        let (signal, rx) = watch::channel(Signal::default());
+        self.members().insert(
+            id,
+            Member {
+                agent,
+                workspace,
+                access,
+                pending: VecDeque::new(),
+                sent: HashMap::new(),
+                signal,
+            },
+        );
+        (id, access, rx)
+    }
+
+    fn call(
+        &self,
+        access: Uuid,
+        thread: Option<Uuid>,
+        command: Command,
+    ) -> Result<Answer, &'static str> {
+        let mut members = self.members();
+        let (&id, member) = members
+            .iter_mut()
+            .find(|(_, m)| m.access == access)
+            .ok_or("This agent run is no longer registered.")?;
+        if member.agent == Agent::Codex {
+            let thread = thread.ok_or("Use the vvorkflow MCP tools inside Codex.")?;
+            let bound = member.signal.borrow().thread;
+            match bound {
+                Some(id) if id != thread => return Err("Start a separate run for this thread."),
+                None if matches!(command, Command::List) => {
+                    member.signal.send_modify(|s| s.thread = Some(thread))
+                }
+                None => return Err("Call list to subscribe first."),
+                _ => {}
+            }
+        } else if thread.is_some() {
+            return Err("This is not a Codex run.");
+        }
+        let value = match command {
+            Command::List => {
+                let workspace = member.workspace.clone();
+                let peers: Vec<_> = members
+                    .iter()
+                    .filter(|(other, m)| **other != id && m.workspace == workspace)
+                    .map(|(id, m)| json!({"id":id,"agent":m.agent}))
+                    .collect();
+                json!({"self":id,"peers":peers})
+            }
+            Command::Inbox => json!(member.pending.iter().take(8).collect::<Vec<_>>()),
+            Command::Ack(message) => {
+                member.pending.retain(|m| m.id != message);
+                if member.pending.is_empty() {
+                    member.signal.send_modify(|s| s.batch = None);
+                }
+                json!({"remaining":member.pending.len()})
+            }
+            Command::Listen => return Ok(Answer::Listen(member.signal.subscribe())),
+            Command::Send { target, key, body } => {
+                if key.is_empty() || key.len() > 128 || body.trim().is_empty() || body.len() > 4096
+                {
+                    return Err(
+                        "Use a key of 1–128 bytes and a nonblank body of at most 4096 bytes.",
+                    );
+                }
+                let digest: [u8; 32] = Sha256::digest(body.as_bytes()).into();
+                if let Some(receipt) = member.sent.get(&key) {
+                    if receipt.target != target || receipt.digest != digest {
+                        return Err("This key already names a different message.");
+                    }
+                    return Ok(Answer::Once(json!({"id":receipt.id,"duplicate":true})));
+                }
+                if member.sent.len() >= MAX_SENT {
+                    return Err("This run has reached its message limit.");
+                }
+                let (to, reply_to) = match target {
+                    Target::Agent(to) => (to, None),
+                    Target::Reply(parent) => {
+                        let original = member
+                            .pending
+                            .iter()
+                            .find(|m| m.id == parent)
+                            .ok_or("Reply before acknowledging the message.")?;
+                        (original.from, Some(parent))
+                    }
+                };
+                let workspace = member.workspace.clone();
+                let recipient = members
+                    .get_mut(&to)
+                    .filter(|m| m.workspace == workspace && id != to)
+                    .ok_or("No such peer in this workspace.")?;
+                if recipient.pending.len() >= MAX_PENDING {
+                    return Err("The inbox is full.");
+                }
+                let message = Uuid::new_v4();
+                recipient.pending.push_back(Letter {
+                    id: message,
+                    from: id,
+                    reply_to,
+                    body,
+                });
+                if recipient.pending.len() == 1 {
+                    recipient.signal.send_modify(|s| s.batch = Some(message));
+                }
+                members
+                    .get_mut(&id)
+                    .expect("registered sender")
+                    .sent
+                    .insert(
+                        key,
+                        Receipt {
+                            id: message,
+                            target,
+                            digest,
+                        },
+                    );
+                json!({"id":message,"duplicate":false})
+            }
+        };
+        Ok(Answer::Once(value))
+    }
+}
+
+async fn write<S: AsyncRead + AsyncWrite + Unpin>(
+    ws: &mut WebSocketStream<S>,
+    reply: Response,
+) -> bool {
+    let Ok(text) = serde_json::to_string(&reply) else {
+        return false;
+    };
+    matches!(
+        timeout(Duration::from_secs(10), ws.send(Message::text(text))).await,
+        Ok(Ok(()))
+    )
+}
+
+// The owner socket also relays Codex notices to the launcher. A monitor
+// instead gets a fixed signal without the thread id or any sender text.
+async fn events<S: AsyncRead + AsyncWrite + Unpin>(
+    ws: &mut WebSocketStream<S>,
+    mut rx: watch::Receiver<Signal>,
+    owner: bool,
+) {
+    let mut delivered = None;
+    loop {
+        let signal = *rx.borrow_and_update();
+        if let Some(batch) = signal.batch
+            && delivered != Some(batch)
+        {
+            let reply = match (owner, signal.thread) {
+                (false, _) => Some(Response::Notice),
+                (true, Some(thread)) => Some(Response::Queue(thread)),
+                _ => None,
+            };
+            if let Some(reply) = reply {
+                if !write(ws, reply).await {
+                    return;
+                }
+                delivered = Some(batch);
+            }
+        }
+        tokio::select! {
+            _ = ws.next() => return,
+            result = rx.changed() => if result.is_err() { return; }
+        }
+    }
+}
+
+pub(crate) async fn serve<S: AsyncRead + AsyncWrite + Unpin>(
+    mut ws: WebSocketStream<S>,
+    shared: &Shared,
+    deadline: Instant,
+    client: u64,
+) {
+    let Ok(Some(Ok(Message::Text(text)))) = timeout_at(deadline, ws.next()).await else {
+        return;
+    };
+    if text.len() > 32 * 1024 {
+        return;
+    }
+    let Ok(request) = serde_json::from_str(&text) else {
+        return;
+    };
+    match request {
+        Request::Join {
+            session,
+            key,
+            agent,
+        } => {
+            let end = Arc::new(Notify::new());
+            let wake = Arc::clone(&end);
+            let Some((session, workspace)) = shared
+                .engine
+                .sessions()
+                .get(&session)
+                .ok()
+                .filter(|s| s.admits_mailbox(key))
+                .and_then(|s| s.info().workspace.filter(|w| !w.is_empty()).map(|w| (s, w)))
+                .filter(|(s, _)| s.watch_end(client, Arc::new(move || wake.notify_one())))
+            else {
+                write(
+                    &mut ws,
+                    Response::Error("Start in an active workspace terminal.".into()),
+                )
+                .await;
+                return;
+            };
+            // The engine owns the files so an abrupt launcher exit (including
+            // a hung-up PTY) also discards its credentials and monitor.
+            let (id, access, rx) = shared.mail.join(workspace, agent);
+            let files = tempfile::Builder::new()
+                .prefix("agent-")
+                .tempdir_in(&shared.runtime)
+                .and_then(|dir| {
+                    std::fs::write(dir.path().join("access"), access.to_string())?;
+                    Ok(dir)
+                });
+            let response = match &files {
+                Ok(dir) => Response::Joined {
+                    id,
+                    directory: dir.path().to_owned(),
+                },
+                Err(e) => Response::Error(e.to_string()),
+            };
+            if write(&mut ws, response).await && files.is_ok() {
+                tokio::select! {
+                    _ = end.notified() => {}
+                    _ = events(&mut ws, rx, true) => {}
+                }
+            }
+            shared.mail.members().remove(&id);
+            session.detach(client);
+        }
+        Request::Call {
+            access,
+            thread,
+            command,
+        } => match shared.mail.call(access, thread, command) {
+            Ok(Answer::Listen(rx)) => events(&mut ws, rx, false).await,
+            Ok(Answer::Once(value)) => {
+                write(&mut ws, Response::Data(value)).await;
+            }
+            Err(error) => {
+                write(&mut ws, Response::Error(error.into())).await;
+            }
+        },
+    }
+}
+
+#[cfg(test)]
+mod tests;

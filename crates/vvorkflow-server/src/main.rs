@@ -25,6 +25,14 @@ fn main() -> ExitCode {
 }
 
 fn run() -> Result<(), String> {
+    let mut args = std::env::args_os().skip(1);
+    if args.next().as_deref() == Some(std::ffi::OsStr::new("msg")) {
+        return tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .map_err(|e| e.to_string())?
+            .block_on(vvorkflow_server::cli(args.collect()));
+    }
     let root = projects_root_from_env().map_err(|error| error.message)?;
     let engine = Engine::new(&root).map_err(|error| error.message)?;
     let endpoint = Endpoint::of_user()?;

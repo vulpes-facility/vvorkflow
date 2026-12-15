@@ -20,9 +20,19 @@ export function sampleGit(): GitSource {
     history: async () => [
       {
         commit: 'a1b2c3d4'.repeat(5),
+        parents: ['b'.repeat(40)],
+        refs: branch,
         author: 'Alex Kim',
         time: 1700000000,
         summary: 'Add the job queue',
+      },
+      {
+        commit: 'b'.repeat(40),
+        parents: [],
+        refs: 'main',
+        author: 'Sam',
+        time: 1699000000,
+        summary: 'Initial queue',
       },
     ],
     commitFiles: async () => ({ paths: ['scratch.md'], truncated: false }),
@@ -59,12 +69,18 @@ export function sampleGit(): GitSource {
         staged = action === 'stage'
       if (action === 'commit') changed = false
     },
-    patch: async () => '-old\n+new',
+    patch: async () => ({
+      revision: String(version),
+      patch:
+        'diff --git a/scratch.md b/scratch.md\nindex 123..456 100644\n--- a/scratch.md\n+++ b/scratch.md\n@@ -1 +1 @@\n-index text\n+working text\n',
+    }),
     blame: async (_, path, line, _version, contents) => ({
+      original: line,
+      path,
       author: 'Author ' + line,
       time: 1700000000,
       summary: 'Edit ' + path,
-      commit: contents ? '' : 'a1b2c3d4e5f6',
+      commit: contents ? '' : 'a1b2c3d4'.repeat(5),
       branch,
       contains: ['feat/terminal-tabs', 'demo'],
     }),

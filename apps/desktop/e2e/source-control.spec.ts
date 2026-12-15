@@ -191,3 +191,74 @@ test('line attribution follows the cursor, marks edits and never enters saved te
   await expect.poll(disk).toContain('edited text')
   expect(await disk()).not.toContain('Uncommitted')
 })
+
+test('selecting a hunk only stages it on explicit activation', async ({
+  page,
+}) => {
+  await page.goto(story)
+  await page.getByRole('tab', { name: 'Source Control' }).click()
+  const button = (name: string) =>
+    page.getByRole('button', { name, exact: true })
+  await button('Working diff scratch.md').click()
+  await button('Select lines').click()
+  await page.getByRole('checkbox', { name: /Select hunk/ }).check()
+  await expect(button('Stage scratch.md')).toBeVisible()
+  await page.getByRole('checkbox', { name: '+working text' }).uncheck()
+  await button('Stage selected lines (1)').click()
+  await expect(button('Unstage scratch.md')).toBeVisible()
+})
+
+test('line annotation and gutter open read-only history and live changes', async ({
+  page,
+}) => {
+  await page.goto(story)
+  await page.getByRole('treeitem', { name: /^scratch\.md/ }).press('Enter')
+  await page.locator('.cm-line-blame').click()
+  const dialog = page.getByRole('dialog')
+  await expect(dialog.getByText('Line history')).toBeVisible()
+  await dialog.getByText('Show file revisions').click()
+  await expect(dialog.getByText('File revisions')).toBeVisible()
+  await page.keyboard.press('Escape')
+  await expect(dialog).not.toBeVisible()
+  await page.locator('.cm-changed-lines [title]:visible').first().click()
+  await expect(page.locator('[data-diff-host]:visible')).toBeVisible()
+})
+
+test('graph compares two commits without checking either out', async ({
+  page,
+}) => {
+  await page.goto(story)
+  await page.getByRole('tab', { name: 'Source Control' }).click()
+  const side = page.getByRole('tabpanel', { name: 'Source Control' })
+  await side.getByRole('button', { name: 'Graph', exact: true }).click()
+  await side.getByRole('button', { name: /Initial queue/ }).click()
+  await side.getByText('Set as comparison base').click()
+  await side.getByRole('button', { name: /Add the job queue/ }).click()
+  await side.getByRole('button', { name: /Compare scratch/ }).click()
+  await expect(
+    page.getByRole('tab', { name: /bbbbbbbb → a1b2c3d4/ }),
+  ).toBeVisible()
+})
+
+test('the read-only review divider keeps both sides visible and leaves Git untouched', async ({
+  page,
+}) => {
+  await page.goto(story)
+  await page.getByRole('tab', { name: 'Source Control' }).click()
+  await page.getByRole('button', { name: 'Working diff scratch.md' }).click()
+  const divider = page.getByRole('separator', { name: 'Resize diff panes' })
+  const rect = (await divider.boundingBox())!
+  await page.mouse.move(rect.x + rect.width / 2, rect.y + 50)
+  await page.mouse.down()
+  await page.mouse.move(rect.x + 600, rect.y + 50, { steps: 4 })
+  await page.mouse.up()
+  await expect(divider).toHaveAttribute('aria-valuenow', '80')
+  await divider.press('Home')
+  await expect(divider).toHaveAttribute('aria-valuenow', '20')
+  await expect(
+    page.locator('[data-diff-host] .cm-content[aria-readonly=true]:visible'),
+  ).toHaveCount(2)
+  await expect(
+    page.getByRole('button', { name: 'Stage scratch.md' }),
+  ).toBeVisible()
+})

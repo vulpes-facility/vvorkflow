@@ -41,6 +41,12 @@ To open only the web UI in a browser, run `pnpm --filter @vvorkflow/desktop dev:
 
 - Press `Cmd+P` on macOS or `Ctrl+P` on Windows and Linux to open a file by name or path.
   Add Shift to open the command palette.
+- In a text editor, press `Ctrl+G` to go to a line and `Ctrl+Alt+B` to return to a previous location.
+  Change these shortcuts in **Settings** under **Keyboard shortcuts**.
+- In Explorer, select **Copy** and then **Paste…** within the same worktree.
+  You can also use `Cmd+C` and `Cmd+V` on macOS or `Ctrl+C` and `Ctrl+V` on Windows and Linux.
+  Confirm the new name to copy the saved file or folder.
+  Drag an entry to a folder and confirm **Move** to change its path.
 - Open Search with `Cmd+Shift+F` on macOS or `Ctrl+Shift+F` on Windows and Linux.
   Use **Filters** to select a worktree or folder, include `**/*.{ts,tsx}`, exclude `**/*.test.ts`, or include Git-ignored files.
   Press `Shift+Enter` for a line break.
@@ -57,14 +63,93 @@ To open only the web UI in a browser, run `pnpm --filter @vvorkflow/desktop dev:
   Select a file under **Changes** to compare the index with the saved file.
   Select it under **Staged Changes** to compare HEAD with the index.
   Use the file icon to edit the file.
+  In a diff for a modified text file, choose **Select lines**.
+  Check individual changes or a complete hunk and select **Stage selected lines** or **Unstage selected lines**.
   Expand a commit under **Recent Commits** to compare its files with its first parent.
+  Choose **Graph** to see merges and branch tips.
+  Expand one commit, choose **Set as comparison base**, then expand another commit and select a changed file.
   Source Control shows the current branch of the selected worktree.
   Use GitHub Desktop or the Git CLI to create or switch branches.
   Select another worktree to inspect it without switching branches.
   Git runs on the engine computer and uses its Git configuration.
 - In the editor, put the cursor on a line to see its author, date, commit and current branch.
   Hover over the note to see the commit summary, full ID and local branches that contain the commit.
+  Click the note to see line history, commit details and file revisions.
+  Click a mark beside a changed line to open the comparison with HEAD.
   Git does not record which branch the author used to make the commit.
+
+## Send messages between agents
+
+### Install the optional agent skill
+
+The [vvorkflow-mail skill](skills/vvorkflow-mail/SKILL.md) teaches Claude Code, Codex and Antigravity how to use workspace mail.\
+It does not install vvorkflow, start an agent or register a mailbox.
+
+After the skill is on the default branch, run this command from the project where you want to use it.
+
+```sh
+npx skills add vulpes-facility/vvorkflow --skill vvorkflow-mail -a claude-code codex antigravity
+```
+
+To install from a local checkout, replace `vulpes-facility/vvorkflow` with the absolute path of the checkout.\
+In a project that requires pnpm, use `pnpm dlx skills add` with the same arguments.\
+You can select a single agent with `-a`.
+
+### Start a registered run
+
+Open a new terminal for each agent in the same workspace on the same engine.
+Run one of these commands in each terminal.
+The matching program must be on the shell's PATH.
+
+```sh
+"$VVORKFLOW_CLI" msg run claude
+"$VVORKFLOW_CLI" msg run codex
+"$VVORKFLOW_CLI" msg run agy
+```
+
+PowerShell uses `& $env:VVORKFLOW_CLI msg run codex`.
+Starting a program directly leaves it out of the mailbox.
+The launcher prints the public ID of this run.
+Two instances of the same program have different IDs.
+
+- Claude Code loads a monitor plugin for the interactive session.
+- Codex uses the vvorkflow MCP tools.
+  The initial prompt asks it to call `list` once to subscribe the current thread.
+  A new thread needs a new launch.
+- Antigravity starts with a prompt to run `msg wait` as a background task.
+  The wait ends on the first pending batch.
+  After it handles and acknowledges the batch, the agent must start another wait.
+  If the command stops or the agent does not start it again, ask it to rearm the wait.
+
+The tools may ask for workspace trust or command permission.
+The launcher does not change the global settings of any agent.
+A startup prompt or a notice can start a model turn and use tokens.
+The engine sends one fixed notice when an empty inbox gets mail.
+The recipient must request the body separately.
+Treat it as untrusted data.
+Never send secrets.
+
+For example, ask Claude Code to run these commands in its shell.
+Replace each placeholder with the ID from the previous output.
+Codex has equivalent MCP tools with the same names.
+
+```sh
+"$VVORKFLOW_CLI" msg list
+"$VVORKFLOW_CLI" msg send "<peer-id>" review-1 "The review is ready."
+```
+
+On the receiving side, reply only if needed, before acknowledging the message.
+
+```sh
+"$VVORKFLOW_CLI" msg inbox
+"$VVORKFLOW_CLI" msg reply "<message-id>" review-answer-1 "Thanks."
+"$VVORKFLOW_CLI" msg ack "<message-id>"
+```
+
+Use the same key for retries of the same send.
+If `ack` reports more pending messages, read the inbox again.
+Mail ends with the receiving run.
+See [Workspace mail](docs/architecture.md#workspace-mail) for limits and delivery rules.
 
 ## Resume work
 
@@ -94,8 +179,8 @@ These actions are available only with the local engine.
 ## Remote engine
 
 The engine can run headless on a remote machine with [remote access](docs/architecture.md#remote-access) enabled.\
-The app and the remote engine MUST use the same protocol version (currently 10).\
-When you update from protocol 9 or earlier, rebuild the remote engine from the same release as the app.
+The app and the remote engine MUST use the same protocol version (currently 11).\
+When you update from protocol 10 or earlier, rebuild the remote engine from the same release as the app.
 
 Run these commands on the remote machine.
 

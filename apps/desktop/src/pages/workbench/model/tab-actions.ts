@@ -1,3 +1,4 @@
+import type { Navigation } from './navigation'
 import type { Text } from '@codemirror/state'
 import { createContext } from 'react'
 
@@ -27,8 +28,10 @@ export class LiveDocuments {
 /** The actions that the menu of a tab shows when they have a handler. */
 export const TabActions = createContext<{
   /** Opens the diff of a file with its text in the commit `HEAD`. */
+  review?: (tree: string, path: string, comparison: string) => void
   openChanges?: (worktree: string, path: string) => void
   /** Opens the preview of a Markdown file. */
   openPreview?: (worktree: string, path: string, split?: boolean) => void
+  navigation?: Navigation
   documents?: LiveDocuments
 }>({})

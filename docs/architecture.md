@@ -348,7 +348,46 @@ close tab (after a question) / end of the shell ──► the session ends
    An attached terminal reads a new title from the output.
 7. Each client of the engine is the same owner, and can list, attach, write, resize, and kill each session.
 8. The engine does not read the state of an agent.\
-   An agent is only the program in a terminal.
+   An agent runs as a program in a terminal and MAY subscribe to workspace mail.
+
+### Workspace mail
+
+1. A workspace terminal gets the path of the server binary in `VVORKFLOW_CLI`, its session ID and a private registration key.
+   Only an explicit `msg run` registers a program.
+   The CLI connects through `/mailbox/v1` on the same user's local endpoint on the engine host.
+   This path has a separate, versioned protocol.
+   A connection through the remote TCP listener cannot use it.
+2. The engine MUST check the terminal key and take the workspace from the live terminal.
+   Each run gets a new public UUID and a separate private credential.
+   The engine keeps the credential and adapter files in a temporary folder under the private runtime folder.
+   All programs run as the same OS user.
+   Workspace routing does not isolate hostile processes of that user.
+3. The registration connection owns the mailbox.
+   The engine MUST discard its address, pending messages, receipts and temporary files when the launcher disconnects or its terminal ends.
+   Switching workspaces or closing the window leaves a live terminal registered.
+   Mail stays in memory on one engine version.
+   Restarting the engine discards it.
+4. The engine accepts at most 64 pending messages per recipient and 1,024 distinct sends per sender run.
+   A message has a body of up to 4,096 UTF-8 bytes and a retry key of 1 to 128 bytes.
+   Reusing the key with the same destination and body MUST return the original receipt, even after acknowledgment.
+   A conflicting retry MUST fail.
+   A failed delivery does not spend the key.
+5. A change from an empty inbox to a nonempty inbox wakes listeners through a watch channel.
+   A listener that starts later MUST also see the pending batch.
+   A notice has fixed text.
+   The recipient reads at most eight messages at a time and explicitly acknowledges each handled ID.
+   The launcher MUST NOT type into the PTY or forward a message body as a user prompt.
+6. Claude Code gets a monitor plugin for this run.
+   Codex gets a local stdio MCP server for this run.
+   Its first `list` call binds the thread ID from the tool metadata.
+   Other threads cannot take the registration.
+   The launcher uses `codex queue` without resuming a closed thread.
+   Antigravity runs a single background `msg wait` and must arm it again after it drains the inbox.
+   On Unix the launcher adds a temporary folder to the Antigravity workspace for this run only.
+   The folder contains a copy of the CLI and named pipes for commands and waits.
+   The launcher keeps the credential and opens the engine connection on behalf of that run.
+   A pending wait MUST NOT block other mailbox commands.
+   No adapter sends automatic replies.
 
 ### Profiles
 
@@ -484,6 +523,7 @@ an image, a video ──► the app core reads the file in ranges for the web UI
 | `git.show`         | `{worktree, path}`                            | `{text, version}`        |
 | `file.readRange`   | `{worktree, path, offset, length, revision?}` | `{data, size, revision}` |
 | `directory.create` | `{worktree, path}`                            | `{}`                     |
+| `entry.copy`       | `{worktree, from, to}`                        | `{}`                     |
 | `entry.rename`     | `{worktree, from, to}`                        | `{}`                     |
 | `entry.delete`     | `{worktree, path}`                            | `{}`                     |
 | `entry.resolve`    | `{worktree, path}`                            | `{path, kind}`           |
@@ -613,12 +653,19 @@ M5 adds three error codes: `conflict`, the state is not the state that the clien
    It never deletes for good.
 4. A rename and a delete act on the entry itself: for a symbolic link, on the link and not on its target.\
    No request renames or deletes the worktree itself.
+5. `entry.copy` copies a saved file or folder inside one worktree.
+   The engine MUST refuse links, special files, Git data, nested worktrees, and a destination inside the source folder.
+   It builds a temporary copy and publishes it with the same operation as a rename.
+   A destination that already exists MUST remain unchanged.
+6. Explorer keeps its copy selection while the view is mounted.
+   Pasting and dragging into a folder MUST ask for the destination name before changing files.
+   A move MUST stop if a source tab has unsaved edits.
 
 Status: `file.read`, `file.write`, and `git.show` are done (M5), in `crates/vvorkflow-engine/src/files.rs`, with the three error codes and the messages of 32 MiB.\
 The web UI opens a text file of the Explorer in a tab, saves it with `mod+S` from the version that its edits started from, asks after a `conflict`, asks before a tab with unsaved edits closes, and reads an open file again when the window gets the focus and when its tab shows (Text, rules 6 to 8, and Changes, rule 8).\
 Open changes in the menu of a file tab opens its diff with the text of `HEAD` (Text, rule 10), and Open preview opens the preview of a Markdown file, with its local images.\
 `file.readRange` and the scheme `vvfile` are done (Ranges, rules 1 to 6): an image, a video, or a sound of the Explorer opens in the media viewer.\
-`directory.create`, `entry.rename`, and `entry.delete` are done (Entries), in `crates/vvorkflow-engine/src/entries.rs`: the menu of a row of the Explorer makes a file or a folder, renames an entry, and moves it to the trash, after a question.\
+`directory.create`, `entry.copy`, `entry.rename`, and `entry.delete` are done (Entries), in `crates/vvorkflow-engine/src/entries.rs`: the menu of a row of the Explorer makes a file or a folder, renames an entry, and moves it to the trash, after a question.\
 The watch is done (Changes): the engine watches in `crates/vvorkflow-engine/src/watch.rs`, the connection sends `worktree.changed`, and the web UI watches each worktree before its first read, in `apps/desktop/src/shared/api/worktrees.ts`, and reads again after each change, in `apps/desktop/src/pages/workbench/model/changes.ts`.\
 A link of the Markdown preview with the scheme `http`, `https`, or `mailto` opens outside the app, through the command `open_link` of the app core, which checks the link again (`apps/desktop/src-tauri/src/links.rs`); the web UI has no permission of the opener plugin.\
 The listener of rule 7 of Ranges is done for WebKitGTK, in `apps/desktop/src-tauri/src/media_listener.rs`, and the `app` job of CI checks an image, a video of one part, and a video of more than one part in the real app on Linux.\
@@ -741,12 +788,22 @@ When both texts are the same, `git.patch` can show metadata changes.
 A file button opens the editable tab independently of the comparison.
 
 The same view shows up to 40 commits reachable from HEAD with `git.history`.
+Graph mode also includes local branches and remote tracking branches in topological order.
+Select a commit as the comparison base and expand a second commit to see the paths that differ.
+These actions MUST NOT change branches or contact a remote.
 Expanding one commit reads up to 2,000 paths with `git.commitFiles`.
 A merge compares with its first parent.
 A root commit compares with an empty tree.
 A review tab stores only its identity in the workspace and can reopen even if the file no longer exists on disk.
 
-A `git.update` request MUST specify the action and the revision of the Git status that the user saw.
+For a modified regular text file, **Select lines** shows the saved patch.
+A user MAY select a hunk or individual additions and deletions.
+Only **Stage selected lines** or **Unstage selected lines** changes the index.
+The engine MUST regenerate the patch, check its revision against the reviewed patch and Git status, and accept only row numbers in that patch.
+The selector supports up to 5,000 patch lines.
+The working file stays intact.
+
+A whole-file `git.update` request MUST specify the action and the revision of the Git status that the user saw.
 The engine checks the revision again before the action.
 This check includes the staged object IDs.
 It does not cover the contents of unstaged files or lock out external Git processes.
@@ -759,7 +816,18 @@ The editor requests `git.blame` after a change to the current line, document, ta
 It waits 220 ms after the last event and drops stale responses.
 The engine uses the unsaved text when supplied.
 Otherwise it checks the saved file version before it runs Git.
+Select the line note to read its commit, the history of the original line at that commit or revisions of the current file path.
+The gutter marks additions, changes and deletions in the live text against HEAD.
+Click a mark to inspect the comparison.
 The line note belongs to the editor view and never enters the document.
+
+### Editor navigation
+
+**Go to line** opens the line input of the current text editor.
+**Go back** returns to a previous editor position in the same workspace.
+The app keeps up to 100 locations in memory and skips worktrees that have closed.
+Changing workspaces resets the list.
+Both commands appear in the command palette and support custom shortcuts.
 
 ### Commands and input
 
@@ -978,11 +1046,12 @@ and [GitLens history navigation](https://help.gitkraken.com/gitlens/gitlens-star
 | M17 Advanced search    | Filter files, search across lines and replace confirmed matches.                                                                                              | Done    |
 | M18 Source Control     | Review changes and history, stage, unstage and commit. Show the current branch and line attribution.                                                          | Done    |
 | M19 Git review         | Open working and staged diffs in editor tabs and browse recent commits in Source Control.                                                                     | Done    |
-| M20 Partial staging    | Stage or unstage selected lines and hunks and inspect changes from the editor gutter.                                                                         | Planned |
-| M21 Line history       | Navigate from inline blame to commit details, line history and file revisions.                                                                                | Planned |
-| M22 Commit graph       | Explore branches, merges, commit details and comparisons across revisions.                                                                                    | Planned |
+| M20 Partial staging    | Stage or unstage selected lines and hunks and inspect changes from the editor gutter.                                                                         | Done    |
+| M21 Line history       | Navigate from inline blame to commit details, line history and file revisions.                                                                                | Done    |
+| M22 Commit graph       | Explore branches, merges, commit details and comparisons across revisions.                                                                                    | Done    |
 | M23 Git operations     | Use external Git tools to manage branches, create or remove worktrees, fetch, pull, push, sync, and manage remotes, stashes and tags.                         | External |
 | M24 Linked worktrees   | Detect linked checkouts, group approved paths in Explorer and keep nested checkouts separate in Search and file watches.                                      | Done    |
+| M25 Workspace mail     | Deliver messages between active Claude Code, Codex and Antigravity runs in one workspace.                                                                    | Done    |
 
 ### Editor and viewer requirements
 

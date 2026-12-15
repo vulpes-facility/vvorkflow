@@ -42,6 +42,7 @@ import {
   type Kit,
 } from './editor-kit'
 import { rememberEditor } from './remember-editor'
+import { addDiffDivider } from './diff-divider'
 import { keepScroll } from './keep-scroll'
 import { TextSession } from './text-session'
 
@@ -112,6 +113,8 @@ export function DiffEditor({
   onSave,
   ref,
 }: DiffEditorProps) {
+  const split = useRef(50)
+  const paneId = useId()
   const initialMemory = useRef(memory)
   const host = useRef<HTMLDivElement>(null)
   const area = useRef<HTMLDivElement>(null)
@@ -250,6 +253,7 @@ export function DiffEditor({
         highlightChanges: true,
         collapseUnchanged: { margin: 3, minSize: 4 },
       })
+      addDiffDivider(merge, split, paneId)
       made = {
         layout,
         main: merge.b,
@@ -338,7 +342,8 @@ export function DiffEditor({
       const active = document.activeElement
       let focus: FocusRole | undefined
       if (active && element.contains(active)) {
-        if (made.main.dom.contains(active))
+        if (active.matches('.diff-divider')) focus = 'main'
+        else if (made.main.dom.contains(active))
           focus = active.closest('.cm-panels') ? 'search' : 'main'
         else if (made.original?.dom.contains(active)) focus = 'original'
       }
@@ -356,7 +361,7 @@ export function DiffEditor({
       made.destroy()
       handle.current = null
     }
-  }, [layout])
+  }, [layout, paneId])
 
   // The platform changes the keys. The content, the selection, and the history stay.
   useEffect(() => {

@@ -2,6 +2,8 @@ import type { Platform } from '@/shared/lib'
 
 export const bindings: Record<string, { name: string; key?: string }> = {
   'markdown-preview': { name: 'Toggle Markdown preview', key: 'ctrl+shift+v' },
+  'go-to-line': { name: 'Go to line', key: 'ctrl+g' },
+  'go-back': { name: 'Go back', key: 'ctrl+alt+b' },
   'language-mode': { name: 'Change language mode' },
   'markdown-split': { name: 'Preview to the side' },
   'new-project': { name: 'New project', key: 'mod+n' },

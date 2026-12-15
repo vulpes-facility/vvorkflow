@@ -22,16 +22,21 @@ const show = StateEffect.define<Attribution | undefined>()
 
 class LineNote extends WidgetType {
   readonly info: Attribution
-  constructor(info: Attribution) {
+  readonly inspect: (info: Attribution) => void
+  constructor(info: Attribution, inspect: (info: Attribution) => void) {
     super()
+    this.inspect = inspect
     this.info = info
   }
 
   toDOM() {
     const { author, time, commit, summary, branch, contains } = this.info
-    const node = document.createElement('span')
+    const node = document.createElement('button')
+    node.type = 'button'
+    node.addEventListener('mousedown', (e) => e.preventDefault())
+    node.addEventListener('click', () => this.inspect(this.info))
     node.className =
-      'cm-line-blame ml-6 inline-flex cursor-help items-baseline gap-3 align-baseline font-sans text-xs whitespace-nowrap text-muted-foreground select-none'
+      'cm-line-blame -my-1 ml-6 inline-flex min-h-6 cursor-pointer hover:underline items-center gap-3 align-middle font-sans text-xs whitespace-nowrap text-muted-foreground select-none'
     const date = new Date(time * 1000).toLocaleString(undefined, {
       dateStyle: 'short',
       timeStyle: 'short',
@@ -71,6 +76,7 @@ export function lineBlame(
   { git, worktree, panel }: BlameTarget,
   path: string,
   changes: ChangeSource | undefined,
+  inspect: (info: Attribution) => void,
   snapshot: () => { version: string; contents?: string },
 ) {
   return ViewPlugin.fromClass(
@@ -138,7 +144,7 @@ export function lineBlame(
               this.decorations = effect.value
                 ? Decoration.set([
                     Decoration.widget({
-                      widget: new LineNote(effect.value),
+                      widget: new LineNote(effect.value, inspect),
                       side: 1,
                     }).range(line.to),
                   ])

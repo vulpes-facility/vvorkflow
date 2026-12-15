@@ -49,6 +49,7 @@ fn git_actions_are_explicit_and_blame_follows_inserted_lines() {
             action,
             value: value.to_owned(),
             expected,
+            rows: None,
         })
     };
     let run = |action, value: &str| invoke(action, value, state().revision).unwrap();
@@ -148,7 +149,15 @@ fn git_actions_are_explicit_and_blame_follows_inserted_lines() {
     run(Unstage, path);
     run(Stage, path);
     run(Commit, "second");
-    let log = engine.git_history(&worktree).unwrap();
+    let log = engine
+        .git_history(vvorkflow_protocol::GitHistory {
+            worktree: worktree.clone(),
+            path: None,
+            commit: None,
+            line: None,
+            graph: None,
+        })
+        .unwrap();
     assert_eq!(log.len(), 2);
     assert_eq!(log[0].summary, "second");
     assert_eq!(log[1].commit, head);
@@ -161,11 +170,127 @@ fn git_actions_are_explicit_and_blame_follows_inserted_lines() {
             .git_commit_files(GitCommitFiles {
                 worktree: worktree.clone(),
                 commit: entry.commit,
+                base: None,
             })
             .unwrap();
         assert_eq!(files.paths, [path]);
     }
+    let history = |path: Option<String>, line, commit, graph| {
+        engine
+            .git_history(vvorkflow_protocol::GitHistory {
+                worktree: worktree.clone(),
+                path,
+                line,
+                commit,
+                graph: Some(graph),
+            })
+            .unwrap()
+    };
+    assert_eq!(record.original, 2);
+    assert_eq!(record.path, path);
+    let line_history = history(
+        Some(record.path),
+        Some(record.original),
+        Some(record.commit),
+        false,
+    );
+    assert_eq!(line_history.len(), 1);
+    assert_eq!(line_history[0].commit, head);
+    let revisions = history(Some(path.into()), None, None, false);
+    assert_eq!(revisions.len(), 2);
+    assert_eq!(revisions[0].parents, std::slice::from_ref(&head));
+    let target = revisions[0].commit.clone();
+    let line_commits = history(Some(path.into()), Some(1), Some(target.clone()), false);
+    assert_eq!(line_commits, revisions);
+    let diff = engine
+        .git_commit_files(GitCommitFiles {
+            worktree: worktree.clone(),
+            commit: target.clone(),
+            base: Some(head.clone()),
+        })
+        .unwrap();
+    assert_eq!(diff.paths, [path]);
+    let baseline = "a\nb\nc\nd\ne\nf\ng\nh\ni\nj\nk\nl";
+    fs::write(tree.join(path), baseline).unwrap();
+    run(Stage, path);
+    run(Commit, "more lines");
+    let edited = "a\nnew\nb\nc\nd\ne\nf\ng\nh\ni\nj\nk\nlast";
+    fs::write(tree.join(path), edited).unwrap();
+    let review = |staged| {
+        engine
+            .git_patch(GitPatch {
+                worktree: worktree.clone(),
+                path: path.into(),
+                staged,
+            })
+            .unwrap()
+    };
+    let select = |action, patch: &vvorkflow_protocol::Patch, lines: &[&str]| {
+        let rows = patch
+            .patch
+            .lines()
+            .enumerate()
+            .filter(|(_, line)| lines.contains(line))
+            .map(|(i, _)| i as u32)
+            .collect::<Vec<_>>();
+        assert_eq!(rows.len(), lines.len());
+        engine.git_update(GitUpdate {
+            worktree: worktree.clone(),
+            action,
+            value: path.into(),
+            expected: patch.revision.clone(),
+            rows: Some(rows),
+        })
+    };
+    let stale = review(false);
+    fs::write(tree.join(path), "different").unwrap();
+    assert_eq!(
+        select(Stage, &stale, &["+new"]).unwrap_err().code,
+        ErrorCode::Conflict
+    );
+    fs::write(tree.join(path), edited).unwrap();
+    assert!(select(Stage, &review(false), &[" a"]).is_err());
+    select(Stage, &review(false), &["-l", "+last"]).unwrap();
+    assert_eq!(read("index").unwrap().text, baseline.to_owned() + "ast");
+    select(Stage, &review(false), &["+new"]).unwrap();
+    assert_eq!(read("index").unwrap().text, edited);
+    select(Unstage, &review(true), &["+new"]).unwrap();
+    assert_eq!(read("index").unwrap().text, baseline.to_owned() + "ast");
+    select(Unstage, &review(true), &["-l", "+last"]).unwrap();
+    assert_eq!(read("index").unwrap().text, baseline);
+    assert_eq!(fs::read_to_string(tree.join(path)).unwrap(), edited);
+    // Select two replacements across hunks and skip changes in the same hunk.
+    let mixed = edited.replace("c\n", "C\n");
+    fs::write(tree.join(path), &mixed).unwrap();
+    select(Stage, &review(false), &["-c", "+C", "-l", "+last"]).unwrap();
+    assert_eq!(
+        read("index").unwrap().text,
+        edited.replace("new\n", "").replace("c\n", "C\n")
+    );
+    select(Unstage, &review(true), &["-c", "+C", "-l", "+last"]).unwrap();
+    assert_eq!(read("index").unwrap().text, baseline);
+    assert_eq!(fs::read_to_string(tree.join(path)).unwrap(), mixed);
+    git(&["restore", "--", path]);
     git(&["switch", "-q", "main"]);
+    let graph = history(None, None, None, true);
+    assert!(graph.iter().any(|entry| entry.commit == target));
+    assert!(
+        graph
+            .iter()
+            .any(|entry| entry.refs.contains("feature/demo"))
+    );
     assert_eq!(state().branch, "main");
     assert_eq!(state().head, head);
+    git(&[
+        "merge",
+        "--no-ff",
+        "--quiet",
+        "-m",
+        "merge demo",
+        "feature/demo",
+    ]);
+    let merged = history(None, None, None, true);
+    assert_eq!(merged[0].parents.len(), 2);
+    assert_eq!(merged[0].parents[0], head);
+    assert_eq!(state().branch, "main");
 }

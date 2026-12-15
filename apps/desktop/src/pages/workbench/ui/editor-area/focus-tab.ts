@@ -41,7 +41,8 @@ export function focusContent(panel: IDockviewPanel, replacing?: HTMLElement) {
     const element =
       root.querySelector<HTMLElement>(
         '[data-tab-focus], [data-viewer-focus]',
-      ) ?? tabStop(root)
+      ) ??
+      (root.querySelector('[data-await-editor]') ? undefined : tabStop(root))
     return element === replacing ? undefined : element
   }
 
