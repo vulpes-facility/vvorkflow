@@ -698,3 +698,40 @@ test('Go to line and Go back restore the editor cursor', async ({ page }) => {
   await expect(current).toHaveText('1')
   await expect(editor).toBeFocused()
 })
+
+test('Go back crosses file tabs without saving the draft', async ({ page }) => {
+  const editor = await openScratch(page)
+  await editor.press('ArrowDown')
+  await page.keyboard.insertText('draft text')
+  await page
+    .getByRole('treeitem', { name: /^README\.md/ })
+    .first()
+    .press('Enter')
+  const readme = page.getByRole('textbox', { name: 'README.md' })
+  await expect(readme).toBeFocused()
+  await readme.press('Control+Alt+b')
+  await expect(editor).toBeFocused()
+  await expect(editor).toContainText('draft text')
+  await expect(
+    page.locator('.cm-lineNumbers:visible .cm-activeLineGutter'),
+  ).toHaveText('2')
+  expect(await disk(page)).not.toContain('draft text')
+})
+
+test('a move leaves an unsaved file and its draft in place', async ({
+  page,
+}) => {
+  const editor = await openScratch(page)
+  await editor.press('x')
+  const file = page.getByRole('treeitem', { name: /^scratch\.md/ })
+  await file.dragTo(page.getByRole('treeitem', { name: /^desktop\b/ }))
+  const dialog = page.getByRole('dialog')
+  await dialog.getByRole('button', { name: 'Move' }).click()
+  await expect(dialog.getByRole('textbox')).toHaveAttribute(
+    'aria-invalid',
+    'true',
+  )
+  await page.keyboard.press('Escape')
+  await expect(editor).toContainText('x# Job queue')
+  await expect(file).toHaveAttribute('aria-level', '3')
+})

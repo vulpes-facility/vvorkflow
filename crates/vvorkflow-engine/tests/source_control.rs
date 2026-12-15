@@ -200,6 +200,8 @@ fn git_actions_are_explicit_and_blame_follows_inserted_lines() {
     assert_eq!(revisions.len(), 2);
     assert_eq!(revisions[0].parents, std::slice::from_ref(&head));
     let target = revisions[0].commit.clone();
+    let line_commits = history(Some(path.into()), Some(1), Some(target.clone()), false);
+    assert_eq!(line_commits, revisions);
     let diff = engine
         .git_commit_files(GitCommitFiles {
             worktree: worktree.clone(),
@@ -257,6 +259,17 @@ fn git_actions_are_explicit_and_blame_follows_inserted_lines() {
     select(Unstage, &review(true), &["-l", "+last"]).unwrap();
     assert_eq!(read("index").unwrap().text, baseline);
     assert_eq!(fs::read_to_string(tree.join(path)).unwrap(), edited);
+    // Select two replacements across hunks and skip changes in the same hunk.
+    let mixed = edited.replace("c\n", "C\n");
+    fs::write(tree.join(path), &mixed).unwrap();
+    select(Stage, &review(false), &["-c", "+C", "-l", "+last"]).unwrap();
+    assert_eq!(
+        read("index").unwrap().text,
+        edited.replace("new\n", "").replace("c\n", "C\n")
+    );
+    select(Unstage, &review(true), &["-c", "+C", "-l", "+last"]).unwrap();
+    assert_eq!(read("index").unwrap().text, baseline);
+    assert_eq!(fs::read_to_string(tree.join(path)).unwrap(), mixed);
     git(&["restore", "--", path]);
     git(&["switch", "-q", "main"]);
     let graph = history(None, None, None, true);
@@ -268,4 +281,16 @@ fn git_actions_are_explicit_and_blame_follows_inserted_lines() {
     );
     assert_eq!(state().branch, "main");
     assert_eq!(state().head, head);
+    git(&[
+        "merge",
+        "--no-ff",
+        "--quiet",
+        "-m",
+        "merge demo",
+        "feature/demo",
+    ]);
+    let merged = history(None, None, None, true);
+    assert_eq!(merged[0].parents.len(), 2);
+    assert_eq!(merged[0].parents[0], head);
+    assert_eq!(state().branch, "main");
 }
