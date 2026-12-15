@@ -16,6 +16,7 @@ tokio = { version = "1.54.1", features = ["rt-multi-thread", "net", "io-util", "
 tokio-tungstenite = "0.30.0"
 vvorkflow-engine = { version = "0.1.0", path = "../vvorkflow-engine" }
 vvorkflow-protocol = { version = "0.1.0", path = "../vvorkflow-protocol" }
+snow = { version = "0.10.3", default-features = false, features = ["std", "use-chacha20poly1305", "use-sha2", "use-curve25519", "use-getrandom"] }
 
 [target."cfg(unix)".dependencies]
 libc = "0.2"

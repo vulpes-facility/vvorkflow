@@ -70,6 +70,7 @@ pub struct Engines {
     file: PathBuf,
     list: Mutex<EngineList>,
     secrets: Box<dyn Secrets>,
+    pub(crate) mail_sync: tokio::sync::Mutex<()>,
 }
 
 fn error(code: ErrorCode, message: String) -> EngineError {
@@ -88,6 +89,7 @@ impl Engines {
             file,
             list: Mutex::new(list),
             secrets,
+            mail_sync: Default::default(),
         }
     }
 
@@ -219,6 +221,20 @@ impl Engines {
         Ok(Some((engine.address.clone(), token)))
     }
 
+    /// A missing credential disables mail for that address only. Never
+    /// read a destination from a workspace file or an agent command.
+    pub(crate) fn mail_targets(&self) -> Vec<(String, Token)> {
+        self.lock()
+            .engines
+            .iter()
+            .filter_map(|engine| {
+                let address = loopback_address(&engine.address).ok()?;
+                let token = Token::new(&self.secrets.get(&engine.id).ok()?).ok()?;
+                Some((address, token))
+            })
+            .collect()
+    }
+
     /// Writes the list to a new file, and then puts it in the place of the
     /// file, so that a stop of the app leaves the old list or the new one.
     fn save(&self, list: &EngineList) -> Result<(), EngineError> {
@@ -334,6 +350,19 @@ mod tests {
         assert_eq!(store.get(&id).unwrap(), TOKEN.to_lowercase());
         store.delete(&id).unwrap();
         assert!(store.get(&id).is_err());
+    }
+
+    #[test]
+    fn mail_follows_registered_engines_independently_of_the_visible_workspace() {
+        let folder = tempfile::tempdir().unwrap();
+        let engines = engines(&folder);
+        let remote = engines.add("Windows", "localhost:7878", TOKEN).unwrap();
+        assert_eq!(engines.mail_targets()[0].0, "localhost:7878");
+        engines.select(Some(&remote.id)).unwrap();
+        assert_eq!(engines.mail_targets().len(), 1);
+        engines.select(None).unwrap();
+        engines.remove(&remote.id).unwrap();
+        assert!(engines.mail_targets().is_empty());
     }
 
     #[test]

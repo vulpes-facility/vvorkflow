@@ -34,7 +34,7 @@ fn error(e: impl std::fmt::Display) -> String {
     e.to_string()
 }
 
-async fn request(endpoint: &Endpoint, request: Request) -> Result<Socket, String> {
+pub(super) async fn request(endpoint: &Endpoint, request: Request) -> Result<Socket, String> {
     let stream = endpoint.connect().await.map_err(error)?;
     let (mut ws, _) = tokio_tungstenite::client_async(format!("ws://localhost{PATH}"), stream)
         .await
@@ -47,7 +47,7 @@ async fn request(endpoint: &Endpoint, request: Request) -> Result<Socket, String
     Ok(ws)
 }
 
-async fn read(ws: &mut Socket) -> Result<Response, String> {
+pub(super) async fn read(ws: &mut Socket) -> Result<Response, String> {
     let Some(Ok(Message::Text(text))) = ws.next().await else {
         return Err("The vvorkflow mailbox closed.".into());
     };

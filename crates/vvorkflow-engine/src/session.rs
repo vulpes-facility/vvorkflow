@@ -624,6 +624,8 @@ impl Sessions {
         command.env("TERM", "xterm-256color");
         command.env("COLORTERM", "truecolor");
         command.env("TERM_PROGRAM", "vvorkflow");
+        // The remote listener owns this credential, never a terminal or agent.
+        command.env_remove("VVORKFLOW_TOKEN");
         let id = new_id(self.next.fetch_add(1, Ordering::Relaxed));
         let mailbox_key = uuid::Uuid::new_v4();
         if workspace.is_some()

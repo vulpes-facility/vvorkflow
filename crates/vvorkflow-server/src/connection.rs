@@ -75,12 +75,18 @@ struct Id {
 /// The things that one connection shares with the engine.
 pub(crate) struct Shared {
     pub(crate) runtime: std::path::PathBuf,
-    pub(crate) mail: crate::mailbox::Mail,
+    pub(crate) mail: Arc<crate::mailbox::Mail>,
     pub(crate) engine: Arc<Engine>,
     /// The blocking threads of all clients.
     pub(crate) workers: Arc<Semaphore>,
     pub(crate) hello: Duration,
     pub(crate) stop: Arc<Stop>,
+}
+
+impl Drop for Shared {
+    fn drop(&mut self) {
+        self.mail.configure(Vec::new());
+    }
 }
 
 /// The sessions that one connection attached to, and the signal that one of
@@ -257,12 +263,19 @@ where
         .max_message_size(Some(MAX_MESSAGE))
         .max_frame_size(Some(MAX_MESSAGE));
     let mut mailbox = false;
+    let mut peer = None;
     // A remote client shows its token in the handshake, before any message.
     #[allow(
         clippy::result_large_err,
         reason = "the handshake callback of tungstenite has this error type"
     )]
     let admit = |request: &HandshakeRequest, response: HandshakeResponse| match &origin {
+        // This path authenticates both engines with the mail key before
+        // exchanging any data. It cannot reach app or local CLI requests.
+        Origin::Remote(token) if request.uri().path() == crate::mailbox::peers::PATH => {
+            peer = Some(token.mail_key());
+            Ok(response)
+        }
         Origin::Remote(token)
             if !token.admits(
                 request
@@ -285,6 +298,10 @@ where
     let Ok(Ok(socket)) = tokio::time::timeout_at(deadline, handshake).await else {
         return;
     };
+    if let Some(key) = peer {
+        crate::mailbox::peers::accept(socket, &shared.mail, key, deadline).await;
+        return;
+    }
     if mailbox {
         crate::mailbox::serve(
             socket,

@@ -1,0 +1,108 @@
+//! Mutual authentication on the existing SSH-forwarded port. A different
+//! listener on a reused local port must never learn a reusable credential.
+use super::*;
+use snow::{Builder, TransportState};
+use tokio_tungstenite::tungstenite::protocol::WebSocketConfig;
+
+const LIMIT: usize = 65535;
+
+pub(super) struct Channel<S> {
+    ws: WebSocketStream<S>,
+    transport: TransportState,
+    buffer: Vec<u8>,
+}
+
+async fn binary<S: AsyncRead + AsyncWrite + Unpin>(
+    ws: &mut WebSocketStream<S>,
+) -> Result<tokio_tungstenite::tungstenite::Bytes, ()> {
+    match ws.next().await {
+        Some(Ok(Message::Binary(bytes))) if bytes.len() <= LIMIT => Ok(bytes),
+        _ => Err(()),
+    }
+}
+
+impl<S: AsyncRead + AsyncWrite + Unpin> Channel<S> {
+    pub(super) async fn open(
+        mut ws: WebSocketStream<S>,
+        key: &[u8; 32],
+        outbound: bool,
+    ) -> Result<Self, ()> {
+        let builder = Builder::new(
+            "Noise_NNpsk0_25519_ChaChaPoly_SHA256"
+                .parse()
+                .map_err(|_| ())?,
+        )
+        .prologue(PATH.as_bytes())
+        .map_err(|_| ())?
+        .psk(0, key)
+        .map_err(|_| ())?;
+        let mut handshake = if outbound {
+            builder.build_initiator()
+        } else {
+            builder.build_responder()
+        }
+        .map_err(|_| ())?;
+        let mut buffer = vec![0; LIMIT];
+        for sending in [outbound, !outbound] {
+            if sending {
+                let n = handshake.write_message(&[], &mut buffer).map_err(|_| ())?;
+                ws.send(Message::binary(buffer[..n].to_vec()))
+                    .await
+                    .map_err(|_| ())?;
+            } else {
+                let frame = binary(&mut ws).await?;
+                handshake
+                    .read_message(frame.as_ref(), &mut buffer)
+                    .map_err(|_| ())?;
+            }
+        }
+        Ok(Self {
+            ws,
+            transport: handshake.into_transport_mode().map_err(|_| ())?,
+            buffer,
+        })
+    }
+
+    pub(super) async fn send(&mut self, packet: &Packet) -> Result<(), ()> {
+        let data = serde_json::to_vec(packet).map_err(|_| ())?;
+        let n = self
+            .transport
+            .write_message(&data, &mut self.buffer)
+            .map_err(|_| ())?;
+        timeout(
+            DEADLINE,
+            self.ws.send(Message::binary(self.buffer[..n].to_vec())),
+        )
+        .await
+        .map_err(|_| ())?
+        .map_err(|_| ())
+    }
+
+    pub(super) async fn read(&mut self) -> Result<Packet, ()> {
+        let frame = binary(&mut self.ws).await?;
+        let n = self
+            .transport
+            .read_message(frame.as_ref(), &mut self.buffer)
+            .map_err(|_| ())?;
+        serde_json::from_slice(&self.buffer[..n]).map_err(|_| ())
+    }
+}
+
+pub(super) async fn connect(
+    address: SocketAddr,
+) -> Result<WebSocketStream<tokio::net::TcpStream>, ()> {
+    let stream = tokio::net::TcpStream::connect(address)
+        .await
+        .map_err(|_| ())?;
+    let config = WebSocketConfig::default()
+        .max_message_size(Some(LIMIT))
+        .max_frame_size(Some(LIMIT));
+    tokio_tungstenite::client_async_with_config(
+        format!("ws://{address}{PATH}"),
+        stream,
+        Some(config),
+    )
+    .await
+    .map(|(ws, _)| ws)
+    .map_err(|_| ())
+}

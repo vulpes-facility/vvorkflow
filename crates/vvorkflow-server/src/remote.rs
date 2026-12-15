@@ -75,6 +75,16 @@ impl Token {
         }
     }
 
+    /// The mail transport never receives the app's bearer credential.
+    pub(crate) fn mail_key(&self) -> [u8; 32] {
+        use sha2::{Digest, Sha256};
+        Sha256::new()
+            .chain_update(b"vvorkflow/mail/v1\0")
+            .chain_update(self.0.as_bytes())
+            .finalize()
+            .into()
+    }
+
     /// The value of the header `Authorization` that a client sends.
     pub fn header(&self) -> String {
         format!("Bearer {}", self.0)

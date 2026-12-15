@@ -7,7 +7,7 @@ mod client;
 mod connection;
 mod endpoint;
 mod mailbox;
-pub use mailbox::cli;
+pub use mailbox::{cli, peers::configure_mail};
 mod remote;
 mod router;
 
@@ -105,7 +105,7 @@ pub async fn serve(
     let stop = Arc::new(Stop::default());
     let shared = Arc::new(connection::Shared {
         runtime: endpoint.check().map_err(|e| e.to_string())?,
-        mail: mailbox::Mail::default(),
+        mail: Arc::default(),
         engine,
         workers: Arc::new(Semaphore::new(limits.workers)),
         hello: limits.hello,

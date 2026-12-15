@@ -1,7 +1,8 @@
-//! Mail between explicitly registered programs on the same engine.
+//! Mail between explicitly registered programs in a workspace or on trusted peer engines.
 //! The registration connection owns the address. Commands use short-lived
 //! connections and a separate credential, never the public address.
 mod cli;
+pub(crate) mod peers;
 pub use cli::cli;
 
 use std::collections::{HashMap, VecDeque};
@@ -34,6 +35,7 @@ enum Agent {
 
 #[derive(Serialize, Deserialize)]
 enum Request {
+    Configure(Vec<peers::Destination>),
     Join {
         session: String,
         key: Uuid,
@@ -90,7 +92,7 @@ enum Response {
     Error(String),
 }
 
-#[derive(Serialize)]
+#[derive(Clone, Serialize, Deserialize)]
 struct Letter {
     id: Uuid,
     from: Uuid,
@@ -100,6 +102,8 @@ struct Letter {
 }
 
 struct Receipt {
+    // A lost response reserves the same message and destination across reconnects.
+    pending: Option<(Uuid, Uuid)>,
     id: Uuid,
     target: Target,
     digest: [u8; 32],
@@ -120,6 +124,7 @@ struct Member {
     binding: Option<(Uuid, Uuid)>,
     pending: VecDeque<Letter>,
     sent: HashMap<String, Receipt>,
+    unconfirmed: std::collections::HashSet<(Uuid, Uuid)>,
     signal: watch::Sender<Signal>,
 }
 
@@ -127,11 +132,27 @@ struct Member {
 pub(crate) struct Mail {
     runs: Mutex<HashMap<Uuid, Member>>,
     registered: Notify,
+    peers: peers::Peers,
 }
 
 enum Answer {
     Once(Value),
+    Forward(tokio::sync::oneshot::Receiver<Result<Value, &'static str>>),
     Listen(watch::Receiver<Signal>),
+}
+
+impl Member {
+    fn enqueue(&mut self, letter: Letter) -> Result<(), &'static str> {
+        if self.pending.len() >= MAX_PENDING {
+            return Err("The inbox is full.");
+        }
+        let message = letter.id;
+        self.pending.push_back(letter);
+        if self.pending.len() == 1 {
+            self.signal.send_modify(|s| s.batch = Some(message));
+        }
+        Ok(())
+    }
 }
 
 impl Mail {
@@ -180,9 +201,11 @@ impl Mail {
                 binding,
                 pending: VecDeque::new(),
                 sent: HashMap::new(),
+                unconfirmed: Default::default(),
                 signal,
             },
         );
+        self.peers.changed();
         if agent == Agent::Claude && binding.is_some() {
             self.registered.notify_waiters();
         }
@@ -233,6 +256,7 @@ impl Mail {
             };
             let Some(command) = command else {
                 members.remove(&id);
+                self.peers.changed();
                 return Ok(Answer::Once(Value::Null));
             };
             (member.access, command)
@@ -268,11 +292,12 @@ impl Mail {
         let value = match command {
             Command::List => {
                 let workspace = member.workspace.clone();
-                let peers: Vec<_> = members
+                let mut peers: Vec<_> = members
                     .iter()
                     .filter(|(other, m)| **other != id && m.workspace == workspace)
                     .map(|(id, m)| json!({"id":id,"agent":m.agent}))
                     .collect();
+                self.peers.list(&mut peers);
                 json!({"self":id,"peers":peers})
             }
             Command::Inbox => json!(member.pending.iter().take(8).collect::<Vec<_>>()),
@@ -292,56 +317,60 @@ impl Mail {
                     );
                 }
                 let digest: [u8; 32] = Sha256::digest(body.as_bytes()).into();
-                if let Some(receipt) = member.sent.get(&key) {
+                let (message, to, previous) = if let Some(receipt) = member.sent.get(&key) {
                     if receipt.target != target || receipt.digest != digest {
                         return Err("This key already names a different message.");
                     }
-                    return Ok(Answer::Once(json!({"id":receipt.id,"duplicate":true})));
-                }
-                if member.sent.len() >= MAX_SENT {
-                    return Err("This run has reached its message limit.");
-                }
-                let (to, reply_to) = match target {
-                    Target::Agent(to) => (to, None),
-                    Target::Reply(parent) => {
-                        let original = member
-                            .pending
-                            .iter()
-                            .find(|m| m.id == parent)
-                            .ok_or("Reply before acknowledging the message.")?;
-                        (original.from, Some(parent))
+                    let Some((link, to)) = receipt.pending else {
+                        return Ok(Answer::Once(json!({"id":receipt.id,"duplicate":true})));
+                    };
+                    (receipt.id, to, Some(link))
+                } else {
+                    if member.sent.len() >= MAX_SENT {
+                        return Err("This run has reached its message limit.");
                     }
+                    let to = match target {
+                        Target::Agent(to) => to,
+                        Target::Reply(parent) => {
+                            member
+                                .pending
+                                .iter()
+                                .find(|m| m.id == parent)
+                                .ok_or("Reply before acknowledging the message.")?
+                                .from
+                        }
+                    };
+                    (Uuid::new_v4(), to, None)
                 };
-                let workspace = member.workspace.clone();
-                let recipient = members
-                    .get_mut(&to)
-                    .filter(|m| m.workspace == workspace && id != to)
-                    .ok_or("No such peer in this workspace.")?;
-                if recipient.pending.len() >= MAX_PENDING {
-                    return Err("The inbox is full.");
-                }
-                let message = Uuid::new_v4();
-                recipient.pending.push_back(Letter {
+                let reply_to = match target {
+                    Target::Reply(parent) => Some(parent),
+                    Target::Agent(_) => None,
+                };
+                let letter = Letter {
                     id: message,
                     from: id,
                     reply_to,
                     body,
-                });
-                if recipient.pending.len() == 1 {
-                    recipient.signal.send_modify(|s| s.batch = Some(message));
+                };
+                let mut receipt = Receipt {
+                    id: message,
+                    target,
+                    digest,
+                    pending: None,
+                };
+                let workspace = member.workspace.clone();
+                if !members.contains_key(&to) {
+                    let (link, rx) = self.peers.forward(to, &key, letter, previous)?;
+                    receipt.pending = Some((link, to));
+                    members.get_mut(&id).unwrap().sent.insert(key, receipt);
+                    return Ok(Answer::Forward(rx));
                 }
-                members
-                    .get_mut(&id)
-                    .expect("registered sender")
-                    .sent
-                    .insert(
-                        key,
-                        Receipt {
-                            id: message,
-                            target,
-                            digest,
-                        },
-                    );
+                let recipient = members
+                    .get_mut(&to)
+                    .filter(|m| previous.is_none() && m.workspace == workspace && id != to)
+                    .ok_or("No such peer in this workspace.")?;
+                recipient.enqueue(letter)?;
+                members.get_mut(&id).unwrap().sent.insert(key, receipt);
                 json!({"id":message,"duplicate":false})
             }
         };
@@ -409,7 +438,23 @@ pub(crate) async fn serve<S: AsyncRead + AsyncWrite + Unpin>(
     let Ok(request) = serde_json::from_str(&text) else {
         return;
     };
+    if matches!(
+        &request,
+        Request::Plugin {
+            command: Some(Command::List),
+            ..
+        } | Request::Call {
+            command: Command::List,
+            ..
+        }
+    ) {
+        shared.mail.peers.discover().await;
+    }
     let answer = match request {
+        Request::Configure(destinations) => {
+            shared.mail.configure(destinations);
+            Ok(Answer::Once(Value::Null))
+        }
         Request::Join {
             session,
             key,
@@ -478,6 +523,7 @@ pub(crate) async fn serve<S: AsyncRead + AsyncWrite + Unpin>(
                 }
             }
             shared.mail.members().remove(&id);
+            shared.mail.peers.changed();
             session.detach(client);
             return;
         }
@@ -499,8 +545,19 @@ pub(crate) async fn serve<S: AsyncRead + AsyncWrite + Unpin>(
     };
     match answer {
         Ok(Answer::Listen(rx)) => {
+            shared.mail.peers.listening();
             events(&mut ws, rx, false).await;
             write(&mut ws, Response::Ended).await;
+        }
+        Ok(Answer::Forward(rx)) => {
+            let reply = match rx.await {
+                Ok(Ok(value)) => Response::Data(value),
+                Ok(Err(reason)) => Response::Error(reason.into()),
+                Err(_) => {
+                    Response::Error("Lost contact. Retry with the same key and target.".into())
+                }
+            };
+            write(&mut ws, reply).await;
         }
         Ok(Answer::Once(value)) => {
             write(&mut ws, Response::Data(value)).await;

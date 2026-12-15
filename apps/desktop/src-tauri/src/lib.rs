@@ -86,6 +86,7 @@ fn engine_client(engines: &Engines) -> EngineState {
 /// correct.
 #[tauri::command]
 async fn request(
+    app: AppHandle,
     engine: State<'_, EngineState>,
     engines: State<'_, Engines>,
     settings: State<'_, SettingsFile>,
@@ -96,12 +97,17 @@ async fn request(
             .read()
             .scope_folder(open, engines.list().current.as_deref());
     }
-    engine
+    let refresh = matches!(request, Request::Hello(_) | Request::CreateSession(_));
+    let result = engine
         .inner()
         .as_ref()
         .map_err(Clone::clone)?
         .request(request)
-        .await
+        .await?;
+    if refresh {
+        tauri::async_runtime::spawn(sync_mail(app));
+    }
+    Ok(result)
 }
 
 /// Takes the channel of the web UI: on it, the app core sends each event of
@@ -157,23 +163,49 @@ fn list_engines(engines: State<'_, Engines>) -> EngineList {
     engines.list()
 }
 
+// Keep terminal mail on the local daemon when the window changes engines.
+// Serialize updates so an earlier keychain read cannot undo a removal.
+async fn sync_mail(app: AppHandle) {
+    let engines = app.state::<Engines>();
+    let _guard = engines.mail_sync.lock().await;
+    let Ok(endpoint) = Endpoint::of_user() else {
+        return;
+    };
+    let handle = app.clone();
+    if let Ok(targets) =
+        tauri::async_runtime::spawn_blocking(move || handle.state::<Engines>().mail_targets()).await
+    {
+        // The local daemon need not be running when the window is remote.
+        let _ = vvorkflow_server::configure_mail(&endpoint, targets).await;
+    }
+}
+
 /// Adds a remote engine, with its token in the credential store of the
 /// system. See [`Engines::add`].
 #[tauri::command]
-fn add_engine(
+async fn add_engine(
+    app: AppHandle,
     engines: State<'_, Engines>,
     name: String,
     address: String,
     token: String,
 ) -> Result<RemoteEngine, EngineError> {
-    engines.add(&name, &address, &token)
+    let added = engines.add(&name, &address, &token)?;
+    sync_mail(app).await;
+    Ok(added)
 }
 
 /// Removes a remote engine that the app does not use. See
 /// [`Engines::remove`].
 #[tauri::command]
-fn remove_engine(engines: State<'_, Engines>, id: String) -> Result<(), EngineError> {
-    engines.remove(&id)
+async fn remove_engine(
+    app: AppHandle,
+    engines: State<'_, Engines>,
+    id: String,
+) -> Result<(), EngineError> {
+    engines.remove(&id)?;
+    sync_mail(app).await;
+    Ok(())
 }
 
 /// Picks the engine of the app, a remote engine or none for the local

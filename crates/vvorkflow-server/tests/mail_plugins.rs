@@ -1,6 +1,6 @@
 //! Exercise plugin hooks and CLI commands against an actual workspace shell.
 //! No agent account or external service participates in this test.
-#![cfg(unix)]
+
 use serde_json::{Value, json};
 use std::{
     io::Write,
@@ -11,7 +11,7 @@ use std::{
 use uuid::Uuid;
 use vvorkflow_engine::Engine;
 use vvorkflow_protocol::CreateSession;
-use vvorkflow_server::{Endpoint, Limits, serve};
+use vvorkflow_server::{Endpoint, Limits, Remote, Token, configure_mail, serve};
 
 fn execute(mut command: Command, args: &[&str], input: Option<Value>) -> Value {
     let mut child = command
@@ -37,54 +37,131 @@ fn execute(mut command: Command, args: &[&str], input: Option<Value>) -> Value {
     }
 }
 
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn hooks_and_cli_exchange_mail_and_release_registrations() {
-    let base = tempfile::tempdir_in("/tmp").unwrap();
-    let root = base.path().canonicalize().unwrap();
-    let endpoint = Endpoint::in_folder(root.join("vvorkflow"));
-    let engine = Arc::new(Engine::new(&root).unwrap());
-    let shared = engine.clone();
-    let server =
-        tokio::spawn(async move { serve(&endpoint, shared, Limits::default(), None).await });
-    let session = engine
-        .create_session(CreateSession {
-            columns: 80,
-            rows: 24,
-            worktree: None,
-            profile: None,
-            workspace: Some("one".into()),
-        })
-        .unwrap();
-    let shell = engine.sessions().get(&session.id).unwrap();
-    shell
-        .write(b"printf %s \"$VVORKFLOW_MAILBOX_KEY\" > key.tmp && mv key.tmp key\r")
-        .unwrap();
-    let key = tokio::time::timeout(Duration::from_secs(10), async {
-        loop {
-            if let Ok(key) = std::fs::read_to_string(root.join("key")) {
-                break key;
+struct Terminal {
+    _base: tempfile::TempDir,
+    endpoint: Endpoint,
+    server: tokio::task::JoinHandle<Result<(), String>>,
+    shell: Arc<vvorkflow_engine::session::Session>,
+    session: String,
+    key: String,
+}
+
+impl Drop for Terminal {
+    fn drop(&mut self) {
+        self.shell.kill();
+        self.server.abort();
+    }
+}
+
+impl Terminal {
+    async fn new(workspace: &str, remote: Option<Remote>) -> Self {
+        #[cfg(windows)]
+        let base = tempfile::tempdir().unwrap();
+        #[cfg(unix)]
+        let base = tempfile::tempdir_in("/tmp").unwrap();
+        let root = base.path().canonicalize().unwrap();
+        let endpoint = Endpoint::in_folder(root.join("vvorkflow"));
+        let engine = Arc::new(Engine::new(&root).unwrap());
+        let listen = endpoint.clone();
+        let shared = engine.clone();
+        let server =
+            tokio::spawn(async move { serve(&listen, shared, Limits::default(), remote).await });
+        let session = engine
+            .create_session(CreateSession {
+                columns: 80,
+                rows: 24,
+                worktree: None,
+                profile: None,
+                workspace: Some(workspace.into()),
+            })
+            .unwrap();
+        let shell = engine.sessions().get(&session.id).unwrap();
+        #[cfg(windows)]
+        shell
+            .write(b"echo %VVORKFLOW_MAILBOX_KEY%>key.tmp && move key.tmp key\r")
+            .unwrap();
+        #[cfg(unix)]
+        shell
+            .write(b"printf %s \"$VVORKFLOW_MAILBOX_KEY\" > key.tmp && mv key.tmp key\r")
+            .unwrap();
+        let key = tokio::time::timeout(Duration::from_secs(10), async {
+            loop {
+                if let Ok(key) = std::fs::read_to_string(root.join("key")) {
+                    break key.trim().to_owned();
+                }
+                tokio::time::sleep(Duration::from_millis(20)).await;
             }
-            tokio::time::sleep(Duration::from_millis(20)).await;
+        })
+        .await
+        .unwrap();
+
+        Self {
+            _base: base,
+            endpoint,
+            server,
+            shell,
+            session: session.id,
+            key,
         }
-    })
-    .await
-    .unwrap();
-    let binary = env!("CARGO_BIN_EXE_vvorkflow-server");
-    let process = |program: &str| {
+    }
+
+    fn command(&self, program: &str) -> Command {
         let mut c = Command::new(program);
-        c.env_clear()
-            .env("VVORKFLOW_CLI", binary)
-            .env("XDG_RUNTIME_DIR", &root)
-            .env("VVORKFLOW_MAILBOX_KEY", &key)
-            .env("VVORKFLOW_SESSION", &session.id)
-            .env("PATH", "/usr/bin:/bin");
+        let root = self.endpoint.folder().parent().unwrap();
+        #[cfg(unix)]
+        c.env_clear().env("PATH", "/usr/bin:/bin");
+        c.env_remove("VVORKFLOW_ACCESS")
+            .env_remove("VVORKFLOW_MAIL_PIPE")
+            .env_remove("CODEX_THREAD_ID")
+            .env_remove("CLAUDE_CODE_SESSION_ID")
+            .env("VVORKFLOW_CLI", env!("CARGO_BIN_EXE_vvorkflow-server"))
+            .env("XDG_RUNTIME_DIR", root)
+            .env("LOCALAPPDATA", root)
+            .env("VVORKFLOW_MAILBOX_KEY", &self.key)
+            .env("VVORKFLOW_SESSION", &self.session);
         c
-    };
-    let cli = || {
-        let mut c = process(binary);
+    }
+
+    fn cli(&self) -> Command {
+        let mut c = self.command(env!("CARGO_BIN_EXE_vvorkflow-server"));
         c.arg("msg");
         c
-    };
+    }
+
+    fn hook(&self, native: &str, event: &str) {
+        execute(
+            self.cli(),
+            &["hook", "claude"],
+            Some(json!({"hook_event_name":event,"session_id":native})),
+        );
+    }
+    fn agent(&self, native: &str) -> Command {
+        let mut c = self.cli();
+        c.env("CLAUDE_CODE_SESSION_ID", native);
+        c
+    }
+
+    async fn peers(&self, native: &str, count: usize) -> Value {
+        tokio::time::timeout(Duration::from_secs(5), async {
+            loop {
+                let peers = execute(self.agent(native), &["list"], None);
+                if peers["peers"].as_array().unwrap().len() == count {
+                    break peers;
+                }
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        })
+        .await
+        .unwrap()
+    }
+}
+
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn hooks_and_cli_exchange_mail_and_release_registrations() {
+    let terminal = Terminal::new("one", None).await;
+    let process = |program: &str| terminal.command(program);
+    let cli = || terminal.cli();
     let plugin = |file: &str| -> Value {
         let root =
             std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../plugins/vvorkflow-mail");
@@ -180,6 +257,108 @@ async fn hooks_and_cli_exchange_mail_and_release_registrations() {
         execute(cli(), &["--conversation", &agy, "list"], None)["peers"],
         json!([])
     );
-    shell.kill();
-    server.abort();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn trusted_engines_exchange_mail_across_workspaces_until_removed() {
+    let port = std::net::TcpListener::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .port();
+    let token = Token::new(&Uuid::new_v4().to_string()).unwrap();
+    let left = Terminal::new("code", None).await;
+    let right = Terminal::new(
+        "checks",
+        Some(Remote {
+            port,
+            token: token.clone(),
+        }),
+    )
+    .await;
+    let address = format!("127.0.0.1:{port}");
+    let a = Uuid::new_v4().to_string();
+    let b = Uuid::new_v4().to_string();
+    let run = |args: &[&str]| execute(left.agent(&a), args, None);
+    let read = |args: &[&str]| execute(right.agent(&b), args, None);
+    right.hook(&b, "SessionStart");
+    assert_eq!(read(&["list"])["peers"], json!([]));
+    configure_mail(&left.endpoint, vec![(address, token)])
+        .await
+        .unwrap();
+    // Only the left engine has a saved destination. The right engine
+    // sees its registration without a single discovery command on the left.
+    left.hook(&a, "SessionStart");
+    let discovered = right.peers(&b, 1).await;
+    let list = run(&["list"]);
+    let remote = &list["peers"][0];
+    assert_eq!(remote["workspace"], "checks");
+    assert_eq!(remote["platform"], std::env::consts::OS);
+    assert_eq!(discovered["peers"][0]["id"], list["self"]);
+    let to = remote["id"].as_str().unwrap();
+    let send = || run(&["send", to, "key", "check build"]);
+    let sent = send();
+    let id = sent["id"].as_str().unwrap();
+    let mut listener = right
+        .agent(&b)
+        .arg("wait")
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    while listener.try_wait().unwrap().is_none() {
+        if std::time::Instant::now() >= deadline {
+            listener.kill().unwrap();
+            listener.wait().unwrap();
+            panic!("No mail notification");
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    let notice = listener.wait_with_output().unwrap();
+    assert!(notice.status.success());
+    let notice = String::from_utf8(notice.stdout).unwrap();
+    assert!(notice.contains("new mail") && !notice.contains("check build"));
+    assert_eq!(
+        read(&["inbox"]),
+        json!([{"id":id,"from":list["self"],"body":"check build"}])
+    );
+    let reply = || read(&["reply", id, "reply", "passed"]);
+    let response = reply();
+    assert_eq!(run(&["inbox"])[0]["reply_to"], id);
+    assert_eq!(read(&["ack", id])["remaining"], 0);
+    assert_eq!(reply()["id"], response["id"]);
+    assert_eq!(send(), json!({"id":id,"duplicate":true}));
+    assert_eq!(read(&["inbox"]), json!([]));
+    right.hook(&b, "SessionEnd");
+    left.peers(&a, 0).await;
+    let c = Uuid::new_v4().to_string();
+    right.hook(&c, "SessionStart");
+    let replacement = left.peers(&a, 1).await;
+    let next = replacement["peers"][0]["id"].as_str().unwrap();
+    assert_ne!(to, next);
+    assert!(
+        !left
+            .agent(&a)
+            .args(["send", next, "key", "check build"])
+            .output()
+            .unwrap()
+            .status
+            .success()
+    );
+    assert_eq!(send()["id"], id);
+    assert_eq!(execute(right.agent(&c), &["inbox"], None), json!([]));
+    configure_mail(&left.endpoint, Vec::new()).await.unwrap();
+    assert_eq!(run(&["list"])["peers"], json!([]));
+    right.peers(&c, 0).await;
+    assert!(
+        !left
+            .agent(&a)
+            .args(["send", next, "new", "test"])
+            .output()
+            .unwrap()
+            .status
+            .success()
+    );
+    left.hook(&a, "SessionEnd");
+    right.hook(&c, "SessionEnd");
 }
