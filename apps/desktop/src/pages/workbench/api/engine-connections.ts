@@ -1,5 +1,6 @@
 import type { EngineSource } from '../model/engines'
 import {
+  deviceAccess,
   addEngine,
   deviceCertificate,
   listEngines,
@@ -12,6 +13,7 @@ import {
  * tokens stay there.
  */
 export const engineConnections: EngineSource = {
+  access: deviceAccess,
   list: listEngines,
   certificate: deviceCertificate,
   add: addEngine,

@@ -1,0 +1,56 @@
+import { Channel, invoke } from '@tauri-apps/api/core'
+import { z } from 'zod'
+
+const permission = z.enum([
+  'mail',
+  'files.read',
+  'files.write',
+  'terminal',
+  'admin',
+])
+const state = z.object({
+  managed: z.boolean(),
+  address: z.string().nullable(),
+  addresses: z.array(z.string()),
+  problem: z.string().nullable(),
+  devices: z.array(
+    z.object({
+      id: z.string(),
+      name: z.string(),
+      permissions: z.array(permission),
+    }),
+  ),
+})
+const prompt = z.object({
+  address: z.string(),
+  code: z.string().regex(/^\d{4} \d{4}$/),
+})
+export type Permission = z.infer<typeof permission>
+export type AccessState = z.infer<typeof state>
+export type PairPrompt = z.infer<typeof prompt>
+export type PairTarget = { name: string; address: string }
+type Action =
+  | { action: 'read' }
+  | { action: 'bind'; address: string | null }
+  | { action: 'update'; id: string; permissions: Permission[] }
+
+export interface DeviceAccess {
+  change: (action: Action) => Promise<AccessState>
+  pair: (
+    id: string,
+    target: PairTarget | null,
+    show: (prompt: PairPrompt) => void,
+  ) => Promise<void>
+  decide: (id: string, permissions: Permission[] | null) => Promise<void>
+}
+
+export const deviceAccess: DeviceAccess = {
+  change: async (action) =>
+    state.parse(await invoke('local_access', { action })),
+  pair: async (id, target, show) => {
+    const channel = new Channel<unknown>()
+    channel.onmessage = (value) => show(prompt.parse(value))
+    await invoke('pair_device', { id, target, channel })
+  },
+  decide: (id, permissions) => invoke('pairing_decision', { id, permissions }),
+}

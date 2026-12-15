@@ -1,3 +1,4 @@
+import { sampleAccess } from './access.js'
 // Sample engines of the connection manager for the stories and the screen
 // capture. It never goes into `src/`.
 import type {
@@ -27,6 +28,9 @@ export const sampleEngineList: EngineList = {
 export function sampleEngines(start = sampleEngineList): EngineSource {
   const list = structuredClone(start)
   return {
+    access: sampleAccess((target) =>
+      list.engines.push({ ...target, id: String(list.engines.length + 2) }),
+    ),
     certificate: () => Promise.resolve('sample-public-certificate'),
     list: () => Promise.resolve(structuredClone(list)),
     add: (name, address, token) => {

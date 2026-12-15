@@ -1,3 +1,4 @@
+mod access;
 mod browser;
 mod document;
 mod engine_file;
@@ -237,11 +238,43 @@ async fn remove_engine(
 /// engine, and starts the app again on it, so that no state of the last
 /// engine stays. Refuses an unknown engine (`notFound`).
 #[tauri::command]
-fn use_engine(
+async fn use_engine(
     app: AppHandle,
     engines: State<'_, Engines>,
     id: Option<String>,
 ) -> Result<(), EngineError> {
+    // A mail-only device is useful without switching the workbench.
+    // Refuse an unavailable or unauthorized direct target before restart.
+    if let Some(selected) = &id
+        && let Some(target) = engines
+            .list()
+            .engines
+            .into_iter()
+            .find(|item| &item.id == selected)
+        && target.address.starts_with("wss://")
+        && let (address, vvorkflow_server::Credential::Direct(cert)) = engines.target(&target)?
+    {
+        use vvorkflow_protocol::{Hello, PROTOCOL_VERSION};
+        use vvorkflow_server::{Device, DirectClient, EngineClient, direct_address};
+        let refused = |message| EngineError {
+            code: ErrorCode::FailedPrecondition,
+            message,
+        };
+        let peer = DirectClient::new(
+            &Device::load().map_err(refused)?,
+            direct_address(address.trim_start_matches("wss://")).map_err(refused)?,
+            &cert,
+        )
+        .map_err(refused)?;
+        tokio::time::timeout(
+            std::time::Duration::from_secs(10),
+            EngineClient::direct(peer).request(Request::Hello(Hello {
+                protocol: PROTOCOL_VERSION,
+            })),
+        )
+        .await
+        .map_err(|_| refused("The remote engine did not respond.".into()))??;
+    }
     engines.select(id.as_deref())?;
     app.restart()
 }
@@ -464,6 +497,7 @@ pub fn run() {
     builder
         .plugin(tauri_plugin_dialog::init())
         .manage(StartupFolders(folders))
+        .manage(access::Pairing::default())
         .invoke_handler(tauri::generate_handler![
             request,
             stream,
@@ -478,6 +512,9 @@ pub fn run() {
             open_external_terminal,
             list_engines,
             device_certificate,
+            access::local_access,
+            access::pair_device,
+            access::pairing_decision,
             add_engine,
             remove_engine,
             use_engine,

@@ -102,3 +102,11 @@ export {
 } from './menu'
 export { routeStream } from './stream'
 export { WorktreeWatch, type WatchRequests } from './worktrees'
+export {
+  deviceAccess,
+  type Permission,
+  type DeviceAccess,
+  type AccessState,
+  type PairTarget,
+  type PairPrompt,
+} from './access'

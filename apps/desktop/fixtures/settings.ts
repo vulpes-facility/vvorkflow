@@ -1,3 +1,4 @@
+import { sampleAccess } from './access.js'
 // Sample settings for the stories. It never goes into `src/`.
 import type { Settings, SettingsSource } from '../src/pages/workbench'
 
@@ -19,6 +20,7 @@ export function sampleSettings(
 ): SettingsSource {
   let current = start
   return {
+    access: sampleAccess(),
     read: () => Promise.resolve(current),
     write: (next) => {
       current = next
