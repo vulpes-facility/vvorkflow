@@ -1,3 +1,6 @@
+import { changedLines } from './changed-lines'
+import { LineHistory } from '../source-control/history'
+import type { Attribution } from '@/shared/api'
 import { TabActions, isMarkdown } from '../../model/tab-actions'
 import { lineBlame, type BlameTarget } from './line-blame'
 import { ChangesContext } from '../../model/changes'
@@ -116,7 +119,8 @@ export function CodeEditor({
   const [blameSlot] = useState(() => new Compartment())
   const { git, panel, worktree } = blame ?? {}
   const changes = useContext(ChangesContext)
-  const { documents } = useContext(TabActions)
+  const { documents, openChanges, review } = useContext(TabActions)
+  const [note, inspect] = useState<Attribution>()
   const initialMemory = useRef(memory)
   const host = useRef<HTMLDivElement>(null)
   const hint = useId()
@@ -226,13 +230,28 @@ export function CodeEditor({
     if (!target) return
     const plugin =
       git && panel && worktree
-        ? lineBlame({ git, panel, worktree }, path, changes, () => ({
-            version: latest.current.version,
-            contents: session.current.draft(target)?.text,
-          }))
+        ? [
+            changedLines({ git, panel, worktree }, path, changes, () =>
+              openChanges?.(worktree, path),
+            ),
+            lineBlame({ git, panel, worktree }, path, changes, inspect, () => ({
+              version: latest.current.version,
+              contents: session.current.draft(target)?.text,
+            })),
+          ]
         : []
     target.dispatch({ effects: blameSlot.reconfigure(plugin) })
-  }, [blameSlot, git, panel, worktree, path, changes, documents, documentId])
+  }, [
+    blameSlot,
+    git,
+    panel,
+    worktree,
+    path,
+    changes,
+    openChanges,
+    documents,
+    documentId,
+  ])
 
   // The platform changes the keys. The content, the selection, and the history stay.
   useEffect(() => {
@@ -288,6 +307,16 @@ export function CodeEditor({
   return (
     <div className="h-full min-h-0 bg-editor">
       <div ref={host} className="h-full" />
+      {note && git && worktree && review && (
+        <LineHistory
+          tree={worktree}
+          source={git}
+          note={note}
+          open={review}
+          close={() => inspect(undefined)}
+          path={path}
+        />
+      )}
       <p id={hint} hidden>
         {editorHint}
       </p>

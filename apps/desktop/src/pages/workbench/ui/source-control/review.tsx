@@ -1,3 +1,4 @@
+import { Partial } from './partial'
 import { useContext, useEffect, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import type { DockviewPanelApi } from 'dockview-react'
@@ -8,6 +9,7 @@ import type { GitSource } from '../../model/source-control'
 import { DiffEditor } from '../editor/diff-editor'
 
 interface Props {
+  dirty: () => boolean
   source: GitSource
   tree: string
   path: string
@@ -19,6 +21,7 @@ interface Props {
 
 /** Reviews use saved snapshots only. An edit or a draft belongs to the file tab. */
 export function Review({
+  dirty,
   source,
   tree,
   path,
@@ -35,18 +38,24 @@ export function Review({
     return () => subscription.dispose()
   }, [panel])
   const changes = useContext(ChangesContext)
+  const [selecting, toggle] = useState(false)
+  const pair = comparison.split('..')
   const working = comparison === 'working'
   const staged = comparison === 'staged'
   const refs = working
     ? ['index', 'disk']
     : staged
       ? ['HEAD', 'index']
-      : [comparison + '^', comparison]
+      : pair.length === 2
+        ? pair
+        : [comparison + '^', comparison]
   const title = working
     ? 'Index → Working Tree (saved)'
     : staged
       ? 'HEAD → Index'
-      : 'First parent → ' + comparison.slice(0, 8)
+      : pair.length === 2
+        ? pair.map((id) => id.slice(0, 8)).join(' → ')
+        : 'First parent → ' + comparison.slice(0, 8)
   const query = useQuery({
     queryKey: [
       working || staged ? 'git' : 'commit-review',
@@ -91,6 +100,21 @@ export function Review({
         <span className="min-w-0 flex-1 truncate" title={tree + ' / ' + path}>
           {path}
         </span>
+        {(working || staged) &&
+          data &&
+          !('patch' in data) &&
+          data.before &&
+          data.after &&
+          data.before.text !== data.after.text && (
+            <button
+              type="button"
+              className="rounded-sm px-2 py-1 text-foreground hover:bg-hover"
+              aria-pressed={selecting}
+              onClick={() => toggle(!selecting)}
+            >
+              {selecting ? 'Show diff' : 'Select lines'}
+            </button>
+          )}
         <span title={comparison}>{title}</span>
       </div>
       {query.error ? (
@@ -112,8 +136,16 @@ export function Review({
         <p role="status" className="p-3 text-ui">
           No text changes
         </p>
+      ) : selecting && data.before && data.after ? (
+        <Partial
+          tree={tree}
+          path={path}
+          staged={staged}
+          source={source}
+          dirty={dirty}
+        />
       ) : (
-        <div className="min-h-0 flex-1">
+        <div data-await-editor className="min-h-0 flex-1">
           <DiffEditor
             readOnly
             path={path}

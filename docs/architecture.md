@@ -741,12 +741,22 @@ When both texts are the same, `git.patch` can show metadata changes.
 A file button opens the editable tab independently of the comparison.
 
 The same view shows up to 40 commits reachable from HEAD with `git.history`.
+Graph mode also includes local branches and remote tracking branches in topological order.
+Select a commit as the comparison base and expand a second commit to see the paths that differ.
+These actions MUST NOT change branches or contact a remote.
 Expanding one commit reads up to 2,000 paths with `git.commitFiles`.
 A merge compares with its first parent.
 A root commit compares with an empty tree.
 A review tab stores only its identity in the workspace and can reopen even if the file no longer exists on disk.
 
-A `git.update` request MUST specify the action and the revision of the Git status that the user saw.
+For a modified regular text file, **Select lines** shows the saved patch.
+A user MAY select a hunk or individual additions and deletions.
+Only **Stage selected lines** or **Unstage selected lines** changes the index.
+The engine MUST regenerate the patch, check its revision against the reviewed patch and Git status, and accept only row numbers in that patch.
+The selector supports up to 5,000 patch lines.
+The working file stays intact.
+
+A whole-file `git.update` request MUST specify the action and the revision of the Git status that the user saw.
 The engine checks the revision again before the action.
 This check includes the staged object IDs.
 It does not cover the contents of unstaged files or lock out external Git processes.
@@ -759,6 +769,9 @@ The editor requests `git.blame` after a change to the current line, document, ta
 It waits 220 ms after the last event and drops stale responses.
 The engine uses the unsaved text when supplied.
 Otherwise it checks the saved file version before it runs Git.
+Select the line note to read its commit, the history of the original line at that commit or revisions of the current file path.
+The gutter marks additions, changes and deletions in the live text against HEAD.
+Click a mark to inspect the comparison.
 The line note belongs to the editor view and never enters the document.
 
 ### Commands and input
@@ -978,9 +991,9 @@ and [GitLens history navigation](https://help.gitkraken.com/gitlens/gitlens-star
 | M17 Advanced search    | Filter files, search across lines and replace confirmed matches.                                                                                              | Done    |
 | M18 Source Control     | Review changes and history, stage, unstage and commit. Show the current branch and line attribution.                                                          | Done    |
 | M19 Git review         | Open working and staged diffs in editor tabs and browse recent commits in Source Control.                                                                     | Done    |
-| M20 Partial staging    | Stage or unstage selected lines and hunks and inspect changes from the editor gutter.                                                                         | Planned |
-| M21 Line history       | Navigate from inline blame to commit details, line history and file revisions.                                                                                | Planned |
-| M22 Commit graph       | Explore branches, merges, commit details and comparisons across revisions.                                                                                    | Planned |
+| M20 Partial staging    | Stage or unstage selected lines and hunks and inspect changes from the editor gutter.                                                                         | Done    |
+| M21 Line history       | Navigate from inline blame to commit details, line history and file revisions.                                                                                | Done    |
+| M22 Commit graph       | Explore branches, merges, commit details and comparisons across revisions.                                                                                    | Done    |
 | M23 Git operations     | Use external Git tools to manage branches, create or remove worktrees, fetch, pull, push, sync, and manage remotes, stashes and tags.                         | External |
 | M24 Linked worktrees   | Detect linked checkouts, group approved paths in Explorer and keep nested checkouts separate in Search and file watches.                                      | Done    |
 

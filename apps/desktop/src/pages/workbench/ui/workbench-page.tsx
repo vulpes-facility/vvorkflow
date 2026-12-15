@@ -507,6 +507,9 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
   )
   const tabActions = useMemo(
     () => ({
+      review: (tree: string, path: string, comparison: string) => {
+        if (editor.current) openReview(editor.current, tree, path, comparison)
+      },
       openChanges: canDiff
         ? (worktree: string, path: string) => {
             if (editor.current) openFile(editor.current, worktree, path, 'diff')

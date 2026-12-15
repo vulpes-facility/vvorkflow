@@ -65,7 +65,10 @@ function addReview(
       ? 'Working Tree'
       : comparison === 'staged'
         ? 'Index'
-        : comparison.slice(0, 8)
+        : comparison
+            .split('..')
+            .map((id) => id.slice(0, 8))
+            .join(' → ')
   const params: EditorTabParams = { kind: 'review', worktree, path, comparison }
   return api.addPanel({
     id,

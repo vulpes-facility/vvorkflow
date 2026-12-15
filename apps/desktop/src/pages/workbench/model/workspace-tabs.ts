@@ -32,7 +32,9 @@ const tab = z.union([
     path: z.string(),
     comparison: z
       .string()
-      .regex(/^(working|staged|[0-9a-f]{40}|[0-9a-f]{64})$/),
+      .regex(
+        /^(working|staged|(?:[0-9a-f]{40}|[0-9a-f]{64})(?:\.\.(?:[0-9a-f]{40}|[0-9a-f]{64}))?)$/,
+      ),
   }),
   z.object({ kind: z.literal('terminal'), sessionId: z.string() }),
   z.object({

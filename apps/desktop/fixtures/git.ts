@@ -20,11 +20,19 @@ export function sampleGit(): GitSource {
     history: async () => [
       {
         commit: 'a1b2c3d4'.repeat(5),
-        parents: [],
+        parents: ['b'.repeat(40)],
         refs: branch,
         author: 'Alex Kim',
         time: 1700000000,
         summary: 'Add the job queue',
+      },
+      {
+        commit: 'b'.repeat(40),
+        parents: [],
+        refs: 'main',
+        author: 'Sam',
+        time: 1699000000,
+        summary: 'Initial queue',
       },
     ],
     commitFiles: async () => ({ paths: ['scratch.md'], truncated: false }),

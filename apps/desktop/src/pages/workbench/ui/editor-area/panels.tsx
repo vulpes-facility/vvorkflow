@@ -122,6 +122,14 @@ export function FilePanel({
   if (params.kind === 'review' && params.comparison)
     return props.git ? (
       <Review
+        dirty={() =>
+          containerApi.panels.some(
+            (p) =>
+              p.params?.worktree === worktree &&
+              p.params.path === params.path &&
+              guard.has(p.id),
+          )
+        }
         source={props.git}
         tree={worktree}
         path={params.path}
