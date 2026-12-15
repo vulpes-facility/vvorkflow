@@ -10,7 +10,8 @@ use std::{
 };
 use uuid::Uuid;
 use vvorkflow_engine::Engine;
-use vvorkflow_protocol::CreateSession;
+use vvorkflow_protocol::{CreateSession, ReadMail, Request};
+use vvorkflow_server::EngineClient;
 use vvorkflow_server::{Endpoint, Limits, Remote, Token, configure_mail, serve};
 
 fn execute(mut command: Command, args: &[&str], input: Option<Value>) -> Value {
@@ -276,6 +277,18 @@ async fn trusted_engines_exchange_mail_across_workspaces_until_removed() {
         }),
     )
     .await;
+    let viewer = |terminal: &Terminal| {
+        EngineClient::new(terminal.endpoint.clone(), || {
+            panic!("engine already running")
+        })
+    };
+    let mac = viewer(&left);
+    let windows = viewer(&right);
+    let view = |workspace: &str| {
+        Request::ReadMail(ReadMail {
+            workspace: workspace.to_owned(),
+        })
+    };
     let address = format!("127.0.0.1:{port}");
     let a = Uuid::new_v4().to_string();
     let b = Uuid::new_v4().to_string();
@@ -297,7 +310,39 @@ async fn trusted_engines_exchange_mail_across_workspaces_until_removed() {
     assert_eq!(discovered["peers"][0]["id"], list["self"]);
     let to = remote["id"].as_str().unwrap();
     let send = || run(&["send", to, "key", "check build"]);
+    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+    mac.stream(move |bytes| {
+        let _ = tx.send(bytes);
+    });
+    let before = mac.request(view("code")).await.unwrap();
+    assert_eq!(before["runs"].as_array().unwrap().len(), 2);
+    assert_eq!(before["messages"], json!([]));
     let sent = send();
+    let event = tokio::time::timeout(Duration::from_secs(3), rx.recv())
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        serde_json::from_slice::<Value>(&event).unwrap(),
+        json!({"event":"mail.changed","params":{}})
+    );
+    mac.ack(event.len());
+    let received = windows.request(view("checks")).await.unwrap();
+    assert_eq!(
+        received["messages"][0]["from"]["remote"]["workspace"],
+        "code"
+    );
+    assert_eq!(received["messages"][0]["body"], "check build");
+    let delivered = mac.request(view("code")).await.unwrap();
+    assert_eq!(
+        delivered["messages"][0]["to"]["remote"]["workspace"],
+        "checks"
+    );
+    assert_eq!(delivered["messages"][0]["id"], sent["id"]);
+    assert_eq!(
+        mac.request(view("other")).await.unwrap()["messages"],
+        json!([])
+    );
     let id = sent["id"].as_str().unwrap();
     let mut listener = right
         .agent(&b)
@@ -329,6 +374,21 @@ async fn trusted_engines_exchange_mail_across_workspaces_until_removed() {
     assert_eq!(reply()["id"], response["id"]);
     assert_eq!(send(), json!({"id":id,"duplicate":true}));
     assert_eq!(read(&["inbox"]), json!([]));
+    for (client, workspace) in [(&mac, "code"), (&windows, "checks")] {
+        let snapshot = client.request(view(workspace)).await.unwrap();
+        assert_eq!(snapshot["messages"].as_array().unwrap().len(), 2);
+        assert_eq!(snapshot["messages"][0]["replyTo"], id);
+        assert_eq!(snapshot["messages"][1]["body"], "check build");
+    }
+    assert!(
+        !left
+            .agent(&a)
+            .arg("mail.read")
+            .output()
+            .unwrap()
+            .status
+            .success()
+    );
     right.hook(&b, "SessionEnd");
     left.peers(&a, 0).await;
     let c = Uuid::new_v4().to_string();

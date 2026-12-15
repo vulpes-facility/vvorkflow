@@ -61,6 +61,7 @@ enum Delivery {
 }
 
 struct Outgoing {
+    recipient: MailRun,
     to: Uuid,
     key: String,
     letter: Letter,
@@ -74,6 +75,20 @@ struct Route {
     runs: HashMap<Uuid, Run>,
     tx: mpsc::Sender<Outgoing>,
     owner: Option<Uuid>,
+}
+
+impl Route {
+    fn describe(&self, id: Uuid, run: &Run) -> MailRun {
+        MailRun {
+            id: id.to_string(),
+            agent: run.agent,
+            remote: Some(vvorkflow_protocol::MailPeer {
+                engine: self.engine.to_string(),
+                platform: self.platform.clone(),
+                workspace: run.workspace.clone(),
+            }),
+        }
+    }
 }
 
 struct Worker {
@@ -141,14 +156,24 @@ impl Peers {
         .await;
     }
 
-    pub(super) fn list(&self, peers: &mut Vec<Value>) {
+    pub(super) fn visible_runs(&self) -> Vec<MailRun> {
+        let mut peers = Vec::new();
         let mut seen = std::collections::HashSet::new();
         for route in self.routes().values() {
             for (id, run) in &route.runs {
                 if seen.insert(*id) {
-                    peers.push(json!({"id":id,"agent":run.agent,"engine":route.engine,
-                        "platform":route.platform,"workspace":run.workspace}));
+                    peers.push(route.describe(*id, run));
                 }
+            }
+        }
+        peers
+    }
+
+    pub(super) fn list(&self, peers: &mut Vec<Value>) {
+        for run in self.visible_runs() {
+            if let Some(peer) = run.remote {
+                peers.push(json!({"id":run.id,"agent":run.agent,"engine":peer.engine,
+                        "platform":peer.platform,"workspace":peer.workspace}));
             }
         }
     }
@@ -172,6 +197,7 @@ impl Peers {
         route
             .tx
             .try_send(Outgoing {
+                recipient: route.describe(to, &route.runs[&to]),
                 to,
                 key: key.into(),
                 letter,
@@ -191,10 +217,17 @@ impl Mail {
                 .iter()
                 .any(|d| d.address == *address && d.key == w.key)
         });
-        self.peers.routes().retain(|_, r| {
-            r.owner
-                .is_none_or(|id| workers.values().any(|w| w.id == id))
-        });
+        {
+            let mut routes = self.peers.routes();
+            let before = routes.len();
+            routes.retain(|_, r| {
+                r.owner
+                    .is_none_or(|id| workers.values().any(|w| w.id == id))
+            });
+            if routes.len() != before {
+                self.activity.changed();
+            }
+        }
         for dest in targets
             .into_iter()
             .filter(|d| d.address.ip().is_loopback() && d.address.port() != 0)
@@ -300,7 +333,9 @@ struct Link<'a> {
 
 impl Drop for Link<'_> {
     fn drop(&mut self) {
-        self.mail.peers.routes().remove(&self.id);
+        if self.mail.peers.routes().remove(&self.id).is_some() {
+            self.mail.activity.changed();
+        }
     }
 }
 
@@ -372,6 +407,7 @@ impl<'a> Link<'a> {
                     Packet::Roster(runs) => {
                         if runs.len() > 256 || runs.values().any(|r| r.workspace.len() > 512) { return Err(()) }
                         self.mail.peers.routes().get_mut(&self.id).ok_or(())?.runs = runs;
+                        self.mail.activity.changed();
                         if let Some(notify) = ready.take() {
                             notify.send_replace(true);
                         }
@@ -414,13 +450,19 @@ impl<'a> Link<'a> {
         if recipient.unconfirmed.contains(&stamp) {
             return Ok(Delivery::Duplicate);
         }
-        if !route.runs.contains_key(&letter.from) {
+        let Some(sender) = route.runs.get(&letter.from) else {
             return Ok(Delivery::Gone);
-        }
-        if recipient.unconfirmed.len() >= MAX_SENT || recipient.enqueue(letter).is_err() {
+        };
+        if recipient.unconfirmed.len() >= MAX_SENT || recipient.enqueue(letter.clone()).is_err() {
             return Ok(Delivery::Full);
         }
         recipient.unconfirmed.insert(stamp);
+        self.mail.activity.record(
+            &recipient.workspace,
+            route.describe(letter.from, sender),
+            activity::local(to, recipient.agent),
+            &letter,
+        );
         Ok(Delivery::Accepted)
     }
 
@@ -438,6 +480,12 @@ impl<'a> Link<'a> {
         let reply = match result {
             Delivery::Accepted | Delivery::Duplicate => {
                 receipt.pending = None;
+                self.mail.activity.record(
+                    &sender.workspace,
+                    activity::local(out.letter.from, sender.agent),
+                    out.recipient,
+                    &out.letter,
+                );
                 Ok(json!({"id":receipt.id,"duplicate":matches!(result,Delivery::Duplicate)}))
             }
             Delivery::Gone | Delivery::Full => {

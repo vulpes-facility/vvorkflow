@@ -360,7 +360,22 @@ async fn read<S>(
 ) where
     S: AsyncRead + AsyncWrite + Unpin,
 {
-    while let Some(Ok(message)) = source.next().await {
+    // Only clients that read mail receive an invalidation. Coalesce all
+    // changes until the next read, including while the view is closed.
+    let mut mail = shared.mail.updates();
+    let mut watching_mail = false;
+    loop {
+        let message = tokio::select! {
+            next = source.next() => match next {
+                Some(Ok(message)) => message,
+                _ => return,
+            },
+            _ = mail.changed(), if watching_mail => {
+                watching_mail = false;
+                if send.send(event(Event::MailChanged(vvorkflow_protocol::MailChanged {}))).await.is_err() { return; }
+                continue;
+            }
+        };
         // Forget the requests that ended, so that the set stays small.
         while requests.try_join_next().is_some() {}
         let text = match message {
@@ -429,6 +444,12 @@ async fn read<S>(
                     Err(refusal(ErrorCode::FailedPrecondition, message)),
                 )
                 .await;
+            }
+            Request::ReadMail(view) => {
+                mail.borrow_and_update();
+                watching_mail = true;
+                let snapshot = shared.mail.snapshot(&view.workspace);
+                answer(send, id, Ok(Response::Mail(snapshot))).await;
             }
             Request::ListSessions(list) if list.watch_ends == Some(true) => {
                 // Register before returning each id. A shell that already

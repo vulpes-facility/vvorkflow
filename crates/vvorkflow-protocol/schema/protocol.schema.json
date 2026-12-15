@@ -357,6 +357,23 @@
           ]
         },
         {
+          "description": "Invalidate the last mail snapshot. No private data on the stream.",
+          "type": "object",
+          "properties": {
+            "event": {
+              "type": "string",
+              "const": "mail.changed"
+            },
+            "params": {
+              "type": "object"
+            }
+          },
+          "required": [
+            "event",
+            "params"
+          ]
+        },
+        {
           "description": "The connection of the app core to the engine ended.",
           "type": "object",
           "properties": {
@@ -758,6 +775,176 @@
         }
       }
     },
+    "mail_snapshot": {
+      "type": "object",
+      "properties": {
+        "messages": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "body": {
+                "type": "string"
+              },
+              "from": {
+                "type": "object",
+                "properties": {
+                  "agent": {
+                    "type": "string",
+                    "enum": [
+                      "claude",
+                      "codex",
+                      "agy"
+                    ]
+                  },
+                  "id": {
+                    "type": "string"
+                  },
+                  "remote": {
+                    "type": [
+                      "object",
+                      "null"
+                    ],
+                    "properties": {
+                      "engine": {
+                        "type": "string"
+                      },
+                      "platform": {
+                        "type": "string"
+                      },
+                      "workspace": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "engine",
+                      "platform",
+                      "workspace"
+                    ]
+                  }
+                },
+                "required": [
+                  "id",
+                  "agent"
+                ]
+              },
+              "id": {
+                "type": "string"
+              },
+              "replyTo": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "timeMs": {
+                "type": "integer",
+                "format": "uint64",
+                "minimum": 0
+              },
+              "to": {
+                "type": "object",
+                "properties": {
+                  "agent": {
+                    "type": "string",
+                    "enum": [
+                      "claude",
+                      "codex",
+                      "agy"
+                    ]
+                  },
+                  "id": {
+                    "type": "string"
+                  },
+                  "remote": {
+                    "type": [
+                      "object",
+                      "null"
+                    ],
+                    "properties": {
+                      "engine": {
+                        "type": "string"
+                      },
+                      "platform": {
+                        "type": "string"
+                      },
+                      "workspace": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "engine",
+                      "platform",
+                      "workspace"
+                    ]
+                  }
+                },
+                "required": [
+                  "id",
+                  "agent"
+                ]
+              }
+            },
+            "required": [
+              "id",
+              "from",
+              "to",
+              "body",
+              "timeMs"
+            ]
+          }
+        },
+        "runs": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "agent": {
+                "type": "string",
+                "enum": [
+                  "claude",
+                  "codex",
+                  "agy"
+                ]
+              },
+              "id": {
+                "type": "string"
+              },
+              "remote": {
+                "type": [
+                  "object",
+                  "null"
+                ],
+                "properties": {
+                  "engine": {
+                    "type": "string"
+                  },
+                  "platform": {
+                    "type": "string"
+                  },
+                  "workspace": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "engine",
+                  "platform",
+                  "workspace"
+                ]
+              }
+            },
+            "required": [
+              "id",
+              "agent"
+            ]
+          }
+        }
+      },
+      "required": [
+        "runs",
+        "messages"
+      ]
+    },
     "open_folder": {
       "description": "Opens a folder: a git repository, or a plain folder.\nOnly the selected folder and the admitted worktrees become roots.",
       "type": "object",
@@ -851,6 +1038,17 @@
       "required": [
         "worktree",
         "path"
+      ]
+    },
+    "read_mail": {
+      "type": "object",
+      "properties": {
+        "workspace": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "workspace"
       ]
     },
     "read_range": {
@@ -1682,6 +1880,31 @@
             },
             "params": {
               "type": "object"
+            }
+          },
+          "required": [
+            "method",
+            "params"
+          ]
+        },
+        {
+          "description": "Read the activity of one workspace without consuming agent mail.",
+          "type": "object",
+          "properties": {
+            "method": {
+              "type": "string",
+              "const": "mail.read"
+            },
+            "params": {
+              "type": "object",
+              "properties": {
+                "workspace": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "workspace"
+              ]
             }
           },
           "required": [
@@ -3051,6 +3274,8 @@
     "list_sessions",
     "list_profiles",
     "list_agents",
+    "read_mail",
+    "mail_snapshot",
     "agent_program",
     "terminal_profile",
     "session_ref",

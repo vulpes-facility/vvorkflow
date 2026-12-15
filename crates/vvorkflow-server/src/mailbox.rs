@@ -1,6 +1,7 @@
 //! Mail between explicitly registered programs in a workspace or on trusted peer engines.
 //! The registration connection owns the address. Commands use short-lived
 //! connections and a separate credential, never the public address.
+mod activity;
 mod cli;
 pub(crate) mod peers;
 pub use cli::cli;
@@ -18,20 +19,13 @@ use tokio::sync::{Notify, watch};
 use tokio::time::{Instant, timeout, timeout_at};
 use tokio_tungstenite::{WebSocketStream, tungstenite::Message};
 use uuid::Uuid;
+use vvorkflow_protocol::{MailAgent as Agent, MailRun};
 
 use crate::connection::Shared;
 
 pub(crate) const PATH: &str = "/mailbox/v1";
 const MAX_PENDING: usize = 64;
 const MAX_SENT: usize = 1024;
-
-#[derive(Copy, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-enum Agent {
-    Claude,
-    Codex,
-    Agy,
-}
 
 #[derive(Serialize, Deserialize)]
 enum Request {
@@ -133,6 +127,7 @@ pub(crate) struct Mail {
     runs: Mutex<HashMap<Uuid, Member>>,
     registered: Notify,
     peers: peers::Peers,
+    activity: activity::Activity,
 }
 
 enum Answer {
@@ -206,6 +201,7 @@ impl Mail {
             },
         );
         self.peers.changed();
+        self.activity.changed();
         if agent == Agent::Claude && binding.is_some() {
             self.registered.notify_waiters();
         }
@@ -257,6 +253,7 @@ impl Mail {
             let Some(command) = command else {
                 members.remove(&id);
                 self.peers.changed();
+                self.activity.changed();
                 return Ok(Answer::Once(Value::Null));
             };
             (member.access, command)
@@ -358,6 +355,7 @@ impl Mail {
                     digest,
                     pending: None,
                 };
+                let sender_agent = member.agent;
                 let workspace = member.workspace.clone();
                 if !members.contains_key(&to) {
                     let (link, rx) = self.peers.forward(to, &key, letter, previous)?;
@@ -369,7 +367,13 @@ impl Mail {
                     .get_mut(&to)
                     .filter(|m| previous.is_none() && m.workspace == workspace && id != to)
                     .ok_or("No such peer in this workspace.")?;
-                recipient.enqueue(letter)?;
+                recipient.enqueue(letter.clone())?;
+                self.activity.record(
+                    &workspace,
+                    activity::local(id, sender_agent),
+                    activity::local(to, recipient.agent),
+                    &letter,
+                );
                 members.get_mut(&id).unwrap().sent.insert(key, receipt);
                 json!({"id":message,"duplicate":false})
             }
@@ -524,6 +528,7 @@ pub(crate) async fn serve<S: AsyncRead + AsyncWrite + Unpin>(
             }
             shared.mail.members().remove(&id);
             shared.mail.peers.changed();
+            shared.mail.activity.changed();
             session.detach(client);
             return;
         }

@@ -160,3 +160,43 @@ fn full_inboxes_refuse_delivery_without_spending_the_retry_key() {
     );
     assert_eq!(data(&mail, a, send(second, "later"))["duplicate"], false);
 }
+
+#[test]
+fn workbench_history_is_scoped_bounded_and_independent_of_inbox_state() {
+    let mail = Mail::default();
+    let mut changes = mail.updates();
+    let (first, a, _) = mail.join("one".into(), Agent::Claude);
+    let (second, b, _) = mail.join("one".into(), Agent::Agy);
+    let (_, c, _) = mail.join("two".into(), Agent::Claude);
+    assert!(changes.has_changed().unwrap());
+    changes.borrow_and_update();
+    assert!(mail.call(c, None, send(first, "refused")).is_err());
+    assert!(!changes.has_changed().unwrap());
+    let sent = data(&mail, a, send(second, "private-key"));
+    data(&mail, a, send(second, "private-key"));
+    assert!(changes.has_changed().unwrap());
+    let view = mail.snapshot("one");
+    assert_eq!(view.runs.len(), 2);
+    assert_eq!(view.messages.len(), 1);
+    let message = &view.messages[0];
+    assert_eq!(message.from.id, first.to_string());
+    assert_eq!(message.to.id, second.to_string());
+    assert_eq!(message.id, sent["id"]);
+    assert!(!json!(view).to_string().contains("private-key"));
+    assert_eq!(mail.snapshot("two").runs.len(), 1);
+    assert!(mail.snapshot("two").messages.is_empty());
+    assert_eq!(data(&mail, b, Command::Inbox)[0]["id"], message.id);
+    data(&mail, b, Command::Ack(message.id.parse().unwrap()));
+    assert_eq!(mail.snapshot("one"), view);
+    for n in 0..256 {
+        let sent = data(&mail, a, send(second, &n.to_string()));
+        data(
+            &mail,
+            b,
+            Command::Ack(serde_json::from_value(sent["id"].clone()).unwrap()),
+        );
+    }
+    let recent = mail.snapshot("one");
+    assert_eq!(recent.messages.len(), 256);
+    assert!(!recent.messages.contains(message));
+}

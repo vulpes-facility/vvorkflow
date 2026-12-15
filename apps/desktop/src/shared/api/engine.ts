@@ -51,6 +51,10 @@ export const methods = {
     params: types.list_sessions,
     result: types.session_info.array(),
   },
+  'mail.read': {
+    params: types.read_mail,
+    result: types.mail_snapshot,
+  },
   'agent.list': {
     params: types.list_agents,
     result: types.agent_program.array(),
@@ -794,6 +798,10 @@ export async function saveWorkspaceState(
  */
 export function listProfiles(): Promise<TerminalProfile[]> {
   return request('session.profiles', {})
+}
+
+export function readMail(workspace: string) {
+  return request('mail.read', { workspace })
 }
 
 /** Locate installed programs on the connected engine without running them. */

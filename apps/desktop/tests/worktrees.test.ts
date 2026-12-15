@@ -70,7 +70,15 @@ describe('the route of the stream', () => {
       acknowledge: (bytes) => void acknowledged.push(bytes),
     })
     const taken: number[] = []
-    const route = routeStream(hub, watch, (bytes) => void taken.push(bytes))
+    let mailChanges = 0
+    const route = routeStream(
+      hub,
+      watch,
+      (bytes) => void taken.push(bytes),
+      () => {
+        mailChanges += 1
+      },
+    )
     const changes: unknown[] = []
     watch.subscribe((change) => changes.push(change))
     await watch.watch('/code/a')
@@ -89,10 +97,12 @@ describe('the route of the stream', () => {
       },
       size: 70,
     })
+    route({ event: { event: 'mail.changed', params: {} }, size: 40 })
     route({ event: { event: 'connection.closed', params: {} }, size: 50 })
     await flush()
 
-    expect(taken).toEqual([60])
+    expect(taken).toEqual([60, 40])
+    expect(mailChanges).toBe(2)
     expect(acknowledged).toEqual([70, 50])
     expect(changes).toEqual([
       { worktree: '/code/a', paths: ['a.ts'] },

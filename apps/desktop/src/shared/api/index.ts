@@ -18,6 +18,7 @@ export {
   listProjects,
   listExternalTerminals,
   listAgents,
+  readMail,
   listProfiles,
   listRecentWorkspaces,
   openWorkspace,

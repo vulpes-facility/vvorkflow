@@ -12,6 +12,7 @@ export function routeStream(
   hub: SessionHub,
   watch: WorktreeWatch,
   taken: (bytes: number) => void = acknowledge,
+  mailChanged?: () => void,
 ): (message: StreamMessage) => void {
   return (message) => {
     if ('event' in message) {
@@ -22,7 +23,15 @@ export function routeStream(
         taken(message.size)
         return
       }
-      if (event.event === 'connection.closed') watch.closed()
+      if (event.event === 'mail.changed') {
+        mailChanged?.()
+        taken(message.size)
+        return
+      }
+      if (event.event === 'connection.closed') {
+        mailChanged?.()
+        watch.closed()
+      }
     }
     hub.receive(message)
   }
