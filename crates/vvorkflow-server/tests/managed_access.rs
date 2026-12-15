@@ -472,3 +472,64 @@ async fn a_workspace_client_has_no_return_route_and_needs_explicit_pc_access() {
     .await
     .unwrap()
 }
+
+/// A disposable loopback PC for the Android WebView test. This test is driven
+/// by e2e-app/android.test.ts. It never uses the desktop owner's live engine.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "requires a dedicated Android emulator and the WebView test driver"]
+async fn android_pc_fixture() {
+    use std::io::{self, Write};
+    let pc = Machine::start().await;
+    let root = pc._home.path().join("projects");
+    let project = root.join("sample");
+    std::fs::create_dir_all(project.join("src")).unwrap();
+    std::fs::create_dir_all(root.join("another")).unwrap();
+    std::fs::write(project.join("src/main.ts"), "const value = 1\r\n").unwrap();
+    std::fs::write(project.join("README.md"), "# Workflow\n").unwrap();
+    let (host, code, approve) = review();
+    let ep = pc.ep.clone();
+    let task = tokio::spawn(async move { access::receive(&ep, host).await });
+    while !read(&pc.ep).await.waiting {
+        tokio::task::yield_now().await;
+    }
+    let port = pc.address.parse::<std::net::SocketAddr>().unwrap().port();
+    println!(
+        "ANDROID_PC {}",
+        serde_json::json!({"port":port,"project":project})
+    );
+    io::stdout().flush().unwrap();
+    let prompt = code.await.unwrap();
+    assert!(prompt.client_only);
+    println!("ANDROID_CODE {}", prompt.code);
+    io::stdout().flush().unwrap();
+    let mut reply = String::new();
+    io::stdin().read_line(&mut reply).unwrap();
+    assert_eq!(reply.trim(), prompt.code);
+    approve
+        .send(Permissions(
+            [Permission::Read, Permission::Write, Permission::Terminal].into(),
+        ))
+        .unwrap();
+    task.await.unwrap().unwrap();
+    println!("ANDROID_CONNECTED");
+    io::stdout().flush().unwrap();
+    reply.clear();
+    io::stdin().read_line(&mut reply).unwrap();
+    if reply.trim() == "read-only" {
+        let peer = read(&pc.ep).await.devices.pop().unwrap();
+        access::settings(
+            &pc.ep,
+            Action::Update {
+                id: peer.id,
+                permissions: Permissions([Permission::Read].into()),
+            },
+        )
+        .await
+        .unwrap();
+        println!("ANDROID_READ_ONLY");
+        io::stdout().flush().unwrap();
+        reply.clear();
+        io::stdin().read_line(&mut reply).unwrap();
+    }
+    assert_eq!(reply.trim(), "done");
+}

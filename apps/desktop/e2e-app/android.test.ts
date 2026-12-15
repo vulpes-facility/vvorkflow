@@ -1,0 +1,240 @@
+// One debug WebView, one disposable PC. Never target the default adb device
+// or use a developer's running desktop engine or its credentials.
+import assert from 'node:assert/strict'
+import { execFileSync, spawn } from 'node:child_process'
+import { once } from 'node:events'
+import { readFileSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { createInterface } from 'node:readline'
+import { test } from 'node:test'
+import { chromium, expect, type Browser, type Page } from '@playwright/test'
+import { until } from './webdriver.ts'
+
+const serial = process.env.VVORKFLOW_ANDROID_SERIAL
+const pkg = 'io.github.vulpesfacility.vvorkflow'
+const app = pkg + '.debug'
+
+function adb(...args: string[]) {
+  assert.ok(
+    serial && /^emulator-\d+$/.test(serial),
+    'Select a dedicated emulator',
+  )
+  return execFileSync('adb', ['-s', serial, ...args], {
+    encoding: 'utf8',
+    timeout: 30_000,
+  }).trim()
+}
+function launch() {
+  adb('shell', 'am', 'start', '-W', '-n', app + '/' + pkg + '.MainActivity')
+}
+
+test(
+  'Android pairs to a PC, edits a workspace and reattaches to its terminal',
+  {
+    skip: !serial || process.platform === 'win32',
+    timeout: 240_000,
+  },
+  async (t) => {
+    assert.equal(adb('shell', 'getprop', 'ro.kernel.qemu'), '1')
+    if (Number(adb('shell', 'getprop', 'ro.build.version.sdk')) >= 37)
+      adb(
+        'shell',
+        'pm',
+        'grant',
+        app,
+        'android.permission.ACCESS_LOCAL_NETWORK',
+      )
+    let browser: Browser | undefined
+    let port: string | undefined
+    async function detach() {
+      await browser?.close()
+      browser = undefined
+      if (port) adb('forward', '--remove', 'tcp:' + port)
+      port = undefined
+    }
+    async function start() {
+      await detach()
+      adb('shell', 'am', 'force-stop', app)
+      launch()
+      const id = adb('shell', 'pidof', app)
+      assert.match(id, /^\d+$/)
+      const socket = 'webview_devtools_remote_' + id
+      await until(
+        async () =>
+          adb('shell', 'cat', '/proc/net/unix').includes('@' + socket),
+        'debug WebView',
+      )
+      port = adb('forward', 'tcp:0', 'localabstract:' + socket)
+      browser = await chromium.connectOverCDP('http://127.0.0.1:' + port, {
+        timeout: 10_000,
+      })
+      const context = browser.contexts()[0]
+      const page = context.pages()[0] ?? (await context.waitForEvent('page'))
+      page.setDefaultTimeout(10_000)
+      return page
+    }
+    t.after(detach)
+    let page: Page = await start()
+    const button = (name: string | RegExp) =>
+      page.getByRole('button', { name, exact: typeof name === 'string' })
+    const tap = (name: string | RegExp) => button(name).click()
+    const back = () => tap('Back')
+    await page
+      .getByRole('heading', { name: /Your PCs|Connect to a PC/ })
+      .waitFor()
+    if (await button('Pair another PC').isVisible())
+      await tap('Pair another PC')
+
+    const host = spawn(
+      'cargo',
+      [
+        'test',
+        '--locked',
+        '-p',
+        'vvorkflow-server',
+        '--test',
+        'managed_access',
+        'android_pc_fixture',
+        '--',
+        '--ignored',
+        '--nocapture',
+      ],
+      { stdio: ['pipe', 'pipe', 'inherit'] },
+    )
+    const exited = once(host, 'exit')
+    const results = createInterface({ input: host.stdout })[
+      Symbol.asyncIterator
+    ]()
+    const wait = async (prefix: string) => {
+      for (;;) {
+        const line = await results.next()
+        assert.ok(!line.done, 'PC fixture stopped before ' + prefix)
+        if (line.value.startsWith(prefix))
+          return line.value.slice(prefix.length)
+      }
+    }
+    t.after(async () => {
+      if (host.stdin.writable) host.stdin.end('done\n')
+      const [code] = await exited
+      assert.equal(code, 0)
+    })
+    const pc = JSON.parse(await wait('ANDROID_PC ')) as {
+      port: number
+      project: string
+    }
+    const label = 'Test PC ' + pc.port
+    await page.getByLabel('PC address').fill('10.0.2.2:' + pc.port)
+    await page.getByLabel('PC name').fill(label)
+    await tap('Pair with PC')
+    const digits = page.getByText(/^\d{4} \d{4}$/)
+    const code = await digits.innerText()
+    assert.equal(code, await wait('ANDROID_CODE '))
+    await tap('Codes match')
+    host.stdin.write(code + '\n')
+    await wait('ANDROID_CONNECTED')
+    await tap(/^sample /)
+    await tap('src')
+    await tap('main.ts')
+    const disk = join(pc.project, 'src/main.ts')
+    const editor = () => page.getByRole('textbox', { name: 'main.ts' })
+    const append = async (text: string) => {
+      await editor().click()
+      await page.keyboard.press('Control+Home')
+      await page.keyboard.press('End')
+      await page.keyboard.insertText(text)
+    }
+    await append('2')
+    await tap('Save')
+    await expect(button('Discard')).toHaveCount(0)
+    assert.equal(readFileSync(disk, 'utf8'), 'const value = 12\r\n')
+    await append('3')
+    writeFileSync(disk, 'const value = 99\n')
+    const conflict = () => page.getByText(/file changed on the PC/)
+    await conflict().waitFor()
+    await expect(button('Save')).toBeDisabled()
+    await back()
+    await expect(page.getByText('Draft')).toBeVisible()
+    await tap('Terminal')
+    await tap('New terminal')
+    const proof = join(pc.project, 'terminal-proof')
+    async function command(line: string, expected: string) {
+      await page.locator('.xterm-helper-textarea').focus()
+      await page.keyboard.type(line)
+      await tap('Enter')
+      await until(
+        async () => readFileSync(proof, 'utf8') === expected,
+        'terminal command on the PC',
+      )
+    }
+    await command(
+      'export VV_MARK=phone; echo "$VV_MARK" > terminal-proof',
+      'phone\n',
+    )
+    adb('shell', 'input', 'keyevent', 'KEYCODE_HOME')
+    launch()
+    await expect(page.getByText('Reconnecting…')).toBeHidden()
+    await command(
+      'echo "${VV_MARK}-back" >> terminal-proof',
+      'phone\nphone-back\n',
+    )
+    await back()
+    await tap('Files')
+    await back()
+    await back()
+    await tap(/^another /)
+    await tap('Terminal')
+    await page.getByText(/No running terminals/).waitFor()
+
+    // A process restart must keep both the local draft and the PC shell.
+    page = await start()
+    await tap(new RegExp('^' + label + ' '))
+    await tap(/^sample /)
+    await tap(/^src\/main\.ts /)
+    await conflict().waitFor()
+    await expect(editor()).toContainText('const value = 123')
+    await tap('Discard')
+    await tap('Cancel')
+    await tap('Discard')
+    await tap('Discard changes')
+    await expect(editor()).toContainText('const value = 99')
+    await back()
+    await tap('Terminal')
+    await tap(/\/sample$/)
+    await command(
+      'echo "${VV_MARK}-again" >> terminal-proof',
+      'phone\nphone-back\nphone-again\n',
+    )
+    await tap('End terminal')
+    await tap('Cancel')
+    await tap('End terminal')
+    await page.getByText('End terminal', { exact: true }).click()
+    await page.getByText(/No running terminals/).waitFor()
+    await tap('Files')
+    await back()
+    await back()
+    await tap('Disconnect')
+    host.stdin.write('read-only\n')
+    await wait('ANDROID_READ_ONLY')
+    await tap(new RegExp('^' + label + ' '))
+    await tap(/^sample /)
+    await tap('Terminal')
+    await page.getByRole('alert').filter({ hasText: 'Access denied' }).waitFor()
+    await expect(button('New terminal')).toBeDisabled()
+    await tap('Files')
+    await tap('src')
+    await tap('main.ts')
+    await append('4')
+    await tap('Save')
+    await page.getByRole('alert').filter({ hasText: 'Access denied' }).waitFor()
+    assert.equal(readFileSync(disk, 'utf8'), 'const value = 99\n')
+    await tap('Discard')
+    await tap('Discard changes')
+    await back()
+    await back()
+    await back()
+    await tap('Disconnect')
+    await tap('Forget ' + label)
+    await tap('Forget PC')
+    await expect(button('Forget ' + label)).toHaveCount(0)
+  },
+)
