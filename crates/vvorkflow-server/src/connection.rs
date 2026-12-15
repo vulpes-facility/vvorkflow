@@ -112,9 +112,8 @@ impl Drop for Shared {
 /// them, or a watched worktree, has something for it.
 struct Attached {
     client: ClientId,
-    /// Whether the client is remote, and so reaches only the folders in the
-    /// projects root.
-    remote: bool,
+    /// The device fingerprint, or one shared scope for legacy token clients.
+    remote: Option<[u8; 32]>,
     permissions: Option<crate::direct::Permissions>,
     engine: Arc<Engine>,
     sessions: Mutex<HashMap<String, Arc<Session>>>,
@@ -366,7 +365,11 @@ where
     let (send, outbox) = mpsc::channel::<Message>(64);
     let attached = Arc::new(Attached {
         client: NEXT_CLIENT.fetch_add(1, Ordering::Relaxed),
-        remote: !matches!(origin, Origin::Local),
+        remote: match &origin {
+            Origin::Local => None,
+            Origin::Remote(_) => Some([0; 32]),
+            Origin::Direct(_, key, ..) => Some(*key),
+        },
         permissions: match &origin {
             Origin::Direct(rights, ..) => Some(rights.clone()),
             _ => None,
@@ -586,7 +589,7 @@ async fn read<S>(
                 answer(send, id, value).await;
             }
             Request::UnwatchWorktree(target) => {
-                let value = if attached.remote {
+                let value = if attached.remote.is_some() {
                     let request = Request::UnwatchWorktree(target.clone());
                     shared.engine.refuse_outside_projects(&request)
                 } else {
@@ -629,17 +632,19 @@ async fn read<S>(
                     };
                     let value = tokio::task::spawn_blocking(move || {
                         let _worker = worker;
-                        if remote {
-                            engine.refuse_outside_projects(&request)?;
-                        }
-                        match request {
-                            Request::OpenFolder(open) if remote => {
-                                engine.open_remote_folder(open).map(Response::Repository)
+                        match (request, remote) {
+                            (Request::WatchWorktree(target), remote) => {
+                                if remote.is_some() {
+                                    engine.refuse_outside_projects(&Request::WatchWorktree(
+                                        target.clone(),
+                                    ))?;
+                                }
+                                engine
+                                    .watch_worktree(&target.worktree, client, wake)
+                                    .map(|()| Response::Done(Done {}))
                             }
-                            Request::WatchWorktree(target) => engine
-                                .watch_worktree(&target.worktree, client, wake)
-                                .map(|()| Response::Done(Done {})),
-                            request => engine.handle(request),
+                            (request, Some(peer)) => engine.handle_remote(request, &peer),
+                            (request, None) => engine.handle(request),
                         }
                     })
                     .await

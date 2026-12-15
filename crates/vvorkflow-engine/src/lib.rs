@@ -108,6 +108,8 @@ pub fn projects_root(
 
 /// A folder that a request can reach.
 struct Root {
+    /// The engine stores private data here if the projects root is itself open.
+    projects_root: bool,
     /// Other checkouts inside this one, relative to this root.
     nested: Vec<PathBuf>,
     path: PathBuf,
@@ -121,9 +123,24 @@ struct Root {
     git_dir: Option<PathBuf>,
 }
 
+fn is_private_folder(relative: &Path) -> bool {
+    matches!(relative.components().next(), Some(Component::Normal(name)) if name.eq_ignore_ascii_case(".vvorkflow"))
+}
+
 impl Root {
+    fn private_path(&self, path: &Path) -> bool {
+        self.projects_root && is_private_folder(path)
+    }
+
     fn in_nested_tree(&self, path: &Path) -> bool {
-        self.nested.iter().any(|tree| path.starts_with(tree))
+        self.private_path(path) || self.nested.iter().any(|tree| path.starts_with(tree))
+    }
+
+    fn check_private(&self, path: &Path, shown: &str) -> Result<(), EngineError> {
+        if self.projects_root && !path.as_os_str().is_empty() {
+            files::refuse_internal(&self.dir, path, shown, ".vvorkflow")?;
+        }
+        Ok(())
     }
 
     fn check_entry(&self, path: &Path, shown: &str) -> Result<(), EngineError> {
@@ -133,6 +150,7 @@ impl Root {
                 "Open this entry in its own worktree.".into(),
             ));
         }
+        self.check_private(path, shown)?;
         files::refuse_git(&self.dir, path, shown)
     }
 
@@ -225,7 +243,7 @@ impl Engine {
                 let folder = absolute(&open.path)?
                     .canonicalize()
                     .map_err(|error| io_error(error, &open.path))?;
-                return self.inside_projects(&folder, &open.path);
+                return self.remote_project(&folder, &open.path);
             }
             Request::ListDirectory(ListDirectory { worktree, .. })
             | Request::GitState(WorktreeRef { worktree })
@@ -256,12 +274,8 @@ impl Engine {
                 worktree: Some(worktree),
                 ..
             }) => worktree,
-            Request::OpenWorkspace(open) => {
-                let path = absolute(&open.path)?
-                    .canonicalize()
-                    .map_err(|error| io_error(error, &open.path))?;
-                return self.inside_projects(&path, &open.path);
-            }
+            Request::OpenWorkspace(open) => return self.check_remote_workspace(&open.path),
+            Request::SaveWorkspaceState(save) => return self.check_remote_workspace(&save.key),
             Request::WriteWorkspace(write) => {
                 let path = absolute(&write.path)?;
                 let folder = path
@@ -269,7 +283,13 @@ impl Engine {
                     .unwrap_or(&path)
                     .canonicalize()
                     .map_err(|error| io_error(error, &write.path))?;
-                return self.inside_projects(&folder, &write.path);
+                // A workspace file may sit directly in the projects root.
+                let file = folder.join(path.file_name().unwrap_or_default());
+                self.remote_project(&file, &write.path)?;
+                for project in &write.projects {
+                    self.check_remote_workspace(project)?;
+                }
+                return Ok(());
             }
             Request::Hello(_)
             | Request::ListProjects(_)
@@ -285,21 +305,63 @@ impl Engine {
             | Request::ResizeSession(_)
             | Request::KillSession(_)
             | Request::ListRecentWorkspaces(_)
-            | Request::SaveWorkspaceState(_)
             | Request::Shutdown(_) => return Ok(()),
         };
         let root = self.root(worktree)?;
-        self.inside_projects(&root.path, worktree)
+        self.remote_project(&root.path, worktree)
     }
 
-    fn inside_projects(&self, path: &Path, name: &str) -> Result<(), EngineError> {
-        if path.starts_with(&self.projects.canonical) {
+    fn check_remote_workspace(&self, name: &str) -> Result<(), EngineError> {
+        let path = absolute(name)?
+            .canonicalize()
+            .map_err(|err| io_error(err, name))?;
+        self.remote_project(&path, name)
+    }
+
+    // Some owners use a repository itself as the projects root.
+    fn remote_project(&self, path: &Path, name: &str) -> Result<(), EngineError> {
+        if path
+            .strip_prefix(&self.projects.canonical)
+            .is_ok_and(|relative| !is_private_folder(relative))
+        {
             Ok(())
         } else {
             Err(error(
                 ErrorCode::PermissionDenied,
-                format!("{name} is outside the projects root, which a remote client cannot reach."),
+                format!("{name} is not a shared project inside the projects root."),
             ))
+        }
+    }
+
+    /// Route workspace requests under the identity that authenticated this
+    /// connection. Older clients still use the engine to store their drafts.
+    pub fn handle_remote(
+        &self,
+        request: Request,
+        peer: &[u8; 32],
+    ) -> Result<Response, EngineError> {
+        self.refuse_outside_projects(&request)?;
+        match request {
+            Request::OpenFolder(open) => self.open_remote_folder(open).map(Response::Repository),
+            Request::ListRecentWorkspaces(list) => {
+                let mut recent = self.list_recent_workspaces(list);
+                recent.retain(|entry| {
+                    entry.file.as_ref().is_none_or(|path| *path == entry.key)
+                        && self.check_remote_workspace(&entry.key).is_ok()
+                });
+                Ok(Response::RecentWorkspaces(recent))
+            }
+            Request::OpenWorkspace(open) => self
+                .open_scoped_workspace(open, Some(peer))
+                .map(Response::Workspace),
+            Request::WriteWorkspace(write) => self
+                .write_scoped_workspace(write, Some(peer))
+                .map(Response::Workspace),
+            Request::SaveWorkspaceState(save) => {
+                self.save_scoped_workspace_state(save, Some(peer))?;
+                Ok(Response::Done(Done {}))
+            }
+            other => self.handle(other),
         }
     }
 
@@ -646,12 +708,12 @@ impl Engine {
         }
         files::refuse_git_name(&folder, &request.path)?;
         if remote {
-            self.inside_projects(&folder, &request.path)?;
+            self.remote_project(&folder, &request.path)?;
         }
         let (repository, roots) = match git::toplevel(&folder) {
             Some(top) => {
                 if remote {
-                    self.inside_projects(&top, &request.path)?;
+                    self.remote_project(&top, &request.path)?;
                 }
                 // Compare canonical checkout paths to the base selected earlier.
                 // Do not follow a replacement symlink at the managed base.
@@ -676,7 +738,7 @@ impl Engine {
                 };
                 let mut roots = Vec::new();
                 for (path, branch) in entries {
-                    if (remote && !path.starts_with(&self.projects.canonical))
+                    if (remote && self.remote_project(&path, &request.path).is_err())
                         || files::refuse_git_name(&path, &display(&path)).is_err()
                         || !path.is_dir()
                     {
@@ -704,6 +766,7 @@ impl Engine {
                             ));
                         }
                         Ok(Root {
+                            projects_root: path == self.projects.canonical,
                             dir,
                             git_dir: Some(git_dir),
                             path: path.clone(),
@@ -736,6 +799,7 @@ impl Engine {
             }
             None => {
                 let root = Root {
+                    projects_root: folder == self.projects.canonical,
                     nested: Vec::new(),
                     dir: open_dir(&folder)?,
                     git_dir: None,
@@ -775,6 +839,7 @@ impl Engine {
     ) -> Result<Vec<DirectoryEntry>, EngineError> {
         let root = self.root(&request.worktree)?;
         let relative = plain_relative(&request.path)?;
+        root.check_private(relative, &request.path)?;
         if root.in_nested_tree(relative) {
             return Err(error(
                 ErrorCode::PermissionDenied,
@@ -927,6 +992,9 @@ impl Engine {
             }
             None => search::plain_files(&root.dir, &filter),
         };
+        if root.projects_root {
+            paths.retain(|shown| !root.private_path(Path::new(shown)));
+        }
         if root.git_dir.is_some() {
             paths.retain(|shown| {
                 let Ok(path) = files::file_path(shown) else {
@@ -1180,7 +1248,7 @@ impl Engine {
         for (path, shown) in [(from, &request.from), (to, &request.to)] {
             root.protect_worktrees(path)?;
             files::refuse_git_name(path, shown)?;
-            files::refuse_git(&root.dir, path, shown)?;
+            root.check_entry(path, shown)?;
         }
         entries::copy(&root.dir, &root.path, from, to)
     }
@@ -1200,8 +1268,8 @@ impl Engine {
         let _changes = self.changes();
         root.protect_worktrees(from)?;
         root.protect_worktrees(to)?;
-        files::refuse_git(&root.dir, from, &request.from)?;
-        files::refuse_git(&root.dir, to, &request.to)?;
+        root.check_entry(from, &request.from)?;
+        root.check_entry(to, &request.to)?;
         entries::rename(
             &root.dir,
             &root.path,
