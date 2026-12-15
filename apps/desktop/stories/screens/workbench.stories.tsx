@@ -372,7 +372,7 @@ export const Agents: Story = {
           {
             command: 'codex',
             installed: '1.1.1',
-            bundled: '1.1.2',
+            bundled: '1.2.0',
             action: 'vvorkflow/plugin/codex',
           },
           {
