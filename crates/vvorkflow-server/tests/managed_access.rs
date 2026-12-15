@@ -4,7 +4,6 @@
 use std::{
     path::Path,
     process::{Child, Command},
-    sync::Arc,
     time::Duration,
 };
 use tokio::{
@@ -63,60 +62,172 @@ fn hello() -> Request {
     })
 }
 
-async fn exchange(
-    ep: &Endpoint,
-    address: &str,
-    device: &Arc<Device>,
-    approve: bool,
-) -> Option<String> {
-    let (host, host_code, allow) = review();
-    let local = ep.clone();
-    let waiting = tokio::spawn(async move { access::receive(&local, host).await });
-    // Give the local socket a turn before the network request.
-    sleep(Duration::from_millis(100)).await;
-    let (guest, guest_code, confirm) = review();
-    let remote = device.clone();
-    let target = address.to_owned();
-    let dial = tokio::spawn(async move { access::pair(&remote, &target, guest).await });
-    let host = host_code.await.unwrap();
-    let guest = guest_code.await.unwrap();
-    assert_eq!(host.code, guest.code);
-    assert_eq!(host.code.len(), 9);
-    assert!(
-        access::settings(ep, Action::Read)
-            .await
-            .unwrap()
-            .devices
-            .is_empty()
-    );
-    confirm.send(Permissions::default()).unwrap();
-    if !approve {
-        drop(allow);
-        assert!(waiting.await.unwrap().is_err());
-        assert!(dial.await.unwrap().is_err());
-        assert!(
-            access::settings(ep, Action::Read)
-                .await
-                .unwrap()
-                .devices
-                .is_empty()
-        );
-        return None;
-    }
-    allow.send(Permissions([Permission::Mail].into())).unwrap();
-    waiting.await.unwrap().unwrap();
-    Some(dial.await.unwrap().unwrap())
+async fn read(ep: &Endpoint) -> access::State {
+    access::settings(ep, Action::Read).await.unwrap()
 }
 
-#[tokio::test]
-async fn direct_desktop_pairing_needs_both_approvals_and_preserves_sessions() {
-    timeout(Duration::from_secs(30), async {
+struct Machine {
+    server: Option<Server>,
+    ep: Endpoint,
+    address: String,
+    device: Device,
+    _home: tempfile::TempDir,
+}
+
+impl Machine {
+    async fn start() -> Self {
         let base = tempfile::tempdir_in("/tmp").unwrap();
         let home = base.path();
         std::fs::create_dir(home.join("projects")).unwrap();
         let ep = Endpoint::in_folder(home.join("vvorkflow"));
         let server = engine(home, &ep).await;
-        let local = EngineClient::new(ep.clone(), || panic!("engine is running"));
+        assert!(read(&ep).await.address.is_none());
+        assert!(
+            access::settings(
+                &ep,
+                Action::Bind {
+                    address: Some("0.0.0.0:7879".into())
+                }
+            )
+            .await
+            .is_err()
+        );
+        let address = std::net::TcpListener::bind("127.0.0.1:0")
+            .unwrap()
+            .local_addr()
+            .unwrap()
+            .to_string();
+        let state = access::settings(
+            &ep,
+            Action::Bind {
+                address: Some(address.clone()),
+            },
+        )
+        .await
+        .unwrap();
+        assert!(state.peers);
+        assert_eq!(state.address.as_ref(), Some(&address));
+        let config = if cfg!(target_os = "macos") {
+            "Library/Application Support"
+        } else {
+            ".config"
+        };
+        let device =
+            Device::from_file(home.join(config).join("vvorkflow/direct/device.json")).unwrap();
+        Self {
+            ep,
+            server: Some(server),
+            address,
+            device,
+            _home: base,
+        }
+    }
+
+    fn to(&self, other: &Machine) -> EngineClient {
+        EngineClient::direct(
+            DirectClient::new(
+                &self.device,
+                other.address.parse().unwrap(),
+                other.device.certificate(),
+            )
+            .unwrap(),
+        )
+    }
+
+    async fn toggle(&self, on: bool) {
+        let address = on.then(|| self.address.clone());
+        let state = access::settings(
+            &self.ep,
+            Action::Bind {
+                address: address.clone(),
+            },
+        )
+        .await
+        .unwrap();
+        assert_eq!(state.address, address);
+        assert_eq!(state.preferred_address.as_ref(), Some(&self.address));
+    }
+
+    async fn update(&self, other: &Machine, grant: Permissions) -> access::State {
+        access::settings(
+            &self.ep,
+            Action::Update {
+                id: other.device.fingerprint().unwrap(),
+                permissions: grant,
+            },
+        )
+        .await
+        .unwrap()
+    }
+    async fn forget(&self, other: &Machine) {
+        assert!(
+            access::settings(
+                &self.ep,
+                Action::Forget {
+                    id: other.device.fingerprint().unwrap()
+                }
+            )
+            .await
+            .unwrap()
+            .devices
+            .is_empty()
+        );
+    }
+    async fn restart(&mut self) {
+        self.server.take();
+        self.server = Some(engine(self._home.path(), &self.ep).await);
+    }
+}
+
+async fn exchange(from: &Machine, to: &Machine, approve: bool) {
+    let (host, host_code, allow) = review();
+    let local = to.ep.clone();
+    let waiting = tokio::spawn(async move { access::receive(&local, host).await });
+    while !read(&to.ep).await.waiting {
+        tokio::task::yield_now().await;
+    }
+    let (guest, guest_code, confirm) = review();
+    let ep = from.ep.clone();
+    let target = to.address.clone();
+    let dial = tokio::spawn(async move { access::pair(&ep, "other".into(), &target, guest).await });
+    let host = host_code.await.unwrap();
+    let guest = guest_code.await.unwrap();
+    assert_eq!(host.code, guest.code);
+    assert_eq!(host.code.len(), 9);
+    assert_eq!(host.address, from.address);
+    assert_eq!(guest.address, to.address);
+    assert!(read(&from.ep).await.devices.is_empty());
+    assert!(read(&to.ep).await.devices.is_empty());
+    confirm
+        .send(Permissions([Permission::Read].into()))
+        .unwrap();
+    if !approve {
+        drop(allow);
+        assert!(waiting.await.unwrap().is_err());
+        assert!(dial.await.unwrap().is_err());
+        assert!(read(&from.ep).await.devices.is_empty());
+        assert!(read(&to.ep).await.devices.is_empty());
+        return;
+    }
+    allow.send(Permissions([Permission::Mail].into())).unwrap();
+    waiting.await.unwrap().unwrap();
+    dial.await.unwrap().unwrap();
+    let left = read(&from.ep).await.devices.remove(0);
+    let right = read(&to.ep).await.devices.remove(0);
+    assert_eq!(left.id, to.device.fingerprint().unwrap());
+    assert_eq!(right.id, from.device.fingerprint().unwrap());
+    assert_eq!(left.permissions, Permissions([Permission::Read].into()));
+    assert_eq!(right.permissions, Permissions([Permission::Mail].into()));
+    assert_eq!(left.address.as_ref(), Some(&to.address));
+    assert_eq!(right.address.as_ref(), Some(&from.address));
+}
+
+#[tokio::test]
+async fn symmetric_pairing_needs_both_approvals_and_preserves_sessions() {
+    timeout(Duration::from_secs(30), async {
+        let a = Machine::start().await;
+        let mut b = Machine::start().await;
+        let local = EngineClient::new(a.ep.clone(), || panic!("engine is running"));
         let created = local
             .request(Request::CreateSession(CreateSession {
                 columns: 80,
@@ -128,88 +239,159 @@ async fn direct_desktop_pairing_needs_both_approvals_and_preserves_sessions() {
             .await
             .unwrap();
         let session = created["id"].as_str().unwrap();
-        let device = Arc::new(Device::generate().unwrap());
-        let change = |address| access::settings(&ep, Action::Bind { address });
+        let (closed, _, _) = review();
         assert!(
-            access::settings(&ep, Action::Read)
+            access::pair(&a.ep, "closed".into(), &b.address, closed)
                 .await
-                .unwrap()
-                .address
-                .is_none()
+                .is_err()
         );
-        assert!(change(Some("0.0.0.0:7879".into())).await.is_err());
-        let addr = std::net::TcpListener::bind("127.0.0.1:0")
-            .unwrap()
-            .local_addr()
-            .unwrap();
-        let address = addr.to_string();
-        assert_eq!(
-            change(Some(address.clone()))
-                .await
-                .unwrap()
-                .address
-                .as_ref(),
-            Some(&address)
-        );
-        let (review, _, _) = review();
-        assert!(access::pair(&device, &address, review).await.is_err());
-        exchange(&ep, &address, &device, false).await;
-        let peer = exchange(&ep, &address, &device, true).await.unwrap();
-        let remote = || EngineClient::direct(DirectClient::new(&device, addr, &peer).unwrap());
-        assert!(
-            remote()
-                .request(hello())
-                .await
-                .unwrap_err()
-                .message
-                .contains("workbench")
-        );
-        let paired = access::settings(&ep, Action::Read).await.unwrap();
-        assert_eq!(paired.devices.len(), 1);
-        let update = |permissions| {
-            access::settings(
-                &ep,
-                Action::Update {
-                    id: device.fingerprint().unwrap(),
-                    permissions,
-                },
-            )
-        };
-        update(Permissions([Permission::Read].into()))
-            .await
-            .unwrap();
-        let client = remote();
+        exchange(&a, &b, false).await;
+        exchange(&a, &b, true).await;
+        // The initiator only shared reads. The receiver only shared mail.
+        let client = b.to(&a);
         client
             .request(Request::ListProjects(ListProjects {}))
             .await
             .unwrap();
-        change(None).await.unwrap();
+        assert!(a.to(&b).request(hello()).await.is_err());
+        assert_eq!(a.update(&b, Permissions::default()).await.devices.len(), 1);
         assert!(client.request(hello()).await.is_err());
+        b.update(&a, Permissions([Permission::Read].into())).await;
+        let reverse = a.to(&b);
+        reverse.request(hello()).await.unwrap();
+        b.toggle(false).await;
+        assert!(reverse.request(hello()).await.is_err());
+        b.restart().await;
+        assert!(read(&b.ep).await.address.is_none());
+        let (off, _, _) = review();
+        assert!(
+            access::pair(&b.ep, "off".into(), &a.address, off)
+                .await
+                .is_err()
+        );
+        b.toggle(true).await;
+        b.restart().await;
+        assert_eq!(read(&b.ep).await.address.as_ref(), Some(&b.address));
+        a.to(&b).request(hello()).await.unwrap();
+        a.forget(&b).await;
+        b.forget(&a).await;
+        assert!(a.to(&b).request(hello()).await.is_err());
+        exchange(&b, &a, true).await;
+        a.to(&b).request(hello()).await.unwrap();
+        assert!(b.to(&a).request(hello()).await.is_err());
+        a.toggle(false).await;
         local
             .request(Request::KillSession(SessionRef {
                 session: session.into(),
             }))
             .await
             .unwrap();
-        change(Some(address.clone())).await.unwrap();
-        drop(local);
-        drop(server);
-        let _restarted = engine(home, &ep).await;
-        assert_eq!(
-            access::settings(&ep, Action::Read).await.unwrap().address,
-            Some(address)
-        );
-        remote().request(hello()).await.unwrap();
-        assert!(
-            update(Permissions::default())
-                .await
-                .unwrap()
-                .devices
-                .is_empty()
-        );
-        assert!(remote().request(hello()).await.is_err());
-        change(None).await.unwrap();
+        b.toggle(false).await;
     })
     .await
     .expect("Pairing did not finish");
+}
+
+impl Machine {
+    async fn register(&self, workspace: &str) -> (EngineClient, String) {
+        use base64::Engine as _;
+        use vvorkflow_protocol::WriteSession;
+        let client = EngineClient::new(self.ep.clone(), || panic!("engine already running"));
+        let session = client
+            .request(Request::CreateSession(CreateSession {
+                columns: 120,
+                rows: 24,
+                worktree: None,
+                workspace: Some(workspace.to_string()),
+                profile: None,
+            }))
+            .await
+            .unwrap()["id"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        let event =
+            serde_json::json!({"hook_event_name":"SessionStart","session_id":uuid::Uuid::new_v4()});
+        let script = format!("printf '%s' '{event}' | \"$VVORKFLOW_CLI\" msg hook claude\r");
+        client
+            .request(Request::WriteSession(WriteSession {
+                session: session.clone(),
+                data: base64::engine::general_purpose::STANDARD.encode(script),
+            }))
+            .await
+            .unwrap();
+        (client, session)
+    }
+}
+
+#[tokio::test]
+async fn pairing_configures_one_mail_link_and_both_owners_can_stop_it() {
+    timeout(Duration::from_secs(25), async {
+        let a = Machine::start().await;
+        let b = Machine::start().await;
+        exchange(&a, &b, true).await;
+        let (left, right) = tokio::join!(a.register("development"), b.register("review"));
+        let runs = |workspace: &str| {
+            Request::ReadMail(vvorkflow_protocol::ReadMail {
+                workspace: workspace.into(),
+            })
+        };
+        for (client, key) in [(&left.0, "development"), (&right.0, "review")] {
+            while client.request(runs(key)).await.unwrap()["runs"]
+                .as_array()
+                .unwrap()
+                .is_empty()
+            {
+                sleep(Duration::from_millis(20)).await;
+            }
+        }
+        assert!(read(&a.ep).await.mail.unwrap().connected.is_empty());
+        a.update(&b, Permissions([Permission::Mail].into())).await;
+        for (machine, other) in [(&a, &b), (&b, &a)] {
+            let expected = vec![format!("wss://{}", other.address)];
+            while read(&machine.ep).await.mail.unwrap().connected != expected {
+                sleep(Duration::from_millis(20)).await;
+            }
+        }
+        for (client, key) in [(&left.0, "development"), (&right.0, "review")] {
+            assert_eq!(
+                client.request(runs(key)).await.unwrap()["runs"]
+                    .as_array()
+                    .unwrap()
+                    .len(),
+                2
+            );
+        }
+        b.update(&a, Permissions::default()).await;
+        assert!(read(&b.ep).await.mail.unwrap().connected.is_empty());
+        while !read(&a.ep).await.mail.unwrap().connected.is_empty() {
+            sleep(Duration::from_millis(20)).await;
+        }
+        b.update(&a, Permissions([Permission::Mail].into())).await;
+        while read(&a.ep).await.mail.unwrap().connected.is_empty() {
+            sleep(Duration::from_millis(20)).await;
+        }
+        a.toggle(false).await;
+        vvorkflow_server::configure_connections(
+            &a.ep,
+            vec![(
+                format!("wss://{}", b.address),
+                vvorkflow_server::Credential::Direct(b.device.certificate().to_owned()),
+            )],
+        )
+        .await
+        .unwrap();
+        assert!(read(&a.ep).await.mail.unwrap().connected.is_empty());
+        while !read(&b.ep).await.mail.unwrap().connected.is_empty() {
+            sleep(Duration::from_millis(20)).await;
+        }
+        for (client, session) in [left, right] {
+            client
+                .request(Request::KillSession(SessionRef { session }))
+                .await
+                .unwrap();
+        }
+    })
+    .await
+    .expect("Mail link did not settle");
 }

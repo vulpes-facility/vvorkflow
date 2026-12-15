@@ -68,12 +68,13 @@ pub(crate) enum Origin {
         crate::direct::Permissions,
         [u8; 32],
         tokio::sync::watch::Receiver<()>,
+        Option<std::net::SocketAddr>,
     ),
 }
 
 impl Origin {
     async fn revoked(&self) {
-        if let Self::Direct(_, _, active) = self {
+        if let Self::Direct(_, _, active, _) = self {
             let _ = active.clone().changed().await;
         } else {
             std::future::pending().await
@@ -103,7 +104,7 @@ pub(crate) struct Shared {
 
 impl Drop for Shared {
     fn drop(&mut self) {
-        self.mail.configure(Vec::new());
+        self.mail.set_peers(false, Vec::new());
     }
 }
 
@@ -293,7 +294,7 @@ where
         // This path authenticates both engines with the mail key before
         // exchanging any data. It cannot reach app or local CLI requests.
         Origin::Remote(token) if request.uri().path() == crate::mailbox::peers::PATH => {
-            peer = Some(token.mail_key());
+            peer = Some((token.mail_key(), None));
             Ok(response)
         }
         Origin::Remote(token)
@@ -308,13 +309,13 @@ where
             *refusal.status_mut() = StatusCode::UNAUTHORIZED;
             Err(refusal)
         }
-        Origin::Direct(rights, key, _)
+        Origin::Direct(rights, key, _, address)
             if request.uri().path() == crate::mailbox::peers::PATH && rights.mail() =>
         {
-            peer = Some(*key);
+            peer = Some((*key, *address));
             Ok(response)
         }
-        Origin::Direct(rights, _, _) if request.uri().path() == "/" && rights.app() => Ok(response),
+        Origin::Direct(rights, ..) if request.uri().path() == "/" && rights.app() => Ok(response),
         Origin::Direct(..) => {
             let mut refusal = ErrorResponse::new(Some("Device access denied.".to_owned()));
             *refusal.status_mut() = StatusCode::FORBIDDEN;
@@ -339,11 +340,11 @@ where
     let Ok(Ok(socket)) = result else {
         return;
     };
-    if let Some(key) = peer {
+    if let Some((key, address)) = peer {
         tokio::select! {
             biased;
             () = origin.revoked() => (),
-            () = crate::mailbox::peers::accept(socket, &shared.mail, key, deadline) => (),
+            () = crate::mailbox::peers::accept(socket, &shared.mail, key, address, deadline) => (),
         }
         return;
     }

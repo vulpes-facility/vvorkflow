@@ -104,16 +104,20 @@ impl DirectClient {
     }
 }
 
-#[derive(Clone, Deserialize, Serialize)]
+#[derive(Clone, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 struct Entry {
     #[serde(default, skip_serializing_if = "String::is_empty")]
     name: String,
     certificate: String,
+    // Legacy grants and mobile clients have no return endpoint.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    address: Option<SocketAddr>,
     permissions: Permissions,
 }
 
 struct Grant {
+    address: Option<SocketAddr>,
     permissions: Permissions,
     // Removal closes the channel, even if the same device is added back.
     active: watch::Sender<()>,
@@ -140,23 +144,27 @@ impl Trust {
         let mut grants = HashMap::new();
         for Entry {
             certificate: text,
+            address,
             permissions,
             ..
         } in entries
         {
             let der = certificate(&text, &mut roots)?;
-            if grants.contains_key(&der) || permissions.is_empty() {
-                return Err("Each trusted device needs one entry with permissions.".into());
+            if grants.contains_key(&der) || (permissions.is_empty() && address.is_none()) {
+                return Err(
+                    "Check for duplicate devices and empty grants without a return address.".into(),
+                );
             }
             let active = self
                 .grants
                 .get(&der)
-                .filter(|old| old.permissions == permissions)
+                .filter(|old| old.permissions == permissions && old.address == address)
                 .map(|old| old.active.clone())
                 .unwrap_or_else(|| watch::channel(()).0);
             grants.insert(
                 der,
                 Grant {
+                    address,
                     permissions,
                     active,
                 },
@@ -181,6 +189,7 @@ pub struct DirectListener {
     trust: Arc<Mutex<Trust>>,
     pub(crate) device: Arc<Device>,
     _watch: RecommendedWatcher,
+    changed: Arc<tokio::sync::Notify>,
     pairing: pairing::Slot,
     lifetime: watch::Sender<()>,
 }
@@ -222,6 +231,8 @@ impl DirectListener {
         let device = Arc::new(device);
         let identity = device.clone();
         let file = path.clone();
+        let changed = Arc::new(tokio::sync::Notify::new());
+        let wake = changed.clone();
         let mut watcher =
             notify::recommended_watcher(move |event: notify::Result<notify::Event>| {
                 if matches!(&event, Ok(event) if matches!(event.kind, EventKind::Access(_))) {
@@ -235,6 +246,7 @@ impl DirectListener {
                         eprintln!("Direct access disabled: {e}");
                         Trust::default()
                     });
+                wake.notify_one();
             })
             .map_err(|e| e.to_string())?;
         watcher
@@ -249,9 +261,17 @@ impl DirectListener {
             trust,
             device,
             _watch: watcher,
+            changed,
             pairing: Default::default(),
             lifetime: watch::channel(()).0,
         })
+    }
+
+    pub(crate) async fn trust_changed(direct: &Option<Self>) {
+        match direct {
+            Some(d) => d.changed.notified().await,
+            None => std::future::pending().await,
+        }
     }
 
     pub(crate) async fn accept(direct: &Option<Self>) -> std::io::Result<Incoming> {
@@ -316,6 +336,7 @@ impl Incoming {
                 grant.permissions.clone(),
                 key,
                 grant.active.subscribe(),
+                grant.address,
             )
         };
         crate::connection::serve(stream, shared, client, origin).await;

@@ -27,6 +27,9 @@ pub enum Action {
     Bind {
         address: Option<String>,
     },
+    Forget {
+        id: String,
+    },
     Update {
         id: String,
         permissions: Permissions,
@@ -39,6 +42,14 @@ pub struct State {
     pub version: Option<String>,
     #[serde(default)]
     pub mail: Option<MailStatus>,
+    /// The local engine must support symmetric pairing before a new app
+    /// can change connection settings. Older engines omit this flag.
+    #[serde(default)]
+    pub peers: bool,
+    #[serde(default)]
+    pub waiting: bool,
+    #[serde(default, rename = "preferredAddress")]
+    pub preferred_address: Option<String>,
     pub address: Option<String>,
     pub addresses: Vec<String>,
     pub devices: Vec<PairedDevice>,
@@ -52,6 +63,8 @@ pub struct MailStatus {
 }
 #[derive(Serialize, Deserialize)]
 pub struct PairedDevice {
+    #[serde(default)]
+    pub address: Option<String>,
     pub id: String,
     pub name: String,
     pub permissions: Permissions,
@@ -75,16 +88,20 @@ impl Review {
 enum Local {
     Settings(Action),
     Listen,
+    Dial { name: String, address: SocketAddr },
 }
 enum Change {
     Settings(Action),
-    Listen,
+    Begin { listen: bool },
+    Check { generation: Uuid, entry: Entry },
     Pair { generation: Uuid, entry: Entry },
+    Undo(Entry),
 }
 struct Waiting {
     device: Arc<Device>,
     generation: Uuid,
-    incoming: oneshot::Receiver<TcpStream>,
+    address: SocketAddr,
+    incoming: Option<oneshot::Receiver<TcpStream>>,
     closed: watch::Receiver<()>,
 }
 enum Reply {
@@ -125,6 +142,68 @@ fn entries() -> Result<Vec<Entry>, String> {
     }
 }
 
+/// This native type has no Serialize implementation. Only the public route
+/// and the device fingerprint go to the webview.
+pub struct Peer {
+    pub id: String,
+    pub name: String,
+    pub address: SocketAddr,
+    pub certificate: String,
+    pub permissions: Permissions,
+}
+
+pub fn peers() -> Result<Vec<Peer>, String> {
+    entries()?
+        .into_iter()
+        .filter_map(|entry| {
+            let address = entry.address?;
+            Some(fingerprint(&entry).and_then(|id| {
+                Ok(Peer {
+                    id,
+                    name: entry.name,
+                    address: direct_address(&address.to_string())?,
+                    certificate: entry.certificate,
+                    permissions: entry.permissions,
+                })
+            }))
+        })
+        .collect()
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(untagged)]
+enum Preference {
+    Remote {
+        enabled: bool,
+        address: Option<SocketAddr>,
+    },
+    Listener(Option<SocketAddr>),
+}
+impl Preference {
+    fn read(path: &Path) -> Result<(bool, Option<SocketAddr>), String> {
+        let raw = match std::fs::read(path) {
+            Ok(data) => data,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok((false, None)),
+            Err(e) => return Err(error(e)),
+        };
+        let (enabled, address) = match serde_json::from_slice(&raw).map_err(error)? {
+            Self::Remote { enabled, address } => (enabled, address),
+            Self::Listener(address) => (address.is_some(), address),
+        };
+        if let Some(a) = address {
+            direct_address(&a.to_string())?;
+        }
+        Ok((enabled, address))
+    }
+}
+
+pub fn configured(settings: &Path) -> bool {
+    matches!(
+        Preference::read(&settings.with_file_name("listener.json")),
+        Ok((true, Some(_)))
+    )
+}
+
 fn addresses() -> Vec<String> {
     let mut ips = if_addrs::get_if_addrs()
         .unwrap_or_default()
@@ -156,6 +235,7 @@ fn addresses() -> Vec<String> {
 
 pub(crate) struct Manager {
     file: Option<PathBuf>,
+    preferred: Option<SocketAddr>,
     generation: Uuid,
     problem: Option<String>,
     root: PathBuf,
@@ -171,39 +251,59 @@ impl Manager {
             .map(|p| p.with_file_name("listener.json"));
         let mut manager = Self {
             file,
+            preferred: None,
             generation: Uuid::new_v4(),
             problem: None,
             root: root.to_owned(),
         };
         if let Some(path) = &manager.file {
-            match std::fs::read(path) {
-                Ok(data) => {
-                    let restore = async {
-                        if let Some(address) =
-                            serde_json::from_slice::<Option<String>>(&data).map_err(error)?
-                        {
-                            *direct = Some(
-                                DirectListener::open(root, direct_address(&address)?, false)
-                                    .await?,
-                            );
-                        }
-                        Ok::<(), String>(())
-                    }
-                    .await;
-                    manager.problem = restore.err();
+            let restore = async {
+                let (enabled, address) = Preference::read(path)?;
+                manager.preferred = address;
+                if enabled {
+                    *direct = Some(
+                        DirectListener::open(
+                            root,
+                            address.ok_or("Select a network address.")?,
+                            false,
+                        )
+                        .await?,
+                    );
                 }
-                Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
-                    manager.problem = Some(error(e))
-                }
-                _ => {}
+                Ok::<(), String>(())
             }
+            .await;
+            manager.problem = restore.err();
         }
         manager
     }
 
-    pub async fn apply(&mut self, cmd: Command, direct: &mut Option<DirectListener>) {
+    pub fn sync(&self, direct: &Option<DirectListener>, mail: &Arc<crate::mailbox::Mail>) {
+        if self.file.is_some() {
+            let trusted = direct.as_ref().map(|_| peers()).transpose();
+            match trusted {
+                Ok(Some(peers)) => mail.set_peers(true, peers),
+                _ => mail.set_peers(false, Vec::new()),
+            }
+        }
+    }
+
+    pub async fn apply(
+        &mut self,
+        cmd: Command,
+        direct: &mut Option<DirectListener>,
+        mail: &Arc<crate::mailbox::Mail>,
+    ) {
         if !cmd.reply.is_closed() {
-            let _ = cmd.reply.send(self.change(cmd.change, direct).await);
+            let changed = !matches!(
+                cmd.change,
+                Change::Settings(Action::Read) | Change::Begin { .. } | Change::Check { .. }
+            );
+            let result = self.change(cmd.change, direct).await;
+            if changed && result.is_ok() {
+                self.sync(direct, mail);
+            }
+            let _ = cmd.reply.send(result);
         }
     }
 
@@ -216,6 +316,7 @@ impl Manager {
         if !managed && !matches!(change, Change::Settings(Action::Read)) {
             return Err("This engine is managed outside the app.".into());
         }
+        let persist = matches!(change, Change::Pair { .. });
         match change {
             Change::Settings(Action::Read) => {}
             Change::Settings(Action::Bind { address }) => {
@@ -232,7 +333,15 @@ impl Manager {
                         }
                         None => None,
                     };
-                    write(self.file.as_ref().unwrap(), &next)?;
+                    let preferred = next.or(self.preferred);
+                    write(
+                        self.file.as_ref().unwrap(),
+                        &Preference::Remote {
+                            enabled: next.is_some(),
+                            address: preferred,
+                        },
+                    )?;
+                    self.preferred = preferred;
                     // End each grant through the connection's own cleanup path.
                     // A normal engine shutdown instead drains the admin reply.
                     if let Some(previous) = direct.take() {
@@ -245,44 +354,62 @@ impl Manager {
                     self.problem = None;
                 }
             }
-            Change::Settings(Action::Update { id, permissions }) => {
+            Change::Settings(action @ (Action::Update { .. } | Action::Forget { .. })) => {
+                let (id, update) = match action {
+                    Action::Update { id, permissions } => (id, Some(permissions)),
+                    Action::Forget { id } => (id, None),
+                    _ => unreachable!(),
+                };
                 let mut all = entries()?;
                 let index = all
                     .iter()
                     .position(|e| fingerprint(e).as_ref() == Ok(&id))
                     .ok_or("Device not found.")?;
-                if permissions.is_empty() {
-                    all.remove(index);
-                } else {
-                    all[index].permissions = permissions;
+                match update {
+                    Some(permissions)
+                        if !permissions.is_empty() || all[index].address.is_some() =>
+                    {
+                        all[index].permissions = permissions
+                    }
+                    _ => {
+                        all.remove(index);
+                    }
                 }
                 save(all, direct.as_ref())?;
             }
-            Change::Listen => {
-                let d = direct
-                    .as_ref()
-                    .ok_or("Enable external connections first.")?;
+            Change::Begin { listen } => {
+                let d = direct.as_ref().ok_or("Turn on remote connections first.")?;
                 return Ok(Reply::Ready(Waiting {
-                    incoming: d.pairing.wait()?,
+                    address: d.listener.local_addr().map_err(error)?,
+                    incoming: listen.then(|| d.pairing.wait()).transpose()?,
                     device: d.device.clone(),
                     generation: self.generation,
                     closed: d.lifetime.subscribe(),
                 }));
             }
-            Change::Pair { generation, entry } => {
-                if entry.permissions.is_empty() || self.generation != generation || direct.is_none()
-                {
+            Change::Check { generation, entry } | Change::Pair { generation, entry } => {
+                if self.generation != generation || direct.is_none() {
                     return Err(EXPIRED.into());
                 }
                 let mut all = entries()?;
-                if all.iter().any(|e| e.certificate == entry.certificate) {
-                    return Err(
-                        "This device is paired. Remove the old pairing before pairing again."
-                            .into(),
-                    );
+                if all.iter().any(|e| {
+                    e.certificate == entry.certificate
+                        || (entry.address.is_some() && e.address == entry.address)
+                }) {
+                    return Err("This device or address is already paired. Remove the previous pairing first.".into());
                 }
-                all.push(entry);
-                save(all, direct.as_ref())?;
+                if persist {
+                    all.push(entry);
+                    save(all, direct.as_ref())?;
+                }
+                return Ok(Reply::Done);
+            }
+            Change::Undo(entry) => {
+                let mut all = entries()?;
+                if let Some(index) = all.iter().position(|e| *e == entry) {
+                    all.remove(index);
+                    save(all, direct.as_ref())?;
+                }
                 return Ok(Reply::Done);
             }
         }
@@ -292,6 +419,7 @@ impl Manager {
                 .map(|entry| {
                     Ok(PairedDevice {
                         id: fingerprint(&entry)?,
+                        address: entry.address.map(|a| a.to_string()),
                         name: entry.name,
                         permissions: entry.permissions,
                     })
@@ -305,6 +433,9 @@ impl Manager {
         Ok(Reply::View(State {
             version: Some(crate::ENGINE_VERSION.to_owned()),
             mail: None,
+            peers: true,
+            waiting: direct.as_ref().is_some_and(|d| d.pairing.waiting()),
+            preferred_address: self.preferred.map(|a| a.to_string()),
             address: direct
                 .as_ref()
                 .map(|d| d.listener.local_addr().map(|a| a.to_string()))
@@ -366,55 +497,102 @@ async fn read<S: AsyncRead + AsyncWrite + Unpin, T: DeserializeOwned>(
     serde_json::from_str(&text).map_err(error)
 }
 
-async fn listen<S: AsyncRead + AsyncWrite + Unpin>(
+async fn pair_device<S: AsyncRead + AsyncWrite + Unpin>(
     ws: &mut WebSocketStream<S>,
     tx: &Sender,
+    target: Option<(String, SocketAddr)>,
 ) -> Result<(), String> {
     let Reply::Ready(Waiting {
         incoming,
         device,
         generation,
         mut closed,
-    }) = dispatch(tx, Change::Listen).await?
+        address,
+    }) = dispatch(
+        tx,
+        Change::Begin {
+            listen: target.is_none(),
+        },
+    )
+    .await?
     else {
         unreachable!()
     };
-    let pair = async {
-        let stream = tokio::select! {
-            result=timeout(WAIT,incoming)=>result.map_err(|_|EXPIRED)?.map_err(|_|EXPIRED)?,
-            _=ws.next()=>return Err(EXPIRED.to_owned()),
+    let establish = async {
+        let handshake = Duration::from_secs(10);
+        let (mut connection, alias) = match (incoming, target) {
+            (Some(incoming), None) => {
+                let stream = tokio::select! {
+                    result=timeout(WAIT,incoming)=>result.map_err(|_|EXPIRED)?.map_err(|_|EXPIRED)?,
+                    _=ws.next()=>return Err(EXPIRED.to_string()),
+                };
+                (
+                    timeout(handshake, pairing::Pair::accept(stream, &device))
+                        .await
+                        .map_err(|_| EXPIRED)??,
+                    None,
+                )
+            }
+            (None, Some((name, remote))) => {
+                if name.trim().is_empty() || name.chars().count() > 64 {
+                    return Err("Use a name of 1 to 64 characters.".to_string());
+                }
+                let remote = direct_address(&remote.to_string())?;
+                (timeout(handshake,pairing::Pair::dial(&device,address,remote)).await.map_err(|_|"Cannot connect. Check the address and open pairing on the other device.")??,Some(name.trim().to_string()))
+            }
+            _ => unreachable!(),
         };
-        let mut connection = timeout(
-            Duration::from_secs(10),
-            pairing::IncomingPair::accept(stream, &device),
+        let mut entry = Entry {
+            name: alias.unwrap_or_else(|| connection.prompt.address.clone()),
+            certificate: connection.peer.clone(),
+            permissions: Permissions::default(),
+            address: Some(connection.address),
+        };
+        dispatch(
+            tx,
+            Change::Check {
+                generation,
+                entry: entry.clone(),
+            },
         )
-        .await
-        .map_err(|_| EXPIRED)??;
+        .await?;
         send(ws, &Ok::<_, String>(&connection.prompt)).await?;
         timeout(REVIEW, async {
-            let (permissions, ()) =
-                tokio::try_join!(read::<_, Permissions>(ws), connection.approved())?;
+            entry.permissions = connection.review(read::<_, Permissions>(ws)).await?;
             tokio::select! {
                 biased;
-                _ = ws.next() => return Err(EXPIRED.to_owned()),
-                result = connection.commit() => result?,
+                _=ws.next()=>Err(EXPIRED.to_owned()),
+                result=connection.ready()=>result,
             }
-            let entry = Entry {
-                name: connection.prompt.address.clone(),
-                certificate: connection.peer.clone(),
-                permissions,
-            };
-            dispatch(tx, Change::Pair { generation, entry }).await?;
-            connection.finish().await
         })
         .await
-        .map_err(|_| EXPIRED)?
+        .map_err(|_| EXPIRED)??;
+        Ok::<_, String>((entry, connection))
     };
-    tokio::select! {
+    let (entry, mut connection) = tokio::select! {
         biased;
-        _=closed.changed()=>Err(EXPIRED.into()),
-        result=pair=>result,
+        _=closed.changed()=>return Err(EXPIRED.into()),
+        result=establish=>result?,
+    };
+    // The commit point is after both owners accepted. Roll back exactly this
+    // grant if the other engine fails to save. Never remove a later edit.
+    dispatch(
+        tx,
+        Change::Pair {
+            generation,
+            entry: entry.clone(),
+        },
+    )
+    .await?;
+    let result = tokio::select! {
+        biased;
+        _=closed.changed()=>Err(EXPIRED.to_string()),
+        result=timeout(Duration::from_secs(5),connection.saved())=>result.unwrap_or_else(|_|Err(EXPIRED.into())),
+    };
+    if result.is_err() {
+        dispatch(tx, Change::Undo(entry)).await?;
     }
+    result
 }
 pub(crate) async fn serve<S: AsyncRead + AsyncWrite + Unpin>(
     mut ws: WebSocketStream<S>,
@@ -435,8 +613,13 @@ pub(crate) async fn serve<S: AsyncRead + AsyncWrite + Unpin>(
             }
             let _ = send(&mut ws, &result).await;
         }
-        Ok(Ok(Local::Listen)) => {
-            let result = listen(&mut ws, tx).await;
+        Ok(Ok(action)) => {
+            let target = match action {
+                Local::Dial { name, address } => Some((name, address)),
+                Local::Listen => None,
+                Local::Settings(_) => unreachable!(),
+            };
+            let result = pair_device(&mut ws, tx, target).await;
             let _ = send(&mut ws, &result).await;
         }
         _ => {}
@@ -463,7 +646,21 @@ pub async fn settings(endpoint: &Endpoint, action: Action) -> Result<State, Stri
     .map_err(|_| STOPPED)?
 }
 pub async fn receive(endpoint: &Endpoint, review: Review) -> Result<(), String> {
-    let mut ws = connect(endpoint, Local::Listen).await?;
+    review_pair(endpoint, Local::Listen, review).await
+}
+
+pub async fn pair(
+    endpoint: &Endpoint,
+    name: String,
+    address: &str,
+    review: Review,
+) -> Result<(), String> {
+    let address = direct_address(address.strip_prefix("wss://").unwrap_or(address))?;
+    review_pair(endpoint, Local::Dial { name, address }, review).await
+}
+
+async fn review_pair(endpoint: &Endpoint, action: Local, review: Review) -> Result<(), String> {
+    let mut ws = connect(endpoint, action).await?;
     let prompt = read::<_, Result<Prompt, String>>(&mut ws).await??;
     let answer = tokio::select! {
         value=review.confirm(prompt)=>value?,
@@ -471,10 +668,4 @@ pub async fn receive(endpoint: &Endpoint, review: Review) -> Result<(), String> 
     };
     send(&mut ws, &answer).await?;
     read::<_, Result<(), String>>(&mut ws).await?
-}
-pub async fn pair(device: &Device, address: &str, review: Review) -> Result<String, String> {
-    let address = direct_address(address.strip_prefix("wss://").unwrap_or(address))?;
-    timeout(REVIEW, pairing::dial(device, address, review))
-        .await
-        .map_err(|_| EXPIRED)?
 }
