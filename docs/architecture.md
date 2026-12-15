@@ -1336,7 +1336,8 @@ It does not include the Agents tab.
   Selecting a file MUST open it in the existing editor with the usual save and draft recovery rules.
 - **M29** After plugin setup, a normal launch of `claude`, `codex` or `agy` in a workspace terminal MUST register a distinct run without an MCP server.\
   The plugin MUST use the engine CLI for mail and the agent's hooks or monitor for events.\
-  The shared skill MUST remain available separately.\
+  The plugin and the CLI launcher MUST use one copy of the [mail skill](../plugins/vvorkflow-mail/skills/vvorkflow-mail/SKILL.md).\
+  A catalog MUST reference this source. It MUST NOT install another copy alongside the plugin.\
   Ending the run or its terminal MUST remove the registration.\
   Launch from the Agents tab is optional.\
   The existing `msg run` command MUST remain available.
