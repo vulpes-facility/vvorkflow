@@ -3,6 +3,19 @@
 ## [0.12.1](https://github.com/vulpes-facility/vvorkflow/compare/v0.12.0...v0.12.1) (2026-12-15)
 
 
+### Workspace mail
+
+* This patch corrects an extra Codex turn after the last message was acknowledged.
+  The last acknowledgment waits briefly for the launcher to finish removing its notice.
+  A new message can arrive during that time.
+* Open a new workspace terminal after updating the app.
+  Running terminals continue on the previous engine.
+  A notice that Codex already took from its queue can still arrive.
+  If the inbox is empty, no reset is necessary.
+* For a first upgrade from 0.11.0, see the [0.12.0 upgrade notes](https://github.com/vulpes-facility/vvorkflow/releases/tag/v0.12.0).
+  Both 0.12 releases use protocol 12.
+  The mail plugin versions stay the same.
+
 ### Bug Fixes
 
 * wait for Codex to withdraw handled mail before returning the last ack ([fbcbf01](https://github.com/vulpes-facility/vvorkflow/commit/fbcbf01678658cb578dce23f92d852c7939d17d4))
