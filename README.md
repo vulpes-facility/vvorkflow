@@ -357,8 +357,8 @@ Each recipient retains previously delivered mail until acknowledgment or exit.
 ## Remote engine
 
 The engine can run headless on a remote machine with [remote access](docs/architecture/peers.md#remote-access) enabled.\
-The app and the remote engine MUST use the same protocol version (currently 11).\
-When you update from protocol 10 or earlier, rebuild the remote engine from the same release as the app.
+The app and the remote engine MUST use the same protocol version (currently 12).\
+When you update from protocol 11 or earlier, rebuild the remote engine from the same release as the app.
 
 ### Network access
 

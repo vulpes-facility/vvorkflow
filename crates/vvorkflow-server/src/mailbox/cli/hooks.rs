@@ -45,6 +45,8 @@ use windows::start;
 
 #[cfg(not(windows))]
 fn start(name: &str, native: Uuid) -> Result<Uuid, String> {
+    use std::process::Stdio;
+
     #[cfg(unix)]
     // SAFETY: getppid has no arguments or memory preconditions.
     let parent = unsafe { libc::getppid() };
