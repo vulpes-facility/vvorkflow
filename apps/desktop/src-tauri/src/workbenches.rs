@@ -13,7 +13,7 @@ use std::{
     },
 };
 use tauri::{AppHandle, Manager, Window};
-use vvorkflow_protocol::EngineError;
+use vvorkflow_protocol::{EngineError, Request};
 
 type Route = (
     std::sync::Arc<vvorkflow_server::EngineRouter>,
@@ -117,6 +117,50 @@ impl Workbenches {
         Ok(())
     }
 
+    // Adding a second folder can write an existing workspace file before
+    // the UI tries to claim the result. Check the owner before dispatch,
+    // including for drafts that the app saves locally for a remote engine.
+    pub async fn check_workspace_write(
+        &self,
+        label: &str,
+        engine: Option<&str>,
+        request: &Request,
+    ) -> Result<(), EngineError> {
+        let key = match request {
+            Request::SaveWorkspaceState(save) => &save.key,
+            Request::WriteWorkspace(write) => &write.path,
+            _ => return Ok(()),
+        };
+        if !self.multiple() {
+            return Ok(());
+        }
+        // Only the engine that owns a path can resolve its aliases.
+        let canonical = if engine.is_none() && matches!(request, Request::WriteWorkspace(_)) {
+            let path = PathBuf::from(key);
+            tokio::task::spawn_blocking(move || path.canonicalize().ok())
+                .await
+                .map_err(|error| browser_error(error.to_string()))?
+        } else {
+            None
+        };
+        let views = self.views.lock().unwrap();
+        if views.iter().any(|(id, view)| {
+            id != label
+                && view.current.as_deref() == engine
+                && view.workspace.as_ref().is_some_and(|owner| {
+                    owner == key
+                        || canonical
+                            .as_deref()
+                            .is_some_and(|p| p == std::path::Path::new(owner))
+                })
+        }) {
+            return Err(browser_error(
+                "This workspace is open in another window. Use that window or choose a different file.".into(),
+            ));
+        }
+        Ok(())
+    }
+
     fn claim(&self, label: &str, key: Option<String>) -> Result<Option<String>, EngineError> {
         let mut views = self.views.lock().unwrap();
         let current = &views.get(label).ok_or_else(closed)?.current;
@@ -205,8 +249,8 @@ pub fn destroyed(window: &Window) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    #[test]
-    fn only_one_window_can_write_a_workspace_on_each_engine() {
+
+    fn three_windows() -> Workbenches {
         let views = Workbenches::new(PathBuf::new());
         for (label, current) in [
             ("main", None),
@@ -223,6 +267,12 @@ mod tests {
                 },
             );
         }
+        views
+    }
+
+    #[test]
+    fn only_one_window_can_write_a_workspace_on_each_engine() {
+        let views = three_windows();
         let key = || Some("work".to_string());
         assert_eq!(views.claim("main", key()).unwrap(), None);
         assert_eq!(
@@ -234,5 +284,47 @@ mod tests {
         assert_eq!(views.claim("workbench-1", key()).unwrap(), None);
         assert!(views.claim("main", key()).is_err());
         assert!(views.router("browser-main").is_err());
+    }
+
+    #[tokio::test]
+    async fn a_save_dialog_or_late_draft_cannot_overwrite_another_windows_workspace() {
+        use vvorkflow_protocol::{SaveWorkspaceState, WriteWorkspace};
+        let views = three_windows();
+        let root = tempfile::tempdir().unwrap();
+        let file = root.path().join("active.vvorkflow-workspace");
+        std::fs::write(&file, "{}").unwrap();
+        std::fs::create_dir(root.path().join("folder")).unwrap();
+        let key = file.canonicalize().unwrap().to_str().unwrap().to_owned();
+        views.claim("main", Some(key.clone())).unwrap();
+        let save = Request::WriteWorkspace(WriteWorkspace {
+            path: root
+                .path()
+                .join("folder/../active.vvorkflow-workspace")
+                .to_str()
+                .unwrap()
+                .to_owned(),
+            projects: Vec::new(),
+            settings: Default::default(),
+        });
+        let draft = Request::SaveWorkspaceState(SaveWorkspaceState {
+            key,
+            state: serde_json::json!({}),
+        });
+        for request in [save, draft] {
+            assert!(
+                views
+                    .check_workspace_write("workbench-1", None, &request)
+                    .await
+                    .is_err()
+            );
+            views
+                .check_workspace_write("main", None, &request)
+                .await
+                .unwrap();
+            views
+                .check_workspace_write("workbench-2", Some("peer"), &request)
+                .await
+                .unwrap();
+        }
     }
 }

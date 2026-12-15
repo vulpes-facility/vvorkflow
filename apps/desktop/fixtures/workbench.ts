@@ -50,9 +50,17 @@ export const status: { start: StatusItem[]; end: StatusItem[] } = {
   end: [],
 }
 
-/** Window controls that do nothing, for a window outside Tauri. */
+declare global {
+  interface Window {
+    newWindows?: number
+  }
+}
+
+/** Record window requests without creating a native window in Storybook. */
 export const windowControls: WindowControls = {
-  newWindow: fn(async () => {}),
+  newWindow: fn(async () => {
+    window.newWindows = (window.newWindows ?? 0) + 1
+  }),
   minimize: fn(),
   toggleMaximize: fn(),
   close: fn(),

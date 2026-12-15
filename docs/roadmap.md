@@ -39,6 +39,11 @@ A live switch still needs the published entry and verification on both systems.
   Input, menu actions and closing one window MUST leave the other window and its terminals usable.\
   Reopen a workspace and check its tabs and edits.
 
+The macOS app check opens two native windows on one engine.\
+The second window cannot claim the first workspace, change its project list or replace its draft.\
+Each shell receives its own input. After the second window closes, the first shell still works and the second workspace is available.\
+Chromium and WebKit check the menu, palette, platform shortcuts and modal dialogs.
+
 ### M35 Peer connections
 
 - One **Remote connections** switch MUST control incoming and outgoing connections.\
