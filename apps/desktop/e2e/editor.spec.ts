@@ -48,7 +48,7 @@ test('F6 is not taken by the editor, and Escape then Tab leaves it', async ({
   await expect(content(page)).toBeFocused()
   await page.keyboard.press('Escape')
   await page.keyboard.press('Tab')
-  await expect(page.getByRole('button', { name: 'Next control' })).toBeFocused()
+  await expect(page.getByRole('textbox', { name: 'Next control' })).toBeFocused()
 })
 
 test('the content has a name with the file, and a description with the way out', async ({

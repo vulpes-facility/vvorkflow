@@ -130,7 +130,7 @@ test('a layout switch does not take the focus from another control', async ({
 }) => {
   await page.setViewportSize({ width: 1200, height: 700 })
   await open(page, 'diff-harness')
-  const next = page.getByRole('button', { name: 'Next control' })
+  const next = page.getByRole('textbox', { name: 'Next control' })
   await next.focus()
   await setWidth(page, 500)
   await expect(page.locator('.cm-editor')).toHaveCount(1)
@@ -145,7 +145,7 @@ test('a layout switch with the search open keeps the focus where it was', async 
   await content(page).click()
   await page.keyboard.press(`${await mod(page)}+f`)
   await page.keyboard.type('job')
-  const next = page.getByRole('button', { name: 'Next control' })
+  const next = page.getByRole('textbox', { name: 'Next control' })
   await next.focus()
   await setWidth(page, 500)
   await expect(page.locator('.cm-editor')).toHaveCount(1)
