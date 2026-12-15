@@ -102,8 +102,14 @@ Neither operation is available on the remote protocol.
 The Codex version comes from the local plugin cache and can differ from the version loaded by a running agent.\
 Only a user action in a workspace starts the dedicated installer terminal.\
 The engine MUST limit the agent to `claude`, `codex` or `agy` and detect the executable again.\
-The installer uses the bundled marketplace in a separate data folder per agent.\
-If the user installed the plugin from the `vulpes` marketplace, the installer MUST update that source.\
+The installer MUST use the [public organization catalog](https://github.com/vulpes-facility/claude-plugins).\
+Check the repository, subdirectory, manifest, version and skill in a temporary profile first.\
+A missing entry, a conflicting catalog named `vulpes` or an older version MUST stop the switch before it changes the working installation.\
+Antigravity accepts the directory that passed the check.\
+For Claude Code and Codex, **Switch to vulpes** disables the previous plugin before installing the new one.\
+Verify one enabled installation before removing the old plugin.\
+On failure, remove a partial new registration before restoring the previous installation.\
+Report an incomplete recovery in the terminal.\
 With both sources present the view MUST explain the conflict and disable the action.\
 It MUST NOT execute a custom command from Settings, use the project as a plugin source, approve hooks or downgrade a newer installation.\
 The app refreshes the inventory when that terminal ends.

@@ -25,6 +25,10 @@ A feature stays in testing until the checks for its target platforms finish.
   Verify that a changed skill invalidates the build cache and requires a version change for each agent.\
   Check registration, notices during long tasks, acknowledgment and cleanup for each supported host.
 
+Publish the plugin in this repository on `main` before adding its entry to the organization marketplace.\
+The installer checks the public catalog in a temporary profile.\
+A live switch still needs the published entry and verification on both systems.
+
 ### M34 Workspace windows
 
 - File, the command palette and a configurable shortcut MUST open a new native window.\
