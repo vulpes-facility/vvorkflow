@@ -60,6 +60,7 @@ const screens = [
   'screens-workbench--command-palette-light',
   'screens-workbench--agents',
   'screens-workbench--agents-light',
+  'screens-workbench--agents-usage',
   'screens-workbench--mail',
   'screens-workbench--mail-light',
   'screens-workbench--source-control',

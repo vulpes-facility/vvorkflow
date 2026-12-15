@@ -117,6 +117,7 @@ pub async fn serve_configured(
     let shared = Arc::new(connection::Shared {
         access,
         greeted: Default::default(),
+        usage: Arc::default(),
         runtime: endpoint.check().map_err(|e| e.to_string())?,
         mail: Arc::new(mailbox::Mail::new(
             direct.as_ref().map(|d| d.device.clone()),

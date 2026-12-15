@@ -5,7 +5,7 @@ mod activity;
 mod cli;
 mod codex;
 pub(crate) mod peers;
-pub use cli::cli;
+pub use cli::{cli, status_line};
 
 use std::collections::{HashMap, VecDeque};
 use std::sync::{Arc, Mutex};
@@ -31,6 +31,11 @@ const MAX_SENT: usize = 1024;
 #[derive(Serialize, Deserialize)]
 enum Request {
     Configure(Vec<peers::Destination>),
+    ClaudeUsage {
+        session: String,
+        key: Uuid,
+        report: crate::agent_tools::usage::ClaudeReport,
+    },
     Join {
         session: String,
         key: Uuid,
@@ -488,6 +493,20 @@ pub(crate) async fn serve<S: AsyncRead + AsyncWrite + Unpin>(
         shared.mail.peers.discover().await;
     }
     let answer = match request {
+        Request::ClaudeUsage {
+            session,
+            key,
+            report,
+        } => {
+            if shared.engine.sessions().get(&session).is_ok_and(|s| {
+                s.admits_mailbox(key) && s.info().workspace.is_some_and(|name| !name.is_empty())
+            }) {
+                shared.usage.report(report);
+                Ok(Answer::Once(Value::Null))
+            } else {
+                Err("Start in an active workspace terminal.")
+            }
+        }
         Request::Configure(destinations) => {
             shared.mail.configure(destinations);
             Ok(Answer::Once(Value::Null))

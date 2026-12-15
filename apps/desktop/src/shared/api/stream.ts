@@ -1,4 +1,4 @@
-import { acknowledge, type StreamMessage } from './engine'
+import { acknowledge, type readAgentUsage, type StreamMessage } from './engine'
 import type { SessionHub } from './sessions'
 import type { WorktreeWatch } from './worktrees'
 
@@ -13,6 +13,7 @@ export function routeStream(
   watch: WorktreeWatch,
   taken: (bytes: number) => void = acknowledge,
   mailChanged?: () => void,
+  usageChanged?: (agent: Parameters<typeof readAgentUsage>[0]) => void,
 ): (message: StreamMessage) => void {
   return (message) => {
     if ('event' in message) {
@@ -20,6 +21,11 @@ export function routeStream(
       if (event.event === 'worktree.changed') {
         const { worktree, paths } = event.params
         watch.receive({ worktree, paths: paths ?? null })
+        taken(message.size)
+        return
+      }
+      if (event.event === 'agent.usageChanged') {
+        usageChanged?.(event.params.agent)
         taken(message.size)
         return
       }

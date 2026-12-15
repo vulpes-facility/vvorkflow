@@ -32,6 +32,7 @@ pub use host::*;
 pub use mailbox::{
     cli,
     peers::{Credential, configure_connections, configure_mail},
+    status_line,
 };
 #[cfg(feature = "host")]
 pub use remote::{Remote, Token, loopback_endpoint};

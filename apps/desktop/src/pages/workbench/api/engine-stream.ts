@@ -1,13 +1,31 @@
 import {
   openStream,
   readMail,
+  readAgentUsage,
   routeStream,
   SessionHub,
   unwatchWorktree,
   watchWorktree,
   WorktreeWatch,
 } from '@/shared/api'
+import type { UsageAgent, UsageSource } from '../model/agent-usage'
 import type { MailSource } from '../model/mail'
+
+const usageListeners = new Set<(agent: UsageAgent) => void>()
+function usageChanged(agent: UsageAgent) {
+  for (const notify of usageListeners) notify(agent)
+}
+
+export const engineUsage: UsageSource = {
+  async read(agent) {
+    await openEngineStream()
+    return readAgentUsage(agent)
+  },
+  subscribe(notify) {
+    usageListeners.add(notify)
+    return () => usageListeners.delete(notify)
+  },
+}
 
 const mailListeners = new Set<() => void>()
 function mailChanged() {
@@ -49,7 +67,13 @@ let opened: Promise<void> | undefined
  */
 export function openEngineStream(): Promise<void> {
   opened ??= openStream(
-    routeStream(sessionHub, worktreeWatch, undefined, mailChanged),
+    routeStream(
+      sessionHub,
+      worktreeWatch,
+      undefined,
+      mailChanged,
+      usageChanged,
+    ),
   ).catch((error: unknown) => {
     opened = undefined
     throw error

@@ -79,6 +79,27 @@ It does not start a shell or run an agent to detect it.\
 The app keeps an optional program and an argument list for each engine and agent in the app settings.\
 A project file cannot change these commands.
 
+For each detected agent with its default command, the view also calls `agent.usage` on the active engine.\
+The engine resolves the built-in provider name again and uses its own working directory.\
+Direct peers MUST have the terminal grant.\
+Each provider shares one request across concurrent reads, with a ten-second deadline.\
+A failed read keeps the previous in-memory result and marks it stale.\
+The client marks data stale at the first reset or after 15 minutes without sending another request.
+
+- Codex reads [account limits](https://developers.openai.com/codex/app-server/) and optional lifetime tokens from a short-lived app server over standard input and output.\
+  A metered response supersedes the legacy single limit.\
+  Other conversations use different servers, so this client cannot depend on their `account/rateLimits/updated` events.
+- Antigravity uses [`agy usage --json`](https://antigravity.google/docs/cli/commands/usage/).\
+  The adapter MUST ignore the token counts of the usage command.
+- The optional [Claude Code adapter](../../README.md#account-usage) sends only numerical status fields from an authenticated workspace terminal on this engine.\
+  The most recent report supplies the session totals.\
+  A changed report invalidates the last Claude read with `agent.usageChanged`.\
+  The stream carries only the agent name.
+
+The view MUST distinguish missing data from zero.\
+It MUST NOT poll, start a model turn, read a provider credential file or run user-configured commands to get usage.\
+The engine keeps no usage history on disk.
+
 For Codex, `agent.list` can supply a `mailProfile` for the detected installation.\
 Only **Start Codex with mail** in an open workspace passes this value to `session.create`.
 The action is unavailable for custom commands.

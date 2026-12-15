@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Play, RefreshCw, Settings2, Terminal } from 'lucide-react'
 import {
@@ -11,6 +11,8 @@ import {
   IconButton,
   Input,
 } from '@/shared/ui'
+import { usageAgent, type UsageSource } from '../../model/agent-usage'
+import { AgentAllowance } from './agent-allowance'
 import { UserInstructions } from './user-instructions'
 import type { agentHome, listAgents } from '@/shared/api'
 import type { Settings, SettingsSource } from '../../model/settings'
@@ -27,6 +29,7 @@ interface Props {
   name: string
   list: typeof listAgents
   home?: typeof agentHome
+  usage?: UsageSource
   source: SettingsSource
   settings: Settings
   startMail?: (profile: string) => void
@@ -37,11 +40,21 @@ export function Agents({
   name,
   list,
   home,
+  usage,
   source,
   settings,
   startMail,
 }: Props) {
   const client = useQueryClient()
+  useEffect(
+    () =>
+      usage?.subscribe((agent) => {
+        void client.invalidateQueries({
+          queryKey: ['agent-usage', engine, agent],
+        })
+      }),
+    [client, engine, usage],
+  )
   const programs = useQuery({
     queryKey: ['agent-programs', engine],
     queryFn: list,
@@ -74,11 +87,15 @@ export function Agents({
         <span className="truncate">{name}</span>
         <IconButton
           icon={RefreshCw}
-          label="Refresh agent paths"
+          label="Refresh agent paths and usage"
           disabled={programs.isFetching || inventory.isFetching}
           onClick={() => {
             void programs.refetch()
             if (home) void inventory.refetch()
+            if (usage)
+              void client.invalidateQueries({
+                queryKey: ['agent-usage', engine],
+              })
           }}
         />
       </div>
@@ -115,6 +132,18 @@ export function Agents({
             <span className="col-start-2 col-end-4 text-xs wrap-anywhere text-muted-foreground select-text">
               {launch?.program || program.path || 'Not found'}
             </span>
+            {usage &&
+              !launch &&
+              program.path &&
+              usageAgent(program.command) && (
+                <AgentAllowance
+                  source={usage}
+                  engine={engine}
+                  name={name}
+                  agent={program.command}
+                  label={label}
+                />
+              )}
             {launch && (
               <span className="col-start-2 col-end-4 text-xs text-muted-foreground">
                 Custom command

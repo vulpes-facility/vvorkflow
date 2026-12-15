@@ -39,8 +39,8 @@ impl Permissions {
             Hello(_) => return self.app(),
             Shutdown(_) | ReadMail(_) => Permission::Admin,
             CreateSession(_) | ListSessions(_) | ListProfiles(_) | ListAgents(_)
-            | AttachSession(_) | DetachSession(_) | WriteSession(_) | ResizeSession(_)
-            | KillSession(_) => Permission::Terminal,
+            | ReadAgentUsage(_) | AttachSession(_) | DetachSession(_) | WriteSession(_)
+            | ResizeSession(_) | KillSession(_) => Permission::Terminal,
             CreateProject(_)
             | GitUpdate(_)
             | WriteFile(_)
@@ -73,5 +73,27 @@ impl Permissions {
             | ListRecentWorkspaces(_) => Permission::Read,
         };
         self.0.contains(&required)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use vvorkflow_protocol::{MailAgent, ReadAgentUsage};
+
+    #[test]
+    fn account_usage_requires_the_terminal_grant() {
+        let request = Request::ReadAgentUsage(ReadAgentUsage {
+            agent: MailAgent::Codex,
+        });
+        for permission in [
+            Permission::Read,
+            Permission::Write,
+            Permission::Mail,
+            Permission::Admin,
+        ] {
+            assert!(!Permissions([permission].into()).allows(&request));
+        }
+        assert!(Permissions([Permission::Terminal].into()).allows(&request));
     }
 }

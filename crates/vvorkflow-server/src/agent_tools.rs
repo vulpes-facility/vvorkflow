@@ -2,6 +2,7 @@
 //! through a remote engine request or the workspace file API.
 pub(crate) mod codex;
 mod plugin;
+pub(crate) mod usage;
 pub use plugin::{Plugin, install};
 
 use cap_std::{ambient_authority, fs::Dir};

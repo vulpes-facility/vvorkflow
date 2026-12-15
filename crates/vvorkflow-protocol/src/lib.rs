@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 
 /// The version of this protocol. It changes at each change that an older
 /// client or engine cannot read, also a new method.
-pub const PROTOCOL_VERSION: u32 = 11;
+pub const PROTOCOL_VERSION: u32 = 12;
 
 /// The first protocol version whose session requests, frames, and session
 /// events keep their shape in each later version, so that an app can use the
@@ -70,6 +70,9 @@ pub enum Request {
     /// Locate supported agent programs without starting them.
     #[serde(rename = "agent.list")]
     ListAgents(ListAgents),
+    /// Read the provider's allowance on this engine, without starting a turn.
+    #[serde(rename = "agent.usage")]
+    ReadAgentUsage(ReadAgentUsage),
     /// Read the activity of one workspace without consuming agent mail.
     #[serde(rename = "mail.read")]
     ReadMail(ReadMail),
@@ -195,6 +198,7 @@ pub enum Response {
     Sessions(Vec<SessionInfo>),
     Profiles(Vec<TerminalProfile>),
     Agents(Vec<AgentProgram>),
+    AgentUsage(AgentUsage),
     Mail(MailSnapshot),
     Text(FileText),
     Version(FileVersion),
@@ -422,6 +426,45 @@ pub struct CreateSession {
 
 #[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
 pub struct ListAgents {}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct ReadAgentUsage {
+    pub agent: MailAgent,
+}
+
+/// Times are UTC seconds. Only the client converts them to local time.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct AgentUsage {
+    pub agent: MailAgent,
+    #[schemars(range(min = 1, max = 253402300799u64))]
+    pub updated_at: Option<u64>,
+    pub stale: bool,
+    #[schemars(length(max = 128))]
+    pub windows: Vec<Allowance>,
+    pub details: Option<UsageDetails>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct Allowance {
+    pub group: Option<String>,
+    pub period: String,
+    /// A value of 10000 means the full allowance remains.
+    #[schemars(range(max = 10000))]
+    pub remaining_bps: u16,
+    #[schemars(range(min = 1, max = 253402300799u64))]
+    pub resets_at: Option<u64>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct UsageDetails {
+    pub lifetime_tokens: Option<u64>,
+    pub session_input_tokens: Option<u64>,
+    pub session_output_tokens: Option<u64>,
+    pub session_cost_micros_usd: Option<u64>,
+}
 
 #[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
 pub struct ReadMail {
@@ -651,6 +694,9 @@ pub enum Event {
     /// Invalidate the last mail snapshot. No private data on the stream.
     #[serde(rename = "mail.changed")]
     MailChanged(MailChanged),
+    /// The last status line report changed. Carry no account data.
+    #[serde(rename = "agent.usageChanged")]
+    AgentUsageChanged(ReadAgentUsage),
     /// The connection of the app core to the engine ended.
     #[serde(rename = "connection.closed")]
     ConnectionClosed(ConnectionClosed),
@@ -1136,6 +1182,8 @@ pub fn schema() -> schemars::Schema {
         list_sessions: ListSessions,
         list_profiles: ListProfiles,
         list_agents: ListAgents,
+        read_agent_usage: ReadAgentUsage,
+        agent_usage: AgentUsage,
         read_mail: ReadMail,
         mail_snapshot: MailSnapshot,
         agent_program: AgentProgram,
