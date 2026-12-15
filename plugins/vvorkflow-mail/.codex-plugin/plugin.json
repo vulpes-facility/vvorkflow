@@ -1,0 +1,31 @@
+{
+  "name": "vvorkflow-mail",
+  "version": "1.0.0",
+  "description": "Send and receive mail in a vvorkflow workspace terminal.",
+  "hooks": {
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "if [ -n \"$VVORKFLOW_MAILBOX_KEY\" ] && [ -n \"$VVORKFLOW_CLI\" ]; then exec \"$VVORKFLOW_CLI\" msg hook codex; fi"
+          }
+        ]
+      }
+    ],
+    "SessionEnd": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "if [ -n \"$VVORKFLOW_MAILBOX_KEY\" ] && [ -n \"$VVORKFLOW_CLI\" ]; then exec \"$VVORKFLOW_CLI\" msg hook codex; fi"
+          }
+        ]
+      }
+    ]
+  },
+  "skills": "./skills/",
+  "author": {
+    "name": "vulpes-facility"
+  }
+}

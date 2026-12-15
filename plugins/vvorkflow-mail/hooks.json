@@ -1,0 +1,10 @@
+{
+  "vvorkflow-mail": {
+    "SessionStart": [
+      {
+        "type": "command",
+        "command": "if [ -n \"$VVORKFLOW_MAILBOX_KEY\" ] && [ -n \"$VVORKFLOW_CLI\" ]; then exec \"$VVORKFLOW_CLI\" msg hook agy; fi"
+      }
+    ]
+  }
+}

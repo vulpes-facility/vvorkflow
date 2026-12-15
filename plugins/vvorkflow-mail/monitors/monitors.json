@@ -1,0 +1,7 @@
+[
+  {
+    "name": "inbox",
+    "description": "New workspace mail",
+    "command": "if [ -n \"$VVORKFLOW_MAILBOX_KEY\" ] && [ -n \"$VVORKFLOW_CLI\" ]; then exec \"$VVORKFLOW_CLI\" msg listen; fi"
+  }
+]

@@ -38,6 +38,18 @@ enum Request {
         session: String,
         key: Uuid,
         agent: Agent,
+        #[serde(default)]
+        native: Option<Uuid>,
+    },
+    Monitor {
+        key: Uuid,
+        native: Option<Uuid>,
+    },
+    Plugin {
+        agent: Agent,
+        key: Uuid,
+        native: Uuid,
+        command: Option<Command>,
     },
     Call {
         access: Uuid,
@@ -73,6 +85,7 @@ enum Response {
     },
     Data(Value),
     Notice,
+    Ended,
     Queue(Uuid),
     Error(String),
 }
@@ -104,13 +117,17 @@ struct Member {
     agent: Agent,
     workspace: String,
     access: Uuid,
+    binding: Option<(Uuid, Uuid)>,
     pending: VecDeque<Letter>,
     sent: HashMap<String, Receipt>,
     signal: watch::Sender<Signal>,
 }
 
 #[derive(Default)]
-pub(crate) struct Mail(Mutex<HashMap<Uuid, Member>>);
+pub(crate) struct Mail {
+    runs: Mutex<HashMap<Uuid, Member>>,
+    registered: Notify,
+}
 
 enum Answer {
     Once(Value),
@@ -119,25 +136,108 @@ enum Answer {
 
 impl Mail {
     fn members(&self) -> std::sync::MutexGuard<'_, HashMap<Uuid, Member>> {
-        self.0.lock().unwrap_or_else(|p| p.into_inner())
+        self.runs.lock().unwrap_or_else(|p| p.into_inner())
     }
 
+    #[cfg(test)]
     fn join(&self, workspace: String, agent: Agent) -> (Uuid, Uuid, watch::Receiver<Signal>) {
+        self.register(workspace, agent, None).unwrap()
+    }
+
+    // A repeated startup hook (for example after context compaction) must
+    // neither duplicate the address nor take ownership from the first run.
+    fn register(
+        &self,
+        workspace: String,
+        agent: Agent,
+        binding: Option<(Uuid, Uuid)>,
+    ) -> Result<(Uuid, Uuid, watch::Receiver<Signal>), Uuid> {
+        let mut members = self.members();
+        if binding.is_some()
+            && let Some((&id, _)) = members
+                .iter()
+                .find(|(_, m)| m.agent == agent && m.binding == binding)
+        {
+            return Err(id);
+        }
         let id = Uuid::new_v4();
         let access = Uuid::new_v4();
-        let (signal, rx) = watch::channel(Signal::default());
-        self.members().insert(
+        let thread = if agent == Agent::Codex {
+            binding.map(|(_, native)| native)
+        } else {
+            None
+        };
+        let (signal, rx) = watch::channel(Signal {
+            thread,
+            batch: None,
+        });
+        members.insert(
             id,
             Member {
                 agent,
                 workspace,
                 access,
+                binding,
                 pending: VecDeque::new(),
                 sent: HashMap::new(),
                 signal,
             },
         );
-        (id, access, rx)
+        if agent == Agent::Claude && binding.is_some() {
+            self.registered.notify_waiters();
+        }
+        Ok((id, access, rx))
+    }
+
+    // Claude can start its monitor before SessionStart. A monitor receives
+    // only a fixed notice. Never choose between two possible conversations.
+    async fn monitor(&self, key: Uuid, native: Option<Uuid>) -> Result<Answer, &'static str> {
+        loop {
+            let registered = self.registered.notified();
+            {
+                let members = self.members();
+                let mut runs = members.values().filter(|m| {
+                    m.agent == Agent::Claude
+                        && m.binding.is_some_and(|(k, n)| {
+                            k == key && native.is_none_or(|wanted| wanted == n)
+                        })
+                });
+                if let Some(run) = runs.next() {
+                    if runs.next().is_some() {
+                        return Err("Ambiguous Claude Code session.");
+                    }
+                    return Ok(Answer::Listen(run.signal.subscribe()));
+                }
+            }
+            registered.await;
+        }
+    }
+
+    fn plugin(
+        &self,
+        agent: Agent,
+        key: Uuid,
+        native: Uuid,
+        command: Option<Command>,
+    ) -> Result<Answer, &'static str> {
+        let (access, command) = {
+            let mut members = self.members();
+            let Some((&id, member)) = members
+                .iter()
+                .find(|(_, m)| m.agent == agent && m.binding == Some((key, native)))
+            else {
+                if command.is_none() {
+                    return Ok(Answer::Once(Value::Null));
+                }
+                return Err("No registered plugin run in this terminal.");
+            };
+            let Some(command) = command else {
+                members.remove(&id);
+                return Ok(Answer::Once(Value::Null));
+            };
+            (member.access, command)
+        };
+        self.call(access, (agent == Agent::Codex).then_some(native), command)
     }
 
     fn call(
@@ -309,11 +409,12 @@ pub(crate) async fn serve<S: AsyncRead + AsyncWrite + Unpin>(
     let Ok(request) = serde_json::from_str(&text) else {
         return;
     };
-    match request {
+    let answer = match request {
         Request::Join {
             session,
             key,
             agent,
+            native,
         } => {
             let end = Arc::new(Notify::new());
             let wake = Arc::clone(&end);
@@ -335,16 +436,36 @@ pub(crate) async fn serve<S: AsyncRead + AsyncWrite + Unpin>(
             };
             // The engine owns the files so an abrupt launcher exit (including
             // a hung-up PTY) also discards its credentials and monitor.
-            let (id, access, rx) = shared.mail.join(workspace, agent);
-            let files = tempfile::Builder::new()
-                .prefix("agent-")
-                .tempdir_in(&shared.runtime)
-                .and_then(|dir| {
-                    std::fs::write(dir.path().join("access"), access.to_string())?;
-                    Ok(dir)
-                });
+            let (id, access, rx) =
+                match shared
+                    .mail
+                    .register(workspace, agent, native.map(|id| (key, id)))
+                {
+                    Ok(registration) => registration,
+                    Err(existing) => {
+                        session.detach(client);
+                        write(
+                            &mut ws,
+                            Response::Data(json!({"id":existing,"existing":true})),
+                        )
+                        .await;
+                        return;
+                    }
+                };
+            let files = if native.is_some() {
+                Ok(None)
+            } else {
+                tempfile::Builder::new()
+                    .prefix("agent-")
+                    .tempdir_in(&shared.runtime)
+                    .and_then(|dir| {
+                        std::fs::write(dir.path().join("access"), access.to_string())?;
+                        Ok(Some(dir))
+                    })
+            };
             let response = match &files {
-                Ok(dir) => Response::Joined {
+                Ok(None) => Response::Data(json!({"id":id})),
+                Ok(Some(dir)) => Response::Joined {
                     id,
                     directory: dir.path().to_owned(),
                 },
@@ -358,20 +479,35 @@ pub(crate) async fn serve<S: AsyncRead + AsyncWrite + Unpin>(
             }
             shared.mail.members().remove(&id);
             session.detach(client);
+            return;
         }
+        Request::Monitor { key, native } => tokio::select! {
+            _=ws.next()=>return,
+            result=timeout(Duration::from_secs(30),shared.mail.monitor(key,native))=>result.unwrap_or(Err("Claude Code did not register.")),
+        },
+        Request::Plugin {
+            agent,
+            key,
+            native,
+            command,
+        } => shared.mail.plugin(agent, key, native, command),
         Request::Call {
             access,
             thread,
             command,
-        } => match shared.mail.call(access, thread, command) {
-            Ok(Answer::Listen(rx)) => events(&mut ws, rx, false).await,
-            Ok(Answer::Once(value)) => {
-                write(&mut ws, Response::Data(value)).await;
-            }
-            Err(error) => {
-                write(&mut ws, Response::Error(error.into())).await;
-            }
-        },
+        } => shared.mail.call(access, thread, command),
+    };
+    match answer {
+        Ok(Answer::Listen(rx)) => {
+            events(&mut ws, rx, false).await;
+            write(&mut ws, Response::Ended).await;
+        }
+        Ok(Answer::Once(value)) => {
+            write(&mut ws, Response::Data(value)).await;
+        }
+        Err(error) => {
+            write(&mut ws, Response::Error(error.into())).await;
+        }
     }
 }
 

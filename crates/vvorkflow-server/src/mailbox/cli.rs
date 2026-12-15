@@ -1,6 +1,9 @@
 //! The installed sidecar doubles as the CLI. Only "msg run" launches a
 //! program. Neither a letter nor a peer can choose a command to execute.
+mod hooks;
 mod mcp;
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+mod parent;
 #[cfg(unix)]
 mod pipes;
 use std::ffi::OsString;
@@ -12,7 +15,7 @@ use super::*;
 use crate::{ClientStream, Endpoint};
 
 const HELP: &str = "vvorkflow-server msg run <claude|codex|agy>
-Inside a registered run:
+Inside a plugin or launcher run (Antigravity plugins add --conversation <uuid> after msg):
   msg list
   msg send <agent-uuid> <retry-key> <text>
   msg inbox
@@ -71,14 +74,14 @@ fn plugin(dir: &Path) -> std::io::Result<()> {
     )
 }
 
-fn queue(thread: Uuid) -> Result<(), String> {
+fn queue(thread: Uuid, notice: &str) -> Result<(), String> {
     let status = Process::new("codex")
         .args([
             "queue",
             "--thread",
             &thread.to_string(),
             "--message",
-            QUEUED,
+            notice,
         ])
         .env_remove("VVORKFLOW_MAILBOX_KEY")
         .stdin(Stdio::null())
@@ -102,6 +105,7 @@ async fn launch(agent: Agent) -> Result<(), String> {
             session,
             key,
             agent,
+            native: None,
         },
     )
     .await?;
@@ -158,7 +162,7 @@ async fn launch(agent: Agent) -> Result<(), String> {
                     eprintln!("Mailbox disconnected. The agent can continue.");
                     break done.await;
                 };
-                if let Err(e) = tokio::task::spawn_blocking(move || queue(thread)).await.map_err(error)? {
+                if let Err(e) = tokio::task::spawn_blocking(move || queue(thread, QUEUED)).await.map_err(error)? {
                     eprintln!("{e}");
                 }
             }
@@ -212,13 +216,21 @@ pub async fn cli(args: Vec<OsString>) -> Result<(), String> {
             println!("{HELP}");
             return Ok(());
         }
+        ["hook", name] => return hooks::hook(name).await,
+        ["owner", name, id, parent] => return hooks::own(name, id, parent).await,
         ["mcp", path] => return mcp::serve(Path::new(path)).await,
         ["run", "claude"] => return launch(Agent::Claude).await,
         ["run", "codex"] => return launch(Agent::Codex).await,
         ["run", "agy"] => return launch(Agent::Agy).await,
         _ => {}
     }
-    let command = parse(&args)?;
+    let (native, args) = match args.as_slice() {
+        ["--conversation", native, rest @ ..] => {
+            (Some(native.parse::<Uuid>().map_err(error)?), rest)
+        }
+        other => (None, other),
+    };
+    let command = parse(args)?;
     #[cfg(unix)]
     if let Some(folder) = std::env::var_os("VVORKFLOW_MAIL_PIPE") {
         if args == ["listen"] {
@@ -232,17 +244,40 @@ pub async fn cli(args: Vec<OsString>) -> Result<(), String> {
         }
         return Ok(());
     }
-    let file = std::env::var_os("VVORKFLOW_ACCESS").ok_or("Start the agent with msg run first.")?;
-    let mut ws = call(Path::new(&file), None, command).await?;
+    let mut ws = if let Some(file) = std::env::var_os("VVORKFLOW_ACCESS") {
+        call(Path::new(&file), None, command).await?
+    } else if args == ["listen"]
+        && native.is_none()
+        && std::env::var_os("CODEX_THREAD_ID").is_none()
+    {
+        request(
+            &Endpoint::of_user()?,
+            Request::Monitor {
+                key: env_id("VVORKFLOW_MAILBOX_KEY")?,
+                native: env_id("CLAUDE_CODE_SESSION_ID").ok(),
+            },
+        )
+        .await?
+    } else {
+        hooks::call(native.map(|id| (Agent::Agy, id)), Some(command)).await?
+    };
     loop {
         match read(&mut ws).await? {
             Response::Notice => {
-                writeln!(std::io::stdout(), "{NOTICE}").map_err(error)?;
+                let notice = if let Some(id) = native {
+                    NOTICE
+                        .replace("msg inbox", &format!("msg --conversation {id} inbox"))
+                        .replace("msg ack", &format!("msg --conversation {id} ack"))
+                } else {
+                    NOTICE.into()
+                };
+                writeln!(std::io::stdout(), "{notice}").map_err(error)?;
                 std::io::stdout().flush().map_err(error)?;
                 if args == ["wait"] {
                     return Ok(());
                 }
             }
+            Response::Ended if args == ["listen"] => return Ok(()),
             Response::Data(value) => {
                 println!("{value}");
                 return Ok(());

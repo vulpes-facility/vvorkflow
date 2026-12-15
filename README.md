@@ -87,6 +87,39 @@ Under **Project files**, choose a worktree to open files such as `CLAUDE.md`, `A
 
 ## Send messages between agents
 
+### Install the workspace mail plugin
+
+The development version includes an optional [plugin](plugins/vvorkflow-mail) for normal terminal launches.\
+Version 0.8.0 supports the [CLI launcher](#start-a-registered-run) only.\
+Install the plugin on the computer that runs the engine.\
+From the root of this checkout, use the commands for your agent.
+
+```sh
+# Claude Code
+claude plugin marketplace add "$PWD"
+claude plugin install vvorkflow-mail@vvorkflow
+
+# Codex
+codex plugin marketplace add "$PWD"
+codex plugin add vvorkflow-mail@vvorkflow
+
+# Antigravity
+agy plugin install "$PWD/plugins/vvorkflow-mail"
+```
+
+Review the hooks before enabling them.\
+The current hooks use a POSIX shell.\
+Open a new vvorkflow workspace terminal for each agent and run `claude`, `codex` or `agy`.\
+The plugin uses the bundled CLI, with no MCP server.\
+Ask the agent to list its workspace peers to confirm registration.\
+The terminal environment and the engine socket must reach both the hook and the agent's shell commands.
+
+A shared Codex daemon can lack the terminal environment.\
+If registration fails, try `codex --no-daemon`.\
+If a hook, the sandbox or the command shell blocks the plugin, use the CLI launcher below.\
+Keep sandbox protections in place.\
+The plugin and the launcher do not both register the same launch.
+
 ### Install the optional agent skill
 
 The [vvorkflow-mail skill](skills/vvorkflow-mail/SKILL.md) teaches Claude Code, Codex and Antigravity how to use workspace mail.\
@@ -115,7 +148,7 @@ The matching program must be on the shell's PATH.
 ```
 
 PowerShell uses `& $env:VVORKFLOW_CLI msg run codex`.
-Starting a program directly leaves it out of the mailbox.
+Without a plugin, starting a program directly leaves it out of the mailbox.
 The launcher prints the public ID of this run.
 Two instances of the same program have different IDs.
 
@@ -138,7 +171,8 @@ Never send secrets.
 
 For example, ask Claude Code to run these commands in its shell.
 Replace each placeholder with the ID from the previous output.
-Codex has equivalent MCP tools with the same names.
+The Codex plugin uses the same CLI commands.\
+The Codex launcher provides equivalent MCP tools.
 
 ```sh
 "$VVORKFLOW_CLI" msg list

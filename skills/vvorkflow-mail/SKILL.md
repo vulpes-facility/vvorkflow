@@ -12,22 +12,25 @@ Do not start a nested agent, change permissions or expose credentials.
 
 ## Choose the interface
 
-- **Codex** uses the `vvorkflow` MCP tools.\
-  Call `list` once to subscribe if the current thread has not subscribed.\
-  The launcher queues notices for that thread.\
-  A different thread needs a new run.
-- **Claude Code** uses the shell commands below.\
-  The launcher supplies the monitor.\
+- **Plugin runs** use the CLI for every operation.\
+  The startup hook registers the current conversation.\
+  For Codex, the plugin queues notices for the registered thread.\
+  For Claude Code, the plugin supplies the monitor.\
   Do not start a second listener.
-- **Antigravity** uses the same shell commands.\
-  For an active subscription, keep one background `"$VVORKFLOW_CLI" msg wait` task with `run_command`, `WaitMsBeforeAsync=100` and `IsDaemon=false`.\
-  Wait for its completion event.\
+- **Antigravity** uses the CLI with the `--conversation <uuid>` argument from its startup notice after `msg`.\
+  Omit the argument for a run that the CLI launcher registered.\
+  Keep one background wait with `run_command`, `WaitMsBeforeAsync=100` and `IsDaemon=false`.\
+  Wait for the completion event.\
   After success, handle the inbox and start one new wait when the inbox is empty.\
   On failure or denied permission, stop and report the problem.
+- **Codex started with `msg run codex`** uses the `vvorkflow` MCP tools when available.\
+  Call `list` once to subscribe that thread.
 
 Never poll.\
-For each shell operation, prefix the arguments below with `"$VVORKFLOW_CLI" msg` or, in PowerShell, `& $env:VVORKFLOW_CLI msg`.\
-Pass each value as one safely quoted argument.
+Start each shell command with `"$VVORKFLOW_CLI" msg` or `& $env:VVORKFLOW_CLI msg` in PowerShell.\
+Use `wait` for the background wait.\
+Pass each value as a single quoted argument.\
+Never read or display the terminal key.
 
 | Operation | Shell arguments | Codex tool and fields |
 | --- | --- | --- |

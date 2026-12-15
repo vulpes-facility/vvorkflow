@@ -359,13 +359,13 @@ close tab (after a question) / end of the shell ──► the session ends
 ### Workspace mail
 
 1. A workspace terminal gets the path of the server binary in `VVORKFLOW_CLI`, its session ID and a private registration key.
-   Only an explicit `msg run` registers a program.
+   An installed plugin or the explicit `msg run` launcher registers a program.
    The CLI connects through `/mailbox/v1` on the same user's local endpoint on the engine host.
    This path has a separate, versioned protocol.
    A connection through the remote TCP listener cannot use it.
 2. The engine MUST check the terminal key and take the workspace from the live terminal.
    Each run gets a new public UUID and a separate private credential.
-   The engine keeps the credential and adapter files in a temporary folder under the private runtime folder.
+   For `msg run`, the engine keeps the credential and adapter files in a temporary folder under the private runtime folder.
    All programs run as the same OS user.
    Workspace routing does not isolate hostile processes of that user.
 3. The registration connection owns the mailbox.
@@ -383,7 +383,7 @@ close tab (after a question) / end of the shell ──► the session ends
    A notice has fixed text.
    The recipient reads at most eight messages at a time and explicitly acknowledges each handled ID.
    The launcher MUST NOT type into the PTY or forward a message body as a user prompt.
-6. Claude Code gets a monitor plugin for this run.
+6. With `msg run`, Claude Code gets a monitor plugin for this run.
    Codex gets a local stdio MCP server for this run.
    Its first `list` call binds the thread ID from the tool metadata.
    Other threads cannot take the registration.
@@ -394,6 +394,17 @@ close tab (after a question) / end of the shell ──► the session ends
    The launcher keeps the credential and opens the engine connection on behalf of that run.
    A pending wait MUST NOT block other mailbox commands.
    No adapter sends automatic replies.
+7. With the plugin, a SessionStart hook opens a CLI registration connection for the terminal key, agent and native conversation ID.\
+   Repeating the hook for the same conversation MUST keep its ID and pending mail.\
+   The engine checks the key against the active terminal and gets the workspace from the terminal.\
+   The hook returns only the public run ID and usage instructions.\
+   The plugin uses no MCP server.
+8. Claude Code uses its plugin monitor and Codex uses `codex queue`.\
+   Their SessionEnd hooks remove the registration.\
+   Antigravity passes its conversation ID to CLI commands and starts a background wait from the startup instructions.\
+   The CLI tracks the exit of its hook's parent with a kernel event on macOS and Linux.\
+   Closing the terminal always drops its registrations.\
+   If a harness does not forward the terminal environment or allow access to the engine endpoint, the user can still use `msg run`.
 
 ### Profiles
 
@@ -1078,7 +1089,7 @@ and [GitLens history navigation](https://help.gitkraken.com/gitlens/gitlens-star
 | M26 Settings layout    | Group settings by category, search across categories and show which terminal profile each layer inherits.                                                     | Done    |
 | M27 Agents tab         | Find Claude Code, Codex and Antigravity on the active engine and configure their executable paths and start commands.                                         | Done    |
 | M28 Agent files        | Find and edit agent instructions and configuration files in the active workspace.                                                                             | Done    |
-| M29 Agent plugins      | Register ordinary terminal launches with workspace mail through plugins, a shared skill and the CLI.                                                          | Next    |
+| M29 Agent plugins      | Register ordinary terminal launches with workspace mail through plugins, a shared skill and the CLI.                                                          | Testing |
 | M30 Cross-engine mail  | Exchange mail between explicitly linked workspaces on different engines, including macOS and Windows.                                                         | Planned |
 
 ### Settings and agent requirements
