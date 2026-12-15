@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.10.0](https://github.com/vulpes-facility/vvorkflow/compare/v0.9.0...v0.10.0) (2026-12-15)
+
+
+### Features
+
+* pair devices and manage remote engine access from settings ([1d7b045](https://github.com/vulpes-facility/vvorkflow/commit/1d7b045b21d0c587cff1adfa9e12c61ce1f40206))
+
 ## [0.9.0](https://github.com/vulpes-facility/vvorkflow/compare/v0.8.0...v0.9.0) (2026-12-15)
 
 
