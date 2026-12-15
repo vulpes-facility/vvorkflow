@@ -20,7 +20,7 @@ The Android client is a developer preview.
 | [M35 Peer connections](#m35-peer-connections) | Control all remote connections with one switch and grant access independently. | In testing |
 | [M36 Android](#m36-android) | Use PC workspaces, files and terminals from Android. | Preview, in testing |
 
-The remaining checks cover [agent registration](#settings-and-agent-requirements), [Antigravity on Windows](#m33-mail-distribution), [pairing a Mac and a Windows PC](#m35-peer-connections) and [a physical Android phone](#m36-android).
+The remaining checks cover [agent registration](#settings-and-agent-requirements), [notices in Antigravity](#m33-mail-distribution), [pairing a Mac and a Windows PC](#m35-peer-connections) and [a physical Android phone](#m36-android).
 
 ### Desktop updates
 
@@ -44,11 +44,15 @@ Use a new workspace terminal to start a run on the updated engine.
   Check registration, notices during long tasks, acknowledgment and cleanup for each supported host.
 
 The [public catalog](https://github.com/vulpes-facility/claude-plugins/blob/main/.claude-plugin/marketplace.json) points to the plugin on `main`.\
-Tests in separate profiles on macOS covered a new installation and a switch from the previous marketplace for all three agents.\
-Windows passed both checks for Codex and Claude Code.\
-Each profile had one active copy after the switch.\
-On both systems, updating the Codex mail plugin left the other installed plugin and its files unchanged.\
-Check the Antigravity upgrade in an isolated Windows account and confirm notice delivery during a live task.
+Tests in separate macOS and Windows profiles covered a new installation and an upgrade for all three agents.\
+Each profile had one active copy after the upgrade.\
+On both systems, updating the Codex mail plugin left the other installed plugin and its files unchanged.
+
+The [Windows Antigravity check](https://github.com/vulpes-facility/vvorkflow/actions/runs/49648173689) used the published 0.12.1 engine and Antigravity CLI 1.5.31.\
+It installed mail plugin 1.1.3 in a new account and upgraded the plugin from 1.1.1 to 1.1.3.\
+To repeat the check, run **Update check** on `develop` and select the Antigravity option.\
+The check uses no model account.\
+Confirm notification, acknowledgment and the next notice during a live Antigravity task.
 
 ### M34 Workspace windows
 
