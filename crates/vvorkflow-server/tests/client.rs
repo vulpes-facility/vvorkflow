@@ -772,13 +772,15 @@ async fn direct_authentication_permissions_revocation_and_reattachment() {
     let reader = Device::generate().unwrap();
     let mail = Device::generate().unwrap();
     let terminal = Device::generate().unwrap();
+    let admin = Device::generate().unwrap();
     let unknown = Device::generate().unwrap();
     let dir = tempfile::tempdir().unwrap();
     let file = dir.path().join("trusted.json");
     let grants = json!([
         {"certificate": reader.certificate(), "permissions":["files.read"]},
         {"certificate": mail.certificate(), "permissions":["mail"]},
-        {"certificate": terminal.certificate(), "permissions":["terminal"]}
+        {"certificate": terminal.certificate(), "permissions":["terminal"]},
+        {"certificate": admin.certificate(), "permissions":["admin"]}
     ]);
     std::fs::write(&file, grants.to_string()).unwrap();
     let direct = DirectListener::new(listener, host, file.clone()).unwrap();
@@ -803,12 +805,24 @@ async fn direct_authentication_permissions_revocation_and_reattachment() {
             .message
             .contains("workbench")
     );
+    let owner = connect(&admin, &cert);
+    let mail_view = || {
+        Request::ReadMail(vvorkflow_protocol::ReadMail {
+            workspace: "code".into(),
+        })
+    };
+    assert!(owner.request(mail_view()).await.is_ok());
+    assert_eq!(
+        owner.request(create_session()).await.unwrap_err().code,
+        ErrorCode::PermissionDenied
+    );
     let read = connect(&reader, &cert);
     let mut closed = stream_of(&read);
     read.request(Request::ListProjects(ListProjects {}))
         .await
         .unwrap();
     for req in [
+        mail_view(),
         create_session(),
         Request::WriteFile(WriteFile {
             worktree: "x".into(),
@@ -849,7 +863,7 @@ async fn direct_authentication_permissions_revocation_and_reattachment() {
     assert_eq!(&screen[1..17], id.as_bytes());
 
     let temp = dir.path().join("new");
-    std::fs::write(&temp, json!([grants[2]]).to_string()).unwrap();
+    std::fs::write(&temp, json!([grants[2], grants[3]]).to_string()).unwrap();
     std::fs::rename(temp, &file).unwrap();
     assert!(String::from_utf8_lossy(&next(&mut closed).await).contains("connection.closed"));
     assert!(read.request(hello()).await.is_err());
@@ -857,5 +871,9 @@ async fn direct_authentication_permissions_revocation_and_reattachment() {
         .request(Request::KillSession(session(id)))
         .await
         .unwrap();
-    server.abort();
+    owner
+        .request(Request::Shutdown(Shutdown { force: Some(true) }))
+        .await
+        .unwrap();
+    server.await.unwrap().unwrap();
 }
