@@ -8,6 +8,7 @@ import {
   listProfiles,
   listSessions,
   readSettings,
+  terminalProfileFromSettings,
   type SessionInfo,
   type TerminalSession,
 } from '@/shared/api'
@@ -48,12 +49,7 @@ async function profileOf(
 ): Promise<string | undefined> {
   if (named) return named
   const app = (await readSettings()).terminalProfile
-  const wanted = [...layers, app].filter((name): name is string =>
-    Boolean(name),
-  )
-  if (wanted.length === 0) return undefined
-  const found = await listProfiles()
-  return wanted.find((name) => found.some((profile) => profile.name === name))
+  return terminalProfileFromSettings(...layers, app)
 }
 
 /** Whether `folder` is `project`, or in it. */

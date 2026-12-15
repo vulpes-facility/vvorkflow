@@ -113,3 +113,9 @@ export {
   type PairPrompt,
 } from './access'
 export { agentHome } from './agent-home'
+export {
+  PROJECT_SETTINGS,
+  readProjectSettings,
+  terminalProfileFromSettings,
+  type ProjectSettings,
+} from './project-settings'

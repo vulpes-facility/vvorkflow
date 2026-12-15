@@ -379,3 +379,26 @@ fn a_remote_workspace_shares_only_its_project_paths_and_never_the_owners_drafts(
         ErrorCode::PermissionDenied
     );
 }
+
+#[test]
+fn a_remote_terminal_cannot_select_the_local_mail_installer() {
+    let place = place();
+    let request = |profile: &str| {
+        Request::CreateSession(CreateSession {
+            columns: 80,
+            rows: 24,
+            worktree: None,
+            workspace: Some(text(&place.root.join("api"))),
+            profile: Some(profile.into()),
+        })
+    };
+    let engine = &place.engine;
+    assert!(engine.refuse_outside_projects(&request("zsh")).is_ok());
+    for name in ["claude", "codex", "agy"] {
+        let req = request(&format!("vvorkflow/plugin/{name}"));
+        assert_eq!(
+            engine.refuse_outside_projects(&req).unwrap_err().code,
+            ErrorCode::PermissionDenied
+        );
+    }
+}

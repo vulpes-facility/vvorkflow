@@ -243,6 +243,15 @@ impl Engine {
     /// that reaches no folder.
     pub fn refuse_outside_projects(&self, request: &Request) -> Result<(), EngineError> {
         let worktree = match request {
+            Request::CreateSession(CreateSession {
+                profile: Some(profile),
+                ..
+            }) if profile.starts_with(profiles::PLUGIN_PREFIX) => {
+                return Err(error(
+                    ErrorCode::PermissionDenied,
+                    "Only the local Agents view can start a plugin installer.".into(),
+                ));
+            }
             Request::ResolveEntry(_) => {
                 return Err(error(
                     ErrorCode::PermissionDenied,
@@ -503,8 +512,8 @@ impl Engine {
                     "The computer names no shell for the user: pick a terminal profile.".to_owned(),
                 )
             })?,
-            Some(name) if name.starts_with("vvorkflow/plugin/") => {
-                let command = &name["vvorkflow/plugin/".len()..];
+            Some(name) if name.starts_with(profiles::PLUGIN_PREFIX) => {
+                let command = &name[profiles::PLUGIN_PREFIX.len()..];
                 if !matches!(command, "claude" | "codex" | "agy")
                     || request
                         .workspace

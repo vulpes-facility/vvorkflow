@@ -66,6 +66,7 @@ pub fn agents() -> Vec<vvorkflow_protocol::AgentProgram> {
 
 // Keep this out of session.profiles so a project setting cannot select it.
 // Recheck the detected path at launch. Never execute a path from the client.
+pub(crate) const PLUGIN_PREFIX: &str = "vvorkflow/plugin/";
 pub(crate) const MAIL_PREFIX: &str = "vvorkflow/mail/codex/";
 
 pub(crate) fn mail_profile(name: &str) -> Option<TerminalProfile> {

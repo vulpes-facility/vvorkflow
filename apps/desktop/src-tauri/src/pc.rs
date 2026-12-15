@@ -265,8 +265,22 @@ impl Computers {
             .ok_or_else(offline)
     }
 
-    pub async fn request(&self, request: Request) -> Result<Value, EngineError> {
+    pub async fn request(&self, mut request: Request) -> Result<Value, EngineError> {
         use Request::*;
+        if let ListSessions(list) = &mut request {
+            list.watch_ends = Some(true);
+        }
+        if let CreateSession(session) = &request
+            && session
+                .profile
+                .as_deref()
+                .is_some_and(|name| name.starts_with("vvorkflow/"))
+        {
+            return Err(EngineError {
+                code: ErrorCode::PermissionDenied,
+                message: "Choose a shell profile on the PC.".into(),
+            });
+        }
         if !matches!(
             request,
             Hello(_)

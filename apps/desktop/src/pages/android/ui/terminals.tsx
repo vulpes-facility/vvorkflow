@@ -14,6 +14,8 @@ import {
   createSession,
   killSession,
   listSessions,
+  readProjectSettings,
+  terminalProfileFromSettings,
   type SessionInfo,
   type TerminalSession,
   type Workspace,
@@ -51,20 +53,22 @@ export function Terminals({
   })
   const [root, setRoot] = useState(selected?.worktree ?? trees[0]?.worktree)
   const [error, setError] = useState<unknown>()
+  const project = useQuery({
+    queryKey: ['pc', 'files', root, 'settings'],
+    queryFn: () => (root ? readProjectSettings(root) : null),
+    enabled: !!root && !disabled,
+    gcTime: 0,
+  })
   async function create() {
     if (disabled || !root) return
     setError(undefined)
     lock(true)
     try {
-      open(
-        await createSession(
-          80,
-          24,
-          root,
-          workspace.settings.terminalProfile ?? undefined,
-          workspace.key,
-        ),
+      const profile = await terminalProfileFromSettings(
+        project.data?.settings.terminalProfile,
+        workspace.settings.terminalProfile,
       )
+      open(await createSession(80, 24, root, profile, workspace.key))
     } catch (e) {
       setError(e)
     } finally {
@@ -124,7 +128,7 @@ export function Terminals({
         {root ? (
           <Button
             className="h-12 gap-2 text-lg"
-            disabled={disabled || !sessions.isSuccess}
+            disabled={disabled || !sessions.isSuccess || project.isPending}
             onClick={() => void create()}
           >
             <Plus className="size-5" />
