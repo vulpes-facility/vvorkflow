@@ -213,6 +213,22 @@ pub struct Hello {
     pub protocol: u32,
 }
 
+/// Operations the owner grants to the current peer. The engine checks each
+/// request independently of the capabilities displayed by a client.
+#[derive(
+    Clone, Copy, Debug, Deserialize, Eq, Ord, PartialEq, PartialOrd, Serialize, JsonSchema,
+)]
+#[serde(rename_all = "lowercase")]
+pub enum Permission {
+    Mail,
+    #[serde(rename = "files.read")]
+    Read,
+    #[serde(rename = "files.write")]
+    Write,
+    Terminal,
+    Admin,
+}
+
 /// The answer to [`Hello`] when the engine speaks the protocol of the client.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
@@ -220,6 +236,10 @@ pub struct Welcome {
     /// The serving process reports its release. Earlier engines omit this field.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub engine_version: Option<String>,
+    /// Only an authenticated peer receives this snapshot. Local connections
+    /// and older engines omit it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub permissions: Option<Vec<Permission>>,
     pub protocol: u32,
     /// The absolute path of the projects root.
     pub root: String,

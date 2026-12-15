@@ -249,6 +249,10 @@ async fn symmetric_pairing_needs_both_approvals_and_preserves_sessions() {
         exchange(&a, &b, true).await;
         // The initiator only shared reads. The receiver only shared mail.
         let client = b.to(&a);
+        assert_eq!(
+            client.request(hello()).await.unwrap()["permissions"],
+            serde_json::json!(["files.read"])
+        );
         client
             .request(Request::ListProjects(ListProjects {}))
             .await

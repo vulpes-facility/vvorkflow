@@ -486,6 +486,10 @@ async fn read<S>(
             Request::Hello(hello) => match shared.engine.hello(hello) {
                 Ok(mut welcome) => {
                     welcome.engine_version = Some(crate::ENGINE_VERSION.into());
+                    welcome.permissions = attached
+                        .permissions
+                        .as_ref()
+                        .map(|rights| rights.0.iter().copied().collect());
                     greeted.store(true, Ordering::Release);
                     shared.greeted.store(true, Ordering::Release);
                     answer(send, id, Ok(Response::Welcome(welcome))).await;

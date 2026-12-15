@@ -1,17 +1,7 @@
 use serde::{Deserialize, Serialize};
 use vvorkflow_protocol::Request;
 
-#[derive(Clone, Copy, Debug, Deserialize, Eq, Ord, PartialEq, PartialOrd, Serialize)]
-#[serde(rename_all = "lowercase")]
-pub enum Permission {
-    Mail,
-    #[serde(rename = "files.read")]
-    Read,
-    #[serde(rename = "files.write")]
-    Write,
-    Terminal,
-    Admin,
-}
+pub use vvorkflow_protocol::Permission;
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize, Default)]
 pub struct Permissions(pub std::collections::BTreeSet<Permission>);
