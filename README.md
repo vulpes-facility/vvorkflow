@@ -116,6 +116,7 @@ The action requires a detected executable without a custom launch command.\
 Read the result and press Enter to close the terminal and refresh the versions.\
 Review the hooks and start a new agent session.\
 An existing session can still use the previous version.\
+The updater keeps a plugin installed from the `vulpes` marketplace on that source.\
 If you registered a different marketplace named `vvorkflow`, update that source manually.
 
 For a manual installation from the root of this checkout, use the commands for your agent.

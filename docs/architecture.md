@@ -1114,6 +1114,8 @@ The Codex version comes from the local plugin cache and can differ from the vers
 Only a user action in a workspace starts the dedicated installer terminal.\
 The engine MUST limit the agent to `claude`, `codex` or `agy` and detect the executable again.\
 The installer uses the bundled marketplace in a separate data folder per agent.\
+If the user installed the plugin from the `vulpes` marketplace, the installer MUST update that source.\
+With both sources present the view MUST explain the conflict and disable the action.\
 It MUST NOT execute a custom command from Settings, use the project as a plugin source, approve hooks or downgrade a newer installation.\
 The app refreshes the inventory when that terminal ends.
 

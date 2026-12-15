@@ -109,7 +109,8 @@ test('only a plugin action starts its dedicated installation terminal', async ({
   })
   await expect(update).toBeHidden()
   await page.getByText('Mail plugin', { exact: true }).click()
-  await expect(page.getByText('Bundled 1.2.0')).toBeVisible()
+  await expect(page.getByText('Bundled 1.2.1')).toBeVisible()
+  await expect(page.getByText('vulpes marketplace')).toBeVisible()
   await expect(
     page.getByRole('button', { name: /Update Antigravity/ }),
   ).toHaveCount(0)

@@ -136,7 +136,7 @@ export function Agents({
             </summary>
             <div className="grid gap-3 pt-2">
               {inventory.data.plugins.map(
-                ({ command, installed, bundled, action }) => {
+                ({ command, installed, bundled, action, marketplace }) => {
                   const program = programs.data?.find(
                     (p) => p.command === command,
                   )
@@ -150,8 +150,15 @@ export function Agents({
                       <div className="grid gap-0.5">
                         <span>{names[command]}</span>
                         <span className="text-xs text-muted-foreground">
-                          {installed ? 'Detected ' + installed : 'Not detected'}
-                          {installed !== bundled && (
+                          {marketplace === 'both'
+                            ? 'Keep only one installation in your agent, vvorkflow or vulpes.'
+                            : installed
+                              ? 'Detected ' + installed
+                              : 'Not detected'}
+                          {marketplace === 'vulpes' && (
+                            <span className="block">vulpes marketplace</span>
+                          )}
+                          {marketplace !== 'both' && installed !== bundled && (
                             <span className="block">Bundled {bundled}</span>
                           )}
                         </span>
