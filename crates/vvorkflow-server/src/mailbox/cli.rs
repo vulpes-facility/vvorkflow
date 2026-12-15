@@ -7,10 +7,12 @@ mod parent;
 #[cfg(unix)]
 mod pipes;
 mod queue;
+mod usage;
 use std::ffi::OsString;
 use std::io::Write;
 use std::path::Path;
 use std::process::{Command as Process, Stdio};
+pub use usage::status_line;
 
 use super::*;
 use crate::{ClientStream, Endpoint};

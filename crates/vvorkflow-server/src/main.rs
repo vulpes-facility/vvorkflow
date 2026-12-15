@@ -45,6 +45,13 @@ fn run() -> Result<(), String> {
             .ok_or("Missing agent.")?;
         return vvorkflow_server::agent_tools::install(&agent);
     }
+    if command.as_deref() == Some(std::ffi::OsStr::new("usage")) {
+        return tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .map_err(|e| e.to_string())?
+            .block_on(vvorkflow_server::status_line(args.collect()));
+    }
     if command.as_deref() == Some(std::ffi::OsStr::new("msg")) {
         return tokio::runtime::Builder::new_current_thread()
             .enable_all()

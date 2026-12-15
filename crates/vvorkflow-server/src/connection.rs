@@ -95,6 +95,7 @@ pub(crate) struct Shared {
     pub(crate) greeted: AtomicBool,
     pub(crate) runtime: std::path::PathBuf,
     pub(crate) mail: Arc<crate::mailbox::Mail>,
+    pub(crate) usage: Arc<crate::agent_tools::usage::Usage>,
     pub(crate) engine: Arc<Engine>,
     /// The blocking threads of all clients.
     pub(crate) workers: Arc<Semaphore>,
@@ -423,12 +424,20 @@ async fn read<S>(
     // changes until the next read, including while the view is closed.
     let mut mail = shared.mail.updates();
     let mut watching_mail = false;
+    let mut usage = shared.usage.updates();
+    let mut watching_usage = false;
     loop {
         let message = tokio::select! {
             next = source.next() => match next {
                 Some(Ok(message)) => message,
                 _ => return,
             },
+            _ = usage.changed(), if watching_usage => {
+                watching_usage = false;
+                let changed = vvorkflow_protocol::ReadAgentUsage { agent: vvorkflow_protocol::MailAgent::Claude };
+                if send.send(event(Event::AgentUsageChanged(changed))).await.is_err() { return; }
+                continue;
+            }
             _ = mail.changed(), if watching_mail => {
                 watching_mail = false;
                 if send.send(event(Event::MailChanged(vvorkflow_protocol::MailChanged {}))).await.is_err() { return; }
@@ -622,6 +631,21 @@ async fn read<S>(
                 if requests.len() >= MAX_OPEN_REQUESTS {
                     close(send, CloseCode::Policy, "Too many open requests.").await;
                     return;
+                }
+                if let Request::ReadAgentUsage(query) = request {
+                    if query.agent == vvorkflow_protocol::MailAgent::Claude {
+                        usage.borrow_and_update();
+                        watching_usage = true;
+                    }
+                    // Each provider allows one in-flight read. Keep the
+                    // worker pool and this connection free for terminal I/O.
+                    let usage = Arc::clone(&shared.usage);
+                    let send = send.clone();
+                    requests.spawn(async move {
+                        let value = usage.read(query.agent).await;
+                        answer(&send, id, Ok(Response::AgentUsage(value))).await;
+                    });
+                    continue;
                 }
                 let engine = Arc::clone(&shared.engine);
                 let workers = Arc::clone(&shared.workers);

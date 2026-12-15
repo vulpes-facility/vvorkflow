@@ -11,7 +11,7 @@ A feature stays in testing until the checks for its target platforms finish.
 | [M34 Workspace windows](#m34-workspace-windows) | Open more than one workspace in separate native windows. | In testing |
 | [M35 Peer connections](#m35-peer-connections) | Control all remote connections with one switch and grant access independently. | In testing |
 | [M36 Android](#m36-android) | Use PC workspaces, files and terminals from Android. | In testing |
-| M32 Agent usage | Show the remaining allowance and the next reset for each supported agent in the Agents tab. | Planned |
+| [M32 Agent usage](#agent-usage-m32) | Show the remaining allowance and the next reset for each supported agent in the Agents tab. | In testing |
 
 ### M33 Mail distribution
 
@@ -115,6 +115,11 @@ Before release, check a physical phone with a Windows PC, a private network and 
 - Refresh on provider events, when the view opens or on explicit refresh.\
   Do not poll in the background, start a paid turn or infer a limit from a token count.\
   Show the last update time and distinguish unavailable or stale data from a zero balance.
+
+The [usage view](architecture/workbench.md#agents) reads active Codex and Antigravity accounts on the engine.\
+Claude Code can report status through the [optional adapter](../README.md#account-usage).\
+The macOS check used installed CLIs for Codex and Antigravity and a sample Claude status line in a real workspace terminal.\
+The browser checks include an empty allowance, missing data, a stale snapshot and a live status change.
 
 ## Settings and agent requirements
 

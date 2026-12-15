@@ -131,6 +131,36 @@ Select **Configure** to save a program path or command and its start arguments f
 These preferences do not change your shell.\
 Under **Project files**, choose a worktree to open files such as `CLAUDE.md`, `AGENTS.md` or `.codex/config.toml` in the editor.
 
+### Account usage
+
+For a detected program, **Agents** shows the remaining allowance for each period and the reset time on your computer.\
+Expand the update time to see the scope and any token or cost figures.\
+**Stale** means that the last read failed, a reset time passed or the snapshot is more than 15 minutes old.\
+Use **Refresh** to read the current limits.\
+A custom start command cannot supply usage.
+
+Codex and Antigravity use the account on the connected engine.\
+To send [Claude Code status line data](https://code.claude.com/docs/en/statusline), start Claude Code in a workspace terminal.\
+If you have no status line, you can use this command as the `statusLine.command` value in a Bash shell.
+
+```sh
+if [ -n "$VVORKFLOW_CLI" ]; then "$VVORKFLOW_CLI" usage claude; fi
+```
+
+If you already use a script, keep it.\
+For example, in a Bash status line script that reads its input into `input`, add this after the read.
+
+```sh
+if [ -n "$VVORKFLOW_CLI" ]; then
+  printf '%s' "$input" | "$VVORKFLOW_CLI" usage claude >/dev/null
+fi
+```
+
+For a pipeline, `"$VVORKFLOW_CLI" usage claude --passthrough` copies its input to the next command unchanged.\
+On PowerShell, use `& $env:VVORKFLOW_CLI usage claude` for the same adapter.\
+The engine receives only numeric fields from the status line.\
+The app never changes Claude Code settings or starts a model turn to read limits.
+
 ## Read agent mail
 
 Open **Mail** in the activity bar or run **Show Mail** from the command palette.\
