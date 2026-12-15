@@ -9,7 +9,7 @@ The [roadmap](#roadmap) gives the order.
 ```text
 web UI (React) ──Tauri IPC──► app core (Rust) ──local socket──► engine on this computer
                                               └──WebSocket────► engine on a remote machine
-                                                 (SSH tunnel)
+                                                 (owner-managed forwarding)
 ```
 
 | Part     | What it does                                                                                                                                                                              | Status                                                                                                                                                                                                   |
@@ -27,9 +27,10 @@ The engine continues when the app closes, so its terminal sessions continue.
 | ------------ | -------------------------------------------------------------------------------------------------------------------------------- | --------- |
 | Tauri IPC    | The web UI and the app core.                                                                                                     | Done      |
 | Local socket | The app core and the engine on the same computer: a Unix socket, or a named pipe on Windows ([Engine process](#engine-process)). | Done (M3) |
-| SSH tunnel   | The app core and a remote engine, through an SSH tunnel that the user opens. It requires a token.                                | Done (M6) |
+| TCP          | The app core and a remote engine through a local port. The owner supplies secure forwarding.                                     | Done (M6) |
+| WSS          | The app core or a peer engine and a remote engine over a network the owner controls. Both devices authenticate with TLS.         | Planned (M31) |
 
-Each connection of the app core carries WebSocket frames, on the local socket and in the SSH tunnel.\
+Each connection of the app core carries WebSocket frames, on the local socket or over TCP.\
 A text frame holds one JSON message of the protocol.\
 A binary frame holds terminal output ([Attach, output, and input](#attach-output-and-input)).
 
@@ -414,7 +415,7 @@ close tab (after a question) / end of the shell ──► the session ends
 2. The connection manager supplies the local daemon with loopback addresses and mail keys through the private local endpoint.\
    It derives a separate mail key from each saved token.\
    The engine removes `VVORKFLOW_TOKEN` from the terminal environment.
-3. The local engine connects through the existing SSH tunnel when a run registers.\
+3. The local engine connects through the configured local port when a run registers.\
    The remote listener accepts only the mail protocol at `/mailbox/peers/v1`.\
    The engines use `Noise_NNpsk0_25519_ChaChaPoly_SHA256` with the mail key and the protocol path as the prologue.\
    Both engines MUST authenticate before they exchange run IDs.\
@@ -738,10 +739,13 @@ The web UI has no direct permission to start an external app.
 ## Remote access
 
 A headless engine on a remote machine is the same process, `vvorkflow-server`, with remote access on.\
-The user opens an SSH tunnel to it, and the app takes only the address and the token ([Decisions](core-values.md#decisions)).
+The [owner](core-values.md#decisions) controls network access.\
+The current app takes a local address and a token.\
+The owner provides secure forwarding between the computers, for example through SSH.\
+The app does not start or manage a tunnel.
 
 ```text
-app core ──WebSocket──► 127.0.0.1:7878 ══SSH tunnel══► 127.0.0.1:7878 of the remote machine ──► engine
+app core ──WebSocket──► 127.0.0.1:7878 ══secure forwarding══► 127.0.0.1:7878 of the remote machine ──► engine
 ```
 
 ### Remote engine
@@ -766,8 +770,9 @@ app core ──WebSocket──► 127.0.0.1:7878 ══SSH tunnel══► 127.0
 ### Connection manager
 
 1. The connection manager of the app lists the engines: the local engine, and each remote engine that the user added with a name, an address, and a token.
-2. The address is a port on the loopback interface, where the tunnel starts: `127.0.0.1`, `[::1]`, or `localhost`, with the port.\
-   The app refuses each other address, because the token and the data go to it with no encryption.
+2. The address is a port on the loopback interface of the app computer: `127.0.0.1`, `[::1]`, or `localhost`, with the port.\
+   The app MUST check each saved address before it reads the token.\
+   The client MUST reject a non-loopback address before it opens a plain WebSocket.
 3. The app core keeps each token in the credential store of the system: the Keychain on macOS, the Credential Manager on Windows, and the Secret Service on Linux.\
    The web UI sends a token once, when the user adds the engine, and never gets it back.
 4. The workbench shows one engine at a time.\
@@ -778,6 +783,33 @@ app core ──WebSocket──► 127.0.0.1:7878 ══SSH tunnel══► 127.0
 Status: done (M6): the remote engine in `crates/vvorkflow-server/src/remote.rs`, the remote client in `crates/vvorkflow-server/src/client.rs`, the engines and their tokens in `apps/desktop/src-tauri/src/engines.rs`, and the connection manager, which the engine in the status bar opens, in `apps/desktop/src/pages/workbench/ui/engines/`.\
 CI checks the credential store of macOS, Windows, and Linux with gnome-keyring (`apps/desktop/src-tauri/src/engines.rs`), and a remote engine through a real SSH tunnel to the `sshd` of a Linux runner (`crates/vvorkflow-server/tests/ssh_tunnel.rs`).\
 The `app` and `app-windows` jobs of CI check the connection manager in the real app on Linux and Windows: they add a remote engine with its token, pick it, and open its project and a terminal after the app starts again.
+
+### Direct remote access (M31)
+
+The owner SHOULD use a private WireGuard network such as Tailscale.\
+A LAN behind a router is also an option.\
+The owner controls routing, inbound firewall rules, NAT and IPv6 access.\
+vvorkflow MUST NOT open router ports, change firewall rules or require a specific network provider.
+
+1. Remote access MUST stay off by default.\
+   The owner MUST explicitly select a listen address and port for direct connections.\
+   The engine MUST NOT switch to a wildcard address if the selected interface disappears.
+2. The app and the mail client MUST support direct WebSocket connections with mutual TLS.\
+   The owner verifies the device identity once before granting access.\
+   A changed address MUST NOT change the trusted identity.\
+   A changed or revoked key MUST stop access until the owner approves a new key.\
+   Store private keys in the OS credential store or a protected key file on a headless host.
+3. The engine MUST enforce device permissions on each request.\
+   Separate mail, file reads, file writes, terminal control and administration.\
+   Mail access alone MUST NOT allow file access, shell input or engine shutdown.\
+   Terminal access can run commands with the OS user's permissions.\
+   Revocation MUST close active connections and reject new ones.
+4. Keep existing loopback connections during migration.\
+   A direct connection MUST NOT fall back to a plain WebSocket or send an old bearer token to a new address.\
+   Reconnect to the same engine without starting a replacement terminal or agent run.
+5. Test the workbench and mail on macOS and Windows with no SSH service.\
+   Cover unknown and revoked devices, a changed certificate, denied actions, network loss, terminal reattachment and mail retries.\
+   Keep the existing SSH test as a compatibility check for external forwarding.
 
 ## Tools
 
@@ -1041,7 +1073,7 @@ A setting changes each one.
 
 | Subject       | Rule                                                                                                                                                                                                                                                                                                                                                                                                                  | Status                   |
 | ------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------ |
-| Access        | Remote access is off by default. When it is on, the engine listens only on 127.0.0.1 and requires a token. A remote client comes through an SSH tunnel. The engine checks the token in the WebSocket handshake, before each request, also before `shutdown`.                                                                                                                                                          | Done for the engine (M6) |
+| Access        | Remote access is off by default. When it is on, the engine listens only on 127.0.0.1 and requires a token. The owner controls secure forwarding. The app authenticates at the WebSocket handshake. Peer mail uses a separate authenticated channel.                                                                                                                                                          | Done for the engine (M6) |
 | Paths         | A request can reach only the folders that the user opened, and the worktrees of their repositories. The engine reads the folders through directory handles, and runs git only with the git directory that it found when the folder opened. It also reads and writes the workspace files that the user opens, and the state of the workspaces in `.vvorkflow/state/` in the projects root ([Workspaces](#workspaces)). | Done (M9)                |
 | Projects root | The engine also lists the [projects root](#projects-root) and makes new projects in it, through a directory handle. A remote client can open only the projects in it.                                                                                                                                                                                                                                                 | Done                     |
 | Installs      | The app does not run installs for the user.                                                                                                                                                                                                                                                                                                                                                                           | Done                     |
@@ -1116,6 +1148,7 @@ and [GitLens history navigation](https://help.gitkraken.com/gitlens/gitlens-star
 | M28 Agent files        | Find and edit agent instructions and configuration files in the active workspace.                                                                             | Done    |
 | M29 Agent plugins      | Register ordinary terminal launches with workspace mail through plugins, a shared skill and the CLI.                                                          | Testing |
 | M30 Cross-engine mail  | Discover registered runs on trusted engines and exchange mail across workspaces, including macOS and Windows.                                                | Testing |
+| M31 Direct access      | [Connect directly](#direct-remote-access-m31) over WSS with device authentication and permissions on an owner-managed network.                              | Planned |
 
 ### Settings and agent requirements
 

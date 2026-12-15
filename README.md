@@ -225,8 +225,8 @@ Use a build with M30 on both computers.\
 For example, you can send a request from a macOS project to a different Windows workspace.
 
 1. On one computer, enable [remote access](#remote-engine) for the engine that owns the receiving terminal.\
-   On the other computer, open the SSH tunnel and add that engine once in the connection manager.\
-   If you already have this connection, keep the tunnel open.
+   On the other computer, set up secure forwarding and add that engine once in the connection manager.\
+   Keep the connection open.
 2. Start the plugin or the CLI launcher in a workspace terminal on each computer.\
    The engines register active runs automatically.\
    You can keep the local workspace open.\
@@ -234,12 +234,12 @@ For example, you can send a request from a macOS project to a different Windows 
 3. Use `msg list` in the registered run.\
    A remote entry includes the platform, workspace name and engine ID.\
    Use the run ID in `msg send` as usual.\
-   If you reopen a tunnel, use `msg list` once on the computer with the saved connection to refresh discovery.
+   If you restore the connection, use `msg list` once on the computer with the saved connection to refresh discovery.
 
 Only add engines you trust.\
 All registered runs on the two engines can exchange mail across workspaces while connected.\
 The engines do not relay mail to a third engine.\
-Close the tunnel or remove the saved destination to end that connection.\
+Stop forwarding or remove the saved destination to end that connection.\
 Each recipient retains previously delivered mail until acknowledgment or exit.
 
 ## Remote engine
@@ -247,6 +247,22 @@ Each recipient retains previously delivered mail until acknowledgment or exit.
 The engine can run headless on a remote machine with [remote access](docs/architecture.md#remote-access) enabled.\
 The app and the remote engine MUST use the same protocol version (currently 11).\
 When you update from protocol 10 or earlier, rebuild the remote engine from the same release as the app.
+
+### Network access
+
+The owner controls which devices can reach the engine.\
+For connections between computers, we recommend a private [WireGuard](https://www.wireguard.com/) network such as [Tailscale](https://tailscale.com/docs/concepts/what-is-tailscale).\
+Limit access to the intended devices and ports with firewall rules or [Tailscale grants](https://tailscale.com/docs/features/access-control/grants).\
+On a home network, check the router's inbound rules, port forwards and IPv6 firewall.\
+[NAT alone does not guarantee isolation](https://www.rfc-editor.org/rfc/rfc4864.html#section-2.2).
+
+### Connect with the current build
+
+The current engine listens on loopback only.\
+The app uses a plain WebSocket with a bearer token, so use a trusted local port with encrypted forwarding between computers.\
+Do not expose this port to the Internet.\
+The app cannot yet connect directly to a LAN or Tailscale address.\
+[Direct access with mutual TLS](docs/architecture.md#direct-remote-access-m31) is planned.
 
 Run these commands on the remote machine.
 
@@ -257,10 +273,10 @@ VVORKFLOW_REMOTE_PORT=7878 target/release/vvorkflow-server
 ```
 
 The engine listens only on `127.0.0.1`, and stops only at `shutdown`.\
-On your computer, open the SSH tunnel, and keep it open:
+For example, you can use SSH to forward the port from your computer to the remote engine.
 
 ```sh
-ssh -N -L 7878:127.0.0.1:7878 user@remote-machine
+ssh -N -L 127.0.0.1:7878:127.0.0.1:7878 user@remote-machine
 ```
 
 In the app, select the engine in the status bar, and add a remote engine with the address `127.0.0.1:7878` and the token.\
