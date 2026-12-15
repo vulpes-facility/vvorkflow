@@ -212,12 +212,17 @@ fn codex_hooks_route_each_batch_once_and_rearm_only_after_drain() {
         .unwrap();
     let hook = |event| mail.codex(key, thread, turn, event);
     let ack = |sent: Value| {
-        mail.call(
-            access,
-            Some(thread),
-            Command::Ack(serde_json::from_value(sent["id"].clone()).unwrap()),
-        )
-        .unwrap();
+        let answer = mail
+            .call(
+                access,
+                Some(thread),
+                Command::Ack(serde_json::from_value(sent["id"].clone()).unwrap()),
+            )
+            .unwrap();
+        assert!(
+            matches!(answer, Answer::Once(_)),
+            "no queued notice to withdraw"
+        );
     };
     let ignored = |answer| assert!(matches!(answer, Answer::Once(Value::Null)));
     ignored(mail.codex(Uuid::new_v4(), thread, turn, Start));
@@ -267,7 +272,7 @@ fn codex_unread_and_disconnected_turns_fall_back_to_the_owner() {
     wait.try_recv().unwrap();
     assert!(owner.borrow().via_hook);
     hook(first, Finish);
-    let batch = *owner.borrow_and_update();
+    let batch = owner.borrow_and_update().clone();
     assert!(!batch.via_hook);
     assert_eq!(batch.thread, Some(thread));
     hook(first, Finish);
@@ -340,8 +345,9 @@ async fn owner_withdraws_only_after_the_last_ack_and_rearms_for_the_next_batch()
     let mut reader = WebSocketStream::from_raw_socket(reader, Role::Client, None).await;
     let mut writer = WebSocketStream::from_raw_socket(writer, Role::Server, None).await;
     let task = tokio::spawn(async move { events(&mut writer, rx, true).await });
+    let mut first = Some(data(&mail, a, send(id, "one-0")));
     for batch in 0..6 {
-        let one = data(&mail, a, send(id, &format!("one-{batch}")));
+        let one = first.take().unwrap();
         let two = data(&mail, a, send(id, &format!("two-{batch}")));
         let expected = |reply| Message::text(serde_json::to_string(&reply).unwrap());
         let event = timeout(Duration::from_secs(2), reader.next())
@@ -351,15 +357,19 @@ async fn owner_withdraws_only_after_the_last_ack_and_rearms_for_the_next_batch()
             .unwrap();
         assert_eq!(event, expected(Response::Queue(thread)));
         mail.call(b, Some(thread), Command::Inbox).unwrap();
+        let mut completion = None;
         for (index, letter) in [one, two].iter().enumerate() {
             let ack = Command::Ack(serde_json::from_value(letter["id"].clone()).unwrap());
-            mail.call(b, Some(thread), ack).unwrap();
+            let answer = mail.call(b, Some(thread), ack).unwrap();
             if index == 0 {
+                assert!(matches!(answer, Answer::Once(_)));
                 assert!(
                     timeout(Duration::from_millis(10), reader.next())
                         .await
                         .is_err()
                 );
+            } else if let Answer::Drained(wait) = answer {
+                completion = Some(wait);
             }
         }
         let event = timeout(Duration::from_secs(2), reader.next())
@@ -368,10 +378,45 @@ async fn owner_withdraws_only_after_the_last_ack_and_rearms_for_the_next_batch()
             .unwrap()
             .unwrap();
         assert_eq!(event, expected(Response::Withdraw(thread)));
+        let mut completion = completion.expect("the last ack waits for the owner");
+        // The engine must accept mail while the old notice is being removed.
+        if batch < 5 {
+            first = Some(data(&mail, a, send(id, &format!("one-{}", batch + 1))));
+        }
+        assert!(!completion.has_changed().unwrap());
+        assert!(write(&mut reader, Response::Settled).await);
+        timeout(Duration::from_secs(2), completion.changed())
+            .await
+            .unwrap()
+            .unwrap();
     }
     mail.members().remove(&id);
     timeout(Duration::from_secs(2), task)
         .await
         .unwrap()
         .unwrap();
+}
+
+#[tokio::test]
+async fn an_owner_that_skips_a_drained_batch_releases_ack_without_a_round_trip() {
+    use tokio_tungstenite::tungstenite::protocol::Role;
+    let mail = Mail::default();
+    let (_, sender, _) = mail.join("w".into(), Agent::Claude);
+    let (id, access, rx) = mail.join("w".into(), Agent::Codex);
+    let thread = Uuid::new_v4();
+    mail.call(access, Some(thread), Command::List).unwrap();
+    let delivery = data(&mail, sender, send(id, "fast"));
+    let ack = Command::Ack(serde_json::from_value(delivery["id"].clone()).unwrap());
+    let Answer::Drained(mut completion) = mail.call(access, Some(thread), ack).unwrap() else {
+        panic!("the launcher must resolve the pending queue operation");
+    };
+    let (writer, _reader) = tokio::io::duplex(1024);
+    let mut writer = WebSocketStream::from_raw_socket(writer, Role::Server, None).await;
+    let task = tokio::spawn(async move { events(&mut writer, rx, true).await });
+    timeout(Duration::from_secs(2), completion.changed())
+        .await
+        .unwrap()
+        .unwrap();
+    mail.members().remove(&id);
+    task.await.unwrap();
 }
