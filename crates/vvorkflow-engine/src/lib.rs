@@ -34,6 +34,8 @@ use vvorkflow_protocol::{
 };
 
 pub use files::TEXT_LIMIT;
+#[cfg(windows)]
+pub use profiles::profiles as terminal_profiles;
 
 use crate::session::Sessions;
 

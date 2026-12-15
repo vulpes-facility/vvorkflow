@@ -202,6 +202,48 @@ async function openFile(session: Session, name: string) {
 }
 
 test(
+  'Windows shows native paths and installed shells in Terminal settings',
+  { skip: !app || process.platform !== 'win32', timeout },
+  async () => {
+    const name = 'Windows 경로'
+    const folder = project(name)
+    const session = await Session.start(driver, app!, [folder], environment())
+    try {
+      await opened(session, name)
+      await until(
+        () => session.findText('[role="treeitem"]', folder),
+        'Explorer shows the drive path',
+      )
+      const text = await session.run<string>('return document.body.innerText')
+      assert.ok(!text.includes('\\\\?\\' + folder))
+      await (await session.wait('button[aria-label="Settings"]')).click()
+      const category = await until(
+        () =>
+          session.findText(
+            '[aria-label="Settings categories"] button',
+            'Terminal',
+          ),
+        'Terminal settings are available',
+      )
+      await category.click()
+      for (const label of ['App', 'Project ' + name, 'External terminal']) {
+        const button = await session.wait(
+          `button[aria-haspopup="dialog"][aria-label^="${label} "]`,
+        )
+        await button.click()
+        await until(
+          () => session.findText('[role="option"]', 'Windows PowerShell'),
+          `${label} offers Windows PowerShell`,
+        )
+        await session.keys([Key.escape])
+      }
+    } finally {
+      await session.close()
+    }
+  },
+)
+
+test(
   'a terminal and the tabs of a workspace stay when the app starts again',
   { skip: !app, timeout },
   async () => {

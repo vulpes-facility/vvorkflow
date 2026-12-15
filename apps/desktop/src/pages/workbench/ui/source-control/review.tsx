@@ -1,3 +1,4 @@
+import { displayPath, childPath } from '../../model/display-path'
 import { Partial } from './partial'
 import { useContext, useEffect, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
@@ -97,7 +98,10 @@ export function Review({
   return (
     <div className="flex h-full min-h-0 flex-col bg-editor">
       <div className="flex min-w-0 items-center gap-3 border-b border-hairline px-3 py-1.5 text-xs text-muted-foreground">
-        <span className="min-w-0 flex-1 truncate" title={tree + ' / ' + path}>
+        <span
+          className="min-w-0 flex-1 truncate"
+          title={displayPath(childPath(tree, path))}
+        >
           {path}
         </span>
         {(working || staged) &&

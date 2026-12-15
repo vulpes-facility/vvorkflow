@@ -32,5 +32,9 @@ getrandom = "0.3.4"
 tokio = { version = "1.54.1", features = ["net", "io-util", "time", "process", "fs", "sync"] }
 tempfile = "3.27.0"
 
+[target.'cfg(windows)'.dependencies]
+dunce = "1.0.5"
+vvorkflow-engine = { version = "0.1.0", path = "../../../crates/vvorkflow-engine" }
+
 [target.'cfg(target_os = "macos")'.dependencies]
 core-foundation = "0.10.1"

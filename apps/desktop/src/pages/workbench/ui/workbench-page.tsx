@@ -1,6 +1,7 @@
 import { gotoLine } from '@codemirror/search'
 import { EditorView } from '@codemirror/view'
 import { Navigation } from '../model/navigation'
+import { worktreeName } from '../model/display-path'
 import type {
   DockviewApi,
   DockviewReadyEvent,
@@ -885,7 +886,7 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
             worktrees={(repositories ?? []).flatMap(({ worktrees }) =>
               worktrees.map(({ path }) => ({
                 path,
-                name: path.split('/').at(-1) ?? path,
+                name: worktreeName(path),
               })),
             )}
             search={searchText}
