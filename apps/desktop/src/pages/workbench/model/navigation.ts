@@ -26,6 +26,16 @@ export class Navigation {
     }
     this.current = next
   }
+  move(worktree: string, from: string, to: string) {
+    for (const entry of [...this.trail, this.current]) {
+      if (
+        entry &&
+        entry.worktree === worktree &&
+        (entry.path === from || entry.path.startsWith(from + '/'))
+      )
+        entry.path = to + entry.path.slice(from.length)
+    }
+  }
   back(allowed: readonly string[]) {
     while (this.trail.length) {
       const previous = this.trail.pop()!

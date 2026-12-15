@@ -2034,6 +2034,43 @@
           ]
         },
         {
+          "description": "Copies an entry to a new path inside one worktree.",
+          "type": "object",
+          "properties": {
+            "method": {
+              "type": "string",
+              "const": "entry.copy"
+            },
+            "params": {
+              "description": "Gives a file, a folder, or a symbolic link a new path in its worktree.",
+              "type": "object",
+              "properties": {
+                "from": {
+                  "description": "The entry, relative to the worktree.",
+                  "type": "string"
+                },
+                "to": {
+                  "description": "The new path, relative to the worktree.",
+                  "type": "string"
+                },
+                "worktree": {
+                  "description": "The absolute path of the worktree, as `folder.open` answered it.",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "worktree",
+                "from",
+                "to"
+              ]
+            }
+          },
+          "required": [
+            "method",
+            "params"
+          ]
+        },
+        {
           "description": "Moves an entry to the trash. Answers [`Done`].",
           "type": "object",
           "properties": {

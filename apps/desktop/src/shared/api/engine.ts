@@ -65,6 +65,7 @@ export const methods = {
   'git.show': { params: types.show_file, result: types.file_text },
   'file.readRange': { params: types.read_range, result: types.file_range },
   'directory.create': { params: types.create_directory, result: types.done },
+  'entry.copy': { params: types.rename_entry, result: types.done },
   'entry.rename': { params: types.rename_entry, result: types.done },
   'entry.delete': { params: types.delete_entry, result: types.done },
   'entry.resolve': {
@@ -501,6 +502,14 @@ export async function createDirectory(
   path: string,
 ): Promise<void> {
   await request('directory.create', { worktree, path })
+}
+
+export async function copyEntry(
+  worktree: string,
+  from: string,
+  to: string,
+): Promise<void> {
+  await request('entry.copy', { worktree, from, to })
 }
 
 /**

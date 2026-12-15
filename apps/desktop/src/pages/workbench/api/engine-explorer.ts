@@ -15,6 +15,7 @@ import {
   writeSettings,
   openFolder,
   readStatus,
+  copyEntry,
   renameEntry,
   replaceMatches,
   searchFiles,
@@ -57,6 +58,7 @@ const engineSource: ExplorerSource = {
     await writeFile(worktree, path, '')
   },
   createDirectory,
+  copyEntry,
   renameEntry,
   deleteEntry,
   replaceMatches,

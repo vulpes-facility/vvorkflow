@@ -198,7 +198,7 @@ fn git_actions_are_explicit_and_blame_follows_inserted_lines() {
     assert_eq!(line_history[0].commit, head);
     let revisions = history(Some(path.into()), None, None, false);
     assert_eq!(revisions.len(), 2);
-    assert_eq!(revisions[0].parents, [head.clone()]);
+    assert_eq!(revisions[0].parents, std::slice::from_ref(&head));
     let target = revisions[0].commit.clone();
     let diff = engine
         .git_commit_files(GitCommitFiles {

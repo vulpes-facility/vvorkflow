@@ -376,3 +376,47 @@ export function openWelcome(event: DockviewReadyEvent) {
     params,
   })
 }
+
+/** Apply a move to clean live tabs only. Historical comparisons keep their original paths. */
+export async function moveEntry(
+  api: DockviewApi,
+  guard: CloseGuard,
+  tree: string,
+  from: string,
+  to: string,
+  rename: (tree: string, from: string, to: string) => Promise<void>,
+) {
+  const active = api.activePanel
+  const affected = api.panels.flatMap((panel) => {
+    const tab = tabOf(panel.params)
+    if (
+      !tab ||
+      !(tab.kind === 'file' || tab.kind === 'diff' || tab.kind === 'preview') ||
+      tab.worktree !== tree ||
+      !(tab.path === from || tab.path.startsWith(from + '/'))
+    )
+      return []
+    if (guard.has(panel.id))
+      throw new Error('Save your edits before moving this item.')
+    return [{ panel, kind: tab.kind, path: to + tab.path.slice(from.length) }]
+  })
+  await rename(tree, from, to)
+  for (const { panel, kind, path } of affected) {
+    if (api.getPanel(panel.id) !== panel || guard.has(panel.id)) continue
+    const replacement =
+      api.getPanel(filePanelId(kind, tree, path)) ??
+      addFile(
+        api,
+        kind,
+        tree,
+        path,
+        undefined,
+        { referencePanel: panel.id },
+        undefined,
+        panel.params?.language,
+      )
+    guard.close([panel])
+    if (panel === active) replacement.api.setActive()
+  }
+  if (active && api.getPanel(active.id) === active) active.api.setActive()
+}

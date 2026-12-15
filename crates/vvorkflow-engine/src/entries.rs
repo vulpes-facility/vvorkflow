@@ -222,3 +222,91 @@ pub(crate) fn delete(dir: &Dir, root: &Path, path: &Path, shown: &str) -> Result
         )
     })
 }
+
+// Publish the completed copy with the same no-replace operation as a move.
+// Reject links and compare directory identities, including on case-insensitive volumes.
+pub(crate) fn copy(dir: &Dir, root: &Path, from: &Path, to: &Path) -> Result<(), EngineError> {
+    let shown = to.to_string_lossy();
+    let parent = to.parent().unwrap_or(Path::new(""));
+    let fail = |e| io_error(e, &shown);
+    if dir.symlink_metadata(to).is_ok() {
+        return Err(conflict(&shown));
+    }
+    let mut prefix = PathBuf::new();
+    for path in [from, parent] {
+        prefix.clear();
+        for part in path.components() {
+            prefix.push(part);
+            if dir.symlink_metadata(&prefix).map_err(fail)?.is_symlink() {
+                return Err(error(
+                    ErrorCode::PermissionDenied,
+                    "Copy does not follow symbolic links.".into(),
+                ));
+            }
+        }
+    }
+    if dir.symlink_metadata(from).map_err(fail)?.is_dir() {
+        let source =
+            same_file::Handle::from_file(dir.open_dir(from).map_err(fail)?.into_std_file())
+                .map_err(fail)?;
+        for ancestor in parent.ancestors().filter(|p| !p.as_os_str().is_empty()) {
+            let dest =
+                same_file::Handle::from_file(dir.open_dir(ancestor).map_err(fail)?.into_std_file())
+                    .map_err(fail)?;
+            if dest == source {
+                return Err(error(
+                    ErrorCode::InvalidArgument,
+                    "A folder cannot contain its own copy.".into(),
+                ));
+            }
+        }
+    }
+    let stamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_nanos();
+    let tmp = parent.join(format!(".vvorkflow-copy-{stamp}"));
+    dir.create_dir(&tmp).map_err(fail)?;
+    let item = tmp.join("entry");
+    let result = copy_tree(dir, from, &item, 0)
+        .and_then(|()| rename(dir, root, (&item, &shown), (to, &shown)));
+    let _ = dir.remove_dir_all(tmp);
+    result
+}
+
+fn copy_tree(dir: &Dir, from: &Path, to: &Path, depth: usize) -> Result<(), EngineError> {
+    let shown = from.to_string_lossy();
+    let fail = |e| io_error(e, &shown);
+    crate::files::refuse_git_name(from, &shown)?;
+    if depth > 128 {
+        return Err(error(
+            ErrorCode::TooLarge,
+            "The folder is too deep to copy.".into(),
+        ));
+    }
+    let meta = dir.symlink_metadata(from).map_err(fail)?;
+    if meta.is_dir() {
+        dir.create_dir(to).map_err(fail)?;
+        for child in dir.read_dir(from).map_err(fail)? {
+            let name = child.map_err(fail)?.file_name();
+            copy_tree(dir, &from.join(&name), &to.join(name), depth + 1)?;
+        }
+    } else if meta.is_file() {
+        let mut input = crate::files::open_file(dir, from, &shown, false)?;
+        let mut options = cap_std::fs::OpenOptions::new();
+        options.write(true).create_new(true);
+        #[cfg(unix)]
+        {
+            use cap_std::fs::{OpenOptionsExt, PermissionsExt};
+            options.mode(meta.permissions().mode() & 0o777);
+        }
+        let mut output = dir.open_with(to, &options).map_err(fail)?;
+        io::copy(&mut input, &mut output).map_err(fail)?;
+    } else {
+        return Err(error(
+            ErrorCode::PermissionDenied,
+            format!("Cannot copy a link or special file at {shown}."),
+        ));
+    }
+    Ok(())
+}

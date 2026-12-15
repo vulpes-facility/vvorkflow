@@ -69,6 +69,7 @@ export interface ExplorerSource {
    */
   createFile?: (worktree: string, path: string) => Promise<void>
   createDirectory?: (worktree: string, path: string) => Promise<void>
+  copyEntry?: (worktree: string, from: string, to: string) => Promise<void>
   renameEntry?: (worktree: string, from: string, to: string) => Promise<void>
   /** Moves an entry to the trash of the machine of the engine. */
   deleteEntry?: (worktree: string, path: string) => Promise<void>
@@ -398,4 +399,20 @@ export function survivingRow(
     if (visible.has(parentId)) return parentId
   }
   return next[Math.min(previous.indexOf(removed), next.length - 1)]?.node.id
+}
+
+/** Internal transfers are confined to one worktree. A file targets its parent on paste. */
+export function canTransfer(from: RowPlace, to: RowPlace, move: boolean) {
+  if (!from.path || from.worktree !== to.worktree || from.kind === 'worktree')
+    return false
+  const folder = folderOf(to)
+  if (
+    move &&
+    (to.kind === 'file' || folderOf({ ...from, kind: 'file' }) === folder)
+  )
+    return false
+  return (
+    from.kind !== 'folder' ||
+    (folder !== from.path && !folder.startsWith(from.path + '/'))
+  )
 }

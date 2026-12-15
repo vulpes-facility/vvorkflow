@@ -245,3 +245,42 @@ fn the_desktop_gets_only_files_and_folders_of_an_open_worktree() {
         );
     }
 }
+
+#[test]
+fn copies_are_confined_and_never_replace_or_publish_partial_folders() {
+    let place = Place::new();
+    let copy = |from: &str, to: &str| {
+        place.engine.copy_entry(RenameEntry {
+            worktree: text(&place.worktree),
+            from: from.into(),
+            to: to.into(),
+        })
+    };
+    place.put("src/nested/file", "sample");
+    place.put("existing", "preserve");
+    copy("src", "other").unwrap();
+    assert_eq!(
+        std::fs::read_to_string(place.worktree.join("other/nested/file")).unwrap(),
+        "sample"
+    );
+    assert_eq!(code(copy("src", "src/child")), ErrorCode::InvalidArgument);
+    assert_eq!(
+        code(copy("src/nested/file", "existing")),
+        ErrorCode::Conflict
+    );
+    assert_eq!(
+        std::fs::read_to_string(place.worktree.join("existing")).unwrap(),
+        "preserve"
+    );
+    assert!(copy("src", "../escape").is_err());
+    assert!(copy("src", ".git").is_err());
+    place.put("src/.git/config", "private");
+    assert!(copy("src", "partial").is_err());
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink("existing", place.worktree.join("alias")).unwrap();
+        assert!(copy("alias", "partial").is_err());
+        std::fs::remove_file(place.worktree.join("alias")).unwrap();
+    }
+    assert_eq!(place.names(""), ["existing", "other", "src"]);
+}

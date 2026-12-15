@@ -37,6 +37,7 @@ test('a right click on a file opens its menu, which renames the file', async ({
   await expect(menu.getByRole('menuitem')).toHaveText([
     'New file…',
     'New folder…',
+    'Copy',
     'Rename…',
     'Move to trash',
     'Open in default app',
@@ -123,6 +124,7 @@ test('a remote Explorer has no local actions', async ({ page }) => {
   await expect(menu.getByRole('menuitem')).toHaveText([
     'New file…',
     'New folder…',
+    'Copy',
     'Rename…',
     'Move to trash',
   ])
@@ -198,4 +200,41 @@ test('a new file opens in a tab', async ({ page }) => {
   await expect(
     page.getByRole('tab', { name: 'todo.md', exact: true }),
   ).toBeVisible()
+})
+
+test('Explorer copy and paste require a new name and preserve the original', async ({
+  page,
+}) => {
+  await page.goto(story('explorer'))
+  const file = row(page, /^scratch\.md/)
+  await file.press('Meta+c')
+  await file.press('Meta+v')
+  const dialog = page.getByRole('dialog')
+  const name = dialog.getByRole('textbox')
+  await expect(name).toHaveValue('scratch copy.md')
+  await name.fill('scratch.md')
+  await name.press('Enter')
+  await expect(dialog.getByRole('button', { name: 'Paste' })).toBeEnabled()
+  await expect(dialog).toBeVisible()
+  await name.fill('copied.md')
+  await name.press('Enter')
+  await expect(row(page, /^copied\.md/)).toBeVisible()
+  await expect(file).toBeVisible()
+})
+
+test('dragging to a folder waits for a confirmed move', async ({ page }) => {
+  await page.goto(story('explorer'))
+  const file = row(page, /^scratch\.md/)
+  const folder = row(page, /^desktop\b/)
+  await file.dragTo(folder)
+  const dialog = page.getByRole('dialog', {
+    name: 'Move scratch.md into apps/desktop',
+  })
+  await expect(dialog).toBeVisible()
+  await page.keyboard.press('Escape')
+  await expect(dialog).not.toBeVisible()
+  await expect(file).toHaveAttribute('aria-level', '3')
+  await file.dragTo(folder)
+  await dialog.getByRole('button', { name: 'Move' }).click()
+  await expect(file).toHaveAttribute('aria-level', '5')
 })

@@ -64,6 +64,7 @@ import {
   openTerminals,
   openWelcome,
   restoreTabs,
+  moveEntry,
   filePanelId,
   terminalPanelId,
   workspaceState,
@@ -771,6 +772,13 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
             onOpenExternalEntry={local ? props.onOpenExternalEntry : undefined}
             repositories={repositories ?? []}
             source={explorer}
+            onMove={async (tree, from, to) => {
+              const api = editor.current
+              if (!api || !explorer.renameEntry)
+                throw new Error('The workspace closed.')
+              await moveEntry(api, guard, tree, from, to, explorer.renameEntry)
+              navigation.move(tree, from, to)
+            }}
             defaultExpanded={props.expandedPaths ?? keptState?.expanded}
             onRemoveRepository={
               props.onRemoveProject && ((repository) => void remove(repository))

@@ -484,6 +484,7 @@ an image, a video ──► the app core reads the file in ranges for the web UI
 | `git.show`         | `{worktree, path}`                            | `{text, version}`        |
 | `file.readRange`   | `{worktree, path, offset, length, revision?}` | `{data, size, revision}` |
 | `directory.create` | `{worktree, path}`                            | `{}`                     |
+| `entry.copy`       | `{worktree, from, to}`                        | `{}`                     |
 | `entry.rename`     | `{worktree, from, to}`                        | `{}`                     |
 | `entry.delete`     | `{worktree, path}`                            | `{}`                     |
 | `entry.resolve`    | `{worktree, path}`                            | `{path, kind}`           |
@@ -613,12 +614,19 @@ M5 adds three error codes: `conflict`, the state is not the state that the clien
    It never deletes for good.
 4. A rename and a delete act on the entry itself: for a symbolic link, on the link and not on its target.\
    No request renames or deletes the worktree itself.
+5. `entry.copy` copies a saved file or folder inside one worktree.
+   The engine MUST refuse links, special files, Git data, nested worktrees, and a destination inside the source folder.
+   It builds a temporary copy and publishes it with the same operation as a rename.
+   A destination that already exists MUST remain unchanged.
+6. Explorer keeps its copy selection while the view is mounted.
+   Pasting and dragging into a folder MUST ask for the destination name before changing files.
+   A move MUST stop if a source tab has unsaved edits.
 
 Status: `file.read`, `file.write`, and `git.show` are done (M5), in `crates/vvorkflow-engine/src/files.rs`, with the three error codes and the messages of 32 MiB.\
 The web UI opens a text file of the Explorer in a tab, saves it with `mod+S` from the version that its edits started from, asks after a `conflict`, asks before a tab with unsaved edits closes, and reads an open file again when the window gets the focus and when its tab shows (Text, rules 6 to 8, and Changes, rule 8).\
 Open changes in the menu of a file tab opens its diff with the text of `HEAD` (Text, rule 10), and Open preview opens the preview of a Markdown file, with its local images.\
 `file.readRange` and the scheme `vvfile` are done (Ranges, rules 1 to 6): an image, a video, or a sound of the Explorer opens in the media viewer.\
-`directory.create`, `entry.rename`, and `entry.delete` are done (Entries), in `crates/vvorkflow-engine/src/entries.rs`: the menu of a row of the Explorer makes a file or a folder, renames an entry, and moves it to the trash, after a question.\
+`directory.create`, `entry.copy`, `entry.rename`, and `entry.delete` are done (Entries), in `crates/vvorkflow-engine/src/entries.rs`: the menu of a row of the Explorer makes a file or a folder, renames an entry, and moves it to the trash, after a question.\
 The watch is done (Changes): the engine watches in `crates/vvorkflow-engine/src/watch.rs`, the connection sends `worktree.changed`, and the web UI watches each worktree before its first read, in `apps/desktop/src/shared/api/worktrees.ts`, and reads again after each change, in `apps/desktop/src/pages/workbench/model/changes.ts`.\
 A link of the Markdown preview with the scheme `http`, `https`, or `mailto` opens outside the app, through the command `open_link` of the app core, which checks the link again (`apps/desktop/src-tauri/src/links.rs`); the web UI has no permission of the opener plugin.\
 The listener of rule 7 of Ranges is done for WebKitGTK, in `apps/desktop/src-tauri/src/media_listener.rs`, and the `app` job of CI checks an image, a video of one part, and a video of more than one part in the real app on Linux.\
@@ -773,6 +781,14 @@ Select the line note to read its commit, the history of the original line at tha
 The gutter marks additions, changes and deletions in the live text against HEAD.
 Click a mark to inspect the comparison.
 The line note belongs to the editor view and never enters the document.
+
+### Editor navigation
+
+**Go to line** opens the line input of the current text editor.
+**Go back** returns to a previous editor position in the same workspace.
+The app keeps up to 100 locations in memory and skips worktrees that have closed.
+Changing workspaces resets the list.
+Both commands appear in the command palette and support custom shortcuts.
 
 ### Commands and input
 

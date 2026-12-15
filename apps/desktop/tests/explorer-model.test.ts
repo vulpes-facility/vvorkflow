@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
+  canTransfer,
   buildTree,
   entryNodeId,
   pathStatus,
@@ -246,4 +247,20 @@ describe('the label of a worktree without a branch', () => {
       expect(nodes[0].children![0].label).toBe('notes')
     }
   })
+})
+
+it('confines clipboard and move destinations and rejects a folder inside itself', () => {
+  const folder = { worktree: 'a', path: 'src', kind: 'folder' as const }
+  for (const move of [true, false]) {
+    expect(
+      canTransfer(folder, { ...folder, worktree: 'b', path: 'docs' }, move),
+    ).toBe(false)
+    expect(canTransfer(folder, { ...folder, path: 'src/sub' }, move)).toBe(
+      false,
+    )
+    expect(canTransfer(folder, { ...folder, path: 'src2' }, move)).toBe(true)
+  }
+  expect(
+    canTransfer(folder, { ...folder, kind: 'worktree', path: '' }, true),
+  ).toBe(false)
 })

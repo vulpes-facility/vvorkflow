@@ -13,6 +13,7 @@ import {
   DialogTitle,
 } from '@/shared/ui'
 import {
+  canTransfer,
   buildTree,
   entryNodeId,
   folderOf,
@@ -37,6 +38,7 @@ interface ExplorerViewProps {
   /** The accessible name of the tree. */
   label: string
   repositories: ExplorerRepository[]
+  onMove?: ExplorerSource['renameEntry']
   source: ExplorerSource
   /**
    * The ids of the nodes that are open at the start. Without them, each
@@ -66,6 +68,7 @@ const folderKey = ({ worktree, path }: FolderToRead) => `${worktree}\0${path}`
 type Asked =
   | { kind: 'new-file' | 'new-folder' | 'rename'; place: RowPlace }
   | { kind: 'trash'; place: RowPlace }
+  | { kind: 'copy' | 'move'; place: RowPlace; from: RowPlace }
 
 const nameOf = (path: string) => path.split('/').at(-1) ?? path
 
@@ -90,6 +93,7 @@ export function ExplorerView({
   onOpenExternalEntry,
   repositories,
   source,
+  onMove,
   defaultExpanded,
   onOpenFile,
   onOpenInTerminal,
@@ -193,11 +197,29 @@ export function ExplorerView({
         },
       )
     })
-  const ask = (kind: Asked['kind']) => (place: RowPlace) =>
-    setAsked({ kind, place })
+  const [copied, copy] = useState<RowPlace>()
+  const ask =
+    (kind: 'new-file' | 'new-folder' | 'rename' | 'trash') =>
+    (place: RowPlace) =>
+      setAsked({ kind, place })
   const actions: RowActions = {
     newFile: source.createFile && ask('new-file'),
     newFolder: source.createDirectory && ask('new-folder'),
+    copy: source.copyEntry && copy,
+    paste:
+      source.copyEntry && copied
+        ? (place) => {
+            if (canTransfer(copied, place, false))
+              setAsked({ kind: 'copy', from: copied, place })
+          }
+        : undefined,
+    copied,
+    move:
+      source.renameEntry &&
+      ((from, place) => {
+        if (canTransfer(from, place, true))
+          setAsked({ kind: 'move', from, place })
+      }),
     rename: source.renameEntry && ask('rename'),
     trash: source.deleteEntry && ask('trash'),
     openInApp: external('open'),
@@ -248,7 +270,13 @@ export function ExplorerView({
     if (asked.kind === 'new-file') await source.createFile?.(worktree, path)
     else if (asked.kind === 'new-folder')
       await source.createDirectory?.(worktree, path)
-    else await source.renameEntry?.(worktree, place.path, path)
+    else if (asked.kind === 'copy')
+      await source.copyEntry?.(worktree, asked.from.path, path)
+    else {
+      const from = asked.kind === 'move' ? asked.from.path : place.path
+      await (onMove ?? source.renameEntry)?.(worktree, from, path)
+      copy(undefined)
+    }
     if (asked.kind !== 'rename') open(worktree, folder)
     await readAgain()
     target.current = entryNodeId(worktree, path)
@@ -281,6 +309,24 @@ export function ExplorerView({
   }
 
   const naming = asked && asked.kind !== 'trash' ? asked : undefined
+  const transfer = naming && 'from' in naming ? naming : undefined
+  const original = transfer ? nameOf(transfer.from.path) : ''
+  const sameFolder =
+    transfer &&
+    folderOf({ ...transfer.from, kind: 'file' }) === folderOf(transfer.place)
+  const dot = transfer?.from.kind === 'file' ? original.lastIndexOf('.') : -1
+  const stem = dot > 0 ? dot : original.length
+  const suggestion = sameFolder
+    ? original.slice(0, stem) + ' copy' + original.slice(stem)
+    : original
+  const action =
+    transfer?.kind === 'copy'
+      ? 'Paste'
+      : transfer
+        ? 'Move'
+        : naming?.kind === 'rename'
+          ? 'Rename'
+          : 'Create'
   return (
     <>
       {source.approveWorktree && pending.length > 0 && (
@@ -360,14 +406,26 @@ export function ExplorerView({
           if (!next) setAsked(undefined)
         }}
         title={
-          naming?.kind === 'new-file'
-            ? 'New file'
-            : naming?.kind === 'new-folder'
-              ? 'New folder'
-              : `Rename ${naming ? nameOf(naming.place.path) : ''}`
+          transfer
+            ? action +
+              ' ' +
+              nameOf(transfer.from.path) +
+              ' into ' +
+              (folderOf(transfer.place) || 'worktree')
+            : naming?.kind === 'new-file'
+              ? 'New file'
+              : naming?.kind === 'new-folder'
+                ? 'New folder'
+                : `Rename ${naming ? nameOf(naming.place.path) : ''}`
         }
-        action={naming?.kind === 'rename' ? 'Rename' : 'Create'}
-        initialName={naming?.kind === 'rename' ? nameOf(naming.place.path) : ''}
+        action={action}
+        initialName={
+          transfer
+            ? suggestion
+            : naming?.kind === 'rename'
+              ? nameOf(naming.place.path)
+              : ''
+        }
         onSubmit={submit}
         finalFocus={rowFocus}
       />

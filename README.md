@@ -41,6 +41,12 @@ To open only the web UI in a browser, run `pnpm --filter @vvorkflow/desktop dev:
 
 - Press `Cmd+P` on macOS or `Ctrl+P` on Windows and Linux to open a file by name or path.
   Add Shift to open the command palette.
+- In a text editor, press `Ctrl+G` to go to a line and `Ctrl+Alt+B` to return to a previous location.
+  Change these shortcuts in **Settings** under **Keyboard shortcuts**.
+- In Explorer, select **Copy** and then **Paste…** within the same worktree.
+  You can also use `Cmd+C` and `Cmd+V` on macOS or `Ctrl+C` and `Ctrl+V` on Windows and Linux.
+  Confirm the new name to copy the saved file or folder.
+  Drag an entry to a folder and confirm **Move** to change its path.
 - Open Search with `Cmd+Shift+F` on macOS or `Ctrl+Shift+F` on Windows and Linux.
   Use **Filters** to select a worktree or folder, include `**/*.{ts,tsx}`, exclude `**/*.test.ts`, or include Git-ignored files.
   Press `Shift+Enter` for a line break.
@@ -57,13 +63,19 @@ To open only the web UI in a browser, run `pnpm --filter @vvorkflow/desktop dev:
   Select a file under **Changes** to compare the index with the saved file.
   Select it under **Staged Changes** to compare HEAD with the index.
   Use the file icon to edit the file.
+  In a diff for a modified text file, choose **Select lines**.
+  Check individual changes or a complete hunk and select **Stage selected lines** or **Unstage selected lines**.
   Expand a commit under **Recent Commits** to compare its files with its first parent.
+  Choose **Graph** to see merges and branch tips.
+  Expand one commit, choose **Set as comparison base**, then expand another commit and select a changed file.
   Source Control shows the current branch of the selected worktree.
   Use GitHub Desktop or the Git CLI to create or switch branches.
   Select another worktree to inspect it without switching branches.
   Git runs on the engine computer and uses its Git configuration.
 - In the editor, put the cursor on a line to see its author, date, commit and current branch.
   Hover over the note to see the commit summary, full ID and local branches that contain the commit.
+  Click the note to see line history, commit details and file revisions.
+  Click a mark beside a changed line to open the comparison with HEAD.
   Git does not record which branch the author used to make the commit.
 
 ## Resume work
@@ -95,7 +107,7 @@ These actions are available only with the local engine.
 
 The engine can run headless on a remote machine with [remote access](docs/architecture.md#remote-access) enabled.\
 The app and the remote engine MUST use the same protocol version (currently 11).\
-When you update from protocol 9 or earlier, rebuild the remote engine from the same release as the app.
+When you update from protocol 10 or earlier, rebuild the remote engine from the same release as the app.
 
 Run these commands on the remote machine.
 

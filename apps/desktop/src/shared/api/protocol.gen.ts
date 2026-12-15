@@ -1267,6 +1267,28 @@ export const protocol = z.object({
           ),
         z
           .object({
+            method: z.literal('entry.copy'),
+            params: z
+              .object({
+                from: z
+                  .string()
+                  .describe('The entry, relative to the worktree.'),
+                to: z
+                  .string()
+                  .describe('The new path, relative to the worktree.'),
+                worktree: z
+                  .string()
+                  .describe(
+                    'The absolute path of the worktree, as `folder.open` answered it.',
+                  ),
+              })
+              .describe(
+                'Gives a file, a folder, or a symbolic link a new path in its worktree.',
+              ),
+          })
+          .describe('Copies an entry to a new path inside one worktree.'),
+        z
+          .object({
             method: z.literal('entry.delete'),
             params: z
               .object({

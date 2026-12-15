@@ -35,6 +35,7 @@ export {
   readSettings,
   readStatus,
   removeEngine,
+  copyEntry,
   renameEntry,
   resizeSession,
   replaceMatches,

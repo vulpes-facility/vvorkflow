@@ -102,6 +102,9 @@ pub enum Request {
     /// Gives an entry a new path in its worktree. Answers [`Done`].
     #[serde(rename = "entry.rename")]
     RenameEntry(RenameEntry),
+    /// Copies an entry to a new path inside one worktree.
+    #[serde(rename = "entry.copy")]
+    CopyEntry(RenameEntry),
     /// Moves an entry to the trash. Answers [`Done`].
     #[serde(rename = "entry.delete")]
     DeleteEntry(DeleteEntry),
