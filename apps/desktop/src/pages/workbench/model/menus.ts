@@ -60,6 +60,7 @@ const viewItems: ItemSource[] = [
   { command: 'show-explorer' },
   { command: 'show-search' },
   { command: 'show-source-control' },
+  { command: 'show-agents' },
   { command: 'toggle-side-bar' },
   { command: 'markdown-preview' },
   { command: 'markdown-split' },

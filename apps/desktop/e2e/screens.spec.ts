@@ -49,6 +49,8 @@ const screens = [
   'screens-workbench--settings-layers',
   'screens-workbench--command-palette',
   'screens-workbench--command-palette-light',
+  'screens-workbench--agents',
+  'screens-workbench--agents-light',
   'screens-workbench--source-control',
   'screens-workbench--quick-open',
   'screens-workbench--search',
@@ -222,6 +224,12 @@ for (const id of screens) {
           document.getAnimations().map((animation) => animation.finished),
         ),
       )
+    }
+    if (id.startsWith('screens-workbench--agents')) {
+      await page.getByRole('tab', { name: 'Agents' }).click()
+      await page
+        .getByRole('button', { name: 'Configure Claude Code' })
+        .waitFor()
     }
     if (id === 'screens-workbench--source-control') {
       await page.getByRole('treeitem', { name: /^scratch\.md/ }).press('Enter')

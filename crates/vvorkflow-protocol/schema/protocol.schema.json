@@ -3,6 +3,23 @@
   "title": "Protocol",
   "type": "object",
   "properties": {
+    "agent_program": {
+      "type": "object",
+      "properties": {
+        "command": {
+          "type": "string"
+        },
+        "path": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "command"
+      ]
+    },
     "attribution": {
       "type": "object",
       "properties": {
@@ -694,6 +711,9 @@
       "required": [
         "protocol"
       ]
+    },
+    "list_agents": {
+      "type": "object"
     },
     "list_directory": {
       "description": "Lists one folder of a worktree. The engine reads only this folder, so that\na large tree, such as `node_modules`, costs nothing until the user opens it.",
@@ -1644,6 +1664,23 @@
             },
             "params": {
               "description": "Lists the terminal profiles of the engine.",
+              "type": "object"
+            }
+          },
+          "required": [
+            "method",
+            "params"
+          ]
+        },
+        {
+          "description": "Locate supported agent programs without starting them.",
+          "type": "object",
+          "properties": {
+            "method": {
+              "type": "string",
+              "const": "agent.list"
+            },
+            "params": {
               "type": "object"
             }
           },
@@ -3006,6 +3043,8 @@
     "create_session",
     "list_sessions",
     "list_profiles",
+    "list_agents",
+    "agent_program",
     "terminal_profile",
     "session_ref",
     "write_session",

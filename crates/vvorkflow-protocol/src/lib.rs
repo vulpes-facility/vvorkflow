@@ -67,6 +67,9 @@ pub enum Request {
     /// profile first when the operating system names one.
     #[serde(rename = "session.profiles")]
     ListProfiles(ListProfiles),
+    /// Locate supported agent programs without starting them.
+    #[serde(rename = "agent.list")]
+    ListAgents(ListAgents),
     /// Attaches the connection to a session: the screen comes, then the
     /// output. Answers its [`SessionInfo`].
     #[serde(rename = "session.attach")]
@@ -188,6 +191,7 @@ pub enum Response {
     Session(SessionInfo),
     Sessions(Vec<SessionInfo>),
     Profiles(Vec<TerminalProfile>),
+    Agents(Vec<AgentProgram>),
     Text(FileText),
     Version(FileVersion),
     Range(FileRange),
@@ -387,6 +391,15 @@ pub struct CreateSession {
     /// 5.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub workspace: Option<String>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
+pub struct ListAgents {}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct AgentProgram {
+    pub command: String,
+    pub path: Option<String>,
 }
 
 /// Lists the terminal profiles of the engine.
@@ -1038,6 +1051,8 @@ pub fn schema() -> schemars::Schema {
         create_session: CreateSession,
         list_sessions: ListSessions,
         list_profiles: ListProfiles,
+        list_agents: ListAgents,
+        agent_program: AgentProgram,
         terminal_profile: TerminalProfile,
         session_ref: SessionRef,
         write_session: WriteSession,

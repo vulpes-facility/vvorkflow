@@ -51,6 +51,10 @@ export const methods = {
     params: types.list_sessions,
     result: types.session_info.array(),
   },
+  'agent.list': {
+    params: types.list_agents,
+    result: types.agent_program.array(),
+  },
   'session.profiles': {
     params: types.list_profiles,
     result: types.terminal_profile.array(),
@@ -212,6 +216,12 @@ const appSettings = z.object({
     )
     .optional(),
   associations: z.record(z.string(), z.string()).optional(),
+  agentCommands: z
+    .record(
+      z.string(),
+      z.object({ program: z.string(), args: z.array(z.string()) }),
+    )
+    .optional(),
   hotkeys: z.record(z.string(), z.string()).optional(),
   colorTheme: z.enum(['system', 'light', 'dark']),
   terminalScreenReader: z.boolean(),
@@ -784,6 +794,11 @@ export async function saveWorkspaceState(
  */
 export function listProfiles(): Promise<TerminalProfile[]> {
   return request('session.profiles', {})
+}
+
+/** Locate installed programs on the connected engine without running them. */
+export function listAgents() {
+  return request('agent.list', {})
 }
 
 /** Lists the terminal sessions of the engine, in the order of their start. */

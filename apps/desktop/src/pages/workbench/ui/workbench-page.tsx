@@ -74,6 +74,7 @@ import { ExplorerView } from './explorer/explorer-view'
 import { SideBar } from './side-bar/side-bar'
 import { NameDialog } from './name-dialog/name-dialog'
 import { EnginesDialog } from './engines/engines-dialog'
+import { Agents } from './agents/agents'
 import { SourceControl } from './source-control/source-control'
 import { SearchView } from './search/search-view'
 import { focusTab } from './editor-area/focus-tab'
@@ -799,6 +800,24 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
               </Button>
             )}
           </EmptyState>
+        ))}
+      {view === 'agents' &&
+        (props.listAgents &&
+        props.settings &&
+        settings.data &&
+        (!engines || engineList.data) ? (
+          <Agents
+            key={engineList.data?.current ?? 'local'}
+            engine={engineList.data?.current ?? 'local'}
+            name={currentEngineName(engineList.data)}
+            list={props.listAgents}
+            source={props.settings}
+            settings={settings.data}
+          />
+        ) : (
+          <p role="status" className="px-3 py-2 text-ui text-muted-foreground">
+            Agent settings unavailable
+          </p>
         ))}
       {view === 'source-control' &&
         (props.git && gitTrees.length > 0 ? (

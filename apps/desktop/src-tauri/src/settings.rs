@@ -26,6 +26,12 @@ pub struct WorktreeApproval {
     pub path: String,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AgentCommand {
+    pub program: String,
+    pub args: Vec<String>,
+}
+
 /// The settings of the app. A setting that a file does not have takes its
 /// default.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -34,6 +40,7 @@ pub struct Settings {
     pub worktree_root: Option<String>,
     pub approved_worktrees: Vec<WorktreeApproval>,
     pub associations: std::collections::BTreeMap<String, String>,
+    pub agent_commands: std::collections::BTreeMap<String, AgentCommand>,
     pub hotkeys: std::collections::BTreeMap<String, String>,
     pub color_theme: ColorTheme,
     /// Whether the terminals keep a text for screen readers.
@@ -157,6 +164,14 @@ mod tests {
                 path: "/code/other".into(),
             }],
             associations: [("foo".to_owned(), "Rust".to_owned())].into(),
+            agent_commands: [(
+                "local:codex".into(),
+                super::AgentCommand {
+                    program: "/usr/bin/codex".into(),
+                    args: vec!["--no-daemon".into()],
+                },
+            )]
+            .into(),
             hotkeys: [("markdown-preview".to_owned(), "ctrl+shift+k".to_owned())].into(),
             color_theme: ColorTheme::Light,
             terminal_screen_reader: true,

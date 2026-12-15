@@ -6,6 +6,48 @@ use std::path::{Path, PathBuf};
 
 use vvorkflow_protocol::TerminalProfile;
 
+pub(crate) fn agents() -> Vec<vvorkflow_protocol::AgentProgram> {
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    let mut directories: Vec<_> = std::env::split_paths(&path)
+        .filter(|p| p.is_absolute())
+        .collect();
+    if let Some(home) = std::env::home_dir() {
+        directories.push(home.join(".local/bin"));
+        directories.push(home.join(".antigravity/antigravity/bin"));
+        #[cfg(windows)]
+        directories.push(home.join("AppData/Roaming/npm"));
+    }
+    #[cfg(unix)]
+    directories.extend([
+        PathBuf::from("/opt/homebrew/bin"),
+        PathBuf::from("/usr/local/bin"),
+    ]);
+    ["claude", "codex", "agy"]
+        .into_iter()
+        .map(|command| {
+            let path = directories.iter().find_map(|dir| find_agent(dir, command));
+            vvorkflow_protocol::AgentProgram {
+                command: command.into(),
+                path: path.and_then(|p| p.to_str().map(str::to_owned)),
+            }
+        })
+        .collect()
+}
+
+#[cfg(unix)]
+fn find_agent(dir: &Path, name: &str) -> Option<PathBuf> {
+    let candidate = dir.join(name);
+    executable_file(&candidate).map(|_| candidate)
+}
+
+#[cfg(windows)]
+fn find_agent(dir: &Path, name: &str) -> Option<PathBuf> {
+    ["exe", "cmd", "bat"]
+        .iter()
+        .map(|ext| dir.join(name).with_extension(ext))
+        .find(|p| p.is_file())
+}
+
 /// The profiles of this computer, read now. The shell that the operating
 /// system names for the user comes first, as the default profile; with no
 /// such shell, no profile is the default.

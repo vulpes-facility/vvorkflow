@@ -1,6 +1,10 @@
 import { z } from 'zod'
 
 export const protocol = z.object({
+  agent_program: z.object({
+    command: z.string(),
+    path: z.union([z.string(), z.null()]).optional(),
+  }),
   attribution: z.object({
     author: z.string(),
     branch: z.string(),
@@ -413,6 +417,7 @@ export const protocol = z.object({
   hello: z
     .object({ protocol: z.number().int().gte(0) })
     .describe('Starts a connection with the protocol version of the client.'),
+  list_agents: z.record(z.string(), z.any()),
   list_directory: z
     .object({
       path: z
@@ -1018,6 +1023,12 @@ export const protocol = z.object({
           .describe(
             'Answers each [`TerminalProfile`] of the engine, with the default\nprofile first when the operating system names one.',
           ),
+        z
+          .object({
+            method: z.literal('agent.list'),
+            params: z.record(z.string(), z.any()),
+          })
+          .describe('Locate supported agent programs without starting them.'),
         z
           .object({
             method: z.literal('session.attach'),

@@ -323,6 +323,21 @@ export const Files: Story = {
 export const Search: Story = { ...Files }
 
 export const QuickOpen: Story = { ...Files }
+export const Agents: Story = {
+  ...Files,
+  args: {
+    ...Files.args,
+    listAgents: async () => [
+      { command: 'claude', path: '/usr/local/bin/claude' },
+      { command: 'codex', path: '/Users/dev/.local/bin/codex' },
+      { command: 'agy', path: null },
+    ],
+  },
+}
+export const AgentsLight: Story = {
+  ...Agents,
+  globals: { colorScheme: 'light' },
+}
 export const SourceControl: Story = {
   ...Files,
   args: { ...Files.args, git: sampleGit() },

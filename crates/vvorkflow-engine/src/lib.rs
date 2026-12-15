@@ -269,6 +269,7 @@ impl Engine {
             | Request::CreateSession(CreateSession { worktree: None, .. })
             | Request::ListSessions(_)
             | Request::ListProfiles(_)
+            | Request::ListAgents(_)
             | Request::AttachSession(_)
             | Request::DetachSession(_)
             | Request::WriteSession(_)
@@ -325,6 +326,7 @@ impl Engine {
             Request::ReadStatus(read) => Response::Status(self.read_status(read)?),
             Request::CreateSession(create) => Response::Session(self.create_session(create)?),
             Request::ListSessions(list) => Response::Sessions(self.list_sessions(list)),
+            Request::ListAgents(_) => Response::Agents(profiles::agents()),
             Request::ListProfiles(list) => Response::Profiles(self.list_profiles(list)),
             Request::KillSession(kill) => {
                 self.kill_session(kill)?;

@@ -97,6 +97,8 @@ export interface WorkbenchPageProps {
    * with the engine that the app uses, which opens the connection manager.
    */
   engines?: EngineSource
+  /** Detect programs on the connected engine without launching them. */
+  listAgents?: typeof import('@/shared/api').listAgents
   /**
    * The settings of the app. With it, `mod+,` and the Settings button open
    * the Settings tab, and the terminals follow their screen reader mode.

@@ -887,6 +887,14 @@ The engine MUST check the worktree boundary and the expected file revision indep
    The shortcuts stay with the web UI, and the menus show them.\
    The edit items act on the element of the focus: Paste reads the clipboard through the Clipboard API, which the app core allows only for the webview `main`.
 
+### Agents
+
+Opening the Agents view or selecting Refresh calls `agent.list` on the connected engine.\
+The engine checks absolute folders from PATH and common installation folders for `claude`, `codex` and `agy`.\
+It does not start a shell or run an agent to detect it.\
+The app keeps an optional program and an argument list for each engine and agent in the app settings.\
+A project file cannot change these commands.
+
 ### Settings
 
 1. The settings come from three layers: the app, the workspace, and the project ([Decisions](core-values.md#decisions)).\
@@ -1058,14 +1066,14 @@ and [GitLens history navigation](https://help.gitkraken.com/gitlens/gitlens-star
 | M24 Linked worktrees   | Detect linked checkouts, group approved paths in Explorer and keep nested checkouts separate in Search and file watches.                                      | Done    |
 | M25 Workspace mail     | Deliver messages between active Claude Code, Codex and Antigravity runs in one workspace on one engine.                                                       | Done    |
 | M26 Settings layout    | Group settings by category, search across categories and show which terminal profile each layer inherits.                                                     | Done    |
-| M27 Agents tab         | Find Claude Code, Codex and Antigravity on the active engine and configure their executable paths and start commands.                                         | Next    |
-| M28 Agent files        | Find and edit agent instructions and configuration files in the active workspace.                                                                             | Planned |
-| M29 Agent plugins      | Register ordinary terminal launches with workspace mail through plugins, a shared skill and the CLI.                                                                                     | Planned |
-| M30 Cross-engine mail  | Deliver messages between registered runs on different engines within an authorized workspace.                                                                 | Planned |
+| M27 Agents tab         | Find Claude Code, Codex and Antigravity on the active engine and configure their executable paths and start commands.                                         | Done    |
+| M28 Agent files        | Find and edit agent instructions and configuration files in the active workspace.                                                                             | Next    |
+| M29 Agent plugins      | Register ordinary terminal launches with workspace mail through plugins, a shared skill and the CLI.                                                          | Planned |
+| M30 Cross-engine mail  | Exchange mail between explicitly linked workspaces on different engines, including macOS and Windows.                                                         | Planned |
 
 ### Settings and agent requirements
 
-M26 is complete on the development branch and awaits release.\
+M26 and M27 are complete on the development branch and await release.\
 Version 0.8.0 includes [workspace mail](#workspace-mail) through the CLI (M25).\
 It does not include the Agents tab.
 
@@ -1083,8 +1091,10 @@ It does not include the Agents tab.
   Ending the run or its terminal MUST remove the registration.\
   Launch from the Agents tab is optional.\
   The existing `msg run` command MUST remain available.
-- **M30** The engines MUST verify that both runs belong to the same authorized workspace before they exchange mail.\
-  A matching workspace name alone MUST NOT grant access.\
+- **M30** The user MUST explicitly link two different workspaces on different engines before their agents can exchange mail.\
+  For example, an agent in a macOS workspace can send mail to the linked Windows workspace for testing.\
+  Matching workspace names, paths or Git remotes MUST NOT grant access.\
+  Removing the link MUST prevent further deliveries.\
   Delivery MUST preserve run IDs, retry keys, acknowledgments and event notifications.\
   A retry MUST NOT redirect a message to a replacement run.
 

@@ -122,6 +122,13 @@ The shell follows value 5 of the [core values](../core-values.md).
 3. The terminal profile has a row for each available layer.\
    If the workspace or a project has no available profile of its own, its row shows which profile a new terminal will use and where it comes from.
 
+## Agents
+
+The Agents view shows the current engine and one row per supported program.\
+Each row shows the program path or its detection status.\
+Configure opens a dialog with the executable and one argument per line.\
+Cancel and Escape MUST discard edits without changing the saved command.
+
 ## Explorer
 
 The Explorer follows value 4 of the [core values](../core-values.md).
