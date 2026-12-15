@@ -5237,6 +5237,7 @@ dependencies = [
  "indexmap 2.14.2",
  "toml_datetime",
  "toml_parser",
+ "toml_writer",
  "winnow",
 ]
 
@@ -5626,7 +5627,7 @@ dependencies = [
  "tokio",
  "tokio-rustls",
  "tokio-tungstenite",
- "toml",
+ "toml_edit",
  "uuid",
  "vvorkflow-engine",
  "vvorkflow-protocol",
