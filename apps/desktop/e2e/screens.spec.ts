@@ -288,9 +288,6 @@ for (const id of screens) {
           .fill('100.64.0.8:7879')
       }
       if (id.includes('engines-receive')) {
-        await page
-          .getByRole('switch', { name: 'Allow external connections' })
-          .click()
         await page.getByRole('button', { name: 'Allow pairing' }).click()
         await page.getByText('8501 1934').waitFor()
       }

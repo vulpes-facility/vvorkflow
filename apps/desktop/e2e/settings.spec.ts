@@ -261,13 +261,13 @@ test('the compact settings picker works at 320 pixels', async ({ page }) => {
   expect(overflow).toEqual([])
 })
 
-test('external access starts off, pairs only with mail, changes permissions and revokes', async ({
+test('peer connections start off, grant only selected permissions and can be revoked', async ({
   page,
 }) => {
   await page.goto(story('settings-tab'))
   await page.getByRole('button', { name: 'Settings', exact: true }).click()
   await expect(
-    page.getByRole('switch', { name: 'Allow external connections' }),
+    page.getByRole('switch', { name: 'Remote connections' }),
   ).toHaveCount(0)
   await page
     .getByRole('navigation', { name: 'Settings categories' })
@@ -275,20 +275,19 @@ test('external access starts off, pairs only with mail, changes permissions and 
     .click()
   await page.getByRole('button', { name: 'Manage engines' }).click()
   const dialog = page.getByRole('dialog', { name: 'Engines' })
-  const group = dialog.getByRole('region', { name: 'External connections' })
+  const group = dialog.getByRole('region', { name: 'Peer connections' })
   await expect(
     group.getByRole('button', { name: 'Allow pairing' }),
-  ).toBeDisabled()
-  const toggle = group.getByRole('switch', {
-    name: 'Allow external connections',
-  })
+  ).toHaveCount(0)
+  const toggle = group.getByRole('switch', { name: 'Remote connections' })
   await expect(toggle).not.toBeChecked()
+  await toggle.click()
   const network = group.getByLabel('Local IP address and port')
   await network.selectOption('')
   await group.getByLabel('Custom IP address and port').fill('100.64.0.7:7890')
   await network.selectOption('100.64.0.2:7879')
   await expect(group.getByLabel('Custom IP address and port')).toHaveCount(0)
-  await toggle.click()
+  await group.getByRole('button', { name: 'Turn on' }).click()
   await expect(group.getByLabel('Connection address')).toHaveValue(
     'wss://100.64.0.2:7879',
   )
@@ -297,16 +296,21 @@ test('external access starts off, pairs only with mail, changes permissions and 
   await expect(
     dialog.getByRole('button', { name: 'Pair a device' }),
   ).toHaveCount(0)
-  await expect(group.getByLabel('Agent mail')).toBeChecked()
+  await expect(group.getByLabel('Agent mail')).not.toBeChecked()
+  await group.getByLabel('Agent mail').check()
   await expect(group.getByLabel('Run terminals')).not.toBeChecked()
   await group.getByRole('button', { name: 'Codes match' }).click()
-  await group.getByRole('button', { name: 'Manage' }).click()
-  await group.getByLabel('Read files').check()
-  await group.getByRole('button', { name: 'Save permissions' }).click()
-  await expect(group.getByText('Agent mail, Read files')).toBeVisible()
+  await dialog.getByRole('button', { name: 'Manage permissions' }).click()
+  await dialog.getByLabel('Read files').check()
+  await dialog.getByRole('button', { name: 'Save permissions' }).click()
+  await expect(dialog.getByText('Agent mail, Read files')).toBeVisible()
   await toggle.click()
   await expect(toggle).not.toBeChecked()
-  await group.getByRole('button', { name: 'Manage' }).click()
-  await group.getByRole('button', { name: 'Revoke access' }).click()
-  await expect(group.getByText('100.64.0.8')).toHaveCount(0)
+  await expect(
+    dialog.getByRole('button', { name: 'Manage permissions' }),
+  ).toHaveCount(0)
+  await toggle.click()
+  await dialog.getByRole('button', { name: 'Remove 100.64.0.8' }).click()
+  await dialog.getByRole('button', { name: 'Forget device' }).click()
+  await expect(dialog.getByText('100.64.0.8')).toHaveCount(0)
 })

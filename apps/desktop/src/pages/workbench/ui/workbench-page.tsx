@@ -9,7 +9,7 @@ import type {
   IDockviewPanel,
   IDockviewPanelProps,
 } from 'dockview-react'
-import { useQuery } from '@tanstack/react-query'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
 import {
   Download,
   FolderOpen,
@@ -196,6 +196,15 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
   const [newProjectOpen, setNewProjectOpen] = useState(false)
   const [enginesOpen, setEnginesOpen] = useState(false)
   const { engines } = props
+  const queryCache = useQueryClient()
+  useEffect(
+    () =>
+      engines?.access?.subscribe?.(() => {
+        void queryCache.invalidateQueries({ queryKey: ['engines'] })
+        void queryCache.invalidateQueries({ queryKey: ['local-access'] })
+      }),
+    [engines, queryCache],
+  )
   const engineList = useQuery({
     queryKey: ['engines'],
     queryFn: () => engines!.list(),

@@ -429,7 +429,7 @@ export const SettingsTab: Story = {
   args: { onOpenSettings: undefined },
   render: function Render(args) {
     const [settings] = useState(() => sampleSettings())
-    const [engines] = useState(() => sampleEngines())
+    const [engines] = useState(() => sampleEngines(sampleEngineList, false))
     return <SampleWorkbench {...args} settings={settings} engines={engines} />
   },
 }

@@ -2,36 +2,50 @@ import { useQueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
 import type { AccessState, DeviceAccess, Permission } from '@/shared/api'
 import { Button, Input } from '@/shared/ui'
-import { Grants, Pairing, PermissionNames } from './pairing'
+import { Grants, Pairing } from './pairing'
 
 const key = ['local-access']
+
+/** Keep the listener, outgoing links and device controls under one switch. */
 export function AccessSettings({
   access,
   data,
   disabled,
   onBusy,
   onPairing,
+  onConnect,
 }: {
   access: DeviceAccess
   data: AccessState
   disabled: boolean
   onBusy: (busy: boolean) => void
   onPairing: (active: boolean) => void
+  onConnect: () => void
 }) {
   const cache = useQueryClient()
   const [pairing, setPairing] = useState(false)
   const [draft, setDraft] = useState<string>()
+  const [custom, setCustom] = useState(false)
   const [saving, setSaving] = useState(false)
   const [problem, setProblem] = useState<string>()
-  const [edit, setEdit] = useState<{ id: string; permissions: Permission[] }>()
-  async function change(action: Parameters<DeviceAccess['change']>[0]) {
+  const address = data.address
+  const editing = draft !== undefined
+  const busy = saving || pairing || disabled || !data.managed || !data.peers
+  const chooseAddress = () => {
+    const initial = address ?? data.preferredAddress ?? data.addresses[0] ?? ''
+    setCustom(!data.addresses.includes(initial))
+    setDraft(initial)
+    setProblem(undefined)
+  }
+  async function bind(next: string | null) {
     setProblem(undefined)
     setSaving(true)
     onBusy(true)
     try {
-      const saved = await access.change(action)
+      const saved = await access.change({ action: 'bind', address: next })
       cache.setQueryData<AccessState>(key, saved)
-      setEdit(undefined)
+      void cache.invalidateQueries({ queryKey: ['engines'] })
+      setDraft(undefined)
     } catch (reason) {
       setProblem(String(reason))
     } finally {
@@ -39,119 +53,142 @@ export function AccessSettings({
       onBusy(false)
     }
   }
-  const [custom, setCustom] = useState(false)
-  const address = data.address ?? draft ?? data.addresses[0] ?? ''
-  const customAddress = custom || !data.addresses.includes(address)
-  const busy = saving || pairing || disabled || !data.managed
   return (
     <div className="grid min-w-0 gap-3">
       {!pairing && (
-        <>
-          <div className="flex flex-wrap items-center justify-between gap-x-5 gap-y-2">
-            <label className="flex min-h-8 items-center gap-2 text-ui">
-              <input
-                className="size-6 accent-primary"
-                type="checkbox"
-                role="switch"
-                checked={!!data.address}
-                disabled={busy || !address.trim() || !!edit}
-                onChange={(event) =>
-                  void change({
-                    action: 'bind',
-                    address: event.target.checked ? address.trim() : null,
-                  })
-                }
-              />
-              Allow external connections
-            </label>
-            {data.managed && !data.address && (
-              <Button type="button" size="sm" variant="secondary" disabled>
-                Allow pairing
-              </Button>
-            )}
-            {!data.managed && (
-              <span className="text-xs text-muted-foreground">
-                Managed outside the app
-              </span>
-            )}
-          </div>
-          <p className="text-xs text-muted-foreground">
-            {data.address
-              ? 'The local engine stays on while access is enabled. Allow pairing for two minutes to receive a request.'
-              : 'Choose a private network address, then enable external connections to allow pairing.'}
-          </p>
-        </>
-      )}
-      {data.address ? (
-        <div className="grid min-w-0 gap-2">
-          <span className="text-xs text-muted-foreground">
-            Address for the other device
-          </span>
-          <Input
-            aria-label="Connection address"
-            readOnly
-            value={'wss://' + data.address}
-            onFocus={(event) => event.currentTarget.select()}
-            onClick={(event) => event.currentTarget.select()}
-          />
-          {data.managed && (
-            <Pairing
-              key={data.address}
-              access={access}
-              target={null}
-              disabled={busy || !!edit}
-              onBusy={(value) => {
-                setPairing(value)
-                onPairing(value)
+        <div className="grid min-w-0 gap-1">
+          <label className="flex min-h-8 items-center justify-between gap-3 text-ui font-medium">
+            Remote connections
+            <input
+              className="size-6 shrink-0 accent-primary"
+              type="checkbox"
+              role="switch"
+              checked={!!address}
+              disabled={busy || editing}
+              onChange={() => {
+                if (address) void bind(null)
+                else if (
+                  data.preferredAddress &&
+                  data.addresses.includes(data.preferredAddress)
+                )
+                  void bind(data.preferredAddress)
+                else chooseAddress()
               }}
             />
+          </label>
+          <p className="text-xs text-muted-foreground">
+            {!data.peers
+              ? 'Restart the local engine with the updated version to manage peer connections.'
+              : !data.managed
+                ? 'Managed outside the app'
+                : address
+                  ? 'Turning this off disconnects peers in all windows. Saved devices stay paired.'
+                  : 'Connect to other devices and let them connect to this one.'}
+          </p>
+        </div>
+      )}
+      {editing ? (
+        <div className="grid min-w-0 gap-2">
+          {data.addresses.length > 0 && (
+            <label className="grid min-w-0 gap-1 text-xs">
+              Local IP address and port
+              <select
+                className="h-8 w-full min-w-0 rounded-md border border-input bg-popover px-2 text-ui text-foreground focus-visible:outline-ring"
+                value={custom ? '' : draft}
+                disabled={busy}
+                onChange={(event) => {
+                  setCustom(!event.target.value)
+                  setDraft(event.target.value)
+                }}
+              >
+                {data.addresses.map((item) => (
+                  <option key={item} value={item}>
+                    {item}
+                  </option>
+                ))}
+                <option value="">Custom address…</option>
+              </select>
+            </label>
           )}
+          {custom && (
+            <label className="grid min-w-0 gap-1 text-xs">
+              Custom IP address and port
+              <Input
+                spellCheck={false}
+                value={draft}
+                placeholder="100.64.0.2:7879"
+                onChange={(e) => setDraft(e.target.value)}
+                disabled={busy}
+              />
+            </label>
+          )}
+          <p className="text-xs text-muted-foreground">
+            Choose a private network such as Tailscale. The engine stays on
+            while remote connections are enabled.
+          </p>
+          <div className="flex flex-wrap justify-end gap-2">
+            <Button
+              size="sm"
+              variant="ghost"
+              disabled={saving}
+              onClick={() => {
+                setProblem(undefined)
+                setDraft(undefined)
+              }}
+            >
+              Cancel
+            </Button>
+            <Button
+              size="sm"
+              disabled={busy || !draft.trim()}
+              onClick={() => void bind(draft.trim())}
+            >
+              {address ? 'Save address' : 'Turn on'}
+            </Button>
+          </div>
         </div>
       ) : (
-        data.managed && (
-          <div className="grid gap-2">
-            {data.addresses.length > 0 && (
-              <label className="grid min-w-0 gap-1 text-xs">
-                Local IP address and port
-                <select
-                  className="h-8 w-full min-w-0 rounded-md border border-input bg-popover px-2 text-ui text-foreground focus-visible:outline-ring"
-                  value={customAddress ? '' : address}
+        address &&
+        data.peers && (
+          <div className="grid min-w-0 gap-2">
+            <label className="grid min-w-0 gap-1 text-xs text-muted-foreground">
+              This device
+              <Input
+                aria-label="Connection address"
+                readOnly
+                value={'wss://' + address}
+                onFocus={(event) => event.currentTarget.select()}
+                onClick={(event) => event.currentTarget.select()}
+              />
+            </label>
+            {data.managed && (
+              <div className="flex min-w-0 flex-wrap items-center gap-2">
+                {!pairing && (
+                  <Button size="sm" disabled={busy} onClick={onConnect}>
+                    Pair a device
+                  </Button>
+                )}
+                <Pairing
+                  key={address}
+                  access={access}
+                  target={null}
                   disabled={busy}
-                  onChange={(event) => {
-                    setCustom(!event.target.value)
-                    setDraft(event.target.value || address)
+                  onBusy={(value) => {
+                    setPairing(value)
+                    onPairing(value)
                   }}
-                >
-                  {data.addresses.map((item) => (
-                    <option key={item} value={item}>
-                      {item}
-                    </option>
-                  ))}
-                  <option value="">Custom address…</option>
-                </select>
-              </label>
-            )}
-            {customAddress && (
-              <label className="grid min-w-0 gap-1 text-xs">
-                Custom IP address and port
-                <Input
-                  spellCheck={false}
-                  value={address}
-                  placeholder="100.64.0.2:7879"
-                  onChange={(e) => setDraft(e.target.value)}
-                  disabled={busy}
                 />
-              </label>
-            )}
-            {data.problem && (
-              <Button
-                size="sm"
-                type="button"
-                variant="outline"
-                onClick={() => void change({ action: 'bind', address: null })}
-              >
-                Clear saved address
-              </Button>
+                {!pairing && (
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    disabled={busy}
+                    onClick={chooseAddress}
+                  >
+                    Edit address
+                  </Button>
+                )}
+              </div>
             )}
           </div>
         )
@@ -161,91 +198,77 @@ export function AccessSettings({
           {problem ?? data.problem}
         </p>
       )}
-      {!pairing && data.devices.length > 0 && (
-        <ul aria-label="Paired devices" className="grid min-w-0 gap-2">
-          {data.devices.map((device) => (
-            <li
-              className="grid min-w-0 gap-2 border-t border-hairline pt-2"
-              key={device.id}
-            >
-              <div className="flex flex-wrap items-center gap-2">
-                <div className="grid min-w-0 flex-1 gap-1">
-                  <span className="text-ui font-medium wrap-anywhere">
-                    {device.name || 'Paired device'}
-                  </span>
-                  <span className="text-xs wrap-anywhere text-muted-foreground">
-                    <PermissionNames value={device.permissions} />
-                  </span>
-                  <code
-                    className="text-xs wrap-anywhere text-muted-foreground"
-                    title={device.id}
-                  >
-                    SHA-256 {device.id.slice(0, 16)}
-                  </code>
-                </div>
-                {edit?.id !== device.id && (
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant="outline"
-                    disabled={busy}
-                    onClick={() => setEdit(device)}
-                  >
-                    Manage
-                  </Button>
-                )}
-              </div>
-              {edit?.id === device.id && (
-                <>
-                  <Grants
-                    value={edit.permissions}
-                    disabled={busy}
-                    change={(permissions) => setEdit({ ...edit, permissions })}
-                  />
-                  <p className="text-xs text-muted-foreground">
-                    Changes disconnect this device. Its terminal sessions stay
-                    on the engine.
-                  </p>
-                  <div className="flex flex-wrap gap-2">
-                    <Button
-                      type="button"
-                      size="sm"
-                      disabled={busy || edit.permissions.length === 0}
-                      onClick={() => void change({ action: 'update', ...edit })}
-                    >
-                      Save permissions
-                    </Button>
-                    <Button
-                      type="button"
-                      size="sm"
-                      variant="outline"
-                      disabled={busy}
-                      onClick={() => setEdit(undefined)}
-                    >
-                      Cancel
-                    </Button>
-                    <Button
-                      type="button"
-                      size="sm"
-                      variant="outline"
-                      disabled={busy}
-                      onClick={() =>
-                        void change({
-                          action: 'update',
-                          id: device.id,
-                          permissions: [],
-                        })
-                      }
-                    >
-                      Revoke access
-                    </Button>
-                  </div>
-                </>
-              )}
-            </li>
-          ))}
-        </ul>
+      {data.problem && !address && !editing && data.managed && (
+        <Button
+          size="sm"
+          variant="outline"
+          disabled={busy}
+          onClick={() => void bind(null)}
+        >
+          Keep connections off
+        </Button>
       )}
+    </div>
+  )
+}
+
+export function PeerPermissions({
+  access,
+  device,
+  onClose,
+  onBusy,
+}: {
+  access: DeviceAccess
+  device: AccessState['devices'][number]
+  onClose: () => void
+  onBusy: (busy: boolean) => void
+}) {
+  const [grants, setGrants] = useState<Permission[]>(device.permissions)
+  const [saving, setSaving] = useState(false)
+  const [error, setError] = useState<string>()
+  const cache = useQueryClient()
+  async function save() {
+    setSaving(true)
+    onBusy(true)
+    setError(undefined)
+    try {
+      const next = await access.change({
+        action: 'update',
+        id: device.id,
+        permissions: grants,
+      })
+      cache.setQueryData(key, next)
+      onClose()
+    } catch (reason) {
+      setError(String(reason))
+    } finally {
+      setSaving(false)
+      onBusy(false)
+    }
+  }
+  return (
+    <div className="grid min-w-0 gap-2 rounded-md bg-secondary p-3">
+      <Grants value={grants} change={setGrants} disabled={saving} />
+      <span className="text-xs wrap-anywhere text-muted-foreground">
+        SHA-256 {device.id}
+      </span>
+      {error && (
+        <p role="alert" className="text-xs wrap-anywhere text-destructive">
+          {error}
+        </p>
+      )}
+      <div className="flex flex-wrap justify-end gap-2">
+        <Button size="sm" variant="ghost" disabled={saving} onClick={onClose}>
+          Cancel
+        </Button>
+        <Button
+          size="sm"
+          disabled={saving || (!device.address && !grants.length)}
+          onClick={() => void save()}
+        >
+          Save permissions
+        </Button>
+      </div>
     </div>
   )
 }

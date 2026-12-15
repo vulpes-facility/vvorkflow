@@ -365,7 +365,7 @@ export function SettingsView({
         access: onManageEngines
           ? {
               label: 'Engine connections',
-              hint: 'Pair devices, allow external connections and manage permissions.',
+              hint: 'Turn remote connections on or off and choose what to share with each device.',
               terms:
                 'remote access IP port certificates pairing permissions devices',
               control: (

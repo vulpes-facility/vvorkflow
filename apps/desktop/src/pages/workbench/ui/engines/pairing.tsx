@@ -16,6 +16,7 @@ const choices: [Permission, string][] = [
   ['admin', 'View mail and stop the engine'],
 ]
 export function PermissionNames({ value }: { value: Permission[] }) {
+  if (!value.length) return 'Nothing shared'
   return choices
     .filter(([permission]) => value.includes(permission))
     .map(([, label]) => label)
@@ -34,7 +35,7 @@ export function Grants({
   return (
     <fieldset disabled={disabled} className="grid min-w-0 gap-1">
       <legend className="mb-1 text-xs font-medium">
-        Access on this computer
+        Share from this device
       </legend>
       <div className="flex flex-wrap gap-x-4 gap-y-1">
         {choices.map(([permission, label]) => (
@@ -58,6 +59,9 @@ export function Grants({
           </label>
         ))}
       </div>
+      <p className="text-xs text-muted-foreground">
+        The other device chooses what to share with you.
+      </p>
       {value.includes('terminal') && (
         <p className="text-xs font-medium">
           Terminal access lets this device run commands with your account,
@@ -84,7 +88,7 @@ export function Pairing({
 }) {
   const [busy, setBusy] = useState(false)
   const [prompt, setPrompt] = useState<PairPrompt>()
-  const [grants, setGrants] = useState<Permission[]>(['mail'])
+  const [grants, setGrants] = useState<Permission[]>([])
   const [confirmed, setConfirmed] = useState(false)
   const [problem, setProblem] = useState<string>()
   const [paired, setPaired] = useState(false)
@@ -96,7 +100,7 @@ export function Pairing({
     onBusy?.(false)
     setPrompt(undefined)
     setConfirmed(false)
-    setGrants(['mail'])
+    setGrants([])
   }
   function cancel() {
     const id = active.current
@@ -116,8 +120,8 @@ export function Pairing({
         if (active.current === id) setPrompt(info)
       })
       .then(() => {
-        if (!target)
-          void cache.invalidateQueries({ queryKey: ['local-access'] })
+        void cache.invalidateQueries({ queryKey: ['local-access'] })
+        void cache.invalidateQueries({ queryKey: ['engines'] })
         if (active.current === id) {
           setPaired(true)
           onPaired?.()
@@ -140,7 +144,7 @@ export function Pairing({
   )
   async function approve() {
     const id = active.current
-    if (!id || !prompt || confirmed || grants.length === 0) return
+    if (!id || !prompt || confirmed) return
     setConfirmed(true)
     try {
       await access.decide(id, grants)
@@ -196,17 +200,12 @@ export function Pairing({
               </p>
             )}
           </div>
-          {prompt && !target && (
+          {prompt && (
             <Grants value={grants} change={setGrants} disabled={confirmed} />
           )}
           <div className="flex flex-wrap items-center gap-2">
             {prompt && !confirmed && (
-              <Button
-                size="sm"
-                type="button"
-                disabled={!grants.length}
-                onClick={() => void approve()}
-              >
+              <Button size="sm" type="button" onClick={() => void approve()}>
                 Codes match
               </Button>
             )}

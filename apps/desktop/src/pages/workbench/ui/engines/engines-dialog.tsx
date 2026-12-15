@@ -3,7 +3,6 @@ import {
   ChevronDown,
   ChevronUp,
   Laptop,
-  Plus,
   RefreshCw,
   Server,
   Trash2,
@@ -19,7 +18,8 @@ import {
   IconButton,
 } from '@/shared/ui'
 import { CloseGuardContext } from '../../model/close-guard'
-import { AccessSettings } from './access-settings'
+import { AccessSettings, PeerPermissions } from './access-settings'
+import { PermissionNames } from './pairing'
 import { AddEngine, type Method } from './add-engine'
 import type { EngineSource } from '../../model/engines'
 import type { AccessState } from '@/shared/api'
@@ -76,9 +76,10 @@ function Manager({
   const [advanced, setAdvanced] = useState(!access)
   const [problem, setProblem] = useState<string>()
   const [busy, setBusy] = useState(false)
+  const [editing, setEditing] = useState<string>()
   const [receiving, setReceiving] = useState(false)
   const [confirm, setConfirm] = useState<{
-    action: 'use' | 'remove'
+    action: 'use' | 'remove' | 'forget'
     id: string | null
   }>()
   const [notice, setNotice] = useState<string>()
@@ -96,7 +97,9 @@ function Manager({
         if (guard && !(await guard.confirmAll())) return
         await source.pick(confirm.id)
       } else if (confirm.id !== null) {
-        await source.remove(confirm.id)
+        if (confirm.action === 'forget' && access)
+          await access.change({ action: 'forget', id: confirm.id.slice(5) })
+        else await source.remove(confirm.id)
         refresh()
       }
     } catch (error) {
@@ -107,7 +110,9 @@ function Manager({
       setNotice(undefined)
     }
   }
-  if (method)
+  const localState = local.isError ? undefined : local.data
+  const enabled = !access || !!(localState?.address && localState.peers)
+  if (method && enabled)
     return (
       <AddEngine
         method={method}
@@ -122,7 +127,8 @@ function Manager({
       />
     )
   const current = list.data?.current
-  const localState = local.isError ? undefined : local.data
+  const devices = localState?.devices ?? []
+  const known = list.data?.engines ?? []
   const rows = [
     {
       id: null,
@@ -133,7 +139,16 @@ function Manager({
           ? 'Running on this computer'
           : 'This computer',
     },
-    ...(list.data?.engines ?? []),
+    ...(enabled ? known : []),
+    ...(enabled
+      ? devices
+          .filter((device) => !known.some((e) => e.id === 'peer-' + device.id))
+          .map((device) => ({
+            id: 'peer-' + device.id,
+            name: device.name || 'Paired device',
+            address: device.address ? 'wss://' + device.address : '',
+          }))
+      : []),
   ]
   const status = localState?.mail
   function start(method: Method) {
@@ -149,14 +164,55 @@ function Manager({
         <DialogDescription>
           {receiving
             ? 'Review the request to pair with this computer.'
-            : 'Pair devices for agent mail while keeping your current workbench.'}
+            : 'Choose the engine for this window and what to share with each device.'}
         </DialogDescription>
       </DialogHeader>
+      {access && (
+        <section
+          aria-label="Peer connections"
+          className="grid min-w-0 gap-3 border-b border-hairline pb-3"
+        >
+          {local.isLoading && <p role="status">Checking local engine…</p>}
+          {local.error ? (
+            <div className="grid justify-items-start gap-2">
+              <p
+                role="alert"
+                className="text-xs wrap-anywhere text-destructive"
+              >
+                {message(local.error)}
+              </p>
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={() => void local.refetch()}
+              >
+                Retry
+              </Button>
+            </div>
+          ) : (
+            localState && (
+              <AccessSettings
+                access={access}
+                data={localState}
+                disabled={busy || !!confirm || !!editing || local.isFetching}
+                onBusy={setBusy}
+                onPairing={setReceiving}
+                onConnect={() => start('pair')}
+              />
+            )
+          )}
+        </section>
+      )}
+      {!receiving && current && !enabled && (
+        <p role="status" className="text-xs">
+          This window is disconnected. Switch to the local engine to continue.
+        </p>
+      )}
       {!receiving && (
         <section className="grid min-w-0 gap-2" aria-label="Engine connections">
           <div className="flex items-center justify-between gap-2">
             <h3 className="text-xs font-medium text-muted-foreground">
-              Workbench and mail
+              {enabled ? 'Devices' : 'This window'}
             </h3>
             <IconButton
               icon={RefreshCw}
@@ -182,6 +238,8 @@ function Manager({
                 const localVersion =
                   engine.id === null ? localState?.version : undefined
                 const release = (selected ? version : undefined) ?? localVersion
+                const device = devices.find((d) => engine.id === 'peer-' + d.id)
+                const incomingOnly = !!device && !device.address
                 const isConfirming = confirm?.id === engine.id
                 return (
                   <li
@@ -208,48 +266,84 @@ function Manager({
                         <span className="text-xs wrap-anywhere text-muted-foreground">
                           {engine.address}
                         </span>
-                        {engine.id !== null && (
-                          <span className="text-xs text-muted-foreground">
-                            {local.isFetching
-                              ? 'Checking mail…'
-                              : mailStatus(status, engine.address)}
+                        {device && (
+                          <span className="text-xs wrap-anywhere text-muted-foreground">
+                            <PermissionNames value={device.permissions} />
                           </span>
                         )}
+                        {engine.id !== null &&
+                          (!device || device.permissions.includes('mail')) && (
+                            <span className="text-xs text-muted-foreground">
+                              {local.isFetching
+                                ? 'Checking mail…'
+                                : mailStatus(status, engine.address)}
+                            </span>
+                          )}
                       </div>
                       {selected ? (
                         <span className="text-xs font-medium">In use</span>
                       ) : (
-                        <div className="flex items-center gap-1">
-                          <Button
-                            size="sm"
-                            variant="outline"
-                            aria-label={`Switch to ${engine.name}`}
-                            disabled={blocked}
-                            onClick={() =>
-                              setConfirm({ action: 'use', id: engine.id })
-                            }
-                          >
-                            Switch
-                          </Button>
+                        <div className="flex flex-wrap items-center gap-1">
+                          {!incomingOnly && (
+                            <Button
+                              size="sm"
+                              variant="outline"
+                              aria-label={`Switch to ${engine.name}`}
+                              disabled={blocked || !!editing}
+                              onClick={() =>
+                                setConfirm({ action: 'use', id: engine.id })
+                              }
+                            >
+                              Switch
+                            </Button>
+                          )}
                           {engine.id !== null && (
                             <IconButton
                               icon={Trash2}
                               label={`Remove ${engine.name}`}
-                              disabled={blocked}
+                              disabled={blocked || !!editing}
                               onClick={() =>
-                                setConfirm({ action: 'remove', id: engine.id })
+                                setConfirm({
+                                  action: device ? 'forget' : 'remove',
+                                  id: engine.id,
+                                })
                               }
                             />
                           )}
                         </div>
                       )}
                     </div>
+                    {device &&
+                      access &&
+                      localState?.managed &&
+                      !isConfirming &&
+                      (editing === device.id ? (
+                        <PeerPermissions
+                          access={access}
+                          device={device}
+                          onBusy={setBusy}
+                          onClose={() => setEditing(undefined)}
+                        />
+                      ) : (
+                        <div>
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            disabled={blocked || !!confirm || !!editing}
+                            onClick={() => setEditing(device.id)}
+                          >
+                            Manage permissions
+                          </Button>
+                        </div>
+                      ))}
                     {isConfirming && (
                       <div className="grid gap-2 rounded-md bg-secondary p-3">
                         <p className="text-xs wrap-anywhere">
                           {confirm.action === 'use'
-                            ? `Switch the workbench to ${engine.name} and restart the app? Mail alone does not require switching.`
-                            : `Remove ${engine.name} and its saved credential from this computer?`}
+                            ? `Use ${engine.name} in this window? Other windows stay connected.`
+                            : confirm.action === 'forget'
+                              ? `Forget ${engine.name} and revoke its access to this device?`
+                              : `Remove ${engine.name} and its saved credential from this computer?`}
                         </p>
                         <div className="flex flex-wrap justify-end gap-2">
                           <Button
@@ -262,12 +356,14 @@ function Manager({
                           </Button>
                           <Button
                             size="sm"
-                            disabled={blocked}
+                            disabled={blocked || !!editing}
                             onClick={() => void apply()}
                           >
                             {confirm.action === 'use'
-                              ? 'Switch and restart'
-                              : 'Remove engine'}
+                              ? 'Switch window'
+                              : confirm.action === 'forget'
+                                ? 'Forget device'
+                                : 'Remove engine'}
                           </Button>
                         </div>
                       </div>
@@ -277,7 +373,7 @@ function Manager({
               })}
             </ul>
           )}
-          {status && !status.active && rows.length > 1 && (
+          {enabled && status && !status.active && rows.length > 1 && (
             <p className="text-xs text-muted-foreground">
               Mail connects when a local agent registers.
             </p>
@@ -292,38 +388,30 @@ function Manager({
               {notice}
             </p>
           )}
-          <div className="flex flex-wrap items-center gap-2">
-            {access && (
+          {enabled && (
+            <div className="flex flex-wrap items-center gap-2">
               <Button
                 size="sm"
-                disabled={blocked}
-                onClick={() => start('pair')}
+                variant="ghost"
+                aria-expanded={advanced}
+                disabled={blocked || !!editing}
+                onClick={() => setAdvanced(!advanced)}
               >
-                <Plus aria-hidden />
-                Pair a device
+                Advanced
+                {advanced ? (
+                  <ChevronUp aria-hidden />
+                ) : (
+                  <ChevronDown aria-hidden />
+                )}
               </Button>
-            )}
-            <Button
-              size="sm"
-              variant="ghost"
-              aria-expanded={advanced}
-              disabled={blocked}
-              onClick={() => setAdvanced(!advanced)}
-            >
-              Advanced
-              {advanced ? (
-                <ChevronUp aria-hidden />
-              ) : (
-                <ChevronDown aria-hidden />
-              )}
-            </Button>
-          </div>
-          {advanced && (
+            </div>
+          )}
+          {enabled && advanced && (
             <div className="flex flex-wrap gap-2">
               <Button
                 variant="outline"
                 size="sm"
-                disabled={blocked}
+                disabled={blocked || !!editing}
                 onClick={() => start('certificate')}
               >
                 Device certificate
@@ -331,50 +419,12 @@ function Manager({
               <Button
                 variant="outline"
                 size="sm"
-                disabled={blocked}
+                disabled={blocked || !!editing}
                 onClick={() => start('token')}
               >
                 Local forward
               </Button>
             </div>
-          )}
-        </section>
-      )}
-      {access && (
-        <section
-          aria-label="External connections"
-          className="grid min-w-0 gap-2 border-t border-hairline pt-4"
-        >
-          <h3 className="text-xs font-medium text-muted-foreground">
-            Access to this computer
-          </h3>
-          {local.isLoading && <p role="status">Checking local engine…</p>}
-          {local.error ? (
-            <div className="grid justify-items-start gap-2">
-              <p
-                role="alert"
-                className="text-xs wrap-anywhere text-destructive"
-              >
-                {message(local.error)}
-              </p>
-              <Button
-                size="sm"
-                variant="outline"
-                onClick={() => void local.refetch()}
-              >
-                Retry
-              </Button>
-            </div>
-          ) : (
-            local.data && (
-              <AccessSettings
-                access={access}
-                data={local.data}
-                disabled={busy || !!confirm || local.isFetching}
-                onBusy={setBusy}
-                onPairing={setReceiving}
-              />
-            )
           )}
         </section>
       )}

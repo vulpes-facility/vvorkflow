@@ -32,7 +32,7 @@ test('the engine in the status bar opens the connection manager, and Escape give
     .getByRole('list', { name: 'Engines' })
     .getByRole('listitem')
   await expect(dialog).toHaveAccessibleDescription(
-    /Pair devices for agent mail/,
+    /Choose the engine for this window/,
   )
   await expect(rows).toHaveCount(2)
   await expect(rows.first()).toContainText('Local engine')
@@ -92,13 +92,13 @@ test('a remote engine is added after a refused address, and removed', async ({
   await expect(lab).toHaveCount(0)
 })
 
-test('Switch requires confirmation before restarting on another engine', async ({
+test('Switch requires confirmation and only changes this window', async ({
   page,
 }) => {
   const { dialog } = await openEngines(page)
   await dialog.getByRole('button', { name: 'Switch to Build box' }).click()
   expect(await page.evaluate(() => window.pickedEngine)).toBeUndefined()
-  await dialog.getByRole('button', { name: 'Switch and restart' }).click()
+  await dialog.getByRole('button', { name: 'Switch window' }).click()
   await expect.poll(() => page.evaluate(() => window.pickedEngine)).toBe('1')
 })
 
@@ -156,11 +156,42 @@ test('a pairing saves a direct engine only after explicit confirmation', async (
   await dialog.getByRole('button', { name: 'Reject' }).click()
   await expect(use).toHaveCount(0)
   await pair.click()
+  await expect(dialog.getByLabel('Agent mail')).not.toBeChecked()
+  await dialog.getByLabel('Read files').check()
   await dialog.getByRole('button', { name: 'Codes match' }).click()
   await expect(use).toBeVisible()
-  await expect(dialog.getByText('Mail disconnected')).toBeVisible()
+  await expect(dialog.getByText('Read files')).toBeVisible()
+  await expect(dialog.getByText('Mail disconnected')).toHaveCount(0)
+  await dialog.getByRole('button', { name: 'Manage permissions' }).click()
+  await dialog.getByLabel('Read files').uncheck()
+  await dialog.getByRole('button', { name: 'Save permissions' }).click()
+  await expect(dialog.getByText('Nothing shared')).toBeVisible()
+  await expect(use).toBeVisible()
   await expect(dialog.getByText('Device paired')).toBeVisible()
   await expect
     .poll(() => page.evaluate(() => window.pickedEngine))
     .toBeUndefined()
+})
+
+test('turning off remote connections hides both directions and keeps the saved devices', async ({
+  page,
+}) => {
+  const { dialog } = await openEngines(page)
+  const toggle = dialog.getByRole('switch', { name: 'Remote connections' })
+  await toggle.click()
+  await expect(toggle).not.toBeChecked()
+  for (const name of [
+    'Pair a device',
+    'Allow pairing',
+    'Switch to Build box',
+    'Advanced',
+  ]) {
+    await expect(dialog.getByRole('button', { name })).toHaveCount(0)
+  }
+  await expect(dialog.getByLabel('Connection address')).toHaveCount(0)
+  await toggle.click()
+  await expect(toggle).toBeChecked()
+  await expect(
+    dialog.getByRole('button', { name: 'Switch to Build box' }),
+  ).toBeVisible()
 })
