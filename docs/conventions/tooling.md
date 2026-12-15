@@ -59,3 +59,7 @@ This file gives only the rules that are different from that plugin, or that it d
     On Windows, the test starts the app and the driver attaches to its WebView2, whose port of remote debugging comes from the `AdditionalBrowserArguments` policy in `HKLM`: WebView2 ignores the `WEBVIEW2_*` variables in an elevated process, as on the runners.\
     No driver drives WKWebView, so on macOS, in the `app-macos` job, the app core runs with the page of `e2e-app/macos-page/` in the place of the web UI, built with its own identifier (`--config e2e-app/macos-page/tauri.json`).\
     The page uses the app core and the engine as the web UI does, and tells the test each result over HTTP; the test reads the place of a page of the browser panel from screen captures (`e2e-app/macos.test.ts`).
+19. Before implementing reusable behavior, check the standard library, the framework and the packages already in the project.\
+    Use a maintained library when it covers the required behavior, especially when several platforms need the same operation.\
+    Check platform support, permissions, license, maintenance and the cost of new dependencies.\
+    If a platform needs custom code, isolate that code and test the behavior that the library does not cover.

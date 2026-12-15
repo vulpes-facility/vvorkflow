@@ -36,8 +36,10 @@ pub(crate) fn agents() -> Vec<vvorkflow_protocol::AgentProgram> {
         directories.push(home.join(".local/bin"));
         directories.push(home.join(".codex/packages/standalone/current/bin"));
         directories.push(home.join(".antigravity/antigravity/bin"));
-        #[cfg(windows)]
-        directories.push(home.join("AppData/Roaming/npm"));
+    }
+    #[cfg(windows)]
+    if let Some(roaming) = dirs::data_dir() {
+        directories.push(roaming.join("npm"));
     }
     #[cfg(unix)]
     directories.extend([
