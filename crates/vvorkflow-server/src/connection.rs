@@ -89,6 +89,7 @@ struct Id {
 
 /// The things that one connection shares with the engine.
 pub(crate) struct Shared {
+    pub(crate) access: crate::access::Sender,
     // An endpoint probe during startup must not trigger an immediate stop.
     pub(crate) greeted: AtomicBool,
     pub(crate) runtime: std::path::PathBuf,
@@ -280,6 +281,7 @@ where
     let config = WebSocketConfig::default()
         .max_message_size(Some(MAX_MESSAGE))
         .max_frame_size(Some(MAX_MESSAGE));
+    let mut access = false;
     let mut mailbox = false;
     let mut peer = None;
     // A remote client shows its token in the handshake, before any message.
@@ -318,6 +320,10 @@ where
             *refusal.status_mut() = StatusCode::FORBIDDEN;
             Err(refusal)
         }
+        Origin::Local if request.uri().path() == crate::access::PATH => {
+            access = true;
+            Ok(response)
+        }
         Origin::Local if request.uri().path() == crate::mailbox::PATH => {
             mailbox = true;
             Ok(response)
@@ -339,6 +345,10 @@ where
             () = origin.revoked() => (),
             () = crate::mailbox::peers::accept(socket, &shared.mail, key, deadline) => (),
         }
+        return;
+    }
+    if access {
+        crate::access::serve(socket, &shared.access).await;
         return;
     }
     if mailbox {

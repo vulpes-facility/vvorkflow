@@ -1,0 +1,220 @@
+import { useEffect, useRef, useState } from 'react'
+import { useQueryClient } from '@tanstack/react-query'
+import type {
+  DeviceAccess,
+  PairPrompt,
+  PairTarget,
+  Permission,
+} from '@/shared/api'
+import { Button } from '@/shared/ui'
+
+const choices: [Permission, string][] = [
+  ['mail', 'Agent mail'],
+  ['files.read', 'Read files'],
+  ['files.write', 'Change files'],
+  ['terminal', 'Run terminals'],
+  ['admin', 'View mail and stop the engine'],
+]
+export function Grants({
+  value,
+  change,
+  disabled = false,
+}: {
+  value: Permission[]
+  change: (value: Permission[]) => void
+  disabled?: boolean
+}) {
+  return (
+    <fieldset disabled={disabled} className="grid min-w-0 gap-1">
+      <legend className="mb-1 text-xs font-medium">
+        Access on this computer
+      </legend>
+      <div className="flex flex-wrap gap-x-4 gap-y-1">
+        {choices.map(([permission, label]) => (
+          <label
+            key={permission}
+            className="flex min-h-7 items-center gap-2 text-ui"
+          >
+            <input
+              type="checkbox"
+              className="size-6 shrink-0 accent-primary"
+              checked={value.includes(permission)}
+              onChange={(e) =>
+                change(
+                  e.target.checked
+                    ? [...value, permission]
+                    : value.filter((x) => x !== permission),
+                )
+              }
+            />
+            {label}
+          </label>
+        ))}
+      </div>
+      {value.includes('terminal') && (
+        <p className="text-xs font-medium">
+          Terminal access lets this device run commands with your account,
+          including outside the workspace.
+        </p>
+      )}
+    </fieldset>
+  )
+}
+
+/** Only the open view that began this attempt can confirm it. */
+export function Pairing({
+  access,
+  target,
+  disabled = false,
+  onPaired,
+  onBusy,
+}: {
+  access: DeviceAccess
+  target: PairTarget | null
+  disabled?: boolean
+  onPaired?: () => void
+  onBusy?: (busy: boolean) => void
+}) {
+  const [busy, setBusy] = useState(false)
+  const [prompt, setPrompt] = useState<PairPrompt>()
+  const [grants, setGrants] = useState<Permission[]>(['mail'])
+  const [confirmed, setConfirmed] = useState(false)
+  const [problem, setProblem] = useState<string>()
+  const [paired, setPaired] = useState(false)
+  const active = useRef<string | undefined>(undefined)
+  const cache = useQueryClient()
+  function reset() {
+    active.current = undefined
+    setBusy(false)
+    onBusy?.(false)
+    setPrompt(undefined)
+    setConfirmed(false)
+    setGrants(['mail'])
+  }
+  function cancel() {
+    const id = active.current
+    reset()
+    if (id) void access.decide(id, null).catch(() => {})
+  }
+  function start() {
+    if (disabled || active.current) return
+    const id = crypto.getRandomValues(new Uint32Array(4)).join('-')
+    active.current = id
+    setBusy(true)
+    onBusy?.(true)
+    setProblem(undefined)
+    setPaired(false)
+    void access
+      .pair(id, target, (info) => {
+        if (active.current === id) setPrompt(info)
+      })
+      .then(() => {
+        void cache.invalidateQueries({
+          queryKey: [target ? 'engines' : 'local-access'],
+        })
+        if (active.current === id) {
+          setPaired(true)
+          onPaired?.()
+        }
+      })
+      .catch((reason: unknown) => {
+        if (active.current === id) setProblem(String(reason))
+      })
+      .finally(() => {
+        if (active.current === id) reset()
+      })
+  }
+  useEffect(
+    () => () => {
+      const id = active.current
+      active.current = undefined
+      if (id) void access.decide(id, null).catch(() => {})
+    },
+    [access],
+  )
+  async function approve() {
+    const id = active.current
+    if (!id || !prompt || confirmed || grants.length === 0) return
+    setConfirmed(true)
+    try {
+      await access.decide(id, grants)
+    } catch (reason) {
+      if (active.current === id) {
+        setProblem(String(reason))
+        cancel()
+      }
+    }
+  }
+  return (
+    <div className="grid min-w-0 gap-2">
+      {!busy && (
+        <div className="flex flex-wrap items-center gap-2">
+          <Button
+            type="button"
+            size="sm"
+            variant="secondary"
+            disabled={disabled}
+            onClick={start}
+          >
+            {target ? 'Pair' : 'Allow pairing'}
+          </Button>
+          {paired && (
+            <span role="status" className="text-xs">
+              Device paired
+            </span>
+          )}
+        </div>
+      )}
+      {busy && (
+        <div className="grid min-w-0 gap-3 rounded-md border border-hairline p-3">
+          <div role="status" className="grid min-w-0 gap-1">
+            {prompt ? (
+              <>
+                <p className="text-ui font-medium wrap-anywhere">
+                  {prompt.address}
+                </p>
+                <p className="text-xl font-semibold tracking-widest tabular-nums">
+                  {prompt.code}
+                </p>
+                <p className="text-xs">
+                  {confirmed
+                    ? 'Waiting for the other device to confirm…'
+                    : 'Compare the codes on both devices. Confirm only if they match.'}
+                </p>
+              </>
+            ) : (
+              <p className="text-ui">
+                {target
+                  ? 'Connecting to the other device…'
+                  : 'Waiting for a request for up to two minutes. On the other device, open Engines and pair with the address above.'}
+              </p>
+            )}
+          </div>
+          {prompt && !target && (
+            <Grants value={grants} change={setGrants} disabled={confirmed} />
+          )}
+          <div className="flex flex-wrap items-center gap-2">
+            {prompt && !confirmed && (
+              <Button
+                size="sm"
+                type="button"
+                disabled={!grants.length}
+                onClick={() => void approve()}
+              >
+                Codes match
+              </Button>
+            )}
+            <Button type="button" size="sm" variant="outline" onClick={cancel}>
+              {prompt && !confirmed ? 'Reject' : 'Cancel'}
+            </Button>
+          </div>
+        </div>
+      )}
+      {problem && (
+        <p className="text-xs wrap-anywhere text-destructive" role="alert">
+          {problem}
+        </p>
+      )}
+    </div>
+  )
+}

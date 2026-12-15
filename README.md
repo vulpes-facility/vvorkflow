@@ -105,7 +105,7 @@ The agent CLI cannot read this history.
 
 ### Install the workspace mail plugin
 
-The development version includes an optional [plugin](plugins/vvorkflow-mail) for normal terminal launches.\
+Version 0.9.0 and later support an optional [plugin](plugins/vvorkflow-mail) for terminal launches.\
 Version 0.8.0 supports the [CLI launcher](#start-a-registered-run) only.\
 Install the plugin on the computer that runs the engine.\
 From the root of this checkout, use the commands for your agent.
@@ -124,14 +124,19 @@ agy plugin install "$PWD/plugins/vvorkflow-mail"
 ```
 
 Review the hooks before enabling them.\
+For Codex, use version 1.1.1 or later of the mail plugin.\
+In `/hooks`, review the `SessionStart` and `SessionEnd` commands from `vvorkflow-mail@vvorkflow`.\
+Both commands MUST call `"$VVORKFLOW_CLI" msg hook codex` only when the terminal provides the CLI and mailbox key.\
 The current hooks use a POSIX shell.\
 Open a new vvorkflow workspace terminal for each agent and run `claude`, `codex` or `agy`.\
 The plugin uses the bundled CLI, with no MCP server.\
-Ask the agent to list its workspace peers to confirm registration.\
+Open the Mail view to check registration.\
+Claude Code can register at startup.\
+Codex and Antigravity can wait for the first prompt before they register.\
 The terminal environment and the engine socket must reach both the hook and the agent's shell commands.
 
 A shared Codex daemon can lack the terminal environment.\
-If registration fails, try `codex --no-daemon`.\
+If Codex does not appear in Mail after the first prompt, start a new session with `codex --no-daemon` in the workspace terminal.\
 If a hook, the sandbox or the command shell blocks the plugin, use the CLI launcher below.\
 Keep sandbox protections in place.\
 The plugin and the launcher do not both register the same launch.
@@ -237,11 +242,11 @@ These actions are available only with the local engine.
 
 ## Mail between engines
 
-Use a build with M30 on both computers.\
+For pairing in the desktop app, install version 0.10.0 or later on both computers.\
 For example, you can send a request from a macOS project to a different Windows workspace.
 
 1. On one computer, enable [remote access](#remote-engine) for the engine that owns the receiving terminal.\
-   On the other computer, add that engine once in the connection manager with a [direct connection](#connect-directly-with-device-certificates) or a local forward.\
+   On the other computer, add that engine once in the connection manager with [device pairing](#pair-two-computers) or a local forward.\
    Keep the connection open.
 2. Start the plugin or the CLI launcher in a workspace terminal on each computer.\
    The engines register active runs automatically.\
@@ -272,6 +277,31 @@ Limit access to the intended devices and ports with firewall rules or [Tailscale
 On a home network, check the router's inbound rules, port forwards and IPv6 firewall.\
 [NAT alone does not guarantee isolation](https://www.rfc-editor.org/rfc/rfc4864.html#section-2.2).
 
+### Pair two computers
+
+1. On the computer that receives connections, open **Settings > Engine**.\
+   Check the local IP address and port.\
+   For Tailscale, select the address of this computer on your private network.\
+   Turn on **Allow external connections** and select **Allow pairing**.\
+   The engine waits up to two minutes for a new device.
+2. On the other computer, open **Engines** from the status bar.\
+   Enter a name and the displayed address, such as `wss://100.64.0.2:7879`.\
+   Select **Pair**.
+3. Compare all eight digits on both computers.\
+   If the codes differ, or you did not start the request, select **Reject**.\
+   On the receiving computer, select the permissions.\
+   Only **Agent mail** is selected at first.\
+   Terminal access lets the other computer run commands with your OS account.
+4. If both codes match, select **Codes match** on each computer within 90 seconds.\
+   The app saves the connection.\
+   For mail, keep the local engine selected on both computers.\
+   **Use** switches the workbench and requires additional permissions.
+
+To change or revoke a grant, open **Settings > Engine** and select **Manage** for that device.\
+Turning off external connections disconnects incoming devices and keeps their grants and terminal sessions.\
+While external connections are on, the engine stays available after the last window closes.\
+The app does not change your firewall rules.
+
 ### Connect directly with device certificates
 
 The engine opens no network listener by default.\
@@ -283,7 +313,7 @@ Keep the configuration folder outside the projects root.
    This prints the public certificate, its SHA-256 fingerprint and the path to `trusted.json`.
 2. On the app computer, open **Engines** in the status bar.\
    Enter a name and an address such as `wss://100.64.0.2:7879`.\
-   Select **Show this computer’s certificate**.\
+   Select **Enter a certificate manually**, then **Show this computer’s certificate**.\
    Copy the public certificate from each computer to the other through a trusted channel.\
    Verify both values before accepting them.\
    Never copy `device.json`.

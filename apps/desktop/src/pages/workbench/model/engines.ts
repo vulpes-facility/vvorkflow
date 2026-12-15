@@ -1,3 +1,4 @@
+import type { DeviceAccess } from '@/shared/api'
 /** A remote engine that the user added. Its token stays in the app core. */
 export interface RemoteEngine {
   id: string
@@ -17,6 +18,7 @@ export interface EngineList {
  * access", "Connection manager").
  */
 export interface EngineSource {
+  access?: DeviceAccess
   list: () => Promise<EngineList>
   certificate: () => Promise<string>
   /**

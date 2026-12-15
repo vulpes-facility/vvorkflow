@@ -15,6 +15,7 @@ import {
   Input,
 } from '@/shared/ui'
 import { CloseGuardContext } from '../../model/close-guard'
+import { Pairing } from './pairing'
 import type { EngineSource } from '../../model/engines'
 
 interface EnginesDialogProps {
@@ -131,6 +132,7 @@ export function EnginesDialog({
         )}
         <AddEngineForm
           certificate={source.certificate}
+          access={source.access}
           onAdd={async (name, address, token) => {
             await source.add(name, address, token)
             await queryClient.invalidateQueries({ queryKey: ['engines'] })
@@ -150,7 +152,9 @@ export function EnginesDialog({
 function AddEngineForm({
   onAdd,
   certificate,
+  access,
 }: {
+  access: EngineSource['access']
   certificate: EngineSource['certificate']
   onAdd: (name: string, address: string, token: string) => Promise<void>
 }) {
@@ -160,7 +164,13 @@ function AddEngineForm({
   const heading = useId()
   const alert = useId()
   const ids = { name: useId(), address: useId(), token: useId() }
-  const direct = values.address.trim().startsWith('wss://')
+  const [manual, setManual] = useState(false)
+  const [pairing, setPairing] = useState(false)
+  const raw = values.address.trim()
+  const direct =
+    raw.startsWith('wss://') ||
+    /^((?!127\.)[0-9.]+|\[(?!::1\])[0-9a-fA-F:]+\]):\d+$/.test(raw)
+  const usePairing = !!access && direct && !manual
   const [local, setLocal] = useState<string>()
   const fields = [
     { key: 'name', label: 'Name', type: 'text', placeholder: 'Build box' },
@@ -182,7 +192,11 @@ function AddEngineForm({
     setPending(true)
     setError(undefined)
     try {
-      await onAdd(values.name.trim(), values.address.trim(), values.token)
+      await onAdd(
+        values.name.trim(),
+        direct && !raw.startsWith('wss://') ? 'wss://' + raw : raw,
+        values.token,
+      )
       setValues({ name: '', address: '', token: '' })
     } catch (thrown) {
       setError(thrown instanceof Error ? thrown.message : String(thrown))
@@ -198,7 +212,7 @@ function AddEngineForm({
       className="grid gap-3 border-t border-hairline pt-4"
       onSubmit={(event) => {
         event.preventDefault()
-        if (!pending && complete) void add()
+        if (!pending && !usePairing && complete) void add()
       }}
     >
       <h3 id={heading} className="text-xs font-medium">
@@ -208,43 +222,80 @@ function AddEngineForm({
         Use wss://100.64.0.2:7879 for a direct connection or 127.0.0.1:7878 for
         a local forward.
       </p>
-      {fields.map(({ key, label, type, placeholder }) => (
-        <div key={key} className="grid gap-1.5">
-          <label
-            htmlFor={ids[key]}
-            className="text-xs font-medium text-muted-foreground"
-          >
-            {label}
-          </label>
-          <Input
-            id={ids[key]}
-            type={type}
-            value={values[key]}
-            placeholder={placeholder || undefined}
-            onChange={(event) => {
-              const value = event.target.value
-              setValues((current) => ({
-                ...current,
-                ...(key === 'address' &&
-                direct !== value.trim().startsWith('wss://')
-                  ? { token: '' }
-                  : {}),
-                [key]: value,
-              }))
-              setError(undefined)
-            }}
-            readOnly={pending}
-            autoComplete="off"
-            autoCapitalize="off"
-            spellCheck={false}
-            // The refusal names the field that is wrong; each field points
-            // to it, and none is marked invalid, because the app core does
-            // not tell which one.
-            aria-describedby={error ? alert : undefined}
-          />
-        </div>
-      ))}
-      {direct && (
+      {fields
+        .filter((f) => f.key !== 'token' || !usePairing)
+        .map(({ key, label, type, placeholder }) => (
+          <div key={key} className="grid gap-1.5">
+            <label
+              htmlFor={ids[key]}
+              className="text-xs font-medium text-muted-foreground"
+            >
+              {label}
+            </label>
+            <Input
+              id={ids[key]}
+              type={type}
+              value={values[key]}
+              placeholder={placeholder || undefined}
+              onChange={(event) => {
+                const value = event.target.value
+                if (key === 'address') {
+                  setManual(false)
+                  setLocal(undefined)
+                }
+                setValues((current) => ({
+                  ...current,
+                  ...(key === 'address' ? { token: '' } : {}),
+                  [key]: value,
+                }))
+                setError(undefined)
+              }}
+              readOnly={pending || pairing}
+              autoComplete="off"
+              autoCapitalize="off"
+              spellCheck={false}
+              // The refusal names the field that is wrong; each field points
+              // to it, and none is marked invalid, because the app core does
+              // not tell which one.
+              aria-describedby={error ? alert : undefined}
+            />
+          </div>
+        ))}
+      {access && direct && (
+        <>
+          {usePairing && (
+            <>
+              <p className="text-xs text-muted-foreground">
+                On the remote device, open Settings → Engine and select Allow
+                pairing.
+              </p>
+              <Pairing
+                access={access}
+                target={{ name: values.name.trim(), address: raw }}
+                disabled={!values.name.trim() || pending}
+                onBusy={setPairing}
+                onPaired={() => setValues({ name: '', address: '', token: '' })}
+              />
+            </>
+          )}
+          {!pairing && (
+            <Button
+              type="button"
+              size="sm"
+              variant="ghost"
+              disabled={pending}
+              onClick={() => {
+                setManual(!manual)
+                setValues({ ...values, token: '' })
+                setError(undefined)
+              }}
+            >
+              {manual ? 'Pair with a code' : 'Enter a certificate manually'}
+            </Button>
+          )}
+        </>
+      )}
+      {direct && !usePairing && (
         <div className="grid gap-1.5">
           <p className="text-xs text-muted-foreground">
             Add this computer’s public certificate to trusted.json on the remote
@@ -280,23 +331,25 @@ function AddEngineForm({
           )}
         </div>
       )}
-      <div className="flex items-center justify-end gap-1">
-        {error && (
-          <ErrorMark
-            label="Engine error"
-            message={error}
-            messageId={alert}
-            side="top"
-          />
-        )}
-        <Button
-          type="submit"
-          variant="secondary"
-          disabled={!complete || pending}
-        >
-          Add
-        </Button>
-      </div>
+      {!usePairing && (
+        <div className="flex items-center justify-end gap-1">
+          {error && (
+            <ErrorMark
+              label="Engine error"
+              message={error}
+              messageId={alert}
+              side="top"
+            />
+          )}
+          <Button
+            type="submit"
+            variant="secondary"
+            disabled={!complete || pending}
+          >
+            Add
+          </Button>
+        </div>
+      )}
     </form>
   )
 }

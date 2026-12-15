@@ -272,7 +272,7 @@ for (const id of screens) {
         await page.getByRole('textbox', { name: 'Name' }).fill('Lab')
         await page
           .getByRole('textbox', { name: 'Address' })
-          .fill('10.0.0.5:7878')
+          .fill('invalid.example:7878')
         await page
           .getByRole('textbox', { name: 'Token' })
           .fill('0123456789abcdefghijklmnopqrstuvwxyz')

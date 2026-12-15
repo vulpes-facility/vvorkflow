@@ -233,3 +233,36 @@ test('the compact settings picker works at 320 pixels', async ({ page }) => {
     )
   expect(overflow).toEqual([])
 })
+
+test('external access starts off, pairs only with mail, changes permissions and revokes', async ({
+  page,
+}) => {
+  await page.goto(story('settings-tab'))
+  await page.getByRole('button', { name: 'Settings', exact: true }).click()
+  const group = page.getByRole('group', {
+    name: 'External connections',
+    exact: true,
+  })
+  const toggle = group.getByRole('switch', {
+    name: 'Allow external connections',
+  })
+  await expect(toggle).not.toBeChecked()
+  await toggle.click()
+  await expect(group.getByLabel('Connection address')).toHaveValue(
+    'wss://100.64.0.2:7879',
+  )
+  await group.getByRole('button', { name: 'Allow pairing' }).click()
+  await expect(group.getByText('8501 1934')).toBeVisible()
+  await expect(group.getByLabel('Agent mail')).toBeChecked()
+  await expect(group.getByLabel('Run terminals')).not.toBeChecked()
+  await group.getByRole('button', { name: 'Codes match' }).click()
+  await group.getByRole('button', { name: 'Manage' }).click()
+  await group.getByLabel('Read files').check()
+  await group.getByRole('button', { name: 'Save permissions' }).click()
+  await expect(group.getByText('mail, files.read')).toBeVisible()
+  await toggle.click()
+  await expect(toggle).not.toBeChecked()
+  await group.getByRole('button', { name: 'Manage' }).click()
+  await group.getByRole('button', { name: 'Revoke access' }).click()
+  await expect(group.getByText('100.64.0.8')).toHaveCount(0)
+})

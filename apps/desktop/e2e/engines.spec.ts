@@ -68,7 +68,7 @@ test('a remote engine is added after a refused address, and removed', async ({
   await expect(add).toBeDisabled()
   await dialog.getByRole('textbox', { name: 'Name' }).fill('Lab')
   const address = dialog.getByRole('textbox', { name: 'Address' })
-  await address.fill('10.0.0.5:7878')
+  await address.fill('invalid.example:7878')
   // The token is a password field: its text does not show.
   await dialog.getByLabel('Token').fill(token)
   await add.click()
@@ -80,6 +80,7 @@ test('a remote engine is added after a refused address, and removed', async ({
   )
 
   await address.fill('127.0.0.1:9000')
+  await dialog.getByLabel('Token').fill(token)
   await add.click()
   const lab = dialog.getByRole('listitem').filter({ hasText: 'Lab' })
   await expect(lab).toContainText('127.0.0.1:9000')
@@ -103,6 +104,9 @@ test('direct engines use a public certificate and never reuse the token', async 
   const address = dialog.getByLabel('Address', { exact: true })
   await dialog.getByLabel('Token').fill(token)
   await address.fill('wss://100.64.0.2:7879')
+  await dialog
+    .getByRole('button', { name: 'Enter a certificate manually' })
+    .click()
   const peer = dialog.getByLabel('Remote device certificate')
   await expect(peer).toHaveValue('')
   await expect(dialog.getByRole('button', { name: 'Add' })).toBeDisabled()
@@ -116,9 +120,36 @@ test('direct engines use a public certificate and never reuse the token', async 
   await address.fill('127.0.0.1:7878')
   await expect(dialog.getByLabel('Token')).toHaveValue('')
   await address.fill('wss://100.64.0.2:7879')
+  await dialog
+    .getByRole('button', { name: 'Enter a certificate manually' })
+    .click()
   await peer.fill('verified-remote-certificate')
   await dialog.getByRole('button', { name: 'Add' }).click()
   await expect(
     dialog.getByRole('listitem').filter({ hasText: 'Mac' }),
   ).toContainText('wss://100.64.0.2:7879')
+})
+
+test('a pairing saves a direct engine only after explicit confirmation', async ({
+  page,
+}) => {
+  const { dialog } = await openEngines(page)
+  await dialog.getByLabel('Name', { exact: true }).fill('Evo')
+  await dialog
+    .getByLabel('Address', { exact: true })
+    .fill('wss://100.64.0.2:7879')
+  const pair = dialog.getByRole('button', { name: 'Pair', exact: true })
+  await pair.click()
+  await expect(dialog.getByText('8501 1934')).toBeVisible()
+  await expect(dialog.getByLabel('Remote device certificate')).toHaveCount(0)
+  const use = dialog.getByRole('button', { name: 'Use Evo' })
+  await expect(use).toHaveCount(0)
+  await dialog.getByRole('button', { name: 'Reject' }).click()
+  await expect(use).toHaveCount(0)
+  await pair.click()
+  await dialog.getByRole('button', { name: 'Codes match' }).click()
+  await expect(use).toBeVisible()
+  await expect
+    .poll(() => page.evaluate(() => window.pickedEngine))
+    .toBeUndefined()
 })

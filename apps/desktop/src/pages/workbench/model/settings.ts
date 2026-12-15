@@ -1,3 +1,4 @@
+import type { DeviceAccess } from '@/shared/api'
 /** The color theme of the app: the theme of the system, or one of its own. */
 export type ColorTheme = 'system' | 'light' | 'dark'
 
@@ -60,6 +61,7 @@ export interface SettingsLayer {
 
 /** Where the settings stay, such as the app core. */
 export interface SettingsSource {
+  access?: DeviceAccess
   chooseWorktreeRoot?: () => Promise<string | null>
   read: () => Promise<Settings>
   /** Keeps new settings, and gives them back. Rejects with the reason. */

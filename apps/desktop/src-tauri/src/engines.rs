@@ -194,7 +194,10 @@ impl Engines {
         Ok(())
     }
 
-    fn target(&self, engine: &RemoteEngine) -> Result<(String, Credential), EngineError> {
+    pub(crate) fn target(
+        &self,
+        engine: &RemoteEngine,
+    ) -> Result<(String, Credential), EngineError> {
         let address = checked_address(&engine.address)?;
         let missing = |message: String| {
             error(

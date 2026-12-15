@@ -824,10 +824,32 @@ vvorkflow MUST NOT open router ports, change firewall rules or require a specifi
    Cover unknown and revoked devices, a changed certificate, denied actions, network loss, terminal reattachment and mail retries.\
    Keep the existing SSH test as a compatibility check for external forwarding.
 
+#### Desktop access and pairing
+
+The desktop starts with external access off.\
+Only the local native client uses the private `/access/v1` endpoint to configure its engine.\
+The engine MUST bind the selected address before saving it in `listener.json` beside the app settings.\
+If it cannot restore that address, local work MUST remain available.\
+An explicit headless listener remains under the control of its operator.\
+Disabling the listener closes incoming connections, cancels pairing and restores the idle policy.\
+It MUST NOT end terminal sessions.
+
+The owner opens a two-minute window for one incoming [pairing request](../README.md#pair-two-computers).\
+A pairing socket has a separate prefix and MUST NOT carry workbench or mail requests.\
+Both devices exchange public certificates and prove possession with mutual TLS 1.3.\
+The temporary pins only apply to this socket.\
+A separate [TLS exporter](https://www.rfc-editor.org/rfc/rfc8446.html#section-7.5) binds the comparison to this connection.\
+The initiator commits to a random nonce before the receiver supplies its nonce.\
+Each side calculates the same eight digits locally.\
+Both owners MUST compare and confirm the digits within 90 seconds.\
+Only the receiving computer selects permissions, with mail alone selected initially.\
+Before committing the grant the receiver checks that the initiator is still connected and confirmed.\
+The initiating app saves the pinned engine after the receiver acknowledges the grant.
+
 #### How the engine checks permissions
 
 The [setup guide](../README.md#connect-directly-with-device-certificates) shows how to exchange public certificates.\
-`VVORKFLOW_DIRECT_ADDR` selects the listener.\
+For manual setup, `VVORKFLOW_DIRECT_ADDR` selects the listener.\
 The app stores the expected engine certificate in the OS credential store.\
 The local app and daemon share a device identity per OS account.\
 Windows stores it in Credential Manager.\
@@ -1222,12 +1244,29 @@ and [GitLens history navigation](https://help.gitkraken.com/gitlens/gitlens-star
 | M29 Agent plugins      | Register ordinary terminal launches with workspace mail through plugins, a shared skill and the CLI.                                                          | Testing |
 | M30 Cross-engine mail  | Discover registered runs on trusted engines and exchange mail across workspaces, including macOS and Windows.                                                | Testing |
 | M31 Direct access      | [Connect directly](#direct-remote-access-m31) over WSS with device authentication and permissions on an owner-managed network.                              | Testing |
+| M32 Agent usage        | Show the remaining allowance and the next reset for each supported agent in the Agents tab.                                                               | Planned |
+
+### Agent usage (M32)
+
+- The Agents tab SHOULD show the remaining allowance and the next local reset time for each available window.\
+  Identify the engine and account scope without exposing credentials.\
+  Keep token counts and cost in details when the provider supplies them.
+- Prefer supported sources on the active engine.\
+  Check Codex `account/rateLimits/read` and `account/rateLimits/updated`, [Claude Code status line data](https://code.claude.com/docs/en/statusline) and [Antigravity quota output](https://antigravity.google/docs/cli/commands/usage/).\
+  Preserve the user's status line and settings.
+- Refresh on provider events, when the view opens or on explicit refresh.\
+  Do not poll in the background, start a paid turn or infer a limit from a token count.\
+  Show the last update time and distinguish unavailable or stale data from a zero balance.
 
 ### Settings and agent requirements
 
-M26 through M28 are complete on the development branch and await release.\
+Version 0.9.0 includes M26 through M28.\
 M29 and M30 have automated CLI and engine tests.\
-Manual checks with all three live harnesses and a macOS to Windows connection remain open.\
+On macOS with engine 0.9.0, Claude Code registered at startup and Antigravity registered after the first prompt.\
+With mail plugin 1.1.1, Codex 0.177.4 registered after the first prompt with `--no-daemon`.\
+The default Codex launch did not register on the same computer.\
+The three registrations ended when the respective programs exited.\
+Registration with the shared Codex daemon and a live macOS to Windows connection remain open.\
 Version 0.8.0 includes [workspace mail](#workspace-mail) through the CLI (M25).\
 It does not include the Agents tab.
 

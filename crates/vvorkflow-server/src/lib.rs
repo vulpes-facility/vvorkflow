@@ -7,7 +7,10 @@ mod client;
 mod connection;
 mod direct;
 mod endpoint;
-pub use direct::{Device, DirectClient, DirectListener, direct_address, validate_certificate};
+pub use direct::{
+    Device, DirectClient, DirectListener, Permission, Permissions, access, direct_address,
+    validate_certificate,
+};
 mod mailbox;
 pub use mailbox::{
     cli,
@@ -127,19 +130,26 @@ pub async fn serve_configured(
         }
         None => None,
     };
-    let remote_access = remote.is_some() || direct.is_some();
+    let mut manager = access::Manager::start(
+        engine.canonical_projects_root(),
+        settings.as_deref(),
+        &mut direct,
+    )
+    .await;
+    let (access, mut commands) = tokio::sync::mpsc::channel(8);
     // The listeners go away when a client sends `shutdown`, so that no new
     // client reaches an engine that stops.
     let mut listener = Some(listener);
     let stop = Arc::new(Stop::default());
     let empty = Arc::new(Notify::new());
-    if !remote_access {
+    {
         let wake = empty.clone();
         engine
             .sessions()
             .on_empty(Arc::new(move || wake.notify_one()));
     }
     let shared = Arc::new(connection::Shared {
+        access,
         greeted: Default::default(),
         runtime: endpoint.check().map_err(|e| e.to_string())?,
         mail: Arc::new(mailbox::Mail::new(
@@ -155,11 +165,15 @@ pub async fn serve_configured(
     let mut starting_session = false;
     loop {
         let alone = *count.borrow_and_update() == 0;
-        let idle =
-            alone && !remote_access && listener.is_some() && shared.engine.sessions().count() == 0;
+        let idle = alone
+            && remote.is_none()
+            && direct.is_none()
+            && listener.is_some()
+            && shared.engine.sessions().count() == 0;
         let can_stop_now =
             shared.greeted.load(std::sync::atomic::Ordering::Acquire) && !starting_session;
         tokio::select! {
+            Some(cmd)=commands.recv(), if listener.is_some()=>manager.apply(cmd,&mut direct).await,
             accepted = accept(&mut listener) => match accepted {
                 Ok(stream) if *clients.borrow() < limits.clients => {
                     let client = Client::join(&clients);

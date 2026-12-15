@@ -1,4 +1,5 @@
 import { Monitor, Moon, Sun } from 'lucide-react'
+import { AccessSettings } from '../engines/access-settings'
 import { SettingsBrowser } from './settings-browser'
 import { Button } from '@/shared/ui'
 import { ChoiceButton } from '../command-palette/command-palette'
@@ -319,6 +320,16 @@ export function SettingsView({
           terms: 'accessibility',
           control: toggle(readerId, 'terminalScreenReader'),
         },
+        access: source.access
+          ? {
+              wide: true,
+              label: 'External connections',
+              hint: 'Allow other devices to connect to this local engine. Use a private network such as Tailscale. The engine stays on while connections are allowed.',
+              terms:
+                'remote access IP port certificates pairing permissions devices',
+              control: <AccessSettings access={source.access} />,
+            }
+          : undefined,
         idle: {
           label: 'Stop the local engine when idle',
           hint: 'Skip the 5-minute wait after the last client disconnects and all terminals end. Engines with remote access stay on.',
