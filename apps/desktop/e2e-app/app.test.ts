@@ -13,6 +13,7 @@ import {
   mkdtempSync,
   readdirSync,
   readFileSync,
+  realpathSync,
   writeFileSync,
 } from 'node:fs'
 import { createServer as createWebServer } from 'node:http'
@@ -207,15 +208,21 @@ test(
   async () => {
     const name = 'Windows 경로'
     const folder = project(name)
+    // TEMP can use a short name such as RUNNER~1. The engine resolves the
+    // folder before returning its path, so compare with the full native name.
+    const expected = realpathSync.native(folder)
     const session = await Session.start(driver, app!, [folder], environment())
     try {
-      await opened(session, name)
-      await until(
-        () => session.findText('[role="treeitem"]', folder),
-        'Explorer shows the drive path',
+      await opened(session, 'notes.md')
+      const rows = await session.run<string[]>(
+        `return [...document.querySelectorAll('[role="treeitem"]')].map(row => row.textContent)`,
+      )
+      assert.ok(
+        rows.some((row) => row.includes(expected)),
+        `Explorer should show ${expected} in ${JSON.stringify(rows)}`,
       )
       const text = await session.run<string>('return document.body.innerText')
-      assert.ok(!text.includes('\\\\?\\' + folder))
+      assert.ok(!text.includes('\\\\?\\' + expected))
       await (await session.wait('button[aria-label="Settings"]')).click()
       const category = await until(
         () =>
