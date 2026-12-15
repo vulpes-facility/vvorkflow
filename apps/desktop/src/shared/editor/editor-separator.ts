@@ -11,7 +11,13 @@ import {
   type Extension,
 } from '@codemirror/state'
 import { EditorView } from '@codemirror/view'
-import { withSeparator, type LineSeparator } from './editor-text.ts'
+import {
+  changedSpan,
+  detectLineSeparator,
+  documentForm,
+  withSeparator,
+  type LineSeparator,
+} from './editor-text.ts'
 
 /**
  * An effect that changes the line separator of the state. The kit turns it
@@ -142,4 +148,36 @@ export function separatorHistory(separator: Compartment): Extension {
       ),
     ),
   ]
+}
+
+/** Apply the smallest disk change in the right line separator. An explicit
+ * revert is undoable. An external refresh stays outside the undo history. */
+export function replaceEditorText(
+  view: EditorView,
+  text: string,
+  history = false,
+): boolean {
+  const separator: LineSeparator =
+    detectLineSeparator(text) ?? (view.state.lineBreak as LineSeparator)
+  const effects =
+    view.state.lineBreak === separator ? [] : [changeSeparator.of(separator)]
+  const span = changedSpan(
+    view.state.doc.toString(),
+    documentForm(text, separator),
+  )
+  // The separator of the old state would split a string, so give a Text.
+  const changes = span && {
+    from: span.from,
+    to: span.to,
+    insert: Text.of(span.insert.split('\n')),
+  }
+  if (!changes && !effects.length) return false
+  view.dispatch({
+    changes,
+    effects,
+    annotations: history
+      ? [isolateHistory.of('full'), fromDisk.of(true)]
+      : [Transaction.addToHistory.of(false), fromDisk.of(true)],
+  })
+  return true
 }

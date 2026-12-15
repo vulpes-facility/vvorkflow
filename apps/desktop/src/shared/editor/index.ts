@@ -3,6 +3,7 @@ export { editorTheme } from './editor-theme'
 export {
   changeSeparator,
   fromDisk,
+  replaceEditorText,
   separatorExtension,
   separatorHistory,
 } from './editor-separator'

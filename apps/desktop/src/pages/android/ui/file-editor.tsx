@@ -1,0 +1,248 @@
+import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { defaultKeymap, history, historyKeymap } from '@codemirror/commands'
+import { LanguageDescription, indentUnit } from '@codemirror/language'
+import { languages } from '@codemirror/language-data'
+import { Compartment, EditorState } from '@codemirror/state'
+import { EditorView, keymap, lineNumbers } from '@codemirror/view'
+import {
+  useEffect,
+  useEffectEvent,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from 'react'
+import {
+  readFile,
+  writeFile,
+  type FileText,
+  type WorktreeWatch,
+} from '@/shared/api'
+import {
+  detectIndent,
+  detectLineSeparator,
+  editorTheme,
+  replaceEditorText,
+  fromDisk,
+  indentUnitText,
+  separatorExtension,
+  separatorHistory,
+  tabSize,
+} from '@/shared/editor'
+import { Button } from '@/shared/ui'
+import { sameFile, type DraftBook, type FileRef } from '../model/drafts'
+import { Failure, Note, TopBar } from './controls'
+
+/** A server refresh replaces a clean buffer only. Preserve selection, undo
+ * history and IME composition while editing or waiting for a remote save. */
+function Source({
+  name,
+  text,
+  change,
+}: {
+  name: string
+  text: string
+  change: (text: string) => void
+}) {
+  const host = useRef<HTMLDivElement>(null)
+  const view = useRef<EditorView | undefined>(undefined)
+  const displayed = useRef(text)
+  const edit = useEffectEvent(change)
+  const initial = useEffectEvent(() => text)
+  useEffect(() => {
+    if (!host.current) return
+    const doc = initial()
+    displayed.current = doc
+    const syntax = new Compartment()
+    const separator = new Compartment()
+    const indent = detectIndent(doc)
+    const editor = new EditorView({
+      parent: host.current,
+      doc,
+      extensions: [
+        editorTheme,
+        lineNumbers(),
+        EditorView.lineWrapping,
+        history(),
+        keymap.of([...defaultKeymap, ...historyKeymap]),
+        indentUnit.of(indentUnitText(indent)),
+        EditorState.tabSize.of(tabSize(indent)),
+        separator.of(separatorExtension(detectLineSeparator(doc) ?? '\n')),
+        separatorHistory(separator),
+        EditorView.contentAttributes.of({
+          'aria-label': name,
+          spellcheck: 'false',
+          autocorrect: 'off',
+          autocapitalize: 'none',
+        }),
+        syntax.of([]),
+        EditorView.updateListener.of((update) => {
+          if (update.docChanged && update.view === view.current) {
+            displayed.current = update.state.sliceDoc()
+            if (!update.transactions.some((t) => t.annotation(fromDisk)))
+              edit(displayed.current)
+          }
+        }),
+      ],
+    })
+    view.current = editor
+    const language = LanguageDescription.matchFilename(languages, name)
+    void language
+      ?.load()
+      .then((extension) => {
+        if (view.current === editor)
+          editor.dispatch({ effects: syntax.reconfigure(extension) })
+      })
+      .catch(() => {})
+    return () => {
+      view.current = undefined
+      editor.destroy()
+    }
+  }, [name])
+  useEffect(() => {
+    const editor = view.current
+    if (!editor || displayed.current === text) return
+    replaceEditorText(editor, text)
+    displayed.current = text
+  }, [text])
+  return (
+    <div
+      ref={host}
+      className="min-h-0 flex-1 overflow-hidden select-text [--vv-editor-font-size:var(--vv-text-lg)] [--vv-editor-line-height:var(--vv-leading-lg)]"
+    />
+  )
+}
+
+export function FileEditor({
+  file,
+  book,
+  watch,
+  back,
+  busy,
+  lock,
+  offline,
+}: {
+  file: FileRef
+  book: DraftBook
+  watch: WorktreeWatch
+  back: () => void
+  busy: boolean
+  lock: (value: boolean) => void
+  offline: boolean
+}) {
+  const { worktree, path } = file
+  const name = path.split('/').at(-1) ?? path
+  const cache = useQueryClient()
+  const key = ['pc', 'files', worktree, 'text', path]
+  const disk = useQuery({
+    queryKey: key,
+    enabled: !offline,
+    gcTime: 0,
+    queryFn: async () => {
+      await watch.watch(worktree)
+      return readFile(worktree, path)
+    },
+  })
+  const drafts = useSyncExternalStore(book.subscribe, book.snapshot)
+  const draft = drafts.find((d) => sameFile(file, d))
+  const [error, setError] = useState<unknown>()
+  const [discard, setDiscard] = useState(false)
+  const conflict = draft && disk.data && draft.version !== disk.data.version
+  const text = draft?.text ?? disk.data?.text
+  const version = draft?.version ?? disk.data?.version
+  function change(next: string) {
+    if (version === undefined) return
+    book.update(
+      file,
+      !busy && next === disk.data?.text ? undefined : { text: next, version },
+    )
+    setError(undefined)
+  }
+  async function save() {
+    if (!draft || !disk.data || conflict || busy || offline) return
+    lock(true)
+    setError(undefined)
+    try {
+      const version = await writeFile(worktree, path, draft.text, draft.version)
+      const saved: FileText = { version, text: draft.text }
+      await cache.cancelQueries({ queryKey: key })
+      cache.setQueryData(key, saved)
+      book.saved(file, saved)
+      await book.flush()
+      void disk.refetch()
+    } catch (e) {
+      setError(e)
+      void disk.refetch()
+    } finally {
+      lock(false)
+    }
+  }
+  return (
+    <>
+      <TopBar
+        back={back}
+        title={name}
+        detail={draft ? 'Unsaved changes' : path}
+      >
+        {draft && !discard && (
+          <Button
+            variant="ghost"
+            className="h-12"
+            disabled={busy}
+            onClick={() => setDiscard(true)}
+          >
+            Discard
+          </Button>
+        )}
+        <Button
+          className="h-12 min-w-16"
+          disabled={
+            !draft || !disk.data || !!conflict || busy || offline || discard
+          }
+          onClick={() => void save()}
+        >
+          {busy ? 'Saving…' : 'Save'}
+        </Button>
+      </TopBar>
+      {discard && (
+        <div className="grid gap-2 border-b border-hairline p-4">
+          <h2 className="font-semibold">Discard changes to {name}?</h2>
+          <div className="flex justify-end gap-2">
+            <Button
+              variant="ghost"
+              className="h-12"
+              onClick={() => setDiscard(false)}
+            >
+              Cancel
+            </Button>
+            <Button
+              variant="destructive"
+              className="h-12"
+              onClick={() => {
+                book.update(file)
+                setDiscard(false)
+                setError(undefined)
+                void disk.refetch()
+              }}
+            >
+              Discard changes
+            </Button>
+          </div>
+        </div>
+      )}
+      {conflict && (
+        <Note>
+          The file changed on the PC. Copy your draft before discarding it to
+          open the new version.
+        </Note>
+      )}
+      {error != null && !conflict && <Failure error={error} />}
+      {disk.error && (
+        <Failure error={disk.error} retry={() => void disk.refetch()} />
+      )}
+      {!offline && disk.isPending && text === undefined && (
+        <Note>Opening file…</Note>
+      )}
+      {text !== undefined && <Source name={name} text={text} change={change} />}
+    </>
+  )
+}

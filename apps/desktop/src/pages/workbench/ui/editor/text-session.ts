@@ -3,7 +3,7 @@ import { isolateHistory } from '@codemirror/commands'
 import { Text, Transaction, type EditorState } from '@codemirror/state'
 import type { EditorView } from '@codemirror/view'
 import {
-  changedSpan,
+  replaceEditorText,
   detectLineSeparator,
   documentForm,
   type LineSeparator,
@@ -236,28 +236,6 @@ export class TextSession {
    * @returns Whether the content or its separator changed.
    */
   private replaceContent(view: EditorView, history: boolean): boolean {
-    const separator: LineSeparator =
-      detectLineSeparator(this.disk) ?? (view.state.lineBreak as LineSeparator)
-    const effects =
-      view.state.lineBreak === separator ? [] : [changeSeparator.of(separator)]
-    const span = changedSpan(
-      view.state.doc.toString(),
-      documentForm(this.disk, separator),
-    )
-    // The separator of the old state would split a string, so give a Text.
-    const changes = span && {
-      from: span.from,
-      to: span.to,
-      insert: Text.of(span.insert.split('\n')),
-    }
-    if (!changes && !effects.length) return false
-    view.dispatch({
-      changes,
-      effects,
-      annotations: history
-        ? [isolateHistory.of('full'), fromDisk.of(true)]
-        : [external, fromDisk.of(true)],
-    })
-    return true
+    return replaceEditorText(view, this.disk, history)
   }
 }

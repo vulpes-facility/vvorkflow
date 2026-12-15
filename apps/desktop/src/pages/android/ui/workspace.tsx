@@ -1,0 +1,310 @@
+import { useQuery, useQueryClient } from '@tanstack/react-query'
+import {
+  File,
+  Files,
+  Folder,
+  FolderTree,
+  RefreshCw,
+  SquareTerminal,
+} from 'lucide-react'
+import { useEffect, useState, useSyncExternalStore } from 'react'
+import {
+  listDirectory,
+  type DirectoryEntry,
+  type SessionInfo,
+} from '@/shared/api'
+import { Button } from '@/shared/ui'
+import type { Connection } from '../api/computers'
+import type { Checkout, Opened } from '../api/workspace'
+import { useSystemBack } from '../model/back'
+import { sameFile, type FileRef } from '../model/drafts'
+import { Failure, IconAction, Note, Row, Section, TopBar } from './controls'
+import { FileEditor } from './file-editor'
+import { Shell, Terminals } from './terminals'
+
+function parent(path: string) {
+  return path.split('/').slice(0, -1).join('/')
+}
+function byName(a: DirectoryEntry, b: DirectoryEntry) {
+  if (a.kind !== b.kind) return a.kind === 'folder' ? -1 : 1
+  return a.name.localeCompare(b.name, undefined, { numeric: true })
+}
+
+export function Workspace({
+  opened,
+  connection,
+  offline,
+  leave,
+}: {
+  opened: Opened
+  connection: Connection
+  offline: boolean
+  leave: () => void
+}) {
+  const { workspace, trees, drafts, unavailable } = opened
+  const { watch, hub } = connection
+  const cache = useQueryClient()
+  const [folder, setFolder] = useState<
+    { tree: Checkout; path: string } | undefined
+  >(() => (trees.length === 1 ? { tree: trees[0], path: '' } : undefined))
+  const [file, setFile] = useState<FileRef>()
+  const [terminal, setTerminal] = useState(false)
+  const [session, setSession] = useState<SessionInfo>()
+  const [busy, lock] = useState(false)
+  const edits = useSyncExternalStore(drafts.subscribe, drafts.snapshot)
+  const failure = useSyncExternalStore(drafts.subscribe, drafts.failure)
+  const root = folder?.tree.worktree
+  const sessions = ['pc', 'sessions', workspace.key]
+  const path = folder?.path ?? ''
+  const directory = useQuery({
+    queryKey: ['pc', 'files', root, 'folder', path],
+    queryFn: async () => {
+      if (!root) throw new Error('Select a project folder.')
+      await watch.watch(root)
+      return (await listDirectory(root, path)).sort(byName)
+    },
+    enabled: !!root && !terminal && !file && !offline,
+  })
+  useEffect(() => {
+    const stop = watch.subscribe((change) => {
+      void cache.invalidateQueries({
+        queryKey: ['pc', 'files', change.worktree],
+      })
+    })
+    watch.sync(new Set(root ? [root] : []))
+    return () => {
+      stop()
+      watch.sync(new Set())
+    }
+  }, [watch, root, cache])
+  useEffect(() => {
+    const save = () => {
+      void drafts.flush().catch(() => {})
+    }
+    const pause = () => {
+      if (document.hidden) save()
+    }
+    window.addEventListener('pagehide', save)
+    document.addEventListener('visibilitychange', pause)
+    return () => {
+      window.removeEventListener('pagehide', save)
+      document.removeEventListener('visibilitychange', pause)
+    }
+  }, [drafts])
+  useEffect(
+    () =>
+      hub.onEnd((id) => {
+        setSession((current) => (current?.id === id ? undefined : current))
+        void cache.invalidateQueries({
+          queryKey: ['pc', 'sessions', workspace.key],
+        })
+      }),
+    [hub, cache, workspace.key],
+  )
+  async function back() {
+    if (busy) return
+    if (session) {
+      setSession(undefined)
+      return
+    }
+    if (terminal) {
+      setTerminal(false)
+      return
+    }
+    if (file) {
+      setFile(undefined)
+      void drafts.flush().catch(() => {})
+      return
+    }
+    if (folder && path) {
+      setFolder({ ...folder, path: parent(path) })
+      return
+    }
+    if (folder && trees.length > 1) {
+      setFolder(undefined)
+      return
+    }
+    lock(true)
+    try {
+      await drafts.flush()
+      leave()
+    } catch {
+      lock(false)
+    }
+  }
+  useSystemBack(() => void back())
+  function enter(entry: DirectoryEntry) {
+    if (!folder) return
+    const child = path ? path + '/' + entry.name : entry.name
+    if (entry.kind === 'folder') setFolder({ ...folder, path: child })
+    else setFile({ worktree: folder.tree.worktree, path: child })
+  }
+  const atTop = !folder || (trees.length === 1 && !path)
+  return (
+    <>
+      {failure && (
+        <Failure
+          error={failure}
+          retry={() => void drafts.flush().catch(() => {})}
+        />
+      )}
+      {terminal ? (
+        session ? (
+          <Shell
+            session={hub.session(session)}
+            info={session}
+            back={() => void back()}
+            offline={offline}
+          />
+        ) : (
+          <Terminals
+            workspace={workspace}
+            queryKey={sessions}
+            trees={trees}
+            selected={folder?.tree}
+            open={setSession}
+            back={() => void back()}
+            disabled={offline || busy}
+            lock={lock}
+          />
+        )
+      ) : file ? (
+        <FileEditor
+          key={JSON.stringify(file)}
+          file={file}
+          book={drafts}
+          watch={watch}
+          busy={busy}
+          lock={lock}
+          offline={offline}
+          back={() => void back()}
+        />
+      ) : (
+        <>
+          <TopBar
+            title={
+              path.split('/').at(-1) || folder?.tree.name || workspace.name
+            }
+            detail={path || folder?.tree.branch || connection.computer.name}
+            back={() => void back()}
+          >
+            {root && (
+              <IconAction
+                label="Refresh files"
+                icon={RefreshCw}
+                action={() => void directory.refetch()}
+                disabled={offline || directory.isFetching}
+              />
+            )}
+          </TopBar>
+          <div
+            key={JSON.stringify(folder)}
+            className="min-h-0 flex-1 overflow-y-auto"
+          >
+            {atTop &&
+              unavailable.map((project) => (
+                <Failure
+                  key={project}
+                  error={
+                    'Cannot open ' +
+                    project +
+                    '. Check the projects root on the PC.'
+                  }
+                />
+              ))}
+            {atTop && edits.length > 0 && (
+              <Section title="Unsaved changes">
+                {edits.map((draft) => (
+                  <Row
+                    key={JSON.stringify([draft.worktree, draft.path])}
+                    icon={File}
+                    title={draft.path}
+                    detail={draft.worktree}
+                    action={() => {
+                      const tree = trees.find(
+                        (t) => t.worktree === draft.worktree,
+                      )
+                      if (tree) setFolder({ tree, path: parent(draft.path) })
+                      setFile({ worktree: draft.worktree, path: draft.path })
+                    }}
+                  />
+                ))}
+              </Section>
+            )}
+            {!folder ? (
+              <Section title="Projects and worktrees">
+                {trees.map((tree) => (
+                  <Row
+                    key={tree.worktree}
+                    title={tree.name}
+                    detail={
+                      tree.branch
+                        ? tree.branch + '  ' + tree.worktree
+                        : tree.worktree
+                    }
+                    icon={FolderTree}
+                    action={() => setFolder({ tree, path: '' })}
+                  />
+                ))}
+              </Section>
+            ) : (
+              <>
+                {directory.isPending && <Note>Reading folder…</Note>}
+                {directory.error && (
+                  <Failure
+                    error={directory.error}
+                    retry={() => void directory.refetch()}
+                  />
+                )}
+                {directory.data?.length === 0 && (
+                  <Note>This folder is empty.</Note>
+                )}
+                {directory.data?.map((entry) => (
+                  <Row
+                    key={entry.name}
+                    icon={entry.kind === 'folder' ? Folder : File}
+                    title={entry.name}
+                    changed={edits.some((d) =>
+                      sameFile(d, {
+                        worktree: folder.tree.worktree,
+                        path: path ? path + '/' + entry.name : entry.name,
+                      }),
+                    )}
+                    action={() => enter(entry)}
+                  />
+                ))}
+              </>
+            )}
+          </div>
+        </>
+      )}
+      {!session && !file && (
+        <nav
+          aria-label="Workspace"
+          className="flex shrink-0 gap-2 border-t border-hairline bg-chrome px-3 py-2"
+        >
+          <Button
+            variant={!terminal ? 'secondary' : 'ghost'}
+            aria-pressed={!terminal}
+            className="h-12 flex-1 gap-2 text-lg"
+            onClick={() => setTerminal(false)}
+            disabled={busy}
+          >
+            <Files className="size-5" />
+            Files
+          </Button>
+          <Button
+            variant={terminal ? 'secondary' : 'ghost'}
+            aria-pressed={terminal}
+            className="h-12 flex-1 gap-2 text-lg"
+            onClick={() => setTerminal(true)}
+            disabled={busy}
+          >
+            <SquareTerminal className="size-5" />
+            Terminal
+          </Button>
+        </nav>
+      )}
+    </>
+  )
+}

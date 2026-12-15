@@ -1,0 +1,244 @@
+import { useQuery } from '@tanstack/react-query'
+import {
+  ArrowDown,
+  ArrowLeft,
+  ArrowRight,
+  ArrowUp,
+  Plus,
+  RefreshCw,
+  SquareTerminal,
+  Trash2,
+} from 'lucide-react'
+import { useState } from 'react'
+import {
+  createSession,
+  killSession,
+  listSessions,
+  type SessionInfo,
+  type TerminalSession,
+  type Workspace,
+} from '@/shared/api'
+import { Button, TerminalSurface } from '@/shared/ui'
+import type { Checkout } from '../api/workspace'
+import { Failure, IconAction, Note, Row, TopBar } from './controls'
+
+export function Terminals({
+  workspace,
+  trees,
+  selected,
+  queryKey,
+  open,
+  back,
+  disabled,
+  lock,
+}: {
+  workspace: Workspace
+  trees: Checkout[]
+  selected?: Checkout
+  queryKey: string[]
+  open: (info: SessionInfo) => void
+  back: () => void
+  disabled: boolean
+  lock: (busy: boolean) => void
+}) {
+  const sessions = useQuery({
+    queryKey,
+    queryFn: async () =>
+      (await listSessions()).filter(
+        (session) => session.workspace === workspace.key,
+      ),
+    gcTime: 0,
+  })
+  const [root, setRoot] = useState(selected?.worktree ?? trees[0]?.worktree)
+  const [error, setError] = useState<unknown>()
+  async function create() {
+    if (disabled || !root) return
+    setError(undefined)
+    lock(true)
+    try {
+      open(
+        await createSession(
+          80,
+          24,
+          root,
+          workspace.settings.terminalProfile ?? undefined,
+          workspace.key,
+        ),
+      )
+    } catch (e) {
+      setError(e)
+    } finally {
+      lock(false)
+    }
+  }
+  return (
+    <>
+      <TopBar back={back} title="Terminals" detail={workspace.name}>
+        <IconAction
+          label="Refresh terminals"
+          icon={RefreshCw}
+          action={() => void sessions.refetch()}
+          disabled={disabled}
+        />
+      </TopBar>
+      <div className="min-h-0 flex-1 overflow-y-auto">
+        {sessions.isPending && <Note>Loading terminals…</Note>}
+        {sessions.error && (
+          <Failure
+            error={sessions.error}
+            retry={() => void sessions.refetch()}
+          />
+        )}
+        {sessions.data?.length === 0 && (
+          <Note>No running terminals in this workspace.</Note>
+        )}
+        {sessions.data?.map((info) => (
+          <Row
+            key={info.id}
+            icon={SquareTerminal}
+            title={info.title || 'Terminal'}
+            detail={info.folder}
+            disabled={disabled}
+            action={() => open(info)}
+          />
+        ))}
+        {error != null && <Failure error={error} />}
+      </div>
+      <div className="grid gap-3 p-4">
+        {trees.length > 1 && (
+          <label className="grid gap-1 text-sm text-muted-foreground">
+            Terminal folder
+            <select
+              value={root}
+              className="h-12 w-full rounded-md border border-input bg-background px-2 text-lg text-foreground"
+              onChange={(e) => setRoot(e.target.value)}
+            >
+              {trees.map((tree) => (
+                <option key={tree.worktree} value={tree.worktree}>
+                  {tree.worktree}
+                </option>
+              ))}
+            </select>
+          </label>
+        )}
+        {root ? (
+          <Button
+            className="h-12 gap-2 text-lg"
+            disabled={disabled || !sessions.isSuccess}
+            onClick={() => void create()}
+          >
+            <Plus className="size-5" />
+            New terminal
+          </Button>
+        ) : (
+          <Note>Open a project on this PC before starting a terminal.</Note>
+        )}
+      </div>
+    </>
+  )
+}
+
+const keys = [
+  { label: 'Esc', value: '\x1b' },
+  { label: 'Tab', value: '\t' },
+  { label: 'Ctrl+C', value: '\x03' },
+  { label: 'Arrow left', value: '\x1b[D', icon: ArrowLeft },
+  { label: 'Arrow up', value: '\x1b[A', icon: ArrowUp },
+  { label: 'Arrow down', value: '\x1b[B', icon: ArrowDown },
+  { label: 'Arrow right', value: '\x1b[C', icon: ArrowRight },
+  { label: 'Enter', value: '\r' },
+]
+export function Shell({
+  session,
+  info,
+  back,
+  offline,
+}: {
+  session: TerminalSession
+  info: SessionInfo
+  back: () => void
+  offline: boolean
+}) {
+  const [confirm, setConfirm] = useState(false)
+  const [ending, setEnding] = useState(false)
+  const [error, setError] = useState<unknown>()
+  async function end() {
+    if (ending || offline || !confirm) return
+    setEnding(true)
+    try {
+      await killSession(session.id)
+      back()
+    } catch (e) {
+      setError(e)
+      setEnding(false)
+    }
+  }
+  return (
+    <>
+      <TopBar title={info.title || 'Terminal'} detail={info.folder} back={back}>
+        <IconAction
+          label="End terminal"
+          icon={Trash2}
+          action={() => setConfirm(true)}
+          disabled={offline || confirm}
+        />
+      </TopBar>
+      {confirm && (
+        <div className="grid gap-2 p-4">
+          <h2 className="text-lg font-semibold">
+            End this terminal on the PC?
+          </h2>
+          <p className="text-sm text-muted-foreground">
+            Running commands will stop. Use Back to leave them running.
+          </p>
+          {error != null && <Failure error={error} />}
+          <div className="flex justify-end gap-2">
+            <Button
+              variant="ghost"
+              className="h-12"
+              disabled={ending}
+              onClick={() => setConfirm(false)}
+            >
+              Cancel
+            </Button>
+            <Button
+              variant="destructive"
+              className="h-12"
+              disabled={offline || ending}
+              onClick={() => void end()}
+            >
+              End terminal
+            </Button>
+          </div>
+        </div>
+      )}
+      <div className="min-h-0 flex-1 overflow-hidden bg-terminal">
+        <TerminalSurface
+          session={session}
+          readOnly={offline || confirm}
+          screenReaderMode
+          description="Press Back to leave this terminal running on the PC."
+        />
+      </div>
+      <div
+        role="group"
+        aria-label="Terminal keys"
+        className="flex shrink-0 overflow-x-auto border-t border-hairline bg-chrome"
+      >
+        {keys.map(({ label, icon: Icon, value }) => (
+          <Button
+            key={label}
+            variant="ghost"
+            className="h-12 min-w-12 flex-1 rounded-none px-2 font-mono"
+            aria-label={label}
+            disabled={offline || confirm}
+            onPointerDown={(e) => e.preventDefault()}
+            onClick={() => session.write?.(value)}
+          >
+            {Icon ? <Icon className="size-5" /> : label}
+          </Button>
+        ))}
+      </div>
+    </>
+  )
+}
