@@ -1,9 +1,9 @@
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use vvorkflow_protocol::Request;
 
-#[derive(Clone, Copy, Debug, Deserialize, Eq, Ord, PartialEq, PartialOrd)]
+#[derive(Clone, Copy, Debug, Deserialize, Eq, Ord, PartialEq, PartialOrd, Serialize)]
 #[serde(rename_all = "lowercase")]
-pub(super) enum Permission {
+pub enum Permission {
     Mail,
     #[serde(rename = "files.read")]
     Read,
@@ -13,8 +13,8 @@ pub(super) enum Permission {
     Admin,
 }
 
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq)]
-pub(crate) struct Permissions(std::collections::BTreeSet<Permission>);
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize, Default)]
+pub struct Permissions(pub std::collections::BTreeSet<Permission>);
 
 impl Permissions {
     pub(super) fn is_empty(&self) -> bool {

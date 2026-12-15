@@ -1,9 +1,11 @@
 //! Direct WebSockets. Trust an exact device certificate independent of its
 //! route. Both sides also check the certificate chain and proof of possession.
+pub mod access;
 mod device;
+mod pairing;
 mod permissions;
 pub use device::Device;
-pub(crate) use permissions::Permissions;
+pub use permissions::{Permission, Permissions};
 
 use std::collections::HashMap;
 use std::net::SocketAddr;
@@ -11,7 +13,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use notify::{EventKind, RecommendedWatcher, RecursiveMode, Watcher};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::watch;
 use tokio_rustls::rustls::{
@@ -77,6 +79,14 @@ impl DirectClient {
         let stream = TcpStream::connect(self.address)
             .await
             .map_err(|e| e.to_string())?;
+        self.handshake(stream, MAIL_LABEL).await
+    }
+
+    async fn handshake(
+        &self,
+        stream: TcpStream,
+        label: &[u8],
+    ) -> Result<(tokio_rustls::client::TlsStream<TcpStream>, [u8; 32]), String> {
         let _ = stream.set_nodelay(true);
         let stream = self
             .tls
@@ -88,15 +98,17 @@ impl DirectClient {
             return Err("The engine certificate changed.".into());
         }
         let key = session
-            .export_keying_material([0; 32], MAIL_LABEL, None)
+            .export_keying_material([0; 32], label, None)
             .map_err(|e| e.to_string())?;
         Ok((stream, key))
     }
 }
 
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 struct Entry {
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    name: String,
     certificate: String,
     permissions: Permissions,
 }
@@ -121,11 +133,15 @@ impl Trust {
         if entries.is_empty() {
             return Ok(Self::default());
         }
+        self.build(entries, device)
+    }
+    fn build(&self, entries: Vec<Entry>, device: &Device) -> Result<Self, String> {
         let mut roots = RootCertStore::empty();
         let mut grants = HashMap::new();
         for Entry {
             certificate: text,
             permissions,
+            ..
         } in entries
         {
             let der = certificate(&text, &mut roots)?;
@@ -165,6 +181,8 @@ pub struct DirectListener {
     trust: Arc<Mutex<Trust>>,
     pub(crate) device: Arc<Device>,
     _watch: RecommendedWatcher,
+    pairing: pairing::Slot,
+    lifetime: watch::Sender<()>,
 }
 
 impl DirectListener {
@@ -174,6 +192,10 @@ impl DirectListener {
             return Ok(None);
         };
         let address = direct_address(&address.to_string_lossy())?;
+        Self::open(projects, address, false).await.map(Some)
+    }
+
+    async fn open(projects: &Path, address: SocketAddr, initialize: bool) -> Result<Self, String> {
         let path = Device::trust_path()?;
         let folder = path
             .parent()
@@ -187,7 +209,10 @@ impl DirectListener {
         let listener = TcpListener::bind(address)
             .await
             .map_err(|e| format!("Cannot listen on {address}: {e}"))?;
-        Self::new(listener, Device::load()?, path).map(Some)
+        if initialize && !path.try_exists().map_err(|e| e.to_string())? {
+            access::write(&path, &Vec::<Entry>::new())?;
+        }
+        Self::new(listener, Device::load()?, path)
     }
 
     pub fn new(listener: TcpListener, device: Device, path: PathBuf) -> Result<Self, String> {
@@ -224,6 +249,8 @@ impl DirectListener {
             trust,
             device,
             _watch: watcher,
+            pairing: Default::default(),
+            lifetime: watch::channel(()).0,
         })
     }
 
@@ -235,6 +262,8 @@ impl DirectListener {
         Ok(Incoming {
             stream,
             trust: direct.trust.clone(),
+            pairing: direct.pairing.clone(),
+            closed: direct.lifetime.subscribe(),
         })
     }
 }
@@ -242,10 +271,31 @@ impl DirectListener {
 pub(crate) struct Incoming {
     stream: TcpStream,
     trust: Arc<Mutex<Trust>>,
+    pairing: pairing::Slot,
+    closed: watch::Receiver<()>,
 }
 
 impl Incoming {
     pub(crate) async fn serve(self, shared: Arc<crate::connection::Shared>, client: crate::Client) {
+        let mut closed = self.closed.clone();
+        tokio::select! {
+            biased;
+            _=closed.changed()=>{},
+            ()=self.route(shared,client)=>{}
+        }
+    }
+    async fn route(self, shared: Arc<crate::connection::Shared>, client: crate::Client) {
+        let mut byte = [0];
+        if !matches!(
+            tokio::time::timeout(shared.hello, self.stream.peek(&mut byte)).await,
+            Ok(Ok(1))
+        ) {
+            return;
+        }
+        if byte[0] == pairing::PREFIX[0] {
+            self.pairing.offer(self.stream);
+            return;
+        }
         let Some(tls) = self.trust.lock().unwrap().tls.clone() else {
             return;
         };

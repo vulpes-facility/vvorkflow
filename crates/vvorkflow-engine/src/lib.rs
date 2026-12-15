@@ -173,6 +173,11 @@ struct Projects {
 }
 
 impl Engine {
+    /// Canonical root for the server's device configuration boundary.
+    pub fn canonical_projects_root(&self) -> &Path {
+        &self.projects.canonical
+    }
+
     /// Starts the engine on a projects root from [`projects_root`].
     ///
     /// Refuses a path that is not an absolute path to a folder that the engine
