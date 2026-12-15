@@ -26,6 +26,7 @@ The remaining checks cover [agent registration](#settings-and-agent-requirements
 
 On Windows, the engine with the open terminal stayed active when the installer started the new engine.\
 The update checks passed for [0.11.0 to 0.12.0](https://github.com/vulpes-facility/vvorkflow/actions/runs/49629628752) and [0.12.0 to 0.12.1](https://github.com/vulpes-facility/vvorkflow/actions/runs/49637018639).\
+In the [Windows terminal check](https://github.com/vulpes-facility/vvorkflow/actions/runs/49641124491), a new command after the 0.12.1 update returned the same session ID as before the update.\
 On macOS, the engines from the published apps kept the terminal tab, session ID and a shell variable across both updates.\
 The macOS check also passed for a direct update from 0.11.0 to 0.12.1.\
 Use a new workspace terminal to start a run on the updated engine.
