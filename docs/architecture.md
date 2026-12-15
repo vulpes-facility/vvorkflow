@@ -1060,7 +1060,7 @@ and [GitLens history navigation](https://help.gitkraken.com/gitlens/gitlens-star
 | M26 Settings layout    | Group settings by category, search across categories and show which terminal profile each layer inherits.                                                     | Done    |
 | M27 Agents tab         | Find Claude Code, Codex and Antigravity on the active engine and configure their executable paths and start commands.                                         | Next    |
 | M28 Agent files        | Find and edit agent instructions and configuration files in the active workspace.                                                                             | Planned |
-| M29 Agent launch       | Start an agent with workspace mail in a new terminal from the Agents tab.                                                                                     | Planned |
+| M29 Agent plugins      | Register ordinary terminal launches with workspace mail through plugins, a shared skill and the CLI.                                                                                     | Planned |
 | M30 Cross-engine mail  | Deliver messages between registered runs on different engines within an authorized workspace.                                                                 | Planned |
 
 ### Settings and agent requirements
@@ -1077,9 +1077,12 @@ It does not include the Agents tab.
   Opening the tab MUST NOT start an agent.
 - **M28** The user MUST be able to see the project and path of each agent file, including `CLAUDE.md` and `AGENTS.md`.\
   Selecting a file MUST open it in the existing editor with the usual save and draft recovery rules.
-- **M29** An explicit launch from the Agents tab MUST use the selected program's settings and open a terminal in the active workspace.\
-  Each launch MUST register a distinct run with the same delivery and notification rules as `msg run`.\
-  The CLI MUST remain available without the Agents tab.
+- **M29** After plugin setup, a normal launch of `claude`, `codex` or `agy` in a workspace terminal MUST register a distinct run without an MCP server.\
+  The plugin MUST use the engine CLI for mail and the agent's hooks or monitor for events.\
+  The shared skill MUST remain available separately.\
+  Ending the run or its terminal MUST remove the registration.\
+  Launch from the Agents tab is optional.\
+  The existing `msg run` command MUST remain available.
 - **M30** The engines MUST verify that both runs belong to the same authorized workspace before they exchange mail.\
   A matching workspace name alone MUST NOT grant access.\
   Delivery MUST preserve run IDs, retry keys, acknowledgments and event notifications.\
