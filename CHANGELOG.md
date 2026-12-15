@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.12.1](https://github.com/vulpes-facility/vvorkflow/compare/v0.12.0...v0.12.1) (2026-12-15)
+
+
+### Bug Fixes
+
+* wait for Codex to withdraw handled mail before returning the last ack ([fbcbf01](https://github.com/vulpes-facility/vvorkflow/commit/fbcbf01678658cb578dce23f92d852c7939d17d4))
+
 ## [0.12.0](https://github.com/vulpes-facility/vvorkflow/compare/v0.11.0...v0.12.0) (2026-12-15)
 
 
