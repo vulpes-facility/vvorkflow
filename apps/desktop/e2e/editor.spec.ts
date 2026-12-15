@@ -535,8 +535,14 @@ test('the diff divider resizes both editors and keeps the ratio through unified 
     page
       .locator('.cm-mergeViewEditor')
       .evaluateAll((nodes) => nodes.map((n) => n.getBoundingClientRect().width))
-  await content(page).focus()
+  // Place the caret on a visible line, clear of the collapsed first block.
+  await content(page)
+    .locator('.cm-line')
+    .filter({ hasText: 'MAX_ATTEMPTS' })
+    .first()
+    .click()
   await page.keyboard.type('draft')
+  await expect(content(page)).toContainText('draft')
   const before = await widths()
   const rect = (await divider.boundingBox())!
   const x = rect.x + rect.width / 2,

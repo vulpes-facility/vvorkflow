@@ -75,7 +75,7 @@ export function History({ source, tree, head, open, note, file }: Props) {
         {!file && !note && (
           <button
             type="button"
-            className="px-1 text-xs hover:bg-hover"
+            className="min-h-7 px-1 text-xs hover:bg-hover focus-visible:outline-ring"
             aria-pressed={graph}
             onClick={() => {
               toggle(!graph)
@@ -174,7 +174,7 @@ export function History({ source, tree, head, open, note, file }: Props) {
                       {base !== selected && (
                         <button
                           type="button"
-                          className="w-fit hover:underline"
+                          className="min-h-6 w-fit hover:underline focus-visible:outline-ring"
                           onClick={() => pick(selected)}
                         >
                           Set as comparison base

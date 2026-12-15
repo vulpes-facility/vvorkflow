@@ -36,7 +36,7 @@ class LineNote extends WidgetType {
     node.addEventListener('mousedown', (e) => e.preventDefault())
     node.addEventListener('click', () => this.inspect(this.info))
     node.className =
-      'cm-line-blame ml-6 inline-flex cursor-pointer hover:underline items-baseline gap-3 align-baseline font-sans text-xs whitespace-nowrap text-muted-foreground select-none'
+      'cm-line-blame -my-1 ml-6 inline-flex min-h-6 cursor-pointer hover:underline items-center gap-3 align-middle font-sans text-xs whitespace-nowrap text-muted-foreground select-none'
     const date = new Date(time * 1000).toLocaleString(undefined, {
       dateStyle: 'short',
       timeStyle: 'short',
