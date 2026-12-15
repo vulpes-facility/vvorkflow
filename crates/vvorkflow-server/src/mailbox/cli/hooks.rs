@@ -63,7 +63,25 @@ fn start(name: &str, native: Uuid) -> Result<Uuid, String> {
     }
     #[cfg(windows)]
     {
+        use std::os::windows::io::AsRawHandle;
         use std::os::windows::process::CommandExt;
+        use windows_sys::Win32::Foundation::{HANDLE_FLAG_INHERIT, SetHandleInformation};
+
+        // Windows can pass inheritable handles to the owner even when we
+        // redirect its standard streams. A copy of either output pipe keeps
+        // the agent waiting for EOF until the entire registration ends.
+        for handle in [
+            std::io::stdout().as_raw_handle(),
+            std::io::stderr().as_raw_handle(),
+        ] {
+            // SAFETY: These are borrowed standard handles of this CLI process.
+            // Change only their inheritance flag, without closing them.
+            if !handle.is_null()
+                && unsafe { SetHandleInformation(handle, HANDLE_FLAG_INHERIT, 0) } == 0
+            {
+                return Err(error(std::io::Error::last_os_error()));
+            }
+        }
         process.creation_flags(0x08000000); // CREATE_NO_WINDOW
     }
     // The owner outlives this hook. Only its first line goes to this pipe.

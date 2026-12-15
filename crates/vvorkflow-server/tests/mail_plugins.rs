@@ -30,7 +30,16 @@ fn execute(mut command: Command, args: &[&str], input: Option<Value>) -> Value {
     if let Some(value) = input {
         write!(child.stdin.take().unwrap(), "{value}").unwrap();
     }
-    let result = child.wait_with_output().unwrap();
+    // A background registration must release the hook's output pipes
+    // while it is still alive. Bound the wait for EOF as well as exit.
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let _ = tx.send(child.wait_with_output());
+    });
+    let result = rx
+        .recv_timeout(Duration::from_secs(15))
+        .unwrap_or_else(|_| panic!("Timed out waiting for {} output", args[0]))
+        .unwrap();
     assert!(
         result.status.success(),
         "{}",
