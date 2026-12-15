@@ -18,7 +18,11 @@ The PC owns all files and processes.
    The PC MUST grant **Read files**.\
    The owner MAY also grant **Change files** and **Run terminals**.\
    Terminal access lets the peer run commands as the PC user, including commands that change files.
-4. Keep the device key and pinned PC certificates in the app's private storage.\
+4. Read the [permissions](protocol.md) again on each connection.\
+   Without `files.write`, keep the editor read-only and preserve local drafts.\
+   Without `terminal`, disable the terminal view and detach from the session.\
+   A missing permission list allows only the read controls.
+5. Keep the device key and pinned PC certificates in the app's private storage.\
    Exclude these files and drafts from [Android backup and transfer](https://developer.android.com/identity/data/autobackup).\
    The WebView receives a PC name, address and opaque ID.\
    **Forget PC** removes the local pin.\

@@ -27,6 +27,12 @@ export function phoneIPC(saved: boolean) {
             },
           ]
         : []
+    if (command === 'pc_connect' || command === 'pc_resume')
+      return {
+        protocol: 11,
+        root: '/home/alex/projects',
+        permissions: ['files.read', 'files.write', 'terminal'],
+      }
     if (command === 'pc_pair')
       throw new Error('Pair with a PC in the Android app.')
     if (command !== 'request') return

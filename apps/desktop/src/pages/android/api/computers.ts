@@ -5,6 +5,7 @@ import {
   routeStream,
   SessionHub,
   WorktreeWatch,
+  welcomeSchema,
 } from '@/shared/api'
 
 const pc = z.object({
@@ -37,26 +38,27 @@ export function forget(id: string) {
 export function disconnect() {
   return invoke<void>('pc_disconnect')
 }
-export function resume() {
-  return invoke<void>('pc_resume')
+export async function resume() {
+  return welcomeSchema.parse(await invoke('pc_resume'))
 }
 
 export async function connect(computer: Computer) {
-  await invoke('pc_connect', { id: computer.id })
+  const reply = await invoke('pc_connect', { id: computer.id })
   const hub = new SessionHub()
   const watch = new WorktreeWatch()
   const route = routeStream(hub, watch)
   const events = new EventTarget()
   try {
+    const welcome = welcomeSchema.parse(reply)
     await openStream((message) => {
       if ('event' in message && message.event.event === 'connection.closed')
         events.dispatchEvent(new Event('closed'))
       route(message)
     })
+    return { computer, hub, watch, events, welcome }
   } catch (e) {
     await disconnect()
     throw e
   }
-  return { computer, hub, watch, events }
 }
 export type Connection = Awaited<ReturnType<typeof connect>>

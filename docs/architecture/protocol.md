@@ -36,7 +36,11 @@ The receiver checks each message against the schema, at run time.
 3. The first request of a connection is `hello`, with the protocol version of the client.\
    When the engine uses another version, it answers with the error `failedPrecondition`, and closes the connection.\
    A request before `hello` gets `failedPrecondition`, and the connection stays open.\
-   The engine accepts `hello` again on the same connection.
+   The engine accepts `hello` again on the same connection.\
+   For a direct peer, the reply includes the permissions that this engine grants to this connection.\
+   Local connections and earlier engines omit `permissions`.\
+   The client can use the list for its controls.
+   The engine MUST check each request, including after a change to the grant.
 4. The protocol version changes at each change that an older client or an older engine cannot read.\
    A new method is such a change, because an older engine does not know it.\
    The session requests keep their shape from protocol 4, so that an app can use the sessions of an engine of an earlier version ([Engine versions](engine.md#engine-versions)).

@@ -103,7 +103,8 @@ export const methods = {
 
 type Method = keyof typeof methods
 
-export type Welcome = z.infer<typeof types.welcome>
+export const welcomeSchema = types.welcome
+export type Welcome = z.infer<typeof welcomeSchema>
 export type Project = z.infer<typeof types.project>
 export type Repository = z.infer<typeof types.repository>
 export type DirectoryEntry = z.infer<typeof types.directory_entry>

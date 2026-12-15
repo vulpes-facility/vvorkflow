@@ -62,13 +62,13 @@ async fn pc_connect(
     pcs: State<'_, Computers>,
     network: State<'_, Network>,
     id: String,
-) -> Result<(), String> {
+) -> Result<Value, String> {
     network.check(pcs.address(&id)?).await?;
     pcs.connect(&id).await
 }
 
 #[tauri::command]
-async fn pc_resume(pcs: State<'_, Computers>) -> Result<(), String> {
+async fn pc_resume(pcs: State<'_, Computers>) -> Result<Value, String> {
     pcs.resume().await
 }
 

@@ -75,6 +75,7 @@ export {
   type RecentWorkspace,
   type ExternalTerminal,
   type StreamMessage,
+  welcomeSchema,
   type Welcome,
   type WorktreeChange,
 } from './engine'

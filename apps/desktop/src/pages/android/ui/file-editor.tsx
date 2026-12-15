@@ -37,15 +37,18 @@ import { Failure, Note, TopBar } from './controls'
 function Source({
   name,
   text,
+  readOnly,
   change,
 }: {
   name: string
   text: string
+  readOnly: boolean
   change: (text: string) => void
 }) {
   const host = useRef<HTMLDivElement>(null)
   const view = useRef<EditorView | undefined>(undefined)
   const displayed = useRef(text)
+  const [access] = useState(() => new Compartment())
   const edit = useEffectEvent(change)
   const initial = useEffectEvent(() => text)
   useEffect(() => {
@@ -60,6 +63,7 @@ function Source({
       doc,
       extensions: [
         editorTheme,
+        access.of([]),
         lineNumbers(),
         EditorView.lineWrapping,
         history(),
@@ -98,7 +102,16 @@ function Source({
       view.current = undefined
       editor.destroy()
     }
-  }, [name])
+  }, [name, access])
+  useEffect(() => {
+    view.current?.dispatch({
+      effects: access.reconfigure([
+        EditorState.readOnly.of(readOnly),
+        EditorView.editable.of(!readOnly),
+        EditorView.contentAttributes.of({ 'aria-readonly': String(readOnly) }),
+      ]),
+    })
+  }, [name, access, readOnly])
   useEffect(() => {
     const editor = view.current
     if (!editor || displayed.current === text) return
@@ -116,6 +129,7 @@ function Source({
 export function FileEditor({
   file,
   book,
+  readOnly,
   watch,
   back,
   busy,
@@ -124,6 +138,7 @@ export function FileEditor({
 }: {
   file: FileRef
   book: DraftBook
+  readOnly: boolean
   watch: WorktreeWatch
   back: () => void
   busy: boolean
@@ -151,7 +166,7 @@ export function FileEditor({
   const text = draft?.text ?? disk.data?.text
   const version = draft?.version ?? disk.data?.version
   function change(next: string) {
-    if (version === undefined) return
+    if (readOnly || version === undefined) return
     book.update(
       file,
       !busy && next === disk.data?.text ? undefined : { text: next, version },
@@ -159,7 +174,16 @@ export function FileEditor({
     setError(undefined)
   }
   async function save() {
-    if (!draft || !disk.data || conflict || busy || offline) return
+    if (
+      readOnly ||
+      !draft ||
+      !disk.data ||
+      conflict ||
+      busy ||
+      offline ||
+      discard
+    )
+      return
     lock(true)
     setError(undefined)
     try {
@@ -197,7 +221,13 @@ export function FileEditor({
         <Button
           className="h-12 min-w-16"
           disabled={
-            !draft || !disk.data || !!conflict || busy || offline || discard
+            readOnly ||
+            !draft ||
+            !disk.data ||
+            !!conflict ||
+            busy ||
+            offline ||
+            discard
           }
           onClick={() => void save()}
         >
@@ -230,6 +260,11 @@ export function FileEditor({
           </div>
         </div>
       )}
+      {readOnly && (
+        <Note>
+          Read only. Allow Change files in Engines on the PC to edit this file.
+        </Note>
+      )}
       {conflict && (
         <Note>
           The file changed on the PC. Copy your draft before discarding it to
@@ -243,7 +278,9 @@ export function FileEditor({
       {!offline && disk.isPending && text === undefined && (
         <Note>Opening file…</Note>
       )}
-      {text !== undefined && <Source name={name} text={text} change={change} />}
+      {text !== undefined && (
+        <Source name={name} text={text} readOnly={readOnly} change={change} />
+      )}
     </>
   )
 }

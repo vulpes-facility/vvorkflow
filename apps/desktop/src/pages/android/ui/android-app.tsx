@@ -39,6 +39,7 @@ function Connected({
 }) {
   const cache = useQueryClient()
   const [opened, setOpened] = useState<Opened>()
+  const [access, setAccess] = useState(connection.welcome.permissions)
   const [lost, setLost] = useState<unknown>()
   const [recovering, setRecovering] = useState(false)
   const inFlight = useRef(false)
@@ -49,9 +50,9 @@ function Connected({
       inFlight.current = true
       setRecovering(true)
       try {
-        if (reset) await resume()
-        else await hello()
+        const welcome = reset ? await resume() : await hello()
         if (!active) return
+        setAccess(welcome.permissions)
         setLost(undefined)
         await cache.invalidateQueries({ queryKey: ['pc'] })
       } catch (e) {
@@ -90,6 +91,8 @@ function Connected({
       {opened ? (
         <Workspace
           opened={opened}
+          canWrite={!!access?.includes('files.write')}
+          canRun={!!access?.includes('terminal')}
           connection={connection}
           offline={lost != null || recovering}
           leave={() => setOpened(undefined)}

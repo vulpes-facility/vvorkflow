@@ -33,11 +33,15 @@ function byName(a: DirectoryEntry, b: DirectoryEntry) {
 export function Workspace({
   opened,
   connection,
+  canWrite,
+  canRun,
   offline,
   leave,
 }: {
   opened: Opened
   connection: Connection
+  canWrite: boolean
+  canRun: boolean
   offline: boolean
   leave: () => void
 }) {
@@ -139,6 +143,12 @@ export function Workspace({
     if (entry.kind === 'folder') setFolder({ ...folder, path: child })
     else setFile({ worktree: folder.tree.worktree, path: child })
   }
+  // Permission changes close the old transport. Keep unsaved text but do
+  // not leave a terminal attached once the PC withdraws access.
+  if (!canRun && terminal) {
+    setSession(undefined)
+    setTerminal(false)
+  }
   const atTop = !folder || (trees.length === 1 && !path)
   return (
     <>
@@ -148,7 +158,7 @@ export function Workspace({
           retry={() => void drafts.flush().catch(() => {})}
         />
       )}
-      {terminal ? (
+      {terminal && canRun ? (
         session ? (
           <Shell
             session={hub.session(session)}
@@ -173,6 +183,7 @@ export function Workspace({
           key={JSON.stringify(file)}
           file={file}
           book={drafts}
+          readOnly={!canWrite}
           watch={watch}
           busy={busy}
           lock={lock}
@@ -201,6 +212,11 @@ export function Workspace({
             key={JSON.stringify(folder)}
             className="min-h-0 flex-1 overflow-y-auto"
           >
+            {atTop && !canRun && (
+              <Note>
+                To use a terminal, allow Run terminals in Engines on the PC.
+              </Note>
+            )}
             {atTop &&
               unavailable.map((project) => (
                 <Failure
@@ -298,7 +314,7 @@ export function Workspace({
             aria-pressed={terminal}
             className="h-12 flex-1 gap-2 text-lg"
             onClick={() => setTerminal(true)}
-            disabled={busy}
+            disabled={busy || !canRun}
           >
             <SquareTerminal className="size-5" />
             Terminal

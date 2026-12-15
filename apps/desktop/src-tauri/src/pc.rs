@@ -223,7 +223,7 @@ impl Computers {
         Ok(pc)
     }
 
-    pub async fn connect(&self, id: &str) -> Result<(), String> {
+    pub async fn connect(&self, id: &str) -> Result<Value, String> {
         let _change = self
             .change
             .try_lock()
@@ -235,9 +235,9 @@ impl Computers {
             self.address(id)?,
             &saved.certificate,
         )?));
-        check(&client).await?;
+        let welcome = check(&client).await?;
         *self.current.lock().unwrap() = Some((id.to_owned(), client));
-        Ok(())
+        Ok(welcome)
     }
 
     pub async fn disconnect(&self) {
@@ -248,7 +248,7 @@ impl Computers {
         }
     }
 
-    pub async fn resume(&self) -> Result<(), String> {
+    pub async fn resume(&self) -> Result<Value, String> {
         let _change = self.change.lock().await;
         let client = self.client().map_err(|e| e.message)?;
         client.set_remote_enabled(false).await;
@@ -301,7 +301,7 @@ impl Computers {
     }
 }
 
-async fn check(client: &EngineClient) -> Result<(), String> {
+async fn check(client: &EngineClient) -> Result<Value, String> {
     timeout(
         HANDSHAKE,
         client.request(Request::Hello(Hello {
@@ -310,6 +310,5 @@ async fn check(client: &EngineClient) -> Result<(), String> {
     )
     .await
     .map_err(|_| "The PC did not respond. Check its network and remote connections.")?
-    .map_err(|e| e.message)?;
-    Ok(())
+    .map_err(|e| e.message)
 }
