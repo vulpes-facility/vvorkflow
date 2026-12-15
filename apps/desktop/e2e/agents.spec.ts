@@ -105,12 +105,13 @@ test('only a plugin action starts its dedicated installation terminal', async ({
 }) => {
   const started = () => page.evaluate(() => window.startedProfiles ?? [])
   const update = page.getByRole('button', {
-    name: 'Update Codex mail plugin in a new terminal',
+    name: 'Switch Codex mail plugin to vulpes in a new terminal',
   })
   await expect(update).toBeHidden()
   await page.getByText('Mail plugin', { exact: true }).click()
-  await expect(page.getByText('Bundled 1.2.1')).toBeVisible()
-  await expect(page.getByText('vulpes marketplace')).toBeVisible()
+  await expect(update).toHaveText('Switch to vulpes')
+  await expect(page.getByText('Minimum 1.2.1')).toBeVisible()
+  await expect(page.getByText('vvorkflow marketplace')).toBeVisible()
   await expect(
     page.getByRole('button', { name: /Update Antigravity/ }),
   ).toHaveCount(0)
