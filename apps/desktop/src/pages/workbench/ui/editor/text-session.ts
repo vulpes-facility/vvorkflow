@@ -7,8 +7,8 @@ import {
   detectLineSeparator,
   documentForm,
   type LineSeparator,
-} from '../../model/editor-text.ts'
-import { changeSeparator, fromDisk } from './editor-separator.ts'
+} from '@/shared/editor'
+import { changeSeparator, fromDisk } from '@/shared/editor'
 
 /** A failed initial read has no disk hash to compare to an empty draft. */
 export const UNAVAILABLE_VERSION = 'unavailable'

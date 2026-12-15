@@ -40,9 +40,9 @@ import {
   tabSize,
   type Indent,
   type LineSeparator,
-} from '../../model/editor-text'
-import { separatorExtension, separatorHistory } from './editor-separator'
-import { editorTheme } from './editor-theme'
+} from '@/shared/editor'
+import { separatorExtension, separatorHistory } from '@/shared/editor'
+import { editorTheme } from '@/shared/editor'
 import { createSearchPanel } from './search-panel'
 
 /** The parts of an editor that change while it lives, as compartments. */

@@ -8,7 +8,7 @@ import {
   indentUnitText,
   tabSize,
   withSeparator,
-} from '../src/pages/workbench/model/editor-text.ts'
+} from '../src/shared/editor/editor-text.ts'
 
 describe('line separator', () => {
   it('uses CRLF for a text that has only CRLF', () => {

@@ -31,7 +31,7 @@ import { describe, expect, it } from 'vitest'
 import {
   separatorExtension,
   separatorHistory,
-} from '../src/pages/workbench/ui/editor/editor-separator.ts'
+} from '../src/shared/editor/editor-separator.ts'
 import { TextSession } from '../src/pages/workbench/ui/editor/text-session.ts'
 
 /** A command of CodeMirror, which takes the view. */

@@ -26,7 +26,7 @@ import {
   detectIndent,
   withSeparator,
   type LineSeparator,
-} from '../../model/editor-text'
+} from '@/shared/editor'
 import { editorHint, type CodeEditorProps } from './code-editor'
 import { revealMatch } from './reveal'
 import { openSearchPanelQuietly } from './search-panel'

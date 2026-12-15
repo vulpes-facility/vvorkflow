@@ -11,7 +11,7 @@ import {
   type Extension,
 } from '@codemirror/state'
 import { EditorView } from '@codemirror/view'
-import { withSeparator, type LineSeparator } from '../../model/editor-text.ts'
+import { withSeparator, type LineSeparator } from './editor-text.ts'
 
 /**
  * An effect that changes the line separator of the state. The kit turns it
