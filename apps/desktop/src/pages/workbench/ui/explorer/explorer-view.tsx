@@ -1,3 +1,4 @@
+import { displayPath, childPath } from '../../model/display-path'
 import { ChoiceButton } from '../command-palette/command-palette'
 import { useQueries, useQueryClient } from '@tanstack/react-query'
 import { JournalContext } from '../../model/workspace-journal'
@@ -226,10 +227,7 @@ export function ExplorerView({
     reveal: external('reveal'),
     openInTerminal:
       onOpenInTerminal &&
-      ((place) =>
-        onOpenInTerminal(
-          place.path ? `${place.worktree}/${place.path}` : place.worktree,
-        )),
+      ((place) => onOpenInTerminal(childPath(place.worktree, place.path))),
     removeRepository:
       onRemoveRepository &&
       ((id) => {
@@ -335,7 +333,10 @@ export function ExplorerView({
             label="External worktrees"
             className="w-full"
             value={`Open linked worktree… (${pending.length})`}
-            options={pending.map(({ path }) => ({ id: path, name: path }))}
+            options={pending.map(({ path }) => ({
+              id: path,
+              name: displayPath(path),
+            }))}
             choose={select}
           />
         </div>
@@ -350,9 +351,9 @@ export function ExplorerView({
           <DialogHeader>
             <DialogTitle>Open linked worktree?</DialogTitle>
             <DialogDescription className="wrap-anywhere">
-              Open {candidate?.path} and remember this path for{' '}
-              {candidate?.project} on this engine. Files will appear in Explorer
-              and Search.
+              Open {candidate && displayPath(candidate.path)} and remember this
+              path for {candidate && displayPath(candidate.project)} on this
+              engine. Files will appear in Explorer and Search.
             </DialogDescription>
           </DialogHeader>
           <DialogFooter>

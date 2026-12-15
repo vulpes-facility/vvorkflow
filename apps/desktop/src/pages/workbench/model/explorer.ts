@@ -1,3 +1,4 @@
+import { displayPath } from './display-path'
 import type { SearchOptions, SearchResult } from './search'
 /** The git status of a path, as the Explorer shows it. */
 export type GitStatus =
@@ -318,7 +319,7 @@ export function buildTree(
             kind: 'worktree',
             // A detached HEAD or a plain folder has no branch: show its folder.
             label: worktree.branch ?? worktree.path.split(/[\\/]/).pop() ?? '',
-            detail: worktree.path,
+            detail: displayPath(worktree.path),
             current: worktree.current,
             status: pathStatus(changes(worktree.path), '', true),
             expandable: children === undefined || children.length > 0,

@@ -1,3 +1,4 @@
+import { displayPath } from '../../model/display-path'
 import { useContext, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { FileText } from 'lucide-react'
@@ -35,12 +36,12 @@ export function AgentFiles({ repositories, active, source, open }: Props) {
               options={trees.map((t) => ({
                 id: t.path,
                 name: t.project + (t.branch ? ' (' + t.branch + ')' : ''),
-                aliases: [t.path],
+                aliases: [t.path, displayPath(t.path)],
               }))}
             />
           )}
           <span className="text-xs wrap-anywhere text-muted-foreground select-text">
-            {selected.path}
+            {displayPath(selected.path)}
           </span>
           <Folder
             key={selected.path}

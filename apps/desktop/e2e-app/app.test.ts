@@ -13,6 +13,7 @@ import {
   mkdtempSync,
   readdirSync,
   readFileSync,
+  realpathSync,
   writeFileSync,
 } from 'node:fs'
 import { createServer as createWebServer } from 'node:http'
@@ -200,6 +201,48 @@ async function openFile(session: Session, name: string) {
     `the tab of ${name} is active`,
   )
 }
+
+test(
+  'Windows shows native paths and installed shells in Terminal settings',
+  { skip: !app || process.platform !== 'win32', timeout },
+  async () => {
+    const name = 'Windows 경로'
+    const folder = project(name)
+    // TEMP can use a short name such as RUNNER~1. The engine resolves the
+    // folder before returning its path, so compare with the full native name.
+    const expected = realpathSync.native(folder)
+    const session = await Session.start(driver, app!, [folder], environment())
+    try {
+      await opened(session, 'notes.md')
+      const rows = await session.run<string[]>(
+        `return [...document.querySelectorAll('[role="treeitem"]')].map(row => row.textContent)`,
+      )
+      assert.ok(
+        rows.some((row) => row.includes(expected)),
+        `Explorer should show ${expected} in ${JSON.stringify(rows)}`,
+      )
+      const text = await session.run<string>('return document.body.innerText')
+      assert.ok(!text.includes('\\\\?\\' + expected))
+      await (await session.wait('button[aria-label="Settings"]')).click()
+      // Narrow windows hide the category sidebar. Search works at both widths.
+      const search = await session.wait('input[aria-label="Search settings"]')
+      await search.type('Terminal')
+      for (const label of ['App', 'Project ' + name, 'External terminal']) {
+        const button = await session.wait(
+          `button[aria-haspopup="dialog"][aria-label^="${label} "]`,
+        )
+        await button.click()
+        await until(
+          () => session.findText('[role="option"]', 'Windows PowerShell'),
+          `${label} offers Windows PowerShell`,
+        )
+        await session.keys([Key.escape])
+      }
+    } finally {
+      await session.close()
+    }
+  },
+)
 
 test(
   'a terminal and the tabs of a workspace stay when the app starts again',

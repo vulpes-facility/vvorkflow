@@ -287,9 +287,21 @@ fn a_kill_ends_the_session() {
             session: id.clone(),
         })
         .unwrap();
-    take_until(&session, 1, |all| {
+    let deliveries = take_until(&session, 1, |all| {
         matches!(all.last(), Some(Delivery::Ended(_)))
     });
+    if let Some(Delivery::Ended(exit)) = deliveries.last() {
+        #[cfg(windows)]
+        assert_ne!(exit.code, Some(0xc0000142), "closed ConPTY during startup");
+        assert_eq!(
+            deliveries
+                .iter()
+                .filter(|d| matches!(d, Delivery::Ended(_)))
+                .count(),
+            1,
+            "{exit:?}"
+        );
+    }
     assert_eq!(
         engine
             .kill_session(SessionRef { session: id })

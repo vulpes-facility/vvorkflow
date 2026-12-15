@@ -1,3 +1,4 @@
+import { displayPath } from '../model/display-path'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { open, save } from '@tauri-apps/plugin-dialog'
 import { useCallback, useEffect, useState, useRef } from 'react'
@@ -330,7 +331,7 @@ export function useEngineWorkspace(
     ({ key, name, file }) => ({
       id: key,
       name,
-      detail: file ?? key,
+      detail: displayPath(file ?? key),
       file: Boolean(file),
     }),
   )
