@@ -40,6 +40,16 @@ pub use profiles::profiles as terminal_profiles;
 
 use crate::session::Sessions;
 
+/// A packaged PC preview must never discover a released engine, change its
+/// grants or take over its workspace state. This is a build-time choice shared
+/// by the app and its sidecar. Release builds always use the regular profile.
+pub const PROFILE_DIR: &str =
+    if cfg!(debug_assertions) && option_env!("VVORKFLOW_PC_PREVIEW").is_some() {
+        "vvorkflow-preview"
+    } else {
+        "vvorkflow"
+    };
+
 /// The environment variable that names the projects root.
 pub const ROOT_VARIABLE: &str = "VVORKFLOW_ROOT";
 
@@ -79,7 +89,7 @@ pub fn projects_root(
                     "The engine cannot find the home folder. Set {ROOT_VARIABLE}."
                 ))
             })?;
-            let path = home.join("vvorkflow");
+            let path = home.join(PROFILE_DIR);
             match std::fs::create_dir(&path) {
                 Ok(()) => {}
                 Err(made) if made.kind() == std::io::ErrorKind::AlreadyExists => {}

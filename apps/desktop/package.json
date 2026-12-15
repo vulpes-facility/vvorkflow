@@ -8,6 +8,7 @@
     "dev:web": "vite",
     "build": "tsc -b && vite build",
     "build:android": "tsc -b && vite build --mode android --outDir dist-android",
+    "preview:mac": "VVORKFLOW_PC_PREVIEW=1 tauri build --debug --bundles app --config src-tauri/tauri.bundle.json --config src-tauri/tauri.preview.json",
     "android:debug": "tauri android build --debug --target aarch64 --apk",
     "android:check": "node --test e2e-app/android.test.ts",
     "bundle": "tauri build --config src-tauri/tauri.bundle.json",

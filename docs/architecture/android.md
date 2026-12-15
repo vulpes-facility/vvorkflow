@@ -6,6 +6,14 @@ The Android app is a client of a PC engine.\
 Use it to check a workspace, change a text file or use a running terminal on the PC.\
 The PC owns all files and processes.
 
+## PC preview
+
+The macOS [preview build](../../README.md#android-preview) uses a separate Tauri identifier.\
+The build command sets `VVORKFLOW_PC_PREVIEW` while compiling the app and the engine.\
+The two programs use `vvorkflow-preview` for the engine runtime folder, pairing data, credential store service and default projects root.\
+A release build ignores this flag.\
+An explicit `VVORKFLOW_ROOT` still selects the projects root, including its workspace state.
+
 ## Connection
 
 1. The Tauri app loads a mobile React entry in Android System WebView.\

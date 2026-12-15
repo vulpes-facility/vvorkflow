@@ -64,6 +64,8 @@ A live switch still needs the published entry and verification on both systems.
   The iOS app stays outside this milestone.
 
 The [Android preview](architecture/android.md) passed the ARM64 Android 17 emulator check with a macOS PC engine.\
+A running editor kept its draft when the PC withdrew write access.\
+The terminal restored its shell after disconnection and an app restart.\
 Before release, check a physical phone with a Windows PC, a private network and the on-screen keyboard.
 
 ## Existing milestones

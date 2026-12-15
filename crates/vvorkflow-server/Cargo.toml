@@ -5,7 +5,7 @@ edition = "2024"
 
 [features]
 default = ["host"]
-host = ["dep:vvorkflow-engine", "dep:snow", "dep:cap-std", "dep:if-addrs", "dep:notify", "dep:semver", "dep:toml_edit", "dep:subtle"]
+host = ["dep:vvorkflow-engine", "dep:dirs", "dep:snow", "dep:cap-std", "dep:if-addrs", "dep:notify", "dep:semver", "dep:toml_edit", "dep:subtle"]
 
 [[bin]]
 name = "vvorkflow-server"
@@ -27,7 +27,7 @@ vvorkflow-protocol = { version = "0.1.0", path = "../vvorkflow-protocol" }
 snow = { version = "0.10.3", default-features = false, features = ["std", "use-chacha20poly1305", "use-sha2", "use-curve25519", "use-getrandom"], optional = true }
 tokio-rustls = { version = "0.26", default-features = false, features = ["ring"] }
 rcgen = { version = "0.14", default-features = false, features = ["crypto", "ring"] }
-dirs = "7"
+dirs = { version = "7", optional = true }
 semver = { version = "1.0.28", optional = true }
 toml_edit = { version = "0.25", optional = true }
 cap-std = { version = "4.0.3", optional = true }

@@ -45,6 +45,13 @@ Use the [Android client](docs/architecture/android.md) with a desktop build from
 The released desktop app 0.11.0 predates the new pairing handshake.\
 The preview targets ARM64 Android devices and uses the installed Android System WebView.
 
+On macOS, build a separate PC app with `pnpm --filter @vvorkflow/desktop preview:mac`.\
+Open `target/debug/bundle/macos/vvorkflow Preview.app`.\
+This debug app uses a separate engine, settings, device identity and pairing list.\
+By default, put the project folders you want to test under `~/vvorkflow-preview/`.\
+The phone will not list folders outside the engine's projects root.\
+The preview leaves the installed desktop app in place and does not check for release updates.
+
 1. Install the [Android prerequisites for Tauri](https://v2.tauri.app/start/prerequisites/#android), including a JDK, SDK platform 37.2, build tools 37, platform tools and an NDK.\
    Set `JAVA_HOME`, `ANDROID_HOME` and `NDK_HOME` and put `adb` on `PATH`.\
    The emulator check used JDK 21 and NDK 28.2.13676358.
@@ -72,7 +79,7 @@ The preview targets ARM64 Android devices and uses the installed Android System 
 For the automated check, use a dedicated ARM64 emulator with the debug APK installed and a macOS or Linux host.\
 Run `VVORKFLOW_ANDROID_SERIAL=emulator-5554 pnpm --filter @vvorkflow/desktop android:check` with its actual serial.\
 The check restarts the debug app, grants local network access on Android 17 and pairs it with a temporary loopback PC engine.\
-It checks workspace isolation, versioned saves, draft recovery, terminal continuity, reconnection and read-only access.
+It checks workspace isolation, versioned saves, draft recovery, terminal continuity, reconnection and a change to read-only access during an edit.
 
 ## Find files, search and review changes
 

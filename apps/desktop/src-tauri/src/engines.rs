@@ -13,7 +13,7 @@ use vvorkflow_server::{Credential, Token, access, direct_address, validate_certi
 pub const PEER: &str = "peer-";
 
 /// The service of the tokens in the credential store.
-const SERVICE: &str = "vvorkflow";
+const SERVICE: &str = vvorkflow_server::PROFILE_DIR;
 
 /// A remote engine that the user added. Its token is not here.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

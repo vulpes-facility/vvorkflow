@@ -37,6 +37,8 @@ pub use mailbox::{
 pub use remote::{Remote, Token, loopback_endpoint};
 #[cfg(feature = "host")]
 pub use router::EngineRouter;
+#[cfg(feature = "host")]
+pub use vvorkflow_engine::PROFILE_DIR;
 
 /// The version of the release of this engine, which names its endpoint
 /// (`docs/architecture.md`, "Engine versions").
