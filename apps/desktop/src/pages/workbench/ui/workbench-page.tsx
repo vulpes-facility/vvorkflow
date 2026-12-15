@@ -827,6 +827,7 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
               engine={engineList.data?.current ?? 'local'}
               name={currentEngineName(engineList.data)}
               list={props.listAgents}
+              startMail={workspace ? props.onNewTerminalWith : undefined}
               source={props.settings}
               settings={settings.data}
             />

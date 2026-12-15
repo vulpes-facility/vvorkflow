@@ -355,9 +355,14 @@ export const Agents: Story = {
           : tree,
       ),
     })),
+    workspace: { key: '/code/vvorkflow', save: fn() },
     listAgents: async () => [
       { command: 'claude', path: '/usr/local/bin/claude' },
-      { command: 'codex', path: '/Users/dev/.local/bin/codex' },
+      {
+        command: 'codex',
+        path: '/Users/dev/.local/bin/codex',
+        mailProfile: 'codex-mail-fixture',
+      },
       { command: 'agy', path: null },
     ],
   },

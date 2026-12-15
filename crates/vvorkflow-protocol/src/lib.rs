@@ -391,7 +391,7 @@ pub struct CreateSession {
     /// The open worktree where the shell starts. None is the projects root.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub worktree: Option<String>,
-    /// The name of a profile of the engine. None is the default profile.
+    /// A shell name or an explicit agent mail profile. None is the default shell.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub profile: Option<String>,
     /// The key of the workspace that the session belongs to. Since protocol
@@ -454,6 +454,13 @@ pub struct MailChanged {}
 pub struct AgentProgram {
     pub command: String,
     pub path: Option<String>,
+    /// Pass to session.create only for an explicit workspace mail launch.
+    #[serde(
+        default,
+        rename = "mailProfile",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub mail_profile: Option<String>,
 }
 
 /// Lists the terminal profiles of the engine.

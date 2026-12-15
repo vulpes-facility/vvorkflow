@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { RefreshCw, Settings2, Terminal } from 'lucide-react'
+import { Play, RefreshCw, Settings2, Terminal } from 'lucide-react'
 import {
   Button,
   Dialog,
@@ -27,9 +27,17 @@ interface Props {
   list: typeof listAgents
   source: SettingsSource
   settings: Settings
+  startMail?: (profile: string) => void
 }
 
-export function Agents({ engine, name, list, source, settings }: Props) {
+export function Agents({
+  engine,
+  name,
+  list,
+  source,
+  settings,
+  startMail,
+}: Props) {
   const client = useQueryClient()
   const programs = useQuery({
     queryKey: ['agent-programs', engine],
@@ -70,6 +78,7 @@ export function Agents({ engine, name, list, source, settings }: Props) {
       {programs.data?.map((program) => {
         const label = names[program.command] ?? program.command
         const launch = configured(program)
+        const mailProfile = !launch && program.mailProfile
         return (
           <div
             key={program.command}
@@ -77,11 +86,20 @@ export function Agents({ engine, name, list, source, settings }: Props) {
           >
             <Terminal aria-hidden className="size-icon text-muted-foreground" />
             <span className="truncate font-medium">{label}</span>
-            <IconButton
-              label={'Configure ' + label}
-              icon={Settings2}
-              onClick={() => setEdit(program)}
-            />
+            <div className="flex">
+              {mailProfile && startMail && (
+                <IconButton
+                  label={'Start ' + label + ' with mail'}
+                  icon={Play}
+                  onClick={() => startMail(mailProfile)}
+                />
+              )}
+              <IconButton
+                label={'Configure ' + label}
+                icon={Settings2}
+                onClick={() => setEdit(program)}
+              />
+            </div>
             <span className="col-start-2 col-end-4 text-xs wrap-anywhere text-muted-foreground select-text">
               {launch?.program || program.path || 'Not found'}
             </span>

@@ -124,10 +124,10 @@ agy plugin install "$PWD/plugins/vvorkflow-mail"
 ```
 
 Review the hooks before enabling them.\
-For Codex, use version 1.1.1 or later of the mail plugin.\
+For Codex, use version 1.1.2 or later of the mail plugin.\
 In `/hooks`, review the `SessionStart` and `SessionEnd` commands from `vvorkflow-mail@vvorkflow`.\
-Both commands MUST call `"$VVORKFLOW_CLI" msg hook codex` only when the terminal provides the CLI and mailbox key.\
-The current hooks use a POSIX shell.\
+Both commands MUST run the bundled CLI with `msg hook codex` only when the terminal provides the CLI and mailbox key.\
+Codex uses a PowerShell hook on Windows and a shell script on macOS and Linux.\
 Open a new vvorkflow workspace terminal for each agent and run `claude`, `codex` or `agy`.\
 The plugin uses the bundled CLI, with no MCP server.\
 Open the Mail view to check registration.\
@@ -135,8 +135,18 @@ Claude Code can register at startup.\
 Codex and Antigravity can wait for the first prompt before they register.\
 The terminal environment and the engine socket must reach both the hook and the agent's shell commands.
 
-A shared Codex daemon can lack the terminal environment.\
-If Codex does not appear in Mail after the first prompt, start a new session with `codex --no-daemon` in the workspace terminal.\
+A [shared Codex server](https://github.com/openai/codex/issues/64518) can use the environment of a different terminal.\
+For a new conversation, open a workspace and choose **Agents** → **Start Codex with mail**.\
+This action uses the detected executable with `--no-daemon` for one session.\
+It requires the mail plugin and is available when the engine supports the action and Codex has no custom command.\
+Ordinary terminals and the shared server keep their current settings.
+
+To continue an existing conversation, close it in its original client first.
+In a vvorkflow terminal in the same project, run `codex --no-daemon resume --last` or `codex --no-daemon resume <thread-id>`.\
+If Codex reports that another app has the conversation open, wait for it to release the conversation and press **R** to retry.\
+After the first prompt, check **Mail** for the new run ID.
+The Codex thread ID stays the same.
+
 If a hook, the sandbox or the command shell blocks the plugin, use the CLI launcher below.\
 Keep sandbox protections in place.\
 The plugin and the launcher do not both register the same launch.
