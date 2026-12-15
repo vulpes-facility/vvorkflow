@@ -382,10 +382,12 @@ close tab (after a question) / end of the shell ──► the session ends
    If a remote receipt is missing, the sender MUST keep the original message ID, key, destination and body digest for the retry.
 5. A change from an empty inbox to a nonempty inbox wakes listeners through a watch channel.
    A listener that starts later MUST also see the pending batch.
-   A notice has fixed text.
+   Each notice MUST contain only `vvorkflow: new mail.`
+   The skill or the launch instructions explain how to handle mail.
+   Codex can defer a queued notice until the active turn ends.
    The recipient reads at most eight messages at a time and explicitly acknowledges each handled ID.
    The launcher MUST NOT type into the PTY or forward a message body as a user prompt.
-6. With `msg run`, Claude Code gets a monitor plugin for this run.
+6. With `msg run`, Claude Code gets a temporary plugin with the monitor and the mail skill.
    Codex gets a local stdio MCP server for this run.
    Its first `list` call binds the thread ID from the tool metadata.
    Other threads cannot take the registration.

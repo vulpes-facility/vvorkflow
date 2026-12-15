@@ -120,7 +120,7 @@ pub(super) async fn own(name: &str, id: &str, _parent: &str) -> Result<(), Strin
     }
     while let Ok(Response::Queue(thread)) = read(&mut ws).await {
         if agent == Agent::Codex && thread == native {
-            let _ = tokio::task::spawn_blocking(move || queue(thread, NOTICE)).await;
+            let _ = tokio::task::spawn_blocking(move || queue(thread)).await;
         }
     }
     Ok(())
