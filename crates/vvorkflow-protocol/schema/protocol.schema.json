@@ -9,6 +9,13 @@
         "command": {
           "type": "string"
         },
+        "mailProfile": {
+          "description": "Pass to session.create only for an explicit workspace mail launch.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "path": {
           "type": [
             "string",
@@ -133,7 +140,7 @@
           "minimum": 0
         },
         "profile": {
-          "description": "The name of a profile of the engine. None is the default profile.",
+          "description": "A shell name or an explicit agent mail profile. None is the default shell.",
           "type": [
             "string",
             "null"
@@ -1786,7 +1793,7 @@
                   "minimum": 0
                 },
                 "profile": {
-                  "description": "The name of a profile of the engine. None is the default profile.",
+                  "description": "A shell name or an explicit agent mail profile. None is the default shell.",
                   "type": [
                     "string",
                     "null"

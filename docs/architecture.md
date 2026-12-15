@@ -1043,6 +1043,15 @@ It does not start a shell or run an agent to detect it.\
 The app keeps an optional program and an argument list for each engine and agent in the app settings.\
 A project file cannot change these commands.
 
+For Codex, `agent.list` can supply a `mailProfile` for the detected installation.\
+Only **Start Codex with mail** in an open workspace passes this value to `session.create`.
+The action is unavailable for custom commands.
+The engine MUST check the profile against the current installation before it starts Codex with `--no-daemon` in a new terminal.
+It MUST NOT use a client path as an executable or list the profile as a shell for project settings.
+The action does not change a shell startup file or the shared server.
+The plugin registers the thread after the first prompt.
+A resumed conversation keeps its thread ID and gets a new mail ID after the old registration ends.
+
 The project files picker selects one open worktree.\
 The view uses the watched Explorer directories for root instructions and known configuration folders.\
 It opens a selected file in the existing editor and keeps its unsaved edits.
@@ -1266,7 +1275,11 @@ On macOS with engine 0.9.0, Claude Code registered at startup and Antigravity re
 With mail plugin 1.1.1, Codex 0.177.4 registered after the first prompt with `--no-daemon`.\
 The default Codex launch did not register on the same computer.\
 The three registrations ended when the respective programs exited.\
-Registration with the shared Codex daemon and a live macOS to Windows connection remain open.\
+Two simultaneous Codex terminals on macOS registered separate runs with a local test model.
+Both `resume --last` and `resume <thread-id>` continued the same conversation with `--no-daemon`.
+Registration with the shared Codex daemon remains open.\
+Test sessions exchanged mail between macOS and Windows.
+Automatic registration in a native Windows Codex session still needs verification.\
 Version 0.8.0 includes [workspace mail](#workspace-mail) through the CLI (M25).\
 It does not include the Agents tab.
 

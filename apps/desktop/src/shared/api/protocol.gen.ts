@@ -3,6 +3,23 @@ import { z } from 'zod'
 export const protocol = z.object({
   agent_program: z.object({
     command: z.string(),
+    mailProfile: z
+      .union([
+        z
+          .string()
+          .describe(
+            'Pass to session.create only for an explicit workspace mail launch.',
+          ),
+        z
+          .null()
+          .describe(
+            'Pass to session.create only for an explicit workspace mail launch.',
+          ),
+      ])
+      .describe(
+        'Pass to session.create only for an explicit workspace mail launch.',
+      )
+      .optional(),
     path: z.union([z.string(), z.null()]).optional(),
   }),
   attribution: z.object({
@@ -63,16 +80,16 @@ export const protocol = z.object({
           z
             .string()
             .describe(
-              'The name of a profile of the engine. None is the default profile.',
+              'A shell name or an explicit agent mail profile. None is the default shell.',
             ),
           z
             .null()
             .describe(
-              'The name of a profile of the engine. None is the default profile.',
+              'A shell name or an explicit agent mail profile. None is the default shell.',
             ),
         ])
         .describe(
-          'The name of a profile of the engine. None is the default profile.',
+          'A shell name or an explicit agent mail profile. None is the default shell.',
         )
         .optional(),
       rows: z.number().int().gte(0).lte(65535).describe('1 to 200.'),
@@ -995,16 +1012,16 @@ export const protocol = z.object({
                     z
                       .string()
                       .describe(
-                        'The name of a profile of the engine. None is the default profile.',
+                        'A shell name or an explicit agent mail profile. None is the default shell.',
                       ),
                     z
                       .null()
                       .describe(
-                        'The name of a profile of the engine. None is the default profile.',
+                        'A shell name or an explicit agent mail profile. None is the default shell.',
                       ),
                   ])
                   .describe(
-                    'The name of a profile of the engine. None is the default profile.',
+                    'A shell name or an explicit agent mail profile. None is the default shell.',
                   )
                   .optional(),
                 rows: z.number().int().gte(0).lte(65535).describe('1 to 200.'),

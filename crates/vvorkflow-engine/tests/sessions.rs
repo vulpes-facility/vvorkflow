@@ -183,6 +183,34 @@ fn a_session_starts_the_shell_of_a_profile() {
     assert_eq!(refused.code, ErrorCode::InvalidArgument);
 }
 
+#[test]
+fn mail_profiles_are_explicit_and_cannot_select_an_arbitrary_program() {
+    let (_root, engine) = engine();
+    assert!(
+        engine
+            .list_profiles(ListProfiles {})
+            .iter()
+            .all(|p| !p.name.starts_with("vvorkflow/mail/"))
+    );
+    for (workspace, expected) in [
+        (None, ErrorCode::InvalidArgument),
+        (Some(" ".to_owned()), ErrorCode::InvalidArgument),
+        (Some("project".to_owned()), ErrorCode::FailedPrecondition),
+    ] {
+        let error = engine
+            .create_session(CreateSession {
+                columns: 80,
+                rows: 24,
+                worktree: None,
+                profile: Some("vvorkflow/mail/codex/untrusted/program".into()),
+                workspace,
+            })
+            .unwrap_err();
+        assert_eq!(error.code, expected);
+    }
+    assert!(engine.list_sessions(ListSessions::default()).is_empty());
+}
+
 /// A change of the size reaches the attached clients, before the output
 /// that follows it. A size outside the limits is refused.
 #[test]
