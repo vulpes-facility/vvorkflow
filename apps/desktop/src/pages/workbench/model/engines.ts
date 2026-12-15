@@ -2,7 +2,7 @@
 export interface RemoteEngine {
   id: string
   name: string
-  /** A host and a port on the loopback interface, where an SSH tunnel starts. */
+  /** The local port that reaches the remote engine. */
   address: string
 }
 

@@ -3,7 +3,6 @@
 //! in a file of the app, and their tokens, in the credential store of the
 //! system. The web UI never gets a token back.
 
-use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::sync::Mutex;
 
@@ -20,8 +19,7 @@ const SERVICE: &str = "vvorkflow";
 pub struct RemoteEngine {
     pub id: String,
     pub name: String,
-    /// A host and a port on the loopback interface, where an SSH tunnel
-    /// starts.
+    /// The local port that reaches the remote engine.
     pub address: String,
 }
 
@@ -207,6 +205,7 @@ impl Engines {
         else {
             return Ok(None);
         };
+        let address = loopback_address(&engine.address)?;
         let missing = |message: String| {
             error(
                 ErrorCode::FailedPrecondition,
@@ -218,7 +217,7 @@ impl Engines {
         };
         let token = self.secrets.get(&engine.id).map_err(missing)?;
         let token = Token::new(&token).map_err(missing)?;
-        Ok(Some((engine.address.clone(), token)))
+        Ok(Some((address, token)))
     }
 
     /// A missing credential disables mail for that address only. Never
@@ -259,27 +258,12 @@ impl Engines {
     }
 }
 
-/// The address of a remote engine: a port on the loopback interface, where
-/// an SSH tunnel starts, as `127.0.0.1:7878`, `[::1]:7878`, or
-/// `localhost:7878`.
-///
-/// Refuses each other address (`invalidArgument`), because the token and the
-/// data go to it with no encryption.
+/// Keep the spelling of a valid address for the connection manager.
 pub fn loopback_address(text: &str) -> Result<String, EngineError> {
     let text = text.trim();
-    let port_of = |port: &str| port.parse::<u16>().ok().filter(|port| *port != 0);
-    let valid = match text.parse::<SocketAddr>() {
-        Ok(address) => address.ip().is_loopback() && address.port() != 0,
-        Err(_) => text.strip_prefix("localhost:").and_then(port_of).is_some(),
-    };
-    if valid {
-        Ok(text.to_owned())
-    } else {
-        Err(error(
-            ErrorCode::InvalidArgument,
-            "The address must be a port on this computer, where the SSH tunnel starts, as 127.0.0.1:7878.".to_owned(),
-        ))
-    }
+    vvorkflow_server::loopback_endpoint(text)
+        .map_err(|reason| error(ErrorCode::InvalidArgument, reason.to_owned()))?;
+    Ok(text.to_owned())
 }
 
 #[cfg(test)]
@@ -413,6 +397,24 @@ mod tests {
         assert_eq!(again.list(), first.list());
         // Without its token in the store, the engine is an error.
         assert!(again.current().is_err());
+    }
+
+    #[test]
+    fn a_saved_address_must_still_be_local_before_reading_its_token() {
+        let folder = tempfile::tempdir().unwrap();
+        let engines = engines(&folder);
+        let remote = engines.add("Lab", "localhost:7878", TOKEN).unwrap();
+        engines.select(Some(&remote.id)).unwrap();
+        let file = folder.path().join("config").join("engines.json");
+        let mut list = engines.list();
+        list.engines[0].address = "192.0.2.1:7878".to_owned();
+        std::fs::write(&file, serde_json::to_vec(&list).unwrap()).unwrap();
+        let reopened = Engines::load(file, Box::new(MemorySecrets::default()));
+        assert_eq!(
+            reopened.current().unwrap_err().code,
+            vvorkflow_protocol::ErrorCode::InvalidArgument
+        );
+        assert!(reopened.mail_targets().is_empty());
     }
 
     #[test]

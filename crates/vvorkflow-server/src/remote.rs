@@ -1,12 +1,27 @@
 //! The remote access of the engine (`docs/architecture.md`, "Remote
-//! access"): a listener on `127.0.0.1` only, which an SSH tunnel reaches,
-//! and the token that each remote client sends in its WebSocket handshake.
+//! access"): a loopback listener for the app and peer mail.
 
 use std::ffi::OsString;
 use std::fmt;
+use std::net::{Ipv4Addr, SocketAddr};
 
 use subtle::ConstantTimeEq;
 use tokio_tungstenite::tungstenite::http::HeaderValue;
+
+/// The current app protocol sends a bearer token over plain WebSocket.
+/// Check the destination even for saved settings and native API callers.
+pub fn loopback_endpoint(text: &str) -> Result<SocketAddr, &'static str> {
+    let address = if let Some(port) = text.strip_prefix("localhost:") {
+        port.parse::<u16>()
+            .ok()
+            .map(|port| SocketAddr::from((Ipv4Addr::LOCALHOST, port)))
+    } else {
+        text.parse::<SocketAddr>().ok()
+    };
+    address
+        .filter(|a| a.ip().is_loopback() && a.port() != 0)
+        .ok_or("The address must be a port on this computer, such as 127.0.0.1:7878.")
+}
 
 /// The remote access of an engine: the port on `127.0.0.1`, and the token.
 #[derive(Clone, Debug)]

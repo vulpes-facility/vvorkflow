@@ -21,7 +21,7 @@ use vvorkflow_engine::Engine;
 
 pub use client::{EngineClient, STREAM_LIMIT};
 pub use endpoint::{ClientStream, Endpoint, Listener, ServerStream};
-pub use remote::{Remote, Token};
+pub use remote::{Remote, Token, loopback_endpoint};
 pub use router::EngineRouter;
 
 use crate::connection::Origin;

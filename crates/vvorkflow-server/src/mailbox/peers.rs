@@ -23,15 +23,7 @@ pub async fn configure_mail(
 ) -> Result<(), String> {
     let mut targets = Vec::new();
     for (address, token) in engines {
-        let host = address
-            .strip_prefix("localhost:")
-            .map(|port| format!("127.0.0.1:{port}"))
-            .unwrap_or(address);
-        let address = host
-            .parse::<SocketAddr>()
-            .ok()
-            .filter(|a| a.ip().is_loopback() && a.port() != 0)
-            .ok_or("Invalid tunnel address.")?;
+        let address = crate::loopback_endpoint(&address)?;
         targets.push(Destination {
             address,
             key: token.mail_key(),

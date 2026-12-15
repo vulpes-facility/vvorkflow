@@ -689,8 +689,14 @@ async fn the_client_stops_to_read_while_the_web_ui_takes_nothing() {
 
 const TOKEN: &str = "0123456789abcdefghijklmnopqrstuvwxyz-_ABCDEF";
 
-/// A remote engine in the test process on a free port of 127.0.0.1, as the
-/// end of an SSH tunnel shows it, once it listens there. Another process can
+#[tokio::test]
+async fn the_plain_websocket_client_requires_a_loopback_endpoint() {
+    let client = EngineClient::remote("192.0.2.1:7878".into(), Token::new(TOKEN).unwrap());
+    let error = client.request(hello()).await.unwrap_err();
+    assert!(error.message.contains("a port on this computer"));
+}
+
+/// A remote engine in the test process on a free port of 127.0.0.1. Another process can
 /// take the port between its pick and the start of the engine: then the
 /// engine stops, and the next attempt picks another port.
 async fn remote_engine(place: &Place) -> (JoinHandle<Result<(), String>>, String) {
@@ -744,8 +750,6 @@ async fn the_client_reaches_a_remote_engine_with_its_token() {
     let gone = client.request(hello()).await.unwrap_err();
     assert_eq!(
         gone.message,
-        format!(
-            "No engine answers at {address}: open the SSH tunnel, and start the engine with remote access."
-        )
+        format!("No engine answers at {address}. Check the engine and the local port.")
     );
 }

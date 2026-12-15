@@ -1,4 +1,4 @@
-//! Mutual authentication on the existing SSH-forwarded port. A different
+//! Mutual authentication on the remote engine port. A different
 //! listener on a reused local port must never learn a reusable credential.
 use super::*;
 use snow::{Builder, TransportState};
