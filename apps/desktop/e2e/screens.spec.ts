@@ -1,5 +1,6 @@
 import AxeBuilder from '@axe-core/playwright'
 import { expect, test, type Page } from '@playwright/test'
+import { tabToControl } from './keyboard'
 
 /**
  * Waits until the open tooltip shows at full opacity. It fades in after it
@@ -188,8 +189,8 @@ for (const id of screens) {
     if (id.startsWith('screens-workbench--root-error')) {
       // The tooltip opens on a keyboard focus.
       await page.getByRole('button', { name: 'Engine error' }).focus()
-      await page.keyboard.press('Shift+Tab')
-      await page.keyboard.press('Tab')
+      await tabToControl(page, true)
+      await tabToControl(page)
       await tooltipShown(page)
     }
 
@@ -201,8 +202,8 @@ for (const id of screens) {
       if (id.includes('error')) {
         await page.keyboard.press('Enter')
         await page.getByRole('button', { name: 'Name error' }).focus()
-        await page.keyboard.press('Shift+Tab')
-        await page.keyboard.press('Tab')
+        await tabToControl(page, true)
+        await tabToControl(page)
         await tooltipShown(page)
       }
       // The dialog fades in, and the Create button fades to its enabled

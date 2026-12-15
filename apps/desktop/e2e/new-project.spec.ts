@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test'
+import { tabToControl } from './keyboard'
 
 // The New project dialog of the Welcome tab.
 const story = (id: string) =>
@@ -81,7 +82,7 @@ test('a refused name stays in the dialog, with the error as an icon and an alert
   await expect(name).toHaveAccessibleDescription(message)
 
   // The tooltip of the icon opens on a keyboard focus.
-  await page.keyboard.press('Tab')
+  await tabToControl(page)
   const mark = dialog.getByRole('button', { name: 'Name error' })
   await expect(mark).toBeFocused()
   const tooltip = page.locator('[data-slot="tooltip-content"]')
