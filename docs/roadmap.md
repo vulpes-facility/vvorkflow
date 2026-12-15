@@ -10,6 +10,7 @@ A feature stays in testing until the checks for its target platforms finish.
 | [M33 Mail distribution](#m33-mail-distribution) | Use the organization marketplace and keep one skill for all three agents. | In progress |
 | [M34 Workspace windows](#m34-workspace-windows) | Open more than one workspace in separate native windows. | In progress |
 | [M35 Peer connections](#m35-peer-connections) | Control all remote connections with one switch and grant access independently. | In progress |
+| [M36 Android](#m36-android) | Bring vvorkflow to Android after the desktop connection work. | Next |
 | M32 Agent usage | Show the remaining allowance and the next reset for each supported agent in the Agents tab. | Planned |
 
 ### M33 Mail distribution
@@ -46,10 +47,14 @@ A feature stays in testing until the checks for its target platforms finish.
   Test mail across different workspaces and verify that simultaneous connection attempts do not duplicate delivery.\
   Check macOS and Windows together before release.
 
-## Later platforms
+### M36 Android
 
-The [platform decision](core-values.md#decisions) includes Android and iOS after the desktop apps and the Linux headless engine.\
-The mobile feature set and release dates remain open.
+- Target Android for the first mobile release.\
+  Follow the [platform decision](core-values.md#decisions) and use the system WebView.
+- Reuse the engine protocol and connection model.\
+  Check the app on a small touch screen and verify recovery after it moves to the background.
+- Build a debug APK and run it on an Android emulator.\
+  The iOS app stays outside this milestone.
 
 ## Existing milestones
 
