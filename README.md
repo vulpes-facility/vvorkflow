@@ -41,8 +41,9 @@ To open only the web UI in a browser, run `pnpm --filter @vvorkflow/desktop dev:
 
 ## Android preview
 
-Use the [Android client](docs/architecture/android.md) with a desktop build from this branch.\
-The released desktop app 0.11.0 predates the new pairing handshake.\
+Use the [Android client](docs/architecture/android.md) with the desktop app from the same release.\
+The 0.12 releases use protocol 12.\
+Version 0.11.0 predates the new pairing handshake.\
 The preview targets ARM64 Android devices and uses the installed Android System WebView.
 
 On macOS, build a separate PC app with `pnpm --filter @vvorkflow/desktop preview:mac`.\
@@ -210,8 +211,20 @@ For mail during a Codex turn, use version 1.2.0 or later of the mail plugin and 
 In `/hooks`, review `SessionStart`, `UserPromptSubmit`, `PostToolUse`, `Stop`, `Interrupt` and `SessionEnd` from `vvorkflow-mail@vulpes`.\
 Each command MUST run the bundled CLI with `msg hook codex` only when the terminal provides the CLI and mailbox key.\
 The four turn hooks also require `VVORKFLOW_CODEX_TURN=1`, which the engine sets in new workspace terminals.\
-Codex can receive the notice after the current model request and tool calls finish.\
-Run `msg ack` with its normal output so the plugin can wait again in the same turn.\
+Codex can receive the notice after the current model request and tool calls finish.
+
+Acknowledge each message after you handle it.\
+Use `"$VVORKFLOW_CLI" msg ack <id>` in a Unix shell or `& $env:VVORKFLOW_CLI msg ack <id>` in PowerShell.\
+Replace `<id>` with the message ID from `msg inbox`.\
+Keep the normal output so Codex can wait for the next batch in the same turn.\
+When the last acknowledgment empties the inbox, the CLI tries to withdraw the pending notice that belongs to this run.\
+There is no manual reset.
+
+Open a new workspace terminal after an update.\
+A terminal that was already running stays on its previous engine.\
+A notice from an earlier engine can remain in the queue.\
+If the inbox is empty, continue your work.
+
 Older terminals and the `msg run codex` launcher use queued notices, which can wait for the turn to end.\
 Codex uses a PowerShell hook on Windows and a shell script on macOS and Linux.\
 Open a new vvorkflow workspace terminal for each agent and run `claude`, `codex` or `agy`.\
@@ -227,13 +240,18 @@ This action uses the detected executable with `--no-daemon` for one session.\
 It requires the mail plugin and is available when the engine supports the action and Codex has no custom command.\
 Ordinary terminals and the shared server keep their current settings.
 
-To continue an existing conversation, close it in its original client first.
+To continue an existing conversation, close it in its original client first.\
 In a vvorkflow terminal in the same project, run `codex --no-daemon resume --last` or `codex --no-daemon resume <thread-id>`.\
 If Codex reports that another app has the conversation open, wait for it to release the conversation and press **R** to retry.\
-After the first prompt, check **Mail** for the new run ID.
+After the first prompt, check **Mail** for the new run ID.\
 The Codex thread ID stays the same.
 
-If a hook, the sandbox or the command shell blocks the plugin, use the CLI launcher below.\
+A Codex hook can register even when the shell sandbox cannot reach the engine socket on macOS or the pipe on Windows.\
+If `msg inbox` reports `Operation not permitted` or `Access is denied`, use the [CLI launcher](#start-a-registered-run) in a new terminal.\
+The Codex launcher uses MCP tools for that session only.\
+Codex can ask for approval of `ack`.\
+Check the message ID before you allow the call.\
+If the policy blocks that call, the message stays in the inbox.\
 Keep sandbox protections in place.\
 The plugin and the launcher do not both register the same launch.
 
