@@ -133,8 +133,9 @@ async function main() {
       devicePixelRatio,
     })
     const [folder] = await invoke('startup_folders')
-    const { worktrees } = await request('folder.open', { path: folder })
+    // Settings can be the first view to need the local engine.
     await checkAccess()
+    const { worktrees } = await request('folder.open', { path: folder })
     const worktree = worktrees[0].path
     await tell('clip.webm', await video(worktree, 'clip.webm', false))
     await tell('long.webm', await video(worktree, 'long.webm', true))
