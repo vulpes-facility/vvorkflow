@@ -649,6 +649,16 @@ test(
       let session = await Session.start(driver, app!, [], environment())
       try {
         await ready(session)
+        // Exercise the real webview permissions before changing engines.
+        await (await session.wait('button[aria-label="Settings"]')).click()
+        await until(
+          () =>
+            session.findText(
+              'label:has(input[role="switch"])',
+              'Allow external connections',
+            ),
+          'the local engine returns its access settings',
+        )
         const local = await until(
           () =>
             session.findText('[aria-label="Status"] button', 'Local engine'),
