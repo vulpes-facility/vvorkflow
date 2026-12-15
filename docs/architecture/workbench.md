@@ -2,6 +2,17 @@
 
 [Architecture](../architecture.md) / [Roadmap](../roadmap.md)
 
+## Workspace windows
+
+**File > New window**, the palette command and the configurable `mod+Shift+N` shortcut open a native window.\
+The first window can restore the last workspace.\
+Each additional window starts on Welcome with the local engine.\
+The window owns its router, terminal stream, media listener, child browser views and workspace claim.\
+The operating system menu sends actions to the focused window.\
+A second claim for the same engine and canonical workspace key MUST focus the first window.\
+Closing a window releases its claim and connections.\
+The engine keeps the running terminals.
+
 ## Commands and input
 
 The application layer owns the commands of the workbench.
@@ -44,7 +55,7 @@ The engine MUST check the worktree boundary and the expected file revision indep
    | Menu      | Items                                                                                                                                                                                                                                                                                                         |
    | --------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
    | vvorkflow | macOS only: About vvorkflow, Settings… (`mod+,`), Check for updates…, Services, Hide vvorkflow, Hide others, Show all, Quit vvorkflow                                                                                                                                                                         |
-   | File      | New project… (`mod+N`), Open folder… (`mod+O`), Open workspace…, Add project to workspace…, New terminal (`mod+Shift+T`), New browser tab, Open in external terminal, Save (`mod+S`), Close tab (`mod+W`), and Close window (`Cmd+Shift+W`) on macOS; on Windows and Linux, also Settings… (`mod+,`) and Exit |
+   | File      | New window (`mod+Shift+N`), New project… (`mod+N`), Open folder… (`mod+O`), Open workspace…, Add project to workspace…, New terminal (`mod+Shift+T`), New browser tab, Open in external terminal, Save (`mod+S`), Close tab (`mod+W`), and Close window (`Cmd+Shift+W`) on macOS; on Windows and Linux, also Settings… (`mod+,`) and Exit |
    | Edit      | Undo, Redo, Cut, Copy, Paste, Select all, Find (`mod+F`)                                                                                                                                                                                                                                                      |
    | View      | Command palette (`mod+Shift+P`), Explorer (`mod+Shift+E`), Search (`mod+Shift+F`), Toggle side bar (`mod+B`), Engines…, and Full screen on macOS                                                                                                                                                              |
    | Window    | macOS only: Minimize, Zoom, Close window                                                                                                                                                                                                                                                                      |

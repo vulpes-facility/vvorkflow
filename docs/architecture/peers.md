@@ -46,7 +46,7 @@ app core ──WebSocket──► 127.0.0.1:7878 ══secure forwarding══�
    The web UI sends a token once, when the user adds the engine, and never gets it back.
 4. The workbench shows one engine at a time.\
    Pairing a device MUST keep the current workbench active.\
-   When the user confirms a switch, the app checks for unsaved work before it restarts on the selected engine.
+   When the user confirms a switch, the app saves the workspace, checks the selected engine and reloads only that window.
 5. The app does not start, stop, or replace a remote engine.\
    When the protocol version of a remote engine differs, the app shows the error, and the user updates the engine on that machine.
 6. The manager reads the local engine version and outgoing mail connections from the private local access endpoint when it opens or the user requests a refresh.\
@@ -57,7 +57,7 @@ app core ──WebSocket──► 127.0.0.1:7878 ══secure forwarding══�
 
 Status: done (M6): the remote engine in `crates/vvorkflow-server/src/remote.rs`, the remote client in `crates/vvorkflow-server/src/client.rs`, the engines and their tokens in `apps/desktop/src-tauri/src/engines.rs`, and the connection manager, which the engine in the status bar opens, in `apps/desktop/src/pages/workbench/ui/engines/`.\
 CI checks the credential store of macOS, Windows, and Linux with gnome-keyring (`apps/desktop/src-tauri/src/engines.rs`), and a remote engine through a real SSH tunnel to the `sshd` of a Linux runner (`crates/vvorkflow-server/tests/ssh_tunnel.rs`).\
-The `app` and `app-windows` jobs of CI check the connection manager in the real app on Linux and Windows: they add a remote engine with its token, pick it, and open its project and a terminal after the app starts again.
+The `app` and `app-windows` jobs of CI check the connection manager in the real app on Linux and Windows: they add a remote engine with its token, pick it, and open its project and a terminal in the same window.
 
 ### Direct remote access (M31)
 
@@ -88,12 +88,18 @@ vvorkflow MUST NOT open router ports, change firewall rules or require a specifi
 
 #### Desktop access and pairing
 
-The desktop starts with external access off.\
+The desktop starts with **Remote connections** off.\
+This switch controls incoming and outgoing workbench connections, pairing and mail together.\
+The first use requires a specific local IP address and port.\
+The app keeps the preferred address when the switch is off.\
+The engine reads an existing listener address as an enabled preference.\
 Only the local native client uses the private `/access/v1` endpoint to configure its engine.\
 The engine MUST bind the selected address before saving it in `listener.json` beside the app settings.\
 If it cannot restore that address, local work MUST remain available.\
 An explicit headless listener remains under the control of its operator.\
-Disabling the listener closes incoming connections, cancels pairing and restores the idle policy.\
+Turning off remote connections disconnects the peers, cancels pairing and restores the idle policy.\
+An open remote workbench keeps its edits and pauses its transport.\
+When connections resume, the workbench MUST restore file watches and terminal attachments without replaying writes.\
 It MUST NOT end terminal sessions.
 
 The owner opens a two-minute window for one incoming [pairing request](../../README.md#pair-two-computers).\
@@ -104,9 +110,15 @@ A separate [TLS exporter](https://www.rfc-editor.org/rfc/rfc8446.html#section-7.
 The initiator commits to a random nonce before the receiver supplies its nonce.\
 Each side calculates the same eight digits locally.\
 Both owners MUST compare and confirm the digits within 90 seconds.\
-Only the receiving computer selects permissions, with mail alone selected initially.\
-Before committing the grant the receiver checks that the initiator is still connected and confirmed.\
-The initiating app saves the pinned engine after the receiver acknowledges the grant.
+Each computer MUST select its own grants with no initial selection.\
+The `VVP2` handshake sends the listening port over TLS.\
+The receiving engine uses the source IP it observed on the connection for the return route.\
+Both peers MUST confirm the code before either can save a new grant and return route.\
+A failed exchange MUST roll back the new pairing on the side that detected the failure.\
+A computer can keep its route with no local grants.\
+Forgetting the peer removes its local route and grants.\
+An older grant without a return address continues to work in its original direction.\
+Update both engines before a new two-way pairing.
 
 #### How the engine checks permissions
 
@@ -123,7 +135,7 @@ The certificate identifies the device.\
 The listener loads the device grants from `trusted.json` and watches its folder for replacements.\
 Each active connection has a reference to its grant.\
 Removing a grant or changing its permissions closes the affected connections.\
-An invalid trust file disables incoming direct access.
+An invalid trust file disables incoming direct access and paired mail routes.
 
 The authenticated device is the principal for direct requests.\
 The engine checks the WebSocket path first.\

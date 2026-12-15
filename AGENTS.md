@@ -30,6 +30,8 @@ The desktop app has its design tokens, its window shell, the Welcome tab, the te
 - `docs/conventions/tooling.md` - How to reuse libraries across platforms and apply the project rules for oxlint, shadcn, Node.js, Rust, Turborepo and the `crates/` folder.
 - `docs/conventions/release.md` - The release decisions of the owner: the systems, the packages, the signatures, release-please, and the updates through GitHub Releases with their key.
 - `apps/desktop/` - The desktop app: the React web UI in `src/`, and the Tauri 2 shell in `src-tauri/`.
+- `apps/desktop/src-tauri/src/workbenches.rs` - Native workspace windows, routers and workspace claims.
+- `apps/desktop/src-tauri/src/drafts.rs` - Local backups of remote workspaces by device and workspace key.
 - `apps/desktop/scripts/build-server.mjs` - Builds the engine process `vvorkflow-server` before `tauri dev` and `tauri build`, and copies it as the sidecar of the bundle.
 - `apps/desktop/src/app/styles/tokens.css` - The design tokens, the only source of design values, for the light and the dark theme.
 - `apps/desktop/src/pages/workbench/` - The window shell: the activity bar, the side bar, the title bar with the menu bar of Windows and Linux, the menus, the editor area with the tabs of the current workspace, the status bar, the Welcome tab with the recent workspaces, the dialog that asks for a name, the connection manager of the engines, the Explorer tree with its menu, the Search view, the command palette, the Settings tab, the browser tabs, the terminal tabs, the file tabs with their saves, the code editor with its diff, the Markdown preview, and the media viewer.

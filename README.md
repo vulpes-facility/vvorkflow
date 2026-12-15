@@ -242,11 +242,18 @@ See [Workspace mail](docs/architecture/mail.md#workspace-mail) for limits and de
 ## Resume work
 
 Open a folder on its own or open a workspace file.\
-When you switch workspaces or close the window, vvorkflow backs up the open tabs and unsaved text on the engine computer.\
+Use **File > New window**, the command palette or Cmd+Shift+N on macOS (Ctrl+Shift+N on Windows and Linux) for another workspace.\
+The new window starts on Welcome.\
+Opening the same workspace on the same engine focuses its existing window.
+
+When you switch workspaces or close the window, vvorkflow backs up open tabs and unsaved text.\
+For local work, the engine keeps this backup.\
+For a remote workspace, this app keeps a separate backup under `peer-workspaces` in its configuration folder.
+
 Use Save to write the original file.\
 Closing a file tab directly still asks whether to save or discard your edits.
 
-The backup is plain text under `VVORKFLOW_ROOT/.vvorkflow/state/`, separate from the workspace file.\
+The local engine stores plain text under `VVORKFLOW_ROOT/.vvorkflow/state/`, separate from the workspace file.\
 Keep that directory private and out of version control.\
 If a backup fails or exceeds 16 MiB, save the affected files and retry before leaving.\
 After a crash, edits since the last successful backup can be lost.
@@ -266,12 +273,11 @@ These actions are available only with the local engine.
 
 ## Mail between engines
 
-For pairing in the desktop app, install version 0.10.0 or later on both computers.\
+Use matching desktop and engine builds on both computers for two-way pairing.\
 For example, you can send a request from a macOS project to a different Windows workspace.
 
-1. On one computer, enable [remote access](#remote-engine) for the engine that owns the receiving terminal.\
-   On the other computer, add that engine once in the connection manager with [device pairing](#pair-two-computers) or a local forward.\
-   Keep the connection open.
+1. [Pair the two computers](#pair-two-computers) once.\
+   Select **Agent mail** on each computer.
 2. Start the plugin or the CLI launcher in a workspace terminal on each computer.\
    The engines register active runs automatically.\
    You can keep the local workspace open.\
@@ -306,32 +312,34 @@ On a home network, check the router's inbound rules, port forwards and IPv6 fire
 On both computers, select the engine name in the status bar to open **Engines**.\
 You can also open **Settings > Engine > Manage engines**.
 
-1. On the receiving computer, select **Local IP address and port**.\
-   Select **Custom address…** to enter a different port.\
+1. Turn on **Remote connections** on each computer.\
+   On first use, select the local IP address and port of that computer and select **Turn on**.\
    For Tailscale, select the address of this computer on your private network.\
-   Turn on **Allow external connections** and select **Allow pairing**.\
-   The engine waits up to two minutes for a new device.
-2. On the other computer, select **Pair a device**.\
-   Enter a name and the displayed address, such as `wss://100.64.0.2:7879`.\
-   Select **Pair**.
+   Select **Custom address…** to enter a different port.
+2. On either computer, select **Allow pairing**.\
+   The engine waits up to two minutes for a new device.\
+   On the other computer, select **Pair a device**, enter a name and the displayed address, such as `wss://100.64.0.2:7879`, and select **Pair**.
 3. Compare all eight digits on both computers.\
-   If the codes differ, or you did not start the request, select **Reject**.\
-   On the receiving computer, select the permissions.\
-   Only **Agent mail** is selected at first.\
-   Terminal access lets the other computer run commands with your OS account.
-4. If both codes match, select **Codes match** on each computer within 90 seconds.\
-   The app saves the connection.\
-   For mail, keep the local engine selected on both computers.\
-   To work on the remote engine, grant the necessary permissions and select **Switch** and then **Switch and restart**.
+   If the codes differ or you did not start the request, select **Reject**.\
+   On each computer, select what to share from that computer.\
+   All permissions start off.\
+   Terminal access lets the other device run commands with your OS account.
+4. If the codes match, select **Codes match** on each computer within 90 seconds.\
+   For mail, select **Agent mail** on both computers and keep the local workspaces open.\
+   To use a remote workspace, give the other device file and terminal access on its host.\
+   On the other device, select **Switch** and then **Switch window**.
 
-**In use** identifies the engine that runs the workbench.\
-The manager checks mail connections when it opens and when you select **Refresh connections**.\
+**In use** identifies the engine of this window.\
+**Refresh connections** checks mail status.\
 **Mail idle** means that no local agent has registered.\
 Older engines can show **Mail status unavailable**.
 
-To change or revoke a grant, select **Manage** for that device in **Engines** on the receiving computer.\
-Turning off external connections disconnects incoming devices and keeps their grants and terminal sessions.\
-While external connections are on, the engine stays available after the last window closes.\
+Use **Manage permissions** to change what this computer shares.\
+Use **Forget device** to remove the local pairing and revoke its access.\
+Turning off **Remote connections** stops incoming and outgoing traffic on this computer.\
+The app keeps the paired devices and terminal sessions.\
+Turning it back on lets an open window reconnect.\
+While remote connections are on, the engine stays available after the last window closes.\
 The app does not change your firewall rules.
 
 ### Connect directly with device certificates
@@ -343,7 +351,7 @@ Keep the configuration folder outside the projects root.
 1. On the engine computer, run `vvorkflow-server device`.\
    From a source checkout, run `cargo run --locked -p vvorkflow-server -- device`.\
    This prints the public certificate, its SHA-256 fingerprint and the path to `trusted.json`.
-2. On the app computer, open **Engines** and select **Advanced > Device certificate**.\
+2. On the app computer, turn on **Remote connections** in **Engines** and select **Advanced > Device certificate**.\
    Enter a name and an address such as `wss://100.64.0.2:7879`.\
    Select **Show this computer’s certificate**.\
    Copy the public certificate from each computer to the other through a trusted channel.\
@@ -378,8 +386,8 @@ Keep the configuration folder outside the projects root.
 
 5. Paste the engine computer's certificate into **Remote device certificate** and select **Add**.\
    For mail only, keep the app on the local engine.\
-   For a remote workbench, grant the permissions below and select **Switch** and then **Switch and restart**.\
-   The workbench restarts on the selected engine.
+   For a remote workbench, grant the permissions below and select **Switch** and then **Switch window**.\
+   Only the current window switches engines.
 
 The engine checks the certificate of the connecting device.\
 Each permission applies to that device across workspaces.

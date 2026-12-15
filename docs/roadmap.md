@@ -8,8 +8,8 @@ A feature stays in testing until the checks for its target platforms finish.
 | Step | Scope | Status |
 | --- | --- | --- |
 | [M33 Mail distribution](#m33-mail-distribution) | Use the organization marketplace and keep one skill for all three agents. | In progress |
-| [M34 Workspace windows](#m34-workspace-windows) | Open more than one workspace in separate native windows. | In progress |
-| [M35 Peer connections](#m35-peer-connections) | Control all remote connections with one switch and grant access independently. | In progress |
+| [M34 Workspace windows](#m34-workspace-windows) | Open more than one workspace in separate native windows. | In testing |
+| [M35 Peer connections](#m35-peer-connections) | Control all remote connections with one switch and grant access independently. | In testing |
 | [M36 Android](#m36-android) | Use PC workspaces, files and terminals from Android. | Next |
 | M32 Agent usage | Show the remaining allowance and the next reset for each supported agent in the Agents tab. | Planned |
 

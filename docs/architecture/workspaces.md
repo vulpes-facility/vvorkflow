@@ -83,7 +83,7 @@ open another one ──► its tabs take the place of the last tabs; the termina
 1. The Welcome tab and the Settings tab belong to no workspace: they stay when the current workspace changes.
 2. Each other tab belongs to the workspace that is current when the tab opens: a file tab with the text, the diff, the Markdown preview, or the media viewer, a terminal tab, and a browser tab.\
    Only the tabs of the current workspace show.
-3. The engine keeps the state of each workspace: its tabs, their groups, their order, and the active tab of each group.\
+3. The local engine keeps the state of each local workspace: its tabs, their groups, their order, and the active tab of each group.\
    It writes each state to `.vvorkflow/state/` in the projects root, in a file whose name is the SHA-256 of the key.\
    The state is not in a project, so that a change of the tabs changes no file of a repository.\
    The name `.vvorkflow` starts with `.`, so it is not a project ([Projects root](#projects-root), rule 3).
@@ -96,6 +96,12 @@ open another one ──► its tabs take the place of the last tabs; the termina
    Switching workspaces and closing the window MUST keep the edits in a [workspace backup](#workspace-backups).
 
 ### Workspace backups
+
+A remote workbench keeps its own backup in the app configuration folder under `peer-workspaces`.\
+The file name is the SHA-256 hash of the peer ID, a zero byte and the workspace key.\
+The client MUST use its own state, including when the host grants read access only.\
+A failed read MUST preserve the old backup.\
+An explicit file save still needs write permission on the host.
 
 The window starts a backup 750 ms after the first change.\
 It waits for the last write before switching workspaces, closing the window, changing engines or installing an update.\

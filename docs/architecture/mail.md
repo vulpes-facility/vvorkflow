@@ -71,7 +71,10 @@
 
 1. Each registered run can see other runs in its workspace and the registered runs on directly connected engines.\
    The engine MUST NOT publish an ordinary terminal, another engine's roster, a full path, a native conversation ID or a terminal credential.
-2. The connection manager supplies addresses and credentials to the daemon through the private local endpoint.\
+2. A paired engine gets its routes from the same verified grants as the listener.\
+   Each owner MUST grant mail access for this link.\
+   When both peers connect, they keep one route for each remote engine instance.\
+   The connection manager supplies manual addresses and credentials to the daemon through the private local endpoint.\
    For loopback it derives a separate mail key from each saved token.\
    For direct access it sends the pinned public certificate.\
    Both endpoints derive the mail key from the TLS session with the exporter label `EXPORTER-vvorkflow-mail-v1`.\
