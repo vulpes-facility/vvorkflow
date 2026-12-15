@@ -157,8 +157,9 @@ async fn launch(agent: Agent) -> Result<(), String> {
                         break done.await;
                     }
                 };
-                if let Err(e) = notices.update(thread, needed).await {
-                    eprintln!("{e}");
+                if !notices.handle(&mut ws, thread, needed).await {
+                    notices.close().await;
+                    break done.await;
                 }
             }
         }
