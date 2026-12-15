@@ -290,3 +290,88 @@ fn codex_unread_and_disconnected_turns_fall_back_to_the_owner() {
     hook(late, Finish);
     assert!(matches!(hook(late, Start), Answer::Once(_)));
 }
+
+#[test]
+fn mail_between_ack_and_post_tool_use_reaches_the_active_turn_once() {
+    use codex::Event::*;
+    let mail = Mail::default();
+    let (_, sender, _) = mail.join("w".into(), Agent::Claude);
+    let (key, thread, turn) = (Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4());
+    let (id, access, owner) = mail
+        .register("w".into(), Agent::Codex, Some((key, thread)))
+        .unwrap();
+    let hook = |event| mail.codex(key, thread, turn, event);
+    let Answer::Turn(mut first) = hook(Start) else {
+        panic!()
+    };
+    data(&mail, sender, send(id, "first"));
+    first.try_recv().unwrap();
+    let ack = || {
+        let message = owner.borrow().batch.unwrap();
+        mail.call(access, Some(thread), Command::Ack(message))
+            .unwrap();
+    };
+    ack();
+    data(&mail, sender, send(id, "before the hook"));
+    assert!(owner.borrow().via_hook);
+    let Answer::Turn(mut next) = hook(Rearm) else {
+        panic!()
+    };
+    next.try_recv().unwrap();
+    assert!(matches!(hook(Rearm), Answer::Once(_)));
+    assert!(matches!(hook(Start), Answer::Once(_)));
+    ack();
+    data(&mail, sender, send(id, "when the hook never comes"));
+    assert!(owner.borrow().via_hook);
+    hook(Finish);
+    assert!(!owner.borrow().via_hook);
+}
+
+#[tokio::test]
+async fn owner_withdraws_only_after_the_last_ack_and_rearms_for_the_next_batch() {
+    use tokio_tungstenite::tungstenite::protocol::Role;
+    let mail = Mail::default();
+    let (_, a, _) = mail.join("w".into(), Agent::Claude);
+    let thread = Uuid::new_v4();
+    let (id, b, rx) = mail
+        .register("w".into(), Agent::Codex, Some((Uuid::new_v4(), thread)))
+        .unwrap();
+    let (writer, reader) = tokio::io::duplex(1024);
+    let mut reader = WebSocketStream::from_raw_socket(reader, Role::Client, None).await;
+    let mut writer = WebSocketStream::from_raw_socket(writer, Role::Server, None).await;
+    let task = tokio::spawn(async move { events(&mut writer, rx, true).await });
+    for batch in 0..6 {
+        let one = data(&mail, a, send(id, &format!("one-{batch}")));
+        let two = data(&mail, a, send(id, &format!("two-{batch}")));
+        let expected = |reply| Message::text(serde_json::to_string(&reply).unwrap());
+        let event = timeout(Duration::from_secs(2), reader.next())
+            .await
+            .unwrap()
+            .unwrap()
+            .unwrap();
+        assert_eq!(event, expected(Response::Queue(thread)));
+        mail.call(b, Some(thread), Command::Inbox).unwrap();
+        for (index, letter) in [one, two].iter().enumerate() {
+            let ack = Command::Ack(serde_json::from_value(letter["id"].clone()).unwrap());
+            mail.call(b, Some(thread), ack).unwrap();
+            if index == 0 {
+                assert!(
+                    timeout(Duration::from_millis(10), reader.next())
+                        .await
+                        .is_err()
+                );
+            }
+        }
+        let event = timeout(Duration::from_secs(2), reader.next())
+            .await
+            .unwrap()
+            .unwrap()
+            .unwrap();
+        assert_eq!(event, expected(Response::Withdraw(thread)));
+    }
+    mail.members().remove(&id);
+    timeout(Duration::from_secs(2), task)
+        .await
+        .unwrap()
+        .unwrap();
+}

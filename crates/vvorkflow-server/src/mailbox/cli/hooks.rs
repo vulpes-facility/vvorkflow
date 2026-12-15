@@ -118,11 +118,18 @@ pub(super) async fn own(name: &str, id: &str, _parent: &str) -> Result<(), Strin
         }
         return Ok(());
     }
-    while let Ok(Response::Queue(thread)) = read(&mut ws).await {
+    let mut notices = queue::Queue::default();
+    while let Ok(event) = read(&mut ws).await {
+        let (thread, needed) = match event {
+            Response::Queue(thread) => (thread, true),
+            Response::Withdraw(thread) => (thread, false),
+            _ => break,
+        };
         if agent == Agent::Codex && thread == native {
-            let _ = tokio::task::spawn_blocking(move || queue(thread)).await;
+            let _ = notices.update(thread, needed).await;
         }
     }
+    notices.close().await;
     Ok(())
 }
 

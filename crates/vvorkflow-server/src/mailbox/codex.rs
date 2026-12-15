@@ -21,6 +21,13 @@ pub(super) struct Turn {
 
 impl Turn {
     pub(super) fn notify(&mut self) -> bool {
+        // The next batch can arrive between the last ack and its asynchronous
+        // PostToolUse hook. Keep it for that hook, or for Finish if the hook
+        // never starts. No timer or second subscription is necessary.
+        if self.drained && self.waiter.is_none() {
+            self.unread = true;
+            return true;
+        }
         self.drained = false;
         self.unread = self.waiter.take().is_some_and(|tx| tx.send(()).is_ok());
         self.unread
@@ -74,6 +81,7 @@ impl Mail {
                 }
                 state.active = Some(turn);
             }
+            Event::Start if state.unread => return Answer::Once(Value::Null),
             // A shell's output alone cannot authorize a new subscription.
             Event::Rearm if state.active != Some(turn) || !state.drained => {
                 return Answer::Once(Value::Null);
@@ -85,7 +93,11 @@ impl Mail {
         }
         state.drained = false;
         let (tx, rx) = oneshot::channel();
-        state.waiter = Some(tx);
+        if state.unread {
+            let _ = tx.send(());
+        } else {
+            state.waiter = Some(tx);
+        }
         Answer::Turn(rx)
     }
 }
