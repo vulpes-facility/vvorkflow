@@ -132,6 +132,19 @@ test(
     await tap('Codes match')
     host.stdin.write(code + '\n')
     await wait('ANDROID_CONNECTED')
+    await button(/^group /).waitFor()
+    await expect(page.getByText(/private-project/)).toHaveCount(0)
+    await tap(/^group /)
+    await page.getByText('Projects and worktrees').waitFor()
+    await expect(page.getByText(/private-project/)).toHaveCount(0)
+    await expect(button(/^another /)).toBeVisible()
+    await tap(/^sample /)
+    await expect(button('README.md')).toBeVisible()
+    await tap('Terminal')
+    await expect(page.getByRole('combobox')).toHaveValue(/\/sample$/)
+    await tap('Files')
+    await back()
+    await back()
     await tap(/^sample /)
     await tap('src')
     await tap('main.ts')
@@ -170,12 +183,24 @@ test(
       'export VV_MARK=phone; echo "$VV_MARK" > terminal-proof',
       'phone\n',
     )
+    host.stdin.write('pause\n')
+    await wait('ANDROID_PAUSED')
+    await button('Retry').waitFor()
+    await expect(button('Enter')).toBeDisabled()
+    host.stdin.write('resume\n')
+    await wait('ANDROID_RESUMED')
+    await tap('Retry')
+    await expect(button('Enter')).toBeEnabled()
+    await command(
+      'echo "${VV_MARK}-online" >> terminal-proof',
+      'phone\nphone-online\n',
+    )
     adb('shell', 'input', 'keyevent', 'KEYCODE_HOME')
     launch()
     await expect(page.getByText('Reconnecting…')).toBeHidden()
     await command(
       'echo "${VV_MARK}-back" >> terminal-proof',
-      'phone\nphone-back\n',
+      'phone\nphone-online\nphone-back\n',
     )
     await back()
     await tap('Files')
@@ -202,7 +227,7 @@ test(
     await tap(/\/sample$/)
     await command(
       'echo "${VV_MARK}-again" >> terminal-proof',
-      'phone\nphone-back\nphone-again\n',
+      'phone\nphone-online\nphone-back\nphone-again\n',
     )
     await tap('End terminal')
     await tap('Cancel')

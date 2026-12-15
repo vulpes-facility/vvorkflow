@@ -486,6 +486,26 @@ async fn android_pc_fixture() {
     std::fs::create_dir_all(root.join("another")).unwrap();
     std::fs::write(project.join("src/main.ts"), "const value = 1\r\n").unwrap();
     std::fs::write(project.join("README.md"), "# Workflow\n").unwrap();
+    let private = pc._home.path().join("private-project");
+    std::fs::create_dir(&private).unwrap();
+    let local = EngineClient::new(pc.ep.clone(), || panic!("PC engine stopped"));
+    let path = |p: &Path| p.to_string_lossy().into_owned();
+    local
+        .request(Request::WriteWorkspace(
+            vvorkflow_protocol::WriteWorkspace {
+                path: path(&root.join("group.vvorkflow-workspace")),
+                projects: vec![path(&project), path(&private), path(&root.join("another"))],
+                settings: Default::default(),
+            },
+        ))
+        .await
+        .unwrap();
+    local
+        .request(Request::OpenWorkspace(vvorkflow_protocol::OpenWorkspace {
+            path: path(&private),
+        }))
+        .await
+        .unwrap();
     let (host, code, approve) = review();
     let ep = pc.ep.clone();
     let task = tokio::spawn(async move { access::receive(&ep, host).await });
@@ -513,23 +533,34 @@ async fn android_pc_fixture() {
     task.await.unwrap().unwrap();
     println!("ANDROID_CONNECTED");
     io::stdout().flush().unwrap();
-    reply.clear();
-    io::stdin().read_line(&mut reply).unwrap();
-    if reply.trim() == "read-only" {
-        let peer = read(&pc.ep).await.devices.pop().unwrap();
-        access::settings(
-            &pc.ep,
-            Action::Update {
-                id: peer.id,
-                permissions: Permissions([Permission::Read].into()),
-            },
-        )
-        .await
-        .unwrap();
-        println!("ANDROID_READ_ONLY");
-        io::stdout().flush().unwrap();
+    loop {
         reply.clear();
         io::stdin().read_line(&mut reply).unwrap();
+        match reply.trim() {
+            "pause" => {
+                pc.toggle(false).await;
+                println!("ANDROID_PAUSED");
+            }
+            "resume" => {
+                pc.toggle(true).await;
+                println!("ANDROID_RESUMED");
+            }
+            "read-only" => {
+                let peer = read(&pc.ep).await.devices.pop().unwrap();
+                access::settings(
+                    &pc.ep,
+                    Action::Update {
+                        id: peer.id,
+                        permissions: Permissions([Permission::Read].into()),
+                    },
+                )
+                .await
+                .unwrap();
+                println!("ANDROID_READ_ONLY");
+            }
+            "done" => break,
+            _ => panic!("expected a PC test command"),
+        }
+        io::stdout().flush().unwrap();
     }
-    assert_eq!(reply.trim(), "done");
 }
