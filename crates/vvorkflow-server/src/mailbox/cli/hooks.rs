@@ -168,7 +168,7 @@ pub(super) async fn hook(name: &str) -> Result<(), String> {
                 );
             } else {
                 let notice = format!(
-                    "Workspace mail ID {id}. Use the vvorkflow-mail skill and CLI for mail. Do not poll or auto-reply."
+                    "Workspace mail ID {id}. Use the vvorkflow-mail skill and CLI for mail. Do not poll. Reply only as authorized by the user, including ongoing coordination."
                 );
                 println!(
                     "{}",
