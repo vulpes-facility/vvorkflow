@@ -194,6 +194,55 @@ impl Terminal {
     }
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn codex_plugin_uses_the_host_hook_command_and_only_joins_workspace_terminals() {
+    let terminal = Terminal::new("codex-hooks", None).await;
+    let manifest: Value = serde_json::from_str(include_str!(
+        "../../../plugins/vvorkflow-mail/.codex-plugin/plugin.json"
+    ))
+    .unwrap();
+    let id = Uuid::new_v4().to_string();
+    let hook = |event: &str, workspace: bool| {
+        eprintln!("Checking Codex {event} with workspace={workspace}");
+        let handler = &manifest["hooks"]["hooks"][event][0]["hooks"][0];
+        #[cfg(windows)]
+        let (program, args, field) = (
+            "powershell.exe",
+            &["-NoProfile", "-NonInteractive", "-Command"][..],
+            "commandWindows",
+        );
+        #[cfg(unix)]
+        let (program, args, field) = ("/bin/sh", &["-c"][..], "command");
+        let mut process = terminal.command(program);
+        process.args(args);
+        if !workspace {
+            process.env_remove("VVORKFLOW_MAILBOX_KEY");
+        }
+        execute(
+            process,
+            &[handler[field].as_str().unwrap()],
+            Some(json!({"hook_event_name":event,"session_id":id})),
+        )
+    };
+    assert!(hook("SessionStart", false).is_null());
+    let registered = hook("SessionStart", true);
+    assert_eq!(
+        registered["hookSpecificOutput"]["hookEventName"],
+        "SessionStart"
+    );
+    assert_eq!(registered, hook("SessionStart", true));
+    assert!(hook("SessionEnd", true).is_null());
+    assert!(
+        !terminal
+            .cli()
+            .args(["--conversation", &id, "list"])
+            .output()
+            .unwrap()
+            .status
+            .success()
+    );
+}
+
 #[cfg(unix)]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn hooks_and_cli_exchange_mail_and_release_registrations() {

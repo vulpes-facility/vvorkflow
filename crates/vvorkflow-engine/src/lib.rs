@@ -430,6 +430,24 @@ impl Engine {
                     "The computer names no shell for the user: pick a terminal profile.".to_owned(),
                 )
             })?,
+            Some(name) if name.starts_with(profiles::MAIL_PREFIX) => {
+                if request
+                    .workspace
+                    .as_deref()
+                    .is_none_or(|key| key.trim().is_empty())
+                {
+                    return Err(error(
+                        ErrorCode::InvalidArgument,
+                        "Open a workspace before starting Codex with mail.".into(),
+                    ));
+                }
+                profiles::mail_profile(name).ok_or_else(|| {
+                    error(
+                        ErrorCode::FailedPrecondition,
+                        "Codex is no longer available at this path. Refresh agent paths.".into(),
+                    )
+                })?
+            }
             Some(name) => found.find(|profile| &profile.name == name).ok_or_else(|| {
                 error(
                     ErrorCode::InvalidArgument,

@@ -639,6 +639,17 @@ impl Sessions {
         let program = &profile.program;
         let mut command = CommandBuilder::new(program);
         command.args(&profile.arguments);
+        // A GUI engine may have found Codex outside PATH. Its hooks also
+        // need the same installation for "codex queue".
+        if let Some(codex) = profile.name.strip_prefix(crate::profiles::MAIL_PREFIX)
+            && let Some(dir) = Path::new(codex).parent()
+        {
+            let path = command.get_env("PATH").unwrap_or_default();
+            let dirs = std::iter::once(dir.to_owned()).chain(std::env::split_paths(path));
+            if let Ok(path) = std::env::join_paths(dirs) {
+                command.env("PATH", path);
+            }
+        }
         // cmd.exe can fall back to the Windows directory for a verbatim
         // path. Use its DOS spelling when both names address the same folder.
         #[cfg(windows)]

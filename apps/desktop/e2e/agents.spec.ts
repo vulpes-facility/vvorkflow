@@ -61,3 +61,20 @@ test('agent files use the active worktree and reuse an edited file tab', async (
   await expect(rules).toHaveCount(0)
   await expect(editor).toContainText('my draft')
 })
+
+test('only the mail button starts the detected Codex profile', async ({
+  page,
+}) => {
+  const start = page.getByRole('button', { name: 'Start Codex with mail' })
+  const started = () => page.evaluate(() => window.startedProfiles ?? [])
+  await expect(start).toBeVisible()
+  await page.getByRole('button', { name: 'Refresh agent paths' }).click()
+  expect(await started()).toEqual([])
+  await start.click()
+  expect(await started()).toEqual(['codex-mail-fixture'])
+  await page.getByRole('button', { name: 'Configure Codex' }).click()
+  await page.getByLabel('Executable path or command').fill('/custom/codex')
+  await page.getByRole('button', { name: 'Save', exact: true }).click()
+  await expect(start).toHaveCount(0)
+  expect(await started()).toEqual(['codex-mail-fixture'])
+})

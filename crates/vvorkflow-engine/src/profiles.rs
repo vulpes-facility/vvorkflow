@@ -34,6 +34,7 @@ pub(crate) fn agents() -> Vec<vvorkflow_protocol::AgentProgram> {
         .collect();
     if let Some(home) = std::env::home_dir() {
         directories.push(home.join(".local/bin"));
+        directories.push(home.join(".codex/packages/standalone/current/bin"));
         directories.push(home.join(".antigravity/antigravity/bin"));
         #[cfg(windows)]
         directories.push(home.join("AppData/Roaming/npm"));
@@ -47,12 +48,55 @@ pub(crate) fn agents() -> Vec<vvorkflow_protocol::AgentProgram> {
         .into_iter()
         .map(|command| {
             let path = directories.iter().find_map(|dir| find_agent(dir, command));
+            let mail_profile = path
+                .as_deref()
+                .filter(|_| command == "codex")
+                .and_then(codex_profile)
+                .map(|profile| profile.name);
             vvorkflow_protocol::AgentProgram {
+                mail_profile,
                 command: command.into(),
                 path: path.and_then(|p| p.to_str().map(str::to_owned)),
             }
         })
         .collect()
+}
+
+// Keep this out of session.profiles so a project setting cannot select it.
+// Recheck the detected path at launch. Never execute a path from the client.
+pub(crate) const MAIL_PREFIX: &str = "vvorkflow/mail/codex/";
+
+pub(crate) fn mail_profile(name: &str) -> Option<TerminalProfile> {
+    let agent = agents()
+        .into_iter()
+        .find(|agent| agent.mail_profile.as_deref() == Some(name))?;
+    codex_profile(Path::new(&agent.path?))
+}
+
+fn codex_profile(path: &Path) -> Option<TerminalProfile> {
+    let program = path.to_str()?;
+    let name = format!("{MAIL_PREFIX}{program}");
+    #[cfg(windows)]
+    if path.extension()? != "exe" {
+        // npm installs cmd shims. Only use the system interpreter and a
+        // literal, detected path. Refuse cmd expansion and control characters.
+        if program.contains(['%', '!', '^', '&', '|', '<', '>', '(', ')', '"', '\r', '\n']) {
+            return None;
+        }
+        let mut profile = windows_profiles().pop()?;
+        profile.name = name;
+        profile.default = false;
+        profile.arguments = ["/D", "/V:OFF", "/C", program, "--no-daemon"]
+            .map(String::from)
+            .into();
+        return Some(profile);
+    }
+    Some(TerminalProfile {
+        name,
+        program: program.into(),
+        arguments: vec!["--no-daemon".into()],
+        default: false,
+    })
 }
 
 #[cfg(unix)]
@@ -72,6 +116,33 @@ fn find_agent(dir: &Path, name: &str) -> Option<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn mail_runs_only_the_selected_program_with_one_fixed_argument() {
+        let path = if cfg!(windows) {
+            r"C:\Program Files\Codex\codex.exe"
+        } else {
+            "/opt/Agent Tools/codex"
+        };
+        let profile = codex_profile(Path::new(path)).unwrap();
+        assert_eq!(profile.program, path);
+        assert_eq!(profile.arguments, ["--no-daemon"]);
+        assert!(!profile.default);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn npm_shims_use_a_literal_path_with_cmd_expansion_disabled() {
+        let path = r"C:\Agent Tools\codex.cmd";
+        let profile = codex_profile(Path::new(path)).unwrap();
+        assert_eq!(
+            profile.arguments,
+            ["/D", "/V:OFF", "/C", path, "--no-daemon"]
+        );
+        for unsafe_path in [r"C:\a&b\codex.cmd", r"C:\%TEMP%\codex.bat"] {
+            assert!(codex_profile(Path::new(unsafe_path)).is_none());
+        }
+    }
 
     /// A file check where each path in `files` is an executable file, and
     /// `/usr/bin/bash` is the same file as `/bin/bash`.
