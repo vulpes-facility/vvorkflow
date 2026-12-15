@@ -27,9 +27,13 @@ fn execute(mut command: Command, args: &[&str], input: Option<Value>) -> Value {
         .stderr(Stdio::piped())
         .spawn()
         .unwrap();
-    if let Some(value) = input {
-        write!(child.stdin.take().unwrap(), "{value}").unwrap();
-    }
+    // A host can keep its copy of the input pipe while waiting for
+    // an asynchronous hook. The complete JSON object is the boundary.
+    let _held_input = input.and_then(|value| {
+        let mut stdin = child.stdin.take().unwrap();
+        write!(stdin, "{value}").unwrap();
+        (value["hook_event_name"] == "PostToolUse").then_some(stdin)
+    });
     // A background registration must release the hook's output pipes
     // while it is still alive. Bound the wait for EOF as well as exit.
     let (tx, rx) = std::sync::mpsc::channel();

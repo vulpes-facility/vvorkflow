@@ -172,6 +172,21 @@ async fn codex_turn(native: Uuid, name: &str, input: &Value) -> Result<(), Strin
     Ok(())
 }
 
+// A hook invocation supplies one JSON object. Another concurrent hook
+// or the host can still own a writer after the last brace. Waiting for
+// EOF would then prevent the completed subscription from returning.
+fn event_json(reader: impl Read) -> Result<Option<Value>, String> {
+    const LIMIT: u64 = 1024 * 1024;
+    let mut input = BufReader::new(reader).take(LIMIT + 1);
+    let value = Value::deserialize(&mut serde_json::Deserializer::from_reader(&mut input));
+    // PostToolUse can include large terminal output. Treat a truncated
+    // event as a no-op and never transmit that output.
+    if input.limit() == 0 {
+        return Ok(None);
+    }
+    value.map(Some).map_err(error)
+}
+
 pub(super) async fn hook(name: &str) -> Result<(), String> {
     if std::env::var_os("VVORKFLOW_MAILBOX_KEY").is_none()
         || std::env::var_os("VVORKFLOW_ACCESS").is_some()
@@ -180,19 +195,9 @@ pub(super) async fn hook(name: &str) -> Result<(), String> {
         return Ok(());
     }
     let agent = agent(name)?;
-    // A terminal can return large output to PostToolUse. Skip oversized
-    // events without treating truncated JSON as a hook failure.
-    const LIMIT: usize = 1024 * 1024;
-    let mut bytes = Vec::new();
-    std::io::stdin()
-        .lock()
-        .take((LIMIT + 1) as u64)
-        .read_to_end(&mut bytes)
-        .map_err(error)?;
-    if bytes.len() > LIMIT {
+    let Some(input) = event_json(std::io::stdin().lock())? else {
         return Ok(());
-    }
-    let input: Value = serde_json::from_slice(&bytes).map_err(error)?;
+    };
     let (event, id) = if agent == Agent::Agy {
         if !input["rootConversationId"].is_null()
             && input["rootConversationId"] != input["conversationId"]
@@ -245,4 +250,22 @@ pub(super) async fn hook(name: &str) -> Result<(), String> {
         _ => return Err("Unsupported mailbox hook.".into()),
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn one_bounded_hook_object_does_not_need_eof_or_a_line_break() {
+        let event = br#"{"hook_event_name":"PostToolUse","tool_response":"}\n{"}"#;
+        let input = event.chain(&b"another object"[..]);
+        assert_eq!(
+            event_json(input).unwrap().unwrap()["hook_event_name"],
+            "PostToolUse"
+        );
+        let oversized = json!({"value":"x".repeat(1024*1024)}).to_string();
+        assert_eq!(event_json(oversized.as_bytes()).unwrap(), None);
+        assert!(event_json(&b"{broken"[..]).is_err());
+    }
 }
