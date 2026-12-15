@@ -1,6 +1,12 @@
 import AxeBuilder from '@axe-core/playwright'
 import { expect, test } from '@playwright/test'
 
+declare global {
+  interface Window {
+    newWindows?: number
+  }
+}
+
 // The menu bar of the title bar on Windows and Linux (docs/architecture.md,
 // "Menus").
 const windowsStory =
@@ -85,4 +91,41 @@ test('an item of a menu runs its command', async ({ page }) => {
     .getByRole('menuitem', { name: /^Toggle side bar/ })
     .click()
   await expect(sideBar).toBeHidden()
+})
+
+test('New window runs once from File, the palette and its shortcut and respects a modal dialog', async ({
+  page,
+}) => {
+  const count = () => page.evaluate(() => window.newWindows ?? 0)
+  await page.getByRole('menuitem', { name: 'File' }).click()
+  const item = page.getByRole('menuitem', { name: /^New window/ })
+  await expect(item).toContainText('Ctrl+Shift+N')
+  await item.click()
+  await expect.poll(count).toBe(1)
+  await expect(page.locator('[role="menu"]')).toHaveCount(0)
+
+  await page.keyboard.press('F1')
+  const command = page.getByRole('combobox', { name: 'Command' })
+  await command.fill('new window')
+  await command.press('Enter')
+  await expect.poll(count).toBe(2)
+  await expect(page.locator('[role="dialog"]')).toHaveCount(0)
+  await page.keyboard.press('Control+Shift+n')
+  await expect.poll(count).toBe(3)
+
+  await page.keyboard.press('Control+n')
+  const dialog = page.getByRole('dialog', { name: 'New project' })
+  await expect(dialog).toBeVisible()
+  await page.keyboard.press('Control+Shift+n')
+  await expect(dialog).toBeVisible()
+  expect(await count()).toBe(3)
+})
+
+test('New window uses Command on macOS', async ({ page }) => {
+  await page.goto(windowsStory.replace('windows-dark', 'macos-dark'))
+  await page.getByRole('button', { name: 'New project…' }).waitFor()
+  await page.keyboard.press('Control+Shift+n')
+  expect(await page.evaluate(() => window.newWindows ?? 0)).toBe(0)
+  await page.keyboard.press('Meta+Shift+n')
+  await expect.poll(() => page.evaluate(() => window.newWindows)).toBe(1)
 })
