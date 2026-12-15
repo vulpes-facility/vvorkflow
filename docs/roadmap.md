@@ -46,6 +46,11 @@ A feature stays in testing until the checks for its target platforms finish.
   Test mail across different workspaces and verify that simultaneous connection attempts do not duplicate delivery.\
   Check macOS and Windows together before release.
 
+## Later platforms
+
+The [platform decision](core-values.md#decisions) includes Android and iOS after the desktop apps and the Linux headless engine.\
+The mobile feature set and release dates remain open.
+
 ## Existing milestones
 
 | Step | Scope | Status |
