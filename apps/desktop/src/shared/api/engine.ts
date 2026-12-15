@@ -51,6 +51,14 @@ export const methods = {
     params: types.list_sessions,
     result: types.session_info.array(),
   },
+  'mail.read': {
+    params: types.read_mail,
+    result: types.mail_snapshot,
+  },
+  'agent.list': {
+    params: types.list_agents,
+    result: types.agent_program.array(),
+  },
   'session.profiles': {
     params: types.list_profiles,
     result: types.terminal_profile.array(),
@@ -212,8 +220,15 @@ const appSettings = z.object({
     )
     .optional(),
   associations: z.record(z.string(), z.string()).optional(),
+  agentCommands: z
+    .record(
+      z.string(),
+      z.object({ program: z.string(), args: z.array(z.string()) }),
+    )
+    .optional(),
   hotkeys: z.record(z.string(), z.string()).optional(),
   colorTheme: z.enum(['system', 'light', 'dark']),
+  stopEngineWhenIdle: z.boolean().optional(),
   terminalScreenReader: z.boolean(),
   terminalProfile: z.string().nullable(),
   externalTerminal: z.string().nullable(),
@@ -295,6 +310,11 @@ export async function openExternalEntry(
   )
 }
 
+/** Read only the public certificate. Create the identity on first use. */
+export function deviceCertificate(): Promise<string> {
+  return command('device_certificate', {}, z.string())
+}
+
 /** The remote engines of the connection manager, and the one in use. */
 export function listEngines(): Promise<EngineList> {
   return command('list_engines', {}, engineList)
@@ -305,7 +325,7 @@ export function listEngines(): Promise<EngineList> {
  * store of the system, and never gives it back.
  *
  * @throws {EngineRequestError} `invalidArgument` for an empty name, an
- *   address that is not a port on this computer, or a wrong token;
+ *   invalid address or an invalid token or device certificate;
  *   `failedPrecondition` when the credential store refuses.
  */
 export function addEngine(
@@ -784,6 +804,15 @@ export async function saveWorkspaceState(
  */
 export function listProfiles(): Promise<TerminalProfile[]> {
   return request('session.profiles', {})
+}
+
+export function readMail(workspace: string) {
+  return request('mail.read', { workspace })
+}
+
+/** Locate installed programs on the connected engine without running them. */
+export function listAgents() {
+  return request('agent.list', {})
 }
 
 /** Lists the terminal sessions of the engine, in the order of their start. */

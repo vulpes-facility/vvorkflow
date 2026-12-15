@@ -200,6 +200,13 @@ test.describe('security', () => {
     await link.scrollIntoViewIfNeeded()
     await link.click()
     await link.click({ modifiers: ['Control'] })
+    // macOS can translate Control-click to a context menu.
+    const copy = page.getByRole('menuitem', { name: 'Copy link address' })
+    const contextClick = await copy.isVisible()
+    if (contextClick) {
+      await page.keyboard.press('Escape')
+      await expect(copy).toBeHidden()
+    }
     await link.click({ modifiers: ['Meta'] })
     await link.click({ modifiers: ['Shift'] })
     await link.click({ button: 'middle' })
@@ -214,8 +221,8 @@ test.describe('security', () => {
     expect(page.url()).toBe(url)
     expect(navigations.length).toBe(navigationsBefore)
     expect(targetRequests).toEqual([])
-    // The click, the three clicks with a modifier, and Enter activate the
-    // link: the host decides. The middle click and the drag do not.
+    // Only primary clicks and Enter activate the link. A context click,
+    // middle click or drag must not open it.
     expect(
       (
         await page.evaluate(
@@ -223,7 +230,7 @@ test.describe('security', () => {
             (globalThis as unknown as { openedLinks?: string[] }).openedLinks,
         )
       )?.filter((opened) => opened.includes('link-target.test')),
-    ).toHaveLength(5)
+    ).toHaveLength(contextClick ? 4 : 5)
   })
 
   test('a loaded image cannot be dragged out to navigate the window', async ({

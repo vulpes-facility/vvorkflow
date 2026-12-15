@@ -689,8 +689,14 @@ async fn the_client_stops_to_read_while_the_web_ui_takes_nothing() {
 
 const TOKEN: &str = "0123456789abcdefghijklmnopqrstuvwxyz-_ABCDEF";
 
-/// A remote engine in the test process on a free port of 127.0.0.1, as the
-/// end of an SSH tunnel shows it, once it listens there. Another process can
+#[tokio::test]
+async fn the_plain_websocket_client_requires_a_loopback_endpoint() {
+    let client = EngineClient::remote("192.0.2.1:7878".into(), Token::new(TOKEN).unwrap());
+    let error = client.request(hello()).await.unwrap_err();
+    assert!(error.message.contains("a port on this computer"));
+}
+
+/// A remote engine in the test process on a free port of 127.0.0.1. Another process can
 /// take the port between its pick and the start of the engine: then the
 /// engine stops, and the next attempt picks another port.
 async fn remote_engine(place: &Place) -> (JoinHandle<Result<(), String>>, String) {
@@ -744,8 +750,130 @@ async fn the_client_reaches_a_remote_engine_with_its_token() {
     let gone = client.request(hello()).await.unwrap_err();
     assert_eq!(
         gone.message,
-        format!(
-            "No engine answers at {address}: open the SSH tunnel, and start the engine with remote access."
-        )
+        format!("No engine answers at {address}. Check the engine and the local port.")
     );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn direct_authentication_permissions_revocation_and_reattachment() {
+    use vvorkflow_server::{
+        Device, DirectClient, DirectListener, direct_address, serve_with_direct,
+    };
+    for invalid in ["0.0.0.0:7070", "[::]:8080", "192.0.2.1:0", "localhost:7878"] {
+        assert!(direct_address(invalid).is_err());
+    }
+    let place = place();
+    let engine = Arc::new(Engine::new(&place.root).unwrap());
+    let endpoint = endpoint(&place);
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let host = Device::generate().unwrap();
+    let cert = host.certificate().to_owned();
+    let reader = Device::generate().unwrap();
+    let mail = Device::generate().unwrap();
+    let terminal = Device::generate().unwrap();
+    let admin = Device::generate().unwrap();
+    let unknown = Device::generate().unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("trusted.json");
+    let grants = json!([
+        {"certificate": reader.certificate(), "permissions":["files.read"]},
+        {"certificate": mail.certificate(), "permissions":["mail"]},
+        {"certificate": terminal.certificate(), "permissions":["terminal"]},
+        {"certificate": admin.certificate(), "permissions":["admin"]}
+    ]);
+    std::fs::write(&file, grants.to_string()).unwrap();
+    let direct = DirectListener::new(listener, host, file.clone()).unwrap();
+    let server = tokio::spawn(async move {
+        serve_with_direct(&endpoint, engine, Limits::default(), None, Some(direct)).await
+    });
+    let connect = |device: &Device, pin: &str| {
+        EngineClient::direct(DirectClient::new(device, address, pin).unwrap())
+    };
+    assert!(connect(&unknown, &cert).request(hello()).await.is_err());
+    assert!(
+        connect(&reader, unknown.certificate())
+            .request(hello())
+            .await
+            .is_err()
+    );
+    assert!(
+        connect(&mail, &cert)
+            .request(hello())
+            .await
+            .unwrap_err()
+            .message
+            .contains("workbench")
+    );
+    let owner = connect(&admin, &cert);
+    let mail_view = || {
+        Request::ReadMail(vvorkflow_protocol::ReadMail {
+            workspace: "code".into(),
+        })
+    };
+    assert!(owner.request(mail_view()).await.is_ok());
+    assert_eq!(
+        owner.request(create_session()).await.unwrap_err().code,
+        ErrorCode::PermissionDenied
+    );
+    let read = connect(&reader, &cert);
+    let mut closed = stream_of(&read);
+    read.request(Request::ListProjects(ListProjects {}))
+        .await
+        .unwrap();
+    for req in [
+        mail_view(),
+        create_session(),
+        Request::WriteFile(WriteFile {
+            worktree: "x".into(),
+            path: "x".into(),
+            text: "text".into(),
+            expected: None,
+        }),
+        Request::Shutdown(Shutdown::default()),
+    ] {
+        assert_eq!(
+            read.request(req).await.unwrap_err().code,
+            ErrorCode::PermissionDenied
+        );
+    }
+    let client = connect(&terminal, &cert);
+    assert_eq!(
+        client
+            .request(Request::ListProjects(ListProjects {}))
+            .await
+            .unwrap_err()
+            .code,
+        ErrorCode::PermissionDenied
+    );
+    let created = client.request(create_session()).await.unwrap();
+    let id = created["id"].as_str().unwrap();
+    client
+        .request(Request::AttachSession(session(id)))
+        .await
+        .unwrap();
+    drop(client);
+    let resumed = connect(&terminal, &cert);
+    let mut frames = stream_of(&resumed);
+    resumed
+        .request(Request::AttachSession(session(id)))
+        .await
+        .unwrap();
+    let screen = next(&mut frames).await;
+    assert_eq!(&screen[1..17], id.as_bytes());
+
+    let temp = dir.path().join("new");
+    std::fs::write(&temp, json!([grants[2], grants[3]]).to_string()).unwrap();
+    std::fs::rename(temp, &file).unwrap();
+    assert!(String::from_utf8_lossy(&next(&mut closed).await).contains("connection.closed"));
+    assert!(read.request(hello()).await.is_err());
+    resumed
+        .request(Request::KillSession(session(id)))
+        .await
+        .unwrap();
+    owner
+        .request(Request::Shutdown(Shutdown { force: Some(true) }))
+        .await
+        .unwrap();
+    server.await.unwrap().unwrap();
 }

@@ -86,8 +86,13 @@ The owner confirmed these decisions on 2026-11-09.
   Only the Kill action of a menu, or the end of its program, ends a session.
 - **Code editor:** CodeMirror 6, because it is light and accessible.
 - **Viewers:** A Markdown preview, with GitHub Flavored Markdown and footnotes, and a media viewer for images, video, and audio, as in VS Code.
-- **Remote connection:** The user opens the SSH tunnel.\
-  The app takes only the address and the token.
+- **Remote connection:** The owner controls network access with the host firewall, router and private network.\
+  We recommend a WireGuard network such as Tailscale.\
+  The app MUST NOT require a specific VPN or manage SSH, firewall rules or router ports.\
+  The engine MUST authenticate devices and enforce their permissions for [direct connections](architecture.md#direct-remote-access-m31).
+- **Terminal privileges:** A shell runs with the user and groups of the engine process.\
+  The user handles elevated commands in the terminal.\
+  The engine MUST NOT run `sudo` on the user's behalf or store administrator passwords.
 - **Terminal screen reader mode:** A setting turns it on.
 
 The owner confirmed these decisions on 2026-12-11.

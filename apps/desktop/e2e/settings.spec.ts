@@ -6,6 +6,7 @@ declare global {
   interface Window {
     keptSettings?: {
       colorTheme: string
+      stopEngineWhenIdle?: boolean
       terminalScreenReader: boolean
       terminalProfile: string | null
       externalTerminal: string | null
@@ -82,6 +83,31 @@ test('the Settings button opens the Settings tab, and a change is kept at once',
     .toBe('com.apple.Terminal')
 })
 
+test('the local engine can stop as soon as it becomes idle', async ({
+  page,
+}) => {
+  await page.goto(story('settings-tab'))
+  await page.getByRole('button', { name: 'Settings', exact: true }).click()
+  await page
+    .getByRole('textbox', { name: 'Search settings' })
+    .fill('background')
+  const idle = page.getByRole('checkbox', {
+    name: 'Stop the local engine when idle',
+  })
+  await expect(idle).not.toBeChecked()
+  await expect(idle).toHaveAccessibleDescription(
+    /all terminals end.*remote access stay on/,
+  )
+  await idle.check()
+  await expect
+    .poll(() => page.evaluate(() => window.keptSettings?.stopEngineWhenIdle))
+    .toBe(true)
+  await idle.uncheck()
+  await expect
+    .poll(() => page.evaluate(() => window.keptSettings?.stopEngineWhenIdle))
+    .toBe(false)
+})
+
 test('a terminal keeps its text for screen readers when the setting is on', async ({
   page,
 }) => {
@@ -95,7 +121,7 @@ test('the terminal profile has a control for the app, the workspace, and each pr
   await page.goto(story('settings-layers'))
   await page.getByRole('button', { name: 'Settings' }).click()
   const group = page.getByRole('group', { name: 'Terminal profile' })
-  await expect(group).toHaveAccessibleDescription(/A project takes the place/)
+  await expect(group).toHaveAccessibleDescription(/project, workspace or app/)
   const app = group.getByRole('button', { name: 'App' })
   const workspace = group.getByRole('button', { name: 'Workspace vvorkflow' })
   const project = group.getByRole('button', { name: 'Project vvorkflow' })
@@ -139,4 +165,71 @@ test('the terminal profile has a control for the app, the workspace, and each pr
     )
     .toBe(null)
   await expect(project).toHaveText('Not set')
+})
+
+test('settings filters keep a draft and search across categories', async ({
+  page,
+}) => {
+  await page.goto(story('settings-layers'))
+  await page.getByRole('button', { name: 'Settings', exact: true }).click()
+  const nav = page.getByRole('navigation', { name: 'Settings categories' })
+  const search = page.getByRole('textbox', { name: 'Search settings' })
+  const extension = page.getByLabel('File extension')
+  await nav.getByRole('button', { name: 'Editor' }).click()
+  await extension.fill('.draft')
+  await expect(
+    page.getByRole('group', { name: 'Terminal profile' }),
+  ).toBeHidden()
+  await search.fill('atlas-api')
+  await expect(
+    page.getByRole('button', { name: 'Project atlas-api' }),
+  ).toBeVisible()
+  await expect(
+    page.getByRole('checkbox', { name: 'Terminal screen reader mode' }),
+  ).toBeHidden()
+  await search.fill('unmatched entry')
+  await expect(page.getByText('No matching settings.')).toBeVisible()
+  await search.press('Escape')
+  await expect(search).toBeFocused()
+  await expect(extension).toHaveValue('.draft')
+  await search.fill('hotkey')
+  await expect(
+    page.getByRole('textbox', { name: 'Keyboard shortcut', exact: true }),
+  ).toBeVisible()
+  await page.getByRole('button', { name: 'Clear settings search' }).click()
+  await expect(search).toBeFocused()
+  await expect(extension).toHaveValue('.draft')
+})
+
+test('the compact settings picker works at 320 pixels', async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 760 })
+  await page.goto(story('settings-layers'))
+  await page.getByRole('button', { name: 'Settings', exact: true }).click()
+  const picker = page.getByRole('button', { name: /Settings category/ })
+  await picker.click()
+  await page.getByRole('option', { name: 'Terminal', exact: true }).click()
+  await expect(page.getByRole('group', { name: 'Color theme' })).toBeHidden()
+  const group = page.getByRole('group', { name: 'Terminal profile' })
+  await expect(group.getByText('Uses Default (zsh)')).toHaveCount(2)
+  await group.getByRole('button', { name: 'Workspace vvorkflow' }).click()
+  await page.getByRole('option', { name: 'sh', exact: true }).click()
+  await expect(group.getByText('Uses Workspace (sh)')).toBeVisible()
+  await picker.click()
+  await page.getByRole('option', { name: 'All settings' }).click()
+  await expect(page.getByRole('group', { name: 'Color theme' })).toBeVisible()
+  const overflow = await page
+    .locator('.dv-content-container')
+    .evaluateAll((nodes) =>
+      nodes.flatMap((node) =>
+        [node, ...node.querySelectorAll('*')]
+          .filter(
+            (el) =>
+              el.clientWidth > 0 &&
+              el.scrollWidth > el.clientWidth + 1 &&
+              ['scroll', 'auto'].includes(getComputedStyle(el).overflowX),
+          )
+          .map((el) => el.className),
+      ),
+    )
+  expect(overflow).toEqual([])
 })

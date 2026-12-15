@@ -1,6 +1,7 @@
 import { useCallback, useMemo, useState } from 'react'
 import {
   gitSource,
+  listAgents,
   isTauri,
   openExternalEntry,
   openLink,
@@ -14,7 +15,7 @@ import { engineConnections } from '../api/engine-connections'
 import { useEngineExplorer } from '../api/engine-explorer'
 import { engineFiles } from '../api/engine-files'
 import { useEngineProjects } from '../api/engine-projects'
-import { worktreeWatch } from '../api/engine-stream'
+import { engineMail, worktreeWatch } from '../api/engine-stream'
 import { WorkspaceJournal } from '../model/workspace-journal'
 import { useEngineTerminals, useSessionList } from '../api/engine-terminals'
 import { useEngineWorkspace } from '../api/engine-workspace'
@@ -42,7 +43,8 @@ export function Workbench({ platform, windowControls }: WorkbenchProps) {
   const projectErrors = workspaces.openError
     ? [workspaces.openError, ...errors]
     : errors
-  const { projects, engineError, createProject } = useEngineProjects()
+  const { projects, engineError, engineVersion, createProject } =
+    useEngineProjects()
   const { openPath, saveState, continues } = workspaces
   const workspace: WorkspaceView | undefined = useMemo(
     () =>
@@ -91,6 +93,7 @@ export function Workbench({ platform, windowControls }: WorkbenchProps) {
       windowControls={windowControls}
       projects={projects}
       engineError={engineError}
+      engineVersion={engineVersion}
       onOpenProject={(project) => openPath(project.id)}
       onCreateProject={
         createProject &&
@@ -118,6 +121,8 @@ export function Workbench({ platform, windowControls }: WorkbenchProps) {
       files={isTauri() ? engineFiles : undefined}
       changes={isTauri() ? worktreeWatch : undefined}
       engines={isTauri() ? engineConnections : undefined}
+      mail={isTauri() ? engineMail : undefined}
+      listAgents={isTauri() ? listAgents : undefined}
       settings={isTauri() ? appSettings : undefined}
       settingsLayers={layers}
       browser={isTauri() ? browserPages : undefined}

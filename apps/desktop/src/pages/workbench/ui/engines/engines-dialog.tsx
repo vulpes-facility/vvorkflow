@@ -18,6 +18,7 @@ import { CloseGuardContext } from '../../model/close-guard'
 import type { EngineSource } from '../../model/engines'
 
 interface EnginesDialogProps {
+  version?: string
   open: boolean
   onOpenChange: (open: boolean) => void
   source: EngineSource
@@ -29,6 +30,7 @@ interface EnginesDialogProps {
  * engine waits for the workspace backup, because the app starts again on it.
  */
 export function EnginesDialog({
+  version,
   open,
   onOpenChange,
   source,
@@ -65,8 +67,8 @@ export function EnginesDialog({
         <DialogHeader>
           <DialogTitle>Engines</DialogTitle>
           <DialogDescription>
-            The app uses one engine at a time. To use another one, the app
-            starts again.
+            Switching engines restarts the app. Registered agents can exchange
+            mail across workspaces on connected engines.
           </DialogDescription>
         </DialogHeader>
         <ul aria-label="Engines" className="grid gap-1">
@@ -83,7 +85,14 @@ export function EnginesDialog({
                   aria-hidden
                 />
                 <div className="grid min-w-0 flex-1">
-                  <span className="truncate">{engine.name}</span>
+                  <span className="flex flex-wrap items-baseline gap-x-2">
+                    <span className="truncate">{engine.name}</span>
+                    {engine.id === current && (
+                      <span className="text-xs text-muted-foreground">
+                        {version ? 'v' + version : 'Version unavailable'}
+                      </span>
+                    )}
+                  </span>
                   <span className="truncate text-xs text-muted-foreground">
                     {engine.address}
                   </span>
@@ -121,6 +130,7 @@ export function EnginesDialog({
           </p>
         )}
         <AddEngineForm
+          certificate={source.certificate}
           onAdd={async (name, address, token) => {
             await source.add(name, address, token)
             await queryClient.invalidateQueries({ queryKey: ['engines'] })
@@ -139,7 +149,9 @@ export function EnginesDialog({
 /** The form that adds a remote engine; its refusal shows next to the button. */
 function AddEngineForm({
   onAdd,
+  certificate,
 }: {
+  certificate: EngineSource['certificate']
   onAdd: (name: string, address: string, token: string) => Promise<void>
 }) {
   const [values, setValues] = useState({ name: '', address: '', token: '' })
@@ -148,6 +160,8 @@ function AddEngineForm({
   const heading = useId()
   const alert = useId()
   const ids = { name: useId(), address: useId(), token: useId() }
+  const direct = values.address.trim().startsWith('wss://')
+  const [local, setLocal] = useState<string>()
   const fields = [
     { key: 'name', label: 'Name', type: 'text', placeholder: 'Build box' },
     {
@@ -156,7 +170,12 @@ function AddEngineForm({
       type: 'text',
       placeholder: '127.0.0.1:7878',
     },
-    { key: 'token', label: 'Token', type: 'password', placeholder: '' },
+    {
+      key: 'token',
+      label: direct ? 'Remote device certificate' : 'Token',
+      type: direct ? 'text' : 'password',
+      placeholder: direct ? 'Paste the verified public certificate' : '',
+    },
   ] as const
 
   async function add() {
@@ -185,6 +204,10 @@ function AddEngineForm({
       <h3 id={heading} className="text-xs font-medium">
         Add a remote engine
       </h3>
+      <p className="text-xs text-muted-foreground">
+        Use wss://100.64.0.2:7879 for a direct connection or 127.0.0.1:7878 for
+        a local forward.
+      </p>
       {fields.map(({ key, label, type, placeholder }) => (
         <div key={key} className="grid gap-1.5">
           <label
@@ -200,7 +223,14 @@ function AddEngineForm({
             placeholder={placeholder || undefined}
             onChange={(event) => {
               const value = event.target.value
-              setValues((current) => ({ ...current, [key]: value }))
+              setValues((current) => ({
+                ...current,
+                ...(key === 'address' &&
+                direct !== value.trim().startsWith('wss://')
+                  ? { token: '' }
+                  : {}),
+                [key]: value,
+              }))
               setError(undefined)
             }}
             readOnly={pending}
@@ -214,6 +244,42 @@ function AddEngineForm({
           />
         </div>
       ))}
+      {direct && (
+        <div className="grid gap-1.5">
+          <p className="text-xs text-muted-foreground">
+            Add this computer’s public certificate to trusted.json on the remote
+            engine. Get its certificate with vvorkflow-server device.
+          </p>
+          {local ? (
+            <Input
+              aria-label="This computer’s public certificate"
+              readOnly
+              value={local}
+              onFocus={(event) => event.currentTarget.select()}
+              onClick={(event) => event.currentTarget.select()}
+            />
+          ) : (
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              disabled={pending}
+              onClick={() => {
+                setPending(true)
+                setError(undefined)
+                void certificate()
+                  .then(setLocal)
+                  .catch((e: unknown) =>
+                    setError(e instanceof Error ? e.message : String(e)),
+                  )
+                  .finally(() => setPending(false))
+              }}
+            >
+              Show this computer’s certificate
+            </Button>
+          )}
+        </div>
+      )}
       <div className="flex items-center justify-end gap-1">
         {error && (
           <ErrorMark

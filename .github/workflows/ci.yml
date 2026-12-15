@@ -175,6 +175,9 @@ jobs:
 
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
 
+      - name: Test direct workbench and mail connections without SSH
+        run: cargo test --locked -p vvorkflow-server --test client --test mail_plugins direct_
+
       - run: pnpm install --frozen-lockfile
 
       - name: Build the app
@@ -215,6 +218,9 @@ jobs:
         run: rustup show active-toolchain || rustup toolchain install
 
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+
+      - name: Test direct workbench and mail connections without SSH
+        run: cargo test --locked -p vvorkflow-server --test client --test mail_plugins direct_
 
       - run: pnpm install --frozen-lockfile
 

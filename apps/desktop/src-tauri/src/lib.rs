@@ -63,18 +63,32 @@ type EngineState = Result<EngineRouter, EngineError>;
 /// starts `vvorkflow-server` from the folder of its own executable when no
 /// engine of its version listens; the process gets the environment of the
 /// app, such as `VVORKFLOW_ROOT`.
-fn engine_client(engines: &Engines) -> EngineState {
+fn engine_client(engines: &Engines, settings: PathBuf) -> EngineState {
     let refused = |message: String| EngineError {
         code: ErrorCode::FailedPrecondition,
         message,
     };
-    if let Some((address, token)) = engines.current()? {
-        return Ok(EngineRouter::remote(address, token));
+    if let Some((address, credential)) = engines.current()? {
+        use vvorkflow_server::{Credential, Device, DirectClient, direct_address};
+        return match credential {
+            Credential::Loopback(token) => Ok(EngineRouter::remote(address, token)),
+            Credential::Direct(cert) => {
+                let socket =
+                    direct_address(address.trim_start_matches("wss://")).map_err(refused)?;
+                let peer = DirectClient::new(&Device::load().map_err(refused)?, socket, &cert)
+                    .map_err(refused)?;
+                Ok(EngineRouter::direct(peer))
+            }
+        };
     }
     let endpoint = Endpoint::of_user().map_err(refused)?;
     let program = engine_file::program()
         .map_err(|error| refused(format!("The app cannot find its own folder: {error}.")))?;
-    Ok(EngineRouter::new(endpoint, move || Command::new(&program)))
+    Ok(EngineRouter::new(endpoint, move || {
+        let mut command = Command::new(&program);
+        command.arg("--app-settings").arg(&settings);
+        command
+    }))
 }
 
 /// Sends one request of the web UI to its engine, with an id: a request for a
@@ -86,6 +100,7 @@ fn engine_client(engines: &Engines) -> EngineState {
 /// correct.
 #[tauri::command]
 async fn request(
+    app: AppHandle,
     engine: State<'_, EngineState>,
     engines: State<'_, Engines>,
     settings: State<'_, SettingsFile>,
@@ -96,12 +111,17 @@ async fn request(
             .read()
             .scope_folder(open, engines.list().current.as_deref());
     }
-    engine
+    let refresh = matches!(request, Request::Hello(_) | Request::CreateSession(_));
+    let result = engine
         .inner()
         .as_ref()
         .map_err(Clone::clone)?
         .request(request)
-        .await
+        .await?;
+    if refresh {
+        tauri::async_runtime::spawn(sync_mail(app));
+    }
+    Ok(result)
 }
 
 /// Takes the channel of the web UI: on it, the app core sends each event of
@@ -157,23 +177,60 @@ fn list_engines(engines: State<'_, Engines>) -> EngineList {
     engines.list()
 }
 
-/// Adds a remote engine, with its token in the credential store of the
+// Keep terminal mail on the local daemon when the window changes engines.
+// Serialize updates so an earlier keychain read cannot undo a removal.
+async fn sync_mail(app: AppHandle) {
+    let engines = app.state::<Engines>();
+    let _guard = engines.mail_sync.lock().await;
+    let Ok(endpoint) = Endpoint::of_user() else {
+        return;
+    };
+    let handle = app.clone();
+    if let Ok(targets) =
+        tauri::async_runtime::spawn_blocking(move || handle.state::<Engines>().mail_targets()).await
+    {
+        // The local daemon need not be running when the window is remote.
+        let _ = vvorkflow_server::configure_connections(&endpoint, targets).await;
+    }
+}
+
+/// Only the public certificate is available to the workbench.
+#[tauri::command]
+fn device_certificate() -> Result<String, EngineError> {
+    vvorkflow_server::Device::load()
+        .map(|device| device.certificate().to_owned())
+        .map_err(|message| EngineError {
+            code: ErrorCode::FailedPrecondition,
+            message,
+        })
+}
+
+/// Adds a remote engine, with its credential in the credential store of the
 /// system. See [`Engines::add`].
 #[tauri::command]
-fn add_engine(
+async fn add_engine(
+    app: AppHandle,
     engines: State<'_, Engines>,
     name: String,
     address: String,
     token: String,
 ) -> Result<RemoteEngine, EngineError> {
-    engines.add(&name, &address, &token)
+    let added = engines.add(&name, &address, &token)?;
+    sync_mail(app).await;
+    Ok(added)
 }
 
 /// Removes a remote engine that the app does not use. See
 /// [`Engines::remove`].
 #[tauri::command]
-fn remove_engine(engines: State<'_, Engines>, id: String) -> Result<(), EngineError> {
-    engines.remove(&id)
+async fn remove_engine(
+    app: AppHandle,
+    engines: State<'_, Engines>,
+    id: String,
+) -> Result<(), EngineError> {
+    engines.remove(&id)?;
+    sync_mail(app).await;
+    Ok(())
 }
 
 /// Picks the engine of the app, a remote engine or none for the local
@@ -420,6 +477,7 @@ pub fn run() {
             external_terminals,
             open_external_terminal,
             list_engines,
+            device_certificate,
             add_engine,
             remove_engine,
             use_engine,
@@ -481,7 +539,7 @@ pub fn run() {
             let config = app.path().app_config_dir()?;
             app.manage(SettingsFile::load(config.join("settings.json")));
             let engines = Engines::load(config.join("engines.json"), Box::new(SystemSecrets));
-            app.manage(engine_client(&engines));
+            app.manage(engine_client(&engines, config.join("settings.json")));
             app.manage(engines);
             if cfg!(debug_assertions) {
                 app.handle().plugin(

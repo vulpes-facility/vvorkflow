@@ -1,0 +1,544 @@
+//! Direct, bidirectional mail between the owner's registered engines.
+//! Never advertise a route received from another engine.
+mod wire;
+use super::*;
+use crate::{Endpoint, Token};
+use std::net::SocketAddr;
+use tokio::sync::{mpsc, oneshot};
+
+pub(crate) const PATH: &str = "/mailbox/peers/v1";
+const DEADLINE: Duration = Duration::from_secs(10);
+type Reply = Result<Value, &'static str>;
+
+#[derive(Debug, Clone)]
+pub enum Credential {
+    Loopback(Token),
+    Direct(String),
+}
+
+// Keep the existing on-wire representation for local forwards.
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
+#[serde(untagged)]
+enum MailKey {
+    Loopback([u8; 32]),
+    Direct(String),
+}
+
+#[derive(Serialize, Deserialize)]
+pub(crate) struct Destination {
+    address: SocketAddr,
+    key: MailKey,
+}
+
+/// Give the local daemon only mail keys. The native app owns the keychain.
+pub async fn configure_mail(
+    endpoint: &Endpoint,
+    engines: Vec<(String, Token)>,
+) -> Result<(), String> {
+    configure_connections(
+        endpoint,
+        engines
+            .into_iter()
+            .map(|(a, t)| (a, Credential::Loopback(t)))
+            .collect(),
+    )
+    .await
+}
+
+pub async fn configure_connections(
+    endpoint: &Endpoint,
+    engines: Vec<(String, Credential)>,
+) -> Result<(), String> {
+    let mut targets = Vec::new();
+    for (address, credential) in engines {
+        let (address, key) = match credential {
+            Credential::Loopback(token) => (
+                crate::loopback_endpoint(&address)?,
+                MailKey::Loopback(token.mail_key()),
+            ),
+            Credential::Direct(cert) => {
+                crate::validate_certificate(&cert)?;
+                (
+                    crate::direct_address(
+                        address.strip_prefix("wss://").ok_or("Expected wss://")?,
+                    )?,
+                    MailKey::Direct(cert),
+                )
+            }
+        };
+        targets.push(Destination { address, key });
+    }
+    timeout(Duration::from_secs(2), async {
+        let mut socket = cli::request(endpoint, Request::Configure(targets)).await?;
+        cli::read(&mut socket).await.map(|_| ())
+    })
+    .await
+    .map_err(|_| "The engine did not accept mail configuration.")?
+}
+
+#[derive(Serialize, Deserialize)]
+struct Run {
+    agent: Agent,
+    workspace: String,
+}
+
+#[derive(Serialize, Deserialize)]
+enum Packet {
+    Hello { engine: Uuid, platform: String },
+    Roster(HashMap<Uuid, Run>),
+    Deliver { to: Uuid, letter: Letter },
+    Receipt { id: Uuid, result: Delivery },
+    Confirm { to: Uuid, from: Uuid, id: Uuid },
+}
+
+#[derive(Serialize, Deserialize)]
+enum Delivery {
+    Accepted,
+    Duplicate,
+    Full,
+    Gone,
+}
+
+struct Outgoing {
+    recipient: MailRun,
+    to: Uuid,
+    key: String,
+    letter: Letter,
+    reply: oneshot::Sender<Reply>,
+    expires: Instant,
+}
+
+struct Route {
+    engine: Uuid,
+    platform: String,
+    runs: HashMap<Uuid, Run>,
+    tx: mpsc::Sender<Outgoing>,
+    owner: Option<Uuid>,
+}
+
+impl Route {
+    fn describe(&self, id: Uuid, run: &Run) -> MailRun {
+        MailRun {
+            id: id.to_string(),
+            agent: run.agent,
+            remote: Some(vvorkflow_protocol::MailPeer {
+                engine: self.engine.to_string(),
+                platform: self.platform.clone(),
+                workspace: run.workspace.clone(),
+            }),
+        }
+    }
+}
+
+struct Worker {
+    ready: watch::Receiver<bool>,
+    id: Uuid,
+    key: MailKey,
+    // Dropping this sender cancels an in-progress dial or connection.
+    _stop: oneshot::Sender<()>,
+}
+
+pub(super) struct Peers {
+    instance: Uuid,
+    workers: Mutex<HashMap<SocketAddr, Worker>>,
+    routes: Mutex<HashMap<Uuid, Route>>,
+    roster: watch::Sender<()>,
+    dial: watch::Sender<()>,
+}
+
+impl Default for Peers {
+    fn default() -> Self {
+        Self {
+            instance: Uuid::new_v4(),
+            workers: Mutex::default(),
+            routes: Mutex::default(),
+            roster: watch::channel(()).0,
+            dial: watch::channel(()).0,
+        }
+    }
+}
+
+impl Peers {
+    fn routes(&self) -> std::sync::MutexGuard<'_, HashMap<Uuid, Route>> {
+        self.routes.lock().unwrap_or_else(|p| p.into_inner())
+    }
+
+    pub(super) fn changed(&self) {
+        self.roster.send_replace(());
+        self.listening();
+    }
+
+    pub(super) fn listening(&self) {
+        self.dial.send_replace(());
+    }
+
+    // An explicit list after a tunnel opens should see the first roster.
+    // An unreachable machine must not block local discovery indefinitely.
+    pub(super) async fn discover(&self) {
+        let mut attempts: Vec<_> = self
+            .workers
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .values()
+            .map(|w| w.ready.clone())
+            .collect();
+        attempts.retain_mut(|ready| !*ready.borrow_and_update());
+        if attempts.is_empty() {
+            return;
+        }
+        self.listening();
+        let _ = timeout(Duration::from_secs(1), async {
+            for mut attempt in attempts {
+                let _ = attempt.changed().await;
+            }
+        })
+        .await;
+    }
+
+    pub(super) fn visible_runs(&self) -> Vec<MailRun> {
+        let mut peers = Vec::new();
+        let mut seen = std::collections::HashSet::new();
+        for route in self.routes().values() {
+            for (id, run) in &route.runs {
+                if seen.insert(*id) {
+                    peers.push(route.describe(*id, run));
+                }
+            }
+        }
+        peers
+    }
+
+    pub(super) fn list(&self, peers: &mut Vec<Value>) {
+        for run in self.visible_runs() {
+            if let Some(peer) = run.remote {
+                peers.push(json!({"id":run.id,"agent":run.agent,"engine":peer.engine,
+                        "platform":peer.platform,"workspace":peer.workspace}));
+            }
+        }
+    }
+
+    pub(super) fn forward(
+        &self,
+        to: Uuid,
+        key: &str,
+        letter: Letter,
+        previous: Option<Uuid>,
+    ) -> Result<(Uuid, oneshot::Receiver<Reply>), &'static str> {
+        let routes = self.routes();
+        if previous.is_some_and(|link| routes.contains_key(&link)) {
+            return Err("Delivery pending. Retry with the same key.");
+        }
+        let (&link, route) = routes
+            .iter()
+            .find(|(_, r)| r.runs.contains_key(&to))
+            .ok_or("No such peer in this workspace or on a connected engine.")?;
+        let (reply, response) = oneshot::channel();
+        route
+            .tx
+            .try_send(Outgoing {
+                recipient: route.describe(to, &route.runs[&to]),
+                to,
+                key: key.into(),
+                letter,
+                reply,
+                expires: Instant::now() + DEADLINE,
+            })
+            .map_err(|_| "Peer engine unavailable or busy.")?;
+        Ok((link, response))
+    }
+}
+
+impl Mail {
+    pub(crate) fn configure(self: &Arc<Self>, targets: Vec<Destination>) {
+        let mut workers = self.peers.workers.lock().unwrap_or_else(|p| p.into_inner());
+        workers.retain(|address, w| {
+            targets
+                .iter()
+                .any(|d| d.address == *address && d.key == w.key)
+        });
+        {
+            let mut routes = self.peers.routes();
+            let before = routes.len();
+            routes.retain(|_, r| {
+                r.owner
+                    .is_none_or(|id| workers.values().any(|w| w.id == id))
+            });
+            if routes.len() != before {
+                self.activity.changed();
+            }
+        }
+        for dest in targets.into_iter().filter(|d| {
+            d.address.port() != 0
+                && (matches!(d.key, MailKey::Direct(_)) || d.address.ip().is_loopback())
+        }) {
+            workers.entry(dest.address).or_insert_with(|| {
+                let (stop, closed) = oneshot::channel();
+                let (notify, ready) = watch::channel(false);
+                let id = Uuid::new_v4();
+                let mail = Arc::clone(self);
+                let key = dest.key.clone();
+                tokio::spawn(async move {
+                    tokio::select! {
+                        biased;
+                        _ = closed => (),
+                        _ = mail.dial(dest, id, notify) => (),
+                    }
+                });
+                Worker {
+                    ready,
+                    id,
+                    key,
+                    _stop: stop,
+                }
+            });
+        }
+        self.peers.dial.send_replace(());
+    }
+
+    async fn dial(&self, dest: Destination, owner: Uuid, ready: watch::Sender<bool>) {
+        let mut wake = self.peers.dial.subscribe();
+        loop {
+            wake.borrow_and_update();
+            if !self.members().is_empty() {
+                let open = async {
+                    let (socket, key) = wire::connect(&dest, self.device.clone()).await?;
+                    Link::open(self, socket, &key, Some(owner)).await
+                };
+                if let Ok(Ok((link, channel))) = timeout(DEADLINE, open).await {
+                    // Changes during a live connection are already on its
+                    // roster stream. Only wait for the next discovery event.
+                    let exchange = link.exchange(channel, Some(&ready));
+                    tokio::pin!(exchange);
+                    loop {
+                        tokio::select! {
+                            _ = &mut exchange => break,
+                            _ = wake.changed() => {
+                                if self.members().is_empty() { break; }
+                            }
+                        }
+                    }
+                }
+            }
+            ready.send_replace(false);
+            // No background polling. Only a local registration, a list request
+            // or a connection manager change retries a failed connection.
+            if wake.changed().await.is_err() {
+                break;
+            }
+        }
+    }
+
+    fn roster(&self) -> Packet {
+        Packet::Roster(
+            self.members()
+                .iter()
+                .map(|(&id, member)| {
+                    let workspace = std::path::Path::new(&member.workspace)
+                        .file_name()
+                        .and_then(|name| name.to_str())
+                        .unwrap_or_default()
+                        .chars()
+                        .take(128)
+                        .collect();
+                    (
+                        id,
+                        Run {
+                            agent: member.agent,
+                            workspace,
+                        },
+                    )
+                })
+                .collect(),
+        )
+    }
+}
+
+pub(crate) async fn accept<S: AsyncRead + AsyncWrite + Unpin>(
+    ws: WebSocketStream<S>,
+    mail: &Mail,
+    key: [u8; 32],
+    deadline: Instant,
+) {
+    if let Ok(Ok((link, channel))) = timeout_at(deadline, Link::open(mail, ws, &key, None)).await {
+        let _ = link.exchange(channel, None).await;
+    }
+}
+
+struct Link<'a> {
+    mail: &'a Mail,
+    id: Uuid,
+    outgoing: mpsc::Receiver<Outgoing>,
+}
+
+impl Drop for Link<'_> {
+    fn drop(&mut self) {
+        if self.mail.peers.routes().remove(&self.id).is_some() {
+            self.mail.activity.changed();
+        }
+    }
+}
+
+impl<'a> Link<'a> {
+    async fn open<S: AsyncRead + AsyncWrite + Unpin>(
+        mail: &'a Mail,
+        ws: WebSocketStream<S>,
+        key: &[u8; 32],
+        owner: Option<Uuid>,
+    ) -> Result<(Self, wire::Channel<S>), ()> {
+        let mut channel = wire::Channel::open(ws, key, owner.is_some()).await?;
+        channel
+            .send(&Packet::Hello {
+                engine: mail.peers.instance,
+                platform: std::env::consts::OS.into(),
+            })
+            .await?;
+        let Packet::Hello { engine, platform } = channel.read().await? else {
+            return Err(());
+        };
+        if engine == mail.peers.instance || platform.len() > 32 {
+            return Err(());
+        }
+        let id = Uuid::new_v4();
+        let (tx, outgoing) = mpsc::channel(MAX_PENDING);
+        let workers = mail.peers.workers.lock().unwrap_or_else(|p| p.into_inner());
+        if owner.is_some_and(|id| !workers.values().any(|w| w.id == id)) {
+            return Err(());
+        }
+        mail.peers.routes().insert(
+            id,
+            Route {
+                engine,
+                platform,
+                runs: HashMap::new(),
+                tx,
+                owner,
+            },
+        );
+        Ok((Self { mail, id, outgoing }, channel))
+    }
+
+    async fn exchange<S: AsyncRead + AsyncWrite + Unpin>(
+        mut self,
+        mut channel: wire::Channel<S>,
+        mut ready: Option<&watch::Sender<bool>>,
+    ) -> Result<(), ()> {
+        let mut roster = self.mail.peers.roster.subscribe();
+        channel.send(&self.mail.roster()).await?;
+        let mut pending = HashMap::<Uuid, Outgoing>::new();
+        loop {
+            let expiry = pending.values().map(|out| out.expires).min();
+            tokio::select! {
+                _ = tokio::time::sleep_until(expiry.unwrap_or_else(Instant::now)), if expiry.is_some() => return Err(()),
+                _ = roster.changed() => channel.send(&self.mail.roster()).await?,
+                out = self.outgoing.recv(), if pending.len() < MAX_PENDING => {
+                    let out = out.ok_or(())?;
+                    if roster.has_changed().unwrap_or(false) {
+                        roster.borrow_and_update();
+                        channel.send(&self.mail.roster()).await?;
+                    }
+                    let id = out.letter.id;
+                    let packet = Packet::Deliver { to: out.to, letter: out.letter.clone() };
+                    channel.send(&packet).await?;
+                    pending.insert(id, out);
+                }
+                packet = channel.read() => match packet? {
+                    Packet::Hello { .. } => return Err(()),
+                    Packet::Roster(runs) => {
+                        if runs.len() > 256 || runs.values().any(|r| r.workspace.len() > 512) { return Err(()) }
+                        self.mail.peers.routes().get_mut(&self.id).ok_or(())?.runs = runs;
+                        self.mail.activity.changed();
+                        if let Some(notify) = ready.take() {
+                            notify.send_replace(true);
+                        }
+                    }
+                    Packet::Deliver { to, letter } => {
+                        let id = letter.id;
+                        let result = self.deliver(to,letter)?;
+                        channel.send(&Packet::Receipt { id, result }).await?;
+                    }
+                    Packet::Receipt { id, result } => {
+                        let out = pending.remove(&id).ok_or(())?;
+                        let confirm = Packet::Confirm { to: out.to, from: out.letter.from, id };
+                        self.finish(out,result);
+                        channel.send(&confirm).await?;
+                    }
+                    Packet::Confirm { to, from, id } => {
+                        if let Some(recipient) = self.mail.members().get_mut(&to) {
+                            recipient.unconfirmed.remove(&(from, id));
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    fn deliver(&self, to: Uuid, letter: Letter) -> Result<Delivery, ()> {
+        let mut members = self.mail.members();
+        let routes = self.mail.peers.routes();
+        let route = routes.get(&self.id).ok_or(())?;
+        if letter.body.len() > 4096
+            || letter.body.trim().is_empty()
+            || members.contains_key(&letter.from)
+        {
+            return Err(());
+        }
+        let Some(recipient) = members.get_mut(&to) else {
+            return Ok(Delivery::Gone);
+        };
+        let stamp = (letter.from, letter.id);
+        if recipient.unconfirmed.contains(&stamp) {
+            return Ok(Delivery::Duplicate);
+        }
+        let Some(sender) = route.runs.get(&letter.from) else {
+            return Ok(Delivery::Gone);
+        };
+        if recipient.unconfirmed.len() >= MAX_SENT || recipient.enqueue(letter.clone()).is_err() {
+            return Ok(Delivery::Full);
+        }
+        recipient.unconfirmed.insert(stamp);
+        self.mail.activity.record(
+            &recipient.workspace,
+            route.describe(letter.from, sender),
+            activity::local(to, recipient.agent),
+            &letter,
+        );
+        Ok(Delivery::Accepted)
+    }
+
+    fn finish(&self, out: Outgoing, result: Delivery) {
+        let mut members = self.mail.members();
+        let Some(sender) = members.get_mut(&out.letter.from) else {
+            return;
+        };
+        let Some(receipt) = sender.sent.get_mut(&out.key) else {
+            return;
+        };
+        if receipt.pending != Some((self.id, out.to)) || receipt.id != out.letter.id {
+            return;
+        }
+        let reply = match result {
+            Delivery::Accepted | Delivery::Duplicate => {
+                receipt.pending = None;
+                self.mail.activity.record(
+                    &sender.workspace,
+                    activity::local(out.letter.from, sender.agent),
+                    out.recipient,
+                    &out.letter,
+                );
+                Ok(json!({"id":receipt.id,"duplicate":matches!(result,Delivery::Duplicate)}))
+            }
+            Delivery::Gone | Delivery::Full => {
+                sender.sent.remove(&out.key);
+                Err(if matches!(result, Delivery::Gone) {
+                    "The run ended."
+                } else {
+                    "The inbox is full."
+                })
+            }
+        };
+        let _ = out.reply.send(reply);
+    }
+}
+
+#[cfg(test)]
+mod tests;

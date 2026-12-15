@@ -111,9 +111,12 @@ export function EditorHarness({
           <DiffEditor {...shared} original={compared} />
         )}
       </div>
-      <button type="button" style={{ height: 24, color: 'var(--foreground)' }}>
-        Next control
-      </button>
+      {/* WebKit on macOS can skip buttons in the native Tab order. */}
+      <input
+        aria-label="Next control"
+        placeholder="Next control"
+        style={{ height: 24, color: 'var(--foreground)' }}
+      />
     </div>
   )
 }

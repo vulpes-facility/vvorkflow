@@ -9,7 +9,7 @@ The [roadmap](#roadmap) gives the order.
 ```text
 web UI (React) ──Tauri IPC──► app core (Rust) ──local socket──► engine on this computer
                                               └──WebSocket────► engine on a remote machine
-                                                 (SSH tunnel)
+                                                 (mutual TLS or owner-managed forwarding)
 ```
 
 | Part     | What it does                                                                                                                                                                              | Status                                                                                                                                                                                                   |
@@ -19,7 +19,7 @@ web UI (React) ──Tauri IPC──► app core (Rust) ──local socket──
 | Engine   | One Rust process. It owns the projects root, the files, git, and the terminal sessions. On the desktop, the app starts it as a daemon. On a remote machine, it runs headless.             | Done as the process `vvorkflow-server` (M3), with the terminal sessions (M4); the files and their watch (M5), WebSocket with the token (M6), and the search (M7) wait for their checks in the real app   |
 | Protocol | The Rust types of `crates/vvorkflow-protocol`, their JSON Schema, and the TypeScript client that the schema makes.                                                                        | Done for `hello`, the projects, the folders, git, the terminal sessions, the files and their entries, the watch of the worktrees, and the search                                                         |
 
-The engine continues when the app closes, so its terminal sessions continue.
+Running terminal sessions keep the engine alive after the app closes.
 
 ## Transports
 
@@ -27,9 +27,10 @@ The engine continues when the app closes, so its terminal sessions continue.
 | ------------ | -------------------------------------------------------------------------------------------------------------------------------- | --------- |
 | Tauri IPC    | The web UI and the app core.                                                                                                     | Done      |
 | Local socket | The app core and the engine on the same computer: a Unix socket, or a named pipe on Windows ([Engine process](#engine-process)). | Done (M3) |
-| SSH tunnel   | The app core and a remote engine, through an SSH tunnel that the user opens. It requires a token.                                | Done (M6) |
+| TCP          | The app core and a remote engine through a local port. The owner supplies secure forwarding.                                     | Done (M6) |
+| WSS          | The app core or a peer engine and a remote engine over a network the owner controls. Both devices authenticate with TLS.         | Testing (M31) |
 
-Each connection of the app core carries WebSocket frames, on the local socket and in the SSH tunnel.\
+Each connection of the app core carries WebSocket frames, on the local socket or over TCP.\
 A text frame holds one JSON message of the protocol.\
 A binary frame holds terminal output ([Attach, output, and input](#attach-output-and-input)).
 
@@ -266,8 +267,8 @@ The `app` and `app-windows` jobs of CI check in the real app on Linux and Window
    It keeps at most 16 requests open; a further request waits.\
    When the engine sends a text that is not an answer and not an event, the app ends the connection, and each open request gets an error.\
    When the engine stops, the next request opens a new connection, and starts an engine when none listens.
-10. The engine continues when the app closes, with the projects root that it started with.\
-    To use another root, set `VVORKFLOW_ROOT` and start the app after the engine stops: 5 minutes after the last client leaves.
+10. The engine keeps the same projects root until it stops.\
+    To use another root, set `VVORKFLOW_ROOT` and start the app after the engine stops ([Engine stop with sessions](#engine-stop-with-sessions)).
 
 Status: done (M3), and the names with the version (M9).
 
@@ -282,6 +283,10 @@ app core ──► engine of its own version: projects, files, watches, workspac
    The engine of each version has its own endpoint, so the engines of two versions can run at the same time.\
    The engine of the version of the app does each request, except a request for a session of another engine.
 2. The version in the names of an engine is the version of its release, which release-please writes to the configuration of Tauri; the build script of `vvorkflow-server` reads it, so the engine and the app core of one release have the same version.\
+   The build checks this release against SemVer.\
+   `vvorkflow-server --version` prints it and `hello` returns it in the optional `engineVersion` field.\
+   The connection manager shows the release of the active engine if available.\
+   Protocol compatibility still depends on the separate protocol number.\
    A debug build adds `-d<protocol>` to the endpoint name so that it can coexist with an installed release of the same version.\
    An engine from before this rule uses `engine.lock`, `engine.sock`, and `engine.pipe`, with protocol 4 or earlier, and the app finds it as it finds the engines of the other versions.
 3. Each time the web UI lists the sessions, the app core looks for the endpoints of the other versions in the folder of the engine, and connects to each new one that answers.\
@@ -311,7 +316,9 @@ app core ──► engine of its own version: projects, files, watches, workspac
    - When two engines have a session with the same id, the app core shows only the session of its own engine.
 8. Only the local engine has other versions: the app does not start, stop, or replace a remote engine ([Connection manager](#connection-manager), rule 5).
 9. Windows lets no installer write over a program that runs, but lets it rename one.\
-   So the installer moves the program of an engine that runs aside, as `vvorkflow-server.<n>.old`, before it writes the new program (`apps/desktop/src-tauri/windows/installer-hooks.nsh`), and the engine of the earlier version runs on from it.\
+   The Windows updater checks write access to the desktop executable for up to 15 seconds before moving the engine.\
+   If the file stays locked, the updater reports the file and the Windows error and leaves both programs in place.\
+   The installer moves the program of an engine that runs aside, as `vvorkflow-server.<n>.old`, before it writes the new program (`apps/desktop/src-tauri/windows/installer-hooks.nsh`), and the engine of the earlier version runs on from it.\
    The app deletes such a program at its start when its engine has ended, and the uninstaller deletes each one that it can.
 
 Status: done (M9), in `crates/vvorkflow-server/src/endpoint.rs` and `crates/vvorkflow-server/src/router.rs`, which the app core uses for each request.\
@@ -353,31 +360,32 @@ close tab (after a question) / end of the shell ──► the session ends
 ### Workspace mail
 
 1. A workspace terminal gets the path of the server binary in `VVORKFLOW_CLI`, its session ID and a private registration key.
-   Only an explicit `msg run` registers a program.
+   An installed plugin or the explicit `msg run` launcher registers a program.
    The CLI connects through `/mailbox/v1` on the same user's local endpoint on the engine host.
    This path has a separate, versioned protocol.
    A connection through the remote TCP listener cannot use it.
 2. The engine MUST check the terminal key and take the workspace from the live terminal.
    Each run gets a new public UUID and a separate private credential.
-   The engine keeps the credential and adapter files in a temporary folder under the private runtime folder.
+   For `msg run`, the engine keeps the credential and adapter files in a temporary folder under the private runtime folder.
    All programs run as the same OS user.
    Workspace routing does not isolate hostile processes of that user.
 3. The registration connection owns the mailbox.
    The engine MUST discard its address, pending messages, receipts and temporary files when the launcher disconnects or its terminal ends.
    Switching workspaces or closing the window leaves a live terminal registered.
-   Mail stays in memory on one engine version.
+   Each engine keeps its own runs and inboxes in memory.
    Restarting the engine discards it.
 4. The engine accepts at most 64 pending messages per recipient and 1,024 distinct sends per sender run.
    A message has a body of up to 4,096 UTF-8 bytes and a retry key of 1 to 128 bytes.
    Reusing the key with the same destination and body MUST return the original receipt, even after acknowledgment.
    A conflicting retry MUST fail.
-   A failed delivery does not spend the key.
+   A refusal does not spend the key.\
+   If a remote receipt is missing, the sender MUST keep the original message ID, key, destination and body digest for the retry.
 5. A change from an empty inbox to a nonempty inbox wakes listeners through a watch channel.
    A listener that starts later MUST also see the pending batch.
    A notice has fixed text.
    The recipient reads at most eight messages at a time and explicitly acknowledges each handled ID.
    The launcher MUST NOT type into the PTY or forward a message body as a user prompt.
-6. Claude Code gets a monitor plugin for this run.
+6. With `msg run`, Claude Code gets a monitor plugin for this run.
    Codex gets a local stdio MCP server for this run.
    Its first `list` call binds the thread ID from the tool metadata.
    Other threads cannot take the registration.
@@ -388,6 +396,42 @@ close tab (after a question) / end of the shell ──► the session ends
    The launcher keeps the credential and opens the engine connection on behalf of that run.
    A pending wait MUST NOT block other mailbox commands.
    No adapter sends automatic replies.
+7. With the plugin, a SessionStart hook opens a CLI registration connection for the terminal key, agent and native conversation ID.\
+   Repeating the hook for the same conversation MUST keep its ID and pending mail.\
+   The engine checks the key against the active terminal and gets the workspace from the terminal.\
+   The hook returns only the public run ID and usage instructions.\
+   The plugin uses no MCP server.
+8. Claude Code uses its plugin monitor and Codex uses `codex queue`.\
+   Their SessionEnd hooks remove the registration.\
+   Antigravity passes its conversation ID to CLI commands and starts a background wait from the startup instructions.\
+   The CLI tracks the exit of its hook's parent with a kernel event on macOS and Linux.\
+   Closing the terminal always drops its registrations.\
+   If a harness does not forward the terminal environment or allow access to the engine endpoint, the user can still use `msg run`.
+
+### Mail between engines
+
+1. Each registered run can see other runs in its workspace and the registered runs on directly connected engines.\
+   The engine MUST NOT publish an ordinary terminal, another engine's roster, a full path, a native conversation ID or a terminal credential.
+2. The connection manager supplies addresses and credentials to the daemon through the private local endpoint.\
+   For loopback it derives a separate mail key from each saved token.\
+   For direct access it sends the pinned public certificate.\
+   Both endpoints derive the mail key from the TLS session with the exporter label `EXPORTER-vvorkflow-mail-v1`.\
+   The engine removes `VVORKFLOW_TOKEN` from the terminal environment.
+3. The local engine connects to the configured address when a run registers.\
+   The remote listener accepts only the mail protocol at `/mailbox/peers/v1`.\
+   The engines use `Noise_NNpsk0_25519_ChaChaPoly_SHA256` with the mail key and the protocol path as the prologue.\
+   Both engines MUST authenticate before they exchange run IDs.\
+   The connection carries mail in both directions and cannot issue app or terminal commands.
+4. Registration and exit events update the roster.\
+   A new registration, a listener, a list request or a change to the saved engines can retry a failed connection.\
+   The engine MUST NOT poll the network.\
+   When the last local run ends, the outgoing connection closes.\
+   Removing a destination cancels its connection and removes its routes.
+5. The receiving engine MUST check that the sender belongs to the connection and that the recipient is a current local run.\
+   It returns a receipt after it accepts the message.\
+   Until the sender confirms that receipt, the recipient remembers the sender and message IDs even after the user acknowledges the message.\
+   A repeated delivery MUST NOT enqueue the message or send a second notice.\
+   The sender keeps the retry key on its own engine.
 
 ### Profiles
 
@@ -494,7 +538,15 @@ close tab (after a question) / end of the shell ──► the session ends
 
 ### Engine stop with sessions
 
-1. The engine does not stop for the idle time while a session runs.
+1. The engine MUST stay active while a client is connected or a terminal session runs.\
+   The desktop passes its settings path to the local engine at startup.\
+   After the first successful `hello`, the engine reads `stopEngineWhenIdle` when the last client disconnects and the last terminal ends.\
+   The last shell wakes the engine even if the app has closed.\
+   A startup probe cannot trigger immediate shutdown.\
+   The setting MUST NOT terminate a running session.\
+   When enabled, it skips the default 5-minute wait.\
+   An engine that listens for remote connections on either a loopback port or a direct address MUST stay available even with no connected clients.\
+   An engine that the user starts separately does not read the desktop preference.
 2. `shutdown` has the optional param `force`.\
    Without it, or with `false`, an engine with sessions refuses `shutdown` (`failedPrecondition`), tells the number of sessions, and continues to listen.\
    With `true`, the engine takes no new session, ends all sessions at the same time as `session.kill` does, with one limit of 3 seconds for all of them, and then stops.
@@ -697,38 +749,46 @@ The web UI has no direct permission to start an external app.
 ## Remote access
 
 A headless engine on a remote machine is the same process, `vvorkflow-server`, with remote access on.\
-The user opens an SSH tunnel to it, and the app takes only the address and the token ([Decisions](core-values.md#decisions)).
+The [owner](core-values.md#decisions) controls network access.\
+The owner can select [direct access](#direct-remote-access-m31) with a device certificate.\
+For an existing token connection, the owner provides secure forwarding between the computers, for example through SSH.\
+The app does not start or manage a tunnel.
 
 ```text
-app core ──WebSocket──► 127.0.0.1:7878 ══SSH tunnel══► 127.0.0.1:7878 of the remote machine ──► engine
+app core ──WSS with mutual TLS──► engine on a selected network interface
+app core ──WebSocket──► 127.0.0.1:7878 ══secure forwarding══► 127.0.0.1:7878 of the remote machine ──► engine
 ```
 
 ### Remote engine
 
 1. Remote access is off by default.\
-   It is on when the environment variable `VVORKFLOW_REMOTE_PORT` has a port from 1024 to 65535.\
-   The engine then listens on `127.0.0.1` at that port, in addition to its local endpoint, and on no other address.
-2. Remote access needs the token in the environment variable `VVORKFLOW_TOKEN`: 32 to 256 characters, each a letter, a digit, `-`, or `_`.\
+   The loopback listener is on when the environment variable `VVORKFLOW_REMOTE_PORT` has a port from 1024 to 65535.\
+   The engine then listens on `127.0.0.1` at that port, in addition to its local endpoint.\
+   The direct listener has a separate setting.
+2. The loopback listener needs the token in the environment variable `VVORKFLOW_TOKEN`: 32 to 256 characters, each a letter, a digit, `-`, or `_`.\
    For example, `openssl rand -base64 32 | tr '+/' '-_' | tr -d '='` makes one.\
    When the port is not correct, or when the token is missing or not correct, the engine writes the message to stderr and stops with exit code 1.\
    Without the port, the engine does not read the token, and it never writes the token to its log.
-3. A remote client sends the token in the WebSocket handshake, in the header `Authorization: Bearer <token>`.\
+3. An app client on the loopback listener sends the token in the WebSocket handshake, in the header `Authorization: Bearer <token>`.\
    The engine compares it in constant time.\
    When the header is missing or the token is different, the engine refuses the handshake with the HTTP status 401.\
-   So no message, also no `hello` and no `shutdown`, comes before the check.
-4. A remote client has the limits of a local client ([Engine process](#engine-process), rule 7), and the 32 clients are the clients of both listeners.
+   No app request, including `hello` or `shutdown`, can run before the check.\
+   The separate [mail path](#mail-between-engines) uses mutual authentication and accepts no app requests.
+4. A remote client has the limits of a local client ([Engine process](#engine-process), rule 7), and the 32 clients are the clients of all listeners.
 5. A remote client can open and reach only the folders in the projects root, also after a symbolic link (`permissionDenied`).\
    A local client can open each folder of its computer, as in VS Code.
 6. With remote access on, the engine does not stop when no client is connected, because no app can start an engine on another machine: only `shutdown` stops it.
 
 ### Connection manager
 
-1. The connection manager of the app lists the engines: the local engine, and each remote engine that the user added with a name, an address, and a token.
-2. The address is a port on the loopback interface, where the tunnel starts: `127.0.0.1`, `[::1]`, or `localhost`, with the port.\
-   The app refuses each other address, because the token and the data go to it with no encryption.
+1. The connection manager of the app lists the engines: the local engine, and each remote engine that the user added with a name, an address, and a device certificate or token.
+2. A direct address starts with `wss://` and contains an IP address and a port.\
+   A token connection uses a port on the loopback interface of the app computer: `127.0.0.1`, `[::1]`, or `localhost`, with the port.\
+   The app MUST check each saved address before it reads the token.\
+   The client MUST reject a non-loopback address before it opens a plain WebSocket.
 3. The app core keeps each token in the credential store of the system: the Keychain on macOS, the Credential Manager on Windows, and the Secret Service on Linux.\
    The web UI sends a token once, when the user adds the engine, and never gets it back.
-4. The app connects to one engine at a time.\
+4. The workbench shows one engine at a time.\
    When the user picks another engine, the window starts again on it, so that no state of the last engine stays.
 5. The app does not start, stop, or replace a remote engine.\
    When the protocol version of a remote engine differs, the app shows the error, and the user updates the engine on that machine.
@@ -736,6 +796,72 @@ app core ──WebSocket──► 127.0.0.1:7878 ══SSH tunnel══► 127.0
 Status: done (M6): the remote engine in `crates/vvorkflow-server/src/remote.rs`, the remote client in `crates/vvorkflow-server/src/client.rs`, the engines and their tokens in `apps/desktop/src-tauri/src/engines.rs`, and the connection manager, which the engine in the status bar opens, in `apps/desktop/src/pages/workbench/ui/engines/`.\
 CI checks the credential store of macOS, Windows, and Linux with gnome-keyring (`apps/desktop/src-tauri/src/engines.rs`), and a remote engine through a real SSH tunnel to the `sshd` of a Linux runner (`crates/vvorkflow-server/tests/ssh_tunnel.rs`).\
 The `app` and `app-windows` jobs of CI check the connection manager in the real app on Linux and Windows: they add a remote engine with its token, pick it, and open its project and a terminal after the app starts again.
+
+### Direct remote access (M31)
+
+The owner SHOULD use a private WireGuard network such as Tailscale.\
+A LAN behind a router is also an option.\
+The owner controls routing, inbound firewall rules, NAT and IPv6 access.\
+vvorkflow MUST NOT open router ports, change firewall rules or require a specific network provider.
+
+1. Remote access MUST stay off by default.\
+   The owner MUST explicitly select a listen address and port for direct connections.\
+   The engine MUST NOT switch to a wildcard address if the selected interface disappears.
+2. The app and the mail client MUST support direct WebSocket connections with mutual TLS.\
+   The owner verifies the device identity once before granting access.\
+   A changed address MUST NOT change the trusted identity.\
+   A changed or revoked key MUST stop access until the owner approves a new key.\
+   Store private keys in the OS credential store or a protected key file on a headless host.
+3. The engine MUST enforce device permissions on each request.\
+   Separate mail, file reads, file writes, terminal control and administration.\
+   Mail access alone MUST NOT allow file access, shell input or engine shutdown.\
+   Terminal access can run commands with the OS user's permissions.\
+   Revocation MUST close active connections and reject new ones.
+4. Keep existing loopback connections during migration.\
+   A direct connection MUST NOT fall back to a plain WebSocket or send an old bearer token to a new address.\
+   Reconnect to the same engine without starting a replacement terminal or agent run.
+5. Test the workbench and mail on macOS and Windows with no SSH service.\
+   Cover unknown and revoked devices, a changed certificate, denied actions, network loss, terminal reattachment and mail retries.\
+   Keep the existing SSH test as a compatibility check for external forwarding.
+
+#### How the engine checks permissions
+
+The [setup guide](../README.md#connect-directly-with-device-certificates) shows how to exchange public certificates.\
+`VVORKFLOW_DIRECT_ADDR` selects the listener.\
+The app stores the expected engine certificate in the OS credential store.\
+The local app and daemon share a device identity per OS account.\
+Windows stores it in Credential Manager.\
+macOS and Linux use a private device file in a user-only folder.
+
+During TLS 1.3 setup, each side MUST validate the certificate chain and match the exact peer certificate before it sends WebSocket messages.\
+The address selects the route.\
+The certificate identifies the device.\
+The listener loads the device grants from `trusted.json` and watches its folder for replacements.\
+Each active connection has a reference to its grant.\
+Removing a grant or changing its permissions closes the affected connections.\
+An invalid trust file disables incoming direct access.
+
+The authenticated device is the principal for direct requests.\
+The engine checks the WebSocket path first.\
+The peer mail path requires `mail`.\
+A device with only that permission cannot open the workbench.\
+The agent CLI uses a separate local endpoint and session credentials.\
+The engine MUST NOT accept CLI requests over a direct WebSocket.
+
+For workbench requests, [the permission map](../crates/vvorkflow-server/src/direct/permissions.rs) matches every Rust `Request` variant before dispatch.\
+The JSON file lists grants, with no expressions or shell command rules.\
+A new request variant MUST specify its required permission.\
+For example, `file.write` requires `files.write`, `session.write` requires `terminal`, and `mail.read` and `shutdown` require `admin`.\
+The permissions do not imply one another.\
+The OS checks file access by a shell under the engine user's account.\
+A terminal can use all privileges of that account, including local services.\
+The user handles elevation in the terminal.
+
+Status: testing.\
+The direct client tests cover authentication, permissions, revocation and reattachment to the original terminal.\
+The mail tests use two real shells and retry a delivery over a new connection.\
+The macOS and Windows CI jobs run both tests without an SSH server.\
+A live check between a Mac and a Windows PC remains open.
 
 ## Tools
 
@@ -887,6 +1013,38 @@ The engine MUST check the worktree boundary and the expected file revision indep
    The shortcuts stay with the web UI, and the menus show them.\
    The edit items act on the element of the focus: Paste reads the clipboard through the Clipboard API, which the app core allows only for the webview `main`.
 
+### Agents
+
+Opening the Agents view or selecting Refresh calls `agent.list` on the connected engine.\
+The engine checks absolute folders from PATH and common installation folders for `claude`, `codex` and `agy`.\
+It does not start a shell or run an agent to detect it.\
+The app keeps an optional program and an argument list for each engine and agent in the app settings.\
+A project file cannot change these commands.
+
+The project files picker selects one open worktree.\
+The view uses the watched Explorer directories for root instructions and known configuration folders.\
+It opens a selected file in the existing editor and keeps its unsaved edits.
+
+### Mail view
+
+1. **Mail** in the activity bar and **Show Mail** in the command palette open a read-only view.\
+   The view shows local runs in the active workspace and the runs advertised by direct peers.\
+   Selecting a run filters the messages by its public ID.\
+   The view MUST show message bodies as plain text and MUST NOT acknowledge messages.
+2. The workbench uses `mail.read` with the workspace key on the app connection.\
+   Neither the agent CLI nor the engine-to-engine mail protocol provides this request.\
+   The response MUST omit credentials, retry keys, native conversation IDs and messages from other local workspaces.\
+   This interface has the same trust boundary as the app connection.
+3. The engine records local and incoming messages when the inbox accepts them.\
+   It records outgoing peer mail on receipt of delivery confirmation.\
+   The engine keeps at most 256 recent deliveries in memory across all workspaces.\
+   This history survives acknowledgment and run exit, and ends with the engine.\
+   It MUST NOT be part of workspace backups.
+4. A read arms one `mail.changed` event on the app connection.\
+   A registration change, a peer roster change or a delivery invalidates the snapshot.\
+   The event contains no mail data.\
+   The open view reads the next snapshot after a change or reconnection without polling.
+
 ### Settings
 
 1. The settings come from three layers: the app, the workspace, and the project ([Decisions](core-values.md#decisions)).\
@@ -898,19 +1056,25 @@ The engine MUST check the worktree boundary and the expected file revision indep
    The file is there only when the project has a setting.\
    The web UI reads and writes it with `file.read` and `file.write`.
 5. The Settings tab is a tab of the editor area, which `mod+,` and the Settings button of the activity bar open.\
-   Each setting has a name, a description, and one control, for each layer that it allows: the app, the current workspace, and each project of the current workspace.
+   The tab groups settings by category and lets the user [search across categories](conventions/design.md#settings).\
+   Each setting has a name, a description, and controls for the layers that it supports.
 6. Each setting allows these layers, and has this default:
 
    | Setting                             | Layers                  | Default                                                                           |
    | ----------------------------------- | ----------------------- | --------------------------------------------------------------------------------- |
    | Color theme: System, Light, or Dark | App                     | System                                                                            |
+   | File associations                   | App                     | Built-in language detection                                                       |
+   | Stop the local engine when idle     | App                     | Off                                                                               |
    | Screen reader mode of the terminals | App                     | Off                                                                               |
    | Terminal profile                    | App, workspace, project | The default profile of the engine ([Profiles](#profiles))                         |
    | External terminal                   | App                     | The default app of the operating system ([External terminal](#external-terminal)) |
+   | Git worktrees                       | App                     | `.worktrees` in the projects root, with no saved approvals                         |
+   | Keyboard shortcuts                  | App                     | Built-in shortcuts for the platform                                               |
 
    A change applies at once, and stays after a new start.
 
-7. A new terminal takes the terminal profile of the project of its folder, then that of the current workspace, then that of the app, and then the default profile of the engine.
+7. Unless the user selects a profile when opening a terminal, the app checks the project of the folder, the current workspace, and the app in that order.\
+   The terminal uses the first profile that the engine has, or the default profile of the engine if none is available.
 
 Status: the app settings are done (M7), and the workspace and the project layers (M9), in `apps/desktop/src/pages/workbench/api/settings-layers.ts`.\
 The workspace layer has a control only for a workspace file; a workspace of one project has no workspace settings.\
@@ -962,7 +1126,7 @@ A setting changes each one.
 
 | Part                | Rule                                                                                                                                                                                                                      | Default                            |
 | ------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------- |
-| Engine process      | The engine process stops when no client is connected for a time. From M4, it does not stop while a session runs, and from M6, not with remote access on.                                                                  | 5 minutes                          |
+| Engine process      | The local engine stops after the last client leaves and the last terminal ends. Remote access disables idle shutdown.                                                                                                        | 5 minutes or immediately                          |
 | Requests            | At most 32 clients; at most 8 requests of all clients run at a time; at most 16 open requests on each connection; a message to the engine has at most 1 MiB, and from M5 at most 32 MiB.                                  | -                                  |
 | Text files          | The engine reads and writes the text of a file up to a limit.                                                                                                                                                             | 4 MiB                              |
 | Sessions            | The engine keeps a limited number of sessions.                                                                                                                                                                            | 64 sessions                        |
@@ -982,14 +1146,14 @@ A setting changes each one.
 
 | Subject       | Rule                                                                                                                                                                                                                                                                                                                                                                                                                  | Status                   |
 | ------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------ |
-| Access        | Remote access is off by default. When it is on, the engine listens only on 127.0.0.1 and requires a token. A remote client comes through an SSH tunnel. The engine checks the token in the WebSocket handshake, before each request, also before `shutdown`.                                                                                                                                                          | Done for the engine (M6) |
+| Access        | Remote access is off by default. Direct connections use mutual TLS and per-device permissions. The optional loopback listener uses a token for the app and a separate key for mail. The owner controls network exposure. | Testing (M31) |
 | Paths         | A request can reach only the folders that the user opened, and the worktrees of their repositories. The engine reads the folders through directory handles, and runs git only with the git directory that it found when the folder opened. It also reads and writes the workspace files that the user opens, and the state of the workspaces in `.vvorkflow/state/` in the projects root ([Workspaces](#workspaces)). | Done (M9)                |
 | Projects root | The engine also lists the [projects root](#projects-root) and makes new projects in it, through a directory handle. A remote client can open only the projects in it.                                                                                                                                                                                                                                                 | Done                     |
 | Installs      | The app does not run installs for the user.                                                                                                                                                                                                                                                                                                                                                                           | Done                     |
 | Commands      | The app types a command in the terminal, and the user presses Enter. A session has no command of its own: its program is the shell of the user.                                                                                                                                                                                                                                                                       | Done for the engine (M4) |
 | Previews      | The Markdown preview removes HTML and scripts from the document. It blocks remote images by default, and the user can allow them for each document. A link opens outside the app only with `http`, `https`, or `mailto`, and the app core checks it again.                                                                                                                                                            | Done                     |
 | Files         | A request reads and writes only in the open worktrees, through their handles, and never in a `.git` folder; a write also refuses a file with a second name. A write needs the version that the client read. A delete goes to the trash. A file from the file scheme of the app core is only an image or media, and never a document.                                                                                  | Done                     |
-| Sessions      | A session runs as the user that runs the engine. Each client of the engine is the same owner and can use each session. So the token of a remote engine gives a shell as that user: the roots limit the requests for files and the folder where a session starts, not the commands in a shell.                                                                                                                         | Done (M4)                |
+| Sessions      | A session runs as the OS user of the engine. Local owner access, a loopback token or a direct grant for `terminal` gives a shell as that user. The projects root limits file requests and the starting directory of a session. The OS controls shell commands. | Done (M4) |
 | Updates       | The app installs only an update that comes over HTTPS from GitHub Releases, and whose signature the public key in the app verifies. Without that key, the app does not check for updates ([`release.md`](conventions/release.md)).                                                                                                                                                                                    | Done (M8)                |
 
 ## File navigation, search and source control
@@ -1051,7 +1215,46 @@ and [GitLens history navigation](https://help.gitkraken.com/gitlens/gitlens-star
 | M22 Commit graph       | Explore branches, merges, commit details and comparisons across revisions.                                                                                    | Done    |
 | M23 Git operations     | Use external Git tools to manage branches, create or remove worktrees, fetch, pull, push, sync, and manage remotes, stashes and tags.                         | External |
 | M24 Linked worktrees   | Detect linked checkouts, group approved paths in Explorer and keep nested checkouts separate in Search and file watches.                                      | Done    |
-| M25 Workspace mail     | Deliver messages between active Claude Code, Codex and Antigravity runs in one workspace.                                                                    | Done    |
+| M25 Workspace mail     | Deliver messages between active Claude Code, Codex and Antigravity runs in one workspace on one engine.                                                       | Done    |
+| M26 Settings layout    | Group settings by category, search across categories and show which terminal profile each layer inherits.                                                     | Done    |
+| M27 Agents tab         | Find Claude Code, Codex and Antigravity on the active engine and configure their executable paths and start commands.                                         | Done    |
+| M28 Agent files        | Find and edit agent instructions and configuration files in the active workspace.                                                                             | Done    |
+| M29 Agent plugins      | Register ordinary terminal launches with workspace mail through plugins, a shared skill and the CLI.                                                          | Testing |
+| M30 Cross-engine mail  | Discover registered runs on trusted engines and exchange mail across workspaces, including macOS and Windows.                                                | Testing |
+| M31 Direct access      | [Connect directly](#direct-remote-access-m31) over WSS with device authentication and permissions on an owner-managed network.                              | Testing |
+
+### Settings and agent requirements
+
+M26 through M28 are complete on the development branch and await release.\
+M29 and M30 have automated CLI and engine tests.\
+Manual checks with all three live harnesses and a macOS to Windows connection remain open.\
+Version 0.8.0 includes [workspace mail](#workspace-mail) through the CLI (M25).\
+It does not include the Agents tab.
+
+- **M26** The [Settings tab](#settings) MUST support category selection and search in both wide and narrow layouts.\
+  Filtering MUST preserve unfinished input.\
+  Each workspace or project that inherits a terminal profile MUST show the profile and its source.
+- **M27** The Agents tab in the activity bar MUST show which supported programs the active engine can find.\
+  The user MUST be able to inspect and change the executable path, start command and arguments for each program.\
+  Opening the tab MUST NOT start an agent.
+- **M28** The user MUST be able to see the project and path of each agent file, including `CLAUDE.md` and `AGENTS.md`.\
+  Selecting a file MUST open it in the existing editor with the usual save and draft recovery rules.
+- **M29** After plugin setup, a normal launch of `claude`, `codex` or `agy` in a workspace terminal MUST register a distinct run without an MCP server.\
+  The plugin MUST use the engine CLI for mail and the agent's hooks or monitor for events.\
+  The shared skill MUST remain available separately.\
+  Ending the run or its terminal MUST remove the registration.\
+  Launch from the Agents tab is optional.\
+  The existing `msg run` command MUST remain available.
+- **M30** The engine MUST automatically register active mail listeners on [trusted engines](#mail-between-engines) without a workspace invitation.\
+  For example, an agent in a macOS workspace can send mail to a Windows workspace on a registered engine for testing.\
+  Matching workspace names, paths or Git remotes MUST NOT grant access.\
+  Removing a saved engine MUST prevent further deliveries through that connection.\
+  Delivery MUST preserve run IDs, retry keys, acknowledgments and event notifications.\
+  A retry MUST NOT redirect a message to a replacement run.\
+  The [Mail view](#mail-view) MUST let the owner inspect current registrations and recent deliveries without consuming an agent's mail.
+
+The Agents tab does not include enable switches, session management or task coordination.\
+The [terminal session](#terminal-sessions) determines how long an agent can run.
 
 ### Editor and viewer requirements
 

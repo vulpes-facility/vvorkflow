@@ -67,6 +67,12 @@ pub enum Request {
     /// profile first when the operating system names one.
     #[serde(rename = "session.profiles")]
     ListProfiles(ListProfiles),
+    /// Locate supported agent programs without starting them.
+    #[serde(rename = "agent.list")]
+    ListAgents(ListAgents),
+    /// Read the activity of one workspace without consuming agent mail.
+    #[serde(rename = "mail.read")]
+    ReadMail(ReadMail),
     /// Attaches the connection to a session: the screen comes, then the
     /// output. Answers its [`SessionInfo`].
     #[serde(rename = "session.attach")]
@@ -188,6 +194,8 @@ pub enum Response {
     Session(SessionInfo),
     Sessions(Vec<SessionInfo>),
     Profiles(Vec<TerminalProfile>),
+    Agents(Vec<AgentProgram>),
+    Mail(MailSnapshot),
     Text(FileText),
     Version(FileVersion),
     Range(FileRange),
@@ -209,6 +217,9 @@ pub struct Hello {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct Welcome {
+    /// The serving process reports its release. Earlier engines omit this field.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub engine_version: Option<String>,
     pub protocol: u32,
     /// The absolute path of the projects root.
     pub root: String,
@@ -389,6 +400,62 @@ pub struct CreateSession {
     pub workspace: Option<String>,
 }
 
+#[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
+pub struct ListAgents {}
+
+#[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
+pub struct ReadMail {
+    pub workspace: String,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum MailAgent {
+    Claude,
+    Codex,
+    Agy,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct MailPeer {
+    pub engine: String,
+    pub platform: String,
+    pub workspace: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct MailRun {
+    pub id: String,
+    pub agent: MailAgent,
+    pub remote: Option<MailPeer>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct MailMessage {
+    pub id: String,
+    pub from: MailRun,
+    pub to: MailRun,
+    pub reply_to: Option<String>,
+    pub body: String,
+    pub time_ms: u64,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct MailSnapshot {
+    pub runs: Vec<MailRun>,
+    pub messages: Vec<MailMessage>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct MailChanged {}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct AgentProgram {
+    pub command: String,
+    pub path: Option<String>,
+}
+
 /// Lists the terminal profiles of the engine.
 #[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
@@ -554,6 +621,9 @@ pub enum Event {
     /// Files of a watched worktree changed.
     #[serde(rename = "worktree.changed")]
     WorktreeChanged(WorktreeChanged),
+    /// Invalidate the last mail snapshot. No private data on the stream.
+    #[serde(rename = "mail.changed")]
+    MailChanged(MailChanged),
     /// The connection of the app core to the engine ended.
     #[serde(rename = "connection.closed")]
     ConnectionClosed(ConnectionClosed),
@@ -1038,6 +1108,10 @@ pub fn schema() -> schemars::Schema {
         create_session: CreateSession,
         list_sessions: ListSessions,
         list_profiles: ListProfiles,
+        list_agents: ListAgents,
+        read_mail: ReadMail,
+        mail_snapshot: MailSnapshot,
+        agent_program: AgentProgram,
         terminal_profile: TerminalProfile,
         session_ref: SessionRef,
         write_session: WriteSession,

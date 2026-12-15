@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test'
+import { tabToControl } from './keyboard.js'
 
 // The projects of the Welcome tab when the engine changes them.
 const storyId = 'screens-workbench--macos-dark'
@@ -105,8 +106,8 @@ test('the error of the engine is an icon, with its message in a tooltip on focus
 
   // The tooltip opens on a keyboard focus, and Escape closes it.
   await mark.focus()
-  await page.keyboard.press('Shift+Tab')
-  await page.keyboard.press('Tab')
+  await tabToControl(page, true)
+  await tabToControl(page)
   await expect(mark).toBeFocused()
   await expect(tooltip).toBeVisible()
   await expect(tooltip).toHaveText(message)

@@ -59,11 +59,26 @@ const CLOSE_TIME: Duration = Duration::from_secs(1);
 /// The id of the next connection, as a client of the sessions.
 static NEXT_CLIENT: AtomicU64 = AtomicU64::new(1);
 
-/// Where a connection comes from: the local endpoint, whose peer is this user,
-/// or the remote listener on 127.0.0.1, whose client needs the token.
+/// Local clients and loopback token holders have owner access. Direct
+/// connections have a revocable grant tied to their client certificate.
 pub(crate) enum Origin {
     Local,
     Remote(Token),
+    Direct(
+        crate::direct::Permissions,
+        [u8; 32],
+        tokio::sync::watch::Receiver<()>,
+    ),
+}
+
+impl Origin {
+    async fn revoked(&self) {
+        if let Self::Direct(_, _, active) = self {
+            let _ = active.clone().changed().await;
+        } else {
+            std::future::pending().await
+        }
+    }
 }
 
 /// The id of a message that is not a request of the protocol.
@@ -74,13 +89,21 @@ struct Id {
 
 /// The things that one connection shares with the engine.
 pub(crate) struct Shared {
+    // An endpoint probe during startup must not trigger an immediate stop.
+    pub(crate) greeted: AtomicBool,
     pub(crate) runtime: std::path::PathBuf,
-    pub(crate) mail: crate::mailbox::Mail,
+    pub(crate) mail: Arc<crate::mailbox::Mail>,
     pub(crate) engine: Arc<Engine>,
     /// The blocking threads of all clients.
     pub(crate) workers: Arc<Semaphore>,
     pub(crate) hello: Duration,
     pub(crate) stop: Arc<Stop>,
+}
+
+impl Drop for Shared {
+    fn drop(&mut self) {
+        self.mail.configure(Vec::new());
+    }
 }
 
 /// The sessions that one connection attached to, and the signal that one of
@@ -90,6 +113,7 @@ struct Attached {
     /// Whether the client is remote, and so reaches only the folders in the
     /// projects root.
     remote: bool,
+    permissions: Option<crate::direct::Permissions>,
     engine: Arc<Engine>,
     sessions: Mutex<HashMap<String, Arc<Session>>>,
     wake: Arc<Notify>,
@@ -257,12 +281,19 @@ where
         .max_message_size(Some(MAX_MESSAGE))
         .max_frame_size(Some(MAX_MESSAGE));
     let mut mailbox = false;
+    let mut peer = None;
     // A remote client shows its token in the handshake, before any message.
     #[allow(
         clippy::result_large_err,
         reason = "the handshake callback of tungstenite has this error type"
     )]
     let admit = |request: &HandshakeRequest, response: HandshakeResponse| match &origin {
+        // This path authenticates both engines with the mail key before
+        // exchanging any data. It cannot reach app or local CLI requests.
+        Origin::Remote(token) if request.uri().path() == crate::mailbox::peers::PATH => {
+            peer = Some(token.mail_key());
+            Ok(response)
+        }
         Origin::Remote(token)
             if !token.admits(
                 request
@@ -275,6 +306,18 @@ where
             *refusal.status_mut() = StatusCode::UNAUTHORIZED;
             Err(refusal)
         }
+        Origin::Direct(rights, key, _)
+            if request.uri().path() == crate::mailbox::peers::PATH && rights.mail() =>
+        {
+            peer = Some(*key);
+            Ok(response)
+        }
+        Origin::Direct(rights, _, _) if request.uri().path() == "/" && rights.app() => Ok(response),
+        Origin::Direct(..) => {
+            let mut refusal = ErrorResponse::new(Some("Device access denied.".to_owned()));
+            *refusal.status_mut() = StatusCode::FORBIDDEN;
+            Err(refusal)
+        }
         Origin::Local if request.uri().path() == crate::mailbox::PATH => {
             mailbox = true;
             Ok(response)
@@ -282,9 +325,22 @@ where
         _ => Ok(response),
     };
     let handshake = tokio_tungstenite::accept_hdr_async_with_config(stream, admit, Some(config));
-    let Ok(Ok(socket)) = tokio::time::timeout_at(deadline, handshake).await else {
+    let result = tokio::select! {
+        biased;
+        () = origin.revoked() => return,
+        result = tokio::time::timeout_at(deadline, handshake) => result,
+    };
+    let Ok(Ok(socket)) = result else {
         return;
     };
+    if let Some(key) = peer {
+        tokio::select! {
+            biased;
+            () = origin.revoked() => (),
+            () = crate::mailbox::peers::accept(socket, &shared.mail, key, deadline) => (),
+        }
+        return;
+    }
     if mailbox {
         crate::mailbox::serve(
             socket,
@@ -299,7 +355,11 @@ where
     let (send, outbox) = mpsc::channel::<Message>(64);
     let attached = Arc::new(Attached {
         client: NEXT_CLIENT.fetch_add(1, Ordering::Relaxed),
-        remote: matches!(origin, Origin::Remote(_)),
+        remote: !matches!(origin, Origin::Local),
+        permissions: match &origin {
+            Origin::Direct(rights, ..) => Some(rights.clone()),
+            _ => None,
+        },
         engine: Arc::clone(&shared.engine),
         sessions: Mutex::default(),
         wake: Arc::new(Notify::new()),
@@ -310,6 +370,8 @@ where
     let stopping = AtomicBool::new(false);
 
     let writer_ended = tokio::select! {
+        biased;
+        () = origin.revoked() => { writer.abort(); true },
         () = read(&mut source, &send, &mut requests, &greeted, &stopping, &shared, &attached) => false,
         () = hello_expires(&greeted, deadline) => false,
         _ = &mut writer => true,
@@ -343,7 +405,22 @@ async fn read<S>(
 ) where
     S: AsyncRead + AsyncWrite + Unpin,
 {
-    while let Some(Ok(message)) = source.next().await {
+    // Only clients that read mail receive an invalidation. Coalesce all
+    // changes until the next read, including while the view is closed.
+    let mut mail = shared.mail.updates();
+    let mut watching_mail = false;
+    loop {
+        let message = tokio::select! {
+            next = source.next() => match next {
+                Some(Ok(message)) => message,
+                _ => return,
+            },
+            _ = mail.changed(), if watching_mail => {
+                watching_mail = false;
+                if send.send(event(Event::MailChanged(vvorkflow_protocol::MailChanged {}))).await.is_err() { return; }
+                continue;
+            }
+        };
         // Forget the requests that ended, so that the set stays small.
         while requests.try_join_next().is_some() {}
         let text = match message {
@@ -375,10 +452,28 @@ async fn read<S>(
                 }
             },
         };
+        if attached
+            .permissions
+            .as_ref()
+            .is_some_and(|rights| !rights.allows(&request))
+        {
+            answer(
+                send,
+                id,
+                Err(refusal(
+                    ErrorCode::PermissionDenied,
+                    "Device access denied.".into(),
+                )),
+            )
+            .await;
+            continue;
+        }
         match request {
             Request::Hello(hello) => match shared.engine.hello(hello) {
-                Ok(welcome) => {
+                Ok(mut welcome) => {
+                    welcome.engine_version = Some(crate::ENGINE_VERSION.into());
                     greeted.store(true, Ordering::Release);
+                    shared.greeted.store(true, Ordering::Release);
                     answer(send, id, Ok(Response::Welcome(welcome))).await;
                 }
                 Err(error) => {
@@ -411,6 +506,12 @@ async fn read<S>(
                     Err(refusal(ErrorCode::FailedPrecondition, message)),
                 )
                 .await;
+            }
+            Request::ReadMail(view) => {
+                mail.borrow_and_update();
+                watching_mail = true;
+                let snapshot = shared.mail.snapshot(&view.workspace);
+                answer(send, id, Ok(Response::Mail(snapshot))).await;
             }
             Request::ListSessions(list) if list.watch_ends == Some(true) => {
                 // Register before returning each id. A shell that already

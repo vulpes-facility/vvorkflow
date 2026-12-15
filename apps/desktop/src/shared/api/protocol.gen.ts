@@ -1,6 +1,10 @@
 import { z } from 'zod'
 
 export const protocol = z.object({
+  agent_program: z.object({
+    command: z.string(),
+    path: z.union([z.string(), z.null()]).optional(),
+  }),
   attribution: z.object({
     author: z.string(),
     branch: z.string(),
@@ -242,6 +246,14 @@ export const protocol = z.object({
           .describe('Files of a watched worktree changed.'),
         z
           .object({
+            event: z.literal('mail.changed'),
+            params: z.record(z.string(), z.any()),
+          })
+          .describe(
+            'Invalidate the last mail snapshot. No private data on the stream.',
+          ),
+        z
+          .object({
             event: z.literal('connection.closed'),
             params: z.record(z.string(), z.any()),
           })
@@ -413,6 +425,7 @@ export const protocol = z.object({
   hello: z
     .object({ protocol: z.number().int().gte(0) })
     .describe('Starts a connection with the protocol version of the client.'),
+  list_agents: z.record(z.string(), z.any()),
   list_directory: z
     .object({
       path: z
@@ -455,6 +468,60 @@ export const protocol = z.object({
         .optional(),
     })
     .describe('Lists the terminal sessions.'),
+  mail_snapshot: z.object({
+    messages: z.array(
+      z.object({
+        body: z.string(),
+        from: z.object({
+          agent: z.enum(['claude', 'codex', 'agy']),
+          id: z.string(),
+          remote: z
+            .union([
+              z.object({
+                engine: z.string(),
+                platform: z.string(),
+                workspace: z.string(),
+              }),
+              z.null(),
+            ])
+            .optional(),
+        }),
+        id: z.string(),
+        replyTo: z.union([z.string(), z.null()]).optional(),
+        timeMs: z.number().int().gte(0),
+        to: z.object({
+          agent: z.enum(['claude', 'codex', 'agy']),
+          id: z.string(),
+          remote: z
+            .union([
+              z.object({
+                engine: z.string(),
+                platform: z.string(),
+                workspace: z.string(),
+              }),
+              z.null(),
+            ])
+            .optional(),
+        }),
+      }),
+    ),
+    runs: z.array(
+      z.object({
+        agent: z.enum(['claude', 'codex', 'agy']),
+        id: z.string(),
+        remote: z
+          .union([
+            z.object({
+              engine: z.string(),
+              platform: z.string(),
+              workspace: z.string(),
+            }),
+            z.null(),
+          ])
+          .optional(),
+      }),
+    ),
+  }),
   open_folder: z
     .object({
       approved: z
@@ -518,6 +585,7 @@ export const protocol = z.object({
         ),
     })
     .describe('Reads a text file of a worktree.'),
+  read_mail: z.object({ workspace: z.string() }),
   read_range: z
     .object({
       length: z
@@ -1017,6 +1085,20 @@ export const protocol = z.object({
           })
           .describe(
             'Answers each [`TerminalProfile`] of the engine, with the default\nprofile first when the operating system names one.',
+          ),
+        z
+          .object({
+            method: z.literal('agent.list'),
+            params: z.record(z.string(), z.any()),
+          })
+          .describe('Locate supported agent programs without starting them.'),
+        z
+          .object({
+            method: z.literal('mail.read'),
+            params: z.object({ workspace: z.string() }),
+          })
+          .describe(
+            'Read the activity of one workspace without consuming agent mail.',
           ),
         z
           .object({
@@ -1730,6 +1812,23 @@ export const protocol = z.object({
     .describe('A shell that the engine can start in a terminal session.'),
   welcome: z
     .object({
+      engineVersion: z
+        .union([
+          z
+            .string()
+            .describe(
+              'The serving process reports its release. Earlier engines omit this field.',
+            ),
+          z
+            .null()
+            .describe(
+              'The serving process reports its release. Earlier engines omit this field.',
+            ),
+        ])
+        .describe(
+          'The serving process reports its release. Earlier engines omit this field.',
+        )
+        .optional(),
       protocol: z.number().int().gte(0),
       root: z.string().describe('The absolute path of the projects root.'),
     })

@@ -1,8 +1,8 @@
 //! The client of the engine process, for the app core: it connects to the
 //! engine of an endpoint, starts one when none listens, and matches each
 //! answer to its request by id. It also connects to the engine of another
-//! version, only for its sessions, and to a remote engine through an SSH
-//! tunnel, with its token; it never starts either of them.
+//! version for its sessions and to a remote engine with a token.
+//! It never starts either of them.
 //! It passes each event and each binary frame of the engine on to the stream
 //! of the web UI, in the order of the connection, and stops to read while the
 //! web UI did not take 1 MiB of them (`docs/architecture.md`, "Protocol").
@@ -46,8 +46,8 @@ const ANSWER: Duration = Duration::from_secs(10);
 const TURN: Duration = Duration::from_secs(60);
 
 /// The stream of a connection: the local endpoint, or a TCP connection to
-/// the start of an SSH tunnel.
-trait Transport: AsyncRead + AsyncWrite + Send + Unpin {}
+/// a loopback port.
+pub(crate) trait Transport: AsyncRead + AsyncWrite + Send + Unpin {}
 impl<T: AsyncRead + AsyncWrite + Send + Unpin> Transport for T {}
 
 type Socket = tokio_tungstenite::WebSocketStream<Box<dyn Transport>>;
@@ -204,8 +204,12 @@ enum Target {
     /// The engine of another version on this computer, which the client
     /// never starts, and uses only for its sessions.
     Other { endpoint: Endpoint, on_end: OnEnd },
-    /// A remote engine, at the address where an SSH tunnel starts.
+    /// A remote engine, at a loopback address.
     Remote { address: String, token: Token },
+    Direct {
+        address: String,
+        peer: crate::DirectClient,
+    },
 }
 
 /// One open connection: the queue of its writer, and the requests that wait
@@ -260,10 +264,20 @@ impl EngineClient {
     }
 
     /// A client of a remote engine (`docs/architecture.md`, "Remote access"):
-    /// it connects to `address`, a host and a port where an SSH tunnel starts,
+    /// it connects to `address`, a host and a port on this computer,
     /// and sends `token` in the handshake.
     pub fn remote(address: String, token: Token) -> EngineClient {
         EngineClient::to(Target::Remote { address, token }, Arc::default())
+    }
+
+    pub fn direct(peer: crate::DirectClient) -> EngineClient {
+        EngineClient::to(
+            Target::Direct {
+                address: peer.address().to_string(),
+                peer,
+            },
+            Arc::default(),
+        )
     }
 
     /// A client of the engine of another version on `endpoint`, which says
@@ -424,11 +438,11 @@ impl EngineClient {
     /// Opens a connection: to the engine that listens, or to a new one.
     async fn establish(&self) -> Result<Connection, EngineError> {
         match &self.target {
-            Target::Remote { address, .. } => {
+            Target::Remote { address, .. } | Target::Direct { address, .. } => {
                 return self.open().await.map_err(|refusal| match refusal {
                     Refused::Failed(error) => error,
                     Refused::Absent => refused(format!(
-                        "No engine answers at {address}: open the SSH tunnel, and start the engine with remote access."
+                        "No engine answers at {address}. Check the engine and the local port."
                     )),
                     Refused::OtherVersion => refused(
                         "The remote engine uses another protocol version: update vvorkflow-server on that machine."
@@ -569,8 +583,29 @@ impl EngineClient {
                 let stream = endpoint.connect().await.map_err(absent)?;
                 (Box::new(stream), "ws://localhost/".into_client_request())
             }
+            Target::Direct { address, peer } => {
+                let (stream, _) = peer.connect().await.map_err(|e| {
+                    Refused::Failed(refused(format!("Cannot connect to {address}: {e}")))
+                })?;
+                (
+                    Box::new(stream),
+                    format!("wss://{address}/").into_client_request(),
+                )
+            }
             Target::Remote { address, token } => {
-                let stream = TcpStream::connect(address.as_str()).await.map_err(absent)?;
+                let endpoint = crate::loopback_endpoint(address)
+                    .map_err(|reason| Refused::Failed(refused(reason.to_owned())))?;
+                let stream = if address.starts_with("localhost:") {
+                    // Keep IPv6-only local forwards working without a DNS lookup.
+                    let v6 = std::net::SocketAddr::from((
+                        std::net::Ipv6Addr::LOCALHOST,
+                        endpoint.port(),
+                    ));
+                    TcpStream::connect(&[endpoint, v6][..]).await
+                } else {
+                    TcpStream::connect(endpoint).await
+                }
+                .map_err(absent)?;
                 // A terminal sends each key in a small frame.
                 let _ = stream.set_nodelay(true);
                 let request =
@@ -598,6 +633,11 @@ impl EngineClient {
                 {
                     Refused::Failed(refused("The remote engine refuses the token.".to_owned()))
                 }
+                tokio_tungstenite::tungstenite::Error::Http(response)
+                    if response.status() == StatusCode::FORBIDDEN =>
+                {
+                    Refused::Failed(refused("This device cannot open the workbench.".into()))
+                }
                 _ => Refused::Absent,
             })
     }
@@ -608,7 +648,7 @@ impl EngineClient {
     fn local(&self) -> Result<(&Endpoint, &(dyn Fn() -> Command + Send + Sync)), EngineError> {
         match &self.target {
             Target::Local { endpoint, program } => Ok((endpoint, program.as_ref())),
-            Target::Other { .. } | Target::Remote { .. } => Err(refused(
+            Target::Other { .. } | Target::Remote { .. } | Target::Direct { .. } => Err(refused(
                 "The app starts only the engine of its own version.".to_owned(),
             )),
         }

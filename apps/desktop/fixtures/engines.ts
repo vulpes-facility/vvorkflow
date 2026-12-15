@@ -13,7 +13,7 @@ declare global {
   }
 }
 
-/** One remote engine, through a tunnel to a build machine. */
+/** One remote engine, through a local port on a build machine. */
 export const sampleEngineList: EngineList = {
   engines: [{ id: '1', name: 'Build box', address: '127.0.0.1:7878' }],
   current: null,
@@ -27,15 +27,22 @@ export const sampleEngineList: EngineList = {
 export function sampleEngines(start = sampleEngineList): EngineSource {
   const list = structuredClone(start)
   return {
+    certificate: () => Promise.resolve('sample-public-certificate'),
     list: () => Promise.resolve(structuredClone(list)),
     add: (name, address, token) => {
-      if (!/^(127(\.\d{1,3}){3}|localhost|\[::1\]):\d{1,5}$/.test(address))
+      const direct = /^wss:\/\/(?:[0-9.]+|\[[0-9a-f:]+\]):\d{1,5}$/.test(
+        address,
+      )
+      if (
+        !direct &&
+        !/^(127(\.\d{1,3}){3}|localhost|\[::1\]):\d{1,5}$/.test(address)
+      )
         return Promise.reject(
           new Error(
-            'The address must be a port on this computer, where the SSH tunnel starts, as 127.0.0.1:7878.',
+            'The address must be a port on this computer, such as 127.0.0.1:7878.',
           ),
         )
-      if (!/^[\w-]{32,256}$/.test(token))
+      if (!direct && !/^[\w-]{32,256}$/.test(token))
         return Promise.reject(
           new Error(
             'VVORKFLOW_TOKEN must have 32 to 256 characters, each a letter, a digit, - or _.',

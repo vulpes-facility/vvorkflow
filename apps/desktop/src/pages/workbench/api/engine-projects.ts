@@ -20,6 +20,7 @@ import {
 export function useEngineProjects(): {
   projects: WelcomeProject[]
   engineError?: string
+  engineVersion?: string
   createProject?: (name: string) => Promise<Project>
 } {
   const queryClient = useQueryClient()
@@ -42,6 +43,7 @@ export function useEngineProjects(): {
       git,
     })),
     engineError: error?.message,
+    engineVersion: welcome.data?.engineVersion ?? undefined,
     createProject: welcome.isSuccess
       ? async (name) => {
           const project = await createProject(name)

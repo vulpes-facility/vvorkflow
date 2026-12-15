@@ -510,6 +510,7 @@ impl Session {
 pub struct Sessions {
     list: Mutex<Vec<Arc<Session>>>,
     changed: Condvar,
+    on_empty: Mutex<Option<Waker>>,
     closed: Mutex<bool>,
     next: AtomicU64,
 }
@@ -528,6 +529,11 @@ fn new_id(counter: u64) -> String {
 }
 
 impl Sessions {
+    /// Wake the engine when the last shell has ended, even without a client.
+    pub fn on_empty(&self, wake: Waker) {
+        *lock(&self.on_empty) = Some(wake);
+    }
+
     /// Reserve a non-forced shutdown. A concurrent start must either finish
     /// before this check or see the closed gate before it spawns a shell.
     pub fn close_if_idle(&self) -> Result<(), EngineError> {
@@ -620,10 +626,18 @@ impl Sessions {
         let program = &profile.program;
         let mut command = CommandBuilder::new(program);
         command.args(&profile.arguments);
+        // cmd.exe can fall back to the Windows directory for a verbatim
+        // path. Use its DOS spelling when both names address the same folder.
+        #[cfg(windows)]
+        command.cwd(dunce::simplified(folder));
+        #[cfg(not(windows))]
         command.cwd(folder);
         command.env("TERM", "xterm-256color");
         command.env("COLORTERM", "truecolor");
         command.env("TERM_PROGRAM", "vvorkflow");
+        // The remote listener owns this credential, never a terminal or agent.
+        command.env_remove("VVORKFLOW_TOKEN");
+        command.env_remove("VVORKFLOW_DIRECT_ADDR");
         let id = new_id(self.next.fetch_add(1, Ordering::Relaxed));
         let mailbox_key = uuid::Uuid::new_v4();
         if workspace.is_some()
@@ -721,6 +735,11 @@ impl Sessions {
             let mut list = lock(&sessions.list);
             list.retain(|session| !Arc::ptr_eq(session, &ending));
             sessions.changed.notify_all();
+            let empty = list.is_empty();
+            drop(list);
+            if empty && let Some(wake) = lock(&sessions.on_empty).clone() {
+                wake();
+            }
         });
         Ok(info)
     }

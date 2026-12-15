@@ -31,8 +31,10 @@ pnpm dev
 ```
 
 `pnpm dev` builds the engine process, `vvorkflow-server`, and opens the desktop app in a Tauri window.\
-The local engine continues after the app closes.\
-It can stop after 5 minutes without clients if no terminal session is running and remote access is off.\
+The local engine waits 5 minutes after its last client disconnects and all terminal sessions end.\
+To skip this wait, turn on **Settings → Engine → Stop the local engine when idle**.\
+A running terminal keeps the engine alive even after you close the app.\
+An engine that accepts remote connections stays available even with no clients.\
 The engine keeps the projects in `~/vvorkflow`.\
 To use a different folder, set `VVORKFLOW_ROOT` to its absolute path, as `.env.example` shows.\
 To open only the web UI in a browser, run `pnpm --filter @vvorkflow/desktop dev:web`.
@@ -78,7 +80,61 @@ To open only the web UI in a browser, run `pnpm --filter @vvorkflow/desktop dev:
   Click a mark beside a changed line to open the comparison with HEAD.
   Git does not record which branch the author used to make the commit.
 
+## Inspect agents
+
+Open **Agents** in the activity bar to see where the connected engine finds Claude Code, Codex and Antigravity.\
+Select **Configure** to save a program path or command and its start arguments for that engine.\
+These preferences do not change your shell.\
+Under **Project files**, choose a worktree to open files such as `CLAUDE.md`, `AGENTS.md` or `.codex/config.toml` in the editor.
+
+## Read agent mail
+
+Open **Mail** in the activity bar or run **Show Mail** from the command palette.\
+The list shows registered runs in the active workspace and runs on directly connected engines.\
+Select a run to filter its messages.\
+Select a message to read the full text, sender, recipient, time and reply reference.
+
+The view is read-only.\
+Opening a message does not acknowledge it or change the agent's notifications.\
+The engine keeps the last 256 deliveries across its workspaces in memory.\
+You see only deliveries that involve the active workspace.\
+The record can outlive the agent until it leaves this list or the engine stops.\
+The agent CLI cannot read this history.
+
 ## Send messages between agents
+
+### Install the workspace mail plugin
+
+The development version includes an optional [plugin](plugins/vvorkflow-mail) for normal terminal launches.\
+Version 0.8.0 supports the [CLI launcher](#start-a-registered-run) only.\
+Install the plugin on the computer that runs the engine.\
+From the root of this checkout, use the commands for your agent.
+
+```sh
+# Claude Code
+claude plugin marketplace add "$PWD"
+claude plugin install vvorkflow-mail@vvorkflow
+
+# Codex
+codex plugin marketplace add "$PWD"
+codex plugin add vvorkflow-mail@vvorkflow
+
+# Antigravity
+agy plugin install "$PWD/plugins/vvorkflow-mail"
+```
+
+Review the hooks before enabling them.\
+The current hooks use a POSIX shell.\
+Open a new vvorkflow workspace terminal for each agent and run `claude`, `codex` or `agy`.\
+The plugin uses the bundled CLI, with no MCP server.\
+Ask the agent to list its workspace peers to confirm registration.\
+The terminal environment and the engine socket must reach both the hook and the agent's shell commands.
+
+A shared Codex daemon can lack the terminal environment.\
+If registration fails, try `codex --no-daemon`.\
+If a hook, the sandbox or the command shell blocks the plugin, use the CLI launcher below.\
+Keep sandbox protections in place.\
+The plugin and the launcher do not both register the same launch.
 
 ### Install the optional agent skill
 
@@ -97,7 +153,9 @@ You can select a single agent with `-a`.
 
 ### Start a registered run
 
-Open a new terminal for each agent in the same workspace on the same engine.
+Open a new workspace terminal for each agent.\
+Agents on one engine share mail only in the same workspace.\
+To reach a different machine, see [Mail between engines](#mail-between-engines).
 Run one of these commands in each terminal.
 The matching program must be on the shell's PATH.
 
@@ -108,7 +166,7 @@ The matching program must be on the shell's PATH.
 ```
 
 PowerShell uses `& $env:VVORKFLOW_CLI msg run codex`.
-Starting a program directly leaves it out of the mailbox.
+Without a plugin, starting a program directly leaves it out of the mailbox.
 The launcher prints the public ID of this run.
 Two instances of the same program have different IDs.
 
@@ -131,7 +189,8 @@ Never send secrets.
 
 For example, ask Claude Code to run these commands in its shell.
 Replace each placeholder with the ID from the previous output.
-Codex has equivalent MCP tools with the same names.
+The Codex plugin uses the same CLI commands.\
+The Codex launcher provides equivalent MCP tools.
 
 ```sh
 "$VVORKFLOW_CLI" msg list
@@ -148,7 +207,7 @@ On the receiving side, reply only if needed, before acknowledging the message.
 
 Use the same key for retries of the same send.
 If `ack` reports more pending messages, read the inbox again.
-Mail ends with the receiving run.
+The inbox ends with the receiving run. The separate [Mail view](#read-agent-mail) keeps recent deliveries.
 See [Workspace mail](docs/architecture.md#workspace-mail) for limits and delivery rules.
 
 ## Resume work
@@ -176,11 +235,123 @@ In the Explorer, right-click a file or press Shift+F10 to open its menu.\
 To see a file or folder in its parent folder, select **Reveal in Finder** on macOS, **Show in File Explorer** on Windows, or **Show in File Manager** on Linux.\
 These actions are available only with the local engine.
 
+## Mail between engines
+
+Use a build with M30 on both computers.\
+For example, you can send a request from a macOS project to a different Windows workspace.
+
+1. On one computer, enable [remote access](#remote-engine) for the engine that owns the receiving terminal.\
+   On the other computer, add that engine once in the connection manager with a [direct connection](#connect-directly-with-device-certificates) or a local forward.\
+   Keep the connection open.
+2. Start the plugin or the CLI launcher in a workspace terminal on each computer.\
+   The engines register active runs automatically.\
+   You can keep the local workspace open.\
+   No workspace invitation or second connection in the opposite direction is necessary.
+3. Use `msg list` in the registered run.\
+   A remote entry includes the platform, workspace name and engine ID.\
+   Use the run ID in `msg send` as usual.\
+   If you restore the connection, use `msg list` once on the computer with the saved connection to refresh discovery.
+
+Only add engines you trust.\
+All registered runs on the two engines can exchange mail across workspaces while connected.\
+The engines do not relay mail to a third engine.\
+Remove the saved destination or revoke its access to end that connection.\
+Each recipient retains previously delivered mail until acknowledgment or exit.
+
 ## Remote engine
 
 The engine can run headless on a remote machine with [remote access](docs/architecture.md#remote-access) enabled.\
 The app and the remote engine MUST use the same protocol version (currently 11).\
 When you update from protocol 10 or earlier, rebuild the remote engine from the same release as the app.
+
+### Network access
+
+The owner controls which devices can reach the engine.\
+For connections between computers, we recommend a private [WireGuard](https://www.wireguard.com/) network such as [Tailscale](https://tailscale.com/docs/concepts/what-is-tailscale).\
+Limit access to the intended devices and ports with firewall rules or [Tailscale grants](https://tailscale.com/docs/features/access-control/grants).\
+On a home network, check the router's inbound rules, port forwards and IPv6 firewall.\
+[NAT alone does not guarantee isolation](https://www.rfc-editor.org/rfc/rfc4864.html#section-2.2).
+
+### Connect directly with device certificates
+
+The engine opens no network listener by default.\
+Use the same OS account for setup and for the engine.\
+Keep the configuration folder outside the projects root.
+
+1. On the engine computer, run `vvorkflow-server device`.\
+   From a source checkout, run `cargo run --locked -p vvorkflow-server -- device`.\
+   This prints the public certificate, its SHA-256 fingerprint and the path to `trusted.json`.
+2. On the app computer, open **Engines** in the status bar.\
+   Enter a name and an address such as `wss://100.64.0.2:7879`.\
+   Select **Show this computer’s certificate**.\
+   Copy the public certificate from each computer to the other through a trusted channel.\
+   Verify both values before accepting them.\
+   Never copy `device.json`.
+3. On the engine computer, create the indicated `trusted.json` file in UTF-8.\
+   Replace the placeholder below with the app computer's certificate on one line.\
+   This example grants peer mail only.
+
+   ```json
+   [
+     {
+       "certificate": "<app computer public certificate>",
+       "permissions": ["mail"]
+     }
+   ]
+   ```
+
+4. Start the engine with its own IP address and port.\
+   Replace the example IP with an address on the selected interface.
+
+   ```sh
+   VVORKFLOW_DIRECT_ADDR=100.64.0.2:7879 vvorkflow-server
+   ```
+
+   In PowerShell, use the following commands.
+
+   ```powershell
+   $env:VVORKFLOW_DIRECT_ADDR = '100.64.0.2:7879'
+   vvorkflow-server.exe
+   ```
+
+5. Paste the engine computer's certificate into **Remote device certificate** and select **Add**.\
+   For mail only, keep the app on the local engine.\
+   For a remote workbench, grant the permissions below and select **Use**.\
+   The workbench restarts on the selected engine.
+
+The engine checks the certificate of the connecting device.\
+Each permission applies to that device across workspaces.
+
+| Permission     | Operations |
+| -------------- | ---------- |
+| `mail`         | Exchange registered runs, messages and receipts between engines. |
+| `files.read`   | Open projects and workspaces, read files, search, watch changes and inspect Git history and diffs. |
+| `files.write`  | Create projects, modify files, apply Git changes and save workspace state. |
+| `terminal`     | List profiles and agent programs, start a shell, attach to existing sessions, send input, resize and stop sessions. |
+| `admin`        | Read owner activity in the Mail tab and shut down the engine. |
+
+For file editing, grant both `files.read` and `files.write`.\
+Each permission is independent.\
+The engine runs terminal commands with the OS user and groups of the engine process.\
+A device with `terminal` can use the shell to access files and local services available to that account, even outside the projects root.\
+Grant this permission only to devices you trust with the account.\
+vvorkflow MUST NOT request elevated privileges or store an administrator password.\
+If you need elevated privileges, run the command yourself in a terminal.\
+The OS controls that operation.
+
+To revoke a device, remove its entry from `trusted.json` and save the file.\
+Use `[]` to revoke every device.\
+The engine watches the directory for changes and closes connections that lost their grant.\
+A missing or invalid list disables incoming direct access.\
+Revocation does not undo commands or end running sessions.\
+If the engine address changes, register the new address with the same certificate.\
+If a certificate changes, verify the replacement before you grant access again.
+
+### Connect through a local forward
+
+A loopback forward with a bearer token grants full owner access.\
+Use a trusted local port with encrypted forwarding between computers.\
+Do not expose this port to the Internet.
 
 Run these commands on the remote machine.
 
@@ -191,10 +362,10 @@ VVORKFLOW_REMOTE_PORT=7878 target/release/vvorkflow-server
 ```
 
 The engine listens only on `127.0.0.1`, and stops only at `shutdown`.\
-On your computer, open the SSH tunnel, and keep it open:
+For example, you can use SSH to forward the port from your computer to the remote engine.
 
 ```sh
-ssh -N -L 7878:127.0.0.1:7878 user@remote-machine
+ssh -N -L 127.0.0.1:7878:127.0.0.1:7878 user@remote-machine
 ```
 
 In the app, select the engine in the status bar, and add a remote engine with the address `127.0.0.1:7878` and the token.\

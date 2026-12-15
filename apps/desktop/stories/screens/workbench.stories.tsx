@@ -10,6 +10,7 @@ import {
 } from '../../fixtures/repositories'
 import { fileRepositories, sampleFiles } from '../../fixtures/files'
 import { sampleEngines, sampleEngineList } from '../../fixtures/engines'
+import { sampleMail } from '../../fixtures/mail'
 import { sampleGit } from '../../fixtures/git'
 import { sampleSettings } from '../../fixtures/settings'
 import { sampleBrowser } from '../../fixtures/browser'
@@ -196,7 +197,7 @@ export const NewProjectErrorReflow320: Story = {
 export const Engines: Story = {
   render: function Render(args) {
     const [engines] = useState(() => sampleEngines())
-    return <SampleWorkbench {...args} engines={engines} />
+    return <SampleWorkbench {...args} engines={engines} engineVersion="0.8.0" />
   },
 }
 
@@ -323,6 +324,57 @@ export const Files: Story = {
 export const Search: Story = { ...Files }
 
 export const QuickOpen: Story = { ...Files }
+export const Agents: Story = {
+  ...Files,
+  args: {
+    ...Files.args,
+    repositories: fileRepositories.map((repo) => ({
+      ...repo,
+      worktrees: repo.worktrees.map((tree) =>
+        tree.current
+          ? {
+              ...tree,
+              children: [
+                ...tree.children,
+                { kind: 'file', id: 'agent-rules', name: 'AGENTS.md' },
+                { kind: 'file', id: 'claude-rules', name: 'CLAUDE.md' },
+                {
+                  kind: 'folder',
+                  id: 'claude',
+                  name: '.claude',
+                  children: [
+                    {
+                      kind: 'file',
+                      id: 'claude-config',
+                      name: 'settings.json',
+                    },
+                  ],
+                },
+              ],
+            }
+          : tree,
+      ),
+    })),
+    listAgents: async () => [
+      { command: 'claude', path: '/usr/local/bin/claude' },
+      { command: 'codex', path: '/Users/dev/.local/bin/codex' },
+      { command: 'agy', path: null },
+    ],
+  },
+}
+export const AgentsLight: Story = {
+  ...Agents,
+  globals: { colorScheme: 'light' },
+}
+export const Mail: Story = {
+  ...Files,
+  args: {
+    ...Files.args,
+    workspace: { key: '/code/vvorkflow', save: fn() },
+    mail: sampleMail(),
+  },
+}
+export const MailLight: Story = { ...Mail, globals: { colorScheme: 'light' } }
 export const SourceControl: Story = {
   ...Files,
   args: { ...Files.args, git: sampleGit() },

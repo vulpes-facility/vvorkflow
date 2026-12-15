@@ -419,3 +419,25 @@ fn a_shell_that_ignores_hangup_reaches_the_kill_deadline() {
     assert!(started.elapsed() >= KILL_TIME);
     assert!(matches!(messages.last(), Some(Delivery::Ended(exit)) if exit.signal == Some(9)));
 }
+
+#[test]
+fn discovery_lists_known_agent_commands_without_starting_a_terminal() {
+    use vvorkflow_protocol::{ListAgents, Request, Response};
+    let (_root, engine) = engine();
+    let Response::Agents(programs) = engine.handle(Request::ListAgents(ListAgents {})).unwrap()
+    else {
+        panic!("Missing agent list")
+    };
+    assert_eq!(
+        programs
+            .iter()
+            .map(|item| item.command.as_str())
+            .collect::<Vec<_>>(),
+        ["claude", "codex", "agy"]
+    );
+    for path in programs.iter().filter_map(|p| p.path.as_ref()) {
+        assert!(std::path::Path::new(path).is_absolute());
+        assert!(std::path::Path::new(path).is_file());
+    }
+    assert!(engine.list_sessions(ListSessions::default()).is_empty());
+}

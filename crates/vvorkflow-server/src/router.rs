@@ -65,9 +65,17 @@ impl EngineRouter {
     /// A remote engine, alone: the app uses no other version of it
     /// (`docs/architecture.md`, "Connection manager", rule 5).
     pub fn remote(address: String, token: Token) -> EngineRouter {
+        Self::single(EngineClient::remote(address, token))
+    }
+
+    pub fn direct(peer: crate::DirectClient) -> EngineRouter {
+        Self::single(EngineClient::direct(peer))
+    }
+
+    fn single(client: EngineClient) -> EngineRouter {
         let flow = Arc::<Flow>::default();
         EngineRouter {
-            own: EngineClient::remote(address, token).sharing(Arc::clone(&flow)),
+            own: client.sharing(Arc::clone(&flow)),
             endpoint: None,
             routes: Arc::default(),
             ignored: Mutex::default(),

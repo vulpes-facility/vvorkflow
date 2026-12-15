@@ -15,6 +15,8 @@ export const bindings: Record<string, { name: string; key?: string }> = {
   engines: { name: 'Engines' },
   settings: { name: 'Settings', key: 'mod+,' },
   'show-source-control': { name: 'Show Source Control', key: 'ctrl+shift+g' },
+  'show-agents': { name: 'Show Agents' },
+  'show-mail': { name: 'Show Mail' },
   'quick-open': { name: 'Quick Open', key: 'mod+p' },
   'command-palette': { name: 'Command palette', key: 'mod+shift+p' },
 }

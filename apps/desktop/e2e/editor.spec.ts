@@ -9,7 +9,7 @@ test('typing tells the dirty state once, and again when the text is equal', asyn
 }) => {
   await open(page, 'harness')
   await content(page).click()
-  await page.keyboard.press('ControlOrMeta+End')
+  await page.keyboard.press(`${await mod(page)}+End`)
   await page.keyboard.type('xy')
   expect(await calls(page)).toEqual(['dirty:true'])
   await page.keyboard.press('Backspace')
@@ -48,7 +48,9 @@ test('F6 is not taken by the editor, and Escape then Tab leaves it', async ({
   await expect(content(page)).toBeFocused()
   await page.keyboard.press('Escape')
   await page.keyboard.press('Tab')
-  await expect(page.getByRole('button', { name: 'Next control' })).toBeFocused()
+  await expect(
+    page.getByRole('textbox', { name: 'Next control' }),
+  ).toBeFocused()
 })
 
 test('the content has a name with the file, and a description with the way out', async ({
@@ -362,19 +364,20 @@ test('a long wide diff scrolls inside its height, and the page does not scroll',
   await setText(page, lines(' after'), '2')
   await expect(page.locator('.cm-mergeView')).toBeVisible()
   await expect(content(page)).toContainText('line 0 after')
-  const metrics = await page.evaluate(() => {
-    const view = document.querySelector<HTMLElement>('.cm-mergeView')!
-    const next = document.querySelector('[data-harness] > button')!
-    return {
-      scrolls: view.scrollHeight > view.clientHeight + 50,
-      viewHeight: view.clientHeight,
-      pageScrolls:
-        document.documentElement.scrollHeight >
-        document.documentElement.clientHeight,
-      nextBottom: next.getBoundingClientRect().bottom,
-      innerHeight: window.innerHeight,
-    }
-  })
+  const metrics = await page
+    .getByRole('textbox', { name: 'Next control' })
+    .evaluate((next) => {
+      const view = document.querySelector<HTMLElement>('.cm-mergeView')!
+      return {
+        scrolls: view.scrollHeight > view.clientHeight + 50,
+        viewHeight: view.clientHeight,
+        pageScrolls:
+          document.documentElement.scrollHeight >
+          document.documentElement.clientHeight,
+        nextBottom: next.getBoundingClientRect().bottom,
+        innerHeight: window.innerHeight,
+      }
+    })
   expect(metrics.scrolls).toBe(true)
   expect(metrics.viewHeight).toBeLessThan(500)
   expect(metrics.pageScrolls).toBe(false)

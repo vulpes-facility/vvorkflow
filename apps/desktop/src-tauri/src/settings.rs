@@ -26,6 +26,12 @@ pub struct WorktreeApproval {
     pub path: String,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AgentCommand {
+    pub program: String,
+    pub args: Vec<String>,
+}
+
 /// The settings of the app. A setting that a file does not have takes its
 /// default.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -34,8 +40,11 @@ pub struct Settings {
     pub worktree_root: Option<String>,
     pub approved_worktrees: Vec<WorktreeApproval>,
     pub associations: std::collections::BTreeMap<String, String>,
+    pub agent_commands: std::collections::BTreeMap<String, AgentCommand>,
     pub hotkeys: std::collections::BTreeMap<String, String>,
     pub color_theme: ColorTheme,
+    /// Skip the local idle delay after the last client and session leave.
+    pub stop_engine_when_idle: bool,
     /// Whether the terminals keep a text for screen readers.
     pub terminal_screen_reader: bool,
     /// The name of the profile of a new terminal, or none for the default
@@ -157,8 +166,17 @@ mod tests {
                 path: "/code/other".into(),
             }],
             associations: [("foo".to_owned(), "Rust".to_owned())].into(),
+            agent_commands: [(
+                "local:codex".into(),
+                super::AgentCommand {
+                    program: "/usr/bin/codex".into(),
+                    args: vec!["--no-daemon".into()],
+                },
+            )]
+            .into(),
             hotkeys: [("markdown-preview".to_owned(), "ctrl+shift+k".to_owned())].into(),
             color_theme: ColorTheme::Light,
+            stop_engine_when_idle: true,
             terminal_screen_reader: true,
             terminal_profile: Some("bash".to_owned()),
             external_terminal: Some("com.googlecode.iterm2".to_owned()),
@@ -182,6 +200,7 @@ mod tests {
         std::fs::write(&file, r#"{"colorTheme":"dark"}"#).unwrap();
         let partial = SettingsFile::load(file.clone()).read();
         assert_eq!(partial.color_theme, ColorTheme::Dark);
+        assert!(!partial.stop_engine_when_idle);
         assert!(!partial.terminal_screen_reader);
         assert_eq!(partial.terminal_profile, None);
         std::fs::write(&file, "not json").unwrap();

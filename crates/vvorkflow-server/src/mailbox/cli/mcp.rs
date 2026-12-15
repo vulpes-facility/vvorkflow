@@ -7,7 +7,7 @@ fn tools() -> Value {
     let definitions = [
         (
             "list",
-            "Subscribe this Codex thread and list peers in this workspace.",
+            "Subscribe this Codex thread and list local workspace peers and runs on trusted engines.",
             vec![],
         ),
         (

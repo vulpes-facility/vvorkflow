@@ -3,7 +3,8 @@
 //! endpoint of the user until a client stops it or no client comes for
 //! the idle time of [`Limits::default`]. With a port in
 //! `VVORKFLOW_REMOTE_PORT` and a token in `VVORKFLOW_TOKEN`, it also serves
-//! remote clients on 127.0.0.1, and stops only at `shutdown`. It writes each
+//! remote clients on 127.0.0.1. `VVORKFLOW_DIRECT_ADDR` enables a separate
+//! listener for mutual TLS. Either disables idle shutdown. It writes each
 //! error to stderr and stops with exit code 1.
 
 use std::io::Write;
@@ -11,7 +12,7 @@ use std::process::ExitCode;
 use std::sync::Arc;
 
 use vvorkflow_engine::{Engine, projects_root_from_env};
-use vvorkflow_server::{Endpoint, Limits, Remote, serve};
+use vvorkflow_server::{Device, DirectListener, Endpoint, Limits, Remote, serve_configured};
 
 fn main() -> ExitCode {
     match run() {
@@ -26,13 +27,32 @@ fn main() -> ExitCode {
 
 fn run() -> Result<(), String> {
     let mut args = std::env::args_os().skip(1);
-    if args.next().as_deref() == Some(std::ffi::OsStr::new("msg")) {
+    let command = args.next();
+    if command.as_deref() == Some(std::ffi::OsStr::new("--version")) {
+        println!("vvorkflow-server {}", vvorkflow_server::ENGINE_VERSION);
+        return Ok(());
+    }
+    if command.as_deref() == Some(std::ffi::OsStr::new("msg")) {
         return tokio::runtime::Builder::new_current_thread()
             .enable_all()
             .build()
             .map_err(|e| e.to_string())?
             .block_on(vvorkflow_server::cli(args.collect()));
     }
+    if command.as_deref() == Some(std::ffi::OsStr::new("device")) {
+        let device = Device::load()?;
+        println!("Certificate: {}", device.certificate());
+        println!("SHA-256: {}", device.fingerprint()?);
+        println!("Trust file: {}", Device::trust_path()?.display());
+        return Ok(());
+    }
+    let settings = if command.as_deref() == Some(std::ffi::OsStr::new("--app-settings")) {
+        Some(std::path::PathBuf::from(
+            args.next().ok_or("Missing app settings path.")?,
+        ))
+    } else {
+        None
+    };
     let root = projects_root_from_env().map_err(|error| error.message)?;
     let engine = Engine::new(&root).map_err(|error| error.message)?;
     let endpoint = Endpoint::of_user()?;
@@ -44,5 +64,16 @@ fn run() -> Result<(), String> {
         .enable_all()
         .build()
         .map_err(|error| format!("The engine cannot start its runtime: {error}."))?
-        .block_on(serve(&endpoint, Arc::new(engine), limits, remote))
+        .block_on(async {
+            let direct = DirectListener::from_env(&root).await?;
+            serve_configured(
+                &endpoint,
+                Arc::new(engine),
+                limits,
+                remote,
+                direct,
+                settings,
+            )
+            .await
+        })
 }

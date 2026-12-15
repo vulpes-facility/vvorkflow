@@ -1,0 +1,74 @@
+use serde::Deserialize;
+use vvorkflow_protocol::Request;
+
+#[derive(Clone, Copy, Debug, Deserialize, Eq, Ord, PartialEq, PartialOrd)]
+#[serde(rename_all = "lowercase")]
+pub(super) enum Permission {
+    Mail,
+    #[serde(rename = "files.read")]
+    Read,
+    #[serde(rename = "files.write")]
+    Write,
+    Terminal,
+    Admin,
+}
+
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq)]
+pub(crate) struct Permissions(std::collections::BTreeSet<Permission>);
+
+impl Permissions {
+    pub(super) fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    pub(crate) fn mail(&self) -> bool {
+        self.0.contains(&Permission::Mail)
+    }
+
+    pub(crate) fn app(&self) -> bool {
+        self.0.iter().any(|p| *p != Permission::Mail)
+    }
+
+    /// Every new protocol operation must declare its required permission.
+    pub(crate) fn allows(&self, request: &Request) -> bool {
+        use Request::*;
+        let required = match request {
+            Hello(_) => return self.app(),
+            Shutdown(_) | ReadMail(_) => Permission::Admin,
+            CreateSession(_) | ListSessions(_) | ListProfiles(_) | ListAgents(_)
+            | AttachSession(_) | DetachSession(_) | WriteSession(_) | ResizeSession(_)
+            | KillSession(_) => Permission::Terminal,
+            CreateProject(_)
+            | GitUpdate(_)
+            | WriteFile(_)
+            | CreateDirectory(_)
+            | RenameEntry(_)
+            | CopyEntry(_)
+            | DeleteEntry(_)
+            | ReplaceMatches(_)
+            | WriteWorkspace(_)
+            | SaveWorkspaceState(_) => Permission::Write,
+            ListProjects(_)
+            | OpenFolder(_)
+            | ListDirectory(_)
+            | ResolveEntry(_)
+            | ReadStatus(_)
+            | GitState(_)
+            | GitPatch(_)
+            | GitHistory(_)
+            | GitCommitFiles(_)
+            | GitSnapshot(_)
+            | GitBlame(_)
+            | ReadFile(_)
+            | ShowFile(_)
+            | ReadRange(_)
+            | WatchWorktree(_)
+            | UnwatchWorktree(_)
+            | SearchText(_)
+            | SearchFiles(_)
+            | OpenWorkspace(_)
+            | ListRecentWorkspaces(_) => Permission::Read,
+        };
+        self.0.contains(&required)
+    }
+}

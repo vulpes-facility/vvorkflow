@@ -1,3 +1,5 @@
+import { Monitor, Moon, Sun } from 'lucide-react'
+import { SettingsBrowser } from './settings-browser'
 import { Button } from '@/shared/ui'
 import { ChoiceButton } from '../command-palette/command-palette'
 import type { Platform } from '@/shared/lib'
@@ -14,10 +16,10 @@ import {
   type SettingsSource,
 } from '../../model/settings'
 
-const themes: { value: ColorTheme; label: string }[] = [
-  { value: 'system', label: 'System' },
-  { value: 'light', label: 'Light' },
-  { value: 'dark', label: 'Dark' },
+const themes: { value: ColorTheme; label: string; icon: typeof Monitor }[] = [
+  { value: 'system', label: 'System', icon: Monitor },
+  { value: 'light', label: 'Light', icon: Sun },
+  { value: 'dark', label: 'Dark', icon: Moon },
 ]
 
 /**
@@ -56,16 +58,11 @@ export function SettingsView({
   const [changed, setChanged] = useState<Settings>()
   const settings = changed ?? read ?? DEFAULT_SETTINGS
   const [problem, setProblem] = useState<string>()
-  const ids = {
-    theme: useId(),
-    themeHint: useId(),
-    reader: useId(),
-    readerHint: useId(),
-    profile: useId(),
-    profileHint: useId(),
-    app: useId(),
-    appHint: useId(),
-  }
+  const themeId = useId()
+  const profileId = useId()
+  const appId = useId()
+  const readerId = useId()
+  const idleId = useId()
   const app = settings.externalTerminal
   const defaultApp = terminalApps?.find((candidate) => candidate.default)
   const missingApp =
@@ -94,7 +91,7 @@ export function SettingsView({
       value={value ?? ''}
       choose={(next) => onChange(next || null)}
       describedBy={describedBy}
-      className="w-full max-w-xs"
+      className="w-full"
       options={[
         { id: '', name: unset },
         ...profiles.map((name) => ({ id: name, name })),
@@ -128,95 +125,124 @@ export function SettingsView({
     }
   }
 
+  function toggle(
+    id: string,
+    key: 'terminalScreenReader' | 'stopEngineWhenIdle',
+  ) {
+    return (
+      <div className="flex min-h-8 items-center gap-2">
+        <input
+          id={id}
+          type="checkbox"
+          checked={settings[key] ?? false}
+          onChange={(event) =>
+            void change({ ...settings, [key]: event.target.checked })
+          }
+          aria-describedby={id + '-hint'}
+          className="size-6 shrink-0 accent-primary"
+        />
+        <span aria-hidden className="text-ui">
+          {settings[key] ? 'On' : 'Off'}
+        </span>
+      </div>
+    )
+  }
+
+  const workspace = layers.find((layer) => layer.id === 'workspace')
+  function inherited(layer: SettingsLayer) {
+    const parent = layer !== workspace && workspace?.terminalProfile
+    if (parent && profiles.includes(parent)) return 'Workspace (' + parent + ')'
+    if (profile && profiles.includes(profile)) return 'App (' + profile + ')'
+    return defaultLabel
+  }
+
   return (
-    <div className="h-full overflow-y-auto bg-editor text-foreground">
-      <div className="grid max-w-(--vv-measure) gap-6 px-8 py-6">
-        <h1 className="text-lg font-semibold">Settings</h1>
-        <fieldset aria-describedby={ids.themeHint} className="grid gap-2">
-          <legend id={ids.theme} className="font-medium">
-            Color theme
-          </legend>
-          <p id={ids.themeHint} className="text-xs text-muted-foreground">
-            The colors of the app. System follows the theme of the computer.
-          </p>
-          <div className="flex flex-wrap gap-4">
-            {themes.map(({ value, label }) => (
-              <label key={value} className="flex min-h-6 items-center gap-2">
-                <input
-                  type="radio"
-                  name={ids.theme}
-                  value={value}
-                  data-tab-focus={
-                    settings.colorTheme === value ? '' : undefined
-                  }
-                  checked={settings.colorTheme === value}
-                  onChange={() =>
-                    void change({ ...settings, colorTheme: value })
-                  }
-                  className="size-6 shrink-0 accent-primary"
-                />
-                {label}
-              </label>
-            ))}
-          </div>
-        </fieldset>
-        <div className="grid gap-1">
-          <label
-            htmlFor={ids.reader}
-            className="flex min-h-6 items-center gap-2 font-medium"
-          >
-            <input
-              id={ids.reader}
-              type="checkbox"
-              checked={settings.terminalScreenReader}
-              onChange={(event) =>
-                void change({
-                  ...settings,
-                  terminalScreenReader: event.target.checked,
-                })
+    <SettingsBrowser
+      problem={problem}
+      items={{
+        theme: {
+          label: 'Color theme',
+          hint: 'System follows your computer’s appearance.',
+          terms: 'light dark',
+          control: (
+            <div className="flex flex-wrap gap-1">
+              {themes.map(({ value, label, icon: Icon }) => (
+                <label
+                  key={value}
+                  className="relative flex min-h-8 items-center gap-1.5 rounded-md border border-input px-1.5 text-ui hover:bg-hover has-checked:border-indicator has-checked:bg-selection has-checked:font-semibold has-focus-visible:ring-2 has-focus-visible:ring-ring @sm/content:px-2.5"
+                >
+                  <input
+                    type="radio"
+                    name={themeId}
+                    value={value}
+                    data-tab-focus={
+                      settings.colorTheme === value ? '' : undefined
+                    }
+                    checked={settings.colorTheme === value}
+                    onChange={() =>
+                      void change({ ...settings, colorTheme: value })
+                    }
+                    className="absolute inset-0 size-full cursor-pointer opacity-0"
+                  />
+                  <Icon aria-hidden className="size-icon" />
+                  {label}
+                </label>
+              ))}
+            </div>
+          ),
+        },
+        languages: {
+          label: 'File associations',
+          hint: 'Choose a language for each extension. A manual choice in a tab takes priority.',
+          terms: [
+            'syntax highlighting',
+            ...Object.entries(settings.associations ?? {}).flatMap(
+              ([ext, lang]) => ['.' + ext, lang],
+            ),
+          ].join(' '),
+          control: (
+            <LanguageSettings
+              rules={settings.associations}
+              save={(associations) =>
+                void change({ ...settings, associations })
               }
-              aria-describedby={ids.readerHint}
-              className="size-6 shrink-0 accent-primary"
             />
-            Terminal screen reader mode
-          </label>
-          <p id={ids.readerHint} className="pl-8 text-xs text-muted-foreground">
-            Each terminal keeps its text for screen readers, which makes the
-            terminals slower.
-          </p>
-        </div>
-        {layers.length === 0 ? (
-          <div className="grid gap-1">
-            <label htmlFor={ids.profile} className="font-medium">
-              Terminal profile
-            </label>
-            <p id={ids.profileHint} className="text-xs text-muted-foreground">
-              The shell of a new terminal. Default is the shell that the
-              operating system names for the user.
-            </p>
-            {profileSelect(
-              ids.profile,
-              'Terminal profile',
-              profile,
-              defaultLabel,
-              (next) => void change({ ...settings, terminalProfile: next }),
-              ids.profileHint,
-            )}
-          </div>
-        ) : (
-          <fieldset aria-describedby={ids.profileHint} className="grid gap-2">
-            <legend className="font-medium">Terminal profile</legend>
-            <p id={ids.profileHint} className="text-xs text-muted-foreground">
-              The shell of a new terminal. A project takes the place of the
-              workspace, and the workspace of the app. Default is the shell that
-              the operating system names for the user.
-            </p>
-            <div className="grid grid-cols-[auto_minmax(0,1fr)] items-center gap-x-3 gap-y-2">
-              <label htmlFor={ids.profile} className="text-ui">
+          ),
+        },
+        shortcuts: {
+          label: 'Keyboard shortcuts',
+          hint:
+            'Choose a command, then press a shortcut in the field below it. Use Ctrl' +
+            (platform === 'macos' ? ' or Command' : '') +
+            ' with a key.',
+          terms: 'hotkeys bindings keys',
+          control: (
+            <KeyboardSettings
+              platform={platform}
+              changes={settings.hotkeys}
+              save={(hotkeys) => void change({ ...settings, hotkeys })}
+            />
+          ),
+        },
+        profile: {
+          label: 'Terminal profile',
+          hint: layers.length
+            ? 'New terminals use the first available shell from the project, workspace or app, in that order.'
+            : 'Choose the shell of a new terminal.',
+          inputId: layers.length ? undefined : profileId,
+          wide: !!layers.length,
+          terms: [
+            'profile app workspace project default',
+            ...profiles,
+            ...layers.map((layer) => layer.label),
+          ].join(' '),
+          control: layers.length ? (
+            <div className="grid min-w-0 grid-cols-1 items-center gap-x-5 gap-y-2 @lg/content:grid-cols-2">
+              <label htmlFor={profileId} className="text-ui">
                 App
               </label>
               {profileSelect(
-                ids.profile,
+                profileId,
                 'App',
                 profile,
                 defaultLabel,
@@ -226,6 +252,8 @@ export function SettingsView({
                 <LayerRow
                   key={layer.id}
                   layer={layer}
+                  inherited={inherited(layer)}
+                  profiles={profiles}
                   control={(id) =>
                     profileSelect(
                       id,
@@ -238,145 +266,173 @@ export function SettingsView({
                 />
               ))}
             </div>
-          </fieldset>
-        )}
-        {terminalApps && (
-          <div className="grid gap-1">
-            <label htmlFor={ids.app} className="font-medium">
-              External terminal
-            </label>
-            <p id={ids.appHint} className="text-xs text-muted-foreground">
-              The app that Open in external terminal uses. Default is the
-              terminal app that the operating system names.
-            </p>
-            <ChoiceButton
-              label="External terminal"
-              id={ids.app}
-              value={app ?? ''}
-              choose={(next) =>
-                void change({ ...settings, externalTerminal: next || null })
-              }
-              describedBy={ids.appHint}
-              className="w-full max-w-xs"
-              options={[
-                {
-                  id: '',
-                  name: defaultApp
-                    ? 'Default (' + defaultApp.name + ')'
-                    : 'Default',
-                },
-                ...terminalApps.map(({ id, name }) => ({ id, name })),
-                ...(missingApp && app
-                  ? [{ id: app, name: app + ' (not on this computer)' }]
-                  : []),
-              ]}
-            />
-          </div>
-        )}
-        {source.chooseWorktreeRoot && (
-          <fieldset className="grid gap-2">
-            <legend className="font-medium">Git worktrees</legend>
-            <p className="text-xs text-muted-foreground">
-              Automatically open linked worktrees inside the project or this
-              local folder.
-            </p>
-            <div className="flex flex-wrap items-center gap-2">
-              <code className="min-w-0 flex-1 text-ui wrap-anywhere">
-                {settings.worktreeRoot ?? '.worktrees in the projects root'}
-              </code>
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                onClick={async () => {
-                  try {
-                    const path = await source.chooseWorktreeRoot?.()
-                    if (path) await change({ ...settings, worktreeRoot: path })
-                  } catch (error) {
-                    setProblem(
-                      error instanceof Error ? error.message : String(error),
-                    )
-                  }
-                }}
-              >
-                Choose folder…
-              </Button>
-              {settings.worktreeRoot && (
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  onClick={() =>
-                    void change({ ...settings, worktreeRoot: null })
-                  }
-                >
-                  Reset
-                </Button>
-              )}
-            </div>
-            {settings.approvedWorktrees?.map((entry) => (
-              <div
-                key={JSON.stringify(entry)}
-                className="flex items-center gap-3 text-ui"
-              >
-                <div className="grid min-w-0 flex-1 wrap-anywhere">
-                  <span>{entry.path}</span>
-                  <span className="text-xs text-muted-foreground">
-                    {entry.project} ({entry.engine ?? 'Local'})
-                  </span>
-                </div>
-                <Button
-                  size="sm"
-                  type="button"
-                  variant="outline"
-                  aria-label={`Forget approval for ${entry.path}`}
-                  onClick={() =>
+          ) : (
+            profileSelect(
+              profileId,
+              'Terminal profile',
+              profile,
+              defaultLabel,
+              (next) => void change({ ...settings, terminalProfile: next }),
+              profileId + '-hint',
+            )
+          ),
+        },
+        external: terminalApps
+          ? {
+              label: 'External terminal',
+              hint: 'Choose the app for Open in external terminal.',
+              inputId: appId,
+              terms: terminalApps.map((app) => app.name).join(' '),
+              control: (
+                <ChoiceButton
+                  label="External terminal"
+                  id={appId}
+                  value={app ?? ''}
+                  choose={(next) =>
                     void change({
                       ...settings,
-                      approvedWorktrees: settings.approvedWorktrees?.filter(
-                        (item) => item !== entry,
-                      ),
+                      externalTerminal: next || null,
                     })
                   }
-                >
-                  Forget
-                </Button>
-              </div>
-            ))}
-          </fieldset>
-        )}
-        <LanguageSettings
-          rules={settings.associations}
-          save={(associations) => void change({ ...settings, associations })}
-        />
-        <KeyboardSettings
-          platform={platform}
-          changes={settings.hotkeys}
-          save={(hotkeys) => void change({ ...settings, hotkeys })}
-        />
-        {problem && (
-          <p role="alert" className="text-xs text-destructive">
-            {problem}
-          </p>
-        )}
-      </div>
-    </div>
+                  describedBy={appId + '-hint'}
+                  className="w-full"
+                  options={[
+                    {
+                      id: '',
+                      name: defaultApp
+                        ? 'Default (' + defaultApp.name + ')'
+                        : 'Default',
+                    },
+                    ...terminalApps.map(({ id, name }) => ({ id, name })),
+                    ...(missingApp && app
+                      ? [{ id: app, name: app + ' (not on this computer)' }]
+                      : []),
+                  ]}
+                />
+              ),
+            }
+          : undefined,
+        reader: {
+          label: 'Terminal screen reader mode',
+          hint: 'Keep terminal text for screen readers. This can slow down output.',
+          inputId: readerId,
+          terms: 'accessibility',
+          control: toggle(readerId, 'terminalScreenReader'),
+        },
+        idle: {
+          label: 'Stop the local engine when idle',
+          hint: 'Skip the 5-minute wait after the last client disconnects and all terminals end. Engines with remote access stay on.',
+          terms: 'background quit exit shutdown',
+          inputId: idleId,
+          control: toggle(idleId, 'stopEngineWhenIdle'),
+        },
+        worktrees: source.chooseWorktreeRoot
+          ? {
+              label: 'Git worktrees',
+              hint: 'Automatically open linked worktrees inside the project or this local folder.',
+              terms: 'path checkout approvals',
+              control: (
+                <>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <code className="min-w-0 basis-full text-ui wrap-anywhere @lg/content:flex-1">
+                      {settings.worktreeRoot ??
+                        '.worktrees in the projects root'}
+                    </code>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      onClick={async () => {
+                        try {
+                          const path = await source.chooseWorktreeRoot?.()
+                          if (path)
+                            await change({ ...settings, worktreeRoot: path })
+                        } catch (error) {
+                          setProblem(
+                            error instanceof Error
+                              ? error.message
+                              : String(error),
+                          )
+                        }
+                      }}
+                    >
+                      Choose folder…
+                    </Button>
+                    {settings.worktreeRoot && (
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        onClick={() =>
+                          void change({ ...settings, worktreeRoot: null })
+                        }
+                      >
+                        Reset
+                      </Button>
+                    )}
+                  </div>
+                  {settings.approvedWorktrees?.map((entry) => (
+                    <div
+                      key={JSON.stringify(entry)}
+                      className="flex items-center gap-3 text-ui"
+                    >
+                      <div className="grid min-w-0 flex-1 wrap-anywhere">
+                        <span>{entry.path}</span>
+                        <span className="text-xs text-muted-foreground">
+                          {entry.project} ({entry.engine ?? 'Local'})
+                        </span>
+                      </div>
+                      <Button
+                        size="sm"
+                        type="button"
+                        variant="outline"
+                        aria-label={`Forget approval for ${entry.path}`}
+                        onClick={() =>
+                          void change({
+                            ...settings,
+                            approvedWorktrees:
+                              settings.approvedWorktrees?.filter(
+                                (item) => item !== entry,
+                              ),
+                          })
+                        }
+                      >
+                        Forget
+                      </Button>
+                    </div>
+                  ))}
+                </>
+              ),
+            }
+          : undefined,
+      }}
+    />
   )
 }
 
 /** The label and the control of a layer of the terminal profile. */
 function LayerRow({
   layer,
+  inherited,
+  profiles,
   control,
 }: {
   layer: SettingsLayer
+  inherited: string
+  profiles: string[]
   control: (id: string) => React.ReactNode
 }) {
   const id = useId()
   return (
     <>
-      <label htmlFor={id} className="text-ui">
+      <label htmlFor={id} className="min-w-0 text-ui wrap-anywhere">
         {layer.label}
+        {(!layer.terminalProfile ||
+          !profiles.includes(layer.terminalProfile)) && (
+          <span className="block text-xs text-muted-foreground">
+            Uses {inherited}
+          </span>
+        )}
       </label>
       {control(id)}
     </>

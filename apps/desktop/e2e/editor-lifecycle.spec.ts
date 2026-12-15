@@ -11,7 +11,7 @@ test('a platform change keeps the content, the history, the focus, and the open 
 }) => {
   await open(page, 'harness')
   await content(page).click()
-  await page.keyboard.press('ControlOrMeta+Home')
+  await page.keyboard.press(`${await mod(page)}+Home`)
   await page.keyboard.type('mine ')
   await page.keyboard.press(`${await mod(page)}+f`)
   await page.keyboard.type('job')
@@ -130,7 +130,7 @@ test('a layout switch does not take the focus from another control', async ({
 }) => {
   await page.setViewportSize({ width: 1200, height: 700 })
   await open(page, 'diff-harness')
-  const next = page.getByRole('button', { name: 'Next control' })
+  const next = page.getByRole('textbox', { name: 'Next control' })
   await next.focus()
   await setWidth(page, 500)
   await expect(page.locator('.cm-editor')).toHaveCount(1)
@@ -145,7 +145,7 @@ test('a layout switch with the search open keeps the focus where it was', async 
   await content(page).click()
   await page.keyboard.press(`${await mod(page)}+f`)
   await page.keyboard.type('job')
-  const next = page.getByRole('button', { name: 'Next control' })
+  const next = page.getByRole('textbox', { name: 'Next control' })
   await next.focus()
   await setWidth(page, 500)
   await expect(page.locator('.cm-editor')).toHaveCount(1)
@@ -175,7 +175,7 @@ test('a layout switch waits for the end of a composition, and keeps the text tha
   await page.setViewportSize({ width: 1200, height: 700 })
   await open(page, 'diff-harness')
   await content(page).click()
-  await page.keyboard.press('ControlOrMeta+Home')
+  await page.keyboard.press(`${await mod(page)}+Home`)
   await content(page).evaluate((element) => {
     element.dispatchEvent(
       new CompositionEvent('compositionstart', { bubbles: true, data: '' }),

@@ -37,6 +37,8 @@ export interface WorkbenchPageProps {
   projects: WelcomeProject[]
   /** The message of an engine that did not start, on the Welcome tab. */
   engineError?: string
+  /** The release reported by the active engine during hello. */
+  engineVersion?: string
   status?: { start?: StatusItem[]; end?: StatusItem[] }
   /** The open repositories of the Explorer. Without them, the view shows its empty state. */
   repositories?: ExplorerRepository[]
@@ -97,6 +99,9 @@ export interface WorkbenchPageProps {
    * with the engine that the app uses, which opens the connection manager.
    */
   engines?: EngineSource
+  mail?: import('../model/mail').MailSource
+  /** Detect programs on the connected engine without launching them. */
+  listAgents?: typeof import('@/shared/api').listAgents
   /**
    * The settings of the app. With it, `mod+,` and the Settings button open
    * the Settings tab, and the terminals follow their screen reader mode.

@@ -1,5 +1,6 @@
 import AxeBuilder from '@axe-core/playwright'
 import { expect, test, type Page } from '@playwright/test'
+import { tabToControl } from './keyboard.js'
 
 /**
  * Waits until the open tooltip shows at full opacity. It fades in after it
@@ -49,6 +50,10 @@ const screens = [
   'screens-workbench--settings-layers',
   'screens-workbench--command-palette',
   'screens-workbench--command-palette-light',
+  'screens-workbench--agents',
+  'screens-workbench--agents-light',
+  'screens-workbench--mail',
+  'screens-workbench--mail-light',
   'screens-workbench--source-control',
   'screens-workbench--quick-open',
   'screens-workbench--search',
@@ -184,8 +189,8 @@ for (const id of screens) {
     if (id.startsWith('screens-workbench--root-error')) {
       // The tooltip opens on a keyboard focus.
       await page.getByRole('button', { name: 'Engine error' }).focus()
-      await page.keyboard.press('Shift+Tab')
-      await page.keyboard.press('Tab')
+      await tabToControl(page, true)
+      await tabToControl(page)
       await tooltipShown(page)
     }
 
@@ -197,8 +202,8 @@ for (const id of screens) {
       if (id.includes('error')) {
         await page.keyboard.press('Enter')
         await page.getByRole('button', { name: 'Name error' }).focus()
-        await page.keyboard.press('Shift+Tab')
-        await page.keyboard.press('Tab')
+        await tabToControl(page, true)
+        await tabToControl(page)
         await tooltipShown(page)
       }
       // The dialog fades in, and the Create button fades to its enabled
@@ -210,7 +215,7 @@ for (const id of screens) {
       )
     }
 
-    if (id.startsWith('screens-workbench--settings-tab')) {
+    if (id.startsWith('screens-workbench--settings-')) {
       await page.getByRole('button', { name: 'Settings' }).click()
       await page.getByRole('heading', { name: 'Settings' }).waitFor()
     }
@@ -222,6 +227,16 @@ for (const id of screens) {
           document.getAnimations().map((animation) => animation.finished),
         ),
       )
+    }
+    if (id.startsWith('screens-workbench--mail')) {
+      await page.getByRole('tab', { name: 'Mail' }).click()
+      await page.getByRole('button', { name: /All 18 checks/ }).waitFor()
+    }
+    if (id.startsWith('screens-workbench--agents')) {
+      await page.getByRole('tab', { name: 'Agents' }).click()
+      await page
+        .getByRole('button', { name: 'Configure Claude Code' })
+        .waitFor()
     }
     if (id === 'screens-workbench--source-control') {
       await page.getByRole('treeitem', { name: /^scratch\.md/ }).press('Enter')

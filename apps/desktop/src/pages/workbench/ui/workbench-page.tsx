@@ -74,6 +74,9 @@ import { ExplorerView } from './explorer/explorer-view'
 import { SideBar } from './side-bar/side-bar'
 import { NameDialog } from './name-dialog/name-dialog'
 import { EnginesDialog } from './engines/engines-dialog'
+import { AgentFiles } from './agents/agent-files'
+import { Agents } from './agents/agents'
+import { MailView } from './mail/mail-view'
 import { SourceControl } from './source-control/source-control'
 import { SearchView } from './search/search-view'
 import { focusTab } from './editor-area/focus-tab'
@@ -206,7 +209,9 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
           id: 'engine',
           label: currentEngineName(engineList.data),
           icon: engineList.data?.current ? Server : Laptop,
-          description: 'the engine of the app',
+          description: props.engineVersion
+            ? 'Engine v' + props.engineVersion
+            : 'the engine of the app',
           onClick: () => runCommand('engines'),
         },
       ]
@@ -800,6 +805,51 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
             )}
           </EmptyState>
         ))}
+      {view === 'mail' &&
+        (workspace && props.mail ? (
+          <MailView key={scope} workspace={workspace.key} source={props.mail} />
+        ) : (
+          <EmptyState
+            icon={FolderOpen}
+            title={
+              workspace ? 'Mail unavailable' : 'Open a workspace to see mail'
+            }
+          />
+        ))}
+      {view === 'agents' &&
+        (props.listAgents &&
+        props.settings &&
+        settings.data &&
+        (!engines || engineList.data) ? (
+          <>
+            <Agents
+              key={engineList.data?.current ?? 'local'}
+              engine={engineList.data?.current ?? 'local'}
+              name={currentEngineName(engineList.data)}
+              list={props.listAgents}
+              source={props.settings}
+              settings={settings.data}
+            />
+            {explorer && props.files && (
+              <AgentFiles
+                key={scope}
+                source={explorer}
+                repositories={repositories ?? []}
+                active={code?.worktree}
+                open={(tree, path) => {
+                  if (editor.current) {
+                    if (drawer) setSideBarOpen(false)
+                    openFile(editor.current, tree, path)
+                  }
+                }}
+              />
+            )}
+          </>
+        ) : (
+          <p role="status" className="px-3 py-2 text-ui text-muted-foreground">
+            Agent settings unavailable
+          </p>
+        ))}
       {view === 'source-control' &&
         (props.git && gitTrees.length > 0 ? (
           <SourceControl
@@ -1148,6 +1198,7 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
                 />
                 {engines && (
                   <EnginesDialog
+                    version={props.engineVersion}
                     open={enginesOpen}
                     onOpenChange={setEnginesOpen}
                     source={engines}

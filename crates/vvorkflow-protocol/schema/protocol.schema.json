@@ -3,6 +3,23 @@
   "title": "Protocol",
   "type": "object",
   "properties": {
+    "agent_program": {
+      "type": "object",
+      "properties": {
+        "command": {
+          "type": "string"
+        },
+        "path": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "command"
+      ]
+    },
     "attribution": {
       "type": "object",
       "properties": {
@@ -332,6 +349,23 @@
               "required": [
                 "worktree"
               ]
+            }
+          },
+          "required": [
+            "event",
+            "params"
+          ]
+        },
+        {
+          "description": "Invalidate the last mail snapshot. No private data on the stream.",
+          "type": "object",
+          "properties": {
+            "event": {
+              "type": "string",
+              "const": "mail.changed"
+            },
+            "params": {
+              "type": "object"
             }
           },
           "required": [
@@ -695,6 +729,9 @@
         "protocol"
       ]
     },
+    "list_agents": {
+      "type": "object"
+    },
     "list_directory": {
       "description": "Lists one folder of a worktree. The engine reads only this folder, so that\na large tree, such as `node_modules`, costs nothing until the user opens it.",
       "type": "object",
@@ -737,6 +774,176 @@
           ]
         }
       }
+    },
+    "mail_snapshot": {
+      "type": "object",
+      "properties": {
+        "messages": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "body": {
+                "type": "string"
+              },
+              "from": {
+                "type": "object",
+                "properties": {
+                  "agent": {
+                    "type": "string",
+                    "enum": [
+                      "claude",
+                      "codex",
+                      "agy"
+                    ]
+                  },
+                  "id": {
+                    "type": "string"
+                  },
+                  "remote": {
+                    "type": [
+                      "object",
+                      "null"
+                    ],
+                    "properties": {
+                      "engine": {
+                        "type": "string"
+                      },
+                      "platform": {
+                        "type": "string"
+                      },
+                      "workspace": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "engine",
+                      "platform",
+                      "workspace"
+                    ]
+                  }
+                },
+                "required": [
+                  "id",
+                  "agent"
+                ]
+              },
+              "id": {
+                "type": "string"
+              },
+              "replyTo": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "timeMs": {
+                "type": "integer",
+                "format": "uint64",
+                "minimum": 0
+              },
+              "to": {
+                "type": "object",
+                "properties": {
+                  "agent": {
+                    "type": "string",
+                    "enum": [
+                      "claude",
+                      "codex",
+                      "agy"
+                    ]
+                  },
+                  "id": {
+                    "type": "string"
+                  },
+                  "remote": {
+                    "type": [
+                      "object",
+                      "null"
+                    ],
+                    "properties": {
+                      "engine": {
+                        "type": "string"
+                      },
+                      "platform": {
+                        "type": "string"
+                      },
+                      "workspace": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "engine",
+                      "platform",
+                      "workspace"
+                    ]
+                  }
+                },
+                "required": [
+                  "id",
+                  "agent"
+                ]
+              }
+            },
+            "required": [
+              "id",
+              "from",
+              "to",
+              "body",
+              "timeMs"
+            ]
+          }
+        },
+        "runs": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "agent": {
+                "type": "string",
+                "enum": [
+                  "claude",
+                  "codex",
+                  "agy"
+                ]
+              },
+              "id": {
+                "type": "string"
+              },
+              "remote": {
+                "type": [
+                  "object",
+                  "null"
+                ],
+                "properties": {
+                  "engine": {
+                    "type": "string"
+                  },
+                  "platform": {
+                    "type": "string"
+                  },
+                  "workspace": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "engine",
+                  "platform",
+                  "workspace"
+                ]
+              }
+            },
+            "required": [
+              "id",
+              "agent"
+            ]
+          }
+        }
+      },
+      "required": [
+        "runs",
+        "messages"
+      ]
     },
     "open_folder": {
       "description": "Opens a folder: a git repository, or a plain folder.\nOnly the selected folder and the admitted worktrees become roots.",
@@ -831,6 +1038,17 @@
       "required": [
         "worktree",
         "path"
+      ]
+    },
+    "read_mail": {
+      "type": "object",
+      "properties": {
+        "workspace": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "workspace"
       ]
     },
     "read_range": {
@@ -1645,6 +1863,48 @@
             "params": {
               "description": "Lists the terminal profiles of the engine.",
               "type": "object"
+            }
+          },
+          "required": [
+            "method",
+            "params"
+          ]
+        },
+        {
+          "description": "Locate supported agent programs without starting them.",
+          "type": "object",
+          "properties": {
+            "method": {
+              "type": "string",
+              "const": "agent.list"
+            },
+            "params": {
+              "type": "object"
+            }
+          },
+          "required": [
+            "method",
+            "params"
+          ]
+        },
+        {
+          "description": "Read the activity of one workspace without consuming agent mail.",
+          "type": "object",
+          "properties": {
+            "method": {
+              "type": "string",
+              "const": "mail.read"
+            },
+            "params": {
+              "type": "object",
+              "properties": {
+                "workspace": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "workspace"
+              ]
             }
           },
           "required": [
@@ -2803,6 +3063,13 @@
       "description": "The answer to [`Hello`] when the engine speaks the protocol of the client.",
       "type": "object",
       "properties": {
+        "engineVersion": {
+          "description": "The serving process reports its release. Earlier engines omit this field.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "protocol": {
           "type": "integer",
           "format": "uint32",
@@ -3006,6 +3273,10 @@
     "create_session",
     "list_sessions",
     "list_profiles",
+    "list_agents",
+    "read_mail",
+    "mail_snapshot",
+    "agent_program",
     "terminal_profile",
     "session_ref",
     "write_session",

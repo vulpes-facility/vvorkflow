@@ -6,7 +6,9 @@ export interface Settings {
   worktreeRoot?: string | null
   approvedWorktrees?: { engine: string | null; project: string; path: string }[]
   associations?: Record<string, string>
+  agentCommands?: Record<string, { program: string; args: string[] }>
   hotkeys?: Record<string, string>
+  stopEngineWhenIdle?: boolean
   colorTheme: ColorTheme
   /** Whether the terminals keep a text for screen readers. */
   terminalScreenReader: boolean
@@ -23,6 +25,7 @@ export interface Settings {
 }
 
 export const DEFAULT_SETTINGS: Settings = {
+  stopEngineWhenIdle: false,
   colorTheme: 'system',
   terminalScreenReader: false,
   terminalProfile: null,

@@ -31,9 +31,14 @@ test('the engine in the status bar opens the connection manager, and Escape give
   const rows = dialog
     .getByRole('list', { name: 'Engines' })
     .getByRole('listitem')
+  await expect(dialog).toHaveAccessibleDescription(
+    /mail across workspaces on connected engines/,
+  )
   await expect(rows).toHaveCount(2)
   await expect(rows.first()).toContainText('Local engine')
   await expect(rows.first()).toContainText('In use')
+  await expect(rows.first()).toContainText('v0.8.0')
+  await expect(rows.nth(1)).not.toContainText('v0.8.0')
   await expect(rows.nth(1)).toContainText('Build box127.0.0.1:7878')
   // The engine in use has no Use or Remove button.
   await expect(rows.first().getByRole('button')).toHaveCount(0)
@@ -88,4 +93,32 @@ test('Use picks a remote engine', async ({ page }) => {
   const { dialog } = await openEngines(page)
   await dialog.getByRole('button', { name: 'Use Build box' }).click()
   await expect.poll(() => page.evaluate(() => window.pickedEngine)).toBe('1')
+})
+
+test('direct engines use a public certificate and never reuse the token', async ({
+  page,
+}) => {
+  const { dialog } = await openEngines(page)
+  await dialog.getByLabel('Name', { exact: true }).fill('Mac')
+  const address = dialog.getByLabel('Address', { exact: true })
+  await dialog.getByLabel('Token').fill(token)
+  await address.fill('wss://100.64.0.2:7879')
+  const peer = dialog.getByLabel('Remote device certificate')
+  await expect(peer).toHaveValue('')
+  await expect(dialog.getByRole('button', { name: 'Add' })).toBeDisabled()
+  await dialog
+    .getByRole('button', { name: 'Show this computer’s certificate' })
+    .click()
+  await expect(
+    dialog.getByLabel('This computer’s public certificate'),
+  ).toHaveValue('sample-public-certificate')
+  await peer.fill('verified-remote-certificate')
+  await address.fill('127.0.0.1:7878')
+  await expect(dialog.getByLabel('Token')).toHaveValue('')
+  await address.fill('wss://100.64.0.2:7879')
+  await peer.fill('verified-remote-certificate')
+  await dialog.getByRole('button', { name: 'Add' }).click()
+  await expect(
+    dialog.getByRole('listitem').filter({ hasText: 'Mac' }),
+  ).toContainText('wss://100.64.0.2:7879')
 })

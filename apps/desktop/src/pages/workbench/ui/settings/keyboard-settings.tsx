@@ -19,13 +19,7 @@ export function KeyboardSettings({
   const key = changes[id] ?? bindings[id]?.key
   const label = key ? formatShortcut(key, platform) : 'Unassigned'
   return (
-    <fieldset className="grid gap-2">
-      <legend className="font-medium">Keyboard shortcuts</legend>
-      <p className="text-xs text-muted-foreground">
-        Choose a command, focus the shortcut field and press a combination with
-        Ctrl{platform === 'macos' ? ' or Command' : ''}. Changes apply
-        immediately.
-      </p>
+    <>
       <ChoiceButton
         label="Shortcut command"
         value={id}
@@ -38,13 +32,13 @@ export function KeyboardSettings({
           name: item.name,
         }))}
       />
-      <div className="flex flex-wrap gap-2">
+      <div className="flex flex-wrap items-center gap-2">
         <input
           aria-label="Keyboard shortcut"
           readOnly
           data-record-key
           value={label}
-          className="h-8 min-w-0 flex-1 rounded-md border border-input bg-editor px-2 font-mono text-ui focus-visible:outline-ring"
+          className="h-8 min-w-0 flex-1 basis-36 rounded-md border border-input bg-editor px-2 font-mono text-ui focus-visible:outline-ring"
           onKeyDown={(event) => {
             if (event.key === 'Tab' || event.key === 'Escape') return
             const available = commandKey(event.nativeEvent)
@@ -71,6 +65,7 @@ export function KeyboardSettings({
         />
         <Button
           variant="outline"
+          aria-label="Reset shortcut"
           size="sm"
           disabled={changes[id] === undefined}
           onClick={() => {
@@ -80,7 +75,7 @@ export function KeyboardSettings({
             report('')
           }}
         >
-          Reset shortcut
+          Reset
         </Button>
       </div>
       {problem && (
@@ -88,6 +83,6 @@ export function KeyboardSettings({
           {problem}
         </p>
       )}
-    </fieldset>
+    </>
   )
 }
