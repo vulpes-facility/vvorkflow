@@ -424,6 +424,9 @@ export const SettingsLayers: Story = {
   },
 }
 
+/** Theme selection with a compact category picker. */
+export const SettingsReflow320: Story = { ...SettingsTab }
+
 /** The same tab in the light theme. */
 export const SettingsTabLight: Story = {
   ...SettingsTab,

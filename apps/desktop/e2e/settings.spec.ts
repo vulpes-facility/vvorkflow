@@ -39,11 +39,21 @@ test('the Settings button opens the Settings tab, and a change is kept at once',
   await expect
     .poll(() => page.evaluate(() => window.keptSettings?.colorTheme))
     .toBe('light')
-  const reader = page.getByRole('checkbox', {
+  const nav = page.getByRole('navigation', { name: 'Settings categories' })
+  await expect(nav.getByRole('button', { name: 'Appearance' })).toHaveAttribute(
+    'aria-pressed',
+    'true',
+  )
+  await expect(
+    page.getByRole('button', { name: 'Manage engines' }),
+  ).toBeHidden()
+  await expect(page.getByLabel('File extension')).toBeHidden()
+  await nav.getByRole('button', { name: 'Terminal' }).click()
+  const reader = page.getByRole('switch', {
     name: 'Terminal screen reader mode',
   })
   await expect(reader).toHaveAccessibleDescription(/for screen readers/)
-  await reader.check()
+  await reader.click()
   await expect
     .poll(() => page.evaluate(() => window.keptSettings?.terminalScreenReader))
     .toBe(true)
@@ -91,18 +101,18 @@ test('the local engine can stop as soon as it becomes idle', async ({
   await page
     .getByRole('textbox', { name: 'Search settings' })
     .fill('background')
-  const idle = page.getByRole('checkbox', {
+  const idle = page.getByRole('switch', {
     name: 'Stop the local engine when idle',
   })
   await expect(idle).not.toBeChecked()
   await expect(idle).toHaveAccessibleDescription(
     /all terminals end.*remote access stay on/,
   )
-  await idle.check()
+  await idle.click()
   await expect
     .poll(() => page.evaluate(() => window.keptSettings?.stopEngineWhenIdle))
     .toBe(true)
-  await idle.uncheck()
+  await idle.click()
   await expect
     .poll(() => page.evaluate(() => window.keptSettings?.stopEngineWhenIdle))
     .toBe(false)
@@ -120,7 +130,15 @@ test('the terminal profile has a control for the app, the workspace, and each pr
 }) => {
   await page.goto(story('settings-layers'))
   await page.getByRole('button', { name: 'Settings' }).click()
+  await page
+    .getByRole('navigation', { name: 'Settings categories' })
+    .getByRole('button', { name: 'Terminal' })
+    .click()
   const group = page.getByRole('group', { name: 'Terminal profile' })
+  await expect(
+    group.getByRole('button', { name: 'Workspace vvorkflow' }),
+  ).toBeHidden()
+  await group.getByText('Workspace and project profiles').click()
   await expect(group).toHaveAccessibleDescription(/project, workspace or app/)
   const app = group.getByRole('button', { name: 'App' })
   const workspace = group.getByRole('button', { name: 'Workspace vvorkflow' })
@@ -185,12 +203,16 @@ test('settings filters keep a draft and search across categories', async ({
     page.getByRole('button', { name: 'Project atlas-api' }),
   ).toBeVisible()
   await expect(
-    page.getByRole('checkbox', { name: 'Terminal screen reader mode' }),
+    page.getByRole('switch', { name: 'Terminal screen reader mode' }),
   ).toBeHidden()
   await search.fill('unmatched entry')
   await expect(page.getByText('No matching settings.')).toBeVisible()
   await search.press('Escape')
   await expect(search).toBeFocused()
+  await expect(nav.getByRole('button', { name: 'Editor' })).toHaveAttribute(
+    'aria-pressed',
+    'true',
+  )
   await expect(extension).toHaveValue('.draft')
   await search.fill('hotkey')
   await expect(
@@ -198,6 +220,10 @@ test('settings filters keep a draft and search across categories', async ({
   ).toBeVisible()
   await page.getByRole('button', { name: 'Clear settings search' }).click()
   await expect(search).toBeFocused()
+  await expect(nav.getByRole('button', { name: 'Editor' })).toHaveAttribute(
+    'aria-pressed',
+    'true',
+  )
   await expect(extension).toHaveValue('.draft')
 })
 
@@ -210,6 +236,7 @@ test('the compact settings picker works at 320 pixels', async ({ page }) => {
   await page.getByRole('option', { name: 'Terminal', exact: true }).click()
   await expect(page.getByRole('group', { name: 'Color theme' })).toBeHidden()
   const group = page.getByRole('group', { name: 'Terminal profile' })
+  await group.getByText('Workspace and project profiles').click()
   await expect(group.getByText('Uses Default (zsh)')).toHaveCount(2)
   await group.getByRole('button', { name: 'Workspace vvorkflow' }).click()
   await page.getByRole('option', { name: 'sh', exact: true }).click()
@@ -242,6 +269,10 @@ test('external access starts off, pairs only with mail, changes permissions and 
   await expect(
     page.getByRole('switch', { name: 'Allow external connections' }),
   ).toHaveCount(0)
+  await page
+    .getByRole('navigation', { name: 'Settings categories' })
+    .getByRole('button', { name: 'Engine' })
+    .click()
   await page.getByRole('button', { name: 'Manage engines' }).click()
   const dialog = page.getByRole('dialog', { name: 'Engines' })
   const group = dialog.getByRole('region', { name: 'External connections' })

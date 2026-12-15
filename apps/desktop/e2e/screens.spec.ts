@@ -48,6 +48,7 @@ const screens = [
   'screens-workbench--settings-tab',
   'screens-workbench--settings-tab-light',
   'screens-workbench--settings-layers',
+  'screens-workbench--settings-reflow-320',
   'screens-workbench--command-palette',
   'screens-workbench--command-palette-light',
   'screens-workbench--agents',
@@ -107,6 +108,7 @@ const viewports: Record<string, { width: number; height: number }> = {
   'screens-workbench--root-error-reflow-320': { width: 320, height: 256 },
   'screens-editor--reflow-320': { width: 320, height: 256 },
   'screens-editor--search-reflow-320': { width: 320, height: 320 },
+  'screens-workbench--settings-reflow-320': { width: 320, height: 560 },
   'screens-workbench--engines-receive-reflow-320': { width: 320, height: 640 },
   'screens-workbench--engines-error-reflow-320': { width: 320, height: 640 },
   'screens-workbench--new-project-error-reflow-320': {
@@ -221,6 +223,13 @@ for (const id of screens) {
     if (id.startsWith('screens-workbench--settings-')) {
       await page.getByRole('button', { name: 'Settings' }).click()
       await page.getByRole('heading', { name: 'Settings' }).waitFor()
+      if (id.endsWith('settings-layers')) {
+        await page
+          .getByRole('navigation', { name: 'Settings categories' })
+          .getByRole('button', { name: 'Terminal' })
+          .click()
+        await page.getByText('Workspace and project profiles').click()
+      }
     }
     if (id.startsWith('screens-workbench--command-palette')) {
       await page.locator('body').press('F1')

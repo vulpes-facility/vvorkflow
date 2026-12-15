@@ -1,5 +1,6 @@
 import { displayPath } from '../../model/display-path'
-import { Monitor, Moon, Sun } from 'lucide-react'
+import { Switch } from '@base-ui/react/switch'
+import { Check } from 'lucide-react'
 import { SettingsBrowser } from './settings-browser'
 import { Button } from '@/shared/ui'
 import { ChoiceButton } from '../command-palette/command-palette'
@@ -17,11 +18,50 @@ import {
   type SettingsSource,
 } from '../../model/settings'
 
-const themes: { value: ColorTheme; label: string; icon: typeof Monitor }[] = [
-  { value: 'system', label: 'System', icon: Monitor },
-  { value: 'light', label: 'Light', icon: Sun },
-  { value: 'dark', label: 'Dark', icon: Moon },
+const themes: { value: ColorTheme; label: string }[] = [
+  { value: 'system', label: 'System' },
+  { value: 'light', label: 'Light' },
+  { value: 'dark', label: 'Dark' },
 ]
+
+/** The system option shows the same editor in both color schemes. */
+function ThemePreview({ theme }: { theme: ColorTheme }) {
+  return (
+    <span
+      aria-hidden
+      className="pointer-events-none relative block aspect-video w-full overflow-hidden rounded-md border border-input group-has-checked:border-indicator group-has-checked:ring-1 group-has-checked:ring-indicator"
+    >
+      {(['light', 'dark'] as const).map((mode) =>
+        theme === 'system' || theme === mode ? (
+          <svg
+            key={mode}
+            viewBox="0 0 160 90"
+            preserveAspectRatio="none"
+            className={
+              mode === 'light'
+                ? 'theme-preview-light absolute inset-0 size-full'
+                : 'dark absolute inset-0 size-full'
+            }
+            style={
+              theme === 'system' && mode === 'dark'
+                ? { clipPath: 'inset(0 0 0 50%)' }
+                : undefined
+            }
+          >
+            <path className="fill-editor" d="M0 0h160v90H0z" />
+            <path className="fill-sidebar" d="M0 0h40v90H0z" />
+            <path className="fill-secondary" d="M0 0h160v18H80V5H40v13H0z" />
+            <path className="stroke-indicator" strokeWidth="2" d="M40 5h40" />
+            <g strokeLinecap="round" strokeWidth="3">
+              <path className="stroke-indicator" d="M54 39h54" />
+              <path className="stroke-input" d="M62 49h68M62 59h42M54 69h20" />
+            </g>
+          </svg>
+        ) : null,
+      )}
+    </span>
+  )
+}
 
 /**
  * The Settings tab: each setting with its name, its description, and one
@@ -133,20 +173,21 @@ export function SettingsView({
     key: 'terminalScreenReader' | 'stopEngineWhenIdle',
   ) {
     return (
-      <div className="flex min-h-8 items-center gap-2">
-        <input
+      // The button owns the interaction. The extra input is only for forms.
+      <div className="justify-self-end [&>input]:hidden">
+        <Switch.Root
+          nativeButton
+          render={<button type="button" />}
           id={id}
-          type="checkbox"
           checked={settings[key] ?? false}
-          onChange={(event) =>
-            void change({ ...settings, [key]: event.target.checked })
+          onCheckedChange={(checked) =>
+            void change({ ...settings, [key]: checked })
           }
           aria-describedby={id + '-hint'}
-          className="size-6 shrink-0 accent-primary"
-        />
-        <span aria-hidden className="text-ui">
-          {settings[key] ? 'On' : 'Off'}
-        </span>
+          className="flex h-6 w-10 items-center rounded-full border border-input bg-secondary p-1 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring data-checked:justify-end data-checked:border-primary data-checked:bg-primary"
+        >
+          <Switch.Thumb className="size-3.5 rounded-full bg-muted-foreground data-checked:bg-primary-foreground" />
+        </Switch.Root>
       </div>
     )
   }
@@ -167,12 +208,13 @@ export function SettingsView({
           label: 'Color theme',
           hint: 'System follows your computer’s appearance.',
           terms: 'light dark',
+          wide: true,
           control: (
-            <div className="flex flex-wrap gap-1">
-              {themes.map(({ value, label, icon: Icon }) => (
+            <div className="grid max-w-2xl grid-cols-3 gap-3 px-0.5 @sm/content:gap-5">
+              {themes.map(({ value, label }) => (
                 <label
                   key={value}
-                  className="relative flex min-h-8 items-center gap-1.5 rounded-md border border-input px-1.5 text-ui hover:bg-hover has-checked:border-indicator has-checked:bg-selection has-checked:font-semibold has-focus-visible:ring-2 has-focus-visible:ring-ring @sm/content:px-2.5"
+                  className="group relative grid min-w-0 justify-items-center gap-2 rounded-md text-ui text-muted-foreground hover:text-foreground has-checked:font-medium has-checked:text-foreground has-focus-visible:outline-2 has-focus-visible:outline-offset-2 has-focus-visible:outline-ring"
                 >
                   <input
                     type="radio"
@@ -185,10 +227,15 @@ export function SettingsView({
                     onChange={() =>
                       void change({ ...settings, colorTheme: value })
                     }
-                    className="absolute inset-0 size-full cursor-pointer opacity-0"
+                    className="absolute inset-0 z-10 size-full cursor-pointer opacity-0"
                   />
-                  <Icon aria-hidden className="size-icon" />
-                  {label}
+                  <ThemePreview theme={value} />
+                  <span className="flex items-center gap-1">
+                    {settings.colorTheme === value && (
+                      <Check aria-hidden className="size-icon-sm" />
+                    )}
+                    {label}
+                  </span>
                 </label>
               ))}
             </div>
@@ -196,7 +243,9 @@ export function SettingsView({
         },
         languages: {
           label: 'File associations',
-          hint: 'Choose a language for each extension. A manual choice in a tab takes priority.',
+          hint: 'A language set in a tab overrides its file extension.',
+          showHint: true,
+          wide: true,
           terms: [
             'syntax highlighting',
             ...Object.entries(settings.associations ?? {}).flatMap(
@@ -214,10 +263,11 @@ export function SettingsView({
         },
         shortcuts: {
           label: 'Keyboard shortcuts',
+          showHint: true,
           hint:
-            'Choose a command, then press a shortcut in the field below it. Use Ctrl' +
+            'Choose a command, then press Ctrl' +
             (platform === 'macos' ? ' or Command' : '') +
-            ' with a key.',
+            ' with a key in the shortcut field.',
           terms: 'hotkeys bindings keys',
           control: (
             <KeyboardSettings
@@ -228,56 +278,44 @@ export function SettingsView({
           ),
         },
         profile: {
-          label: 'Terminal profile',
+          label: layers.length
+            ? 'Terminal profile (app default)'
+            : 'Terminal profile',
           hint: layers.length
             ? 'New terminals use the first available shell from the project, workspace or app, in that order.'
             : 'Choose the shell of a new terminal.',
           inputId: layers.length ? undefined : profileId,
-          wide: !!layers.length,
           terms: [
             'profile app workspace project default',
             ...profiles,
             ...layers.map((layer) => layer.label),
           ].join(' '),
-          control: layers.length ? (
-            <div className="grid min-w-0 grid-cols-1 items-center gap-x-5 gap-y-2 @lg/content:grid-cols-2">
-              <label htmlFor={profileId} className="text-ui">
-                App
-              </label>
-              {profileSelect(
-                profileId,
-                'App',
-                profile,
-                defaultLabel,
-                (next) => void change({ ...settings, terminalProfile: next }),
-              )}
-              {layers.map((layer) => (
-                <LayerRow
-                  key={layer.id}
-                  layer={layer}
-                  inherited={inherited(layer)}
-                  profiles={profiles}
-                  control={(id) =>
-                    profileSelect(
-                      id,
-                      layer.label,
-                      layer.terminalProfile,
-                      'Not set',
-                      (next) => void changeLayer(layer, next),
-                    )
-                  }
-                />
-              ))}
-            </div>
-          ) : (
-            profileSelect(
-              profileId,
-              'Terminal profile',
-              profile,
-              defaultLabel,
-              (next) => void change({ ...settings, terminalProfile: next }),
-              profileId + '-hint',
-            )
+          overrides:
+            layers.length > 0 &&
+            layers.map((layer) => (
+              <LayerRow
+                key={layer.id}
+                layer={layer}
+                inherited={inherited(layer)}
+                profiles={profiles}
+                control={(id) =>
+                  profileSelect(
+                    id,
+                    layer.label,
+                    layer.terminalProfile,
+                    'Not set',
+                    (next) => void changeLayer(layer, next),
+                  )
+                }
+              />
+            )),
+          control: profileSelect(
+            profileId,
+            layers.length ? 'App' : 'Terminal profile',
+            profile,
+            defaultLabel,
+            (next) => void change({ ...settings, terminalProfile: next }),
+            layers.length ? undefined : profileId + '-hint',
           ),
         },
         external: terminalApps
@@ -317,7 +355,9 @@ export function SettingsView({
           : undefined,
         reader: {
           label: 'Terminal screen reader mode',
-          hint: 'Keep terminal text for screen readers. This can slow down output.',
+          hint: 'Keep text for screen readers. Output may slow down.',
+          showHint: true,
+          compact: true,
           inputId: readerId,
           terms: 'accessibility',
           control: toggle(readerId, 'terminalScreenReader'),
@@ -333,6 +373,7 @@ export function SettingsView({
                   type="button"
                   variant="outline"
                   size="sm"
+                  className="w-fit @lg/content:justify-self-end"
                   onClick={onManageEngines}
                 >
                   Manage engines
@@ -342,14 +383,18 @@ export function SettingsView({
           : undefined,
         idle: {
           label: 'Stop the local engine when idle',
-          hint: 'Skip the 5-minute wait after the last client disconnects and all terminals end. Engines with remote access stay on.',
+          showHint: true,
+          hint: 'Skip the 5-minute wait once all clients disconnect and all terminals end. Engines with remote access stay on.',
           terms: 'background quit exit shutdown',
+          compact: true,
           inputId: idleId,
           control: toggle(idleId, 'stopEngineWhenIdle'),
         },
         worktrees: source.chooseWorktreeRoot
           ? {
               label: 'Git worktrees',
+              wide: true,
+              showHint: true,
               hint: 'Automatically open linked worktrees inside the project or this local folder.',
               terms: 'path checkout approvals',
               control: (
