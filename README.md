@@ -78,6 +78,13 @@ To open only the web UI in a browser, run `pnpm --filter @vvorkflow/desktop dev:
   Click a mark beside a changed line to open the comparison with HEAD.
   Git does not record which branch the author used to make the commit.
 
+## Inspect agents
+
+Open **Agents** in the activity bar to see where the connected engine finds Claude Code, Codex and Antigravity.\
+Select **Configure** to save a program path or command and its start arguments for that engine.\
+These preferences do not change your shell.\
+Under **Project files**, choose a worktree to open files such as `CLAUDE.md`, `AGENTS.md` or `.codex/config.toml` in the editor.
+
 ## Send messages between agents
 
 ### Install the optional agent skill

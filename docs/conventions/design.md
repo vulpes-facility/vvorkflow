@@ -127,7 +127,9 @@ The shell follows value 5 of the [core values](../core-values.md).
 The Agents view shows the current engine and one row per supported program.\
 Each row shows the program path or its detection status.\
 Configure opens a dialog with the executable and one argument per line.\
-Cancel and Escape MUST discard edits without changing the saved command.
+Cancel and Escape MUST discard edits without changing the saved command.\
+Project files shows the selected worktree path and each file path relative to it.\
+The picker changes only the worktree shown in this view.
 
 ## Explorer
 

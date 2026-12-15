@@ -74,6 +74,7 @@ import { ExplorerView } from './explorer/explorer-view'
 import { SideBar } from './side-bar/side-bar'
 import { NameDialog } from './name-dialog/name-dialog'
 import { EnginesDialog } from './engines/engines-dialog'
+import { AgentFiles } from './agents/agent-files'
 import { Agents } from './agents/agents'
 import { SourceControl } from './source-control/source-control'
 import { SearchView } from './search/search-view'
@@ -808,14 +809,30 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
         props.settings &&
         settings.data &&
         (!engines || engineList.data) ? (
-          <Agents
-            key={engineList.data?.current ?? 'local'}
-            engine={engineList.data?.current ?? 'local'}
-            name={currentEngineName(engineList.data)}
-            list={props.listAgents}
-            source={props.settings}
-            settings={settings.data}
-          />
+          <>
+            <Agents
+              key={engineList.data?.current ?? 'local'}
+              engine={engineList.data?.current ?? 'local'}
+              name={currentEngineName(engineList.data)}
+              list={props.listAgents}
+              source={props.settings}
+              settings={settings.data}
+            />
+            {explorer && props.files && (
+              <AgentFiles
+                key={scope}
+                source={explorer}
+                repositories={repositories ?? []}
+                active={code?.worktree}
+                open={(tree, path) => {
+                  if (editor.current) {
+                    if (drawer) setSideBarOpen(false)
+                    openFile(editor.current, tree, path)
+                  }
+                }}
+              />
+            )}
+          </>
         ) : (
           <p role="status" className="px-3 py-2 text-ui text-muted-foreground">
             Agent settings unavailable

@@ -901,6 +901,10 @@ It does not start a shell or run an agent to detect it.\
 The app keeps an optional program and an argument list for each engine and agent in the app settings.\
 A project file cannot change these commands.
 
+The project files picker selects one open worktree.\
+The view uses the watched Explorer directories for root instructions and known configuration folders.\
+It opens a selected file in the existing editor and keeps its unsaved edits.
+
 ### Settings
 
 1. The settings come from three layers: the app, the workspace, and the project ([Decisions](core-values.md#decisions)).\
@@ -1073,13 +1077,13 @@ and [GitLens history navigation](https://help.gitkraken.com/gitlens/gitlens-star
 | M25 Workspace mail     | Deliver messages between active Claude Code, Codex and Antigravity runs in one workspace on one engine.                                                       | Done    |
 | M26 Settings layout    | Group settings by category, search across categories and show which terminal profile each layer inherits.                                                     | Done    |
 | M27 Agents tab         | Find Claude Code, Codex and Antigravity on the active engine and configure their executable paths and start commands.                                         | Done    |
-| M28 Agent files        | Find and edit agent instructions and configuration files in the active workspace.                                                                             | Next    |
-| M29 Agent plugins      | Register ordinary terminal launches with workspace mail through plugins, a shared skill and the CLI.                                                          | Planned |
+| M28 Agent files        | Find and edit agent instructions and configuration files in the active workspace.                                                                             | Done    |
+| M29 Agent plugins      | Register ordinary terminal launches with workspace mail through plugins, a shared skill and the CLI.                                                          | Next    |
 | M30 Cross-engine mail  | Exchange mail between explicitly linked workspaces on different engines, including macOS and Windows.                                                         | Planned |
 
 ### Settings and agent requirements
 
-M26 and M27 are complete on the development branch and await release.\
+M26 through M28 are complete on the development branch and await release.\
 Version 0.8.0 includes [workspace mail](#workspace-mail) through the CLI (M25).\
 It does not include the Agents tab.
 

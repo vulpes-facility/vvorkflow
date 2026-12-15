@@ -327,6 +327,33 @@ export const Agents: Story = {
   ...Files,
   args: {
     ...Files.args,
+    repositories: fileRepositories.map((repo) => ({
+      ...repo,
+      worktrees: repo.worktrees.map((tree) =>
+        tree.current
+          ? {
+              ...tree,
+              children: [
+                ...tree.children,
+                { kind: 'file', id: 'agent-rules', name: 'AGENTS.md' },
+                { kind: 'file', id: 'claude-rules', name: 'CLAUDE.md' },
+                {
+                  kind: 'folder',
+                  id: 'claude',
+                  name: '.claude',
+                  children: [
+                    {
+                      kind: 'file',
+                      id: 'claude-config',
+                      name: 'settings.json',
+                    },
+                  ],
+                },
+              ],
+            }
+          : tree,
+      ),
+    })),
     listAgents: async () => [
       { command: 'claude', path: '/usr/local/bin/claude' },
       { command: 'codex', path: '/Users/dev/.local/bin/codex' },

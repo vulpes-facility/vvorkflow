@@ -39,3 +39,25 @@ test('agent paths can be configured and reset without starting a terminal', asyn
   await expect(page.getByText('Not found', { exact: true })).toBeVisible()
   await expect(page.getByRole('tab', { name: /terminal/i })).toHaveCount(0)
 })
+
+test('agent files use the active worktree and reuse an edited file tab', async ({
+  page,
+}) => {
+  const rules = page.getByRole('button', { name: 'AGENTS.md', exact: true })
+  await rules.click()
+  const editor = page.getByRole('textbox', { name: 'AGENTS.md' })
+  await expect(editor).toContainText('# Job queue')
+  await editor.press('Meta+a')
+  await page.keyboard.insertText('my draft')
+  await page.getByRole('button', { name: '.claude/settings.json' }).click()
+  await expect(
+    page.getByRole('textbox', { name: 'settings.json' }),
+  ).toBeVisible()
+  await rules.click()
+  await expect(editor).toContainText('my draft')
+  await expect(page.getByRole('tab', { name: /AGENTS\.md/ })).toHaveCount(1)
+  await page.getByRole('button', { name: /Agent files in/ }).click()
+  await page.getByRole('option', { name: 'vvorkflow (main)' }).click()
+  await expect(rules).toHaveCount(0)
+  await expect(editor).toContainText('my draft')
+})
