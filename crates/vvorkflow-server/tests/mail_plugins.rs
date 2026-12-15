@@ -202,6 +202,7 @@ async fn codex_plugin_uses_the_host_hook_command_and_only_joins_workspace_termin
     ))
     .unwrap();
     let id = Uuid::new_v4().to_string();
+    let turn = Uuid::new_v4();
     let hook = |event: &str, workspace: bool| {
         eprintln!("Checking Codex {event} with workspace={workspace}");
         let handler = &manifest["hooks"]["hooks"][event][0]["hooks"][0];
@@ -214,7 +215,7 @@ async fn codex_plugin_uses_the_host_hook_command_and_only_joins_workspace_termin
         #[cfg(unix)]
         let (program, args, field) = ("/bin/sh", &["-c"][..], "command");
         let mut process = terminal.command(program);
-        process.args(args);
+        process.args(args).env("VVORKFLOW_CODEX_TURN", "1");
         if !workspace {
             process.env_remove("VVORKFLOW_MAILBOX_KEY");
         }
@@ -223,7 +224,12 @@ async fn codex_plugin_uses_the_host_hook_command_and_only_joins_workspace_termin
             &[handler[field].as_str().unwrap()],
             // Outside a workspace the hook exits without reading stdin.
             // Writing to its pipe can race with that successful exit.
-            workspace.then(|| json!({"hook_event_name":event,"session_id":id})),
+            workspace.then(|| {
+                json!({
+                    "hook_event_name":event, "session_id":id, "turn_id":turn,
+                    "tool_name":"Bash", "tool_response":"{\"remaining\":0}\n"
+                })
+            }),
         )
     };
     assert!(hook("SessionStart", false).is_null());
@@ -233,6 +239,53 @@ async fn codex_plugin_uses_the_host_hook_command_and_only_joins_workspace_termin
         "SessionStart"
     );
     assert_eq!(registered, hook("SessionStart", true));
+    let sender = Uuid::new_v4().to_string();
+    terminal.hook(&sender, "SessionStart");
+    let list = execute(terminal.agent(&sender), &["list"], None);
+    let recipient = list["peers"][0]["id"].as_str().unwrap();
+    let command = |args: &[&str]| {
+        let mut cli = terminal.cli();
+        cli.env("CODEX_THREAD_ID", &id);
+        execute(cli, args, None)
+    };
+    for event in ["UserPromptSubmit", "PostToolUse"] {
+        assert_eq!(
+            manifest["hooks"]["hooks"][event][0]["hooks"][0]["async"],
+            true
+        );
+        // One of two identical subscriptions must return immediately. This
+        // gives us a readiness barrier without sleeps or a real Codex client.
+        std::thread::scope(|scope| {
+            let (tx, rx) = std::sync::mpsc::channel();
+            for _ in 0..2 {
+                let tx = tx.clone();
+                let hook = &hook;
+                scope.spawn(move || tx.send(hook(event, true)).unwrap());
+            }
+            let next = || rx.recv_timeout(Duration::from_secs(20)).unwrap();
+            assert!(next().is_null());
+            let sent = execute(
+                terminal.agent(&sender),
+                &["send", recipient, event, "private"],
+                None,
+            );
+            assert_eq!(
+                next(),
+                json!({"hookSpecificOutput":{
+                    "hookEventName":event,"additionalContext":"vvorkflow: new mail."
+                }})
+            );
+            assert_eq!(command(&["inbox"])[0]["id"], sent["id"]);
+            assert_eq!(
+                command(&["ack", sent["id"].as_str().unwrap()]),
+                json!({"remaining":0})
+            );
+        });
+    }
+    assert!(hook("Stop", true).is_null());
+    assert!(hook("Interrupt", true).is_null());
+    assert!(hook("PostToolUse", true).is_null());
+    terminal.hook(&sender, "SessionEnd");
     assert!(hook("SessionEnd", true).is_null());
     assert!(
         !terminal
@@ -437,6 +490,17 @@ async fn exchange(left: &Terminal, right: &Terminal, address: String, credential
     // sees its registration without a single discovery command on the left.
     left.hook(&a, "SessionStart");
     let discovered = right.peers(&b, 1).await;
+    let status = || {
+        vvorkflow_server::access::settings(&left.endpoint, vvorkflow_server::access::Action::Read)
+    };
+    let access_state = status().await.unwrap();
+    assert_eq!(
+        access_state.version.as_deref(),
+        Some(vvorkflow_server::ENGINE_VERSION)
+    );
+    let mail = access_state.mail.unwrap();
+    assert!(mail.active);
+    assert_eq!(mail.connected, std::slice::from_ref(&address));
     let list = run(&["list"]);
     let remote = &list["peers"][0];
     assert_eq!(remote["workspace"], "checks");
@@ -509,6 +573,7 @@ async fn exchange(left: &Terminal, right: &Terminal, address: String, credential
     // Drop the route and establish a new connection before retrying.
     configure_mail(&left.endpoint, Vec::new()).await.unwrap();
     right.peers(&b, 0).await;
+    assert!(status().await.unwrap().mail.unwrap().connected.is_empty());
     configure_connections(&left.endpoint, vec![(address, credential)])
         .await
         .unwrap();

@@ -1,5 +1,6 @@
 import { useCallback, useMemo, useState } from 'react'
 import {
+  agentHome,
   gitSource,
   listAgents,
   isTauri,
@@ -123,6 +124,7 @@ export function Workbench({ platform, windowControls }: WorkbenchProps) {
       engines={isTauri() ? engineConnections : undefined}
       mail={isTauri() ? engineMail : undefined}
       listAgents={isTauri() ? listAgents : undefined}
+      agentHome={isTauri() ? agentHome : undefined}
       settings={isTauri() ? appSettings : undefined}
       settingsLayers={layers}
       browser={isTauri() ? browserPages : undefined}

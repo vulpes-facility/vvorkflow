@@ -828,6 +828,7 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
               engine={engineList.data?.current ?? 'local'}
               name={currentEngineName(engineList.data)}
               list={props.listAgents}
+              home={local ? props.agentHome : undefined}
               startMail={workspace ? props.onNewTerminalWith : undefined}
               source={props.settings}
               settings={settings.data}
@@ -996,6 +997,7 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
         onOpenProject,
         onOpenWorkspace: onOpenWorkspace && action('open-workspace'),
         onOpenRecentWorkspace,
+        onManageEngines: engines && action('engines'),
         onNewProject: onNewProject && action('new-project'),
         onNewTerminal: props.onNewTerminal && action('new-terminal'),
         associations,

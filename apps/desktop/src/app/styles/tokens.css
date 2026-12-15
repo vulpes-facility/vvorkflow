@@ -175,6 +175,7 @@
 }
 
 /* Light theme */
+.theme-preview-light,
 :root {
   color-scheme: light;
 

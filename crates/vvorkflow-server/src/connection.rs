@@ -348,7 +348,7 @@ where
         return;
     }
     if access {
-        crate::access::serve(socket, &shared.access).await;
+        crate::access::serve(socket, &shared.access, &shared.mail).await;
         return;
     }
     if mailbox {

@@ -110,3 +110,4 @@ export {
   type PairTarget,
   type PairPrompt,
 } from './access'
+export { agentHome } from './agent-home'

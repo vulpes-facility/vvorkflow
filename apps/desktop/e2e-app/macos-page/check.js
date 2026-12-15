@@ -103,6 +103,14 @@ async function page() {
 // Exercise the app permissions without opening a listener or trusting a peer.
 async function checkAccess() {
   await invoke('local_access', { action: { action: 'read' } })
+  const inventory = await invoke('agent_home')
+  if (!Array.isArray(inventory.files) || inventory.plugins.length !== 3)
+    throw new Error('Missing local agent inventory')
+  const denied = await invoke('read_agent_instruction', {
+    label: '~/private.txt',
+  }).catch(String)
+  if (!String(denied).includes('instruction file is unavailable'))
+    throw new Error('Unexpected instruction access result')
   await invoke('device_certificate')
   const id = 'check-access'
   const channel = window.__TAURI_INTERNALS__.transformCallback(() => {}, true)

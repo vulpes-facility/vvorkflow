@@ -27,6 +27,10 @@ test('the local worktree folder can be selected and reset', async ({
     '/iframe.html?id=screens-workbench--linked-worktree&viewMode=story&globals=a11y.manual:!true',
   )
   await page.getByRole('button', { name: 'Settings', exact: true }).click()
+  await page
+    .getByRole('navigation', { name: 'Settings categories' })
+    .getByRole('button', { name: 'Source Control' })
+    .click()
   const group = page.getByRole('group', { name: 'Git worktrees' })
   await group.getByRole('button', { name: 'Choose folder…' }).click()
   await expect(group).toContainText('/code/linked')
