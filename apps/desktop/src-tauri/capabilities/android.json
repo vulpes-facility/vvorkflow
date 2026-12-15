@@ -1,0 +1,13 @@
+{
+  "$schema": "../gen/schemas/mobile-schema.json",
+  "identifier": "android",
+  "description": "The bundled Android view pairs a PC and uses its workspace connection.",
+  "platforms": ["android"],
+  "webviews": ["main"],
+  "permissions": [
+    "core:app:allow-register-listener", "core:app:allow-remove-listener",
+    "allow-pc-list", "allow-pc-pair", "allow-pc-decide", "allow-pc-connect",
+    "allow-pc-disconnect", "allow-pc-forget", "allow-pc-resume",
+    "allow-request", "allow-stream", "allow-ack"
+  ]
+}

@@ -1,7 +1,7 @@
 //! The listener of the media on `127.0.0.1`, for a webview that plays no
 //! video from the scheme `vvfile` (`docs/architecture.md`, "Files",
 //! "Ranges", rule 7): WebKitGTK, whose media player reads no custom scheme.
-//! It gives the same answers as the scheme, from [`crate::media::answer`],
+//! It gives the same answers as the scheme, from [`super::media::answer`],
 //! over HTTP/1.1, and only to a URL with the secret of this start of the app
 //! as its path.
 
@@ -73,8 +73,8 @@ where
         return;
     };
     let answer = match request_of(&head, secret) {
-        Ok(request) => crate::media::answer(&request, read).await,
-        Err(status) => crate::media::status(status),
+        Ok(request) => super::media::answer(&request, read).await,
+        Err(status) => super::media::status(status),
     };
     let _ = stream.write_all(&encode(answer)).await;
     let _ = stream.shutdown().await;

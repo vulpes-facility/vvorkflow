@@ -27,10 +27,10 @@ pub(crate) async fn read_document(
         length: MAX_RANGE,
         revision: None,
     };
-    let engine = window.state::<crate::Workbenches>().router(window.label());
+    let engine = window.state::<super::Workbenches>().router(window.label());
     let mut data = Vec::new();
     loop {
-        let part = crate::read_range(engine.clone(), read.clone())
+        let part = super::read_range(engine.clone(), read.clone())
             .await
             .map_err(|error| error.message)?;
         if part.size > LIMIT {

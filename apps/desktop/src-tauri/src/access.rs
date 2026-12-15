@@ -1,6 +1,6 @@
 //! Pairing stays in the native app. The UI sees the comparison code, never
 //! a device key. One pending operation is tied to one view and attempt ID.
-use crate::engines::Engines;
+use super::engines::Engines;
 use serde::Deserialize;
 use std::sync::Mutex;
 use tauri::{AppHandle, Emitter, Manager, State, Window, ipc::Channel};
@@ -19,7 +19,7 @@ pub fn changed(app: &AppHandle) {
 }
 
 pub async fn control(app: &AppHandle, action: Action) -> Result<access::State, String> {
-    let engine = app.state::<crate::EngineState>();
+    let engine = app.state::<super::EngineState>();
     let router = engine
         .inner()
         .as_ref()
@@ -42,9 +42,9 @@ pub async fn control(app: &AppHandle, action: Action) -> Result<access::State, S
 pub async fn require_enabled(app: &AppHandle) -> Result<(), vvorkflow_protocol::EngineError> {
     let state = control(app, Action::Read)
         .await
-        .map_err(crate::browser_error)?;
+        .map_err(super::browser_error)?;
     if !state.peers || state.address.is_none() {
-        return Err(crate::browser_error(
+        return Err(super::browser_error(
             "Turn on remote connections on this device first.".into(),
         ));
     }
@@ -58,9 +58,9 @@ pub async fn local_access(app: AppHandle, action: Action) -> Result<access::Stat
     }
     let engines = app.state::<Engines>();
     let _change = engines.change.lock().await;
-    let views = app.state::<crate::Workbenches>();
+    let views = app.state::<super::Workbenches>();
     if let Action::Forget { id } = &action
-        && views.in_use(&format!("{}{id}", crate::engines::PEER))
+        && views.in_use(&format!("{}{id}", super::engines::PEER))
     {
         return Err("Switch the windows that use this device to another engine first.".into());
     }
@@ -72,7 +72,7 @@ pub async fn local_access(app: AppHandle, action: Action) -> Result<access::Stat
             engines.select(None).map_err(|e| e.message)?;
         }
     }
-    crate::sync_mail(app.clone()).await;
+    super::sync_mail(app.clone()).await;
     changed(&app);
     Ok(state)
 }

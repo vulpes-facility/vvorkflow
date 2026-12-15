@@ -1,6 +1,6 @@
 //! A workbench owns its router, byte acknowledgments, workspace lease and
 //! media listener. Local routers share the daemon, never their stream sinks.
-use crate::{
+use super::{
     EngineState, MAIN_WEBVIEW, access, browser_error, engine_client, engines::Engines,
     media_listener, read_range,
 };

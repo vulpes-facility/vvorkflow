@@ -6,7 +6,7 @@ use tauri::State;
 use tauri_plugin_opener::{open_path, reveal_item_in_dir};
 use vvorkflow_protocol::{EngineError, EntryKind, ErrorCode, Request, ResolveEntry, ResolvedEntry};
 
-use crate::Workbenches;
+use super::Workbenches;
 
 #[derive(serde::Deserialize)]
 #[serde(rename_all = "camelCase")]

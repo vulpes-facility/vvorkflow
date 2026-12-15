@@ -3,6 +3,13 @@ fn main() {
     // capability file allows it (`allow-<command>`), as the plugin commands.
     tauri_build::try_build(tauri_build::Attributes::new().app_manifest(
         tauri_build::AppManifest::new().commands(&[
+            "pc_list",
+            "pc_pair",
+            "pc_decide",
+            "pc_connect",
+            "pc_disconnect",
+            "pc_forget",
+            "pc_resume",
             "request",
             "stream",
             "media_base",
