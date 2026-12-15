@@ -5,7 +5,7 @@ mod activity;
 mod cli;
 mod codex;
 pub(crate) mod peers;
-pub use cli::cli;
+pub use cli::{cli, status_line};
 
 use std::collections::{HashMap, VecDeque};
 use std::sync::{Arc, Mutex};
@@ -31,6 +31,11 @@ const MAX_SENT: usize = 1024;
 #[derive(Serialize, Deserialize)]
 enum Request {
     Configure(Vec<peers::Destination>),
+    ClaudeUsage {
+        session: String,
+        key: Uuid,
+        report: crate::agent_tools::usage::ClaudeReport,
+    },
     Join {
         session: String,
         key: Uuid,
@@ -90,6 +95,7 @@ enum Response {
     Notice,
     Ended,
     Queue(Uuid),
+    Withdraw(Uuid),
     Error(String),
 }
 
@@ -435,20 +441,22 @@ async fn events<S: AsyncRead + AsyncWrite + Unpin>(
     let mut delivered = None;
     loop {
         let signal = *rx.borrow_and_update();
-        if let Some(batch) = signal.batch
-            && delivered != Some(batch)
-        {
-            let reply = match (owner, signal.thread) {
-                (false, _) => Some(Response::Notice),
-                (true, Some(thread)) if !signal.via_hook => Some(Response::Queue(thread)),
+        let wanted = signal
+            .batch
+            .filter(|_| !owner || (signal.thread.is_some() && !signal.via_hook));
+        if wanted != delivered {
+            let reply = match (owner, signal.thread, wanted) {
+                (false, _, Some(_)) => Some(Response::Notice),
+                (true, Some(thread), Some(_)) => Some(Response::Queue(thread)),
+                (true, Some(thread), None) => Some(Response::Withdraw(thread)),
                 _ => None,
             };
-            if let Some(reply) = reply {
-                if !write(ws, reply).await {
-                    return;
-                }
-                delivered = Some(batch);
+            if let Some(reply) = reply
+                && !write(ws, reply).await
+            {
+                return;
             }
+            delivered = wanted;
         }
         tokio::select! {
             _ = ws.next() => return,
@@ -485,6 +493,20 @@ pub(crate) async fn serve<S: AsyncRead + AsyncWrite + Unpin>(
         shared.mail.peers.discover().await;
     }
     let answer = match request {
+        Request::ClaudeUsage {
+            session,
+            key,
+            report,
+        } => {
+            if shared.engine.sessions().get(&session).is_ok_and(|s| {
+                s.admits_mailbox(key) && s.info().workspace.is_some_and(|name| !name.is_empty())
+            }) {
+                shared.usage.report(report);
+                Ok(Answer::Once(Value::Null))
+            } else {
+                Err("Start in an active workspace terminal.")
+            }
+        }
         Request::Configure(destinations) => {
             shared.mail.configure(destinations);
             Ok(Answer::Once(Value::Null))

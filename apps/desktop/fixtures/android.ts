@@ -29,7 +29,7 @@ export function phoneIPC(saved: boolean, readOnly: boolean) {
         : []
     if (command === 'pc_connect' || command === 'pc_resume')
       return {
-        protocol: 11,
+        protocol: 12,
         root: '/home/alex/projects',
         permissions: readOnly
           ? ['files.read']

@@ -7,7 +7,7 @@ import { protocol } from './protocol.gen.ts'
 const types = protocol.shape
 
 /** The protocol version of this client, which `hello` sends to the engine. */
-export const PROTOCOL_VERSION = 11
+export const PROTOCOL_VERSION = 12
 
 /**
  * The params and the value of each method of the engine. The generator types
@@ -54,6 +54,10 @@ export const methods = {
   'mail.read': {
     params: types.read_mail,
     result: types.mail_snapshot,
+  },
+  'agent.usage': {
+    params: types.read_agent_usage,
+    result: types.agent_usage,
   },
   'agent.list': {
     params: types.list_agents,
@@ -822,6 +826,12 @@ export function readMail(workspace: string) {
 /** Locate installed programs on the connected engine without running them. */
 export function listAgents() {
   return request('agent.list', {})
+}
+
+export function readAgentUsage(
+  agent: z.input<typeof types.read_agent_usage>['agent'],
+) {
+  return request('agent.usage', { agent })
 }
 
 /** Lists the terminal sessions of the engine, in the order of their start. */

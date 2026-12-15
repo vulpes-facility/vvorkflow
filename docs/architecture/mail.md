@@ -30,13 +30,20 @@
    Each notice MUST contain only `vvorkflow: new mail.`
    The skill or the launch instructions explain how to handle mail.
    Codex can defer a queued notice until the active turn ends.
+   The registration process uses the local Codex app server to keep at most one pending notice per run.
+   It remembers the thread, client message ID and submission ID in memory.
+   When the last acknowledgment empties the inbox or the registration ends, it checks that the queued input still matches all IDs and the original notice before it requests removal.
+   It MUST leave edited input and other submissions alone, even if they contain the same text.
+   It MUST NOT send queue contents to the engine or write them to a log.
+   Older Codex versions without the experimental queue API use `codex queue`.
+   They cannot withdraw pending notices.
    The recipient reads at most eight messages at a time and explicitly acknowledges each handled ID.
    The launcher MUST NOT type into the PTY or forward a message body as a user prompt.
 6. With `msg run`, Claude Code gets a temporary plugin with the monitor and the mail skill.
    Codex gets a local stdio MCP server for this run.
    Its first `list` call binds the thread ID from the tool metadata.
    Other threads cannot take the registration.
-   The launcher uses `codex queue` without resuming a closed thread.
+   The launcher and the plugin use the same queue rules and never resume a closed thread.
    Antigravity runs a single background `msg wait` and must arm it again after it drains the inbox.
    On Unix the launcher adds a temporary folder to the Antigravity workspace for this run only.
    The folder contains a copy of the CLI and named pipes for commands and waits.
@@ -59,7 +66,8 @@
    The engine MUST verify that the last acknowledgment emptied this inbox in the same turn before it accepts another wait.\
    The CLI MUST NOT forward the prompt, command, output or assistant reply to the engine.\
    `Stop` and `Interrupt` cancel the wait.\
-   If no wait is available, or if the turn ends before the agent opens the notified inbox, the registration process uses `codex queue`.\
+   A batch that arrives between the final acknowledgment and the next wait goes to that wait.\
+   If the turn ends with unread mail or no hook can receive it, the registration process queues a notice.\
    An opened batch MUST NOT trigger a second notice when the turn ends.\
    The `SessionEnd` hooks of Claude Code and Codex remove their registrations.\
    Antigravity passes its conversation ID to CLI commands and starts a background wait from the startup instructions.\

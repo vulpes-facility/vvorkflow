@@ -130,3 +130,51 @@ test('only a plugin action starts its dedicated installation terminal', async ({
   await page.getByRole('button', { name: 'Save', exact: true }).click()
   await expect(update).toHaveCount(0)
 })
+
+test('limits show local resets and accept a Claude status event without launching an agent', async ({
+  page,
+}) => {
+  const codex = page.getByRole('region', { name: 'Codex usage', exact: true })
+  const claude = page.getByRole('region', {
+    name: 'Claude Code usage',
+    exact: true,
+  })
+  await expect(codex).toContainText('62% left')
+  await expect(codex).toContainText('88% left')
+  await expect(codex.locator('time')).toHaveCount(2)
+  await expect(codex.locator('time').first()).toHaveAttribute('datetime', /Z$/)
+  await codex.locator('summary').click()
+  await expect(codex.getByText(/Lifetime tokens/)).toBeVisible()
+  await expect(claude).toContainText('Usage unavailable')
+  await claude.locator('summary').click()
+  await expect(claude.getByText(/usage claude/)).toBeVisible()
+  await page.evaluate(() =>
+    window.dispatchEvent(new Event('example-status-line')),
+  )
+  await expect(claude).toContainText('76.5% left')
+  await expect(claude).toContainText('Session cost')
+  await expect(claude).not.toContainText('Usage unavailable')
+  await page
+    .getByRole('button', { name: 'Refresh agent paths and usage' })
+    .click()
+  expect(await page.evaluate(() => window.startedProfiles ?? [])).toEqual([])
+})
+
+test('a stale Antigravity balance retains model groups and a real zero', async ({
+  page,
+}) => {
+  await page.goto(
+    '/iframe.html?id=screens-workbench--agents-usage&viewMode=story&globals=a11y.manual:!true',
+  )
+  await page.getByRole('tab', { name: 'Agents' }).click()
+  const quotas = page.getByRole('region', { name: 'Antigravity usage' })
+  await expect(quotas).toContainText('Stale')
+  await expect(quotas.getByText('Gemini Models')).toHaveCount(1)
+  await expect(quotas.getByText('0% left', { exact: true })).toBeVisible()
+  await expect(quotas).not.toContainText('Usage unavailable')
+  await expect(quotas.locator('time')).toHaveCount(2)
+  const sidebar = page.locator('[data-region="side-bar"]')
+  expect(await sidebar.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(
+    true,
+  )
+})

@@ -10,6 +10,7 @@ import {
 } from '../../fixtures/repositories'
 import { fileRepositories, sampleFiles } from '../../fixtures/files'
 import { sampleEngines, sampleEngineList } from '../../fixtures/engines'
+import { sampleUsage } from '../../fixtures/agent-usage'
 import { sampleMail } from '../../fixtures/mail'
 import { sampleGit } from '../../fixtures/git'
 import { sampleSettings } from '../../fixtures/settings'
@@ -386,6 +387,7 @@ export const Agents: Story = {
       }),
       read: async (label) => '# User instructions for ' + label,
     },
+    agentUsage: sampleUsage(),
     listAgents: async () => [
       { command: 'claude', path: '/usr/local/bin/claude' },
       {
@@ -400,6 +402,17 @@ export const Agents: Story = {
 export const AgentsLight: Story = {
   ...Agents,
   globals: { colorScheme: 'light' },
+}
+export const AgentsUsage: Story = {
+  ...Agents,
+  args: {
+    ...Agents.args,
+    listAgents: async () => [
+      { command: 'claude', path: '/usr/local/bin/claude' },
+      { command: 'codex', path: '/Users/dev/.local/bin/codex' },
+      { command: 'agy', path: '/Users/dev/.local/bin/agy' },
+    ],
+  },
 }
 export const Mail: Story = {
   ...Files,

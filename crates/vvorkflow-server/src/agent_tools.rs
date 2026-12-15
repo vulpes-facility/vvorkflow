@@ -1,6 +1,8 @@
 //! The desktop and the installer share this inventory. It is never exposed
 //! through a remote engine request or the workspace file API.
+pub(crate) mod codex;
 mod plugin;
+pub(crate) mod usage;
 pub use plugin::{Plugin, install};
 
 use cap_std::{ambient_authority, fs::Dir};
@@ -8,6 +10,42 @@ use std::{
     io::Read,
     path::{Path, PathBuf},
 };
+
+// Resolve an installed program again. Neither a peer nor a workspace
+// setting may select the executable for a background operation.
+pub(crate) fn program(command: &str) -> Option<PathBuf> {
+    vvorkflow_engine::detected_agents()
+        .into_iter()
+        .find(|agent| agent.command == command)?
+        .path
+        .map(PathBuf::from)
+}
+
+pub(crate) fn background(path: &Path) -> tokio::process::Command {
+    let mut child = tokio::process::Command::new(path);
+    #[cfg(windows)]
+    child.creation_flags(windows_sys::Win32::System::Threading::CREATE_NO_WINDOW);
+    if let Some(home) = dirs::home_dir() {
+        child.current_dir(home);
+    }
+    for key in [
+        "VVORKFLOW_MAILBOX_KEY",
+        "VVORKFLOW_AGENT_TOKEN",
+        "VVORKFLOW_TOKEN",
+        "VVORKFLOW_MAIL_PIPE",
+        "VVORKFLOW_ACCESS",
+        "VVORKFLOW_CLI",
+        "VVORKFLOW_SESSION",
+        "VVORKFLOW_CODEX_TURN",
+    ] {
+        child.env_remove(key);
+    }
+    child
+        .kill_on_drop(true)
+        .stdin(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null());
+    child
+}
 
 #[derive(serde::Serialize)]
 pub struct Inventory {

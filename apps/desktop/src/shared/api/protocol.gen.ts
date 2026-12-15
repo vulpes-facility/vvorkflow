@@ -22,6 +22,53 @@ export const protocol = z.object({
       .optional(),
     path: z.union([z.string(), z.null()]).optional(),
   }),
+  agent_usage: z
+    .object({
+      agent: z.enum(['claude', 'codex', 'agy']),
+      details: z
+        .union([
+          z.object({
+            lifetimeTokens: z
+              .union([z.number().int().gte(0), z.null()])
+              .optional(),
+            sessionCostMicrosUsd: z
+              .union([z.number().int().gte(0), z.null()])
+              .optional(),
+            sessionInputTokens: z
+              .union([z.number().int().gte(0), z.null()])
+              .optional(),
+            sessionOutputTokens: z
+              .union([z.number().int().gte(0), z.null()])
+              .optional(),
+          }),
+          z.null(),
+        ])
+        .optional(),
+      stale: z.boolean(),
+      updatedAt: z
+        .union([z.number().int().gte(1).lte(253402300799), z.null()])
+        .optional(),
+      windows: z
+        .array(
+          z.object({
+            group: z.union([z.string(), z.null()]).optional(),
+            period: z.string(),
+            remainingBps: z
+              .number()
+              .int()
+              .gte(0)
+              .lte(10000)
+              .describe('A value of 10000 means the full allowance remains.'),
+            resetsAt: z
+              .union([z.number().int().gte(1).lte(253402300799), z.null()])
+              .optional(),
+          }),
+        )
+        .max(128),
+    })
+    .describe(
+      'Times are UTC seconds. Only the client converts them to local time.',
+    ),
   attribution: z.object({
     author: z.string(),
     branch: z.string(),
@@ -268,6 +315,14 @@ export const protocol = z.object({
           })
           .describe(
             'Invalidate the last mail snapshot. No private data on the stream.',
+          ),
+        z
+          .object({
+            event: z.literal('agent.usageChanged'),
+            params: z.object({ agent: z.enum(['claude', 'codex', 'agy']) }),
+          })
+          .describe(
+            'The last status line report changed. Carry no account data.',
           ),
         z
           .object({
@@ -588,6 +643,7 @@ export const protocol = z.object({
         .describe('The absolute path, which `folder.open` takes.'),
     })
     .describe('A folder directly in the projects root.'),
+  read_agent_usage: z.object({ agent: z.enum(['claude', 'codex', 'agy']) }),
   read_file: z
     .object({
       path: z
@@ -1109,6 +1165,14 @@ export const protocol = z.object({
             params: z.record(z.string(), z.any()),
           })
           .describe('Locate supported agent programs without starting them.'),
+        z
+          .object({
+            method: z.literal('agent.usage'),
+            params: z.object({ agent: z.enum(['claude', 'codex', 'agy']) }),
+          })
+          .describe(
+            "Read the provider's allowance on this engine, without starting a turn.",
+          ),
         z
           .object({
             method: z.literal('mail.read'),

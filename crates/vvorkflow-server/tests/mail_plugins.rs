@@ -27,9 +27,13 @@ fn execute(mut command: Command, args: &[&str], input: Option<Value>) -> Value {
         .stderr(Stdio::piped())
         .spawn()
         .unwrap();
-    if let Some(value) = input {
-        write!(child.stdin.take().unwrap(), "{value}").unwrap();
-    }
+    // A host can keep its copy of the input pipe while waiting for
+    // an asynchronous hook. The complete JSON object is the boundary.
+    let _held_input = input.and_then(|value| {
+        let mut stdin = child.stdin.take().unwrap();
+        write!(stdin, "{value}").unwrap();
+        (value["hook_event_name"] == "PostToolUse").then_some(stdin)
+    });
     // A background registration must release the hook's output pipes
     // while it is still alive. Bound the wait for EOF as well as exit.
     let (tx, rx) = std::sync::mpsc::channel();
@@ -627,4 +631,54 @@ async fn exchange(left: &Terminal, right: &Terminal, address: String, credential
     );
     left.hook(&a, "SessionEnd");
     right.hook(&c, "SessionEnd");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn status_line_keeps_stdin_and_updates_only_the_authenticated_engine() {
+    use vvorkflow_protocol::{MailAgent, ReadAgentUsage};
+    let terminal = Terminal::new("status-line", None).await;
+    let client = EngineClient::new(terminal.endpoint.clone(), || {
+        panic!("engine already running")
+    });
+    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+    client.stream(move |bytes| {
+        let _ = tx.send(bytes);
+    });
+    let read = || {
+        client.request(Request::ReadAgentUsage(ReadAgentUsage {
+            agent: MailAgent::Claude,
+        }))
+    };
+    assert_eq!(read().await.unwrap()["updatedAt"], Value::Null);
+    let report = json!({"session_id":"private","workspace":{"current_dir":"private"},
+        "rate_limits":{"five_hour":{"used_percentage":47,"resets_at":1893456000}}});
+    for authorized in [false, true] {
+        let mut process = terminal.command(env!("CARGO_BIN_EXE_vvorkflow-server"));
+        if !authorized {
+            process.env("VVORKFLOW_MAILBOX_KEY", Uuid::new_v4().to_string());
+        }
+        assert_eq!(
+            execute(
+                process,
+                &["usage", "claude", "--passthrough"],
+                Some(report.clone())
+            ),
+            report
+        );
+        if !authorized {
+            assert_eq!(read().await.unwrap()["updatedAt"], Value::Null);
+        }
+    }
+    let event = tokio::time::timeout(Duration::from_secs(3), rx.recv())
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        serde_json::from_slice::<Value>(&event).unwrap(),
+        json!({"event":"agent.usageChanged","params":{"agent":"claude"}})
+    );
+    client.ack(event.len());
+    let snapshot = read().await.unwrap();
+    assert_eq!(snapshot["windows"][0]["remainingBps"], 5300);
+    assert!(!snapshot.to_string().contains("private"));
 }
