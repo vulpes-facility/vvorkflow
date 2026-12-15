@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.8.0](https://github.com/vulpes-facility/vvorkflow/compare/v0.7.0...v0.8.0) (2026-12-15)
+
+
+### Features
+
+* add workspace mail, Git history and editor navigation ([#93](https://github.com/vulpes-facility/vvorkflow/issues/93)) ([29fd6f4](https://github.com/vulpes-facility/vvorkflow/commit/29fd6f413efa2fe51b4acc7e339d3b8fa0a8fc58))
+
 ## [0.7.0](https://github.com/vulpes-facility/vvorkflow/compare/v0.6.0...v0.7.0) (2026-12-14)
 
 
