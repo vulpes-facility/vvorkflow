@@ -223,6 +223,13 @@ impl Manager {
                         None => None,
                     };
                     write(self.file.as_ref().unwrap(), &next)?;
+                    // End each grant through the connection's own cleanup path.
+                    // A normal engine shutdown instead drains the admin reply.
+                    if let Some(previous) = direct.take() {
+                        let trust = previous.trust.clone();
+                        drop(previous);
+                        *trust.lock().unwrap() = Trust::default();
+                    }
                     *direct = listener;
                     self.generation = Uuid::new_v4();
                     self.problem = None;

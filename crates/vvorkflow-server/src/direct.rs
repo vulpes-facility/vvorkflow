@@ -277,14 +277,6 @@ pub(crate) struct Incoming {
 
 impl Incoming {
     pub(crate) async fn serve(self, shared: Arc<crate::connection::Shared>, client: crate::Client) {
-        let mut closed = self.closed.clone();
-        tokio::select! {
-            biased;
-            _=closed.changed()=>{},
-            ()=self.route(shared,client)=>{}
-        }
-    }
-    async fn route(self, shared: Arc<crate::connection::Shared>, client: crate::Client) {
         let mut byte = [0];
         if !matches!(
             tokio::time::timeout(shared.hello, self.stream.peek(&mut byte)).await,
@@ -314,6 +306,9 @@ impl Incoming {
         // Recheck the current grant after the handshake, including resumed TLS.
         let origin = {
             let trust = self.trust.lock().unwrap();
+            if self.closed.has_changed().is_err() {
+                return;
+            }
             let Some(grant) = trust.grants.get(leaf) else {
                 return;
             };
