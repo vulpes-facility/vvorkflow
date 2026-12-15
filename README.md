@@ -80,6 +80,23 @@ To open only the web UI in a browser, run `pnpm --filter @vvorkflow/desktop dev:
 
 ## Send messages between agents
 
+### Install the optional agent skill
+
+The [vvorkflow-mail skill](skills/vvorkflow-mail/SKILL.md) teaches Claude Code, Codex and Antigravity how to use workspace mail.\
+It does not install vvorkflow, start an agent or register a mailbox.
+
+After the skill is on the default branch, run this command from the project where you want to use it.
+
+```sh
+npx skills add vulpes-facility/vvorkflow --skill vvorkflow-mail -a claude-code codex antigravity
+```
+
+To install from a local checkout, replace `vulpes-facility/vvorkflow` with the absolute path of the checkout.\
+In a project that requires pnpm, use `pnpm dlx skills add` with the same arguments.\
+You can select a single agent with `-a`.
+
+### Start a registered run
+
 Open a new terminal for each agent in the same workspace on the same engine.
 Run one of these commands in each terminal.
 The matching program must be on the shell's PATH.
