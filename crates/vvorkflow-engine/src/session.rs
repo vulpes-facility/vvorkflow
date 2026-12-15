@@ -670,6 +670,8 @@ impl Sessions {
             command.env("VVORKFLOW_CLI", cli);
             command.env("VVORKFLOW_SESSION", &id);
             command.env("VVORKFLOW_MAILBOX_KEY", mailbox_key.to_string());
+            // Updated plugins must leave terminals from older engines on queue delivery.
+            command.env("VVORKFLOW_CODEX_TURN", "1");
         }
         if let Some((name, value)) = crate::locale::shell_locale() {
             command.env(name, value);

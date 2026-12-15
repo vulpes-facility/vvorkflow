@@ -124,9 +124,13 @@ agy plugin install "$PWD/plugins/vvorkflow-mail"
 ```
 
 Review the hooks before enabling them.\
-For Codex, use version 1.1.2 or later of the mail plugin.\
-In `/hooks`, review the `SessionStart` and `SessionEnd` commands from `vvorkflow-mail@vvorkflow`.\
-Both commands MUST run the bundled CLI with `msg hook codex` only when the terminal provides the CLI and mailbox key.\
+For mail during a Codex turn, use version 1.2.0 or later of the mail plugin and a new terminal from the updated engine.\
+In `/hooks`, review `SessionStart`, `UserPromptSubmit`, `PostToolUse`, `Stop`, `Interrupt` and `SessionEnd` from `vvorkflow-mail@vvorkflow`.\
+Each command MUST run the bundled CLI with `msg hook codex` only when the terminal provides the CLI and mailbox key.\
+The four turn hooks also require `VVORKFLOW_CODEX_TURN=1`, which the engine sets in new workspace terminals.\
+Codex can receive the notice after the current model request and tool calls finish.\
+Run `msg ack` with its normal output so the plugin can wait again in the same turn.\
+Older terminals and the `msg run codex` launcher use queued notices, which can wait for the turn to end.\
 Codex uses a PowerShell hook on Windows and a shell script on macOS and Linux.\
 Open a new vvorkflow workspace terminal for each agent and run `claude`, `codex` or `agy`.\
 The plugin uses the bundled CLI, with no MCP server.\
