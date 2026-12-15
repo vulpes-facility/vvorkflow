@@ -194,6 +194,11 @@ The installer first checks the source, plugin path and version in a temporary pr
 If the listing is missing, the version is too old or a different repository uses the name `vulpes`, keep your existing plugin.\
 You can use the [CLI launcher](#start-a-registered-run) while the plugin is unavailable.
 
+Codex installs only `vvorkflow-mail@vulpes`.\
+If your local organization catalog predates this entry, the installer stops before changing your current plugin.\
+Review the source in Codex before refreshing the catalog.\
+The command `codex plugin marketplace upgrade vulpes` can also update other plugins from that marketplace.
+
 When switching from `vvorkflow-mail@vvorkflow`, the installer disables the previous plugin before it installs `vvorkflow-mail@vulpes`.\
 It removes the previous plugin only after the agent reports one working version.\
 If installation fails, check the terminal for the result of the recovery.\

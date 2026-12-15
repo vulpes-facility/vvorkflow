@@ -29,6 +29,10 @@ case "$*" in
     else echo '{"marketplaces":[]}'; fi ;;
   "plugin marketplace add vulpes-facility/claude-plugins") : > "$CODEX_HOME/market" ;;
   "plugin list --marketplace vulpes --available --json")
+    if test "$HOME" = "$REAL_USER" && test "$CASE" = stale; then
+      echo '{"installed":[],"available":[]}'
+      exit 0
+    fi
     echo '{"installed":[],"available":[{"name":"vvorkflow-mail","marketplaceName":"vulpes","pluginId":"vvorkflow-mail@vulpes","source":{"source":"git-subdir","url":"https://github.com/vulpes-facility/vvorkflow.git","path":"plugins/vvorkflow-mail"}}]}' ;;
   "plugin list --json")
     printf '{"installed":['
@@ -67,7 +71,15 @@ fn codex_switches_only_after_a_verified_install_and_restores_after_failure() {
         "../../../plugins/vvorkflow-mail/.codex-plugin/plugin.json"
     ))
     .unwrap();
-    for case in ["collision", "old", "fail", "partial", "ok"] {
+    for case in [
+        "collision",
+        "old",
+        "fail",
+        "partial",
+        "ok",
+        "configured",
+        "stale",
+    ] {
         let dir = tempfile::tempdir().unwrap();
         let home = dir.path();
         let codex = home.join(".codex");
@@ -82,6 +94,9 @@ fn codex_switches_only_after_a_verified_install_and_restores_after_failure() {
         fs::write(old.join("skills/vvorkflow-mail/SKILL.md"), "original").unwrap();
         let config = codex.join("config.toml");
         fs::write(&config, CONFIG).unwrap();
+        if matches!(case, "configured" | "stale") {
+            fs::write(codex.join("market"), "").unwrap();
+        }
         let program = home.join("codex");
         fs::write(&program, CODEX).unwrap();
         fs::set_permissions(&program, fs::Permissions::from_mode(0o700)).unwrap();
@@ -115,12 +130,11 @@ fn codex_switches_only_after_a_verified_install_and_restores_after_failure() {
         let status = String::from_utf8_lossy(&result.stderr);
         let log = fs::read_to_string(home.join("log")).unwrap();
         let after = fs::read_to_string(&config).unwrap();
-        assert_eq!(
-            result.status.success(),
-            case == "ok",
-            "{case}: {status} / {log}"
-        );
-        if case == "ok" {
+        // A marketplace upgrade also reinstalls vwiki and any other plugins.
+        assert!(!log.contains("plugin marketplace upgrade"), "{case}: {log}");
+        let success = matches!(case, "ok" | "configured");
+        assert_eq!(result.status.success(), success, "{case}: {status} / {log}");
+        if success {
             let prefix = CONFIG.split("[plugins.\"vvorkflow-mail").next().unwrap();
             assert_eq!(after, format!("{prefix}{NEW}"));
             assert!(log.contains("plugin remove vvorkflow-mail@vvorkflow"));
@@ -137,10 +151,10 @@ fn codex_switches_only_after_a_verified_install_and_restores_after_failure() {
                 assert!(!log.contains("plugin marketplace add"));
                 assert!(!log.contains("plugin add"));
                 assert!(
-                    status.contains(if case == "old" {
-                        "at least"
-                    } else {
-                        "different marketplace"
+                    status.contains(match case {
+                        "old" => "at least",
+                        "stale" => "local vulpes catalog",
+                        _ => "different marketplace",
                     }),
                     "{case}: {status}"
                 );

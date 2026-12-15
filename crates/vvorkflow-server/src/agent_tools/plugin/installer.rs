@@ -112,29 +112,35 @@ impl Agent<'_> {
             catalog::manifest(&folder)?;
             return self.run(&["plugin", "validate", catalog::AGY_SOURCE, "--strict"]);
         }
-        if !self.marketplace()? {
+        let configured = self.marketplace()?;
+        if !configured {
             self.run(&["plugin", "marketplace", "add", REPO])?;
-        } else {
-            let op = if self.name == "codex" {
-                "upgrade"
-            } else {
-                "update"
-            };
-            self.run(&["plugin", "marketplace", op, MARKET])?;
+        } else if self.name == "claude" {
+            self.run(&["plugin", "marketplace", "update", MARKET])?;
         }
         let markets = self.report(&["plugin", "marketplace", "list", "--json"])?;
         if !catalog::registered(self.name, &markets)? {
             return Err(CHECK.into());
         }
         if self.name == "codex" {
-            catalog::listed(&self.report(&[
+            // Codex marketplace upgrade reinstalls all configured plugins.
+            // The separate probe already checked the current public source.
+            // Use only plugin add on the verified local git-subdir entry.
+            let listing = self.report(&[
                 "plugin",
                 "list",
                 "--marketplace",
                 MARKET,
                 "--available",
                 "--json",
-            ])?)
+            ])?;
+            catalog::listed(&listing).map_err(|reason| {
+                if configured {
+                    "Cannot verify vvorkflow-mail in the local vulpes catalog. Check its source in Codex. Refreshing the entire marketplace can update other plugins.".to_string()
+                } else {
+                    reason
+                }
+            })
         } else {
             // Installed Claude plugins are absent from 'available'. Read the
             // manifest in the location the verified marketplace reports.
