@@ -74,6 +74,8 @@ struct Id {
 
 /// The things that one connection shares with the engine.
 pub(crate) struct Shared {
+    pub(crate) runtime: std::path::PathBuf,
+    pub(crate) mail: crate::mailbox::Mail,
     pub(crate) engine: Arc<Engine>,
     /// The blocking threads of all clients.
     pub(crate) workers: Arc<Semaphore>,
@@ -254,6 +256,7 @@ where
     let config = WebSocketConfig::default()
         .max_message_size(Some(MAX_MESSAGE))
         .max_frame_size(Some(MAX_MESSAGE));
+    let mut mailbox = false;
     // A remote client shows its token in the handshake, before any message.
     #[allow(
         clippy::result_large_err,
@@ -272,12 +275,26 @@ where
             *refusal.status_mut() = StatusCode::UNAUTHORIZED;
             Err(refusal)
         }
+        Origin::Local if request.uri().path() == crate::mailbox::PATH => {
+            mailbox = true;
+            Ok(response)
+        }
         _ => Ok(response),
     };
     let handshake = tokio_tungstenite::accept_hdr_async_with_config(stream, admit, Some(config));
     let Ok(Ok(socket)) = tokio::time::timeout_at(deadline, handshake).await else {
         return;
     };
+    if mailbox {
+        crate::mailbox::serve(
+            socket,
+            &shared,
+            deadline,
+            NEXT_CLIENT.fetch_add(1, Ordering::Relaxed),
+        )
+        .await;
+        return;
+    }
     let (sink, mut source) = socket.split();
     let (send, outbox) = mpsc::channel::<Message>(64);
     let attached = Arc::new(Attached {
