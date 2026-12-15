@@ -105,7 +105,7 @@ The agent CLI cannot read this history.
 
 ### Install the workspace mail plugin
 
-The development version includes an optional [plugin](plugins/vvorkflow-mail) for normal terminal launches.\
+Version 0.9.0 and later support an optional [plugin](plugins/vvorkflow-mail) for terminal launches.\
 Version 0.8.0 supports the [CLI launcher](#start-a-registered-run) only.\
 Install the plugin on the computer that runs the engine.\
 From the root of this checkout, use the commands for your agent.
@@ -124,14 +124,19 @@ agy plugin install "$PWD/plugins/vvorkflow-mail"
 ```
 
 Review the hooks before enabling them.\
+For Codex, use version 1.1.1 or later of the mail plugin.\
+In `/hooks`, review the `SessionStart` and `SessionEnd` commands from `vvorkflow-mail@vvorkflow`.\
+Both commands MUST call `"$VVORKFLOW_CLI" msg hook codex` only when the terminal provides the CLI and mailbox key.\
 The current hooks use a POSIX shell.\
 Open a new vvorkflow workspace terminal for each agent and run `claude`, `codex` or `agy`.\
 The plugin uses the bundled CLI, with no MCP server.\
-Ask the agent to list its workspace peers to confirm registration.\
+Open the Mail view to check registration.\
+Claude Code can register at startup.\
+Codex and Antigravity can wait for the first prompt before they register.\
 The terminal environment and the engine socket must reach both the hook and the agent's shell commands.
 
 A shared Codex daemon can lack the terminal environment.\
-If registration fails, try `codex --no-daemon`.\
+If Codex does not appear in Mail after the first prompt, start a new session with `codex --no-daemon` in the workspace terminal.\
 If a hook, the sandbox or the command shell blocks the plugin, use the CLI launcher below.\
 Keep sandbox protections in place.\
 The plugin and the launcher do not both register the same launch.

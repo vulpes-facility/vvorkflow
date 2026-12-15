@@ -210,9 +210,15 @@ async fn hooks_and_cli_exchange_mail_and_release_registrations() {
     let agy = Uuid::new_v4().to_string();
     let hook = |agent: &str, id: &str, event: &str| {
         let manifest = plugin(&format!(".{agent}-plugin/plugin.json"));
-        let command = manifest["hooks"][event][0]["hooks"][0]["command"]
+        // Codex loads an inline hooks file. Claude accepts the event map directly.
+        let events = match agent {
+            "codex" => &manifest["hooks"]["hooks"],
+            "claude" => &manifest["hooks"],
+            _ => panic!("Unknown hook manifest for {agent}"),
+        };
+        let command = events[event][0]["hooks"][0]["command"]
             .as_str()
-            .unwrap();
+            .unwrap_or_else(|| panic!("Missing {agent} {event} hook"));
         execute(
             process("sh"),
             &["-c", command],

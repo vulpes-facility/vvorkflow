@@ -1225,9 +1225,13 @@ and [GitLens history navigation](https://help.gitkraken.com/gitlens/gitlens-star
 
 ### Settings and agent requirements
 
-M26 through M28 are complete on the development branch and await release.\
+Version 0.9.0 includes M26 through M28.\
 M29 and M30 have automated CLI and engine tests.\
-Manual checks with all three live harnesses and a macOS to Windows connection remain open.\
+On macOS with engine 0.9.0, Claude Code registered at startup and Antigravity registered after the first prompt.\
+With mail plugin 1.1.1, Codex 0.177.4 registered after the first prompt with `--no-daemon`.\
+The default Codex launch did not register on the same computer.\
+The three registrations ended when the respective programs exited.\
+Registration with the shared Codex daemon and a live macOS to Windows connection remain open.\
 Version 0.8.0 includes [workspace mail](#workspace-mail) through the CLI (M25).\
 It does not include the Agents tab.
 
