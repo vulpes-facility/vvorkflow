@@ -142,6 +142,7 @@ test(
     await expect(button('README.md')).toBeVisible()
     await tap('Terminal')
     await expect(page.getByRole('combobox')).toHaveValue(/\/sample$/)
+    await page.getByText(/No running terminals/).waitFor()
     await tap('Files')
     await back()
     await back()
@@ -168,7 +169,6 @@ test(
     await back()
     await expect(page.getByText('Draft')).toBeVisible()
     await tap('Terminal')
-    await tap('New terminal')
     const proof = join(pc.project, 'terminal-proof')
     async function command(line: string, expected: string) {
       await page.locator('.xterm-helper-textarea').focus()
@@ -179,6 +179,16 @@ test(
         'terminal command on the PC',
       )
     }
+    // Attach to a PC-created shell. Leaving the view preserves it. An end
+    // event from the PC must remove the row without a manual refresh.
+    await tap(/\/sample$/)
+    await command('echo "$VV_ORIGIN" > terminal-proof', 'desktop\n')
+    await back()
+    await expect(button(/\/sample$/)).toBeVisible()
+    host.stdin.write('end-desktop\n')
+    await wait('ANDROID_DESKTOP_ENDED')
+    await page.getByText(/No running terminals/).waitFor()
+    await tap('New terminal')
     await command(
       'export VV_MARK=phone; echo "$VV_MARK" > terminal-proof',
       'phone\n',

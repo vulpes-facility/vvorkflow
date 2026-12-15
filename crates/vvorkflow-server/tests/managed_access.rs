@@ -515,6 +515,50 @@ async fn android_pc_fixture() {
     std::fs::create_dir(&private).unwrap();
     let local = EngineClient::new(pc.ep.clone(), || panic!("PC engine stopped"));
     let path = |p: &Path| p.to_string_lossy().into_owned();
+    std::fs::create_dir(project.join(".vvorkflow")).unwrap();
+    std::fs::write(
+        project.join(".vvorkflow/settings.json"),
+        r#"{"terminalProfile":"vvorkflow/plugin/test-only"}"#,
+    )
+    .unwrap();
+    // The engine resolves aliases such as /tmp on macOS. Use the same
+    // keys that the desktop receives instead of the caller's spelling.
+    let workspace = local
+        .request(Request::OpenWorkspace(vvorkflow_protocol::OpenWorkspace {
+            path: path(&project),
+        }))
+        .await
+        .unwrap();
+    let repo = local
+        .request(Request::OpenFolder(vvorkflow_protocol::OpenFolder {
+            path: path(&project),
+            ..Default::default()
+        }))
+        .await
+        .unwrap();
+    // An existing shell belongs to this project, never to the multi-project
+    // workspace that also contains it.
+    let desktop = local
+        .request(Request::CreateSession(CreateSession {
+            workspace: Some(workspace["key"].as_str().unwrap().to_owned()),
+            worktree: Some(repo["worktrees"][0]["path"].as_str().unwrap().to_owned()),
+            columns: 80,
+            rows: 24,
+            profile: None,
+        }))
+        .await
+        .unwrap();
+    let session = desktop["id"].as_str().unwrap().to_owned();
+    local
+        .request(Request::WriteSession(vvorkflow_protocol::WriteSession {
+            session: session.clone(),
+            data: base64::Engine::encode(
+                &base64::engine::general_purpose::STANDARD,
+                b"export VV_ORIGIN=desktop\r",
+            ),
+        }))
+        .await
+        .unwrap();
     local
         .request(Request::WriteWorkspace(
             vvorkflow_protocol::WriteWorkspace {
@@ -562,6 +606,15 @@ async fn android_pc_fixture() {
         reply.clear();
         io::stdin().read_line(&mut reply).unwrap();
         match reply.trim() {
+            "end-desktop" => {
+                local
+                    .request(Request::KillSession(SessionRef {
+                        session: session.clone(),
+                    }))
+                    .await
+                    .unwrap();
+                println!("ANDROID_DESKTOP_ENDED");
+            }
             "pause" => {
                 pc.toggle(false).await;
                 println!("ANDROID_PAUSED");
