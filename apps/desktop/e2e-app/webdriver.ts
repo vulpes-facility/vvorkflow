@@ -160,31 +160,40 @@ export class Session {
     )
     const app = spawn(application, args, { stdio: 'ignore', env: environment })
     try {
-      await until(async () => {
-        const response = await fetch(`http://127.0.0.1:${port}/json/version`, {
-          signal: AbortSignal.timeout(2000),
-        })
-        await response.body?.cancel()
-        return response.ok
-      }, 'WebView2 listens for the driver')
-      const started = await command<{ sessionId: string }>(
-        `${driver}/session`,
-        'POST',
-        {
-          capabilities: {
-            alwaysMatch: {
-              browserName: 'webview2',
-              'ms:edgeOptions': { debuggerAddress: `127.0.0.1:${port}` },
-            },
-          },
-        },
-      )
-      return new Session(`${driver}/session/${started.sessionId}`, app)
+      return await Session.attachWebView(driver, port, app)
     } catch (error) {
       // The caller has no Session to close if the driver fails to attach.
       await closeApp(app)
       throw error
     }
+  }
+
+  /** Attach to WebView2 even if the updater started the new process. */
+  static async attachWebView(
+    driver: string,
+    port: string,
+    app?: ChildProcess,
+  ): Promise<Session> {
+    await until(async () => {
+      const response = await fetch(`http://127.0.0.1:${port}/json/version`, {
+        signal: AbortSignal.timeout(2000),
+      })
+      await response.body?.cancel()
+      return response.ok
+    }, 'WebView2 listens for the driver')
+    const started = await command<{ sessionId: string }>(
+      `${driver}/session`,
+      'POST',
+      {
+        capabilities: {
+          alwaysMatch: {
+            browserName: 'webview2',
+            'ms:edgeOptions': { debuggerAddress: `127.0.0.1:${port}` },
+          },
+        },
+      },
+    )
+    return new Session(`${driver}/session/${started.sessionId}`, app)
   }
 
   /** Closes the app. */
