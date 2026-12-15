@@ -127,8 +127,11 @@ pub(super) async fn own(name: &str, id: &str, _parent: &str) -> Result<(), Strin
             Response::Withdraw(thread) => (thread, false),
             _ => break,
         };
-        if agent == Agent::Codex && thread == native {
-            let _ = notices.update(thread, needed).await;
+        if agent != Agent::Codex
+            || thread != native
+            || !notices.handle(&mut ws, thread, needed).await
+        {
+            break;
         }
     }
     notices.close().await;

@@ -1,13 +1,13 @@
 //! A registration owns at most one Codex fallback notice. The queue is
 //! shared with the user. Never match a submission by its text alone.
-use super::NOTICE;
+use super::{NOTICE, QUEUE_TIMEOUT, Response, Socket};
 use crate::agent_tools::{
     background,
     codex::{Error, Server},
     program,
 };
 use serde_json::{Value, json};
-use std::{path::Path, process::Stdio, time::Duration};
+use std::{path::Path, process::Stdio};
 use tokio::time::timeout;
 use uuid::Uuid;
 
@@ -60,18 +60,27 @@ impl Notice {
 }
 
 impl Queue {
+    pub(super) async fn handle(&mut self, ws: &mut Socket, thread: Uuid, needed: bool) -> bool {
+        if let Err(error) = self.update(thread, needed).await {
+            eprintln!("{error}");
+        }
+        // A failed attempt still completes the handshake. The server
+        // never receives the contents of the queue or submission IDs.
+        needed || super::write(ws, Response::Settled).await
+    }
+
     pub(super) async fn close(&mut self) {
         if let Some(notice) = &self.pending {
             let _ = self.update(notice.thread, false).await;
         }
     }
 
-    pub(super) async fn update(&mut self, thread: Uuid, needed: bool) -> Result<(), &'static str> {
+    async fn update(&mut self, thread: Uuid, needed: bool) -> Result<(), &'static str> {
         if !needed && self.pending.is_none() {
             return Ok(());
         }
         let path = program("codex").ok_or("Codex is unavailable.")?;
-        timeout(Duration::from_secs(10), self.sync(&path, thread, needed))
+        timeout(QUEUE_TIMEOUT, self.sync(&path, thread, needed))
             .await
             .ok()
             .and_then(Result::ok)

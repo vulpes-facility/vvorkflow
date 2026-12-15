@@ -27,6 +27,7 @@ use crate::connection::Shared;
 pub(crate) const PATH: &str = "/mailbox/v1";
 const MAX_PENDING: usize = 64;
 const MAX_SENT: usize = 1024;
+const QUEUE_TIMEOUT: Duration = Duration::from_secs(10);
 
 #[derive(Serialize, Deserialize)]
 enum Request {
@@ -96,6 +97,8 @@ enum Response {
     Ended,
     Queue(Uuid),
     Withdraw(Uuid),
+    // The owner finished handling the preceding Withdraw on this socket.
+    Settled,
     Error(String),
 }
 
@@ -118,11 +121,26 @@ struct Receipt {
 
 // A new batch begins only on the empty-to-nonempty transition. A slow
 // listener can skip a whole drained batch without missing the next one.
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Default)]
 struct Signal {
     batch: Option<Uuid>,
     via_hook: bool,
     thread: Option<Uuid>,
+    // A slow owner can skip a whole batch. Only the latest drain needs
+    // confirmation. Replacing the sender also releases a superseded wait.
+    settled: Option<watch::Sender<()>>,
+}
+
+impl Signal {
+    fn drain(&mut self) -> Option<watch::Receiver<()>> {
+        self.batch = None;
+        if self.thread.is_none() || self.via_hook {
+            return None;
+        }
+        let (tx, rx) = watch::channel(());
+        self.settled = Some(tx);
+        Some(rx)
+    }
 }
 
 struct Member {
@@ -148,6 +166,7 @@ pub(crate) struct Mail {
 
 enum Answer {
     Once(Value),
+    Drained(watch::Receiver<()>),
     Forward(tokio::sync::oneshot::Receiver<Result<Value, &'static str>>),
     Listen(watch::Receiver<Signal>),
     Turn(tokio::sync::oneshot::Receiver<()>),
@@ -337,7 +356,11 @@ impl Mail {
                 member.pending.retain(|m| m.id != message);
                 if !was_empty && member.pending.is_empty() {
                     member.turn.drained();
-                    member.signal.send_modify(|s| s.batch = None);
+                    let mut wait = None;
+                    member.signal.send_modify(|s| wait = s.drain());
+                    if let Some(rx) = wait {
+                        return Ok(Answer::Drained(rx));
+                    }
                 }
                 json!({"remaining":member.pending.len()})
             }
@@ -431,6 +454,18 @@ async fn write<S: AsyncRead + AsyncWrite + Unpin>(
     )
 }
 
+// The owner may still be adding the notice. Allow time for both queue
+// operations and the reply. Only one withdrawal can be outstanding on
+// this private registration socket.
+async fn settled<S: AsyncRead + AsyncWrite + Unpin>(ws: &mut WebSocketStream<S>) -> bool {
+    let deadline = QUEUE_TIMEOUT * 2 + Duration::from_secs(5);
+    matches!(
+        timeout(deadline, ws.next()).await,
+        Ok(Some(Ok(Message::Text(text)))) if text.len() <= 32
+            && matches!(serde_json::from_str(&text), Ok(Response::Settled))
+    )
+}
+
 // The owner socket also relays Codex notices to the launcher. A monitor
 // instead gets a fixed signal without the thread id or any sender text.
 async fn events<S: AsyncRead + AsyncWrite + Unpin>(
@@ -440,7 +475,7 @@ async fn events<S: AsyncRead + AsyncWrite + Unpin>(
 ) {
     let mut delivered = None;
     loop {
-        let signal = *rx.borrow_and_update();
+        let signal = rx.borrow_and_update().clone();
         let wanted = signal
             .batch
             .filter(|_| !owner || (signal.thread.is_some() && !signal.via_hook));
@@ -451,12 +486,22 @@ async fn events<S: AsyncRead + AsyncWrite + Unpin>(
                 (true, Some(thread), None) => Some(Response::Withdraw(thread)),
                 _ => None,
             };
-            if let Some(reply) = reply
-                && !write(ws, reply).await
-            {
-                return;
+            if let Some(reply) = reply {
+                let withdraw = matches!(reply, Response::Withdraw(_));
+                if !write(ws, reply).await {
+                    return;
+                }
+                // A fast turn can finish and consume the notice as soon
+                // as ack returns. Wait for this owner to process Withdraw,
+                // including any earlier Queue still in flight.
+                if withdraw && !settled(ws).await {
+                    return;
+                }
             }
             delivered = wanted;
+        }
+        if owner && let Some(done) = signal.settled {
+            done.send_replace(());
         }
         tokio::select! {
             _ = ws.next() => return,
@@ -607,6 +652,12 @@ pub(crate) async fn serve<S: AsyncRead + AsyncWrite + Unpin>(
         } => shared.mail.call(access, thread, command),
     };
     match answer {
+        Ok(Answer::Drained(mut rx)) => {
+            // The message is already acknowledged. A slow or unavailable
+            // Codex process must not hold the caller indefinitely.
+            let _ = timeout(Duration::from_secs(3), rx.changed()).await;
+            write(&mut ws, Response::Data(json!({"remaining":0}))).await;
+        }
         Ok(Answer::Turn(rx)) => {
             let response = tokio::select! {
                 _ = ws.next() => return,
