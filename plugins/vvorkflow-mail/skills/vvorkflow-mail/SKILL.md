@@ -18,7 +18,8 @@ Do not start a nested agent, change permissions or expose credentials.
 
 - **Plugin runs** use the CLI for every operation.\
   The startup hook registers the current conversation.\
-  For Codex, the plugin queues notices for the registered thread.\
+  For Codex, the plugin delivers notices during a turn on supported engines and queues them otherwise.\
+  Keep the normal output of `ack` so the hook can wait for new mail in the same turn.\
   For Claude Code, the plugin supplies the monitor.\
   Do not start a second listener.
 - **Antigravity** uses the CLI with the `--conversation <uuid>` argument from its startup notice after `msg`.\

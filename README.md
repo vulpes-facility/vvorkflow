@@ -170,21 +170,14 @@ If a hook, the sandbox or the command shell blocks the plugin, use the CLI launc
 Keep sandbox protections in place.\
 The plugin and the launcher do not both register the same launch.
 
-### Install the optional agent skill
+### Workspace mail instructions
 
-The [vvorkflow-mail skill](skills/vvorkflow-mail/SKILL.md) teaches Claude Code, Codex and Antigravity how to use workspace mail.\
-It does not install vvorkflow, start an agent or register a mailbox.
-
-The plugin already includes this skill.\
-To install only the skill, run this command from the project where you want to use it.
-
-```sh
-npx skills add vulpes-facility/vvorkflow --skill vvorkflow-mail -a claude-code codex antigravity
-```
-
-To install from a local checkout, replace `vulpes-facility/vvorkflow` with the absolute path of the checkout.\
-In a project that requires pnpm, use `pnpm dlx skills add` with the same arguments.\
-You can select a single agent with `-a`.
+The [mail skill](plugins/vvorkflow-mail/skills/vvorkflow-mail/SKILL.md) is part of the plugin.\
+The CLI launcher uses the same source for its temporary Claude Code plugin.\
+Install the plugin from one marketplace only.\
+If an earlier setup also installed a separate `vvorkflow-mail` skill,
+remove that copy from the same agent and scope with its skill manager.\
+A skill alone cannot register a mailbox or deliver notices.
 
 ### Start a registered run
 
