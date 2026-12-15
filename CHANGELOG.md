@@ -3,6 +3,20 @@
 ## [0.12.0](https://github.com/vulpes-facility/vvorkflow/compare/v0.11.0...v0.12.0) (2026-12-15)
 
 
+### Upgrading from 0.11.0
+
+* Update both PCs to protocol 12 before you reconnect them.
+  In **Engines**, turn on **Remote connections** on each PC and [choose what each PC shares](https://github.com/vulpes-facility/vvorkflow/blob/v0.12.0/README.md#pair-two-computers).
+  Pairing passed between two engines on macOS and between two engines on Windows.
+  The Mac-to-Windows check with both PCs on protocol 12 is still open.
+* In **Agents**, [switch the mail plugin to the organization marketplace](https://github.com/vulpes-facility/vvorkflow/blob/v0.12.0/README.md#install-the-workspace-mail-plugin).
+  Review the hooks and start each agent in a new workspace terminal.
+  Acknowledging the last message prepares the next notice automatically in Codex.
+  Notices queued before the update can remain.
+  If you use a different marketplace named `vulpes`, check its source before switching.
+* This release includes desktop installers for macOS, Windows and Linux.
+  The [Android client](https://github.com/vulpes-facility/vvorkflow/blob/v0.12.0/README.md#android-preview) is a developer preview.
+
 ### Features
 
 * deliver workspace mail during active Codex turns ([a63b707](https://github.com/vulpes-facility/vvorkflow/commit/a63b707182b44a55514e9159b4c8209087c69e4b))
