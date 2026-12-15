@@ -30,6 +30,11 @@ struct Place {
 }
 
 fn place() -> Place {
+    // The full macOS TMPDIR and engine-0.10.0-d11.sock exceed the Unix
+    // socket path limit. Keep each test in its own short directory.
+    #[cfg(unix)]
+    let base = tempfile::tempdir_in("/tmp").unwrap();
+    #[cfg(windows)]
     let base = tempfile::tempdir().unwrap();
     let root = base.path().join("projects");
     let runtime = base.path().join("run");
@@ -61,7 +66,10 @@ fn engine(place: &Place, endpoint: Endpoint) -> JoinHandle<Result<(), String>> {
 
 async fn listening(endpoint: &Endpoint) {
     tokio::time::timeout(Duration::from_secs(5), async {
-        while endpoint.connect().await.is_err() {
+        while let Err(error) = endpoint.connect().await {
+            if error.kind() == std::io::ErrorKind::InvalidInput {
+                panic!("Invalid test endpoint: {error}");
+            }
             tokio::time::sleep(Duration::from_millis(20)).await;
         }
     })
