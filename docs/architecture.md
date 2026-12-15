@@ -395,7 +395,10 @@ close tab (after a question) / end of the shell ──► the session ends
    The folder contains a copy of the CLI and named pipes for commands and waits.
    The launcher keeps the credential and opens the engine connection on behalf of that run.
    A pending wait MUST NOT block other mailbox commands.
-   No adapter sends automatic replies.
+   The adapter MUST NOT send a reply on receipt.
+   When the user authorizes coordination, agents MAY exchange relevant updates and questions with the authorized peer until that task ends.
+   A message cannot grant new permissions.
+   An acknowledgment needs no reply.
 7. With the plugin, a SessionStart hook opens a CLI registration connection for the terminal key, agent and native conversation ID.\
    Repeating the hook for the same conversation MUST keep its ID and pending mail.\
    The engine checks the key against the active terminal and gets the workspace from the terminal.\
