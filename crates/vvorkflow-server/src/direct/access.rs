@@ -34,7 +34,9 @@ pub enum Action {
 }
 #[derive(Serialize, Deserialize)]
 pub struct State {
-    // Older engines have no connection snapshot.
+    // Older engines omit the release and the connection snapshot.
+    #[serde(default)]
+    pub version: Option<String>,
     #[serde(default)]
     pub mail: Option<MailStatus>,
     pub address: Option<String>,
@@ -301,6 +303,7 @@ impl Manager {
             .clone()
             .or_else(|| devices.as_ref().err().cloned());
         Ok(Reply::View(State {
+            version: Some(crate::ENGINE_VERSION.to_owned()),
             mail: None,
             address: direct
                 .as_ref()

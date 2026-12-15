@@ -1,6 +1,5 @@
 import { displayPath } from '../../model/display-path'
 import { Monitor, Moon, Sun } from 'lucide-react'
-import { AccessSettings } from '../engines/access-settings'
 import { SettingsBrowser } from './settings-browser'
 import { Button } from '@/shared/ui'
 import { ChoiceButton } from '../command-palette/command-palette'
@@ -41,6 +40,7 @@ const themes: { value: ColorTheme; label: string; icon: typeof Monitor }[] = [
 export function SettingsView({
   platform,
   source,
+  onManageEngines,
   profiles = [],
   defaultProfile,
   terminalApps,
@@ -48,6 +48,7 @@ export function SettingsView({
 }: {
   platform: Platform
   source: SettingsSource
+  onManageEngines?: () => void
   profiles?: string[]
   defaultProfile?: string
   terminalApps?: ExternalTerminalApp[]
@@ -321,14 +322,22 @@ export function SettingsView({
           terms: 'accessibility',
           control: toggle(readerId, 'terminalScreenReader'),
         },
-        access: source.access
+        access: onManageEngines
           ? {
-              wide: true,
-              label: 'External connections',
-              hint: 'Allow other devices to connect to this local engine. Use a private network such as Tailscale. The engine stays on while connections are allowed.',
+              label: 'Engine connections',
+              hint: 'Pair devices, allow external connections and manage permissions.',
               terms:
                 'remote access IP port certificates pairing permissions devices',
-              control: <AccessSettings access={source.access} />,
+              control: (
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={onManageEngines}
+                >
+                  Manage engines
+                </Button>
+              ),
             }
           : undefined,
         idle: {

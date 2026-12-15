@@ -813,9 +813,15 @@ app core ──WebSocket──► 127.0.0.1:7878 ══secure forwarding══�
 3. The app core keeps each token in the credential store of the system: the Keychain on macOS, the Credential Manager on Windows, and the Secret Service on Linux.\
    The web UI sends a token once, when the user adds the engine, and never gets it back.
 4. The workbench shows one engine at a time.\
-   When the user picks another engine, the window starts again on it, so that no state of the last engine stays.
+   Pairing a device MUST keep the current workbench active.\
+   When the user confirms a switch, the app checks for unsaved work before it restarts on the selected engine.
 5. The app does not start, stop, or replace a remote engine.\
    When the protocol version of a remote engine differs, the app shows the error, and the user updates the engine on that machine.
+6. The manager reads the local engine version and outgoing mail connections from the private local access endpoint when it opens or the user requests a refresh.\
+   The snapshot contains no credentials.\
+   A link is connected after authentication and the first roster exchange, even if the remote roster is empty.\
+   Older engines can omit the snapshot.\
+   The manager MUST distinguish missing status from a disconnected link.
 
 Status: done (M6): the remote engine in `crates/vvorkflow-server/src/remote.rs`, the remote client in `crates/vvorkflow-server/src/client.rs`, the engines and their tokens in `apps/desktop/src-tauri/src/engines.rs`, and the connection manager, which the engine in the status bar opens, in `apps/desktop/src/pages/workbench/ui/engines/`.\
 CI checks the credential store of macOS, Windows, and Linux with gnome-keyring (`apps/desktop/src-tauri/src/engines.rs`), and a remote engine through a real SSH tunnel to the `sshd` of a Linux runner (`crates/vvorkflow-server/tests/ssh_tunnel.rs`).\

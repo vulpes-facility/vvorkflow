@@ -440,7 +440,12 @@ async fn exchange(left: &Terminal, right: &Terminal, address: String, credential
     let status = || {
         vvorkflow_server::access::settings(&left.endpoint, vvorkflow_server::access::Action::Read)
     };
-    let mail = status().await.unwrap().mail.unwrap();
+    let access_state = status().await.unwrap();
+    assert_eq!(
+        access_state.version.as_deref(),
+        Some(vvorkflow_server::ENGINE_VERSION)
+    );
+    let mail = access_state.mail.unwrap();
     assert!(mail.active);
     assert_eq!(mail.connected, std::slice::from_ref(&address));
     let list = run(&["list"]);

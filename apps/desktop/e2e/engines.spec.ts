@@ -21,7 +21,7 @@ async function openEngines(page: Page) {
   await page.keyboard.press('Enter')
   const dialog = page.getByRole('dialog', { name: 'Engines' })
   await expect(dialog).toBeVisible()
-  return { engine, dialog }
+  return { engine, dialog: page.getByRole('dialog') }
 }
 
 test('the engine in the status bar opens the connection manager, and Escape gives the focus back', async ({
@@ -32,15 +32,16 @@ test('the engine in the status bar opens the connection manager, and Escape give
     .getByRole('list', { name: 'Engines' })
     .getByRole('listitem')
   await expect(dialog).toHaveAccessibleDescription(
-    /mail across workspaces on connected engines/,
+    /Pair devices for agent mail/,
   )
   await expect(rows).toHaveCount(2)
   await expect(rows.first()).toContainText('Local engine')
   await expect(rows.first()).toContainText('In use')
+  await expect(rows.first()).toContainText('Running')
   await expect(rows.first()).toContainText('v0.8.0')
   await expect(rows.nth(1)).not.toContainText('v0.8.0')
   await expect(rows.nth(1)).toContainText('Build box127.0.0.1:7878')
-  // The engine in use has no Use or Remove button.
+  // The engine in use has no Switch or Remove button.
   await expect(rows.first().getByRole('button')).toHaveCount(0)
 
   // The popup fades in, and its colors are final only after the animation.
@@ -64,6 +65,8 @@ test('a remote engine is added after a refused address, and removed', async ({
   page,
 }) => {
   const { dialog } = await openEngines(page)
+  await dialog.getByRole('button', { name: 'Advanced' }).click()
+  await dialog.getByRole('button', { name: 'Local forward' }).click()
   const add = dialog.getByRole('button', { name: 'Add' })
   await expect(add).toBeDisabled()
   await dialog.getByRole('textbox', { name: 'Name' }).fill('Lab')
@@ -72,9 +75,7 @@ test('a remote engine is added after a refused address, and removed', async ({
   // The token is a password field: its text does not show.
   await dialog.getByLabel('Token').fill(token)
   await add.click()
-  await expect(
-    dialog.getByRole('button', { name: 'Engine error' }),
-  ).toBeVisible()
+  await expect(dialog.getByRole('alert')).toBeVisible()
   await expect(address).toHaveAccessibleDescription(
     /^The address must be a port on this computer/,
   )
@@ -84,15 +85,20 @@ test('a remote engine is added after a refused address, and removed', async ({
   await add.click()
   const lab = dialog.getByRole('listitem').filter({ hasText: 'Lab' })
   await expect(lab).toContainText('127.0.0.1:9000')
-  await expect(dialog.getByRole('textbox', { name: 'Name' })).toHaveValue('')
+  await expect(dialog.getByLabel('Token')).toHaveCount(0)
 
   await lab.getByRole('button', { name: 'Remove Lab' }).click()
+  await lab.getByRole('button', { name: 'Remove engine' }).click()
   await expect(lab).toHaveCount(0)
 })
 
-test('Use picks a remote engine', async ({ page }) => {
+test('Switch requires confirmation before restarting on another engine', async ({
+  page,
+}) => {
   const { dialog } = await openEngines(page)
-  await dialog.getByRole('button', { name: 'Use Build box' }).click()
+  await dialog.getByRole('button', { name: 'Switch to Build box' }).click()
+  expect(await page.evaluate(() => window.pickedEngine)).toBeUndefined()
+  await dialog.getByRole('button', { name: 'Switch and restart' }).click()
   await expect.poll(() => page.evaluate(() => window.pickedEngine)).toBe('1')
 })
 
@@ -100,13 +106,14 @@ test('direct engines use a public certificate and never reuse the token', async 
   page,
 }) => {
   const { dialog } = await openEngines(page)
+  await dialog.getByRole('button', { name: 'Advanced' }).click()
+  await dialog.getByRole('button', { name: 'Local forward' }).click()
+  await dialog.getByLabel('Token').fill(token)
+  await dialog.getByRole('button', { name: 'Back' }).click()
+  await dialog.getByRole('button', { name: 'Device certificate' }).click()
   await dialog.getByLabel('Name', { exact: true }).fill('Mac')
   const address = dialog.getByLabel('Address', { exact: true })
-  await dialog.getByLabel('Token').fill(token)
   await address.fill('wss://100.64.0.2:7879')
-  await dialog
-    .getByRole('button', { name: 'Enter a certificate manually' })
-    .click()
   const peer = dialog.getByLabel('Remote device certificate')
   await expect(peer).toHaveValue('')
   await expect(dialog.getByRole('button', { name: 'Add' })).toBeDisabled()
@@ -117,12 +124,9 @@ test('direct engines use a public certificate and never reuse the token', async 
     dialog.getByLabel('This computer’s public certificate'),
   ).toHaveValue('sample-public-certificate')
   await peer.fill('verified-remote-certificate')
-  await address.fill('127.0.0.1:7878')
-  await expect(dialog.getByLabel('Token')).toHaveValue('')
-  await address.fill('wss://100.64.0.2:7879')
-  await dialog
-    .getByRole('button', { name: 'Enter a certificate manually' })
-    .click()
+  await address.fill('100.64.0.2:7879')
+  await expect(peer).toHaveValue('')
+  await expect(dialog.getByLabel('Token')).toHaveCount(0)
   await peer.fill('verified-remote-certificate')
   await dialog.getByRole('button', { name: 'Add' }).click()
   await expect(
@@ -134,6 +138,11 @@ test('a pairing saves a direct engine only after explicit confirmation', async (
   page,
 }) => {
   const { dialog } = await openEngines(page)
+  await expect(dialog.getByText('Mail connected')).toBeVisible()
+  await dialog.getByRole('button', { name: 'Pair a device' }).click()
+  await expect(
+    dialog.getByRole('button', { name: 'Pair', exact: true }),
+  ).toBeDisabled()
   await dialog.getByLabel('Name', { exact: true }).fill('Evo')
   await dialog
     .getByLabel('Address', { exact: true })
@@ -142,13 +151,15 @@ test('a pairing saves a direct engine only after explicit confirmation', async (
   await pair.click()
   await expect(dialog.getByText('8501 1934')).toBeVisible()
   await expect(dialog.getByLabel('Remote device certificate')).toHaveCount(0)
-  const use = dialog.getByRole('button', { name: 'Use Evo' })
+  const use = dialog.getByRole('button', { name: 'Switch to Evo' })
   await expect(use).toHaveCount(0)
   await dialog.getByRole('button', { name: 'Reject' }).click()
   await expect(use).toHaveCount(0)
   await pair.click()
   await dialog.getByRole('button', { name: 'Codes match' }).click()
   await expect(use).toBeVisible()
+  await expect(dialog.getByText('Mail disconnected')).toBeVisible()
+  await expect(dialog.getByText('Device paired')).toBeVisible()
   await expect
     .poll(() => page.evaluate(() => window.pickedEngine))
     .toBeUndefined()

@@ -686,7 +686,12 @@ test(
       try {
         await opened(session, 'access')
         // Exercise the real webview permissions before changing engines.
-        await (await session.wait('button[aria-label="Settings"]')).click()
+        const local = await until(
+          () =>
+            session.findText('[aria-label="Status"] button', 'Local engine'),
+          'the local engine shows in the status bar',
+        )
+        await local.click()
         await until(
           () =>
             session.findText(
@@ -697,12 +702,13 @@ test(
         ).catch(async (thrown: unknown) => {
           throw new Error(`${String(thrown)}: ${await describe(session)}`)
         })
-        const local = await until(
-          () =>
-            session.findText('[aria-label="Status"] button', 'Local engine'),
-          'the local engine shows in the status bar',
-        )
-        await local.click()
+        const engineAction = (label: string) =>
+          until(
+            () => session.findText('[role="dialog"] button', label),
+            label + ' shows in Engines',
+          )
+        await (await engineAction('Advanced')).click()
+        await (await engineAction('Local forward')).click()
         await (
           await session.wait('input[placeholder="Build box"]')
         ).type('Far box')
@@ -716,11 +722,13 @@ test(
           'the Add button shows',
         )
         await add.click()
-        const use = await session.wait('[aria-label="Use Far box"]')
+        const use = await session.wait('[aria-label="Switch to Far box"]')
+        await use.click()
+        const confirm = await engineAction('Switch and restart')
         // The app starts again on the remote engine, out of the driver, and
         // the driver can lose the reply of the click; the next start of the
         // test takes its place, and shows if the click picked the engine.
-        await use.click().catch(() => undefined)
+        await confirm.click().catch(() => undefined)
         await until(
           () =>
             session.run('return 1').then(

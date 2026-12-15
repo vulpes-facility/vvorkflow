@@ -175,6 +175,7 @@ export interface WorkbenchPageProps {
  */
 export const PageProps = createContext<
   | (WorkbenchPageProps & {
+      onManageEngines?: () => void
       onNewProject?: () => void
       terminalScreenReader: boolean
     })

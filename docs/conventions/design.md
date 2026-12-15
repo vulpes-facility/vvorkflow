@@ -121,6 +121,10 @@ The shell follows value 5 of the [core values](../core-values.md).
    A search or a change of category MUST preserve unfinished input.
 3. The terminal profile has a row for each available layer.\
    If the workspace or a project has no available profile of its own, its row shows which profile a new terminal will use and where it comes from.
+4. The engine name in the status bar and **Manage engines** in Settings MUST open the same dialog.\
+   Keep the idle preference in Settings.\
+   The dialog separates the workbench selection, outgoing mail connections and access to this computer.\
+   Show the actions to send and receive pairing requests before the advanced methods for certificates and local forwards.
 
 ## Agents
 

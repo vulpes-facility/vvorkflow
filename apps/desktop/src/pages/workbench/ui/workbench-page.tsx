@@ -996,6 +996,7 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
         onOpenProject,
         onOpenWorkspace: onOpenWorkspace && action('open-workspace'),
         onOpenRecentWorkspace,
+        onManageEngines: engines && action('engines'),
         onNewProject: onNewProject && action('new-project'),
         onNewTerminal: props.onNewTerminal && action('new-terminal'),
         associations,

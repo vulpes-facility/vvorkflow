@@ -239,27 +239,40 @@ test('external access starts off, pairs only with mail, changes permissions and 
 }) => {
   await page.goto(story('settings-tab'))
   await page.getByRole('button', { name: 'Settings', exact: true }).click()
-  const group = page.getByRole('group', {
-    name: 'External connections',
-    exact: true,
-  })
+  await expect(
+    page.getByRole('switch', { name: 'Allow external connections' }),
+  ).toHaveCount(0)
+  await page.getByRole('button', { name: 'Manage engines' }).click()
+  const dialog = page.getByRole('dialog', { name: 'Engines' })
+  const group = dialog.getByRole('region', { name: 'External connections' })
+  await expect(
+    group.getByRole('button', { name: 'Allow pairing' }),
+  ).toBeDisabled()
   const toggle = group.getByRole('switch', {
     name: 'Allow external connections',
   })
   await expect(toggle).not.toBeChecked()
+  const network = group.getByLabel('Local IP address and port')
+  await network.selectOption('')
+  await group.getByLabel('Custom IP address and port').fill('100.64.0.7:7890')
+  await network.selectOption('100.64.0.2:7879')
+  await expect(group.getByLabel('Custom IP address and port')).toHaveCount(0)
   await toggle.click()
   await expect(group.getByLabel('Connection address')).toHaveValue(
     'wss://100.64.0.2:7879',
   )
   await group.getByRole('button', { name: 'Allow pairing' }).click()
   await expect(group.getByText('8501 1934')).toBeVisible()
+  await expect(
+    dialog.getByRole('button', { name: 'Pair a device' }),
+  ).toHaveCount(0)
   await expect(group.getByLabel('Agent mail')).toBeChecked()
   await expect(group.getByLabel('Run terminals')).not.toBeChecked()
   await group.getByRole('button', { name: 'Codes match' }).click()
   await group.getByRole('button', { name: 'Manage' }).click()
   await group.getByLabel('Read files').check()
   await group.getByRole('button', { name: 'Save permissions' }).click()
-  await expect(group.getByText('mail, files.read')).toBeVisible()
+  await expect(group.getByText('Agent mail, Read files')).toBeVisible()
   await toggle.click()
   await expect(toggle).not.toBeChecked()
   await group.getByRole('button', { name: 'Manage' }).click()
