@@ -1,6 +1,6 @@
 {
   "name": "vvorkflow-mail",
-  "version": "1.1.1",
+  "version": "1.1.2",
   "description": "Send and receive mail in a vvorkflow workspace terminal.",
   "hooks": {
     "hooks": {
@@ -9,7 +9,8 @@
           "hooks": [
             {
               "type": "command",
-              "command": "if [ -n \"$VVORKFLOW_MAILBOX_KEY\" ] && [ -n \"$VVORKFLOW_CLI\" ]; then exec \"$VVORKFLOW_CLI\" msg hook codex; fi"
+              "command": "/bin/sh -c 'if [ -n \"$VVORKFLOW_MAILBOX_KEY\" ] && [ -n \"$VVORKFLOW_CLI\" ]; then exec \"$VVORKFLOW_CLI\" msg hook codex; fi'",
+              "commandWindows": "if ($env:VVORKFLOW_MAILBOX_KEY -and $env:VVORKFLOW_CLI) { & $env:VVORKFLOW_CLI msg hook codex }"
             }
           ]
         }
@@ -19,7 +20,8 @@
           "hooks": [
             {
               "type": "command",
-              "command": "if [ -n \"$VVORKFLOW_MAILBOX_KEY\" ] && [ -n \"$VVORKFLOW_CLI\" ]; then exec \"$VVORKFLOW_CLI\" msg hook codex; fi"
+              "command": "/bin/sh -c 'if [ -n \"$VVORKFLOW_MAILBOX_KEY\" ] && [ -n \"$VVORKFLOW_CLI\" ]; then exec \"$VVORKFLOW_CLI\" msg hook codex; fi'",
+              "commandWindows": "if ($env:VVORKFLOW_MAILBOX_KEY -and $env:VVORKFLOW_CLI) { & $env:VVORKFLOW_CLI msg hook codex }"
             }
           ]
         }
