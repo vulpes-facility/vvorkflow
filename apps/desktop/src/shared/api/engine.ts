@@ -7,7 +7,7 @@ import { protocol } from './protocol.gen.ts'
 const types = protocol.shape
 
 /** The protocol version of this client, which `hello` sends to the engine. */
-export const PROTOCOL_VERSION = 10
+export const PROTOCOL_VERSION = 11
 
 /**
  * The params and the value of each method of the engine. The generator types
@@ -31,7 +31,7 @@ export const methods = {
   'git.patch': { params: types.git_patch, result: types.patch },
   'git.snapshot': { params: types.git_snapshot, result: types.file_text },
   'git.history': {
-    params: types.worktree_ref,
+    params: types.git_history,
     result: types.git_commit.array(),
   },
   'git.commitFiles': {
@@ -838,9 +838,12 @@ export type GitState = z.infer<typeof types.git_state>
 export type GitAction = z.infer<typeof types.git_update>['action']
 export type Attribution = z.infer<typeof types.attribution>
 export const gitSource = {
-  history: (worktree: string) => request('git.history', { worktree }),
-  commitFiles: (worktree: string, commit: string) =>
-    request('git.commitFiles', { worktree, commit }),
+  history: (
+    worktree: string,
+    filter?: Omit<z.infer<typeof types.git_history>, 'worktree'>,
+  ) => request('git.history', { worktree, ...filter }),
+  commitFiles: (worktree: string, commit: string, base?: string) =>
+    request('git.commitFiles', { worktree, commit, base }),
   snapshot: async (worktree: string, path: string, revision: string) => {
     try {
       if (revision === 'disk') return await readFile(worktree, path)
@@ -858,11 +861,12 @@ export const gitSource = {
     action: GitAction,
     value: string,
     expected: string,
+    rows?: number[],
   ) => {
-    await request('git.update', { worktree, action, value, expected })
+    await request('git.update', { worktree, action, value, expected, rows })
   },
   patch: async (worktree: string, path: string, staged: boolean) =>
-    (await request('git.patch', { worktree, path, staged })).patch,
+    request('git.patch', { worktree, path, staged }),
   blame: (
     worktree: string,
     path: string,

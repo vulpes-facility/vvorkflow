@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 
 /// The version of this protocol. It changes at each change that an older
 /// client or engine cannot read, also a new method.
-pub const PROTOCOL_VERSION: u32 = 10;
+pub const PROTOCOL_VERSION: u32 = 11;
 
 /// The first protocol version whose session requests, frames, and session
 /// events keep their shape in each later version, so that an app can use the
@@ -50,7 +50,7 @@ pub enum Request {
     #[serde(rename = "git.patch")]
     GitPatch(GitPatch),
     #[serde(rename = "git.history")]
-    GitHistory(WorktreeRef),
+    GitHistory(GitHistory),
     #[serde(rename = "git.commitFiles")]
     GitCommitFiles(GitCommitFiles),
     #[serde(rename = "git.snapshot")]
@@ -797,11 +797,22 @@ pub enum GitAction {
 
 #[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
 pub struct GitUpdate {
+    /// Zero-based rows in the reviewed patch. Omit for whole-file operations.
+    pub rows: Option<Vec<u32>>,
     pub worktree: String,
     pub action: GitAction,
     /// One path or a commit message.
     pub value: String,
     pub expected: String,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
+pub struct GitHistory {
+    pub worktree: String,
+    pub path: Option<String>,
+    pub line: Option<u32>,
+    pub commit: Option<String>,
+    pub graph: Option<bool>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
@@ -814,12 +825,15 @@ pub struct GitSnapshot {
 
 #[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
 pub struct GitCommitFiles {
+    pub base: Option<String>,
     pub worktree: String,
     pub commit: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct GitCommit {
+    pub parents: Vec<String>,
+    pub refs: String,
     pub commit: String,
     pub author: String,
     pub time: i64,
@@ -835,6 +849,7 @@ pub struct GitPatch {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct Patch {
+    pub revision: String,
     pub patch: String,
 }
 
@@ -851,6 +866,8 @@ pub struct GitBlame {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct Attribution {
+    pub original: u32,
+    pub path: String,
     pub author: String,
     pub time: i64,
     /// Empty for a line that has no commit.
@@ -1006,6 +1023,7 @@ pub fn schema() -> schemars::Schema {
         read_status: ReadStatus,
         git_state: GitState,
         git_update: GitUpdate,
+        git_history: GitHistory,
         git_patch: GitPatch,
         git_snapshot: GitSnapshot,
         git_commit_files: GitCommitFiles,

@@ -221,7 +221,7 @@ impl Engine {
             }
             Request::ListDirectory(ListDirectory { worktree, .. })
             | Request::GitState(WorktreeRef { worktree })
-            | Request::GitHistory(WorktreeRef { worktree })
+            | Request::GitHistory(vvorkflow_protocol::GitHistory { worktree, .. })
             | Request::GitCommitFiles(vvorkflow_protocol::GitCommitFiles { worktree, .. })
             | Request::GitSnapshot(vvorkflow_protocol::GitSnapshot { worktree, .. })
             | Request::GitUpdate(vvorkflow_protocol::GitUpdate { worktree, .. })
@@ -317,7 +317,7 @@ impl Engine {
                 Response::Done(Done {})
             }
             Request::GitPatch(patch) => Response::Patch(self.git_patch(patch)?),
-            Request::GitHistory(tree) => Response::History(self.git_history(&tree.worktree)?),
+            Request::GitHistory(tree) => Response::History(self.git_history(tree)?),
             Request::GitCommitFiles(files) => Response::Files(self.git_commit_files(files)?),
             Request::GitSnapshot(snapshot) => Response::Text(self.git_snapshot(snapshot)?),
             Request::GitBlame(blame) => Response::Blame(self.git_blame(blame)?),

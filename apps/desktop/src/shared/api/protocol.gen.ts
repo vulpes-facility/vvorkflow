@@ -6,6 +6,8 @@ export const protocol = z.object({
     branch: z.string(),
     commit: z.string().describe('Empty for a line that has no commit.'),
     contains: z.array(z.string()),
+    original: z.number().int().gte(0),
+    path: z.string(),
     summary: z.string(),
     time: z.number().int(),
   }),
@@ -346,10 +348,23 @@ export const protocol = z.object({
   git_commit: z.object({
     author: z.string(),
     commit: z.string(),
+    parents: z.array(z.string()),
+    refs: z.string(),
     summary: z.string(),
     time: z.number().int(),
   }),
-  git_commit_files: z.object({ commit: z.string(), worktree: z.string() }),
+  git_commit_files: z.object({
+    base: z.union([z.string(), z.null()]).optional(),
+    commit: z.string(),
+    worktree: z.string(),
+  }),
+  git_history: z.object({
+    commit: z.union([z.string(), z.null()]).optional(),
+    graph: z.union([z.boolean(), z.null()]).optional(),
+    line: z.union([z.number().int().gte(0), z.null()]).optional(),
+    path: z.union([z.string(), z.null()]).optional(),
+    worktree: z.string(),
+  }),
   git_patch: z.object({
     path: z.string(),
     staged: z.boolean(),
@@ -375,6 +390,23 @@ export const protocol = z.object({
   git_update: z.object({
     action: z.enum(['stage', 'unstage', 'commit']),
     expected: z.string(),
+    rows: z
+      .union([
+        z
+          .array(z.number().int().gte(0))
+          .describe(
+            'Zero-based rows in the reviewed patch. Omit for whole-file operations.',
+          ),
+        z
+          .null()
+          .describe(
+            'Zero-based rows in the reviewed patch. Omit for whole-file operations.',
+          ),
+      ])
+      .describe(
+        'Zero-based rows in the reviewed patch. Omit for whole-file operations.',
+      )
+      .optional(),
     value: z.string().describe('One path or a commit message.'),
     worktree: z.string(),
   }),
@@ -462,7 +494,7 @@ export const protocol = z.object({
         ),
     })
     .describe('Opens a workspace (`docs/architecture.md`, "Workspaces").'),
-  patch: z.object({ patch: z.string() }),
+  patch: z.object({ patch: z.string(), revision: z.string() }),
   project: z
     .object({
       git: z.boolean().describe('True when the folder has a `.git` entry.'),
@@ -796,6 +828,23 @@ export const protocol = z.object({
           params: z.object({
             action: z.enum(['stage', 'unstage', 'commit']),
             expected: z.string(),
+            rows: z
+              .union([
+                z
+                  .array(z.number().int().gte(0))
+                  .describe(
+                    'Zero-based rows in the reviewed patch. Omit for whole-file operations.',
+                  ),
+                z
+                  .null()
+                  .describe(
+                    'Zero-based rows in the reviewed patch. Omit for whole-file operations.',
+                  ),
+              ])
+              .describe(
+                'Zero-based rows in the reviewed patch. Omit for whole-file operations.',
+              )
+              .optional(),
             value: z.string().describe('One path or a commit message.'),
             worktree: z.string(),
           }),
@@ -810,19 +859,21 @@ export const protocol = z.object({
         }),
         z.object({
           method: z.literal('git.history'),
-          params: z
-            .object({
-              worktree: z
-                .string()
-                .describe(
-                  'The absolute path of the worktree, as `folder.open` answered it.',
-                ),
-            })
-            .describe('Names an open worktree.'),
+          params: z.object({
+            commit: z.union([z.string(), z.null()]).optional(),
+            graph: z.union([z.boolean(), z.null()]).optional(),
+            line: z.union([z.number().int().gte(0), z.null()]).optional(),
+            path: z.union([z.string(), z.null()]).optional(),
+            worktree: z.string(),
+          }),
         }),
         z.object({
           method: z.literal('git.commitFiles'),
-          params: z.object({ commit: z.string(), worktree: z.string() }),
+          params: z.object({
+            base: z.union([z.string(), z.null()]).optional(),
+            commit: z.string(),
+            worktree: z.string(),
+          }),
         }),
         z.object({
           method: z.literal('git.snapshot'),

@@ -68,7 +68,7 @@ export function Review({
           reason instanceof EngineRequestError &&
           (reason.code === 'notText' || reason.code === 'tooLarge')
         ) {
-          const patch = await source.patch(tree, path, staged)
+          const { patch } = await source.patch(tree, path, staged)
           if (patch) return { patch }
         }
         throw reason
@@ -78,7 +78,7 @@ export function Review({
       if (!before && !after)
         throw new Error('This file is absent from both revisions.')
       if ((working || staged) && before?.text === after?.text) {
-        const patch = await source.patch(tree, path, staged)
+        const { patch } = await source.patch(tree, path, staged)
         if (patch) return { patch }
       }
       return { before, after }
