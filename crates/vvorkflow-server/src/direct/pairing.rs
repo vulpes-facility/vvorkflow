@@ -2,9 +2,10 @@
 //! Exchange public certificates first, then prove possession on this socket.
 //! The temporary TLS configuration has no grant until both owners confirm.
 use super::*;
-use access::Prompt;
+
 use sha2::{Digest, Sha256};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
+#[cfg(feature = "host")]
 use tokio::sync::oneshot;
 use uuid::Uuid;
 
@@ -12,8 +13,10 @@ pub(super) const PREFIX: &[u8; 4] = b"VVP2";
 const LABEL: &[u8] = b"EXPORTER-vvorkflow-pair-v2";
 const CLOSED: &str = "Pairing was cancelled or the other device disconnected.";
 
+#[cfg(feature = "host")]
 #[derive(Default, Clone)]
 pub(super) struct Slot(Arc<Mutex<Option<oneshot::Sender<TcpStream>>>>);
+#[cfg(feature = "host")]
 impl Slot {
     pub(super) fn waiting(&self) -> bool {
         self.0
@@ -76,17 +79,36 @@ fn code(key: &[u8; 32], client: &[u8; 16], server: &[u8; 16]) -> String {
     format!("{:04} {:04}", value / 10_000, value % 10_000)
 }
 
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Prompt {
+    pub code: String,
+    pub address: String,
+    #[serde(default)]
+    pub client_only: bool,
+}
+
 // The transport has a dialer and a listener. After the handshake both
 // owners use the same review, commit and confirmation protocol.
-pub(super) struct Pair {
+pub struct Pair {
     pub peer: String,
-    pub address: SocketAddr,
+    pub address: Option<SocketAddr>,
     pub prompt: Prompt,
     tls: tokio_rustls::TlsStream<TcpStream>,
 }
 
 impl Pair {
-    pub async fn dial(
+    /// A client has no return route. Port zero tells the host to keep a
+    /// device grant without dialing the phone or advertising a mail route.
+    pub async fn client(device: &Device, address: SocketAddr) -> Result<Self, String> {
+        let stream = TcpStream::connect(address)
+            .await
+            .map_err(|e| format!("Cannot reach {address}. {e}"))?;
+        Self::start(stream, device, address, 0).await
+    }
+
+    #[cfg(feature = "host")]
+    pub(super) async fn dial(
         device: &Device,
         local: SocketAddr,
         address: SocketAddr,
@@ -101,10 +123,19 @@ impl Pair {
         socket
             .bind(SocketAddr::new(local.ip(), 0))
             .map_err(|e| e.to_string())?;
-        let mut stream = socket
+        let stream = socket
             .connect(address)
             .await
             .map_err(|e| format!("Cannot reach {address} from {local}. {e}"))?;
+        Self::start(stream, device, address, local.port()).await
+    }
+
+    async fn start(
+        mut stream: TcpStream,
+        device: &Device,
+        address: SocketAddr,
+        port: u16,
+    ) -> Result<Self, String> {
         stream.write_all(PREFIX).await.map_err(lost)?;
         let peer = exchange(&mut stream, device).await?;
         let (mut tls, key) = DirectClient::new(device, address, &peer)?
@@ -119,20 +150,22 @@ impl Pair {
         tls.read_exact(&mut server).await.map_err(lost)?;
         tls.write_all(&client).await.map_err(lost)?;
         tls.flush().await.map_err(lost)?;
-        tls.write_u16(local.port()).await.map_err(lost)?;
+        tls.write_u16(port).await.map_err(lost)?;
         tls.flush().await.map_err(lost)?;
         Ok(Self {
             peer,
-            address,
+            address: Some(address),
             prompt: Prompt {
                 address: address.to_string(),
+                client_only: false,
                 code: code(&key, &client, &server),
             },
             tls: tls.into(),
         })
     }
 
-    pub async fn accept(mut stream: TcpStream, device: &Device) -> Result<Self, String> {
+    #[cfg(feature = "host")]
+    pub(super) async fn accept(mut stream: TcpStream, device: &Device) -> Result<Self, String> {
         let ip = stream.peer_addr().map_err(lost)?.ip();
         let mut prefix = [0; 4];
         stream.read_exact(&mut prefix).await.map_err(lost)?;
@@ -171,12 +204,17 @@ impl Pair {
             return Err("Pairing verification failed.".into());
         }
         let port = tls.read_u16().await.map_err(lost)?;
-        let address = direct_address(&SocketAddr::new(ip, port).to_string())?;
+        let address = (port != 0)
+            .then(|| direct_address(&SocketAddr::new(ip, port).to_string()))
+            .transpose()?;
         Ok(Self {
             peer,
             address,
             prompt: Prompt {
-                address: address.to_string(),
+                address: address
+                    .map(|v| v.to_string())
+                    .unwrap_or_else(|| ip.to_string()),
+                client_only: address.is_none(),
                 code: code(&key, &client, &server),
             },
             tls: tls.into(),
@@ -184,10 +222,10 @@ impl Pair {
     }
 
     // Signal consent only. Each device stores and enforces its own grants.
-    pub async fn review(
+    pub async fn review<T>(
         &mut self,
-        local: impl Future<Output = Result<Permissions, String>>,
-    ) -> Result<Permissions, String> {
+        local: impl Future<Output = Result<T, String>>,
+    ) -> Result<T, String> {
         let (mut incoming, mut outgoing) = tokio::io::split(&mut self.tls);
         let consent = async {
             let permissions = local.await?;
@@ -222,7 +260,7 @@ impl Pair {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "host"))]
 mod tests {
     use super::*;
     use std::time::Duration;
@@ -243,8 +281,8 @@ mod tests {
                 let (mut a, mut b) = (a.unwrap(), b.unwrap());
                 assert_eq!(a.peer, right.certificate());
                 assert_eq!(b.peer, left.certificate());
-                assert_eq!(a.address, dest);
-                assert_eq!(b.address, origin);
+                assert_eq!(a.address, Some(dest));
+                assert_eq!(b.address, Some(origin));
                 assert_eq!(a.prompt.code, b.prompt.code);
                 let permissions = Permissions([Permission::Mail].into());
                 let (x, y) = tokio::join!(

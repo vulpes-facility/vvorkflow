@@ -17,6 +17,19 @@ pub enum Permission {
 pub struct Permissions(pub std::collections::BTreeSet<Permission>);
 
 impl Permissions {
+    pub(super) fn check_client(&self) -> Result<(), String> {
+        if !self.0.contains(&Permission::Read)
+            || self.0.contains(&Permission::Mail)
+            || self.0.contains(&Permission::Admin)
+        {
+            return Err(
+                "A workspace client needs Read files. It can also change files or run terminals."
+                    .into(),
+            );
+        }
+        Ok(())
+    }
+
     pub(super) fn is_empty(&self) -> bool {
         self.0.is_empty()
     }

@@ -23,6 +23,7 @@ const state = z.object({
   devices: z.array(
     z.object({
       id: z.string(),
+      clientOnly: z.boolean().optional(),
       name: z.string(),
       address: z.string().nullish(),
       permissions: z.array(permission),
@@ -30,6 +31,7 @@ const state = z.object({
   ),
 })
 const prompt = z.object({
+  clientOnly: z.boolean().optional(),
   address: z.string(),
   code: z.string().regex(/^\d{4} \d{4}$/),
 })

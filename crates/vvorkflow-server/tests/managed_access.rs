@@ -395,3 +395,80 @@ async fn pairing_configures_one_mail_link_and_both_owners_can_stop_it() {
     .await
     .expect("Mail link did not settle");
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_workspace_client_has_no_return_route_and_needs_explicit_pc_access() {
+    timeout(Duration::from_secs(15), async {
+        let pc = Machine::start().await;
+        let device = Device::generate().unwrap();
+        let dest = pc.address.parse().unwrap();
+        let connect = || {
+            EngineClient::direct(DirectClient::new(&device, dest, pc.device.certificate()).unwrap())
+        };
+        for read_access in [false, true] {
+            let (host, code, approve) = review();
+            let ep = pc.ep.clone();
+            let task = tokio::spawn(async move { access::receive(&ep, host).await });
+            while !read(&pc.ep).await.waiting {
+                tokio::task::yield_now().await;
+            }
+            let mut pair = vvorkflow_server::Pair::client(&device, dest).await.unwrap();
+            let prompt = code.await.unwrap();
+            assert!(prompt.client_only);
+            assert_eq!(prompt.code, pair.prompt.code);
+            assert_eq!(pair.peer, pc.device.certificate());
+            let grant = if read_access {
+                Permission::Read
+            } else {
+                Permission::Admin
+            };
+            approve.send(Permissions([grant].into())).unwrap();
+            pair.review(async { Ok(()) }).await.unwrap();
+            if read_access {
+                pair.ready().await.unwrap();
+                pair.saved().await.unwrap();
+                task.await.unwrap().unwrap();
+            } else {
+                assert!(pair.ready().await.is_err());
+                assert!(task.await.unwrap().is_err());
+                assert!(read(&pc.ep).await.devices.is_empty());
+                assert!(connect().request(hello()).await.is_err());
+            }
+        }
+        let client = connect();
+        let peer = read(&pc.ep).await.devices.pop().unwrap();
+        assert_eq!(peer.address, None);
+        assert!(peer.client_only);
+        assert_eq!(peer.id, device.fingerprint().unwrap());
+        client
+            .request(Request::ListProjects(ListProjects {}))
+            .await
+            .unwrap();
+        assert!(
+            client
+                .request(Request::ListSessions(
+                    vvorkflow_protocol::ListSessions::default()
+                ))
+                .await
+                .is_err()
+        );
+        assert!(
+            access::settings(
+                &pc.ep,
+                Action::Update {
+                    id: peer.id.clone(),
+                    permissions: Permissions([Permission::Read, Permission::Admin].into())
+                }
+            )
+            .await
+            .is_err()
+        );
+        access::settings(&pc.ep, Action::Forget { id: peer.id })
+            .await
+            .unwrap();
+        assert!(client.request(hello()).await.is_err());
+        assert!(connect().request(hello()).await.is_err());
+    })
+    .await
+    .unwrap()
+}

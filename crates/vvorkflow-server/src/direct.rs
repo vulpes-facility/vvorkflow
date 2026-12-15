@@ -1,26 +1,42 @@
 //! Direct WebSockets. Trust an exact device certificate independent of its
 //! route. Both sides also check the certificate chain and proof of possession.
+#[cfg(feature = "host")]
 pub mod access;
 mod device;
 mod pairing;
+#[cfg(feature = "host")]
 mod permissions;
 pub use device::Device;
+pub use pairing::{Pair, Prompt};
+#[cfg(feature = "host")]
 pub use permissions::{Permission, Permissions};
 
+#[cfg(feature = "host")]
 use std::collections::HashMap;
 use std::net::SocketAddr;
+#[cfg(feature = "host")]
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
+#[cfg(feature = "host")]
+use std::sync::Mutex;
 
+#[cfg(feature = "host")]
 use notify::{EventKind, RecommendedWatcher, RecursiveMode, Watcher};
 use serde::{Deserialize, Serialize};
-use tokio::net::{TcpListener, TcpStream};
+#[cfg(feature = "host")]
+use tokio::net::TcpListener;
+use tokio::net::TcpStream;
+#[cfg(feature = "host")]
 use tokio::sync::watch;
+use tokio_rustls::TlsConnector;
 use tokio_rustls::rustls::{
-    ClientConfig, RootCertStore, ServerConfig, pki_types::CertificateDer,
-    server::WebPkiClientVerifier, version::TLS13,
+    ClientConfig, RootCertStore, pki_types::CertificateDer, version::TLS13,
 };
-use tokio_rustls::{TlsAcceptor, TlsConnector};
+#[cfg(feature = "host")]
+use tokio_rustls::{
+    TlsAcceptor,
+    rustls::{ServerConfig, server::WebPkiClientVerifier},
+};
 
 const MAIL_LABEL: &[u8] = b"EXPORTER-vvorkflow-mail-v1";
 
@@ -104,9 +120,16 @@ impl DirectClient {
     }
 }
 
+#[cfg(feature = "host")]
 #[derive(Clone, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 struct Entry {
+    #[serde(
+        default,
+        rename = "clientOnly",
+        skip_serializing_if = "std::ops::Not::not"
+    )]
+    client_only: bool,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     name: String,
     certificate: String,
@@ -116,6 +139,7 @@ struct Entry {
     permissions: Permissions,
 }
 
+#[cfg(feature = "host")]
 struct Grant {
     address: Option<SocketAddr>,
     permissions: Permissions,
@@ -123,6 +147,7 @@ struct Grant {
     active: watch::Sender<()>,
 }
 
+#[cfg(feature = "host")]
 #[derive(Default)]
 struct Trust {
     tls: Option<TlsAcceptor>,
@@ -130,6 +155,7 @@ struct Trust {
     peers: Vec<access::Peer>,
 }
 
+#[cfg(feature = "host")]
 impl Trust {
     fn read(&self, path: &Path, device: &Device) -> Result<Self, String> {
         let data =
@@ -144,13 +170,19 @@ impl Trust {
         let peers = access::routes(&entries)?;
         let mut roots = RootCertStore::empty();
         let mut grants = HashMap::new();
-        for Entry {
-            certificate: text,
-            address,
-            permissions,
-            ..
-        } in entries
-        {
+        for entry in entries {
+            if entry.client_only {
+                entry.permissions.check_client()?;
+                if entry.address.is_some() {
+                    return Err("A client cannot have a return address.".into());
+                }
+            }
+            let Entry {
+                certificate: text,
+                address,
+                permissions,
+                ..
+            } = entry;
             let der = certificate(&text, &mut roots)?;
             if grants.contains_key(&der) || (permissions.is_empty() && address.is_none()) {
                 return Err(
@@ -187,6 +219,7 @@ impl Trust {
     }
 }
 
+#[cfg(feature = "host")]
 pub struct DirectListener {
     listener: TcpListener,
     trust: Arc<Mutex<Trust>>,
@@ -197,6 +230,7 @@ pub struct DirectListener {
     lifetime: watch::Sender<()>,
 }
 
+#[cfg(feature = "host")]
 impl DirectListener {
     pub async fn from_env(projects: &Path) -> Result<Option<Self>, String> {
         let Some(address) = std::env::var_os("VVORKFLOW_DIRECT_ADDR").filter(|v| !v.is_empty())
@@ -291,6 +325,7 @@ impl DirectListener {
     }
 }
 
+#[cfg(feature = "host")]
 pub(crate) struct Incoming {
     stream: TcpStream,
     trust: Arc<Mutex<Trust>>,
@@ -298,6 +333,7 @@ pub(crate) struct Incoming {
     closed: watch::Receiver<()>,
 }
 
+#[cfg(feature = "host")]
 impl Incoming {
     pub(crate) async fn serve(self, shared: Arc<crate::connection::Shared>, client: crate::Client) {
         let mut byte = [0];

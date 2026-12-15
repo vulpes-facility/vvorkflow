@@ -63,17 +63,15 @@ pub struct MailStatus {
 }
 #[derive(Serialize, Deserialize)]
 pub struct PairedDevice {
+    #[serde(default, rename = "clientOnly")]
+    pub client_only: bool,
     #[serde(default)]
     pub address: Option<String>,
     pub id: String,
     pub name: String,
     pub permissions: Permissions,
 }
-#[derive(Clone, Serialize, Deserialize)]
-pub struct Prompt {
-    pub code: String,
-    pub address: String,
-}
+pub use super::Prompt;
 pub struct Review {
     pub prompt: oneshot::Sender<Prompt>,
     pub answer: oneshot::Receiver<Permissions>,
@@ -370,6 +368,11 @@ impl Manager {
                     .iter()
                     .position(|e| fingerprint(e).as_ref() == Ok(&id))
                     .ok_or("Device not found.")?;
+                if let Some(permissions) = &update
+                    && all[index].client_only
+                {
+                    permissions.check_client()?;
+                }
                 match update {
                     Some(permissions)
                         if !permissions.is_empty() || all[index].address.is_some() =>
@@ -423,6 +426,7 @@ impl Manager {
                 .into_iter()
                 .map(|entry| {
                     Ok(PairedDevice {
+                        client_only: entry.client_only,
                         id: fingerprint(&entry)?,
                         address: entry.address.map(|a| a.to_string()),
                         name: entry.name,
@@ -548,10 +552,11 @@ async fn pair_device<S: AsyncRead + AsyncWrite + Unpin>(
             _ => unreachable!(),
         };
         let mut entry = Entry {
+            client_only: connection.prompt.client_only,
             name: alias.unwrap_or_else(|| connection.prompt.address.clone()),
             certificate: connection.peer.clone(),
             permissions: Permissions::default(),
-            address: Some(connection.address),
+            address: connection.address,
         };
         dispatch(
             tx,
@@ -564,6 +569,9 @@ async fn pair_device<S: AsyncRead + AsyncWrite + Unpin>(
         send(ws, &Ok::<_, String>(&connection.prompt)).await?;
         timeout(REVIEW, async {
             entry.permissions = connection.review(read::<_, Permissions>(ws)).await?;
+            if entry.client_only {
+                entry.permissions.check_client()?;
+            }
             tokio::select! {
                 biased;
                 _=ws.next()=>Err(EXPIRED.to_owned()),

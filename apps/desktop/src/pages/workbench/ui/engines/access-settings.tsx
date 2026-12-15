@@ -248,7 +248,12 @@ export function PeerPermissions({
   }
   return (
     <div className="grid min-w-0 gap-2 rounded-md bg-secondary p-3">
-      <Grants value={grants} change={setGrants} disabled={saving} />
+      <Grants
+        clientOnly={device.clientOnly}
+        value={grants}
+        change={setGrants}
+        disabled={saving}
+      />
       <span className="text-xs wrap-anywhere text-muted-foreground">
         SHA-256 {device.id}
       </span>
@@ -263,7 +268,12 @@ export function PeerPermissions({
         </Button>
         <Button
           size="sm"
-          disabled={saving || (!device.address && !grants.length)}
+          disabled={
+            saving ||
+            (device.clientOnly
+              ? !grants.includes('files.read')
+              : !device.address && !grants.length)
+          }
           onClick={() => void save()}
         >
           Save permissions

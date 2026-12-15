@@ -26,10 +26,12 @@ export function PermissionNames({ value }: { value: Permission[] }) {
 export function Grants({
   value,
   change,
+  clientOnly = false,
   disabled = false,
 }: {
   value: Permission[]
   change: (value: Permission[]) => void
+  clientOnly?: boolean
   disabled?: boolean
 }) {
   return (
@@ -38,29 +40,33 @@ export function Grants({
         Share from this device
       </legend>
       <div className="flex flex-wrap gap-x-4 gap-y-1">
-        {choices.map(([permission, label]) => (
-          <label
-            key={permission}
-            className="flex min-h-7 items-center gap-2 text-ui"
-          >
-            <input
-              type="checkbox"
-              className="size-6 shrink-0 accent-primary"
-              checked={value.includes(permission)}
-              onChange={(e) =>
-                change(
-                  e.target.checked
-                    ? [...value, permission]
-                    : value.filter((x) => x !== permission),
-                )
-              }
-            />
-            {label}
-          </label>
-        ))}
+        {choices
+          .filter(([key]) => !clientOnly || (key !== 'admin' && key !== 'mail'))
+          .map(([permission, label]) => (
+            <label
+              key={permission}
+              className="flex min-h-7 items-center gap-2 text-ui"
+            >
+              <input
+                type="checkbox"
+                className="size-6 shrink-0 accent-primary"
+                checked={value.includes(permission)}
+                onChange={(e) =>
+                  change(
+                    e.target.checked
+                      ? [...value, permission]
+                      : value.filter((x) => x !== permission),
+                  )
+                }
+              />
+              {label}
+            </label>
+          ))}
       </div>
       <p className="text-xs text-muted-foreground">
-        The other device chooses what to share with you.
+        {clientOnly
+          ? 'This device can connect to this PC only. Select Read files to open a workspace.'
+          : 'The other device chooses what to share with you.'}
       </p>
       {value.includes('terminal') && (
         <p className="text-xs font-medium">
@@ -201,11 +207,21 @@ export function Pairing({
             )}
           </div>
           {prompt && (
-            <Grants value={grants} change={setGrants} disabled={confirmed} />
+            <Grants
+              clientOnly={prompt.clientOnly}
+              value={grants}
+              change={setGrants}
+              disabled={confirmed}
+            />
           )}
           <div className="flex flex-wrap items-center gap-2">
             {prompt && !confirmed && (
-              <Button size="sm" type="button" onClick={() => void approve()}>
+              <Button
+                size="sm"
+                type="button"
+                disabled={prompt.clientOnly && !grants.includes('files.read')}
+                onClick={() => void approve()}
+              >
                 Codes match
               </Button>
             )}
