@@ -1,5 +1,57 @@
 # Changelog
 
+## [0.12.0](https://github.com/vulpes-facility/vvorkflow/compare/v0.11.0...v0.12.0) (2026-12-15)
+
+
+### Upgrading from 0.11.0
+
+* Update both PCs to protocol 12 before you reconnect them.
+  In **Engines**, turn on **Remote connections** on each PC and [choose what each PC shares](https://github.com/vulpes-facility/vvorkflow/blob/v0.12.0/README.md#pair-two-computers).
+  Pairing passed between two engines on macOS and between two engines on Windows.
+  The Mac-to-Windows check with both PCs on protocol 12 is still open.
+* In **Agents**, [switch the mail plugin to the organization marketplace](https://github.com/vulpes-facility/vvorkflow/blob/v0.12.0/README.md#install-the-workspace-mail-plugin).
+  Review the hooks and start each agent in a new workspace terminal.
+  Acknowledging the last message prepares the next notice automatically in Codex.
+  Notices queued before the update can remain.
+  If you use a different marketplace named `vulpes`, check its source before switching.
+* This release includes desktop installers for macOS, Windows and Linux.
+  The [Android client](https://github.com/vulpes-facility/vvorkflow/blob/v0.12.0/README.md#android-preview) is a developer preview.
+
+### Features
+
+* deliver workspace mail during active Codex turns ([a63b707](https://github.com/vulpes-facility/vvorkflow/commit/a63b707182b44a55514e9159b4c8209087c69e4b))
+* **desktop:** add an Android shell with device pairing and PC-only access ([b42fde7](https://github.com/vulpes-facility/vvorkflow/commit/b42fde7624e411ab3e95ddb73c80e097ad98abf8))
+* **desktop:** browse PC workspaces, edit files and use terminals on Android ([45d0d28](https://github.com/vulpes-facility/vvorkflow/commit/45d0d28e18a817567dda6eb024867768a26047f1))
+* **desktop:** manage both directions of peer access under one switch ([0e958d0](https://github.com/vulpes-facility/vvorkflow/commit/0e958d015c4778ebe05d9ff86ad5ea4f15a93aaa))
+* **desktop:** offer the organization marketplace as the only mail plugin source ([dd15386](https://github.com/vulpes-facility/vvorkflow/commit/dd1538616d102a285df6c0ff9a47b9d6dba7a418))
+* **desktop:** open independent workspace windows and switch peers per window ([7d30c16](https://github.com/vulpes-facility/vvorkflow/commit/7d30c1673151afd8af6908f5ca371677eebef918))
+* **desktop:** reflect live PC access changes in Android files and terminals ([218328c](https://github.com/vulpes-facility/vvorkflow/commit/218328cbf28f89aadf9f95e462fd24165263b57c))
+* isolate the macOS PC preview from installed engines and peer settings ([d7d3a0b](https://github.com/vulpes-facility/vvorkflow/commit/d7d3a0bdcf1c2743bcd66fb3853496f8f88f5a1f))
+* manage engine connections and pairing from the status bar ([082bf46](https://github.com/vulpes-facility/vvorkflow/commit/082bf46e55a8de94690240ec593c3f0a0faea033))
+* pair engines in both directions with independent local grants ([580d468](https://github.com/vulpes-facility/vvorkflow/commit/580d468fe6d9bf07b6238da9a49b5c42c9c5ecd3))
+* report authenticated mail links to the local engine manager ([64607ba](https://github.com/vulpes-facility/vvorkflow/commit/64607ba29c9f081f9785755759d89bac461729dc))
+* report the current peer grants in the engine handshake ([f7e7c72](https://github.com/vulpes-facility/vvorkflow/commit/f7e7c72813bbc0fdb7aee56a60e3515a38a5627a))
+* share the pinned engine client and pair devices without a listener ([21e68f6](https://github.com/vulpes-facility/vvorkflow/commit/21e68f6c439a7796161aebf68baeba0a7e3156f0))
+* show account allowances and local reset times in Agents ([608a867](https://github.com/vulpes-facility/vvorkflow/commit/608a86798ebdfb2d9646cf07b5fc76aebc94ba04))
+* show user instructions and manage mail plugins from Agents ([3544e7a](https://github.com/vulpes-facility/vvorkflow/commit/3544e7ab4974f698f0a42851513b9db164ab8167))
+* simplify settings with focused categories and theme previews ([c761f68](https://github.com/vulpes-facility/vvorkflow/commit/c761f68ea41c97f06cb8370d3ed6cd82d8cddb1a))
+* verify public mail plugins before switching agent installations ([2ba5749](https://github.com/vulpes-facility/vvorkflow/commit/2ba5749bf0dc628921dfdf23e6a18614b16a5f4b))
+
+
+### Bug Fixes
+
+* **desktop:** reject writes to workspaces owned by another window ([03339e7](https://github.com/vulpes-facility/vvorkflow/commit/03339e75196df426ef4b93440abdae412beb63f0))
+* **desktop:** support keyboard focus in the Android editor and check mobile screens ([5fd6e2f](https://github.com/vulpes-facility/vvorkflow/commit/5fd6e2ff3fadb67e3a7f9714a768f352daa80ae7))
+* invalidate mail plugin checks and enforce manifest version bumps ([26dd1ff](https://github.com/vulpes-facility/vvorkflow/commit/26dd1ff9f53b246da2ce3b3b5a466c905646b58a))
+* keep agent installers out of workspace terminal settings and remote requests ([13d4a4d](https://github.com/vulpes-facility/vvorkflow/commit/13d4a4dd8efaa485010cb1ec5d4b1eff9b62b9d6))
+* keep remote workspace listings and backups within each device's access ([71519f1](https://github.com/vulpes-facility/vvorkflow/commit/71519f1b36de9843eb469039e9a055873ec5d5f2))
+* process complete hook events without waiting for the input pipe to close ([cfb6375](https://github.com/vulpes-facility/vvorkflow/commit/cfb6375bb8775f5f920f2995a3b2d78f5cbfc4b2))
+* resume paused peer windows and keep remote drafts on the client ([2733945](https://github.com/vulpes-facility/vvorkflow/commit/2733945bed11d63fe5710fa7904e1f75a294db05))
+* ship one mail skill with every agent plugin and launcher ([83e7294](https://github.com/vulpes-facility/vvorkflow/commit/83e7294fafab985e3c85ac12132c9bb12133db2c))
+* update mail plugins through their installed marketplace ([725717f](https://github.com/vulpes-facility/vvorkflow/commit/725717f51ce3656a80f42d6fcf141942ff482a7d))
+* update only the requested Codex mail plugin ([dbe227d](https://github.com/vulpes-facility/vvorkflow/commit/dbe227de9e9a6d6765d530af62b19b6a26e952af))
+* withdraw handled Codex mail notices and rearm between batches ([3dcbf50](https://github.com/vulpes-facility/vvorkflow/commit/3dcbf503039b0c2596acecbe0ef8ae182e0386a2))
+
 ## [0.11.0](https://github.com/vulpes-facility/vvorkflow/compare/v0.10.0...v0.11.0) (2026-12-15)
 
 
