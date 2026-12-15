@@ -1,6 +1,8 @@
 //! The installed sidecar doubles as the CLI. Only "msg run" launches a
 //! program. Neither a letter nor a peer can choose a command to execute.
 mod mcp;
+#[cfg(unix)]
+mod pipes;
 use std::ffi::OsString;
 use std::io::Write;
 use std::path::Path;
@@ -134,15 +136,16 @@ async fn launch(agent: Agent) -> Result<(), String> {
             p.arg(BIND);
             p
         }
-        Agent::Agy => {
-            let mut p = Process::new("agy");
-            p.args(["-i", WAIT]);
-            p
-        }
+        Agent::Agy => Process::new("agy"),
     };
     eprintln!("vvorkflow mailbox {id}");
+    child.envs(vars).env_remove("VVORKFLOW_MAIL_PIPE");
+    if agent == Agent::Agy {
+        #[cfg(unix)]
+        pipes::install(&directory, &cli, &mut child)?;
+        child.args(["-i", WAIT]);
+    }
     let mut child = child
-        .envs(vars)
         .env_remove("VVORKFLOW_MAILBOX_KEY")
         .spawn()
         .map_err(error)?;
@@ -216,6 +219,19 @@ pub async fn cli(args: Vec<OsString>) -> Result<(), String> {
         _ => {}
     }
     let command = parse(&args)?;
+    #[cfg(unix)]
+    if let Some(folder) = std::env::var_os("VVORKFLOW_MAIL_PIPE") {
+        if args == ["listen"] {
+            return Err("Use msg wait in Antigravity.".into());
+        }
+        match pipes::exchange(Path::new(&folder), command)? {
+            Response::Notice => println!("{NOTICE}"),
+            Response::Data(data) => println!("{data}"),
+            Response::Error(e) => return Err(e),
+            _ => return Err("Unexpected mailbox response.".into()),
+        }
+        return Ok(());
+    }
     let file = std::env::var_os("VVORKFLOW_ACCESS").ok_or("Start the agent with msg run first.")?;
     let mut ws = call(Path::new(&file), None, command).await?;
     loop {
