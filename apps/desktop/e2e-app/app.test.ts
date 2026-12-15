@@ -16,11 +16,11 @@ import {
   writeFileSync,
 } from 'node:fs'
 import { createServer as createWebServer } from 'node:http'
-import { connect, createServer, type AddressInfo } from 'node:net'
+import { createServer, type AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
 import { basename, dirname, join } from 'node:path'
 import { after, before, test } from 'node:test'
-import { Key, Session, until } from './webdriver.ts'
+import { Key, listens, Session, until } from './webdriver.ts'
 
 /** The app of this commit, as `tauri build --debug --no-bundle` makes it. */
 const app = process.env.VVORKFLOW_APP
@@ -529,18 +529,6 @@ function freePort(): Promise<number> {
           : reject(new Error('The system gave no port.')),
       )
     })
-  })
-}
-
-/** Whether a server listens on a port of `127.0.0.1`. */
-function listens(port: number): Promise<boolean> {
-  return new Promise((resolve) => {
-    const socket = connect(port, '127.0.0.1')
-    socket.once('connect', () => {
-      socket.destroy()
-      resolve(true)
-    })
-    socket.once('error', () => resolve(false))
   })
 }
 
