@@ -30,6 +30,8 @@ jobs:
     steps:
       - id: release
         uses: googleapis/release-please-action@21a2b05a5faf3c5fea4996318c611f7d506ce848 # v5.0.1
+        with:
+          target-branch: main
 
   # A release that the token of a workflow makes starts no other workflow, so
   # the packages build here, on a runner of each system.

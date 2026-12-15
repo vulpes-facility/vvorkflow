@@ -13,7 +13,7 @@ The desktop app has its design tokens, its window shell, the Welcome tab, the te
 - `docs/architecture.md` - The parts, the transports, the protocol envelope, the projects root, the workspaces with their tabs, the engine process and the engines of two versions, the terminal sessions, the files, the remote access, the tools with the layers of the settings, the memory limits, the security rules, and the roadmap.
 - `docs/conventions/agent-instructions.md` - The rules for `CLAUDE.md`, `AGENTS.md`, `docs/conventions/`, and the format of each index.
 - `docs/conventions/writing.md` - How to write the documents: English, ASD-STE100, BCP 14 keywords, and Semantic Line Breaks.
-- `docs/conventions/git.md` - GitHub flow: branch names, Conventional Commits, signed commits, and the squash merge.
+- `docs/conventions/git.md` - Git Flow, branch names, signed Conventional Commits, and release merges.
 - `docs/conventions/design.md` - The design rules: the tokens, WCAG 2.2 AA, the window shell, and the stories and screen captures.
 - `docs/conventions/engine.md` - The rules that keep each request of the engine in the opened folders, and their known limit.
 - `docs/conventions/tooling.md` - The tool rules that differ from the `vulpes-conventions` plugin: oxlint, the shadcn folder, the Node.js and Rust versions, the Turborepo settings, and the `crates/` folder.
@@ -42,7 +42,7 @@ The desktop app has its design tokens, its window shell, the Welcome tab, the te
 - `rust-toolchain.toml` - The pinned Rust version and its components.
 - `commitlint.config.js` - The commit message rules: Conventional Commits, with the pnpm package names as scopes.
 - `lefthook.yml` - The git hook that checks each commit message with commitlint.
-- `.github/workflows/ci.yml` - The CI checks that run on each pull request and on `main`.
+- `.github/workflows/ci.yml` - The CI checks that run on each pull request, on `develop`, and on `main`.
 - `.github/workflows/release.yml` - release-please, and the packages of each system that go to its release.
 - `release-please-config.json` - The release-please settings: one version for the repository, with the tag `v<version>`, written in the configuration of Tauri.
 - `LICENSE` - The MIT License of the repository.

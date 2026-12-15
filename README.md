@@ -403,7 +403,7 @@ The app keeps the token in the credential store of your computer.
 
 ## Release
 
-release-please keeps a release pull request on `main`.\
+After a release or hotfix branch merges into `main`, release-please prepares a release pull request there.\
 Its merge makes the tag `v<version>` and the release, and the release workflow puts the packages of each system in it: `.dmg`, NSIS, and `.deb` ([`docs/conventions/release.md`](docs/conventions/release.md)).\
 The private updater key is in the secrets of the repository, and its public key is in `tauri.bundle.json`, as rule 3 of that file tells.\
 `pnpm --filter @vvorkflow/desktop bundle` makes the packages of your computer, with no updater signature.
@@ -479,7 +479,12 @@ These files have no generator, so they are written by hand:\
 
 ## Branch strategy
 
-The repository uses GitHub flow: work branches from `main`, and a squash merge of each pull request to `main`.\
+The repository uses Git Flow.
+Start `feature/<topic>` from `develop` and merge it back into `develop` with a pull request.
+Cut `release/<version>` from the tested integration commit.
+Use `hotfix/<version>` from `main` for an urgent production fix.
+Merge releases and hotfixes into `main`, then merge `main` back into `develop` after publication.
+Use merge commits to keep the branch history.\
 The rules are in [`docs/conventions/git.md`](docs/conventions/git.md).
 
 ## Conventions
