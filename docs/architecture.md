@@ -1056,7 +1056,37 @@ and [GitLens history navigation](https://help.gitkraken.com/gitlens/gitlens-star
 | M22 Commit graph       | Explore branches, merges, commit details and comparisons across revisions.                                                                                    | Done    |
 | M23 Git operations     | Use external Git tools to manage branches, create or remove worktrees, fetch, pull, push, sync, and manage remotes, stashes and tags.                         | External |
 | M24 Linked worktrees   | Detect linked checkouts, group approved paths in Explorer and keep nested checkouts separate in Search and file watches.                                      | Done    |
-| M25 Workspace mail     | Deliver messages between active Claude Code, Codex and Antigravity runs in one workspace.                                                                    | Done    |
+| M25 Workspace mail     | Deliver messages between active Claude Code, Codex and Antigravity runs in one workspace on one engine.                                                       | Done    |
+| M26 Settings layout    | Group settings by category, search across categories and show which terminal profile each layer inherits.                                                     | Done    |
+| M27 Agents tab         | Find Claude Code, Codex and Antigravity on the active engine and configure their executable paths and start commands.                                         | Next    |
+| M28 Agent files        | Find and edit agent instructions and configuration files in the active workspace.                                                                             | Planned |
+| M29 Agent launch       | Start an agent with workspace mail in a new terminal from the Agents tab.                                                                                     | Planned |
+| M30 Cross-engine mail  | Deliver messages between registered runs on different engines within an authorized workspace.                                                                 | Planned |
+
+### Settings and agent requirements
+
+M26 is complete on the development branch and awaits release.\
+Version 0.8.0 includes [workspace mail](#workspace-mail) through the CLI (M25).\
+It does not include the Agents tab.
+
+- **M26** The [Settings tab](#settings) MUST support category selection and search in both wide and narrow layouts.\
+  Filtering MUST preserve unfinished input.\
+  Each workspace or project that inherits a terminal profile MUST show the profile and its source.
+- **M27** The Agents tab in the activity bar MUST show which supported programs the active engine can find.\
+  The user MUST be able to inspect and change the executable path, start command and arguments for each program.\
+  Opening the tab MUST NOT start an agent.
+- **M28** The user MUST be able to see the project and path of each agent file, including `CLAUDE.md` and `AGENTS.md`.\
+  Selecting a file MUST open it in the existing editor with the usual save and draft recovery rules.
+- **M29** An explicit launch from the Agents tab MUST use the selected program's settings and open a terminal in the active workspace.\
+  Each launch MUST register a distinct run with the same delivery and notification rules as `msg run`.\
+  The CLI MUST remain available without the Agents tab.
+- **M30** The engines MUST verify that both runs belong to the same authorized workspace before they exchange mail.\
+  A matching workspace name alone MUST NOT grant access.\
+  Delivery MUST preserve run IDs, retry keys, acknowledgments and event notifications.\
+  A retry MUST NOT redirect a message to a replacement run.
+
+The Agents tab does not include enable switches, session management or task coordination.\
+The [terminal session](#terminal-sessions) determines how long an agent can run.
 
 ### Editor and viewer requirements
 
