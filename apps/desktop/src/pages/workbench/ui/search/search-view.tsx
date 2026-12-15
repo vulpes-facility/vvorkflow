@@ -1,3 +1,4 @@
+import { displayPath, childPath } from '../../model/display-path'
 import { ChoiceButton } from '../command-palette/command-palette'
 import { localKey } from '../../model/command-input'
 import {
@@ -433,7 +434,10 @@ export function SearchView({
               }}
               options={[
                 { id: '', name: 'All worktrees' },
-                ...worktrees.map(({ path }) => ({ id: path, name: path })),
+                ...worktrees.map(({ path }) => ({
+                  id: path,
+                  name: displayPath(path),
+                })),
               ]}
             />
           )}
@@ -598,7 +602,7 @@ export function SearchView({
                   />
                   <span
                     className="min-w-0 flex-1 py-0.5"
-                    title={file.worktree + '/' + file.path}
+                    title={displayPath(childPath(file.worktree, file.path))}
                   >
                     <span className="flex items-baseline justify-between gap-2">
                       <span className="truncate font-medium">

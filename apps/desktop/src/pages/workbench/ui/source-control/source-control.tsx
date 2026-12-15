@@ -1,3 +1,4 @@
+import { displayPath } from '../../model/display-path'
 import { ChoiceButton } from '../command-palette/command-palette'
 import { useState } from 'react'
 import {
@@ -48,7 +49,10 @@ export function SourceControl({ trees, active, ...props }: Props) {
           label="Git worktree"
           value={selected}
           choose={select}
-          options={trees.map(({ path }) => ({ id: path, name: path }))}
+          options={trees.map(({ path }) => ({
+            id: path,
+            name: displayPath(path),
+          }))}
         />
       )}
       <Changes key={selected} {...props} tree={selected} />
@@ -225,7 +229,7 @@ function Changes({
           </DialogTitle>
           <DialogDescription className="grid gap-1">
             <span>Only staged changes will be committed.</span>
-            <span className="text-xs wrap-anywhere">{tree}</span>
+            <span className="text-xs wrap-anywhere">{displayPath(tree)}</span>
           </DialogDescription>
           {review && (
             <div className="max-h-64 overflow-auto text-ui">

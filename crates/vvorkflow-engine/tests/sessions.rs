@@ -183,6 +183,34 @@ fn a_session_starts_the_shell_of_a_profile() {
     assert_eq!(refused.code, ErrorCode::InvalidArgument);
 }
 
+#[test]
+fn mail_profiles_are_explicit_and_cannot_select_an_arbitrary_program() {
+    let (_root, engine) = engine();
+    assert!(
+        engine
+            .list_profiles(ListProfiles {})
+            .iter()
+            .all(|p| !p.name.starts_with("vvorkflow/mail/"))
+    );
+    for (workspace, expected) in [
+        (None, ErrorCode::InvalidArgument),
+        (Some(" ".to_owned()), ErrorCode::InvalidArgument),
+        (Some("project".to_owned()), ErrorCode::FailedPrecondition),
+    ] {
+        let error = engine
+            .create_session(CreateSession {
+                columns: 80,
+                rows: 24,
+                worktree: None,
+                profile: Some("vvorkflow/mail/codex/untrusted/program".into()),
+                workspace,
+            })
+            .unwrap_err();
+        assert_eq!(error.code, expected);
+    }
+    assert!(engine.list_sessions(ListSessions::default()).is_empty());
+}
+
 /// A change of the size reaches the attached clients, before the output
 /// that follows it. A size outside the limits is refused.
 #[test]
@@ -259,9 +287,21 @@ fn a_kill_ends_the_session() {
             session: id.clone(),
         })
         .unwrap();
-    take_until(&session, 1, |all| {
+    let deliveries = take_until(&session, 1, |all| {
         matches!(all.last(), Some(Delivery::Ended(_)))
     });
+    if let Some(Delivery::Ended(exit)) = deliveries.last() {
+        #[cfg(windows)]
+        assert_ne!(exit.code, Some(0xc0000142), "closed ConPTY during startup");
+        assert_eq!(
+            deliveries
+                .iter()
+                .filter(|d| matches!(d, Delivery::Ended(_)))
+                .count(),
+            1,
+            "{exit:?}"
+        );
+    }
     assert_eq!(
         engine
             .kill_session(SessionRef { session: id })

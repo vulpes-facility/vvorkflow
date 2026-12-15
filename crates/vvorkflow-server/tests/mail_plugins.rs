@@ -194,6 +194,57 @@ impl Terminal {
     }
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn codex_plugin_uses_the_host_hook_command_and_only_joins_workspace_terminals() {
+    let terminal = Terminal::new("codex-hooks", None).await;
+    let manifest: Value = serde_json::from_str(include_str!(
+        "../../../plugins/vvorkflow-mail/.codex-plugin/plugin.json"
+    ))
+    .unwrap();
+    let id = Uuid::new_v4().to_string();
+    let hook = |event: &str, workspace: bool| {
+        eprintln!("Checking Codex {event} with workspace={workspace}");
+        let handler = &manifest["hooks"]["hooks"][event][0]["hooks"][0];
+        #[cfg(windows)]
+        let (program, args, field) = (
+            "powershell.exe",
+            &["-NoProfile", "-NonInteractive", "-Command"][..],
+            "commandWindows",
+        );
+        #[cfg(unix)]
+        let (program, args, field) = ("/bin/sh", &["-c"][..], "command");
+        let mut process = terminal.command(program);
+        process.args(args);
+        if !workspace {
+            process.env_remove("VVORKFLOW_MAILBOX_KEY");
+        }
+        execute(
+            process,
+            &[handler[field].as_str().unwrap()],
+            // Outside a workspace the hook exits without reading stdin.
+            // Writing to its pipe can race with that successful exit.
+            workspace.then(|| json!({"hook_event_name":event,"session_id":id})),
+        )
+    };
+    assert!(hook("SessionStart", false).is_null());
+    let registered = hook("SessionStart", true);
+    assert_eq!(
+        registered["hookSpecificOutput"]["hookEventName"],
+        "SessionStart"
+    );
+    assert_eq!(registered, hook("SessionStart", true));
+    assert!(hook("SessionEnd", true).is_null());
+    assert!(
+        !terminal
+            .cli()
+            .args(["--conversation", &id, "list"])
+            .output()
+            .unwrap()
+            .status
+            .success()
+    );
+}
+
 #[cfg(unix)]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn hooks_and_cli_exchange_mail_and_release_registrations() {
@@ -284,8 +335,7 @@ async fn hooks_and_cli_exchange_mail_and_release_registrations() {
     let result = monitor.wait_with_output().unwrap();
     assert!(result.status.success());
     let notice = String::from_utf8(result.stdout).unwrap();
-    assert_eq!(notice.lines().count(), 1);
-    assert!(notice.contains("new mail") && !notice.contains("hello"));
+    assert_eq!(notice.lines().collect::<Vec<_>>(), ["vvorkflow: new mail."]);
     let remaining = execute(cli(), &["--conversation", &agy, "list"], None);
     assert_eq!(
         remaining["peers"],
@@ -446,7 +496,7 @@ async fn exchange(left: &Terminal, right: &Terminal, address: String, credential
     let notice = listener.wait_with_output().unwrap();
     assert!(notice.status.success());
     let notice = String::from_utf8(notice.stdout).unwrap();
-    assert!(notice.contains("new mail") && !notice.contains("check build"));
+    assert_eq!(notice.lines().collect::<Vec<_>>(), ["vvorkflow: new mail."]);
     assert_eq!(
         read(&["inbox"]),
         json!([{"id":id,"from":list["self"],"body":"check build"}])

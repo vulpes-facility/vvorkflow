@@ -100,6 +100,27 @@ async function page() {
   await invoke('browser_close', { id: 'check' })
 }
 
+// Exercise the app permissions without opening a listener or trusting a peer.
+async function checkAccess() {
+  await invoke('local_access', { action: { action: 'read' } })
+  await invoke('device_certificate')
+  const id = 'check-access'
+  const channel = window.__TAURI_INTERNALS__.transformCallback(() => {}, true)
+  const refused = await invoke('pair_device', {
+    id,
+    target: { name: '', address: '' },
+    channel: `__CHANNEL__:${channel}`,
+  }).catch(String)
+  if (refused !== 'Use a name of 1 to 64 characters.')
+    throw new Error(`pair_device: ${refused}`)
+  const expired = await invoke('pairing_decision', {
+    id,
+    permissions: null,
+  }).catch(String)
+  if (expired !== 'This pairing is no longer active.')
+    throw new Error(`pairing_decision: ${expired}`)
+}
+
 async function main() {
   try {
     await tell('window', {
@@ -112,6 +133,8 @@ async function main() {
       devicePixelRatio,
     })
     const [folder] = await invoke('startup_folders')
+    // Settings can be the first view to need the local engine.
+    await checkAccess()
     const { worktrees } = await request('folder.open', { path: folder })
     const worktree = worktrees[0].path
     await tell('clip.webm', await video(worktree, 'clip.webm', false))

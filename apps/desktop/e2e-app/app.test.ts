@@ -13,14 +13,15 @@ import {
   mkdtempSync,
   readdirSync,
   readFileSync,
+  realpathSync,
   writeFileSync,
 } from 'node:fs'
 import { createServer as createWebServer } from 'node:http'
-import { connect, createServer, type AddressInfo } from 'node:net'
+import { createServer, type AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
 import { basename, dirname, join } from 'node:path'
 import { after, before, test } from 'node:test'
-import { Key, Session, until } from './webdriver.ts'
+import { Key, listens, Session, until } from './webdriver.ts'
 
 /** The app of this commit, as `tauri build --debug --no-bundle` makes it. */
 const app = process.env.VVORKFLOW_APP
@@ -200,6 +201,48 @@ async function openFile(session: Session, name: string) {
     `the tab of ${name} is active`,
   )
 }
+
+test(
+  'Windows shows native paths and installed shells in Terminal settings',
+  { skip: !app || process.platform !== 'win32', timeout },
+  async () => {
+    const name = 'Windows 경로'
+    const folder = project(name)
+    // TEMP can use a short name such as RUNNER~1. The engine resolves the
+    // folder before returning its path, so compare with the full native name.
+    const expected = realpathSync.native(folder)
+    const session = await Session.start(driver, app!, [folder], environment())
+    try {
+      await opened(session, 'notes.md')
+      const rows = await session.run<string[]>(
+        `return [...document.querySelectorAll('[role="treeitem"]')].map(row => row.textContent)`,
+      )
+      assert.ok(
+        rows.some((row) => row.includes(expected)),
+        `Explorer should show ${expected} in ${JSON.stringify(rows)}`,
+      )
+      const text = await session.run<string>('return document.body.innerText')
+      assert.ok(!text.includes('\\\\?\\' + expected))
+      await (await session.wait('button[aria-label="Settings"]')).click()
+      // Narrow windows hide the category sidebar. Search works at both widths.
+      const search = await session.wait('input[aria-label="Search settings"]')
+      await search.type('Terminal')
+      for (const label of ['App', 'Project ' + name, 'External terminal']) {
+        const button = await session.wait(
+          `button[aria-haspopup="dialog"][aria-label^="${label} "]`,
+        )
+        await button.click()
+        await until(
+          () => session.findText('[role="option"]', 'Windows PowerShell'),
+          `${label} offers Windows PowerShell`,
+        )
+        await session.keys([Key.escape])
+      }
+    } finally {
+      await session.close()
+    }
+  },
+)
 
 test(
   'a terminal and the tabs of a workspace stay when the app starts again',
@@ -532,18 +575,6 @@ function freePort(): Promise<number> {
   })
 }
 
-/** Whether a server listens on a port of `127.0.0.1`. */
-function listens(port: number): Promise<boolean> {
-  return new Promise((resolve) => {
-    const socket = connect(port, '127.0.0.1')
-    socket.once('connect', () => {
-      socket.destroy()
-      resolve(true)
-    })
-    socket.once('error', () => resolve(false))
-  })
-}
-
 /** Whether a process runs: a process that ended and waits for its parent does not. */
 function alive(pid: number): boolean {
   if (process.platform === 'linux') {
@@ -646,9 +677,26 @@ test(
     })
     try {
       await until(() => listens(port), 'the remote engine listens')
-      let session = await Session.start(driver, app!, [], environment())
+      let session = await Session.start(
+        driver,
+        app!,
+        [project('access')],
+        environment(),
+      )
       try {
-        await ready(session)
+        await opened(session, 'access')
+        // Exercise the real webview permissions before changing engines.
+        await (await session.wait('button[aria-label="Settings"]')).click()
+        await until(
+          () =>
+            session.findText(
+              'label:has(input[role="switch"])',
+              'Allow external connections',
+            ),
+          'the local engine returns its access settings',
+        ).catch(async (thrown: unknown) => {
+          throw new Error(`${String(thrown)}: ${await describe(session)}`)
+        })
         const local = await until(
           () =>
             session.findText('[aria-label="Status"] button', 'Local engine'),
@@ -663,7 +711,8 @@ test(
         ).type(`127.0.0.1:${port}`)
         await (await session.wait('input[type="password"]')).type(token)
         const add = await until(
-          () => session.findText('button[type="submit"]', 'Add'),
+          () =>
+            session.findText('[role="dialog"] button[type="submit"]', 'Add'),
           'the Add button shows',
         )
         await add.click()

@@ -103,6 +103,8 @@ struct Queue {
 struct State {
     terminal: Terminal,
     clients: Vec<Queue>,
+    #[cfg(windows)]
+    shell_output: bool,
     ended: bool,
 }
 
@@ -197,6 +199,12 @@ impl Session {
             return;
         }
         let replies = state.terminal.write(bytes);
+        // ConPTY asks for the cursor position before the shell starts.
+        // That query alone is not output from a running shell.
+        #[cfg(windows)]
+        if replies.is_empty() {
+            state.shell_output = true;
+        }
         if !replies.is_empty()
             && state
                 .clients
@@ -459,14 +467,19 @@ impl Session {
 
     #[cfg(windows)]
     pub(crate) fn hang_up(&self) {
-        // Closing the ConPTY ends the programs in it.
+        // Closing ConPTY while the process is still attaching can make
+        // Windows show a DLL initialization error (0xc0000142).
+        if !lock(&self.state).shell_output {
+            self.force();
+            return;
+        }
         lock(&self.master).take();
     }
 
     #[cfg(windows)]
     pub(crate) fn force(&self) {
-        lock(&self.master).take();
         let _ = lock(&self.killer).kill();
+        lock(&self.master).take();
     }
 
     fn gone(&self) -> EngineError {
@@ -626,6 +639,17 @@ impl Sessions {
         let program = &profile.program;
         let mut command = CommandBuilder::new(program);
         command.args(&profile.arguments);
+        // A GUI engine may have found Codex outside PATH. Its hooks also
+        // need the same installation for "codex queue".
+        if let Some(codex) = profile.name.strip_prefix(crate::profiles::MAIL_PREFIX)
+            && let Some(dir) = Path::new(codex).parent()
+        {
+            let path = command.get_env("PATH").unwrap_or_default();
+            let dirs = std::iter::once(dir.to_owned()).chain(std::env::split_paths(path));
+            if let Ok(path) = std::env::join_paths(dirs) {
+                command.env("PATH", path);
+            }
+        }
         // cmd.exe can fall back to the Windows directory for a verbatim
         // path. Use its DOS spelling when both names address the same folder.
         #[cfg(windows)]
@@ -676,6 +700,8 @@ impl Sessions {
             state: Mutex::new(State {
                 terminal: Terminal::new(columns, rows),
                 clients: Vec::new(),
+                #[cfg(windows)]
+                shell_output: false,
                 ended: false,
             }),
             input: Arc::new(Input {

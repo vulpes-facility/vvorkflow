@@ -13,6 +13,10 @@ This file gives the decisions of the owner, which the owner made on 2026-12-09 a
 | Signing on Windows       | None, because the distribution does not go past the owner                                |
 | Update channel           | GitHub Releases, with the updater of Tauri, which verifies the signature of the update   |
 
+Follow [Git Flow](git.md) to integrate changes in `develop`.
+Only a push to `main` starts the release workflow.
+Verify the generated version against the release or hotfix branch before merging the release pull request.
+
 1. release-please makes the version, the tag `v<version>`, `CHANGELOG.md`, and the release, from the Conventional Commits on `main`.\
    It writes the version in `apps/desktop/src-tauri/tauri.conf.json`, which is the version of the app and of its updates.\
    The crates keep their own versions, because they are not published.

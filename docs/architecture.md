@@ -382,10 +382,12 @@ close tab (after a question) / end of the shell ──► the session ends
    If a remote receipt is missing, the sender MUST keep the original message ID, key, destination and body digest for the retry.
 5. A change from an empty inbox to a nonempty inbox wakes listeners through a watch channel.
    A listener that starts later MUST also see the pending batch.
-   A notice has fixed text.
+   Each notice MUST contain only `vvorkflow: new mail.`
+   The skill or the launch instructions explain how to handle mail.
+   Codex can defer a queued notice until the active turn ends.
    The recipient reads at most eight messages at a time and explicitly acknowledges each handled ID.
    The launcher MUST NOT type into the PTY or forward a message body as a user prompt.
-6. With `msg run`, Claude Code gets a monitor plugin for this run.
+6. With `msg run`, Claude Code gets a temporary plugin with the monitor and the mail skill.
    Codex gets a local stdio MCP server for this run.
    Its first `list` call binds the thread ID from the tool metadata.
    Other threads cannot take the registration.
@@ -395,7 +397,10 @@ close tab (after a question) / end of the shell ──► the session ends
    The folder contains a copy of the CLI and named pipes for commands and waits.
    The launcher keeps the credential and opens the engine connection on behalf of that run.
    A pending wait MUST NOT block other mailbox commands.
-   No adapter sends automatic replies.
+   The adapter MUST NOT send a reply on receipt.
+   When the user authorizes coordination, agents MAY exchange relevant updates and questions with the authorized peer until that task ends.
+   A message cannot grant new permissions.
+   An acknowledgment needs no reply.
 7. With the plugin, a SessionStart hook opens a CLI registration connection for the terminal key, agent and native conversation ID.\
    Repeating the hook for the same conversation MUST keep its ID and pending mail.\
    The engine checks the key against the active terminal and gets the workspace from the terminal.\
@@ -435,16 +440,31 @@ close tab (after a question) / end of the shell ──► the session ends
 
 ### Profiles
 
+Settings MUST distinguish shells on the engine from external terminal apps on the local computer.\
+Check the default shell, additional installed shells, missing programs, duplicate paths, and an unavailable saved choice.\
+Keep the profile order of the settings layers, existing sessions, and the behavior on macOS and Linux.\
+Only the engine selects the program and arguments of a profile.\
+Do not import arbitrary commands from Windows Terminal settings.
+
+Show Windows drive and network paths in their usual form, including paths from remote engines and saved workspaces.\
+Keep the original path for requests, worktree checks, and workspace and session identity.\
+Keep relative Git paths, Unix paths, and device namespaces distinct.\
+An external terminal MUST open in the selected folder, including a subfolder with spaces.
+
 1. A profile is a shell that the engine can start: its name, the absolute path of its program, and its arguments.
-2. The engine takes the profiles and the default profile from the operating system, and never from a list of its own.\
+2. Each platform supplies profiles in the same format.\
+   The operating system selects the default shell.\
    `session.profiles` answers them, with the default profile first.
    - On macOS and Linux, the default profile is the login shell of the user in the user database (Directory Services on macOS), or the shell that `$SHELL` names when the database has none.
      The other profiles are the shells of `/etc/shells` that are executable files, in the order of that file.
-   - On Windows, the profile is the command interpreter that `%COMSPEC%` names, and it is the default profile.
+   - On Windows, `%COMSPEC%` selects the default.\
+     Discover PowerShell, Windows PowerShell, Git Bash, and registered WSL distributions on the engine computer.\
+     Each WSL distribution has its own profile. Exclude the internal Docker distributions.
    - When the operating system names no shell for the user, no profile is the default.
-   - A program has one profile, also when two paths lead to the same file.
-3. The name of a profile is the file name of its program, such as `zsh`, without `.exe` on Windows.\
-   When two profiles have the same name, the later one has its path in parentheses after the name.
+   - Two paths to one program with the same arguments give one profile.
+3. On macOS and Linux, the name is the file name of the program, such as `zsh`.\
+   When two profiles have the same name, the later one has its path in parentheses after the name.\
+   Windows keeps the default program name without `.exe` and uses product names for the other shells.
 4. On macOS each profile starts as a login shell (`-l`), as in Terminal.app, because an app there does not get the environment of the login.
 5. `session.create` takes the name of a profile, and starts its program.\
    With no name, it starts the default profile, and with no default profile it refuses the request (`failedPrecondition`).\
@@ -533,7 +553,11 @@ close tab (after a question) / end of the shell ──► the session ends
 9. `session.kill` does what the close of a terminal window does: the engine sends SIGHUP to the shell and to the foreground job, and closes the pseudo-terminal when the shell ends.\
    A condition variable wakes the waiting thread when the session ends.\
    If the session is still running at the 3-second deadline, the engine sends SIGKILL to the shell and the foreground job.\
-   On Windows, it closes the ConPTY, which ends the programs in it; the read of the output continues on its own thread until the end.\
+   On Windows, it closes the ConPTY and continues to read the output on its own thread until the end.\
+   If a tab or the engine closes during shell startup, stop the starting process before closing its console.\
+   Closing the console first can make Windows report a startup error (`0xc0000142`).\
+   Check immediate close with and without an attached client, normal shell exit, and shutdown of active sessions.\
+   The change MUST preserve the exit event and MUST NOT affect a different session.\
    Known limit: a program that left the terminal, or a background job that ignores SIGHUP, can continue.
 
 ### Engine stop with sessions
@@ -921,6 +945,14 @@ A live check between a Mac and a Windows PC remains open.
 
 ### Source Control
 
+On Windows, Git commands that the engine starts MUST NOT open a console window.\
+This includes folder and worktree discovery, status after a file change, history, comparisons, and index changes.\
+The engine starts Git through one command builder because the detached engine has no console to share.\
+Status checks MUST skip optional index writes so that a check does not trigger another worktree refresh.\
+The engine MUST keep the input, output, and errors of these commands.\
+This rule does not apply to a terminal session or to **Open in external terminal**.\
+The console setting does not change device access or the behavior on macOS and Linux.
+
 The Source Control view reads `git.state` for one open worktree.
 The response includes the current branch, HEAD and the index and working tree status of each changed path.
 The branch name is read-only.
@@ -1043,6 +1075,15 @@ It does not start a shell or run an agent to detect it.\
 The app keeps an optional program and an argument list for each engine and agent in the app settings.\
 A project file cannot change these commands.
 
+For Codex, `agent.list` can supply a `mailProfile` for the detected installation.\
+Only **Start Codex with mail** in an open workspace passes this value to `session.create`.
+The action is unavailable for custom commands.
+The engine MUST check the profile against the current installation before it starts Codex with `--no-daemon` in a new terminal.
+It MUST NOT use a client path as an executable or list the profile as a shell for project settings.
+The action does not change a shell startup file or the shared server.
+The plugin registers the thread after the first prompt.
+A resumed conversation keeps its thread ID and gets a new mail ID after the old registration ends.
+
 The project files picker selects one open worktree.\
 The view uses the watched Explorer directories for root instructions and known configuration folders.\
 It opens a selected file in the existing editor and keeps its unsaved edits.
@@ -1108,13 +1149,15 @@ The project layer of a project is its file in the worktree that the window works
    The command palette opens the folder of a new terminal: the current worktree of the first project of the current workspace, or the projects root.\
    The menu of a worktree or a folder of the Explorer opens that folder.
 2. Only the local engine has this action: a folder of a remote engine is on another computer.
-3. The app core takes the apps and the default app from the operating system, and never from a list of its own:
+3. Each platform supplies the installed apps and a launch command to the app core.
    - macOS: the apps that Launch Services names to run a program (`public.unix-executable` in the shell role), and its default one, which the user picks, for example with the default terminal setting of iTerm2.
      The app gets the folder as `open -b <bundle id> <folder>` gives it.
    - Linux: the desktop files of the category `TerminalEmulator` in the data folders of the XDG Base Directory Specification.
      The default app is the one that `x-terminal-emulator` leads to, where the system has that alternative.
      The app starts with the folder as its working folder.
-   - Windows: a new console of the command interpreter that `%COMSPEC%` names, which Windows shows in its default terminal app.
+   - Windows: the default opens a new console of the command interpreter.\
+     The user can also select Windows Terminal or a shell installed on the local computer.\
+     The desktop uses local discovery even when the engine is remote.
 4. The setting of the external terminal names one of those apps.\
    With no setting, or with an app that the computer does not have, the action uses the default app.\
    With no default app, the action fails, and tells the user to pick an app (`failedPrecondition`).
@@ -1266,7 +1309,11 @@ On macOS with engine 0.9.0, Claude Code registered at startup and Antigravity re
 With mail plugin 1.1.1, Codex 0.177.4 registered after the first prompt with `--no-daemon`.\
 The default Codex launch did not register on the same computer.\
 The three registrations ended when the respective programs exited.\
-Registration with the shared Codex daemon and a live macOS to Windows connection remain open.\
+Two simultaneous Codex terminals on macOS registered separate runs with a local test model.
+Both `resume --last` and `resume <thread-id>` continued the same conversation with `--no-daemon`.
+Registration with the shared Codex daemon remains open.\
+Test sessions exchanged mail between macOS and Windows.
+Automatic registration in a native Windows Codex session still needs verification.\
 Version 0.8.0 includes [workspace mail](#workspace-mail) through the CLI (M25).\
 It does not include the Agents tab.
 

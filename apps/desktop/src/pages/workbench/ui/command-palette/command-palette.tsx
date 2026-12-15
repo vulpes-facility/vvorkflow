@@ -1,3 +1,4 @@
+import { displayPath, childPath } from '../../model/display-path'
 import { Check, ChevronDown } from 'lucide-react'
 import { useQueries } from '@tanstack/react-query'
 import { matchFiles } from '../../model/quick-open'
@@ -214,12 +215,12 @@ function Palette({
         ).map(({ worktree, path }) => ({
           id: worktree + '\0' + path,
           name: path.split('/').at(-1)!,
-          detail: [
-            source.files.worktrees.length > 1 ? worktree : '',
-            path.split('/').slice(0, -1).join('/'),
-          ]
-            .filter(Boolean)
-            .join('/'),
+          detail: displayPath(
+            childPath(
+              source.files.worktrees.length > 1 ? worktree : '',
+              path.split('/').slice(0, -1).join('/'),
+            ),
+          ),
           run: () => source.files.open(worktree, path),
         }))
       : 'choices' in source

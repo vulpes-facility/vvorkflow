@@ -1,3 +1,4 @@
+import { displayPath } from '../../model/display-path'
 import { Monitor, Moon, Sun } from 'lucide-react'
 import { AccessSettings } from '../engines/access-settings'
 import { SettingsBrowser } from './settings-browser'
@@ -346,8 +347,9 @@ export function SettingsView({
                 <>
                   <div className="flex flex-wrap items-center gap-2">
                     <code className="min-w-0 basis-full text-ui wrap-anywhere @lg/content:flex-1">
-                      {settings.worktreeRoot ??
-                        '.worktrees in the projects root'}
+                      {settings.worktreeRoot
+                        ? displayPath(settings.worktreeRoot)
+                        : '.worktrees in the projects root'}
                     </code>
                     <Button
                       type="button"
@@ -388,16 +390,17 @@ export function SettingsView({
                       className="flex items-center gap-3 text-ui"
                     >
                       <div className="grid min-w-0 flex-1 wrap-anywhere">
-                        <span>{entry.path}</span>
+                        <span>{displayPath(entry.path)}</span>
                         <span className="text-xs text-muted-foreground">
-                          {entry.project} ({entry.engine ?? 'Local'})
+                          {displayPath(entry.project)} (
+                          {entry.engine ?? 'Local'})
                         </span>
                       </div>
                       <Button
                         size="sm"
                         type="button"
                         variant="outline"
-                        aria-label={`Forget approval for ${entry.path}`}
+                        aria-label={`Forget approval for ${displayPath(entry.path)}`}
                         onClick={() =>
                           void change({
                             ...settings,
