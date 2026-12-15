@@ -2,6 +2,7 @@
 // app through `tauri-driver` (docs/conventions/tooling.md). It sends each
 // command with `fetch`, so the tests need no package of their own.
 import { spawn, spawnSync, type ChildProcess } from 'node:child_process'
+import { connect } from 'node:net'
 
 /** The key of an element in the answers of WebDriver. */
 const ELEMENT = 'element-6066-11e4-a52e-4f735466cecf'
@@ -69,6 +70,18 @@ export class Element {
   text(): Promise<string> {
     return command(this.url('/text'), 'GET')
   }
+}
+
+/** Whether a server listens on a port of `127.0.0.1`. */
+export function listens(port: number): Promise<boolean> {
+  return new Promise((resolve) => {
+    const socket = connect(port, '127.0.0.1')
+    socket.once('connect', () => {
+      socket.destroy()
+      resolve(true)
+    })
+    socket.once('error', () => resolve(false))
+  })
 }
 
 /**
@@ -139,24 +152,39 @@ export class Session {
     }
     const port = process.env.VVORKFLOW_WEBVIEW2_PORT
     if (!port) throw new Error('VVORKFLOW_WEBVIEW2_PORT names no port.')
-    const app = spawn(application, args, { stdio: 'ignore', env: environment })
+    // WebView2 can outlive the app that owned this port after a restart.
+    // Its /json/version can still answer while EdgeDriver is attaching.
     await until(
-      async () => (await fetch(`http://127.0.0.1:${port}/json/version`)).ok,
-      'WebView2 listens for the driver',
+      async () => !(await listens(Number(port))),
+      'the previous WebView2 releases the driver port',
     )
-    const started = await command<{ sessionId: string }>(
-      `${driver}/session`,
-      'POST',
-      {
-        capabilities: {
-          alwaysMatch: {
-            browserName: 'webview2',
-            'ms:edgeOptions': { debuggerAddress: `127.0.0.1:${port}` },
+    const app = spawn(application, args, { stdio: 'ignore', env: environment })
+    try {
+      await until(async () => {
+        const response = await fetch(`http://127.0.0.1:${port}/json/version`, {
+          signal: AbortSignal.timeout(2000),
+        })
+        await response.body?.cancel()
+        return response.ok
+      }, 'WebView2 listens for the driver')
+      const started = await command<{ sessionId: string }>(
+        `${driver}/session`,
+        'POST',
+        {
+          capabilities: {
+            alwaysMatch: {
+              browserName: 'webview2',
+              'ms:edgeOptions': { debuggerAddress: `127.0.0.1:${port}` },
+            },
           },
         },
-      },
-    )
-    return new Session(`${driver}/session/${started.sessionId}`, app)
+      )
+      return new Session(`${driver}/session/${started.sessionId}`, app)
+    } catch (error) {
+      // The caller has no Session to close if the driver fails to attach.
+      await closeApp(app)
+      throw error
+    }
   }
 
   /** Closes the app. */
