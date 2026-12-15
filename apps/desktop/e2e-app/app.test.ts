@@ -224,15 +224,9 @@ test(
       const text = await session.run<string>('return document.body.innerText')
       assert.ok(!text.includes('\\\\?\\' + expected))
       await (await session.wait('button[aria-label="Settings"]')).click()
-      const category = await until(
-        () =>
-          session.findText(
-            '[aria-label="Settings categories"] button',
-            'Terminal',
-          ),
-        'Terminal settings are available',
-      )
-      await category.click()
+      // Narrow windows hide the category sidebar. Search works at both widths.
+      const search = await session.wait('input[aria-label="Search settings"]')
+      await search.type('Terminal')
       for (const label of ['App', 'Project ' + name, 'External terminal']) {
         const button = await session.wait(
           `button[aria-haspopup="dialog"][aria-label^="${label} "]`,

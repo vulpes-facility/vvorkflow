@@ -221,7 +221,9 @@ async fn codex_plugin_uses_the_host_hook_command_and_only_joins_workspace_termin
         execute(
             process,
             &[handler[field].as_str().unwrap()],
-            Some(json!({"hook_event_name":event,"session_id":id})),
+            // Outside a workspace the hook exits without reading stdin.
+            // Writing to its pipe can race with that successful exit.
+            workspace.then(|| json!({"hook_event_name":event,"session_id":id})),
         )
     };
     assert!(hook("SessionStart", false).is_null());
