@@ -10,7 +10,9 @@ use std::{
 };
 use uuid::Uuid;
 use vvorkflow_engine::Engine;
-use vvorkflow_protocol::{CreateSession, ReadMail, Request};
+#[cfg(unix)]
+use vvorkflow_protocol::CreateSession;
+use vvorkflow_protocol::{ReadMail, Request};
 use vvorkflow_server::EngineClient;
 use vvorkflow_server::{
     Credential, Device, DirectListener, Endpoint, Limits, Remote, Token, configure_connections,
@@ -75,6 +77,23 @@ impl Terminal {
         let server = tokio::spawn(async move {
             serve_with_direct(&listen, shared, Limits::default(), remote, direct).await
         });
+        #[cfg(windows)]
+        let session = {
+            // ConPTY can consume the first input while it negotiates the
+            // cursor position. Run the fixture from the session directory
+            // as part of cmd startup, before it waits for keyboard input.
+            std::fs::write(root.join("ready.cmd"),
+                b"@echo off\r\n>key.tmp echo %VVORKFLOW_MAILBOX_KEY%\r\nmove /Y key.tmp key >nul\r\n").unwrap();
+            let mut profile = engine
+                .list_profiles(vvorkflow_protocol::ListProfiles {})
+                .remove(0);
+            profile.arguments = vec!["/D".into(), "/Q".into(), "/K".into(), "ready.cmd".into()];
+            engine
+                .sessions()
+                .create(&root, 80, 24, &profile, Some(workspace.into()))
+                .unwrap()
+        };
+        #[cfg(unix)]
         let session = engine
             .create_session(CreateSession {
                 columns: 80,
@@ -85,10 +104,6 @@ impl Terminal {
             })
             .unwrap();
         let shell = engine.sessions().get(&session.id).unwrap();
-        #[cfg(windows)]
-        shell
-            .write(b"echo %VVORKFLOW_MAILBOX_KEY%>key.tmp && move key.tmp key\r")
-            .unwrap();
         #[cfg(unix)]
         shell
             .write(b"printf %s \"$VVORKFLOW_MAILBOX_KEY\" > key.tmp && mv key.tmp key\r")
@@ -96,7 +111,12 @@ impl Terminal {
         let key = tokio::time::timeout(Duration::from_secs(10), async {
             loop {
                 if let Ok(key) = std::fs::read_to_string(root.join("key")) {
-                    break key.trim().to_owned();
+                    let key = key.trim();
+                    assert!(
+                        Uuid::parse_str(key).is_ok(),
+                        "The shell did not receive its mailbox key"
+                    );
+                    break key.to_owned();
                 }
                 tokio::time::sleep(Duration::from_millis(20)).await;
             }

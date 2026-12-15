@@ -626,6 +626,11 @@ impl Sessions {
         let program = &profile.program;
         let mut command = CommandBuilder::new(program);
         command.args(&profile.arguments);
+        // cmd.exe can fall back to the Windows directory for a verbatim
+        // path. Use its DOS spelling when both names address the same folder.
+        #[cfg(windows)]
+        command.cwd(dunce::simplified(folder));
+        #[cfg(not(windows))]
         command.cwd(folder);
         command.env("TERM", "xterm-256color");
         command.env("COLORTERM", "truecolor");

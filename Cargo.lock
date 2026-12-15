@@ -5559,6 +5559,7 @@ dependencies = [
  "base64 0.23.1",
  "cap-std",
  "core-foundation-sys",
+ "dunce",
  "globset",
  "libc",
  "mio",
