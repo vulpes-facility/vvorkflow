@@ -2,7 +2,7 @@
 export interface RemoteEngine {
   id: string
   name: string
-  /** The local port that reaches the remote engine. */
+  /** A direct wss:// address or a loopback port. */
   address: string
 }
 
@@ -18,9 +18,10 @@ export interface EngineList {
  */
 export interface EngineSource {
   list: () => Promise<EngineList>
+  certificate: () => Promise<string>
   /**
    * Adds a remote engine. Rejects, with the reason, an empty name, an
-   * address that is not a port on this computer, and a wrong token.
+   * invalid address, or an invalid credential.
    */
   add: (name: string, address: string, token: string) => Promise<RemoteEngine>
   /** Removes a remote engine that the app does not use. */

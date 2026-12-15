@@ -309,6 +309,11 @@ export async function openExternalEntry(
   )
 }
 
+/** Read only the public certificate. Create the identity on first use. */
+export function deviceCertificate(): Promise<string> {
+  return command('device_certificate', {}, z.string())
+}
+
 /** The remote engines of the connection manager, and the one in use. */
 export function listEngines(): Promise<EngineList> {
   return command('list_engines', {}, engineList)
@@ -319,7 +324,7 @@ export function listEngines(): Promise<EngineList> {
  * store of the system, and never gives it back.
  *
  * @throws {EngineRequestError} `invalidArgument` for an empty name, an
- *   address that is not a port on this computer, or a wrong token;
+ *   invalid address or an invalid token or device certificate;
  *   `failedPrecondition` when the credential store refuses.
  */
 export function addEngine(

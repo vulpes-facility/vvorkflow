@@ -8,7 +8,7 @@ use std::sync::Mutex;
 
 use serde::{Deserialize, Serialize};
 use vvorkflow_protocol::{EngineError, ErrorCode};
-use vvorkflow_server::Token;
+use vvorkflow_server::{Credential, Token, direct_address, validate_certificate};
 
 /// The service of the tokens in the credential store.
 const SERVICE: &str = "vvorkflow";
@@ -19,7 +19,7 @@ const SERVICE: &str = "vvorkflow";
 pub struct RemoteEngine {
     pub id: String,
     pub name: String,
-    /// The local port that reaches the remote engine.
+    /// A pinned wss:// address or a loopback forward.
     pub address: String,
 }
 
@@ -101,12 +101,8 @@ impl Engines {
         self.lock().clone()
     }
 
-    /// Adds a remote engine, with its token in the credential store.
-    ///
-    /// Refuses an empty name or a name of more than 64 characters, an
-    /// address that is not on the loopback interface ([`loopback_address`]),
-    /// and a token that is not correct (`invalidArgument`). Fails when the
-    /// credential store or the file refuses (`failedPrecondition`).
+    /// Keep the trusted public certificate or the loopback bearer in the
+    /// credential store. The stored tag prevents a change of transport.
     pub fn add(&self, name: &str, address: &str, token: &str) -> Result<RemoteEngine, EngineError> {
         let name = name.trim();
         if name.is_empty() || name.chars().count() > 64 {
@@ -115,17 +111,24 @@ impl Engines {
                 "The name must have 1 to 64 characters.".to_owned(),
             ));
         }
-        let address = loopback_address(address)?;
-        Token::new(token).map_err(|message| error(ErrorCode::InvalidArgument, message))?;
+        let address = checked_address(address)?;
+        let invalid = |message| error(ErrorCode::InvalidArgument, message);
+        let value = if address.starts_with("wss://") {
+            validate_certificate(token.trim()).map_err(invalid)?;
+            format!("device:{}", token.trim())
+        } else {
+            Token::new(token).map_err(invalid)?;
+            token.to_owned()
+        };
         let mut list = self.lock();
         let id = (1..)
             .map(|number: u64| number.to_string())
             .find(|id| list.engines.iter().all(|engine| &engine.id != id))
             .unwrap_or_default();
-        self.secrets.set(&id, token).map_err(|message| {
+        self.secrets.set(&id, &value).map_err(|message| {
             error(
                 ErrorCode::FailedPrecondition,
-                format!("The credential store refuses the token: {message}"),
+                format!("The credential store refuses the credential: {message}"),
             )
         })?;
         let engine = RemoteEngine {
@@ -191,46 +194,45 @@ impl Engines {
         Ok(())
     }
 
-    /// The address and the token of the engine that the app uses, or none
-    /// for the local engine.
-    ///
-    /// Fails when the credential store has no correct token for it
-    /// (`failedPrecondition`).
-    pub fn current(&self) -> Result<Option<(String, Token)>, EngineError> {
-        let list = self.lock();
-        let Some(engine) = list
-            .current
-            .as_ref()
-            .and_then(|id| list.engines.iter().find(|engine| &engine.id == id))
-        else {
-            return Ok(None);
-        };
-        let address = loopback_address(&engine.address)?;
+    fn target(&self, engine: &RemoteEngine) -> Result<(String, Credential), EngineError> {
+        let address = checked_address(&engine.address)?;
         let missing = |message: String| {
             error(
                 ErrorCode::FailedPrecondition,
                 format!(
-                    "The token of {} is not in the credential store ({message}): remove the engine, and add it again.",
+                    "Check the credential for {} ({message}). Remove the engine and add it again.",
                     engine.name
                 ),
             )
         };
-        let token = self.secrets.get(&engine.id).map_err(missing)?;
-        let token = Token::new(&token).map_err(missing)?;
-        Ok(Some((address, token)))
+        let value = self.secrets.get(&engine.id).map_err(missing)?;
+        let auth = if address.starts_with("wss://") {
+            let pin = value
+                .strip_prefix("device:")
+                .ok_or_else(|| missing("Missing device certificate".into()))?;
+            validate_certificate(pin).map_err(missing)?;
+            Credential::Direct(pin.to_owned())
+        } else {
+            Credential::Loopback(Token::new(&value).map_err(missing)?)
+        };
+        Ok((address, auth))
     }
 
-    /// A missing credential disables mail for that address only. Never
-    /// read a destination from a workspace file or an agent command.
-    pub(crate) fn mail_targets(&self) -> Vec<(String, Token)> {
+    pub fn current(&self) -> Result<Option<(String, Credential)>, EngineError> {
+        let list = self.lock();
+        list.current
+            .as_ref()
+            .and_then(|id| list.engines.iter().find(|engine| &engine.id == id))
+            .map(|engine| self.target(engine))
+            .transpose()
+    }
+
+    /// A missing credential disables mail for that address only.
+    pub(crate) fn mail_targets(&self) -> Vec<(String, Credential)> {
         self.lock()
             .engines
             .iter()
-            .filter_map(|engine| {
-                let address = loopback_address(&engine.address).ok()?;
-                let token = Token::new(&self.secrets.get(&engine.id).ok()?).ok()?;
-                Some((address, token))
-            })
+            .filter_map(|engine| self.target(engine).ok())
             .collect()
     }
 
@@ -256,6 +258,14 @@ impl Engines {
         std::fs::write(&next, bytes).map_err(failed)?;
         std::fs::rename(&next, &self.file).map_err(failed)
     }
+}
+
+fn checked_address(text: &str) -> Result<String, EngineError> {
+    let Some(address) = text.trim().strip_prefix("wss://") else {
+        return loopback_address(text);
+    };
+    let socket = direct_address(address).map_err(|e| error(ErrorCode::InvalidArgument, e))?;
+    Ok(format!("wss://{socket}"))
 }
 
 /// Keep the spelling of a valid address for the connection manager.
@@ -380,7 +390,11 @@ mod tests {
         assert_eq!(engine.name, "Build box");
         assert_eq!(first.current().unwrap().map(|(address, _)| address), None);
         first.select(Some(&engine.id)).unwrap();
-        let (address, token) = first.current().unwrap().unwrap();
+        let (address, vvorkflow_server::Credential::Loopback(token)) =
+            first.current().unwrap().unwrap()
+        else {
+            panic!("missing loopback credential")
+        };
         assert_eq!(
             (address.as_str(), token.header()),
             ("127.0.0.1:7878", format!("Bearer {TOKEN}"))
@@ -415,6 +429,32 @@ mod tests {
             vvorkflow_protocol::ErrorCode::InvalidArgument
         );
         assert!(reopened.mail_targets().is_empty());
+    }
+
+    #[test]
+    fn a_direct_engine_keeps_its_identity_when_it_moves_and_rejects_downgrades() {
+        let folder = tempfile::tempdir().unwrap();
+        let engines = engines(&folder);
+        let peer = vvorkflow_server::Device::generate().unwrap();
+        let address = "wss://192.0.2.1:7879";
+        assert!(engines.add("Host", address, TOKEN).is_err());
+        assert!(
+            engines
+                .add("Host", "wss://[::]:7879", peer.certificate())
+                .is_err()
+        );
+        let host = engines.add("Host", address, peer.certificate()).unwrap();
+        engines.select(Some(&host.id)).unwrap();
+        engines.lock().engines[0].address = "wss://[2001:db8::1]:7879".into();
+        let (_, vvorkflow_server::Credential::Direct(pin)) = engines.current().unwrap().unwrap()
+        else {
+            panic!("missing pin")
+        };
+        assert_eq!(pin, peer.certificate());
+        assert_eq!(engines.mail_targets().len(), 1);
+        engines.lock().engines[0].address = "localhost:7879".into();
+        assert!(engines.current().is_err());
+        assert!(engines.mail_targets().is_empty());
     }
 
     #[test]

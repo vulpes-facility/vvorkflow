@@ -1,5 +1,11 @@
 import type { EngineSource } from '../model/engines'
-import { addEngine, listEngines, pickEngine, removeEngine } from '@/shared/api'
+import {
+  addEngine,
+  deviceCertificate,
+  listEngines,
+  pickEngine,
+  removeEngine,
+} from '@/shared/api'
 
 /**
  * The engines of the connection manager, which the app core keeps: the
@@ -7,6 +13,7 @@ import { addEngine, listEngines, pickEngine, removeEngine } from '@/shared/api'
  */
 export const engineConnections: EngineSource = {
   list: listEngines,
+  certificate: deviceCertificate,
   add: addEngine,
   remove: removeEngine,
   pick: pickEngine,

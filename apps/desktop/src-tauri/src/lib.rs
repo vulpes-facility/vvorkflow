@@ -68,8 +68,18 @@ fn engine_client(engines: &Engines) -> EngineState {
         code: ErrorCode::FailedPrecondition,
         message,
     };
-    if let Some((address, token)) = engines.current()? {
-        return Ok(EngineRouter::remote(address, token));
+    if let Some((address, credential)) = engines.current()? {
+        use vvorkflow_server::{Credential, Device, DirectClient, direct_address};
+        return match credential {
+            Credential::Loopback(token) => Ok(EngineRouter::remote(address, token)),
+            Credential::Direct(cert) => {
+                let socket =
+                    direct_address(address.trim_start_matches("wss://")).map_err(refused)?;
+                let peer = DirectClient::new(&Device::load().map_err(refused)?, socket, &cert)
+                    .map_err(refused)?;
+                Ok(EngineRouter::direct(peer))
+            }
+        };
     }
     let endpoint = Endpoint::of_user().map_err(refused)?;
     let program = engine_file::program()
@@ -176,11 +186,22 @@ async fn sync_mail(app: AppHandle) {
         tauri::async_runtime::spawn_blocking(move || handle.state::<Engines>().mail_targets()).await
     {
         // The local daemon need not be running when the window is remote.
-        let _ = vvorkflow_server::configure_mail(&endpoint, targets).await;
+        let _ = vvorkflow_server::configure_connections(&endpoint, targets).await;
     }
 }
 
-/// Adds a remote engine, with its token in the credential store of the
+/// Only the public certificate is available to the workbench.
+#[tauri::command]
+fn device_certificate() -> Result<String, EngineError> {
+    vvorkflow_server::Device::load()
+        .map(|device| device.certificate().to_owned())
+        .map_err(|message| EngineError {
+            code: ErrorCode::FailedPrecondition,
+            message,
+        })
+}
+
+/// Adds a remote engine, with its credential in the credential store of the
 /// system. See [`Engines::add`].
 #[tauri::command]
 async fn add_engine(
@@ -452,6 +473,7 @@ pub fn run() {
             external_terminals,
             open_external_terminal,
             list_engines,
+            device_certificate,
             add_engine,
             remove_engine,
             use_engine,

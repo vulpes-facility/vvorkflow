@@ -9,6 +9,7 @@ export {
   createSession,
   deleteEntry,
   detachSession,
+  deviceCertificate,
   EngineRequestError,
   hello,
   installUpdate,
