@@ -68,7 +68,8 @@ The owner confirmed these decisions on 2026-11-09.
 - **Users:** vvorkflow is for its owner alone, for now.
 - **Accessibility:** The app MUST conform to WCAG 2.2 Level AA.
 - **Platforms:** The desktop app on macOS, Windows, and Linux comes first, with the headless engine on Linux.\
-  iOS and Android come later (value 1).
+  [Android](architecture/android.md) is the first mobile client for PC workspaces.\
+  iOS is outside the current roadmap (value 1).
 - **Webview:** The app uses Tauri 2 with the system webview of each platform.\
   These are WebView2 on Windows, WKWebView on macOS and iOS, WebKitGTK on Linux, and Android System WebView on Android.\
   The app is not limited to Chromium, so check the UI on both Chromium and WebKit.

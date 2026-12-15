@@ -10,7 +10,7 @@ A feature stays in testing until the checks for its target platforms finish.
 | [M33 Mail distribution](#m33-mail-distribution) | Use the organization marketplace and keep one skill for all three agents. | In progress |
 | [M34 Workspace windows](#m34-workspace-windows) | Open more than one workspace in separate native windows. | In testing |
 | [M35 Peer connections](#m35-peer-connections) | Control all remote connections with one switch and grant access independently. | In testing |
-| [M36 Android](#m36-android) | Use PC workspaces, files and terminals from Android. | Next |
+| [M36 Android](#m36-android) | Use PC workspaces, files and terminals from Android. | In testing |
 | M32 Agent usage | Show the remaining allowance and the next reset for each supported agent in the Agents tab. | Planned |
 
 ### M33 Mail distribution
@@ -58,6 +58,9 @@ A feature stays in testing until the checks for its target platforms finish.
   Check the app on a small touch screen and verify recovery after it moves to the background.
 - Build a debug APK and run it on an Android emulator.\
   The iOS app stays outside this milestone.
+
+The [Android preview](architecture/android.md) passed the ARM64 Android 17 emulator check with a macOS PC engine.\
+Before release, check a physical phone with a Windows PC, a private network and the on-screen keyboard.
 
 ## Existing milestones
 

@@ -40,7 +40,9 @@ This file gives only the rules that are different from that plugin, or that it d
 13. `apps/desktop/scripts/build-server.mjs` builds `vvorkflow-server` before `tauri dev` and `tauri build`, so that the app finds it next to its own executable.\
     `pnpm --filter @vvorkflow/desktop bundle` adds `src-tauri/tauri.bundle.json`, which puts the binary in the installer as a sidecar.\
     The sidecar is only in that file, because `tauri-build` copies each sidecar at each build of the app, also for the lint.\
-    The script builds only for the host: it stops when Tauri builds for another target, and `tauri build --target` is not supported.
+    The script builds only for the host: it stops when Tauri builds for another target, and `tauri build --target` is not supported.\
+    The [Android build](../../README.md#android-preview) uses its own frontend entry and the client features of the Rust library.\
+    It MUST omit the sidecar and the local engine.
 14. The `lint` and `test` scripts of `apps/desktop` check the whole Cargo workspace.\
     `apps/desktop/turbo.json` MUST include `crates/**`, the mail plugin and its two marketplace files in both tasks.
     The Rust compiler embeds these files in the engine.\

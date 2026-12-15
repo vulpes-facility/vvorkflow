@@ -11,6 +11,7 @@ The desktop app has its design tokens, its window shell, the Welcome tab, the te
 - `README.md` - The requirements, the start steps, the tasks, the folder layout, the generator commands, and the branch strategy.
 - `docs/core-values.md` - The quality bar, the purpose, the core values in priority order, and the decisions that the owner confirmed.
 - `docs/architecture.md` - The parts of the app and the index of the architecture documents.
+- `docs/architecture/android.md` - The Android connection, workspace, draft and terminal lifetimes.
 - `docs/roadmap.md` - The current work, acceptance checks and status of each milestone.
 - `docs/architecture/protocol.md` - The IPC and network transports, request envelope, events and limits.
 - `docs/architecture/workspaces.md` - The projects root, workspace files, tabs, backups and terminal ownership.
@@ -30,6 +31,13 @@ The desktop app has its design tokens, its window shell, the Welcome tab, the te
 - `docs/conventions/tooling.md` - How to reuse libraries across platforms and apply the project rules for oxlint, shadcn, Node.js, Rust, Turborepo and the `crates/` folder.
 - `docs/conventions/release.md` - The release decisions of the owner: the systems, the packages, the signatures, release-please, and the updates through GitHub Releases with their key.
 - `apps/desktop/` - The desktop app: the React web UI in `src/`, and the Tauri 2 shell in `src-tauri/`.
+- `apps/desktop/src/app/android.tsx` - The Android entry point, theme and query cache.
+- `apps/desktop/src/pages/android/` - PC pairing, workspace navigation, text editing and terminal controls on Android.
+- `apps/desktop/src/shared/editor/` - The common CodeMirror theme, indentation and line endings.
+- `apps/desktop/src-tauri/src/android.rs` - The native commands available to the Android WebView.
+- `apps/desktop/src-tauri/src/pc.rs` - The Android device identity, PC pins and remote connections.
+- `apps/desktop/src-tauri/gen/android/` - The Android Gradle project, activity and network permission request.
+- `apps/desktop/e2e-app/android.test.ts` - The debug WebView check with a disposable PC engine.
 - `apps/desktop/src-tauri/src/workbenches.rs` - Native workspace windows, routers and workspace claims.
 - `apps/desktop/src-tauri/src/drafts.rs` - Local backups of remote workspaces by device and workspace key.
 - `apps/desktop/scripts/build-server.mjs` - Builds the engine process `vvorkflow-server` before `tauri dev` and `tauri build`, and copies it as the sidecar of the bundle.

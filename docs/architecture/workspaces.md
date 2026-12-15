@@ -112,7 +112,11 @@ An unexpected exit can lose changes since the last successful write.
 The engine keeps one JSON file per workspace in `.vvorkflow/state/` under the projects root.\
 It writes a new file and replaces the old file by rename.\
 The file contains plain text, including drafts, and only its owner has access on Unix.\
-Two clients that edit the same workspace share the backup and the last write wins.
+The remote workspace list omits entries outside the projects root and the private engine folder.\
+The engine also filters the project paths in a remote workspace.\
+Older clients that send backups to the engine use separate files keyed by device and workspace.\
+Legacy token connections share one remote scope.\
+A remote backup MUST NOT replace the local backup.
 
 A file or diff tab records its selection and scroll position.\
 A draft also records the edited text and the version of the original file.\

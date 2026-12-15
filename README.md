@@ -39,6 +39,41 @@ The engine keeps the projects in `~/vvorkflow`.\
 To use a different folder, set `VVORKFLOW_ROOT` to its absolute path, as `.env.example` shows.\
 To open only the web UI in a browser, run `pnpm --filter @vvorkflow/desktop dev:web`.
 
+## Android preview
+
+Use the [Android client](docs/architecture/android.md) with a desktop build from this branch.\
+The released desktop app 0.11.0 predates the new pairing handshake.\
+The preview targets ARM64 Android devices and uses the installed Android System WebView.
+
+1. Install the [Android prerequisites for Tauri](https://v2.tauri.app/start/prerequisites/#android), including a JDK, SDK platform 37.2, build tools 37, platform tools and an NDK.\
+   Set `JAVA_HOME`, `ANDROID_HOME` and `NDK_HOME` and put `adb` on `PATH`.\
+   The emulator check used JDK 21 and NDK 28.2.13676358.
+2. Set `ANDROID_SERIAL` to the test device shown by `adb devices`.\
+   From the repository root, build and install the debug APK.
+
+   ```sh
+   rustup target add aarch64-linux-android
+   pnpm --filter @vvorkflow/desktop android:debug
+   adb -s "$ANDROID_SERIAL" install -r apps/desktop/src-tauri/gen/android/app/build/outputs/apk/universal/debug/app-universal-debug.apk
+   ```
+
+3. On the PC, open **Engines**, enable **Remote connections** and select the PC address and port on your private network.\
+   Use a route the phone can reach, for example a Tailscale address.\
+   Select **Allow pairing** and enter that address and port in the app on the phone.
+4. Compare all eight digits.\
+   If they match, select **Read files** on the PC and confirm on both devices.\
+   Select **Change files** to save text or **Run terminals** to control shells.\
+   A shell runs with the permissions of the PC user.
+5. Select a workspace under **Recent** or a folder under **Projects**.\
+   **Files** opens text files and keeps drafts on the phone.\
+   **Terminal** opens an existing session or starts one in a project folder.\
+   Back leaves the shell running.
+
+For the automated check, use a dedicated ARM64 emulator with the debug APK installed and a macOS or Linux host.\
+Run `VVORKFLOW_ANDROID_SERIAL=emulator-5554 pnpm --filter @vvorkflow/desktop android:check` with its actual serial.\
+The check restarts the debug app, grants local network access on Android 17 and pairs it with a temporary loopback PC engine.\
+It checks workspace isolation, versioned saves, draft recovery, terminal continuity, reconnection and read-only access.
+
 ## Find files, search and review changes
 
 - Press `Cmd+P` on macOS or `Ctrl+P` on Windows and Linux to open a file by name or path.
@@ -473,12 +508,12 @@ Each task MUST pass with no errors and no warnings before a pull request.
 ```text
 .
 ├── apps/
-│   └── desktop/            The desktop app
+│   └── desktop/            The desktop and Android clients
 │       ├── src/            The web UI, in Feature-Sliced Design layers
 │       │   ├── app/        The entry point, the design tokens, and the global styles
 │       │   ├── pages/      The workbench: the shell, the Explorer, the terminals, the editor, the viewers, and the tools
 │       │   └── shared/     The UI kit (shadcn), the Tauri window API, and the shared code
-│       ├── src-tauri/      The Tauri 2 shell, in Rust
+│       ├── src-tauri/      The Tauri 2 shell and the Android project in gen/android/
 │       ├── stories/        The Storybook stories of the screens and the tokens
 │       ├── fixtures/       The sample data of the stories
 │       ├── e2e/            The Playwright screen capture

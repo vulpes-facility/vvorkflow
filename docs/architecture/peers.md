@@ -118,7 +118,9 @@ A failed exchange MUST roll back the new pairing on the side that detected the f
 A computer can keep its route with no local grants.\
 Forgetting the peer removes its local route and grants.\
 An older grant without a return address continues to work in its original direction.\
-Update both engines before a new two-way pairing.
+Update both engines before a new two-way pairing.\
+An [Android client](android.md#connection) has no listener or return route.\
+The PC grants read access and can allow file changes or terminal access.
 
 #### How the engine checks permissions
 

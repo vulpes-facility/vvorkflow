@@ -19,6 +19,10 @@ Workbench windows  ── Tauri IPC ──  App core
 
 ## Design by topic
 
+### [Android client](architecture/android.md)
+
+Pair an Android device with a PC, open workspaces and recover drafts and terminal sessions.
+
 ### [Transport and protocol](architecture/protocol.md)
 
 The IPC and network transports, request envelope, events and limits.\

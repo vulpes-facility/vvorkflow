@@ -1,0 +1,55 @@
+# Android client
+
+[Architecture](../architecture.md) / [M36](../roadmap.md#m36-android) / [Build and connect](../../README.md#android-preview)
+
+The Android app is a client of a PC engine.\
+Use it to check a workspace, change a text file or use a running terminal on the PC.\
+The PC owns all files and processes.
+
+## Connection
+
+1. The Tauri app loads a mobile React entry in Android System WebView.\
+   The native client uses the same protocol and certificate checks as the desktop app.\
+   It MUST NOT start a local engine, listen for peers or expose agent mail, administration or local OS commands.
+2. Start [pairing](peers.md#desktop-access-and-pairing) on the PC.\
+   The phone sends port zero to identify a client with no return route.\
+   On [Android 17](https://developer.android.com/privacy-and-security/local-network-permission) the app requests nearby device access when the user connects to a private or link-local address.
+3. Compare all eight digits and approve on both screens.\
+   The PC MUST grant **Read files**.\
+   The owner MAY also grant **Change files** and **Run terminals**.\
+   Terminal access lets the peer run commands as the PC user, including commands that change files.
+4. Keep the device key and pinned PC certificates in the app's private storage.\
+   Exclude these files and drafts from [Android backup and transfer](https://developer.android.com/identity/data/autobackup).\
+   The WebView receives a PC name, address and opaque ID.\
+   **Forget PC** removes the local pin.\
+   Remove the device on the PC to revoke its access.
+
+## Workspaces and files
+
+- Show recent workspace files and folders on the PC and the projects under its projects root.\
+  A workspace can have multiple projects and worktrees.\
+  Use paths from the PC and the protocol's relative paths for entries.
+- Watch an open worktree before reading its contents.\
+  File changes invalidate the relevant queries.\
+  A clean editor takes the new text and line endings.\
+  An edit MUST keep its original version until the PC accepts a save.
+- Keep unsaved text and its base version in a [local backup](workspaces.md#workspace-backups) for the PC and workspace.\
+  Start a backup 400 ms after the first edit and request a flush when the app goes into the background.\
+  Finish pending writes before leaving a workspace.\
+  An abrupt stop can lose edits since the last completed backup.
+- If the PC file changes, keep the draft and block the conflicting save.\
+  The owner can copy the draft before discarding it.\
+  A successful save MUST retain edits made during the request.
+
+## Terminals and recovery
+
+- Show the sessions of the current workspace only.\
+  Start new sessions in the selected worktree on the PC.\
+  Reuse the desktop terminal renderer, ordered input, screen snapshots and acknowledgments.
+- Back detaches the view.\
+  Only a confirmed **End terminal** request from this view stops a shell.\
+  Closing the app or switching workspaces MUST NOT end a session.
+- Restore the pinned connection on resume or a network event.\
+  Attach the terminal again and restore the file watches.\
+  If reconnection fails, keep the draft and offer **Retry**.\
+  The client MUST NOT replay a file write or terminal input after a disconnect.

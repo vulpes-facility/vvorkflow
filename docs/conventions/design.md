@@ -343,6 +343,15 @@ Known gaps:
 - A fenced block without a known language or with more than 100,000 characters uses plain text.
 - The WebKit build of Playwright on Linux does not always report VP9 support, so the video tests skip there when `canPlayType` says no.
 
+## Android
+
+Use the shared design tokens and the system light or dark theme.\
+Keep touch controls at least 48 CSS pixels high and icon buttons at least 48 CSS pixels wide.\
+Keep the editor and the terminal above the on-screen keyboard.\
+Check both portrait and landscape layouts on Android.\
+The Back gesture MUST leave a terminal running.\
+Show connection and permission errors inline so that they are available without hover.
+
 ## Stories and screens
 
 1. Keep the stories in `apps/desktop/stories/` and their sample data in `apps/desktop/fixtures/`.\
