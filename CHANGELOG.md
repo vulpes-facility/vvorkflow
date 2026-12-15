@@ -5,22 +5,17 @@
 
 ### Features
 
-* discover Windows shells and show native workspace paths ([c029068](https://github.com/vulpes-facility/vvorkflow/commit/c0290685dd3c28da71d024d60cc4eaff582d9ddd))
 * discover Windows shells and show native workspace paths ([#105](https://github.com/vulpes-facility/vvorkflow/issues/105)) ([5c14345](https://github.com/vulpes-facility/vvorkflow/commit/5c1434551b8e244625ba14603523b3c3987d45b9))
-* start Codex with workspace mail from the Agents view ([44c7b9e](https://github.com/vulpes-facility/vvorkflow/commit/44c7b9edcbefb119dd4a46c57d63fee18f58f539))
 * start Codex with workspace mail without changing the user shell ([#102](https://github.com/vulpes-facility/vvorkflow/issues/102)) ([337a840](https://github.com/vulpes-facility/vvorkflow/commit/337a840d7ee8c652354776bd3d1132393ae07bb3))
 
 
 ### Bug Fixes
 
 * allow the main webview to manage engine access and pairing ([62d2730](https://github.com/vulpes-facility/vvorkflow/commit/62d2730d18aefd65bc06825eec52aadef5a8b3dc))
-* distinguish authorized mail coordination from unsolicited replies ([05c7a4d](https://github.com/vulpes-facility/vvorkflow/commit/05c7a4dad403963b7f3c8e629a6b3f0ddd889233))
 * distinguish authorized mail coordination from unsolicited replies ([#103](https://github.com/vulpes-facility/vvorkflow/issues/103)) ([dba6887](https://github.com/vulpes-facility/vvorkflow/commit/dba6887891d1c4fb4be038dc6a2f9792eb6c56f0))
 * isolate Windows mail registration from inherited hook output pipes ([84c81d1](https://github.com/vulpes-facility/vvorkflow/commit/84c81d19d3e8093e4b7151c0c891f87280b14270))
-* restore engine access settings and prevent background Git windows ([#100](https://github.com/vulpes-facility/vvorkflow/issues/100)) ([e7aef48](https://github.com/vulpes-facility/vvorkflow/commit/e7aef4841e196f4fb9ac22394a757578b61c072e))
 * run background Git without a Windows console or optional index writes ([da1ae20](https://github.com/vulpes-facility/vvorkflow/commit/da1ae207b3453cad8b3a24790cced596b25767bd))
 * run Codex mail hooks with platform-specific commands ([6e8881b](https://github.com/vulpes-facility/vvorkflow/commit/6e8881b837b976bb095c79adfc7ccd90881334f3))
-* send only a one-line workspace mail notice ([402b416](https://github.com/vulpes-facility/vvorkflow/commit/402b416efb9db0b6ed78962ba38ca2799117d7e7))
 * send only a one-line workspace mail notice ([#106](https://github.com/vulpes-facility/vvorkflow/issues/106)) ([d813960](https://github.com/vulpes-facility/vvorkflow/commit/d813960e65210404b764873ac9f45f5d7ea9698c))
 * wait for the local engine before reading access settings ([3858bc0](https://github.com/vulpes-facility/vvorkflow/commit/3858bc0a790ae7c534021e0eb8e7de66e8cc7467))
 
