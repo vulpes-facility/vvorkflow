@@ -239,3 +239,26 @@ test('graph compares two commits without checking either out', async ({
     page.getByRole('tab', { name: /bbbbbbbb → a1b2c3d4/ }),
   ).toBeVisible()
 })
+
+test('the read-only review divider keeps both sides visible and leaves Git untouched', async ({
+  page,
+}) => {
+  await page.goto(story)
+  await page.getByRole('tab', { name: 'Source Control' }).click()
+  await page.getByRole('button', { name: 'Working diff scratch.md' }).click()
+  const divider = page.getByRole('separator', { name: 'Resize diff panes' })
+  const rect = (await divider.boundingBox())!
+  await page.mouse.move(rect.x + rect.width / 2, rect.y + 50)
+  await page.mouse.down()
+  await page.mouse.move(rect.x + 600, rect.y + 50, { steps: 4 })
+  await page.mouse.up()
+  await expect(divider).toHaveAttribute('aria-valuenow', '80')
+  await divider.press('Home')
+  await expect(divider).toHaveAttribute('aria-valuenow', '20')
+  await expect(
+    page.locator('[data-diff-host] .cm-content[aria-readonly=true]:visible'),
+  ).toHaveCount(2)
+  await expect(
+    page.getByRole('button', { name: 'Stage scratch.md' }),
+  ).toBeVisible()
+})

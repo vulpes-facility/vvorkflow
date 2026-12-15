@@ -210,6 +210,10 @@ Both are CodeMirror 6, in `apps/desktop/src/pages/workbench/ui/editor/`.
    A changed line has a tint and a mark in the gutter, a plus for an added line and a minus for a removed line, and a removed text has a strike.\
    Unchanged lines far from a change collapse.\
    `mod+Alt+U` opens the collapsed regions that show, because a region opens by a click only.\
+   In both editable and read-only comparisons, drag the divider or focus it and press Left or Right to adjust the panes.
+   Each pane keeps at least 20% of the available width.
+   Double-click the divider or press Enter on it to restore equal widths.
+   The tab keeps the ratio when the layout changes to one column and back.
    The merge view is the scroll area of the wide diff: it takes the height of its host.\
    Its rules are in `src/app/styles/editor.css`, scoped to `data-diff-host`, because the theme of an editor cannot reach the elements around it.
 6. The keyboard can always leave (SC 2.1.2).\

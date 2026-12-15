@@ -524,3 +524,43 @@ test('a large document with no match does not block the input, and the count fol
   await page.keyboard.press('Enter')
   await expect(searchCount(page)).toHaveText(/^\d+ of \d+\+$/)
 })
+
+test('the diff divider resizes both editors and keeps the ratio through unified mode', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1200, height: 700 })
+  await open(page, 'diff-harness')
+  const divider = page.getByRole('separator', { name: 'Resize diff panes' })
+  const widths = () =>
+    page
+      .locator('.cm-mergeViewEditor')
+      .evaluateAll((nodes) => nodes.map((n) => n.getBoundingClientRect().width))
+  await content(page).focus()
+  await page.keyboard.type('draft')
+  const before = await widths()
+  const rect = (await divider.boundingBox())!
+  const x = rect.x + rect.width / 2,
+    y = rect.y + 50
+  await page.mouse.move(x, y)
+  await page.mouse.down()
+  await page.mouse.move(x + 164, y, { steps: 5 })
+  await page.mouse.up()
+  const after = await widths()
+  expect(after[0]! - before[0]!).toBeCloseTo(164, -1)
+  expect(before[1]! - after[1]!).toBeCloseTo(164, -1)
+  await expect(content(page)).toBeFocused()
+  await expect(content(page)).toContainText('draft')
+  await page.setViewportSize({ width: 500, height: 700 })
+  await expect(divider).toHaveCount(0)
+  await page.setViewportSize({ width: 1200, height: 700 })
+  await expect(divider).toBeVisible()
+  expect((await widths())[0]).toBeCloseTo(after[0]!, 0)
+  await divider.dblclick()
+  await expect(divider).toHaveAttribute('aria-valuenow', '50')
+  await divider.press('ArrowRight')
+  await expect(divider).toHaveAttribute('aria-valuenow', '55')
+  await divider.press('Enter')
+  await expect(divider).toHaveAttribute('aria-valuenow', '50')
+  await expect(content(page)).toContainText('draft')
+  expect(await calls(page)).toEqual(['dirty:true'])
+})
