@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 
 use vvorkflow_engine::Engine;
 use vvorkflow_engine::watch::MAX_PATHS;
-use vvorkflow_protocol::OpenFolder;
+use vvorkflow_protocol::{OpenFolder, ReadStatus};
 
 fn git(directory: &Path, arguments: &[&str]) {
     let status = Command::new("git")
@@ -198,6 +198,32 @@ fn an_ignored_folder_sends_no_change() {
     std::fs::write(place.root.join("node_modules/lib/index.js"), "x\n").unwrap();
     std::fs::write(place.root.join("a.txt"), "changed\n").unwrap();
     assert_eq!(place.paths(1, &["a.txt"]), owned(&["a.txt"]));
+}
+
+#[test]
+fn explorer_status_does_not_refresh_the_watched_index() {
+    let place = Place::new();
+    // A different timestamp with the same content makes an ordinary git
+    // status write its refreshed stat cache back to the index.
+    let file = std::fs::File::options()
+        .write(true)
+        .open(place.root.join("a.txt"))
+        .unwrap();
+    file.set_modified(std::time::UNIX_EPOCH + Duration::from_secs(978_307_200))
+        .unwrap();
+    drop(file);
+    let index = place.root.join(".git/index");
+    let before = std::fs::read(&index).unwrap();
+    place
+        .engine
+        .read_status(ReadStatus {
+            worktree: place.worktree.clone(),
+        })
+        .unwrap();
+    assert!(
+        before == std::fs::read(index).unwrap(),
+        "status rewrote the index"
+    );
 }
 
 #[test]

@@ -5,6 +5,7 @@ use serde::Deserialize;
 use std::sync::Mutex;
 use tauri::{AppHandle, Manager, State, ipc::Channel};
 use tokio::sync::oneshot;
+use vvorkflow_protocol::{Hello, PROTOCOL_VERSION, Request};
 use vvorkflow_server::{
     Device, Endpoint, Permissions,
     access::{self, Action, Prompt, Review},
@@ -12,7 +13,23 @@ use vvorkflow_server::{
 };
 
 #[tauri::command]
-pub async fn local_access(action: Action) -> Result<access::State, String> {
+pub async fn local_access(
+    engine: State<'_, crate::EngineState>,
+    action: Action,
+) -> Result<access::State, String> {
+    // Settings can open before the workbench starts the local engine. Join
+    // its normal startup and never send a control request to a remote engine.
+    if matches!(action, Action::Read)
+        && let Ok(router) = engine.inner()
+        && router.is_local()
+    {
+        router
+            .request(Request::Hello(Hello {
+                protocol: PROTOCOL_VERSION,
+            }))
+            .await
+            .map_err(|error| error.message)?;
+    }
     access::settings(&Endpoint::of_user()?, action).await
 }
 

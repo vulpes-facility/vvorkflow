@@ -646,9 +646,26 @@ test(
     })
     try {
       await until(() => listens(port), 'the remote engine listens')
-      let session = await Session.start(driver, app!, [], environment())
+      let session = await Session.start(
+        driver,
+        app!,
+        [project('access')],
+        environment(),
+      )
       try {
-        await ready(session)
+        await opened(session, 'access')
+        // Exercise the real webview permissions before changing engines.
+        await (await session.wait('button[aria-label="Settings"]')).click()
+        await until(
+          () =>
+            session.findText(
+              'label:has(input[role="switch"])',
+              'Allow external connections',
+            ),
+          'the local engine returns its access settings',
+        ).catch(async (thrown: unknown) => {
+          throw new Error(`${String(thrown)}: ${await describe(session)}`)
+        })
         const local = await until(
           () =>
             session.findText('[aria-label="Status"] button', 'Local engine'),
@@ -663,7 +680,8 @@ test(
         ).type(`127.0.0.1:${port}`)
         await (await session.wait('input[type="password"]')).type(token)
         const add = await until(
-          () => session.findText('button[type="submit"]', 'Add'),
+          () =>
+            session.findText('[role="dialog"] button[type="submit"]', 'Add'),
           'the Add button shows',
         )
         await add.click()
