@@ -124,6 +124,7 @@ struct Member {
 
 #[derive(Default)]
 pub(crate) struct Mail {
+    pub(crate) device: Option<Arc<crate::Device>>,
     runs: Mutex<HashMap<Uuid, Member>>,
     registered: Notify,
     peers: peers::Peers,
@@ -134,6 +135,15 @@ enum Answer {
     Once(Value),
     Forward(tokio::sync::oneshot::Receiver<Result<Value, &'static str>>),
     Listen(watch::Receiver<Signal>),
+}
+
+impl Mail {
+    pub(crate) fn new(device: Option<Arc<crate::Device>>) -> Self {
+        Self {
+            device,
+            ..Self::default()
+        }
+    }
 }
 
 impl Member {

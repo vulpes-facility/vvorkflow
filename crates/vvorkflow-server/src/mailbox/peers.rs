@@ -10,10 +10,24 @@ pub(crate) const PATH: &str = "/mailbox/peers/v1";
 const DEADLINE: Duration = Duration::from_secs(10);
 type Reply = Result<Value, &'static str>;
 
+#[derive(Debug, Clone)]
+pub enum Credential {
+    Loopback(Token),
+    Direct(String),
+}
+
+// Keep the existing on-wire representation for local forwards.
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
+#[serde(untagged)]
+enum MailKey {
+    Loopback([u8; 32]),
+    Direct(String),
+}
+
 #[derive(Serialize, Deserialize)]
 pub(crate) struct Destination {
     address: SocketAddr,
-    key: [u8; 32],
+    key: MailKey,
 }
 
 /// Give the local daemon only mail keys. The native app owns the keychain.
@@ -21,13 +35,38 @@ pub async fn configure_mail(
     endpoint: &Endpoint,
     engines: Vec<(String, Token)>,
 ) -> Result<(), String> {
+    configure_connections(
+        endpoint,
+        engines
+            .into_iter()
+            .map(|(a, t)| (a, Credential::Loopback(t)))
+            .collect(),
+    )
+    .await
+}
+
+pub async fn configure_connections(
+    endpoint: &Endpoint,
+    engines: Vec<(String, Credential)>,
+) -> Result<(), String> {
     let mut targets = Vec::new();
-    for (address, token) in engines {
-        let address = crate::loopback_endpoint(&address)?;
-        targets.push(Destination {
-            address,
-            key: token.mail_key(),
-        });
+    for (address, credential) in engines {
+        let (address, key) = match credential {
+            Credential::Loopback(token) => (
+                crate::loopback_endpoint(&address)?,
+                MailKey::Loopback(token.mail_key()),
+            ),
+            Credential::Direct(cert) => {
+                crate::validate_certificate(&cert)?;
+                (
+                    crate::direct_address(
+                        address.strip_prefix("wss://").ok_or("Expected wss://")?,
+                    )?,
+                    MailKey::Direct(cert),
+                )
+            }
+        };
+        targets.push(Destination { address, key });
     }
     timeout(Duration::from_secs(2), async {
         let mut socket = cli::request(endpoint, Request::Configure(targets)).await?;
@@ -94,7 +133,7 @@ impl Route {
 struct Worker {
     ready: watch::Receiver<bool>,
     id: Uuid,
-    key: [u8; 32],
+    key: MailKey,
     // Dropping this sender cancels an in-progress dial or connection.
     _stop: oneshot::Sender<()>,
 }
@@ -228,16 +267,16 @@ impl Mail {
                 self.activity.changed();
             }
         }
-        for dest in targets
-            .into_iter()
-            .filter(|d| d.address.ip().is_loopback() && d.address.port() != 0)
-        {
+        for dest in targets.into_iter().filter(|d| {
+            d.address.port() != 0
+                && (matches!(d.key, MailKey::Direct(_)) || d.address.ip().is_loopback())
+        }) {
             workers.entry(dest.address).or_insert_with(|| {
                 let (stop, closed) = oneshot::channel();
                 let (notify, ready) = watch::channel(false);
                 let id = Uuid::new_v4();
                 let mail = Arc::clone(self);
-                let key = dest.key;
+                let key = dest.key.clone();
                 tokio::spawn(async move {
                     tokio::select! {
                         biased;
@@ -262,8 +301,8 @@ impl Mail {
             wake.borrow_and_update();
             if !self.members().is_empty() {
                 let open = async {
-                    let socket = wire::connect(dest.address).await?;
-                    Link::open(self, socket, &dest.key, Some(owner)).await
+                    let (socket, key) = wire::connect(&dest, self.device.clone()).await?;
+                    Link::open(self, socket, &key, Some(owner)).await
                 };
                 if let Ok(Ok((link, channel))) = timeout(DEADLINE, open).await {
                     // Changes during a live connection are already on its

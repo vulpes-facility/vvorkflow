@@ -1,0 +1,278 @@
+//! Direct WebSockets. Trust an exact device certificate independent of its
+//! route. Both sides also check the certificate chain and proof of possession.
+mod device;
+mod permissions;
+pub use device::Device;
+pub(crate) use permissions::Permissions;
+
+use std::collections::HashMap;
+use std::net::SocketAddr;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+
+use notify::{EventKind, RecommendedWatcher, RecursiveMode, Watcher};
+use serde::Deserialize;
+use tokio::net::{TcpListener, TcpStream};
+use tokio::sync::watch;
+use tokio_rustls::rustls::{
+    ClientConfig, RootCertStore, ServerConfig, pki_types::CertificateDer,
+    server::WebPkiClientVerifier, version::TLS13,
+};
+use tokio_rustls::{TlsAcceptor, TlsConnector};
+
+const MAIL_LABEL: &[u8] = b"EXPORTER-vvorkflow-mail-v1";
+
+pub fn direct_address(value: &str) -> Result<SocketAddr, String> {
+    value
+        .parse::<SocketAddr>()
+        .ok()
+        .filter(|a| {
+            let ip = a.ip().to_canonical();
+            !ip.is_unspecified() && !ip.is_multicast() && a.port() != 0
+        })
+        .ok_or_else(|| "Choose a specific IP address and port, such as 100.64.0.2:7879.".into())
+}
+
+fn certificate(text: &str, roots: &mut RootCertStore) -> Result<CertificateDer<'static>, String> {
+    let der = device::decode(text)?;
+    roots
+        .add(der.clone())
+        .map_err(|_| "Invalid device certificate.")?;
+    Ok(der)
+}
+
+pub fn validate_certificate(text: &str) -> Result<(), String> {
+    certificate(text, &mut RootCertStore::empty()).map(|_| ())
+}
+
+#[derive(Clone)]
+pub struct DirectClient {
+    address: SocketAddr,
+    expected: CertificateDer<'static>,
+    tls: TlsConnector,
+}
+
+impl DirectClient {
+    pub fn new(device: &Device, address: SocketAddr, peer: &str) -> Result<Self, String> {
+        let mut roots = RootCertStore::empty();
+        let expected = certificate(peer, &mut roots)?;
+        let config = ClientConfig::builder_with_protocol_versions(&[&TLS13])
+            .with_root_certificates(roots)
+            .with_client_auth_cert(device.chain()?, device.key()?)
+            .map_err(|e| e.to_string())?;
+        Ok(Self {
+            address,
+            expected,
+            tls: TlsConnector::from(Arc::new(config)),
+        })
+    }
+
+    pub(crate) fn address(&self) -> SocketAddr {
+        self.address
+    }
+
+    pub(crate) async fn connect(
+        &self,
+    ) -> Result<(tokio_rustls::client::TlsStream<TcpStream>, [u8; 32]), String> {
+        let stream = TcpStream::connect(self.address)
+            .await
+            .map_err(|e| e.to_string())?;
+        let _ = stream.set_nodelay(true);
+        let stream = self
+            .tls
+            .connect(device::NAME.try_into().unwrap(), stream)
+            .await
+            .map_err(|e| e.to_string())?;
+        let session = stream.get_ref().1;
+        if session.peer_certificates().and_then(|chain| chain.first()) != Some(&self.expected) {
+            return Err("The engine certificate changed.".into());
+        }
+        let key = session
+            .export_keying_material([0; 32], MAIL_LABEL, None)
+            .map_err(|e| e.to_string())?;
+        Ok((stream, key))
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Entry {
+    certificate: String,
+    permissions: Permissions,
+}
+
+struct Grant {
+    permissions: Permissions,
+    // Removal closes the channel, even if the same device is added back.
+    active: watch::Sender<()>,
+}
+
+#[derive(Default)]
+struct Trust {
+    tls: Option<TlsAcceptor>,
+    grants: HashMap<CertificateDer<'static>, Grant>,
+}
+
+impl Trust {
+    fn read(&self, path: &Path, device: &Device) -> Result<Self, String> {
+        let data =
+            std::fs::read(path).map_err(|e| format!("Cannot read {}: {e}", path.display()))?;
+        let entries: Vec<Entry> = serde_json::from_slice(&data).map_err(|e| e.to_string())?;
+        if entries.is_empty() {
+            return Ok(Self::default());
+        }
+        let mut roots = RootCertStore::empty();
+        let mut grants = HashMap::new();
+        for Entry {
+            certificate: text,
+            permissions,
+        } in entries
+        {
+            let der = certificate(&text, &mut roots)?;
+            if grants.contains_key(&der) || permissions.is_empty() {
+                return Err("Each trusted device needs one entry with permissions.".into());
+            }
+            let active = self
+                .grants
+                .get(&der)
+                .filter(|old| old.permissions == permissions)
+                .map(|old| old.active.clone())
+                .unwrap_or_else(|| watch::channel(()).0);
+            grants.insert(
+                der,
+                Grant {
+                    permissions,
+                    active,
+                },
+            );
+        }
+        let verifier = WebPkiClientVerifier::builder(Arc::new(roots))
+            .build()
+            .map_err(|e| e.to_string())?;
+        let config = ServerConfig::builder_with_protocol_versions(&[&TLS13])
+            .with_client_cert_verifier(verifier)
+            .with_single_cert(device.chain()?, device.key()?)
+            .map_err(|e| e.to_string())?;
+        Ok(Self {
+            tls: Some(TlsAcceptor::from(Arc::new(config))),
+            grants,
+        })
+    }
+}
+
+pub struct DirectListener {
+    listener: TcpListener,
+    trust: Arc<Mutex<Trust>>,
+    pub(crate) device: Arc<Device>,
+    _watch: RecommendedWatcher,
+}
+
+impl DirectListener {
+    pub async fn from_env(projects: &Path) -> Result<Option<Self>, String> {
+        let Some(address) = std::env::var_os("VVORKFLOW_DIRECT_ADDR").filter(|v| !v.is_empty())
+        else {
+            return Ok(None);
+        };
+        let address = direct_address(&address.to_string_lossy())?;
+        let path = Device::trust_path()?;
+        let folder = path
+            .parent()
+            .unwrap()
+            .canonicalize()
+            .map_err(|e| e.to_string())?;
+        let root = projects.canonicalize().map_err(|e| e.to_string())?;
+        if folder.starts_with(&root) || root.starts_with(&folder) {
+            return Err("Keep the device configuration outside the projects root.".into());
+        }
+        let listener = TcpListener::bind(address)
+            .await
+            .map_err(|e| format!("Cannot listen on {address}: {e}"))?;
+        Self::new(listener, Device::load()?, path).map(Some)
+    }
+
+    pub fn new(listener: TcpListener, device: Device, path: PathBuf) -> Result<Self, String> {
+        let trust = Arc::new(Mutex::new(Trust::default()));
+        let state = trust.clone();
+        let folder = path.parent().ok_or("Missing trust directory.")?.to_owned();
+        let device = Arc::new(device);
+        let identity = device.clone();
+        let file = path.clone();
+        let mut watcher =
+            notify::recommended_watcher(move |event: notify::Result<notify::Event>| {
+                if matches!(&event, Ok(event) if matches!(event.kind, EventKind::Access(_))) {
+                    return;
+                }
+                let mut current = state.lock().unwrap();
+                *current = event
+                    .map_err(|e| e.to_string())
+                    .and_then(|_| current.read(&file, &identity))
+                    .unwrap_or_else(|e| {
+                        eprintln!("Direct access disabled: {e}");
+                        Trust::default()
+                    });
+            })
+            .map_err(|e| e.to_string())?;
+        watcher
+            .watch(&folder, RecursiveMode::NonRecursive)
+            .map_err(|e| e.to_string())?;
+        {
+            let mut current = trust.lock().unwrap();
+            *current = current.read(&path, &device)?;
+        }
+        Ok(Self {
+            listener,
+            trust,
+            device,
+            _watch: watcher,
+        })
+    }
+
+    pub(crate) async fn accept(direct: &Option<Self>) -> std::io::Result<Incoming> {
+        let Some(direct) = direct else {
+            return std::future::pending().await;
+        };
+        let (stream, _) = direct.listener.accept().await?;
+        Ok(Incoming {
+            stream,
+            trust: direct.trust.clone(),
+        })
+    }
+}
+
+pub(crate) struct Incoming {
+    stream: TcpStream,
+    trust: Arc<Mutex<Trust>>,
+}
+
+impl Incoming {
+    pub(crate) async fn serve(self, shared: Arc<crate::connection::Shared>, client: crate::Client) {
+        let Some(tls) = self.trust.lock().unwrap().tls.clone() else {
+            return;
+        };
+        let _ = self.stream.set_nodelay(true);
+        let Ok(Ok(stream)) = tokio::time::timeout(shared.hello, tls.accept(self.stream)).await
+        else {
+            return;
+        };
+        let session = stream.get_ref().1;
+        let Some(leaf) = session.peer_certificates().and_then(|chain| chain.first()) else {
+            return;
+        };
+        let Ok(key) = session.export_keying_material([0; 32], MAIL_LABEL, None) else {
+            return;
+        };
+        // Recheck the current grant after the handshake, including resumed TLS.
+        let origin = {
+            let trust = self.trust.lock().unwrap();
+            let Some(grant) = trust.grants.get(leaf) else {
+                return;
+            };
+            crate::connection::Origin::Direct(
+                grant.permissions.clone(),
+                key,
+                grant.active.subscribe(),
+            )
+        };
+        crate::connection::serve(stream, shared, client, origin).await;
+    }
+}

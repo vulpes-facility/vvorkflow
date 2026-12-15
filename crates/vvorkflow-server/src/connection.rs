@@ -59,11 +59,26 @@ const CLOSE_TIME: Duration = Duration::from_secs(1);
 /// The id of the next connection, as a client of the sessions.
 static NEXT_CLIENT: AtomicU64 = AtomicU64::new(1);
 
-/// Where a connection comes from: the local endpoint, whose peer is this user,
-/// or the remote listener on 127.0.0.1, whose client needs the token.
+/// Local clients and loopback token holders have owner access. Direct
+/// connections have a revocable grant tied to their client certificate.
 pub(crate) enum Origin {
     Local,
     Remote(Token),
+    Direct(
+        crate::direct::Permissions,
+        [u8; 32],
+        tokio::sync::watch::Receiver<()>,
+    ),
+}
+
+impl Origin {
+    async fn revoked(&self) {
+        if let Self::Direct(_, _, active) = self {
+            let _ = active.clone().changed().await;
+        } else {
+            std::future::pending().await
+        }
+    }
 }
 
 /// The id of a message that is not a request of the protocol.
@@ -96,6 +111,7 @@ struct Attached {
     /// Whether the client is remote, and so reaches only the folders in the
     /// projects root.
     remote: bool,
+    permissions: Option<crate::direct::Permissions>,
     engine: Arc<Engine>,
     sessions: Mutex<HashMap<String, Arc<Session>>>,
     wake: Arc<Notify>,
@@ -288,6 +304,18 @@ where
             *refusal.status_mut() = StatusCode::UNAUTHORIZED;
             Err(refusal)
         }
+        Origin::Direct(rights, key, _)
+            if request.uri().path() == crate::mailbox::peers::PATH && rights.mail() =>
+        {
+            peer = Some(*key);
+            Ok(response)
+        }
+        Origin::Direct(rights, _, _) if request.uri().path() == "/" && rights.app() => Ok(response),
+        Origin::Direct(..) => {
+            let mut refusal = ErrorResponse::new(Some("Device access denied.".to_owned()));
+            *refusal.status_mut() = StatusCode::FORBIDDEN;
+            Err(refusal)
+        }
         Origin::Local if request.uri().path() == crate::mailbox::PATH => {
             mailbox = true;
             Ok(response)
@@ -295,11 +323,20 @@ where
         _ => Ok(response),
     };
     let handshake = tokio_tungstenite::accept_hdr_async_with_config(stream, admit, Some(config));
-    let Ok(Ok(socket)) = tokio::time::timeout_at(deadline, handshake).await else {
+    let result = tokio::select! {
+        biased;
+        () = origin.revoked() => return,
+        result = tokio::time::timeout_at(deadline, handshake) => result,
+    };
+    let Ok(Ok(socket)) = result else {
         return;
     };
     if let Some(key) = peer {
-        crate::mailbox::peers::accept(socket, &shared.mail, key, deadline).await;
+        tokio::select! {
+            biased;
+            () = origin.revoked() => (),
+            () = crate::mailbox::peers::accept(socket, &shared.mail, key, deadline) => (),
+        }
         return;
     }
     if mailbox {
@@ -316,7 +353,11 @@ where
     let (send, outbox) = mpsc::channel::<Message>(64);
     let attached = Arc::new(Attached {
         client: NEXT_CLIENT.fetch_add(1, Ordering::Relaxed),
-        remote: matches!(origin, Origin::Remote(_)),
+        remote: !matches!(origin, Origin::Local),
+        permissions: match &origin {
+            Origin::Direct(rights, ..) => Some(rights.clone()),
+            _ => None,
+        },
         engine: Arc::clone(&shared.engine),
         sessions: Mutex::default(),
         wake: Arc::new(Notify::new()),
@@ -327,6 +368,8 @@ where
     let stopping = AtomicBool::new(false);
 
     let writer_ended = tokio::select! {
+        biased;
+        () = origin.revoked() => { writer.abort(); true },
         () = read(&mut source, &send, &mut requests, &greeted, &stopping, &shared, &attached) => false,
         () = hello_expires(&greeted, deadline) => false,
         _ = &mut writer => true,
@@ -407,6 +450,22 @@ async fn read<S>(
                 }
             },
         };
+        if attached
+            .permissions
+            .as_ref()
+            .is_some_and(|rights| !rights.allows(&request))
+        {
+            answer(
+                send,
+                id,
+                Err(refusal(
+                    ErrorCode::PermissionDenied,
+                    "Device access denied.".into(),
+                )),
+            )
+            .await;
+            continue;
+        }
         match request {
             Request::Hello(hello) => match shared.engine.hello(hello) {
                 Ok(mut welcome) => {

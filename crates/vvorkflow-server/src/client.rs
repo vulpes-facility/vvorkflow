@@ -47,7 +47,7 @@ const TURN: Duration = Duration::from_secs(60);
 
 /// The stream of a connection: the local endpoint, or a TCP connection to
 /// a loopback port.
-trait Transport: AsyncRead + AsyncWrite + Send + Unpin {}
+pub(crate) trait Transport: AsyncRead + AsyncWrite + Send + Unpin {}
 impl<T: AsyncRead + AsyncWrite + Send + Unpin> Transport for T {}
 
 type Socket = tokio_tungstenite::WebSocketStream<Box<dyn Transport>>;
@@ -206,6 +206,10 @@ enum Target {
     Other { endpoint: Endpoint, on_end: OnEnd },
     /// A remote engine, at a loopback address.
     Remote { address: String, token: Token },
+    Direct {
+        address: String,
+        peer: crate::DirectClient,
+    },
 }
 
 /// One open connection: the queue of its writer, and the requests that wait
@@ -264,6 +268,16 @@ impl EngineClient {
     /// and sends `token` in the handshake.
     pub fn remote(address: String, token: Token) -> EngineClient {
         EngineClient::to(Target::Remote { address, token }, Arc::default())
+    }
+
+    pub fn direct(peer: crate::DirectClient) -> EngineClient {
+        EngineClient::to(
+            Target::Direct {
+                address: peer.address().to_string(),
+                peer,
+            },
+            Arc::default(),
+        )
     }
 
     /// A client of the engine of another version on `endpoint`, which says
@@ -424,7 +438,7 @@ impl EngineClient {
     /// Opens a connection: to the engine that listens, or to a new one.
     async fn establish(&self) -> Result<Connection, EngineError> {
         match &self.target {
-            Target::Remote { address, .. } => {
+            Target::Remote { address, .. } | Target::Direct { address, .. } => {
                 return self.open().await.map_err(|refusal| match refusal {
                     Refused::Failed(error) => error,
                     Refused::Absent => refused(format!(
@@ -569,6 +583,15 @@ impl EngineClient {
                 let stream = endpoint.connect().await.map_err(absent)?;
                 (Box::new(stream), "ws://localhost/".into_client_request())
             }
+            Target::Direct { address, peer } => {
+                let (stream, _) = peer.connect().await.map_err(|e| {
+                    Refused::Failed(refused(format!("Cannot connect to {address}: {e}")))
+                })?;
+                (
+                    Box::new(stream),
+                    format!("wss://{address}/").into_client_request(),
+                )
+            }
             Target::Remote { address, token } => {
                 let endpoint = crate::loopback_endpoint(address)
                     .map_err(|reason| Refused::Failed(refused(reason.to_owned())))?;
@@ -610,6 +633,11 @@ impl EngineClient {
                 {
                     Refused::Failed(refused("The remote engine refuses the token.".to_owned()))
                 }
+                tokio_tungstenite::tungstenite::Error::Http(response)
+                    if response.status() == StatusCode::FORBIDDEN =>
+                {
+                    Refused::Failed(refused("This device cannot open the workbench.".into()))
+                }
                 _ => Refused::Absent,
             })
     }
@@ -620,7 +648,7 @@ impl EngineClient {
     fn local(&self) -> Result<(&Endpoint, &(dyn Fn() -> Command + Send + Sync)), EngineError> {
         match &self.target {
             Target::Local { endpoint, program } => Ok((endpoint, program.as_ref())),
-            Target::Other { .. } | Target::Remote { .. } => Err(refused(
+            Target::Other { .. } | Target::Remote { .. } | Target::Direct { .. } => Err(refused(
                 "The app starts only the engine of its own version.".to_owned(),
             )),
         }

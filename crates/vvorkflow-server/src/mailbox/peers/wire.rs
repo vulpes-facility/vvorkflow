@@ -89,20 +89,42 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Channel<S> {
 }
 
 pub(super) async fn connect(
-    address: SocketAddr,
-) -> Result<WebSocketStream<tokio::net::TcpStream>, ()> {
-    let stream = tokio::net::TcpStream::connect(address)
-        .await
-        .map_err(|_| ())?;
+    dest: &Destination,
+    device: Option<Arc<crate::Device>>,
+) -> Result<(WebSocketStream<Box<dyn crate::client::Transport>>, [u8; 32]), ()> {
+    let address = dest.address;
+    let (scheme, stream, key): (_, Box<dyn crate::client::Transport>, _) = match &dest.key {
+        MailKey::Loopback(key) if address.ip().is_loopback() => {
+            let stream = tokio::net::TcpStream::connect(address)
+                .await
+                .map_err(|_| ())?;
+            ("ws", Box::new(stream), *key)
+        }
+        MailKey::Loopback(_) => return Err(()),
+        MailKey::Direct(cert) => {
+            let device = match device {
+                Some(device) => device,
+                None => Arc::new(
+                    tokio::task::spawn_blocking(crate::Device::load)
+                        .await
+                        .map_err(|_| ())?
+                        .map_err(|_| ())?,
+                ),
+            };
+            let peer = crate::DirectClient::new(&device, address, cert).map_err(|_| ())?;
+            let (stream, key) = peer.connect().await.map_err(|_| ())?;
+            ("wss", Box::new(stream), key)
+        }
+    };
     let config = WebSocketConfig::default()
         .max_message_size(Some(LIMIT))
         .max_frame_size(Some(LIMIT));
     tokio_tungstenite::client_async_with_config(
-        format!("ws://{address}{PATH}"),
+        format!("{scheme}://{address}{PATH}"),
         stream,
         Some(config),
     )
     .await
-    .map(|(ws, _)| ws)
+    .map(|(ws, _)| (ws, key))
     .map_err(|_| ())
 }

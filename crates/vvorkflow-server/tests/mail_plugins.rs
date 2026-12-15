@@ -12,7 +12,10 @@ use uuid::Uuid;
 use vvorkflow_engine::Engine;
 use vvorkflow_protocol::{CreateSession, ReadMail, Request};
 use vvorkflow_server::EngineClient;
-use vvorkflow_server::{Endpoint, Limits, Remote, Token, configure_mail, serve};
+use vvorkflow_server::{
+    Credential, Device, DirectListener, Endpoint, Limits, Remote, Token, configure_connections,
+    configure_mail, serve_with_direct,
+};
 
 fn execute(mut command: Command, args: &[&str], input: Option<Value>) -> Value {
     let mut child = command
@@ -56,6 +59,10 @@ impl Drop for Terminal {
 
 impl Terminal {
     async fn new(workspace: &str, remote: Option<Remote>) -> Self {
+        Self::open(workspace, remote, None).await
+    }
+
+    async fn open(workspace: &str, remote: Option<Remote>, direct: Option<DirectListener>) -> Self {
         #[cfg(windows)]
         let base = tempfile::tempdir().unwrap();
         #[cfg(unix)]
@@ -65,8 +72,9 @@ impl Terminal {
         let engine = Arc::new(Engine::new(&root).unwrap());
         let listen = endpoint.clone();
         let shared = engine.clone();
-        let server =
-            tokio::spawn(async move { serve(&listen, shared, Limits::default(), remote).await });
+        let server = tokio::spawn(async move {
+            serve_with_direct(&listen, shared, Limits::default(), remote, direct).await
+        });
         let session = engine
             .create_session(CreateSession {
                 columns: 80,
@@ -277,26 +285,67 @@ async fn trusted_engines_exchange_mail_across_workspaces_until_removed() {
         }),
     )
     .await;
+    exchange(
+        &left,
+        &right,
+        format!("127.0.0.1:{port}"),
+        Credential::Loopback(token),
+    )
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn direct_mail_only_peers_retry_without_duplicate_delivery() {
+    let folder = tempfile::tempdir().unwrap();
+    let source = Device::generate().unwrap();
+    let target = Device::generate().unwrap();
+    let local = folder.path().join("local.json");
+    let remote = folder.path().join("remote.json");
+    std::fs::write(&local, "[]").unwrap();
+    std::fs::write(
+        &remote,
+        json!([{"certificate":source.certificate(),"permissions":["mail"]}]).to_string(),
+    )
+    .unwrap();
+    let a = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let b = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = format!("wss://{}", b.local_addr().unwrap());
+    let credential = Credential::Direct(target.certificate().into());
+    let left = Terminal::open(
+        "code",
+        None,
+        Some(DirectListener::new(a, source, local).unwrap()),
+    )
+    .await;
+    let right = Terminal::open(
+        "checks",
+        None,
+        Some(DirectListener::new(b, target, remote).unwrap()),
+    )
+    .await;
+    exchange(&left, &right, address, credential).await;
+}
+
+async fn exchange(left: &Terminal, right: &Terminal, address: String, credential: Credential) {
     let viewer = |terminal: &Terminal| {
         EngineClient::new(terminal.endpoint.clone(), || {
             panic!("engine already running")
         })
     };
-    let mac = viewer(&left);
-    let windows = viewer(&right);
+    let mac = viewer(left);
+    let windows = viewer(right);
     let view = |workspace: &str| {
         Request::ReadMail(ReadMail {
             workspace: workspace.to_owned(),
         })
     };
-    let address = format!("127.0.0.1:{port}");
     let a = Uuid::new_v4().to_string();
     let b = Uuid::new_v4().to_string();
     let run = |args: &[&str]| execute(left.agent(&a), args, None);
     let read = |args: &[&str]| execute(right.agent(&b), args, None);
     right.hook(&b, "SessionStart");
     assert_eq!(read(&["list"])["peers"], json!([]));
-    configure_mail(&left.endpoint, vec![(address, token)])
+    configure_connections(&left.endpoint, vec![(address.clone(), credential.clone())])
         .await
         .unwrap();
     // Only the left engine has a saved destination. The right engine
@@ -372,6 +421,13 @@ async fn trusted_engines_exchange_mail_across_workspaces_until_removed() {
     assert_eq!(run(&["inbox"])[0]["reply_to"], id);
     assert_eq!(read(&["ack", id])["remaining"], 0);
     assert_eq!(reply()["id"], response["id"]);
+    // Drop the route and establish a new connection before retrying.
+    configure_mail(&left.endpoint, Vec::new()).await.unwrap();
+    right.peers(&b, 0).await;
+    configure_connections(&left.endpoint, vec![(address, credential)])
+        .await
+        .unwrap();
+    left.peers(&a, 1).await;
     assert_eq!(send(), json!({"id":id,"duplicate":true}));
     assert_eq!(read(&["inbox"]), json!([]));
     for (client, workspace) in [(&mac, "code"), (&windows, "checks")] {

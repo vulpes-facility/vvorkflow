@@ -5,9 +5,14 @@
 
 mod client;
 mod connection;
+mod direct;
 mod endpoint;
+pub use direct::{Device, DirectClient, DirectListener, direct_address, validate_certificate};
 mod mailbox;
-pub use mailbox::{cli, peers::configure_mail};
+pub use mailbox::{
+    cli,
+    peers::{Credential, configure_connections, configure_mail},
+};
 mod remote;
 mod router;
 
@@ -78,6 +83,16 @@ pub async fn serve(
     limits: Limits,
     remote: Option<Remote>,
 ) -> Result<(), String> {
+    serve_with_direct(endpoint, engine, limits, remote, None).await
+}
+
+pub async fn serve_with_direct(
+    endpoint: &Endpoint,
+    engine: Arc<Engine>,
+    limits: Limits,
+    remote: Option<Remote>,
+    mut direct: Option<DirectListener>,
+) -> Result<(), String> {
     endpoint.prepare()?;
     // The lock stays held until this function returns, after the listener
     // removes the socket.
@@ -98,14 +113,16 @@ pub async fn serve(
         }
         None => None,
     };
-    let remote_access = remote.is_some();
+    let remote_access = remote.is_some() || direct.is_some();
     // The listeners go away when a client sends `shutdown`, so that no new
     // client reaches an engine that stops.
     let mut listener = Some(listener);
     let stop = Arc::new(Stop::default());
     let shared = Arc::new(connection::Shared {
         runtime: endpoint.check().map_err(|e| e.to_string())?,
-        mail: Arc::default(),
+        mail: Arc::new(mailbox::Mail::new(
+            direct.as_ref().map(|d| d.device.clone()),
+        )),
         engine,
         workers: Arc::new(Semaphore::new(limits.workers)),
         hello: limits.hello,
@@ -139,10 +156,18 @@ pub async fn serve(
                 Ok(_) => {}
                 Err(_) => tokio::time::sleep(Duration::from_millis(100)).await,
             },
+            accepted = DirectListener::accept(&direct) => match accepted {
+                Ok(incoming) if *clients.borrow() < limits.clients => {
+                    tokio::spawn(incoming.serve(Arc::clone(&shared), Client::join(&clients)));
+                }
+                Ok(_) => {}
+                Err(_) => tokio::time::sleep(Duration::from_millis(100)).await,
+            },
             _ = count.changed() => {}
             () = stop.closing.notified() => {
                 listener = None;
                 remote = None;
+                direct = None;
                 stop.closed.notify_one();
             }
             () = stop.done.notified() => return Ok(()),

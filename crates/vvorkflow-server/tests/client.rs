@@ -753,3 +753,109 @@ async fn the_client_reaches_a_remote_engine_with_its_token() {
         format!("No engine answers at {address}. Check the engine and the local port.")
     );
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn direct_authentication_permissions_revocation_and_reattachment() {
+    use vvorkflow_server::{
+        Device, DirectClient, DirectListener, direct_address, serve_with_direct,
+    };
+    for invalid in ["0.0.0.0:7070", "[::]:8080", "192.0.2.1:0", "localhost:7878"] {
+        assert!(direct_address(invalid).is_err());
+    }
+    let place = place();
+    let engine = Arc::new(Engine::new(&place.root).unwrap());
+    let endpoint = endpoint(&place);
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let host = Device::generate().unwrap();
+    let cert = host.certificate().to_owned();
+    let reader = Device::generate().unwrap();
+    let mail = Device::generate().unwrap();
+    let terminal = Device::generate().unwrap();
+    let unknown = Device::generate().unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("trusted.json");
+    let grants = json!([
+        {"certificate": reader.certificate(), "permissions":["files.read"]},
+        {"certificate": mail.certificate(), "permissions":["mail"]},
+        {"certificate": terminal.certificate(), "permissions":["terminal"]}
+    ]);
+    std::fs::write(&file, grants.to_string()).unwrap();
+    let direct = DirectListener::new(listener, host, file.clone()).unwrap();
+    let server = tokio::spawn(async move {
+        serve_with_direct(&endpoint, engine, Limits::default(), None, Some(direct)).await
+    });
+    let connect = |device: &Device, pin: &str| {
+        EngineClient::direct(DirectClient::new(device, address, pin).unwrap())
+    };
+    assert!(connect(&unknown, &cert).request(hello()).await.is_err());
+    assert!(
+        connect(&reader, unknown.certificate())
+            .request(hello())
+            .await
+            .is_err()
+    );
+    assert!(
+        connect(&mail, &cert)
+            .request(hello())
+            .await
+            .unwrap_err()
+            .message
+            .contains("workbench")
+    );
+    let read = connect(&reader, &cert);
+    let mut closed = stream_of(&read);
+    read.request(Request::ListProjects(ListProjects {}))
+        .await
+        .unwrap();
+    for req in [
+        create_session(),
+        Request::WriteFile(WriteFile {
+            worktree: "x".into(),
+            path: "x".into(),
+            text: "text".into(),
+            expected: None,
+        }),
+        Request::Shutdown(Shutdown::default()),
+    ] {
+        assert_eq!(
+            read.request(req).await.unwrap_err().code,
+            ErrorCode::PermissionDenied
+        );
+    }
+    let client = connect(&terminal, &cert);
+    assert_eq!(
+        client
+            .request(Request::ListProjects(ListProjects {}))
+            .await
+            .unwrap_err()
+            .code,
+        ErrorCode::PermissionDenied
+    );
+    let created = client.request(create_session()).await.unwrap();
+    let id = created["id"].as_str().unwrap();
+    client
+        .request(Request::AttachSession(session(id)))
+        .await
+        .unwrap();
+    drop(client);
+    let resumed = connect(&terminal, &cert);
+    let mut frames = stream_of(&resumed);
+    resumed
+        .request(Request::AttachSession(session(id)))
+        .await
+        .unwrap();
+    let screen = next(&mut frames).await;
+    assert_eq!(&screen[1..17], id.as_bytes());
+
+    let temp = dir.path().join("new");
+    std::fs::write(&temp, json!([grants[2]]).to_string()).unwrap();
+    std::fs::rename(temp, &file).unwrap();
+    assert!(String::from_utf8_lossy(&next(&mut closed).await).contains("connection.closed"));
+    assert!(read.request(hello()).await.is_err());
+    resumed
+        .request(Request::KillSession(session(id)))
+        .await
+        .unwrap();
+    server.abort();
+}
