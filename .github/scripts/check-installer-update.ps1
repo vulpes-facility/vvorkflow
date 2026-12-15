@@ -28,7 +28,24 @@ Write-Output "The engine of $latest runs as process $($running.ProcessId)."
 
 # The updater ends the app, not its engine, before it runs the installer.
 Get-CimInstance Win32_Process | Where-Object { $_.ExecutablePath -eq $app } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force }
-Start-Process -FilePath $Setup -ArgumentList '/P', '/UPDATE' -Wait
+# Model a file handle left open during shutdown. A persistent lock must not
+# move the running engine or truncate the desktop executable.
+$oldApp = (Get-FileHash $app).Hash
+$oldEngine = (Get-FileHash $program).Hash
+$lock = [System.IO.File]::Open($app, 'Open', 'Read', 'Read')
+try {
+  $blocked = Start-Process -FilePath $Setup -ArgumentList '/S', '/UPDATE' -Wait -PassThru
+  if ($blocked.ExitCode -ne 32 -or (Get-FileHash $app).Hash -ne $oldApp -or (Get-FileHash $program).Hash -ne $oldEngine) {
+    throw 'The installer did not leave the locked installation intact.'
+  }
+  $retry = Start-Process -FilePath $Setup -ArgumentList '/P', '/UPDATE' -PassThru
+  Start-Sleep -Seconds 4
+} finally {
+  $lock.Dispose()
+}
+if (-not $retry.WaitForExit(120000) -or $retry.ExitCode -ne 0) {
+  throw 'The installer did not recover after the desktop executable was released.'
+}
 Get-ChildItem $dir | Format-Table Name, Length, LastWriteTime
 
 if ((Get-FileHash $program).Hash -ne (Get-FileHash $NewEngine).Hash) {
