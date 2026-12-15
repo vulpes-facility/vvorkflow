@@ -34,11 +34,19 @@ pub enum Action {
 }
 #[derive(Serialize, Deserialize)]
 pub struct State {
+    // Older engines have no connection snapshot.
+    #[serde(default)]
+    pub mail: Option<MailStatus>,
     pub address: Option<String>,
     pub addresses: Vec<String>,
     pub devices: Vec<PairedDevice>,
     pub managed: bool,
     pub problem: Option<String>,
+}
+#[derive(Serialize, Deserialize)]
+pub struct MailStatus {
+    pub active: bool,
+    pub connected: Vec<String>,
 }
 #[derive(Serialize, Deserialize)]
 pub struct PairedDevice {
@@ -293,6 +301,7 @@ impl Manager {
             .clone()
             .or_else(|| devices.as_ref().err().cloned());
         Ok(Reply::View(State {
+            mail: None,
             address: direct
                 .as_ref()
                 .map(|d| d.listener.local_addr().map(|a| a.to_string()))
@@ -407,15 +416,20 @@ async fn listen<S: AsyncRead + AsyncWrite + Unpin>(
 pub(crate) async fn serve<S: AsyncRead + AsyncWrite + Unpin>(
     mut ws: WebSocketStream<S>,
     tx: &Sender,
+    mail: &crate::mailbox::Mail,
 ) {
     match timeout(Duration::from_secs(5), read(&mut ws)).await {
         Ok(Ok(Local::Settings(action))) => {
-            let result = dispatch(tx, Change::Settings(action))
+            let discover = matches!(action, Action::Read);
+            let mut result = dispatch(tx, Change::Settings(action))
                 .await
                 .map(|r| match r {
                     Reply::View(state) => state,
                     _ => unreachable!(),
                 });
+            if let Ok(state) = &mut result {
+                state.mail = Some(mail.connection_status(discover).await);
+            }
             let _ = send(&mut ws, &result).await;
         }
         Ok(Ok(Local::Listen)) => {

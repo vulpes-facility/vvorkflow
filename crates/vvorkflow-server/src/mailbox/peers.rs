@@ -249,6 +249,25 @@ impl Peers {
 }
 
 impl Mail {
+    // Report only this computer's outgoing mail links on the private access
+    // endpoint. An empty remote roster is still an authenticated connection.
+    pub(crate) async fn connection_status(&self, discover: bool) -> crate::access::MailStatus {
+        if discover && !self.members().is_empty() {
+            self.peers.discover().await;
+        }
+        let active = !self.members().is_empty();
+        let workers = self.peers.workers.lock().unwrap_or_else(|p| p.into_inner());
+        let connected = workers
+            .iter()
+            .filter(|(_, worker)| *worker.ready.borrow())
+            .map(|(address, worker)| match worker.key {
+                MailKey::Direct(_) => format!("wss://{address}"),
+                MailKey::Loopback(_) => address.to_string(),
+            })
+            .collect();
+        crate::access::MailStatus { active, connected }
+    }
+
     pub(crate) fn configure(self: &Arc<Self>, targets: Vec<Destination>) {
         let mut workers = self.peers.workers.lock().unwrap_or_else(|p| p.into_inner());
         workers.retain(|address, w| {

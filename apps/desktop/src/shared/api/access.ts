@@ -10,6 +10,7 @@ const permission = z.enum([
 ])
 const state = z.object({
   managed: z.boolean(),
+  mail: z.object({ active: z.boolean(), connected: z.array(z.string()) }).nullish(),
   address: z.string().nullable(),
   addresses: z.array(z.string()),
   problem: z.string().nullable(),

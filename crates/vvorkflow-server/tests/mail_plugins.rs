@@ -437,6 +437,12 @@ async fn exchange(left: &Terminal, right: &Terminal, address: String, credential
     // sees its registration without a single discovery command on the left.
     left.hook(&a, "SessionStart");
     let discovered = right.peers(&b, 1).await;
+    let status = || {
+        vvorkflow_server::access::settings(&left.endpoint, vvorkflow_server::access::Action::Read)
+    };
+    let mail = status().await.unwrap().mail.unwrap();
+    assert!(mail.active);
+    assert_eq!(mail.connected, std::slice::from_ref(&address));
     let list = run(&["list"]);
     let remote = &list["peers"][0];
     assert_eq!(remote["workspace"], "checks");
@@ -509,6 +515,7 @@ async fn exchange(left: &Terminal, right: &Terminal, address: String, credential
     // Drop the route and establish a new connection before retrying.
     configure_mail(&left.endpoint, Vec::new()).await.unwrap();
     right.peers(&b, 0).await;
+    assert!(status().await.unwrap().mail.unwrap().connected.is_empty());
     configure_connections(&left.endpoint, vec![(address, credential)])
         .await
         .unwrap();
