@@ -646,9 +646,14 @@ test(
     })
     try {
       await until(() => listens(port), 'the remote engine listens')
-      let session = await Session.start(driver, app!, [], environment())
+      let session = await Session.start(
+        driver,
+        app!,
+        [project('access')],
+        environment(),
+      )
       try {
-        await ready(session)
+        await opened(session, 'access')
         // Exercise the real webview permissions before changing engines.
         await (await session.wait('button[aria-label="Settings"]')).click()
         await until(
@@ -658,7 +663,9 @@ test(
               'Allow external connections',
             ),
           'the local engine returns its access settings',
-        )
+        ).catch(async (thrown: unknown) => {
+          throw new Error(`${String(thrown)}: ${await describe(session)}`)
+        })
         const local = await until(
           () =>
             session.findText('[aria-label="Status"] button', 'Local engine'),
