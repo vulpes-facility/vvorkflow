@@ -1,4 +1,5 @@
 mod access;
+mod agent_home;
 mod browser;
 mod document;
 mod engine_file;
@@ -512,6 +513,8 @@ pub fn run() {
             open_external_terminal,
             list_engines,
             device_certificate,
+            agent_home::agent_home,
+            agent_home::read_agent_instruction,
             access::local_access,
             access::pair_device,
             access::pairing_decision,

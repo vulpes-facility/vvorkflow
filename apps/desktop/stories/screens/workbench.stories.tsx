@@ -359,6 +359,32 @@ export const Agents: Story = {
       ),
     })),
     workspace: { key: '/code/vvorkflow', save: fn() },
+    agentHome: {
+      list: async () => ({
+        files: ['~/.claude/CLAUDE.md', '~/.codex/AGENTS.md'],
+        plugins: [
+          {
+            command: 'claude',
+            installed: null,
+            bundled: '1.1.1',
+            action: 'vvorkflow/plugin/claude',
+          },
+          {
+            command: 'codex',
+            installed: '1.1.1',
+            bundled: '1.1.2',
+            action: 'vvorkflow/plugin/codex',
+          },
+          {
+            command: 'agy',
+            installed: '1.1.1',
+            bundled: '1.1.1',
+            action: null,
+          },
+        ],
+      }),
+      read: async (label) => '# User instructions for ' + label,
+    },
     listAgents: async () => [
       { command: 'claude', path: '/usr/local/bin/claude' },
       {

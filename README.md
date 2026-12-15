@@ -107,8 +107,18 @@ The agent CLI cannot read this history.
 
 Version 0.9.0 and later support an optional [plugin](plugins/vvorkflow-mail) for terminal launches.\
 Version 0.8.0 supports the [CLI launcher](#start-a-registered-run) only.\
-Install the plugin on the computer that runs the engine.\
-From the root of this checkout, use the commands for your agent.
+Install the plugin on the computer that runs the engine.
+
+In a local workspace, open **Agents > Mail plugin**.\
+The view compares the version found on disk with the version included in the app for each agent.\
+Select **Install** or **Update** to run that agent's plugin command in a new terminal.\
+The action requires a detected executable without a custom launch command.\
+Read the result and press Enter to close the terminal and refresh the versions.\
+Review the hooks and start a new agent session.\
+An existing session can still use the previous version.\
+If you registered a different marketplace named `vvorkflow`, update that source manually.
+
+For a manual installation from the root of this checkout, use the commands for your agent.
 
 ```sh
 # Claude Code
@@ -122,6 +132,11 @@ codex plugin add vvorkflow-mail@vvorkflow
 # Antigravity
 agy plugin install "$PWD/plugins/vvorkflow-mail"
 ```
+
+To update from this checkout, first bring the checkout up to date.\
+For Codex, run `codex plugin add vvorkflow-mail@vvorkflow` again.\
+For Claude Code, run `claude plugin update vvorkflow-mail@vvorkflow`.\
+For Antigravity, repeat the install command above.
 
 Review the hooks before enabling them.\
 For Codex, use version 1.1.2 or later of the mail plugin.\
@@ -156,7 +171,8 @@ The plugin and the launcher do not both register the same launch.
 The [vvorkflow-mail skill](skills/vvorkflow-mail/SKILL.md) teaches Claude Code, Codex and Antigravity how to use workspace mail.\
 It does not install vvorkflow, start an agent or register a mailbox.
 
-After the skill is on the default branch, run this command from the project where you want to use it.
+The plugin already includes this skill.\
+To install only the skill, run this command from the project where you want to use it.
 
 ```sh
 npx skills add vulpes-facility/vvorkflow --skill vvorkflow-mail -a claude-code codex antigravity

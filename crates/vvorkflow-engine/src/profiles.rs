@@ -27,7 +27,7 @@ pub fn profiles() -> Vec<TerminalProfile> {
     }
 }
 
-pub(crate) fn agents() -> Vec<vvorkflow_protocol::AgentProgram> {
+pub fn agents() -> Vec<vvorkflow_protocol::AgentProgram> {
     let path = std::env::var_os("PATH").unwrap_or_default();
     let mut directories: Vec<_> = std::env::split_paths(&path)
         .filter(|p| p.is_absolute())

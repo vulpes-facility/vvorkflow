@@ -78,3 +78,53 @@ test('only the mail button starts the detected Codex profile', async ({
   await expect(start).toHaveCount(0)
   expect(await started()).toEqual(['codex-mail-fixture'])
 })
+
+test('user instructions are read-only and separate from the project', async ({
+  page,
+}) => {
+  const file = page.getByRole('button', {
+    name: '~/.codex/AGENTS.md',
+    exact: true,
+  })
+  await file.click()
+  const dialog = page.getByRole('dialog', { name: '~/.codex/AGENTS.md' })
+  await expect(dialog).toContainText(
+    '# User instructions for ~/.codex/AGENTS.md',
+  )
+  await expect(dialog).toContainText('read-only')
+  await page.keyboard.press('Escape')
+  await expect(dialog).toBeHidden()
+  await expect(page.getByRole('tab', { name: /AGENTS\.md/ })).toHaveCount(0)
+  await page.getByRole('button', { name: /Agent files in/ }).click()
+  await page.getByRole('option', { name: 'vvorkflow (main)' }).click()
+  await expect(file).toBeVisible()
+})
+
+test('only a plugin action starts its dedicated installation terminal', async ({
+  page,
+}) => {
+  const started = () => page.evaluate(() => window.startedProfiles ?? [])
+  const update = page.getByRole('button', {
+    name: 'Update Codex mail plugin in a new terminal',
+  })
+  await expect(update).toBeHidden()
+  await page.getByText('Mail plugin', { exact: true }).click()
+  await expect(page.getByText('Bundled 1.1.2')).toBeVisible()
+  await expect(
+    page.getByRole('button', { name: /Update Antigravity/ }),
+  ).toHaveCount(0)
+  expect(await started()).toEqual([])
+  await update.click()
+  expect(await started()).toEqual(['vvorkflow/plugin/codex'])
+  await page
+    .getByRole('button', { name: /Install Claude Code mail plugin/ })
+    .click()
+  expect(await started()).toEqual([
+    'vvorkflow/plugin/codex',
+    'vvorkflow/plugin/claude',
+  ])
+  await page.getByRole('button', { name: 'Configure Codex' }).click()
+  await page.getByLabel('Executable path or command').fill('/custom/codex')
+  await page.getByRole('button', { name: 'Save', exact: true }).click()
+  await expect(update).toHaveCount(0)
+})
