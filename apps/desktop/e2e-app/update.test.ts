@@ -14,6 +14,7 @@ import {
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { after, before, test } from 'node:test'
+import { activeTitle, screen, typeInTerminal } from './terminal.ts'
 import { Key, Session, until } from './webdriver.ts'
 
 /** The program of the installed app of the release before the latest. */
@@ -74,8 +75,22 @@ const filesOf = (folder: string) =>
     })
     .join('; ')
 
+// The engine assigns a new ID to each shell. A different marker after
+// restart rules out a match in the restored terminal screen.
+async function terminalId(session: Session, phase: 'before' | 'after') {
+  await typeInTerminal(
+    session,
+    `node -p "'${phase}-'+process.env.VVORKFLOW_SESSION"`,
+  )
+  const output = new RegExp(`${phase}-([0-9a-f]{16})`)
+  return until(
+    async () => output.exec(await screen(session))?.[1],
+    `the shell prints its session ID ${phase} the update`,
+  )
+}
+
 test(
-  'the installed app of the release before the latest updates itself to the latest, and its terminal goes on',
+  'Windows updates from the status bar and runs a new command in the same terminal',
   { skip: !installed || !version, timeout: 600_000 },
   async () => {
     const program = installed!
@@ -85,11 +100,29 @@ test(
     const project = join(root, 'update')
     mkdirSync(project)
     const earlierEngine = hashOf(engine)
-    const session = await Session.start(driver, program, [project], {
+    let session = await Session.start(driver, program, [project], {
       ...process.env,
       VVORKFLOW_ROOT: root,
     })
     try {
+      await until(
+        () => session.findText('[role="treeitem"]', 'update'),
+        'the test workspace opens',
+      )
+      // A terminal session keeps the engine of this version after the update.
+      await session.keys([Key.control, Key.shift, 't'])
+      const id = await terminalId(session, 'before')
+      const title = await until(
+        () => activeTitle(session),
+        'the terminal tab has a title',
+      )
+      const earlier = await until(
+        async () =>
+          engines().find(
+            (each) => each.path.toLowerCase() === engine.toLowerCase(),
+          ),
+        'the engine of the installed app runs',
+      )
       const update = await until(
         () =>
           session.findText(
@@ -98,18 +131,6 @@ test(
           ),
         `the status bar offers version ${version}`,
         120_000,
-      )
-      // A terminal session keeps the engine of this version after the update.
-      await session.keys([Key.control, Key.shift, 't'])
-      await session.wait(
-        '.dv-active-group textarea[aria-label="Terminal input"]',
-      )
-      const earlier = await until(
-        async () =>
-          engines().find(
-            (each) => each.path.toLowerCase() === engine.toLowerCase(),
-          ),
-        'the engine of the installed app runs',
       )
       // The app ends while it installs the update, with no reply to the click.
       await update.click().catch(() => undefined)
@@ -135,6 +156,22 @@ test(
       ).catch(diagnose)
       if (!engines().some((each) => each.id === earlier.id))
         diagnose(new Error('The engine of the earlier version ended'))
+
+      // An old process or a restored screen alone does not prove that the
+      // new app can still send input to that shell and read its output.
+      await session.close().catch(() => undefined)
+      session = await Session.attachWebView(
+        driver,
+        process.env.VVORKFLOW_WEBVIEW2_PORT!,
+      )
+      const tab = await until(
+        () => session.findText('[role="tab"]', title),
+        'the earlier terminal tab comes back',
+      )
+      await tab.click()
+      const restored = await terminalId(session, 'after')
+      if (id !== restored)
+        throw new Error('The update replaced the terminal session')
     } finally {
       await session.close().catch(() => undefined)
       powershell(
