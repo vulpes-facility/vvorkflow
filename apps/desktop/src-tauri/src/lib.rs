@@ -2,6 +2,7 @@ mod access;
 mod agent_home;
 mod browser;
 mod document;
+mod drafts;
 mod engine_file;
 mod engines;
 mod external_entry;
@@ -107,13 +108,18 @@ async fn request(
     settings: State<'_, SettingsFile>,
     mut request: Request,
 ) -> Result<serde_json::Value, EngineError> {
+    let (router, current) = views.route(window.label())?;
     if let Request::OpenFolder(open) = &mut request {
-        settings
-            .read()
-            .scope_folder(open, views.current(window.label()).as_deref());
+        settings.read().scope_folder(open, current.as_deref());
     }
     let refresh = matches!(request, Request::Hello(_) | Request::CreateSession(_));
-    let result = views.router(window.label())?.request(request).await?;
+    let result = if let Some(id) = current {
+        drafts::Drafts::new(views.settings.with_file_name("peer-workspaces"), id)
+            .request(request, |r| router.request(r))
+            .await?
+    } else {
+        router.request(request).await?
+    };
     if refresh {
         tauri::async_runtime::spawn(sync_mail(app));
     }

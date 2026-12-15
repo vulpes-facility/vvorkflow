@@ -64,11 +64,13 @@ pub async fn local_access(app: AppHandle, action: Action) -> Result<access::Stat
     {
         return Err("Switch the windows that use this device to another engine first.".into());
     }
-    let disabling = matches!(action, Action::Bind { address: None });
+    let binding = matches!(action, Action::Bind { .. });
     let state = control(&app, action).await?;
-    if disabling {
-        views.disconnect();
-        engines.select(None).map_err(|e| e.message)?;
+    if binding {
+        views.set_remote_enabled(state.address.is_some()).await;
+        if state.address.is_none() {
+            engines.select(None).map_err(|e| e.message)?;
+        }
     }
     crate::sync_mail(app.clone()).await;
     changed(&app);

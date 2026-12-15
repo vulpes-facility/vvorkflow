@@ -138,17 +138,25 @@ async function windows(first) {
   if (!(await invoke('claim_workspace', { key: label })))
     throw new Error('Workspace claim failed')
   let text = ''
+  const resumed = Promise.withResolvers()
+  const ended = Promise.withResolvers()
   const output = new Promise((resolve, reject) => {
     const callback = window.__TAURI_INTERNALS__.transformCallback(
       ({ message }) => {
         if (!message) return
         const bytes = new Uint8Array(message)
         void invoke('ack', { bytes: bytes.byteLength })
+        if (
+          bytes[0] === 123 &&
+          JSON.parse(new TextDecoder().decode(bytes)).event === 'session.ended'
+        )
+          ended.resolve()
         if (bytes[0] !== 0) return
         text += new TextDecoder().decode(bytes.slice(17))
         if (text.includes(first ? 'second-ok' : 'first-ok'))
           reject(new Error('Crossed terminal streams'))
         if (text.includes(label + '-ok')) resolve()
+        if (text.includes('still-here')) resumed.resolve()
       },
     )
     void invoke('stream', { channel: '__CHANNEL__:' + callback })
@@ -170,13 +178,27 @@ async function windows(first) {
     data: btoa("printf '%s%s\\n' " + label + ' -ok\r'),
   })
   await output
-  await request('session.kill', { session })
   await tell(label + '-received', true)
-  if (first) {
-    await go('second-received')
-    await request('shutdown', { force: false })
-    await tell('windows-done', true)
+  if (!first) {
+    await request('session.kill', { session })
+    await ended.promise
+    await invoke('plugin:window|destroy')
+    return
   }
+  await go('second-received')
+  while ((await invoke('plugin:window|get_all_windows')).length > 1)
+    await new Promise((resolve) => setTimeout(resolve, 50))
+  if (!(await invoke('claim_workspace', { key: 'second' })))
+    throw new Error('The closed window kept its workspace')
+  await request('session.write', {
+    session,
+    data: btoa("printf '%s%s\\n' still -here\r"),
+  })
+  await resumed.promise
+  await request('session.kill', { session })
+  await ended.promise
+  await request('shutdown', { force: false })
+  await tell('windows-done', true)
 }
 
 async function main() {

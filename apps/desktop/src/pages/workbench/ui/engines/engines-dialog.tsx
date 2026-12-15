@@ -205,7 +205,7 @@ function Manager({
       )}
       {!receiving && current && !enabled && (
         <p role="status" className="text-xs">
-          This window is disconnected. Switch to the local engine to continue.
+          Turn on remote connections to resume, or switch to the local engine.
         </p>
       )}
       {!receiving && (

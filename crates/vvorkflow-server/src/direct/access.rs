@@ -144,6 +144,7 @@ fn entries() -> Result<Vec<Entry>, String> {
 
 /// This native type has no Serialize implementation. Only the public route
 /// and the device fingerprint go to the webview.
+#[derive(Clone)]
 pub struct Peer {
     pub id: String,
     pub name: String,
@@ -153,17 +154,21 @@ pub struct Peer {
 }
 
 pub fn peers() -> Result<Vec<Peer>, String> {
-    entries()?
-        .into_iter()
+    routes(&entries()?)
+}
+
+pub(super) fn routes(entries: &[Entry]) -> Result<Vec<Peer>, String> {
+    entries
+        .iter()
         .filter_map(|entry| {
             let address = entry.address?;
-            Some(fingerprint(&entry).and_then(|id| {
+            Some(fingerprint(entry).and_then(|id| {
                 Ok(Peer {
                     id,
-                    name: entry.name,
+                    name: entry.name.clone(),
                     address: direct_address(&address.to_string())?,
-                    certificate: entry.certificate,
-                    permissions: entry.permissions,
+                    certificate: entry.certificate.clone(),
+                    permissions: entry.permissions.clone(),
                 })
             }))
         })
@@ -280,11 +285,11 @@ impl Manager {
 
     pub fn sync(&self, direct: &Option<DirectListener>, mail: &Arc<crate::mailbox::Mail>) {
         if self.file.is_some() {
-            let trusted = direct.as_ref().map(|_| peers()).transpose();
-            match trusted {
-                Ok(Some(peers)) => mail.set_peers(true, peers),
-                _ => mail.set_peers(false, Vec::new()),
-            }
+            // A malformed trust file revokes routes in both directions.
+            let peers = direct
+                .as_ref()
+                .map(|d| d.trust.lock().unwrap().peers.clone());
+            mail.set_peers(peers.is_some(), peers.unwrap_or_default());
         }
     }
 

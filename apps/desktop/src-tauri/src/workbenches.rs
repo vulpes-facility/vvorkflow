@@ -15,6 +15,11 @@ use std::{
 use tauri::{AppHandle, Manager, Window};
 use vvorkflow_protocol::EngineError;
 
+type Route = (
+    std::sync::Arc<vvorkflow_server::EngineRouter>,
+    Option<String>,
+);
+
 pub struct Workbench {
     engine: EngineState,
     current: Option<String>,
@@ -58,13 +63,12 @@ impl Workbenches {
     }
 
     pub fn router(&self, label: &str) -> EngineState {
-        self.views
-            .lock()
-            .unwrap()
-            .get(label)
-            .ok_or_else(closed)?
-            .engine
-            .clone()
+        self.route(label).map(|(router, _)| router)
+    }
+    pub fn route(&self, label: &str) -> Result<Route, EngineError> {
+        let views = self.views.lock().unwrap();
+        let view = views.get(label).ok_or_else(closed)?;
+        Ok((view.engine.clone()?, view.current.clone()))
     }
     pub fn current(&self, label: &str) -> Option<String> {
         self.views
@@ -93,20 +97,17 @@ impl Workbenches {
     pub fn multiple(&self) -> bool {
         self.views.lock().unwrap().len() > 1
     }
-    // Leave the view open so the user can still copy unsaved text. Do not
-    // send an outstanding operation for a remote file to the local engine.
-    pub fn disconnect(&self) {
-        for view in self
+    pub async fn set_remote_enabled(&self, enabled: bool) {
+        let routers: Vec<_> = self
             .views
             .lock()
             .unwrap()
-            .values_mut()
-            .filter(|v| v.current.is_some())
-        {
-            view.engine = Err(browser_error(
-                "Remote connections are off. Return to the local engine or reconnect.".into(),
-            ));
-            view.media = None;
+            .values()
+            .filter_map(|v| v.engine.clone().ok())
+            .filter(|router| !router.is_local())
+            .collect();
+        for router in routers {
+            router.set_remote_enabled(enabled).await;
         }
     }
 

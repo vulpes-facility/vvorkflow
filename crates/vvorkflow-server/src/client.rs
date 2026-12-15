@@ -110,6 +110,11 @@ impl Flow {
         }
     }
 
+    fn closed(&self) {
+        let event = Event::ConnectionClosed(ConnectionClosed {});
+        self.pass(serde_json::to_vec(&event).unwrap_or_default());
+    }
+
     /// Returns when the web UI took enough bytes for the client to read on.
     async fn wait_for_room(&self) {
         loop {
@@ -147,10 +152,7 @@ impl Relay {
             .unwrap_or_else(|poisoned| poisoned.into_inner());
         if !*closed {
             *closed = true;
-            let event = Event::ConnectionClosed(ConnectionClosed {});
-            // A serde type of the protocol always serializes.
-            self.flow
-                .pass(serde_json::to_vec(&event).unwrap_or_default());
+            self.flow.closed();
         }
     }
 
@@ -185,12 +187,18 @@ struct Open {
 /// one, and opens again after the engine stops.
 pub struct EngineClient {
     target: Target,
-    connection: tokio::sync::Mutex<Option<Connection>>,
+    connection: tokio::sync::Mutex<Slot>,
     /// The places of the open requests: the engine closes a connection with
     /// more than `MAX_OPEN_REQUESTS`, so a request waits here for a place.
     open: Arc<Semaphore>,
     start: Duration,
     flow: Arc<Flow>,
+}
+
+#[derive(Default)]
+struct Slot {
+    current: Option<Connection>,
+    paused: bool,
 }
 
 /// The engine that a client reaches.
@@ -297,7 +305,7 @@ impl EngineClient {
     fn to(target: Target, flow: Arc<Flow>) -> EngineClient {
         EngineClient {
             target,
-            connection: tokio::sync::Mutex::new(None),
+            connection: Default::default(),
             open: Arc::new(Semaphore::new(MAX_OPEN_REQUESTS)),
             start: START,
             flow,
@@ -332,6 +340,7 @@ impl EngineClient {
     pub(crate) async fn reach(&self) -> Reach {
         let mut slot = self.connection.lock().await;
         if slot
+            .current
             .as_ref()
             .is_some_and(|connection| !connection.is_gone())
         {
@@ -339,7 +348,7 @@ impl EngineClient {
         }
         match self.open().await {
             Ok(connection) => {
-                *slot = Some(connection);
+                slot.current = Some(connection);
                 Reach::Ready
             }
             Err(Refused::Absent) => Reach::Absent,
@@ -351,8 +360,25 @@ impl EngineClient {
     /// Closes the connection with no `connection.closed` on the stream, for
     /// an engine that has no session of the web UI.
     pub(crate) async fn close_quietly(&self) {
-        if let Some(connection) = self.connection.lock().await.take() {
+        if let Some(connection) = self.connection.lock().await.current.take() {
             connection.relay.silence();
+        }
+    }
+
+    /// Pause the transport without ending server sessions. Defer the stream
+    /// reset until resume so that subscribers can restore their watches then.
+    pub async fn set_remote_enabled(&self, enabled: bool) {
+        if !matches!(self.target, Target::Remote { .. } | Target::Direct { .. }) {
+            return;
+        }
+        let mut slot = self.connection.lock().await;
+        if slot.paused == enabled {
+            slot.paused = !enabled;
+            if enabled {
+                self.flow.closed();
+            } else if let Some(connection) = slot.current.take() {
+                connection.relay.silence();
+            }
         }
     }
 
@@ -389,10 +415,13 @@ impl EngineClient {
         let stops = matches!(request, Request::Shutdown(_));
         let (outbox, pending, id) = {
             let mut slot = self.connection.lock().await;
-            if slot.as_ref().is_none_or(Connection::is_gone) {
-                *slot = Some(self.establish().await?);
+            if slot.paused {
+                return Err(refused("Remote connections are off.".into()));
             }
-            let open = slot.as_ref().expect("the slot holds a connection");
+            if slot.current.as_ref().is_none_or(Connection::is_gone) {
+                slot.current = Some(self.establish().await?);
+            }
+            let open = slot.current.as_ref().expect("the slot holds a connection");
             let id = open.next.fetch_add(1, Ordering::Relaxed);
             (open.outbox.clone(), Arc::clone(&open.pending), id)
         };

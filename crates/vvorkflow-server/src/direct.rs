@@ -127,6 +127,7 @@ struct Grant {
 struct Trust {
     tls: Option<TlsAcceptor>,
     grants: HashMap<CertificateDer<'static>, Grant>,
+    peers: Vec<access::Peer>,
 }
 
 impl Trust {
@@ -140,6 +141,7 @@ impl Trust {
         self.build(entries, device)
     }
     fn build(&self, entries: Vec<Entry>, device: &Device) -> Result<Self, String> {
+        let peers = access::routes(&entries)?;
         let mut roots = RootCertStore::empty();
         let mut grants = HashMap::new();
         for Entry {
@@ -180,6 +182,7 @@ impl Trust {
         Ok(Self {
             tls: Some(TlsAcceptor::from(Arc::new(config))),
             grants,
+            peers,
         })
     }
 }

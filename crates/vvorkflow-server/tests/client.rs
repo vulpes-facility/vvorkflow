@@ -745,6 +745,26 @@ async fn the_client_reaches_a_remote_engine_with_its_token() {
     let refused = wrong.request(hello()).await.unwrap_err();
     assert_eq!(refused.message, "The remote engine refuses the token.");
 
+    let (sent, mut events) = tokio::sync::mpsc::unbounded_channel();
+    client.stream(move |event| {
+        let _ = sent.send(event);
+    });
+    client.set_remote_enabled(false).await;
+    assert_eq!(
+        client.request(hello()).await.unwrap_err().message,
+        "Remote connections are off."
+    );
+    assert!(events.try_recv().is_err());
+    client.set_remote_enabled(true).await;
+    client.set_remote_enabled(true).await;
+    let event: serde_json::Value = serde_json::from_slice(&events.try_recv().unwrap()).unwrap();
+    assert_eq!(event["event"], "connection.closed");
+    assert!(events.try_recv().is_err());
+    assert_eq!(
+        client.request(hello()).await.unwrap()["protocol"],
+        PROTOCOL_VERSION
+    );
+
     shutdown(&client).await;
     assert_eq!(server.await.unwrap(), Ok(()));
     let gone = client.request(hello()).await.unwrap_err();
