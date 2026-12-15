@@ -6,6 +6,7 @@ mod mcp;
 mod parent;
 #[cfg(unix)]
 mod pipes;
+mod queue;
 use std::ffi::OsString;
 use std::io::Write;
 use std::path::Path;
@@ -80,26 +81,6 @@ fn plugin(dir: &Path) -> std::io::Result<()> {
     )
 }
 
-fn queue(thread: Uuid) -> Result<(), String> {
-    let status = Process::new("codex")
-        .args([
-            "queue",
-            "--thread",
-            &thread.to_string(),
-            "--message",
-            NOTICE,
-        ])
-        .env_remove("VVORKFLOW_MAILBOX_KEY")
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .status()
-        .map_err(error)?;
-    if !status.success() {
-        return Err("Codex could not queue the notice. Mail remains in msg inbox.".into());
-    }
-    Ok(())
-}
-
 async fn launch(agent: Agent) -> Result<(), String> {
     let session = std::env::var("VVORKFLOW_SESSION")
         .map_err(|_| "Open a new vvorkflow workspace terminal.")?;
@@ -160,20 +141,29 @@ async fn launch(agent: Agent) -> Result<(), String> {
         .spawn()
         .map_err(error)?;
     let mut done = tokio::task::spawn_blocking(move || child.wait());
+    let mut notices = queue::Queue::default();
     let status = loop {
         tokio::select! {
             result = &mut done => break result,
             response = read(&mut ws) => {
-                let Ok(Response::Queue(thread)) = response else {
-                    eprintln!("Mailbox disconnected. The agent can continue.");
-                    break done.await;
+                let (thread, needed) = match response {
+                    Ok(Response::Queue(thread)) => (thread, true),
+                    Ok(Response::Withdraw(thread)) => (thread, false),
+                    _ => {
+                        eprintln!("Mailbox disconnected. The agent can continue.");
+                        notices.close().await;
+                        break done.await;
+                    }
                 };
-                if let Err(e) = tokio::task::spawn_blocking(move || queue(thread)).await.map_err(error)? {
+                if let Err(e) = notices.update(thread, needed).await {
                     eprintln!("{e}");
                 }
             }
         }
-    }.map_err(error)?.map_err(error)?;
+    }
+    .map_err(error)?
+    .map_err(error)?;
+    notices.close().await;
     if status.success() {
         Ok(())
     } else {

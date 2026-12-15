@@ -90,6 +90,7 @@ enum Response {
     Notice,
     Ended,
     Queue(Uuid),
+    Withdraw(Uuid),
     Error(String),
 }
 
@@ -435,20 +436,22 @@ async fn events<S: AsyncRead + AsyncWrite + Unpin>(
     let mut delivered = None;
     loop {
         let signal = *rx.borrow_and_update();
-        if let Some(batch) = signal.batch
-            && delivered != Some(batch)
-        {
-            let reply = match (owner, signal.thread) {
-                (false, _) => Some(Response::Notice),
-                (true, Some(thread)) if !signal.via_hook => Some(Response::Queue(thread)),
+        let wanted = signal
+            .batch
+            .filter(|_| !owner || (signal.thread.is_some() && !signal.via_hook));
+        if wanted != delivered {
+            let reply = match (owner, signal.thread, wanted) {
+                (false, _, Some(_)) => Some(Response::Notice),
+                (true, Some(thread), Some(_)) => Some(Response::Queue(thread)),
+                (true, Some(thread), None) => Some(Response::Withdraw(thread)),
                 _ => None,
             };
-            if let Some(reply) = reply {
-                if !write(ws, reply).await {
-                    return;
-                }
-                delivered = Some(batch);
+            if let Some(reply) = reply
+                && !write(ws, reply).await
+            {
+                return;
             }
+            delivered = wanted;
         }
         tokio::select! {
             _ = ws.next() => return,
