@@ -70,6 +70,7 @@ function Source({
         separatorHistory(separator),
         EditorView.contentAttributes.of({
           'aria-label': name,
+          tabindex: '0',
           spellcheck: 'false',
           autocorrect: 'off',
           autocapitalize: 'none',

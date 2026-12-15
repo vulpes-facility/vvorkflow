@@ -22,6 +22,12 @@ async function tooltipShown(page: Page) {
 
 /** The screen stories to capture, by Storybook id. */
 const screens = [
+  'screens-android--pair',
+  'screens-android--computers',
+  'screens-android--workspaces',
+  'screens-android--files',
+  'screens-android--editor',
+  'screens-android--terminal',
   'screens-workbench--app-start',
   'screens-workbench--zoomed-200',
   'screens-workbench--reflow-320',
@@ -103,6 +109,12 @@ const screens = [
 
 /** The viewport of a screen that needs a size other than the default 1440 by 900. */
 const viewports: Record<string, { width: number; height: number }> = {
+  'screens-android--pair': { width: 320, height: 640 },
+  'screens-android--computers': { width: 390, height: 844 },
+  'screens-android--workspaces': { width: 390, height: 844 },
+  'screens-android--files': { width: 390, height: 844 },
+  'screens-android--editor': { width: 320, height: 640 },
+  'screens-android--terminal': { width: 390, height: 844 },
   'screens-workbench--zoomed-200': { width: 720, height: 450 },
   'screens-workbench--reflow-320': { width: 320, height: 256 },
   'screens-workbench--root-error-reflow-320': { width: 320, height: 256 },
@@ -131,6 +143,26 @@ for (const id of screens) {
     )
     await page.locator('#storybook-root > *').first().waitFor()
     await page.evaluate(() => document.fonts.ready)
+    if (id.startsWith('screens-android--')) {
+      const ready = {
+        pair: 'Connect to a PC',
+        computers: 'Your PCs',
+        workspaces: 'Workspaces',
+        files: 'README.md',
+        editor: 'job-queue.ts',
+        terminal: 'Ctrl+C',
+      }
+      await page
+        .getByText(ready[id.split('--')[1] as keyof typeof ready], {
+          exact: true,
+        })
+        .first()
+        .waitFor()
+      if (id.endsWith('--editor'))
+        await page.locator('.cm-line span[class]').first().waitFor()
+      if (id.endsWith('--terminal'))
+        await page.locator('.xterm-rows').first().waitFor()
+    }
     // A terminal opens after its font loads, so wait for its rows.
     if (id.startsWith('screens-workbench--terminal')) {
       await page
