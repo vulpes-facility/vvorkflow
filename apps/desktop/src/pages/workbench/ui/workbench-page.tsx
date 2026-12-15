@@ -9,7 +9,7 @@ import type {
   IDockviewPanel,
   IDockviewPanelProps,
 } from 'dockview-react'
-import { useQuery } from '@tanstack/react-query'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
 import {
   Download,
   FolderOpen,
@@ -196,6 +196,15 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
   const [newProjectOpen, setNewProjectOpen] = useState(false)
   const [enginesOpen, setEnginesOpen] = useState(false)
   const { engines } = props
+  const queryCache = useQueryClient()
+  useEffect(
+    () =>
+      engines?.access?.subscribe?.(() => {
+        void queryCache.invalidateQueries({ queryKey: ['engines'] })
+        void queryCache.invalidateQueries({ queryKey: ['local-access'] })
+      }),
+    [engines, queryCache],
+  )
   const engineList = useQuery({
     queryKey: ['engines'],
     queryFn: () => engines!.list(),
@@ -346,6 +355,22 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
       listFiles && (() => setPalette('files')),
       'mod+p',
     ),
+    ...command(
+      'new-window',
+      'New window',
+      windowControls
+        ? () => {
+            void windowControls
+              .newWindow()
+              .catch((error: unknown) =>
+                setActionError(
+                  error instanceof Error ? error.message : String(error),
+                ),
+              )
+          }
+        : undefined,
+      'mod+shift+n',
+    ),
     ...command('new-project', 'New project…', onNewProject, 'mod+n'),
     ...command('open-folder', 'Open folder…', onOpenFolder, 'mod+o'),
     ...command('open-workspace', 'Open workspace…', onOpenWorkspace),
@@ -455,7 +480,11 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
   const menusKey = JSON.stringify(menus)
   const menuBarSource = props.menuBar
   useEffect(() => {
-    if (menuBarSource) menuBarSource.set(JSON.parse(menusKey))
+    if (!menuBarSource) return
+    const update = () => menuBarSource.set(JSON.parse(menusKey))
+    update()
+    window.addEventListener('focus', update)
+    return () => window.removeEventListener('focus', update)
   }, [menuBarSource, menusKey])
   useEffect(
     () => menuBarSource?.subscribe(runCommand),
@@ -828,6 +857,8 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
               engine={engineList.data?.current ?? 'local'}
               name={currentEngineName(engineList.data)}
               list={props.listAgents}
+              usage={props.agentUsage}
+              home={local ? props.agentHome : undefined}
               startMail={workspace ? props.onNewTerminalWith : undefined}
               source={props.settings}
               settings={settings.data}
@@ -996,6 +1027,7 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
         onOpenProject,
         onOpenWorkspace: onOpenWorkspace && action('open-workspace'),
         onOpenRecentWorkspace,
+        onManageEngines: engines && action('engines'),
         onNewProject: onNewProject && action('new-project'),
         onNewTerminal: props.onNewTerminal && action('new-terminal'),
         associations,

@@ -1,0 +1,143 @@
+//! Only the bundled Android WebView receives this command set.
+use crate::pc::{Computer, Computers};
+use serde_json::Value;
+use std::net::SocketAddr;
+use tauri::{
+    Manager, State, Wry,
+    ipc::{Channel, InvokeResponseBody},
+    plugin::{Builder, PluginHandle},
+};
+use vvorkflow_protocol::{EngineError, Request};
+use vvorkflow_server::{Prompt, direct_address};
+
+struct Network(PluginHandle<Wry>);
+
+impl Network {
+    // A public address or VPN route can work without granting LAN access.
+    async fn check(&self, address: SocketAddr) -> Result<(), String> {
+        let local = match address.ip().to_canonical() {
+            std::net::IpAddr::V4(ip) => ip.is_private() || ip.is_link_local(),
+            std::net::IpAddr::V6(ip) => ip.is_unique_local() || ip.is_unicast_link_local(),
+        };
+        if local {
+            self.0
+                .run_mobile_plugin_async::<()>("connect", serde_json::json!({}))
+                .await
+                .map_err(|e| e.to_string())?;
+        }
+        Ok(())
+    }
+}
+
+#[tauri::command]
+fn pc_list(pcs: State<'_, Computers>) -> Vec<Computer> {
+    pcs.list()
+}
+
+#[tauri::command]
+async fn pc_pair(
+    pcs: State<'_, Computers>,
+    network: State<'_, Network>,
+    attempt: String,
+    name: String,
+    address: String,
+    channel: Channel<Prompt>,
+) -> Result<Computer, String> {
+    let address = address.trim();
+    let address = direct_address(address.strip_prefix("wss://").unwrap_or(address))?;
+    network.check(address).await?;
+    pcs.pair(attempt, name, address, |prompt| {
+        channel.send(prompt).map_err(|e| e.to_string())
+    })
+    .await
+}
+
+#[tauri::command]
+fn pc_decide(pcs: State<'_, Computers>, attempt: String, approve: bool) -> Result<(), String> {
+    pcs.decide(&attempt, approve)
+}
+
+#[tauri::command]
+async fn pc_connect(
+    pcs: State<'_, Computers>,
+    network: State<'_, Network>,
+    id: String,
+) -> Result<Value, String> {
+    network.check(pcs.address(&id)?).await?;
+    pcs.connect(&id).await
+}
+
+#[tauri::command]
+async fn pc_resume(pcs: State<'_, Computers>) -> Result<Value, String> {
+    pcs.resume().await
+}
+
+#[tauri::command]
+async fn pc_disconnect(pcs: State<'_, Computers>) -> Result<(), String> {
+    pcs.disconnect().await;
+    Ok(())
+}
+
+#[tauri::command]
+async fn pc_forget(pcs: State<'_, Computers>, id: String) -> Result<(), String> {
+    pcs.forget(&id).await
+}
+
+#[tauri::command]
+async fn request(pcs: State<'_, Computers>, request: Request) -> Result<Value, EngineError> {
+    pcs.request(request).await
+}
+
+#[tauri::command]
+fn stream(
+    pcs: State<'_, Computers>,
+    channel: Channel<InvokeResponseBody>,
+) -> Result<(), EngineError> {
+    pcs.client()?.stream(move |bytes| {
+        let _ = channel.send(InvokeResponseBody::Raw(bytes));
+    });
+    Ok(())
+}
+
+#[tauri::command]
+fn ack(pcs: State<'_, Computers>, bytes: u64) {
+    if let Ok(client) = pcs.client() {
+        client.ack(usize::try_from(bytes).unwrap_or(usize::MAX));
+    }
+}
+
+#[tauri::mobile_entry_point]
+pub fn run() {
+    tauri::Builder::default()
+        .plugin(
+            Builder::<Wry>::new("pc-network")
+                .setup(|app, api| {
+                    let plugin = api.register_android_plugin(
+                        "io.github.vulpesfacility.vvorkflow",
+                        "NetworkPlugin",
+                    )?;
+                    app.manage(Network(plugin));
+                    Ok(())
+                })
+                .build(),
+        )
+        .setup(|app| {
+            let root = app.path().app_local_data_dir()?.join("connections");
+            app.manage(Computers::load(root).map_err(std::io::Error::other)?);
+            Ok(())
+        })
+        .invoke_handler(tauri::generate_handler![
+            pc_list,
+            pc_pair,
+            pc_decide,
+            pc_connect,
+            pc_resume,
+            pc_disconnect,
+            pc_forget,
+            request,
+            stream,
+            ack
+        ])
+        .run(tauri::generate_context!())
+        .expect("cannot start the Android app");
+}

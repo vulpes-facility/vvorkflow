@@ -5237,6 +5237,7 @@ dependencies = [
  "indexmap 2.14.2",
  "toml_datetime",
  "toml_parser",
+ "toml_writer",
  "winnow",
 ]
 
@@ -5545,12 +5546,14 @@ version = "0.1.0"
 dependencies = [
  "base64 0.23.1",
  "core-foundation 0.10.1",
+ "dirs",
  "dunce",
  "getrandom 0.3.4",
  "keyring",
  "log",
  "serde",
  "serde_json",
+ "sha2 0.10.9",
  "tauri",
  "tauri-build",
  "tauri-plugin-dialog",
@@ -5571,6 +5574,7 @@ dependencies = [
  "base64 0.23.1",
  "cap-std",
  "core-foundation-sys",
+ "dirs",
  "dunce",
  "globset",
  "libc",
@@ -5606,6 +5610,7 @@ name = "vvorkflow-server"
 version = "0.1.0"
 dependencies = [
  "base64 0.23.1",
+ "cap-std",
  "dirs",
  "futures-util",
  "if-addrs",
@@ -5620,9 +5625,11 @@ dependencies = [
  "snow",
  "subtle",
  "tempfile",
+ "time",
  "tokio",
  "tokio-rustls",
  "tokio-tungstenite",
+ "toml_edit",
  "uuid",
  "vvorkflow-engine",
  "vvorkflow-protocol",

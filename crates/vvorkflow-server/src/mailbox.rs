@@ -3,8 +3,9 @@
 //! connections and a separate credential, never the public address.
 mod activity;
 mod cli;
+mod codex;
 pub(crate) mod peers;
-pub use cli::cli;
+pub use cli::{cli, status_line};
 
 use std::collections::{HashMap, VecDeque};
 use std::sync::{Arc, Mutex};
@@ -30,12 +31,23 @@ const MAX_SENT: usize = 1024;
 #[derive(Serialize, Deserialize)]
 enum Request {
     Configure(Vec<peers::Destination>),
+    ClaudeUsage {
+        session: String,
+        key: Uuid,
+        report: crate::agent_tools::usage::ClaudeReport,
+    },
     Join {
         session: String,
         key: Uuid,
         agent: Agent,
         #[serde(default)]
         native: Option<Uuid>,
+    },
+    Codex {
+        key: Uuid,
+        native: Uuid,
+        turn: Uuid,
+        event: codex::Event,
     },
     Monitor {
         key: Uuid,
@@ -83,6 +95,7 @@ enum Response {
     Notice,
     Ended,
     Queue(Uuid),
+    Withdraw(Uuid),
     Error(String),
 }
 
@@ -108,6 +121,7 @@ struct Receipt {
 #[derive(Clone, Copy, Default)]
 struct Signal {
     batch: Option<Uuid>,
+    via_hook: bool,
     thread: Option<Uuid>,
 }
 
@@ -120,6 +134,7 @@ struct Member {
     sent: HashMap<String, Receipt>,
     unconfirmed: std::collections::HashSet<(Uuid, Uuid)>,
     signal: watch::Sender<Signal>,
+    turn: codex::Turn,
 }
 
 #[derive(Default)]
@@ -135,6 +150,7 @@ enum Answer {
     Once(Value),
     Forward(tokio::sync::oneshot::Receiver<Result<Value, &'static str>>),
     Listen(watch::Receiver<Signal>),
+    Turn(tokio::sync::oneshot::Receiver<()>),
 }
 
 impl Mail {
@@ -154,7 +170,11 @@ impl Member {
         let message = letter.id;
         self.pending.push_back(letter);
         if self.pending.len() == 1 {
-            self.signal.send_modify(|s| s.batch = Some(message));
+            let via_hook = self.turn.notify();
+            self.signal.send_modify(|s| {
+                s.batch = Some(message);
+                s.via_hook = via_hook;
+            });
         }
         Ok(())
     }
@@ -195,7 +215,7 @@ impl Mail {
         };
         let (signal, rx) = watch::channel(Signal {
             thread,
-            batch: None,
+            ..Signal::default()
         });
         members.insert(
             id,
@@ -208,6 +228,7 @@ impl Mail {
                 sent: HashMap::new(),
                 unconfirmed: Default::default(),
                 signal,
+                turn: codex::Turn::default(),
             },
         );
         self.peers.changed();
@@ -307,10 +328,15 @@ impl Mail {
                 self.peers.list(&mut peers);
                 json!({"self":id,"peers":peers})
             }
-            Command::Inbox => json!(member.pending.iter().take(8).collect::<Vec<_>>()),
+            Command::Inbox => {
+                member.turn.read();
+                json!(member.pending.iter().take(8).collect::<Vec<_>>())
+            }
             Command::Ack(message) => {
+                let was_empty = member.pending.is_empty();
                 member.pending.retain(|m| m.id != message);
-                if member.pending.is_empty() {
+                if !was_empty && member.pending.is_empty() {
+                    member.turn.drained();
                     member.signal.send_modify(|s| s.batch = None);
                 }
                 json!({"remaining":member.pending.len()})
@@ -415,20 +441,22 @@ async fn events<S: AsyncRead + AsyncWrite + Unpin>(
     let mut delivered = None;
     loop {
         let signal = *rx.borrow_and_update();
-        if let Some(batch) = signal.batch
-            && delivered != Some(batch)
-        {
-            let reply = match (owner, signal.thread) {
-                (false, _) => Some(Response::Notice),
-                (true, Some(thread)) => Some(Response::Queue(thread)),
+        let wanted = signal
+            .batch
+            .filter(|_| !owner || (signal.thread.is_some() && !signal.via_hook));
+        if wanted != delivered {
+            let reply = match (owner, signal.thread, wanted) {
+                (false, _, Some(_)) => Some(Response::Notice),
+                (true, Some(thread), Some(_)) => Some(Response::Queue(thread)),
+                (true, Some(thread), None) => Some(Response::Withdraw(thread)),
                 _ => None,
             };
-            if let Some(reply) = reply {
-                if !write(ws, reply).await {
-                    return;
-                }
-                delivered = Some(batch);
+            if let Some(reply) = reply
+                && !write(ws, reply).await
+            {
+                return;
             }
+            delivered = wanted;
         }
         tokio::select! {
             _ = ws.next() => return,
@@ -465,6 +493,20 @@ pub(crate) async fn serve<S: AsyncRead + AsyncWrite + Unpin>(
         shared.mail.peers.discover().await;
     }
     let answer = match request {
+        Request::ClaudeUsage {
+            session,
+            key,
+            report,
+        } => {
+            if shared.engine.sessions().get(&session).is_ok_and(|s| {
+                s.admits_mailbox(key) && s.info().workspace.is_some_and(|name| !name.is_empty())
+            }) {
+                shared.usage.report(report);
+                Ok(Answer::Once(Value::Null))
+            } else {
+                Err("Start in an active workspace terminal.")
+            }
+        }
         Request::Configure(destinations) => {
             shared.mail.configure(destinations);
             Ok(Answer::Once(Value::Null))
@@ -542,6 +584,12 @@ pub(crate) async fn serve<S: AsyncRead + AsyncWrite + Unpin>(
             session.detach(client);
             return;
         }
+        Request::Codex {
+            key,
+            native,
+            turn,
+            event,
+        } => Ok(shared.mail.codex(key, native, turn, event)),
         Request::Monitor { key, native } => tokio::select! {
             _=ws.next()=>return,
             result=timeout(Duration::from_secs(30),shared.mail.monitor(key,native))=>result.unwrap_or(Err("Claude Code did not register.")),
@@ -559,6 +607,13 @@ pub(crate) async fn serve<S: AsyncRead + AsyncWrite + Unpin>(
         } => shared.mail.call(access, thread, command),
     };
     match answer {
+        Ok(Answer::Turn(rx)) => {
+            let response = tokio::select! {
+                _ = ws.next() => return,
+                result = rx => if result.is_ok() { Response::Notice } else { Response::Ended },
+            };
+            write(&mut ws, response).await;
+        }
         Ok(Answer::Listen(rx)) => {
             shared.mail.peers.listening();
             events(&mut ws, rx, false).await;

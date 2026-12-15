@@ -420,6 +420,10 @@ test('a shortcut can be changed and reset without stealing Save', async ({
 }) => {
   const editor = await openScratch(page)
   await editor.press('Meta+,')
+  await page
+    .getByRole('navigation', { name: 'Settings categories' })
+    .getByRole('button', { name: 'Keyboard' })
+    .click()
   const shortcut = page.getByRole('textbox', { name: 'Keyboard shortcut' })
   await expect(shortcut).toBeVisible()
   const picker = page.getByRole('button', { name: /Shortcut command/ })
@@ -504,6 +508,10 @@ test('file associations and a manual language mode leave the draft intact', asyn
       .first(),
   ).toBeVisible()
   await editor.press('Meta+,')
+  await page
+    .getByRole('navigation', { name: 'Settings categories' })
+    .getByRole('button', { name: 'Editor' })
+    .click()
   await page.getByLabel('File extension').fill('.md')
   await page.getByRole('button', { name: /Associated language/ }).click()
   await page.getByRole('combobox', { name: 'Associated language' }).fill('.rs')

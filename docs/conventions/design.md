@@ -113,23 +113,37 @@ The shell follows value 5 of the [core values](../core-values.md).
 
 ## Settings
 
-1. The Settings tab groups controls by category.\
+1. The Settings tab opens on **Appearance** and shows one category at a time.\
+   Show the full list only when the user selects **All settings**.\
+   Keep short descriptions for consequences or choices that the label cannot explain.\
    A wide tab shows the categories on the left.\
    A narrow tab uses the command palette to select a category and puts each control below its label when space is limited.
 2. Search covers all categories that have controls in the current window.\
    A change of category clears the search.\
+   Clearing the search restores the previous category.\
    A search or a change of category MUST preserve unfinished input.
-3. The terminal profile has a row for each available layer.\
+3. Show the app terminal profile first.\
+   Put the workspace and project profiles in a disclosure and expand it for matching searches.\
    If the workspace or a project has no available profile of its own, its row shows which profile a new terminal will use and where it comes from.
+4. The engine name in the status bar and **Manage engines** in Settings MUST open the same dialog.\
+   Keep the idle preference in Settings.\
+   The dialog separates the workbench selection, outgoing mail connections and access to this computer.\
+   Show the actions to send and receive pairing requests before the advanced methods for certificates and local forwards.
 
 ## Agents
 
 The Agents view shows the current engine and one row per supported program.\
 Each row shows the program path or its detection status.\
+For a detected default command, show the remaining percentage beside its period and the local reset time at the end of the row.\
+Show the account scope, tokens and cost only when the user expands the update time.\
+Label stale and unavailable data in text.\
 Configure opens a dialog with the executable and one argument per line.\
 Cancel and Escape MUST discard edits without changing the saved command.\
 Project files shows the selected worktree path and each file path relative to it.\
-The picker changes only the worktree shown in this view.
+The picker changes only the worktree shown in this view.\
+Keep **User instructions** separate from **Project files** and label the preview as read-only.\
+Keep version details under **Mail plugin** until the user opens it.\
+Opening the view and refreshing paths MUST NOT start a terminal or change a plugin.
 
 ## Explorer
 
@@ -331,6 +345,15 @@ Known gaps:
 
 - A fenced block without a known language or with more than 100,000 characters uses plain text.
 - The WebKit build of Playwright on Linux does not always report VP9 support, so the video tests skip there when `canPlayType` says no.
+
+## Android
+
+Use the shared design tokens and the system light or dark theme.\
+Keep touch controls at least 48 CSS pixels high and icon buttons at least 48 CSS pixels wide.\
+Keep the editor and the terminal above the on-screen keyboard.\
+Check both portrait and landscape layouts on Android.\
+The Back gesture MUST leave a terminal running.\
+Show connection and permission errors inline so that they are available without hover.
 
 ## Stories and screens
 

@@ -312,3 +312,64 @@ test(
     }
   },
 )
+
+test(
+  'workspace windows keep separate streams and reject duplicate workspace claims',
+  { skip: !app, timeout: 60_000 },
+  async () => {
+    const base = mkdtempSync('/tmp/vv-windows-')
+    const root = join(base, 'projects')
+    const folder = join(root, 'windows-check')
+    mkdirSync(folder, { recursive: true })
+    mkdirSync(join(base, 'run'))
+    const reports = new Map<string, unknown>()
+    const server = createServer((request, response) => {
+      const url = new URL(request.url ?? '/', `http://127.0.0.1:${port}`)
+      response.setHeader('Access-Control-Allow-Origin', '*')
+      if (url.pathname === '/go') {
+        response.statusCode = reports.has(url.searchParams.get('step') ?? '')
+          ? 200
+          : 404
+        response.end()
+        return
+      }
+      let body = ''
+      request.on('data', (chunk: Buffer) => (body += chunk.toString()))
+      request.on('end', () => {
+        reports.set(url.searchParams.get('name') ?? '', JSON.parse(body))
+        response.end()
+      })
+    })
+    await new Promise<void>((resolve) =>
+      server.listen(port, '127.0.0.1', resolve),
+    )
+    const proc = spawn(app!, [folder], {
+      env: {
+        PATH: process.env.PATH,
+        HOME: base,
+        VVORKFLOW_ROOT: root,
+        XDG_RUNTIME_DIR: join(base, 'run'),
+      },
+      stdio: ['ignore', 'inherit', 'inherit'],
+    })
+    try {
+      await until(
+        async () => {
+          const error = reports.get('error')
+          if (error) throw new Error(String(error))
+          if (proc.exitCode !== null) throw new Error('The app exited early.')
+          return reports.get('windows-done') === true
+        },
+        'two native windows receive output',
+        40_000,
+      )
+      for (const end of ['first', 'second'])
+        assert.equal(reports.get(end + '-received'), true)
+    } finally {
+      proc.kill()
+      server.close()
+      if (!reports.get('windows-done'))
+        console.log('Window reports', Object.fromEntries(reports))
+    }
+  },
+)

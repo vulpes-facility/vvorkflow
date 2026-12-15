@@ -745,6 +745,26 @@ async fn the_client_reaches_a_remote_engine_with_its_token() {
     let refused = wrong.request(hello()).await.unwrap_err();
     assert_eq!(refused.message, "The remote engine refuses the token.");
 
+    let (sent, mut events) = tokio::sync::mpsc::unbounded_channel();
+    client.stream(move |event| {
+        let _ = sent.send(event);
+    });
+    client.set_remote_enabled(false).await;
+    assert_eq!(
+        client.request(hello()).await.unwrap_err().message,
+        "Remote connections are off."
+    );
+    assert!(events.try_recv().is_err());
+    client.set_remote_enabled(true).await;
+    client.set_remote_enabled(true).await;
+    let event: serde_json::Value = serde_json::from_slice(&events.try_recv().unwrap()).unwrap();
+    assert_eq!(event["event"], "connection.closed");
+    assert!(events.try_recv().is_err());
+    assert_eq!(
+        client.request(hello()).await.unwrap()["protocol"],
+        PROTOCOL_VERSION
+    );
+
     shutdown(&client).await;
     assert_eq!(server.await.unwrap(), Ok(()));
     let gone = client.request(hello()).await.unwrap_err();
@@ -876,4 +896,119 @@ async fn direct_authentication_permissions_revocation_and_reattachment() {
         .await
         .unwrap();
     server.await.unwrap().unwrap();
+}
+
+/// The installer runs in its own PTY with a fixed CLI, outside the project.
+/// A test program records the source that the packaged installer supplied.
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread")]
+async fn plugin_profile_checks_the_public_listing_before_installing_in_a_terminal() {
+    use std::os::unix::fs::PermissionsExt;
+    let place = place();
+    let home = place.runtime.clone();
+    let git = home.join("git");
+    std::fs::write(&git, r#"#!/bin/sh
+set -eu
+test "$1" = clone
+test "$GIT_ALLOW_PROTOCOL" = https
+for arg; do prev="${last:-}"; last=$arg; done
+test "$prev" = https://github.com/vulpes-facility/claude-plugins.git
+/bin/mkdir -p "$last/.claude-plugin"
+/bin/cat > "$last/.claude-plugin/marketplace.json" <<'END'
+{"name":"vulpes","plugins":[{"name":"vvorkflow-mail","source":{"source":"git-subdir","url":"https://github.com/vulpes-facility/vvorkflow.git","path":"plugins/vvorkflow-mail"}}]}
+END
+"#).unwrap();
+    std::fs::set_permissions(git, std::fs::Permissions::from_mode(0o700)).unwrap();
+    let agy = home.join("agy");
+    let data = include_str!("../../../plugins/vvorkflow-mail/.antigravity-plugin/plugin.json");
+    let manifest = serde_json::from_str::<Value>(data).unwrap();
+    let version = manifest["version"].as_str().unwrap();
+    std::fs::write(
+        &agy,
+        r#"#!/bin/sh
+set -eu
+test "$1" = plugin
+out="$HOME/.gemini/config/plugins/vvorkflow-mail"
+url=https://github.com/vulpes-facility/vvorkflow/tree/main/plugins/vvorkflow-mail
+case "$2" in
+  list) if test -f "$out/.antigravity-plugin/plugin.json"; then
+          echo '[{"name":"vvorkflow-mail","enabled":true,"version":"VERSION"}]'
+        else echo '[]'; fi ;;
+  validate) test "$3" = "$url"; test "$4" = --strict ;;
+  install)
+    if test "$3" = "$url"; then
+      test ! -t 0
+      /bin/mkdir -p "$out/.antigravity-plugin" "$out/skills/vvorkflow-mail"
+      /bin/cat > "$out/.antigravity-plugin/plugin.json" <<'END'
+MANIFEST
+END
+      echo skill > "$out/skills/vvorkflow-mail/SKILL.md"
+    else
+      test -t 0
+      /bin/mkdir -p "$HOME/.gemini/config/plugins"
+      /bin/cp -R "$3" "$out"
+    fi ;;
+  *) exit 1 ;;
+esac
+"#
+        .replace("VERSION", version)
+        .replace("MANIFEST", data.trim_end()),
+    )
+    .unwrap();
+    std::fs::set_permissions(&agy, std::fs::Permissions::from_mode(0o700)).unwrap();
+    let root = place.root.clone();
+    let client = EngineClient::new(endpoint(&place), move || {
+        let mut program = Command::new(env!("CARGO_BIN_EXE_vvorkflow-server"));
+        program
+            .env("VVORKFLOW_ROOT", &root)
+            .env("XDG_RUNTIME_DIR", &home)
+            .env("XDG_DATA_HOME", &home)
+            .env("HOME", &home)
+            .env("PATH", &home)
+            .env("CLAUDE_CONFIG_DIR", home.join(".claude"))
+            .env("CODEX_HOME", home.join(".codex"));
+        program
+    });
+    let mut stream = stream_of(&client);
+    client.request(hello()).await.unwrap();
+    let created = client
+        .request(Request::CreateSession(vvorkflow_protocol::CreateSession {
+            columns: 100,
+            rows: 32,
+            worktree: None,
+            workspace: Some("fixture".into()),
+            profile: Some("vvorkflow/plugin/agy".into()),
+        }))
+        .await
+        .unwrap();
+    let id = created["id"].as_str().unwrap().to_owned();
+    client
+        .request(Request::AttachSession(session(&id)))
+        .await
+        .unwrap();
+    client
+        .request(Request::WriteSession(vvorkflow_protocol::WriteSession {
+            session: id.clone(),
+            data: "DQ==".to_owned(),
+        }))
+        .await
+        .unwrap();
+    let result = loop {
+        let bytes = next(&mut stream).await;
+        if bytes.first() == Some(&b'{') {
+            let event = serde_json::from_slice::<Value>(&bytes).unwrap();
+            if event["event"] == "session.ended" {
+                break event;
+            }
+        }
+    };
+    shutdown(&client).await;
+    assert_eq!(result["params"]["exitCode"], 0);
+    let manifest = place
+        .runtime
+        .join(".gemini/config/plugins/vvorkflow-mail/.antigravity-plugin/plugin.json");
+    assert_eq!(
+        std::fs::read(manifest).unwrap(),
+        include_bytes!("../../../plugins/vvorkflow-mail/.antigravity-plugin/plugin.json")
+    );
 }

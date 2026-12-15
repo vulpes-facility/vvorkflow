@@ -2,9 +2,8 @@
 //! Windows Credential Manager does not use HOME, so never use it in this test.
 #![cfg(unix)]
 use std::{
-    path::Path,
+    path::{Path, PathBuf},
     process::{Child, Command},
-    sync::Arc,
     time::Duration,
 };
 use tokio::{
@@ -26,9 +25,9 @@ impl Drop for Server {
         let _ = self.0.wait();
     }
 }
-async fn engine(home: &Path, endpoint: &Endpoint) -> Server {
+async fn engine(program: &Path, home: &Path, endpoint: &Endpoint) -> Server {
     let server = Server(
-        Command::new(env!("CARGO_BIN_EXE_vvorkflow-server"))
+        Command::new(program)
             .env_clear()
             .env("PATH", "/usr/bin:/bin")
             .env("HOME", home)
@@ -63,60 +62,182 @@ fn hello() -> Request {
     })
 }
 
-async fn exchange(
-    ep: &Endpoint,
-    address: &str,
-    device: &Arc<Device>,
-    approve: bool,
-) -> Option<String> {
-    let (host, host_code, allow) = review();
-    let local = ep.clone();
-    let waiting = tokio::spawn(async move { access::receive(&local, host).await });
-    // Give the local socket a turn before the network request.
-    sleep(Duration::from_millis(100)).await;
-    let (guest, guest_code, confirm) = review();
-    let remote = device.clone();
-    let target = address.to_owned();
-    let dial = tokio::spawn(async move { access::pair(&remote, &target, guest).await });
-    let host = host_code.await.unwrap();
-    let guest = guest_code.await.unwrap();
-    assert_eq!(host.code, guest.code);
-    assert_eq!(host.code.len(), 9);
-    assert!(
-        access::settings(ep, Action::Read)
+async fn read(ep: &Endpoint) -> access::State {
+    access::settings(ep, Action::Read).await.unwrap()
+}
+
+struct Machine {
+    program: PathBuf,
+    server: Option<Server>,
+    ep: Endpoint,
+    address: String,
+    device: Device,
+    _home: tempfile::TempDir,
+}
+
+impl Machine {
+    async fn start() -> Self {
+        Self::start_with(
+            env!("CARGO_BIN_EXE_vvorkflow-server").into(),
+            vvorkflow_server::PROFILE_DIR,
+        )
+        .await
+    }
+
+    async fn start_with(program: PathBuf, profile: &str) -> Self {
+        let base = tempfile::tempdir_in("/tmp").unwrap();
+        let home = base.path();
+        std::fs::create_dir(home.join("projects")).unwrap();
+        let ep = Endpoint::in_folder(home.join(profile));
+        let server = engine(&program, home, &ep).await;
+        assert!(read(&ep).await.address.is_none());
+        assert!(
+            access::settings(
+                &ep,
+                Action::Bind {
+                    address: Some("0.0.0.0:7879".into())
+                }
+            )
+            .await
+            .is_err()
+        );
+        let address = std::net::TcpListener::bind("127.0.0.1:0")
+            .unwrap()
+            .local_addr()
+            .unwrap()
+            .to_string();
+        let state = access::settings(
+            &ep,
+            Action::Bind {
+                address: Some(address.clone()),
+            },
+        )
+        .await
+        .unwrap();
+        assert!(state.peers);
+        assert_eq!(state.address.as_ref(), Some(&address));
+        let config = if cfg!(target_os = "macos") {
+            "Library/Application Support"
+        } else {
+            ".config"
+        };
+        let device =
+            Device::from_file(home.join(config).join(profile).join("direct/device.json")).unwrap();
+        Self {
+            program,
+            ep,
+            server: Some(server),
+            address,
+            device,
+            _home: base,
+        }
+    }
+
+    fn to(&self, other: &Machine) -> EngineClient {
+        EngineClient::direct(
+            DirectClient::new(
+                &self.device,
+                other.address.parse().unwrap(),
+                other.device.certificate(),
+            )
+            .unwrap(),
+        )
+    }
+
+    async fn toggle(&self, on: bool) {
+        let address = on.then(|| self.address.clone());
+        let state = access::settings(
+            &self.ep,
+            Action::Bind {
+                address: address.clone(),
+            },
+        )
+        .await
+        .unwrap();
+        assert_eq!(state.address, address);
+        assert_eq!(state.preferred_address.as_ref(), Some(&self.address));
+    }
+
+    async fn update(&self, other: &Machine, grant: Permissions) -> access::State {
+        access::settings(
+            &self.ep,
+            Action::Update {
+                id: other.device.fingerprint().unwrap(),
+                permissions: grant,
+            },
+        )
+        .await
+        .unwrap()
+    }
+    async fn forget(&self, other: &Machine) {
+        assert!(
+            access::settings(
+                &self.ep,
+                Action::Forget {
+                    id: other.device.fingerprint().unwrap()
+                }
+            )
             .await
             .unwrap()
             .devices
             .is_empty()
-    );
-    confirm.send(Permissions::default()).unwrap();
+        );
+    }
+    async fn restart(&mut self) {
+        self.server.take();
+        self.server = Some(engine(&self.program, self._home.path(), &self.ep).await);
+    }
+}
+
+async fn exchange(from: &Machine, to: &Machine, approve: bool) {
+    let (host, host_code, allow) = review();
+    let local = to.ep.clone();
+    let waiting = tokio::spawn(async move { access::receive(&local, host).await });
+    while !read(&to.ep).await.waiting {
+        tokio::task::yield_now().await;
+    }
+    let (guest, guest_code, confirm) = review();
+    let ep = from.ep.clone();
+    let target = to.address.clone();
+    let dial = tokio::spawn(async move { access::pair(&ep, "other".into(), &target, guest).await });
+    let host = host_code.await.unwrap();
+    let guest = guest_code.await.unwrap();
+    assert_eq!(host.code, guest.code);
+    assert_eq!(host.code.len(), 9);
+    assert_eq!(host.address, from.address);
+    assert_eq!(guest.address, to.address);
+    assert!(read(&from.ep).await.devices.is_empty());
+    assert!(read(&to.ep).await.devices.is_empty());
+    confirm
+        .send(Permissions([Permission::Read].into()))
+        .unwrap();
     if !approve {
         drop(allow);
         assert!(waiting.await.unwrap().is_err());
         assert!(dial.await.unwrap().is_err());
-        assert!(
-            access::settings(ep, Action::Read)
-                .await
-                .unwrap()
-                .devices
-                .is_empty()
-        );
-        return None;
+        assert!(read(&from.ep).await.devices.is_empty());
+        assert!(read(&to.ep).await.devices.is_empty());
+        return;
     }
     allow.send(Permissions([Permission::Mail].into())).unwrap();
     waiting.await.unwrap().unwrap();
-    Some(dial.await.unwrap().unwrap())
+    dial.await.unwrap().unwrap();
+    let left = read(&from.ep).await.devices.remove(0);
+    let right = read(&to.ep).await.devices.remove(0);
+    assert_eq!(left.id, to.device.fingerprint().unwrap());
+    assert_eq!(right.id, from.device.fingerprint().unwrap());
+    assert_eq!(left.permissions, Permissions([Permission::Read].into()));
+    assert_eq!(right.permissions, Permissions([Permission::Mail].into()));
+    assert_eq!(left.address.as_ref(), Some(&to.address));
+    assert_eq!(right.address.as_ref(), Some(&from.address));
 }
 
 #[tokio::test]
-async fn direct_desktop_pairing_needs_both_approvals_and_preserves_sessions() {
+async fn symmetric_pairing_needs_both_approvals_and_preserves_sessions() {
     timeout(Duration::from_secs(30), async {
-        let base = tempfile::tempdir_in("/tmp").unwrap();
-        let home = base.path();
-        std::fs::create_dir(home.join("projects")).unwrap();
-        let ep = Endpoint::in_folder(home.join("vvorkflow"));
-        let server = engine(home, &ep).await;
-        let local = EngineClient::new(ep.clone(), || panic!("engine is running"));
+        let a = Machine::start().await;
+        let mut b = Machine::start().await;
+        let local = EngineClient::new(a.ep.clone(), || panic!("engine is running"));
         let created = local
             .request(Request::CreateSession(CreateSession {
                 columns: 80,
@@ -128,88 +249,396 @@ async fn direct_desktop_pairing_needs_both_approvals_and_preserves_sessions() {
             .await
             .unwrap();
         let session = created["id"].as_str().unwrap();
-        let device = Arc::new(Device::generate().unwrap());
-        let change = |address| access::settings(&ep, Action::Bind { address });
+        let (closed, _, _) = review();
         assert!(
-            access::settings(&ep, Action::Read)
+            access::pair(&a.ep, "closed".into(), &b.address, closed)
                 .await
-                .unwrap()
-                .address
-                .is_none()
+                .is_err()
         );
-        assert!(change(Some("0.0.0.0:7879".into())).await.is_err());
-        let addr = std::net::TcpListener::bind("127.0.0.1:0")
-            .unwrap()
-            .local_addr()
-            .unwrap();
-        let address = addr.to_string();
+        exchange(&a, &b, false).await;
+        exchange(&a, &b, true).await;
+        // The initiator only shared reads. The receiver only shared mail.
+        let client = b.to(&a);
         assert_eq!(
-            change(Some(address.clone()))
-                .await
-                .unwrap()
-                .address
-                .as_ref(),
-            Some(&address)
+            client.request(hello()).await.unwrap()["permissions"],
+            serde_json::json!(["files.read"])
         );
-        let (review, _, _) = review();
-        assert!(access::pair(&device, &address, review).await.is_err());
-        exchange(&ep, &address, &device, false).await;
-        let peer = exchange(&ep, &address, &device, true).await.unwrap();
-        let remote = || EngineClient::direct(DirectClient::new(&device, addr, &peer).unwrap());
-        assert!(
-            remote()
-                .request(hello())
-                .await
-                .unwrap_err()
-                .message
-                .contains("workbench")
-        );
-        let paired = access::settings(&ep, Action::Read).await.unwrap();
-        assert_eq!(paired.devices.len(), 1);
-        let update = |permissions| {
-            access::settings(
-                &ep,
-                Action::Update {
-                    id: device.fingerprint().unwrap(),
-                    permissions,
-                },
-            )
-        };
-        update(Permissions([Permission::Read].into()))
-            .await
-            .unwrap();
-        let client = remote();
         client
             .request(Request::ListProjects(ListProjects {}))
             .await
             .unwrap();
-        change(None).await.unwrap();
+        assert!(a.to(&b).request(hello()).await.is_err());
+        assert_eq!(a.update(&b, Permissions::default()).await.devices.len(), 1);
         assert!(client.request(hello()).await.is_err());
+        b.update(&a, Permissions([Permission::Read].into())).await;
+        let reverse = a.to(&b);
+        reverse.request(hello()).await.unwrap();
+        b.toggle(false).await;
+        assert!(reverse.request(hello()).await.is_err());
+        b.restart().await;
+        assert!(read(&b.ep).await.address.is_none());
+        let (off, _, _) = review();
+        assert!(
+            access::pair(&b.ep, "off".into(), &a.address, off)
+                .await
+                .is_err()
+        );
+        b.toggle(true).await;
+        b.restart().await;
+        assert_eq!(read(&b.ep).await.address.as_ref(), Some(&b.address));
+        a.to(&b).request(hello()).await.unwrap();
+        a.forget(&b).await;
+        b.forget(&a).await;
+        assert!(a.to(&b).request(hello()).await.is_err());
+        exchange(&b, &a, true).await;
+        a.to(&b).request(hello()).await.unwrap();
+        assert!(b.to(&a).request(hello()).await.is_err());
+        a.toggle(false).await;
         local
             .request(Request::KillSession(SessionRef {
                 session: session.into(),
             }))
             .await
             .unwrap();
-        change(Some(address.clone())).await.unwrap();
-        drop(local);
-        drop(server);
-        let _restarted = engine(home, &ep).await;
-        assert_eq!(
-            access::settings(&ep, Action::Read).await.unwrap().address,
-            Some(address)
-        );
-        remote().request(hello()).await.unwrap();
-        assert!(
-            update(Permissions::default())
-                .await
-                .unwrap()
-                .devices
-                .is_empty()
-        );
-        assert!(remote().request(hello()).await.is_err());
-        change(None).await.unwrap();
+        b.toggle(false).await;
     })
     .await
     .expect("Pairing did not finish");
+}
+
+impl Machine {
+    async fn register(&self, workspace: &str) -> (EngineClient, String) {
+        use base64::Engine as _;
+        use vvorkflow_protocol::WriteSession;
+        let client = EngineClient::new(self.ep.clone(), || panic!("engine already running"));
+        let session = client
+            .request(Request::CreateSession(CreateSession {
+                columns: 120,
+                rows: 24,
+                worktree: None,
+                workspace: Some(workspace.to_string()),
+                profile: None,
+            }))
+            .await
+            .unwrap()["id"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        let event =
+            serde_json::json!({"hook_event_name":"SessionStart","session_id":uuid::Uuid::new_v4()});
+        let script = format!("printf '%s' '{event}' | \"$VVORKFLOW_CLI\" msg hook claude\r");
+        client
+            .request(Request::WriteSession(WriteSession {
+                session: session.clone(),
+                data: base64::engine::general_purpose::STANDARD.encode(script),
+            }))
+            .await
+            .unwrap();
+        (client, session)
+    }
+}
+
+#[tokio::test]
+async fn pairing_configures_one_mail_link_and_both_owners_can_stop_it() {
+    timeout(Duration::from_secs(25), async {
+        let a = Machine::start().await;
+        let b = Machine::start().await;
+        exchange(&a, &b, true).await;
+        let (left, right) = tokio::join!(a.register("development"), b.register("review"));
+        let runs = |workspace: &str| {
+            Request::ReadMail(vvorkflow_protocol::ReadMail {
+                workspace: workspace.into(),
+            })
+        };
+        for (client, key) in [(&left.0, "development"), (&right.0, "review")] {
+            while client.request(runs(key)).await.unwrap()["runs"]
+                .as_array()
+                .unwrap()
+                .is_empty()
+            {
+                sleep(Duration::from_millis(20)).await;
+            }
+        }
+        assert!(read(&a.ep).await.mail.unwrap().connected.is_empty());
+        a.update(&b, Permissions([Permission::Mail].into())).await;
+        for (machine, other) in [(&a, &b), (&b, &a)] {
+            let expected = vec![format!("wss://{}", other.address)];
+            while read(&machine.ep).await.mail.unwrap().connected != expected {
+                sleep(Duration::from_millis(20)).await;
+            }
+        }
+        for (client, key) in [(&left.0, "development"), (&right.0, "review")] {
+            assert_eq!(
+                client.request(runs(key)).await.unwrap()["runs"]
+                    .as_array()
+                    .unwrap()
+                    .len(),
+                2
+            );
+        }
+        b.update(&a, Permissions::default()).await;
+        assert!(read(&b.ep).await.mail.unwrap().connected.is_empty());
+        while !read(&a.ep).await.mail.unwrap().connected.is_empty() {
+            sleep(Duration::from_millis(20)).await;
+        }
+        b.update(&a, Permissions([Permission::Mail].into())).await;
+        while read(&a.ep).await.mail.unwrap().connected.is_empty() {
+            sleep(Duration::from_millis(20)).await;
+        }
+        a.toggle(false).await;
+        vvorkflow_server::configure_connections(
+            &a.ep,
+            vec![(
+                format!("wss://{}", b.address),
+                vvorkflow_server::Credential::Direct(b.device.certificate().to_owned()),
+            )],
+        )
+        .await
+        .unwrap();
+        assert!(read(&a.ep).await.mail.unwrap().connected.is_empty());
+        while !read(&b.ep).await.mail.unwrap().connected.is_empty() {
+            sleep(Duration::from_millis(20)).await;
+        }
+        for (client, session) in [left, right] {
+            client
+                .request(Request::KillSession(SessionRef { session }))
+                .await
+                .unwrap();
+        }
+    })
+    .await
+    .expect("Mail link did not settle");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_workspace_client_has_no_return_route_and_needs_explicit_pc_access() {
+    timeout(Duration::from_secs(15), async {
+        let pc = Machine::start().await;
+        let device = Device::generate().unwrap();
+        let dest = pc.address.parse().unwrap();
+        let connect = || {
+            EngineClient::direct(DirectClient::new(&device, dest, pc.device.certificate()).unwrap())
+        };
+        for read_access in [false, true] {
+            let (host, code, approve) = review();
+            let ep = pc.ep.clone();
+            let task = tokio::spawn(async move { access::receive(&ep, host).await });
+            while !read(&pc.ep).await.waiting {
+                tokio::task::yield_now().await;
+            }
+            let mut pair = vvorkflow_server::Pair::client(&device, dest).await.unwrap();
+            let prompt = code.await.unwrap();
+            assert!(prompt.client_only);
+            assert_eq!(prompt.code, pair.prompt.code);
+            assert_eq!(pair.peer, pc.device.certificate());
+            let grant = if read_access {
+                Permission::Read
+            } else {
+                Permission::Admin
+            };
+            approve.send(Permissions([grant].into())).unwrap();
+            pair.review(async { Ok(()) }).await.unwrap();
+            if read_access {
+                pair.ready().await.unwrap();
+                pair.saved().await.unwrap();
+                task.await.unwrap().unwrap();
+            } else {
+                assert!(pair.ready().await.is_err());
+                assert!(task.await.unwrap().is_err());
+                assert!(read(&pc.ep).await.devices.is_empty());
+                assert!(connect().request(hello()).await.is_err());
+            }
+        }
+        let client = connect();
+        let peer = read(&pc.ep).await.devices.pop().unwrap();
+        assert_eq!(peer.address, None);
+        assert!(peer.client_only);
+        assert_eq!(peer.id, device.fingerprint().unwrap());
+        client
+            .request(Request::ListProjects(ListProjects {}))
+            .await
+            .unwrap();
+        assert!(
+            client
+                .request(Request::ListSessions(
+                    vvorkflow_protocol::ListSessions::default()
+                ))
+                .await
+                .is_err()
+        );
+        assert!(
+            access::settings(
+                &pc.ep,
+                Action::Update {
+                    id: peer.id.clone(),
+                    permissions: Permissions([Permission::Read, Permission::Admin].into())
+                }
+            )
+            .await
+            .is_err()
+        );
+        access::settings(&pc.ep, Action::Forget { id: peer.id })
+            .await
+            .unwrap();
+        assert!(client.request(hello()).await.is_err());
+        assert!(connect().request(hello()).await.is_err());
+    })
+    .await
+    .unwrap()
+}
+
+/// A disposable loopback PC for the Android WebView test. This test is driven
+/// by e2e-app/android.test.ts. It never uses the desktop owner's live engine.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "requires a dedicated Android emulator and the WebView test driver"]
+async fn android_pc_fixture() {
+    use std::io::{self, Write};
+    let pc = if let Some(bundle) = std::env::var_os("VVORKFLOW_ANDROID_PC_BUNDLE") {
+        let bundle = PathBuf::from(bundle);
+        assert!(
+            bundle.is_absolute(),
+            "Supply the absolute path to the preview app."
+        );
+        let program = bundle.join("Contents/MacOS/vvorkflow-server");
+        assert!(program.is_file(), "Missing preview engine.");
+        Machine::start_with(program, "vvorkflow-preview").await
+    } else {
+        Machine::start().await
+    };
+    let root = pc._home.path().join("projects");
+    let project = root.join("sample");
+    std::fs::create_dir_all(project.join("src")).unwrap();
+    std::fs::create_dir_all(root.join("another")).unwrap();
+    std::fs::write(project.join("src/main.ts"), "const value = 1\r\n").unwrap();
+    std::fs::write(project.join("README.md"), "# Workflow\n").unwrap();
+    let private = pc._home.path().join("private-project");
+    std::fs::create_dir(&private).unwrap();
+    let local = EngineClient::new(pc.ep.clone(), || panic!("PC engine stopped"));
+    let path = |p: &Path| p.to_string_lossy().into_owned();
+    std::fs::create_dir(project.join(".vvorkflow")).unwrap();
+    std::fs::write(
+        project.join(".vvorkflow/settings.json"),
+        r#"{"terminalProfile":"vvorkflow/plugin/test-only"}"#,
+    )
+    .unwrap();
+    // The engine resolves aliases such as /tmp on macOS. Use the same
+    // keys that the desktop receives instead of the caller's spelling.
+    let workspace = local
+        .request(Request::OpenWorkspace(vvorkflow_protocol::OpenWorkspace {
+            path: path(&project),
+        }))
+        .await
+        .unwrap();
+    let repo = local
+        .request(Request::OpenFolder(vvorkflow_protocol::OpenFolder {
+            path: path(&project),
+            ..Default::default()
+        }))
+        .await
+        .unwrap();
+    // An existing shell belongs to this project, never to the multi-project
+    // workspace that also contains it.
+    let desktop = local
+        .request(Request::CreateSession(CreateSession {
+            workspace: Some(workspace["key"].as_str().unwrap().to_owned()),
+            worktree: Some(repo["worktrees"][0]["path"].as_str().unwrap().to_owned()),
+            columns: 80,
+            rows: 24,
+            profile: None,
+        }))
+        .await
+        .unwrap();
+    let session = desktop["id"].as_str().unwrap().to_owned();
+    local
+        .request(Request::WriteSession(vvorkflow_protocol::WriteSession {
+            session: session.clone(),
+            data: base64::Engine::encode(
+                &base64::engine::general_purpose::STANDARD,
+                b"export VV_ORIGIN=desktop\r",
+            ),
+        }))
+        .await
+        .unwrap();
+    local
+        .request(Request::WriteWorkspace(
+            vvorkflow_protocol::WriteWorkspace {
+                path: path(&root.join("group.vvorkflow-workspace")),
+                projects: vec![path(&project), path(&private), path(&root.join("another"))],
+                settings: Default::default(),
+            },
+        ))
+        .await
+        .unwrap();
+    local
+        .request(Request::OpenWorkspace(vvorkflow_protocol::OpenWorkspace {
+            path: path(&private),
+        }))
+        .await
+        .unwrap();
+    let (host, code, approve) = review();
+    let ep = pc.ep.clone();
+    let task = tokio::spawn(async move { access::receive(&ep, host).await });
+    while !read(&pc.ep).await.waiting {
+        tokio::task::yield_now().await;
+    }
+    let port = pc.address.parse::<std::net::SocketAddr>().unwrap().port();
+    println!(
+        "ANDROID_PC {}",
+        serde_json::json!({"port":port,"project":project})
+    );
+    io::stdout().flush().unwrap();
+    let prompt = code.await.unwrap();
+    assert!(prompt.client_only);
+    println!("ANDROID_CODE {}", prompt.code);
+    io::stdout().flush().unwrap();
+    let mut reply = String::new();
+    io::stdin().read_line(&mut reply).unwrap();
+    assert_eq!(reply.trim(), prompt.code);
+    approve
+        .send(Permissions(
+            [Permission::Read, Permission::Write, Permission::Terminal].into(),
+        ))
+        .unwrap();
+    task.await.unwrap().unwrap();
+    println!("ANDROID_CONNECTED");
+    io::stdout().flush().unwrap();
+    loop {
+        reply.clear();
+        io::stdin().read_line(&mut reply).unwrap();
+        match reply.trim() {
+            "end-desktop" => {
+                local
+                    .request(Request::KillSession(SessionRef {
+                        session: session.clone(),
+                    }))
+                    .await
+                    .unwrap();
+                println!("ANDROID_DESKTOP_ENDED");
+            }
+            "pause" => {
+                pc.toggle(false).await;
+                println!("ANDROID_PAUSED");
+            }
+            "resume" => {
+                pc.toggle(true).await;
+                println!("ANDROID_RESUMED");
+            }
+            "read-only" => {
+                let peer = read(&pc.ep).await.devices.pop().unwrap();
+                access::settings(
+                    &pc.ep,
+                    Action::Update {
+                        id: peer.id,
+                        permissions: Permissions([Permission::Read].into()),
+                    },
+                )
+                .await
+                .unwrap();
+                println!("ANDROID_READ_ONLY");
+            }
+            "done" => break,
+            _ => panic!("expected a PC test command"),
+        }
+        io::stdout().flush().unwrap();
+    }
 }

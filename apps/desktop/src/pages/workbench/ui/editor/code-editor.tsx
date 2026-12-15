@@ -16,7 +16,7 @@ import {
   type Ref,
 } from 'react'
 import type { Platform } from '@/shared/lib'
-import { detectIndent } from '../../model/editor-text'
+import { detectIndent } from '@/shared/editor'
 import {
   accessExtension,
   clearHistory,

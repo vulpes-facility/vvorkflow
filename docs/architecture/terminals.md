@@ -1,0 +1,180 @@
+# Terminals
+
+[Architecture](../architecture.md) / [Roadmap](../roadmap.md)
+
+## Terminal sessions
+
+```text
+new terminal ──► session.create, then session.attach
+close app / other workspace ──► detach: the session continues in the engine
+open tab again ──► session.attach: the current screen comes back
+close tab (after a question) / end of the shell ──► the session ends
+```
+
+### Session
+
+1. A session is a pseudo-terminal, the shell of the user in it, and the state of its screen.\
+   The engine keeps each session until its shell ends, also while no client is connected.\
+   It uses ConPTY on Windows.
+2. `session.create` makes a session with a size in columns and rows.\
+   Its folder is an open worktree, or the projects root when the request names no worktree.\
+   It can name the key of the workspace that the session belongs to ([Terminals of a workspace](workspaces.md#terminals-of-a-workspace)).\
+   The request has no command: the program is the shell of a [profile](#profiles) of the engine, and the user types each command (value 6).\
+   When the shell does not start, the request fails (`failedPrecondition`), and no session stays.
+3. The shell gets the environment that the engine started with, without the variables that hold a secret of the engine, and with `TERM=xterm-256color`, `COLORTERM=truecolor`, and `TERM_PROGRAM=vvorkflow`.\
+   When that environment names no locale (`LC_ALL`, `LC_CTYPE`, or `LANG`), as for an app that macOS starts from the Finder, the shell on macOS gets `LANG=<language>_<region>.UTF-8` from the locale of the user, as in Terminal.app and iTerm2, or `LC_CTYPE=UTF-8` when the system does not have that locale.
+4. The id of a session is 16 characters, each one an ASCII digit or a lowercase letter from `a` to `f`, from a random number.\
+   So an id of an engine that stopped does not name a session of the next engine.
+5. A size has 2 to 500 columns and 1 to 200 rows; the engine refuses another size (`invalidArgument`).\
+   The engine keeps at most 64 sessions (`failedPrecondition` for one more).
+6. `session.list` answers each session in the order of its start: its id, its title, its folder, its size, and the key of its workspace, or none.\
+   The title is the last title that the program set (OSC 0 or OSC 2), cut to 1,024 bytes, or the name of the shell program before that.\
+   An attached terminal reads a new title from the output.
+7. Each client of the engine is the same owner, and can list, attach, write, resize, and kill each session.
+8. The engine does not read the state of an agent.\
+   An agent runs as a program in a terminal and MAY subscribe to workspace mail.
+
+### Profiles
+
+Settings MUST distinguish shells on the engine from external terminal apps on the local computer.\
+Check the default shell, additional installed shells, missing programs, duplicate paths, and an unavailable saved choice.\
+Keep the profile order of the settings layers, existing sessions, and the behavior on macOS and Linux.\
+Only the engine selects the program and arguments of a profile.\
+Do not import arbitrary commands from Windows Terminal settings.
+
+Show Windows drive and network paths in their usual form, including paths from remote engines and saved workspaces.\
+Keep the original path for requests, worktree checks, and workspace and session identity.\
+Keep relative Git paths, Unix paths, and device namespaces distinct.\
+An external terminal MUST open in the selected folder, including a subfolder with spaces.
+
+1. A profile is a shell that the engine can start: its name, the absolute path of its program, and its arguments.
+2. Each platform supplies profiles in the same format.\
+   The operating system selects the default shell.\
+   `session.profiles` answers them, with the default profile first.
+   - On macOS and Linux, the default profile is the login shell of the user in the user database (Directory Services on macOS), or the shell that `$SHELL` names when the database has none.
+     The other profiles are the shells of `/etc/shells` that are executable files, in the order of that file.
+   - On Windows, `%COMSPEC%` selects the default.\
+     Discover PowerShell, Windows PowerShell, Git Bash, and registered WSL distributions on the engine computer.\
+     Each WSL distribution has its own profile. Exclude the internal Docker distributions.
+   - When the operating system names no shell for the user, no profile is the default.
+   - Two paths to one program with the same arguments give one profile.
+3. On macOS and Linux, the name is the file name of the program, such as `zsh`.\
+   When two profiles have the same name, the later one has its path in parentheses after the name.\
+   Windows keeps the default program name without `.exe` and uses product names for the other shells.
+4. On macOS each profile starts as a login shell (`-l`), as in Terminal.app, because an app there does not get the environment of the login.
+5. `session.create` takes the name of a profile, and starts its program.\
+   With no name, it starts the default profile, and with no default profile it refuses the request (`failedPrecondition`).\
+   The engine refuses a name that it does not have (`invalidArgument`).\
+   The client never sends a program: the engine starts only the shells of its own profiles (value 6).
+6. The engine reads the profiles at each request, so a shell that the user installs shows without a new start of the engine.
+7. The setting of the terminal profile names the profile of a new terminal ([Settings](workbench.md#settings)).\
+   When the engine has no profile of that name, a new terminal starts the default profile.\
+   With more than one profile, the command palette also has New terminal with each profile.
+
+### Screen state
+
+1. The engine reads the output of each session, also while no client is attached, and keeps the state that the output makes:\
+   the screen and the scrollback of at most 5,000 lines, with the lines that wrap;\
+   the alternate screen, and the normal screen under it;\
+   the cursor, its saved copy, and the scroll region;\
+   the colors and the styles;\
+   the title;\
+   and the modes that change the input or the output, such as bracketed paste, the mouse modes, the focus events, the application cursor keys, and the keyboard protocol.
+2. From this state the engine makes the screen bytes: bytes that draw the same state in a terminal that was reset to the size of the session.\
+   The terminal of the web UI is xterm.js, so the measure is xterm.js:\
+   for each recorded output in `crates/vvorkflow-engine/tests/screens/`, a terminal that gets the screen bytes of a position and then the output after it MUST show the same as a terminal that gets all the output.\
+   A Rust test keeps the screen bytes of these records current, and a Vitest test compares the two terminals: each line of both buffers, the cursor, and the modes.
+3. The engine can make the screen bytes in the middle of an escape sequence or of a character of more than one byte.\
+   The screen bytes then end with the bytes of that part, so that the next output continues it.\
+   The engine keeps at most 4 KiB of such a part.\
+   For a longer part, which is a string sequence such as an OSC, the screen bytes end with the start of that kind of sequence, so that the terminal reads the rest of the string as a string and not as text.
+4. The screen bytes have at most 32 MiB.\
+   When they would be larger, the engine leaves out the oldest lines of the scrollback.\
+   That is always sufficient: a cell keeps at most 32 bytes of text, so the two screens of the largest size, with each style on each cell, and the other state without the scrollback, are less than 32 MiB.\
+   A test makes the screen bytes of that largest state.
+5. Known limits of the state:\
+   a cell keeps the combining characters only up to its 32 bytes;\
+   an empty cell keeps only its background color;\
+   after DECRC, the charset in use comes back as the charset of its G set;\
+   links (OSC 8) and images are not kept, but the text of a link keeps the dashed underline that xterm.js shows;\
+   the colors that OSC 4, 10, 11, and 12 set are not kept;\
+   a saved cursor on a line that left the screen bytes comes back on the first line;\
+   with one row, the empty end of a line that wraps comes back as spaces.
+6. A query of the program, such as the cursor position or the colors, gets its answer from the terminal of an attached client, because that terminal has the keyboard and the colors that the answer tells.\
+   While no client is attached, the engine answers the queries for the cursor position and the device attributes, and no other query.\
+   Known limits: when two clients are attached to one session, the program gets two answers; and a query in output that the engine discarded gets no answer.
+
+### Attach, output, and input
+
+1. `session.attach` adds the connection to the attached clients of the session, asks for a screen for that client, and answers the session.\
+   A screen that a client waits for is a mark, not bytes: while the mark is set, the engine queues no output of that session for that client.\
+   When the writer of the connection is ready for it, the engine makes the screen frame from the state of that moment and takes the mark away, in one step under the lock of the session; the output after that moment goes to the queue.\
+   So the client gets the answer, then the screen, then each byte of output after it, with no byte lost and no byte twice, and the engine keeps at most one screen frame for a client at a time.\
+   The writer of the connection sends the answers before the frames that are ready at the same time, so that the answer of a request comes before the frames that it causes.\
+   `session.attach` on an attached session asks for the screen again.\
+   A session that ended answers `notFound`, and sends nothing.
+2. `session.detach` stops the screen and output for this client.\
+   From protocol 6, the router sets `watchEnds` to true in `session.list` for other local engine versions.\
+   Each listed session sends the connection one `session.ended` even if the terminal never attaches or detaches before it ends.\
+   An end watch alone receives no output and leaves terminal queries to the engine.\
+   Closing the connection removes the watch and the session continues.
+3. Terminal output is a binary frame.\
+   Byte 0 is the kind, and bytes 1 to 16 are the session id.\
+   Kind 0 is output: the other bytes are the next bytes of the program.\
+   Kind 1 is a screen: bytes 17 and 18 are the columns, bytes 19 and 20 are the rows, each as a big-endian number, and the other bytes are the screen bytes.\
+   The client sets its terminal to that size, resets it, and then writes the screen bytes.
+4. Each attached client has an output queue for each session, with a limit of 1 MiB for its output frames.\
+   The thread that reads the pseudo-terminal never waits for a client.\
+   When a queue is full, the engine discards it, and asks for a screen for that client, as an attach does; the frames that the writer of the connection already took stay in their order.\
+   A screen frame does not count for the limit.
+5. `session.write` sends input to the program.\
+   Its `data` is the input bytes in Base64 (RFC 4648, with padding): the web UI encodes the text of the keyboard as UTF-8, and takes each character of binary input, such as an old mouse report, as one byte.\
+   The engine puts all the bytes of a write in the input queue of the session, or refuses the write and takes none of them (`failedPrecondition` when the queue of 1 MiB has no room).\
+   An answer tells that the bytes are in the queue, not that the program read them.\
+   One thread of the session writes the queue to the pseudo-terminal, in order.
+6. `session.resize` changes the size of the pseudo-terminal and of the kept state.\
+   A session has one size: the last `session.resize` of any client sets it.\
+   The engine then sends the event `session.resized` with the size to each attached client, before the output that follows the change; each terminal takes that size.\
+   A terminal MUST change its size only at that event, after it draws the output that came before the event.\
+   The output before the event is for the size before it: a terminal that changes its size first draws that output in the wrong cells, and its screen is no longer the screen of the engine.\
+   So the web UI asks for the size of the tab with `session.resize`, and its terminal keeps the size of the session until the event.\
+   Known limit: the engine and the terminal each wrap the long lines of the scrollback again by their own rules, so these lines can differ until the next screen frame.
+7. The engine does `session.attach`, `session.detach`, `session.write`, and `session.resize` when it reads them, in the order of the connection, and they never wait for the pseudo-terminal.\
+   The web UI and the app core send the writes and the resizes of one session one after the other, so that their order is the order of the user.\
+   They do not send a write again that got no answer.
+8. The session ends when its shell ends.\
+   The engine then reads the output that is left, for at most 1 second, and sends it.\
+   After it, each attached client gets the event `session.ended` once, with the exit code (a number from 0 to 4,294,967,295, or none) and the signal that ended the shell (a number, or none; always none on Windows), and no frame of that session after it.\
+   Then the engine removes the session and closes the pseudo-terminal, also while a job that outlives the shell keeps it open: the engine stops the read and the write of the pseudo-terminal, and the jobs that are left get the hangup of their terminal, as when the user closes a terminal window.
+9. `session.kill` does what the close of a terminal window does: the engine sends SIGHUP to the shell and to the foreground job, and closes the pseudo-terminal when the shell ends.\
+   A condition variable wakes the waiting thread when the session ends.\
+   If the session is still running at the 3-second deadline, the engine sends SIGKILL to the shell and the foreground job.\
+   On Windows, it closes the ConPTY and continues to read the output on its own thread until the end.\
+   If a tab or the engine closes during shell startup, stop the starting process before closing its console.\
+   Closing the console first can make Windows report a startup error (`0xc0000142`).\
+   Check immediate close with and without an attached client, normal shell exit, and shutdown of active sessions.\
+   The change MUST preserve the exit event and MUST NOT affect a different session.\
+   Known limit: a program that left the terminal, or a background job that ignores SIGHUP, can continue.
+
+### Engine stop with sessions
+
+1. The engine MUST stay active while a client is connected or a terminal session runs.\
+   The desktop passes its settings path to the local engine at startup.\
+   After the first successful `hello`, the engine reads `stopEngineWhenIdle` when the last client disconnects and the last terminal ends.\
+   The last shell wakes the engine even if the app has closed.\
+   A startup probe cannot trigger immediate shutdown.\
+   The setting MUST NOT terminate a running session.\
+   When enabled, it skips the default 5-minute wait.\
+   An engine that listens for remote connections on either a loopback port or a direct address MUST stay available even with no connected clients.\
+   An engine that the user starts separately does not read the desktop preference.
+2. `shutdown` has the optional param `force`.\
+   Without it, or with `false`, an engine with sessions refuses `shutdown` (`failedPrecondition`), tells the number of sessions, and continues to listen.\
+   With `true`, the engine takes no new session, ends all sessions at the same time as `session.kill` does, with one limit of 3 seconds for all of them, and then stops.
+3. So no app ends the sessions of an engine without the user.\
+   The app sends `shutdown` without `force` to an engine of another version only when that engine has no session ([Engine versions](engine.md#engine-versions)).\
+   `force` stays in the protocol for the engines and the apps of protocol 4 and earlier.
+
+Status: the sessions of the engine are done (M4), in `crates/vvorkflow-engine/src/session.rs`, with the methods, the frames, the events, and `shutdown` with `force`.\
+The screen state is done, in `crates/vvorkflow-engine/src/terminal/`: the engine reads the output as xterm.js 6.0.0 reads it, with the options of the web UI, and also wraps the long lines again as xterm.js does at a change of the size.\
+The terminal tabs show the real sessions: New terminal on the Welcome tab (`mod+Shift+T`) starts a session in the first open worktree, a tab that stays hidden for 5 minutes drops its terminal, and the close of a terminal tab ends the session, after a question.\
+The app uses the sessions of an engine of another version, and stops it only when it has no session ([Engine versions](engine.md#engine-versions)).

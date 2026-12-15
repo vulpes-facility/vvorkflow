@@ -12,8 +12,8 @@ async fn mismatched_keys_and_self_connections_publish_nothing() {
         let server = WebSocketStream::from_raw_socket(right, Role::Server, None).await;
         let key = if same_engine { [1; 32] } else { [2; 32] };
         let (outgoing, incoming) = tokio::join!(
-            Link::open(&a, client, &[1; 32], Some(Uuid::new_v4())),
-            Link::open(other, server, &key, None)
+            Link::open(&a, client, &[1; 32], Some(Uuid::new_v4()), None),
+            Link::open(other, server, &key, None, None)
         );
         assert!(outgoing.is_err() && incoming.is_err());
         assert!(a.peers.routes().is_empty() && b.peers.routes().is_empty());
@@ -26,6 +26,8 @@ fn route(mail: &Mail, peer: Uuid) -> Link<'_> {
     mail.peers.routes().insert(
         id,
         Route {
+            ready: true,
+            address: None,
             engine: Uuid::new_v4(),
             platform: "windows".into(),
             owner: None,

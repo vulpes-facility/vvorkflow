@@ -1,7 +1,7 @@
 //! The listener of the media on `127.0.0.1`, for a webview that plays no
 //! video from the scheme `vvfile` (`docs/architecture.md`, "Files",
 //! "Ranges", rule 7): WebKitGTK, whose media player reads no custom scheme.
-//! It gives the same answers as the scheme, from [`crate::media::answer`],
+//! It gives the same answers as the scheme, from [`super::media::answer`],
 //! over HTTP/1.1, and only to a URL with the secret of this start of the app
 //! as its path.
 
@@ -24,6 +24,12 @@ const HEAD_TIME: Duration = Duration::from_secs(10);
 /// to which the web UI adds the query of the scheme.
 pub struct MediaListener {
     pub base: String,
+    task: tauri::async_runtime::JoinHandle<()>,
+}
+impl Drop for MediaListener {
+    fn drop(&mut self) {
+        self.task.abort();
+    }
 }
 
 /// Starts the listener on a random port of `127.0.0.1`, with a new secret,
@@ -45,7 +51,7 @@ where
         listener.local_addr()?.port()
     );
     let secret: Arc<str> = secret.into();
-    tauri::async_runtime::spawn(async move {
+    let task = tauri::async_runtime::spawn(async move {
         let Ok(listener) = TcpListener::from_std(listener) else {
             return;
         };
@@ -54,7 +60,7 @@ where
             tauri::async_runtime::spawn(async move { serve(stream, &secret, read).await });
         }
     });
-    Ok(MediaListener { base })
+    Ok(MediaListener { base, task })
 }
 
 /// Answers one request of a connection, and closes it.
@@ -67,8 +73,8 @@ where
         return;
     };
     let answer = match request_of(&head, secret) {
-        Ok(request) => crate::media::answer(&request, read).await,
-        Err(status) => crate::media::status(status),
+        Ok(request) => super::media::answer(&request, read).await,
+        Err(status) => super::media::status(status),
     };
     let _ = stream.write_all(&encode(answer)).await;
     let _ = stream.shutdown().await;

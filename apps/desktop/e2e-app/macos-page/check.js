@@ -103,6 +103,14 @@ async function page() {
 // Exercise the app permissions without opening a listener or trusting a peer.
 async function checkAccess() {
   await invoke('local_access', { action: { action: 'read' } })
+  const inventory = await invoke('agent_home')
+  if (!Array.isArray(inventory.files) || inventory.plugins.length !== 3)
+    throw new Error('Missing local agent inventory')
+  const denied = await invoke('read_agent_instruction', {
+    label: '~/private.txt',
+  }).catch(String)
+  if (!String(denied).includes('instruction file is unavailable'))
+    throw new Error('Unexpected instruction access result')
   await invoke('device_certificate')
   const id = 'check-access'
   const channel = window.__TAURI_INTERNALS__.transformCallback(() => {}, true)
@@ -111,7 +119,7 @@ async function checkAccess() {
     target: { name: '', address: '' },
     channel: `__CHANNEL__:${channel}`,
   }).catch(String)
-  if (refused !== 'Use a name of 1 to 64 characters.')
+  if (refused !== 'Turn on remote connections on this device first.')
     throw new Error(`pair_device: ${refused}`)
   const expired = await invoke('pairing_decision', {
     id,
@@ -121,8 +129,109 @@ async function checkAccess() {
     throw new Error(`pairing_decision: ${expired}`)
 }
 
+// Each window installs its own IPC stream before writing to its shell.
+// The first window must still receive output after the second attaches.
+async function windows(first) {
+  const label = first ? 'first' : 'second'
+  const [{ path: project }] = await request('project.list', {})
+  const path = project + '/active.vvorkflow-workspace'
+  const { key } = first
+    ? await request('workspace.write', {
+        path,
+        projects: [project],
+        settings: {},
+      })
+    : await request('workspace.open', { path })
+  if (!first && (await invoke('claim_workspace', { key })))
+    throw new Error('Duplicate workspace accepted')
+  if (!(await invoke('claim_workspace', { key: first ? key : project })))
+    throw new Error('Workspace claim failed')
+  if (first) {
+    await request('workspace.saveState', { key, state: { draft: 'keep' } })
+  } else {
+    for (const [method, params] of [
+      ['workspace.write', { path, projects: [], settings: {} }],
+      ['workspace.saveState', { key, state: { draft: 'replace' } }],
+    ]) {
+      const error = await request(method, params).catch((reason) => reason)
+      if (!error?.message?.includes('open in another window'))
+        throw new Error('Missing window ownership check for ' + method)
+    }
+  }
+  let text = ''
+  const resumed = Promise.withResolvers()
+  const ended = Promise.withResolvers()
+  const output = new Promise((resolve, reject) => {
+    const callback = window.__TAURI_INTERNALS__.transformCallback(
+      ({ message }) => {
+        if (!message) return
+        const bytes = new Uint8Array(message)
+        void invoke('ack', { bytes: bytes.byteLength })
+        if (
+          bytes[0] === 123 &&
+          JSON.parse(new TextDecoder().decode(bytes)).event === 'session.ended'
+        )
+          ended.resolve()
+        if (bytes[0] !== 0) return
+        text += new TextDecoder().decode(bytes.slice(17))
+        if (text.includes(first ? 'second-ok' : 'first-ok'))
+          reject(new Error('Crossed terminal streams'))
+        if (text.includes(label + '-ok')) resolve()
+        if (text.includes('still-here')) resumed.resolve()
+      },
+    )
+    void invoke('stream', { channel: '__CHANNEL__:' + callback })
+      .then(() => tell(label + '-stream', true))
+      .catch(reject)
+  })
+  await go(label + '-stream')
+  const { id: session } = await request('session.create', {
+    columns: 80,
+    rows: 24,
+    workspace: label,
+  })
+  await request('session.attach', { session })
+  if (first) await invoke('new_window')
+  await tell(label + '-attached', true)
+  await go('second-attached')
+  await request('session.write', {
+    session,
+    data: btoa("printf '%s%s\\n' " + label + ' -ok\r'),
+  })
+  await output
+  await tell(label + '-received', true)
+  if (!first) {
+    await request('session.kill', { session })
+    await ended.promise
+    await invoke('plugin:window|destroy')
+    return
+  }
+  await go('second-received')
+  while ((await invoke('plugin:window|get_all_windows')).length > 1)
+    await new Promise((resolve) => setTimeout(resolve, 50))
+  const original = await request('workspace.open', { path })
+  if (original.projects[0] !== project || original.state?.draft !== 'keep')
+    throw new Error('Another window changed the workspace or its draft')
+  if (!(await invoke('claim_workspace', { key: project })))
+    throw new Error('The closed window kept its workspace')
+  await request('session.write', {
+    session,
+    data: btoa("printf '%s%s\\n' still -here\r"),
+  })
+  await resumed.promise
+  await request('session.kill', { session })
+  await ended.promise
+  await request('shutdown', { force: false })
+  await tell('windows-done', true)
+}
+
 async function main() {
   try {
+    const folders = await invoke('startup_folders')
+    if (folders === null || folders[0]?.endsWith('/windows-check')) {
+      await windows(folders !== null)
+      return
+    }
     await tell('window', {
       screenX,
       screenY,
@@ -132,7 +241,7 @@ async function main() {
       outerHeight,
       devicePixelRatio,
     })
-    const [folder] = await invoke('startup_folders')
+    const [folder] = folders
     // Settings can be the first view to need the local engine.
     await checkAccess()
     const { worktrees } = await request('folder.open', { path: folder })

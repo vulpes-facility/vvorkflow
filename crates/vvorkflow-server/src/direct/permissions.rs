@@ -1,22 +1,25 @@
 use serde::{Deserialize, Serialize};
 use vvorkflow_protocol::Request;
 
-#[derive(Clone, Copy, Debug, Deserialize, Eq, Ord, PartialEq, PartialOrd, Serialize)]
-#[serde(rename_all = "lowercase")]
-pub enum Permission {
-    Mail,
-    #[serde(rename = "files.read")]
-    Read,
-    #[serde(rename = "files.write")]
-    Write,
-    Terminal,
-    Admin,
-}
+pub use vvorkflow_protocol::Permission;
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize, Default)]
 pub struct Permissions(pub std::collections::BTreeSet<Permission>);
 
 impl Permissions {
+    pub(super) fn check_client(&self) -> Result<(), String> {
+        if !self.0.contains(&Permission::Read)
+            || self.0.contains(&Permission::Mail)
+            || self.0.contains(&Permission::Admin)
+        {
+            return Err(
+                "A workspace client needs Read files. It can also change files or run terminals."
+                    .into(),
+            );
+        }
+        Ok(())
+    }
+
     pub(super) fn is_empty(&self) -> bool {
         self.0.is_empty()
     }
@@ -36,8 +39,8 @@ impl Permissions {
             Hello(_) => return self.app(),
             Shutdown(_) | ReadMail(_) => Permission::Admin,
             CreateSession(_) | ListSessions(_) | ListProfiles(_) | ListAgents(_)
-            | AttachSession(_) | DetachSession(_) | WriteSession(_) | ResizeSession(_)
-            | KillSession(_) => Permission::Terminal,
+            | ReadAgentUsage(_) | AttachSession(_) | DetachSession(_) | WriteSession(_)
+            | ResizeSession(_) | KillSession(_) => Permission::Terminal,
             CreateProject(_)
             | GitUpdate(_)
             | WriteFile(_)
@@ -70,5 +73,27 @@ impl Permissions {
             | ListRecentWorkspaces(_) => Permission::Read,
         };
         self.0.contains(&required)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use vvorkflow_protocol::{MailAgent, ReadAgentUsage};
+
+    #[test]
+    fn account_usage_requires_the_terminal_grant() {
+        let request = Request::ReadAgentUsage(ReadAgentUsage {
+            agent: MailAgent::Codex,
+        });
+        for permission in [
+            Permission::Read,
+            Permission::Write,
+            Permission::Mail,
+            Permission::Admin,
+        ] {
+            assert!(!Permissions([permission].into()).allows(&request));
+        }
+        assert!(Permissions([Permission::Terminal].into()).allows(&request));
     }
 }

@@ -102,6 +102,8 @@ export interface WorkbenchPageProps {
   mail?: import('../model/mail').MailSource
   /** Detect programs on the connected engine without launching them. */
   listAgents?: typeof import('@/shared/api').listAgents
+  agentHome?: typeof import('@/shared/api').agentHome
+  agentUsage?: import('../model/agent-usage').UsageSource
   /**
    * The settings of the app. With it, `mod+,` and the Settings button open
    * the Settings tab, and the terminals follow their screen reader mode.
@@ -175,6 +177,7 @@ export interface WorkbenchPageProps {
  */
 export const PageProps = createContext<
   | (WorkbenchPageProps & {
+      onManageEngines?: () => void
       onNewProject?: () => void
       terminalScreenReader: boolean
     })

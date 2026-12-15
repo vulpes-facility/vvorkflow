@@ -1,0 +1,265 @@
+import { FitAddon } from '@xterm/addon-fit'
+import { Unicode11Addon } from '@xterm/addon-unicode11'
+import { Terminal, type ITheme } from '@xterm/xterm'
+import '@xterm/xterm/css/xterm.css'
+import { useEffect, useId, useRef } from 'react'
+import type { TerminalSession } from '@/shared/api'
+import { readColorToken, readPixelToken, readToken } from '@/shared/lib'
+import { bridgeHangulComposition } from './hangul-composition'
+
+/** The theme of the terminal, from the color tokens of the current scheme. */
+function terminalTheme(): ITheme {
+  return {
+    background: readColorToken('--terminal'),
+    foreground: readColorToken('--terminal-foreground'),
+    cursor: readColorToken('--terminal-cursor'),
+    cursorAccent: readColorToken('--terminal'),
+    selectionBackground: readColorToken('--terminal-selection'),
+    selectionForeground: readColorToken('--terminal-selection-foreground'),
+    selectionInactiveBackground: readColorToken('--terminal-selection'),
+    black: readColorToken('--ansi-black'),
+    red: readColorToken('--ansi-red'),
+    green: readColorToken('--ansi-green'),
+    yellow: readColorToken('--ansi-yellow'),
+    blue: readColorToken('--ansi-blue'),
+    magenta: readColorToken('--ansi-magenta'),
+    cyan: readColorToken('--ansi-cyan'),
+    white: readColorToken('--ansi-white'),
+    brightBlack: readColorToken('--ansi-bright-black'),
+    brightRed: readColorToken('--ansi-bright-red'),
+    brightGreen: readColorToken('--ansi-bright-green'),
+    brightYellow: readColorToken('--ansi-bright-yellow'),
+    brightBlue: readColorToken('--ansi-bright-blue'),
+    brightMagenta: readColorToken('--ansi-bright-magenta'),
+    brightCyan: readColorToken('--ansi-bright-cyan'),
+    brightWhite: readColorToken('--ansi-bright-white'),
+  }
+}
+
+export interface TerminalSurfaceProps {
+  session: TerminalSession
+  mac?: boolean
+  readOnly?: boolean
+  description: string
+  handleKey?: (event: KeyboardEvent, terminal: Terminal) => boolean
+  /** Gets each title that the program sets. */
+  onTitleChange?: (title: string) => void
+  /** Gets the end of the shell, after the terminal shows it. */
+  onEnd?: () => void
+  /** Keeps the text of the terminal for screen readers. */
+  screenReaderMode?: boolean
+  /**
+   * Opens a hyperlink that the program writes (OSC 8) outside the app, such
+   * as in the browser. Without it, such a link does nothing.
+   */
+  onOpenLink?: (url: string) => void
+}
+
+/**
+ * The terminal of a session: an xterm.js terminal with the DOM renderer, in
+ * the colors of the design tokens.
+ */
+export function TerminalSurface({
+  session,
+  mac = false,
+  readOnly = false,
+  description,
+  handleKey,
+  onTitleChange,
+  onEnd,
+  screenReaderMode = false,
+  onOpenLink,
+}: TerminalSurfaceProps) {
+  const host = useRef<HTMLDivElement>(null)
+  // The terminal stays when the mode changes: only its option changes.
+  const terminalRef = useRef<Terminal | undefined>(undefined)
+  const readerMode = useRef(screenReaderMode)
+  useEffect(() => {
+    readerMode.current = screenReaderMode
+    if (terminalRef.current)
+      terminalRef.current.options.screenReaderMode = screenReaderMode
+  }, [screenReaderMode])
+  const blocked = useRef(readOnly)
+  useEffect(() => {
+    blocked.current = readOnly
+    if (terminalRef.current) terminalRef.current.options.disableStdin = readOnly
+  }, [readOnly])
+  const hint = useId()
+  // The terminal stays when the parent gives another function.
+  const titleChange = useRef(onTitleChange)
+  useEffect(() => {
+    titleChange.current = onTitleChange
+  })
+  const shellEnd = useRef(onEnd)
+  useEffect(() => {
+    shellEnd.current = onEnd
+  })
+  const openLink = useRef(onOpenLink)
+  useEffect(() => {
+    openLink.current = onOpenLink
+  })
+
+  useEffect(() => {
+    const element = host.current
+    if (!element) return
+    // Read the font from the token: a hidden panel is detached, and a
+    // detached element has no computed font.
+    const fontFamily = readToken('--vv-font-mono', 'monospace')
+    const fontSize = readPixelToken('--vv-terminal-font-size', 13)
+    const terminal = new Terminal({
+      fontFamily,
+      fontSize,
+      lineHeight: Number(readToken('--vv-terminal-line-height', '1.2')),
+      // Raise the contrast of each color that a program picks (WCAG 2.2 SC 1.4.3).
+      minimumContrastRatio: 4.5,
+      // A blinking cursor is motion that does not stop (WCAG 2.2 SC 2.2.2).
+      cursorBlink: false,
+      scrollback: 5000,
+      allowProposedApi: true,
+      disableStdin: blocked.current,
+      theme: terminalTheme(),
+      screenReaderMode: readerMode.current,
+      // A hyperlink of the program opens on Command+click on macOS, as in
+      // iTerm2 and Terminal.app, and on Ctrl+click elsewhere, as in Windows
+      // Terminal and GNOME Terminal. xterm.js activates only http and https.
+      linkHandler: {
+        activate(event, uri) {
+          if (mac ? event.metaKey : event.ctrlKey) openLink.current?.(uri)
+        },
+      },
+    })
+    terminalRef.current = terminal
+    const fit = new FitAddon()
+    terminal.loadAddon(fit)
+    terminal.loadAddon(new Unicode11Addon())
+    terminal.unicode.activeVersion = '11'
+
+    if (handleKey)
+      terminal.attachCustomKeyEventHandler((event) =>
+        handleKey(event, terminal),
+      )
+    // The scheme changes the class of the root, so follow it.
+    const scheme = new MutationObserver(() => {
+      terminal.options.theme = terminalTheme()
+    })
+    scheme.observe(document.documentElement, { attributeFilter: ['class'] })
+
+    let ended = false
+    const input = terminal.onData((data) => {
+      if (!ended && !blocked.current) session.write?.(data)
+    })
+    const binary = terminal.onBinary((data) => {
+      if (!ended && !blocked.current) session.write?.(data, true)
+    })
+    const title = terminal.onTitleChange((text) => titleChange.current?.(text))
+    // The output before a size change is for the size before it. The
+    // terminal changes its size only at the change of the session, after
+    // that output, so that its screen stays the screen of the engine.
+    function takeSize(columns: number, rows: number) {
+      terminal.write('', () => terminal.resize(columns, rows))
+    }
+    let asked: string | undefined
+    function fitHost() {
+      const size = fit.proposeDimensions()
+      if (!size || Number.isNaN(size.cols) || Number.isNaN(size.rows)) return
+      if (ended || !session.resize) {
+        if (size.cols !== terminal.cols || size.rows !== terminal.rows)
+          terminal.resize(size.cols, size.rows)
+        return
+      }
+      const key = `${size.cols}x${size.rows}`
+      if (key === (asked ?? `${terminal.cols}x${terminal.rows}`)) return
+      asked = key
+      session.resize(size.cols, size.rows)
+    }
+
+    // Take the output from the start. Until the terminal opens, its buffer
+    // keeps the output, within the scrollback limit.
+    let opened = false
+    const unsubscribe = session.subscribe({
+      screen(columns, rows, bytes, done) {
+        terminal.write('', () => {
+          terminal.resize(columns, rows)
+          terminal.reset()
+        })
+        terminal.write(bytes, () => {
+          done()
+          // The session takes the size of this terminal.
+          asked = undefined
+          if (opened) fitHost()
+        })
+      },
+      output: (data, done) => terminal.write(data, done),
+      resize: takeSize,
+      end(code, signal) {
+        ended = true
+        terminal.options.disableStdin = true
+        const how =
+          signal !== null
+            ? `signal ${signal}`
+            : code !== null
+              ? `code ${code}`
+              : 'no code'
+        terminal.write(`\r\n\x1b[2m[The shell ended with ${how}.]\x1b[22m\r\n`)
+        shellEnd.current?.()
+      },
+    })
+
+    // Open only with the real font and a visible host: the font sets the
+    // width of the cells, and a hidden host has no size to fit.
+    let fontReady = false
+    let disposed = false
+    let removeBridge: (() => void) | undefined
+    function openWhenReady() {
+      if (disposed || opened || !fontReady || !element) return
+      if (!element.isConnected || !element.clientWidth || !element.clientHeight)
+        return
+      opened = true
+      terminal.open(element)
+      terminal.textarea?.setAttribute('data-tab-focus', '')
+      terminal.textarea?.setAttribute('aria-describedby', hint)
+      removeBridge = bridgeHangulComposition(terminal)
+      fitHost()
+    }
+    // A hidden tab has no size; a fit would squeeze the grid to 2 columns.
+    const resize = new ResizeObserver(([entry]) => {
+      const { width, height } = entry.contentRect
+      if (!width || !height) return
+      if (opened) fitHost()
+      else openWhenReady()
+    })
+    resize.observe(element)
+    void document.fonts
+      .load(`${fontSize}px ${fontFamily}`)
+      .catch(() => [])
+      .then(() => {
+        fontReady = true
+        openWhenReady()
+      })
+
+    return () => {
+      disposed = true
+      removeBridge?.()
+      unsubscribe()
+      scheme.disconnect()
+      resize.disconnect()
+      input.dispose()
+      binary.dispose()
+      title.dispose()
+      terminal.dispose()
+      terminalRef.current = undefined
+    }
+  }, [session, mac, hint, handleKey])
+
+  return (
+    <div
+      data-terminal
+      className="h-full min-h-0 bg-terminal py-1 pl-3 font-mono"
+    >
+      <div ref={host} className="h-full" />
+      <p id={hint} hidden>
+        {description}
+      </p>
+    </div>
+  )
+}

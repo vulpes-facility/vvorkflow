@@ -13,6 +13,7 @@ import {
   openWorkspace,
   saveWorkspaceState,
   startupFolders,
+  claimWorkspace,
   writeWorkspace,
   type Workspace,
   type WorkspaceSettings,
@@ -182,6 +183,13 @@ export function useEngineWorkspace(
         request !== generation.current
       )
         return false
+      if (!same) {
+        if (!(await claimWorkspace(workspace.key))) return false
+        if (request !== generation.current) {
+          await claimWorkspace(selected.current ?? null)
+          return false
+        }
+      }
       const kept = continues || same ? journal.snapshot() : undefined
       const keptDetached = detached ?? [...journal.detached]
       selected.current = workspace.key
@@ -233,6 +241,7 @@ export function useEngineWorkspace(
     let cancelled = false
     void Promise.all([startupFolders(), listRecentWorkspaces()])
       .then(([folders, last]) => {
+        if (folders === null) return
         const path = folders[0] ?? last[0]?.file ?? last[0]?.key
         if (path && !cancelled && initial === generation.current)
           return openPath(path)

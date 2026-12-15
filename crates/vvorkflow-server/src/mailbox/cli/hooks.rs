@@ -1,5 +1,5 @@
-//! Lifecycle hooks are short lived. A local CLI process holds the existing
-//! registration socket and exits when the run, terminal or engine ends.
+//! The owner holds the registration socket until the run, terminal or engine
+//! ends. A Codex turn hook can also hold a single background wait.
 use super::*;
 use std::io::{BufRead, BufReader, Read};
 
@@ -45,6 +45,8 @@ use windows::start;
 
 #[cfg(not(windows))]
 fn start(name: &str, native: Uuid) -> Result<Uuid, String> {
+    use std::process::Stdio;
+
     #[cfg(unix)]
     // SAFETY: getppid has no arguments or memory preconditions.
     let parent = unsafe { libc::getppid() };
@@ -118,12 +120,73 @@ pub(super) async fn own(name: &str, id: &str, _parent: &str) -> Result<(), Strin
         }
         return Ok(());
     }
-    while let Ok(Response::Queue(thread)) = read(&mut ws).await {
+    let mut notices = queue::Queue::default();
+    while let Ok(event) = read(&mut ws).await {
+        let (thread, needed) = match event {
+            Response::Queue(thread) => (thread, true),
+            Response::Withdraw(thread) => (thread, false),
+            _ => break,
+        };
         if agent == Agent::Codex && thread == native {
-            let _ = tokio::task::spawn_blocking(move || queue(thread)).await;
+            let _ = notices.update(thread, needed).await;
         }
     }
+    notices.close().await;
     Ok(())
+}
+
+async fn codex_turn(native: Uuid, name: &str, input: &Value) -> Result<(), String> {
+    let Some(turn) = input["turn_id"].as_str().and_then(|s| s.parse().ok()) else {
+        return Ok(());
+    };
+    let event = match name {
+        "UserPromptSubmit" => codex::Event::Start,
+        // Rearm only after the CLI reports an empty inbox. Never send the
+        // command, its output, the user prompt or the assistant reply.
+        "PostToolUse"
+            if input["tool_response"].as_str().is_some_and(|output| {
+                output
+                    .lines()
+                    .any(|line| line.trim() == r#"{"remaining":0}"#)
+            }) =>
+        {
+            codex::Event::Rearm
+        }
+        "Stop" | "Interrupt" => codex::Event::Finish,
+        _ => return Ok(()),
+    };
+    let mut ws = request(
+        &Endpoint::of_user()?,
+        Request::Codex {
+            key: env_id("VVORKFLOW_MAILBOX_KEY")?,
+            native,
+            turn,
+            event,
+        },
+    )
+    .await?;
+    if matches!(read(&mut ws).await?, Response::Notice) {
+        println!(
+            "{}",
+            json!({"hookSpecificOutput":{"hookEventName":name,"additionalContext":NOTICE}})
+        );
+    }
+    Ok(())
+}
+
+// A hook invocation supplies one JSON object. Another concurrent hook
+// or the host can still own a writer after the last brace. Waiting for
+// EOF would then prevent the completed subscription from returning.
+fn event_json(reader: impl Read) -> Result<Option<Value>, String> {
+    const LIMIT: u64 = 1024 * 1024;
+    let mut input = BufReader::new(reader).take(LIMIT + 1);
+    let value = Value::deserialize(&mut serde_json::Deserializer::from_reader(&mut input));
+    // PostToolUse can include large terminal output. Treat a truncated
+    // event as a no-op and never transmit that output.
+    if input.limit() == 0 {
+        return Ok(None);
+    }
+    value.map(Some).map_err(error)
 }
 
 pub(super) async fn hook(name: &str) -> Result<(), String> {
@@ -134,8 +197,9 @@ pub(super) async fn hook(name: &str) -> Result<(), String> {
         return Ok(());
     }
     let agent = agent(name)?;
-    let input: Value =
-        serde_json::from_reader(std::io::stdin().lock().take(1024 * 1024)).map_err(error)?;
+    let Some(input) = event_json(std::io::stdin().lock())? else {
+        return Ok(());
+    };
     let (event, id) = if agent == Agent::Agy {
         if !input["rootConversationId"].is_null()
             && input["rootConversationId"] != input["conversationId"]
@@ -176,6 +240,11 @@ pub(super) async fn hook(name: &str) -> Result<(), String> {
                 );
             }
         }
+        Some(event @ ("UserPromptSubmit" | "PostToolUse" | "Stop" | "Interrupt"))
+            if agent == Agent::Codex =>
+        {
+            codex_turn(native, event, &input).await?;
+        }
         Some("SessionEnd") => {
             let mut ws = call(Some((agent, native)), None).await?;
             read(&mut ws).await?;
@@ -183,4 +252,22 @@ pub(super) async fn hook(name: &str) -> Result<(), String> {
         _ => return Err("Unsupported mailbox hook.".into()),
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn one_bounded_hook_object_does_not_need_eof_or_a_line_break() {
+        let event = br#"{"hook_event_name":"PostToolUse","tool_response":"}\n{"}"#;
+        let input = event.chain(&b"another object"[..]);
+        assert_eq!(
+            event_json(input).unwrap().unwrap()["hook_event_name"],
+            "PostToolUse"
+        );
+        let oversized = json!({"value":"x".repeat(1024*1024)}).to_string();
+        assert_eq!(event_json(oversized.as_bytes()).unwrap(), None);
+        assert!(event_json(&b"{broken"[..]).is_err());
+    }
 }

@@ -22,6 +22,13 @@ async function tooltipShown(page: Page) {
 
 /** The screen stories to capture, by Storybook id. */
 const screens = [
+  'screens-android--pair',
+  'screens-android--computers',
+  'screens-android--workspaces',
+  'screens-android--files',
+  'screens-android--editor',
+  'screens-android--read-only',
+  'screens-android--terminal',
   'screens-workbench--app-start',
   'screens-workbench--zoomed-200',
   'screens-workbench--reflow-320',
@@ -48,10 +55,12 @@ const screens = [
   'screens-workbench--settings-tab',
   'screens-workbench--settings-tab-light',
   'screens-workbench--settings-layers',
+  'screens-workbench--settings-reflow-320',
   'screens-workbench--command-palette',
   'screens-workbench--command-palette-light',
   'screens-workbench--agents',
   'screens-workbench--agents-light',
+  'screens-workbench--agents-usage',
   'screens-workbench--mail',
   'screens-workbench--mail-light',
   'screens-workbench--source-control',
@@ -60,6 +69,8 @@ const screens = [
   'screens-workbench--search-light',
   'screens-workbench--engines',
   'screens-workbench--engines-light',
+  'screens-workbench--engines-pair',
+  'screens-workbench--engines-receive-reflow-320',
   'screens-workbench--engines-error',
   'screens-workbench--engines-error-reflow-320',
   'screens-editor--type-script-dark',
@@ -100,11 +111,20 @@ const screens = [
 
 /** The viewport of a screen that needs a size other than the default 1440 by 900. */
 const viewports: Record<string, { width: number; height: number }> = {
+  'screens-android--pair': { width: 320, height: 640 },
+  'screens-android--computers': { width: 390, height: 844 },
+  'screens-android--workspaces': { width: 390, height: 844 },
+  'screens-android--files': { width: 390, height: 844 },
+  'screens-android--editor': { width: 320, height: 640 },
+  'screens-android--read-only': { width: 320, height: 640 },
+  'screens-android--terminal': { width: 390, height: 844 },
   'screens-workbench--zoomed-200': { width: 720, height: 450 },
   'screens-workbench--reflow-320': { width: 320, height: 256 },
   'screens-workbench--root-error-reflow-320': { width: 320, height: 256 },
   'screens-editor--reflow-320': { width: 320, height: 256 },
   'screens-editor--search-reflow-320': { width: 320, height: 320 },
+  'screens-workbench--settings-reflow-320': { width: 320, height: 560 },
+  'screens-workbench--engines-receive-reflow-320': { width: 320, height: 640 },
   'screens-workbench--engines-error-reflow-320': { width: 320, height: 640 },
   'screens-workbench--new-project-error-reflow-320': {
     width: 320,
@@ -126,6 +146,31 @@ for (const id of screens) {
     )
     await page.locator('#storybook-root > *').first().waitFor()
     await page.evaluate(() => document.fonts.ready)
+    if (id.startsWith('screens-android--')) {
+      const ready = {
+        pair: 'Connect to a PC',
+        computers: 'Your PCs',
+        workspaces: 'Workspaces',
+        files: 'README.md',
+        editor: 'job-queue.ts',
+        'read-only': 'job-queue.ts',
+        terminal: 'Ctrl+C',
+      }
+      await page
+        .getByText(ready[id.split('--')[1] as keyof typeof ready], {
+          exact: true,
+        })
+        .first()
+        .waitFor()
+      if (id.endsWith('--editor') || id.endsWith('--read-only')) {
+        await page.locator('.cm-line span[class]').first().waitFor()
+        await expect(
+          page.getByRole('textbox', { name: 'job-queue.ts' }),
+        ).toHaveAttribute('aria-readonly', String(id.endsWith('--read-only')))
+      }
+      if (id.endsWith('--terminal'))
+        await page.locator('.xterm-rows').first().waitFor()
+    }
     // A terminal opens after its font loads, so wait for its rows.
     if (id.startsWith('screens-workbench--terminal')) {
       await page
@@ -218,6 +263,13 @@ for (const id of screens) {
     if (id.startsWith('screens-workbench--settings-')) {
       await page.getByRole('button', { name: 'Settings' }).click()
       await page.getByRole('heading', { name: 'Settings' }).waitFor()
+      if (id.endsWith('settings-layers')) {
+        await page
+          .getByRole('navigation', { name: 'Settings categories' })
+          .getByRole('button', { name: 'Terminal' })
+          .click()
+        await page.getByText('Workspace and project profiles').click()
+      }
     }
     if (id.startsWith('screens-workbench--command-palette')) {
       await page.locator('body').press('F1')
@@ -268,18 +320,29 @@ for (const id of screens) {
         .getByRole('listitem')
         .filter({ hasText: 'Build box' })
         .waitFor()
+      if (id.endsWith('-pair')) {
+        await page.getByRole('button', { name: 'Pair a device' }).click()
+        await page.getByLabel('Name', { exact: true }).fill('Build lab')
+        await page
+          .getByLabel('Address', { exact: true })
+          .fill('100.64.0.8:7879')
+      }
+      if (id.includes('engines-receive')) {
+        await page.getByRole('button', { name: 'Allow pairing' }).click()
+        await page.getByText('8501 1934').waitFor()
+      }
       if (id.includes('error')) {
+        await page.getByRole('button', { name: 'Advanced' }).click()
+        await page.getByRole('button', { name: 'Local forward' }).click()
         await page.getByRole('textbox', { name: 'Name' }).fill('Lab')
         await page
           .getByRole('textbox', { name: 'Address' })
           .fill('invalid.example:7878')
         await page
-          .getByRole('textbox', { name: 'Token' })
+          .getByLabel('Token')
           .fill('0123456789abcdefghijklmnopqrstuvwxyz')
         await page.getByRole('button', { name: 'Add' }).click()
-        // The tooltip also opens on hover, which each browser does the same.
-        await page.getByRole('button', { name: 'Engine error' }).hover()
-        await tooltipShown(page)
+        await page.getByRole('dialog').getByRole('alert').waitFor()
       }
       await page.evaluate(() =>
         Promise.allSettled(

@@ -19,7 +19,7 @@ import {
 import { createServer as createWebServer } from 'node:http'
 import { createServer, type AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
-import { basename, dirname, join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { after, before, test } from 'node:test'
 import { Key, listens, Session, until } from './webdriver.ts'
 
@@ -607,51 +607,9 @@ async function endProcess(pid: number) {
   await until(async () => !alive(pid), `the process ${pid} ends`)
 }
 
-/**
- * The apps that the app with the process `parent` started again, out of the
- * driver: on Linux, each process of the app whose environment has the folder
- * of the tests; on Windows, each process of the app that `parent` started.
- */
-function restartedApps(parent: number | undefined): number[] {
-  const name = basename(app!)
-  if (process.platform === 'win32') {
-    if (parent === undefined) return []
-    const found = spawnSync(
-      'powershell',
-      [
-        '-NoProfile',
-        '-Command',
-        `(Get-CimInstance Win32_Process -Filter "ParentProcessId=${parent} AND Name='${name}'").ProcessId`,
-      ],
-      { encoding: 'utf8' },
-    )
-    return found.stdout
-      .split(/\s+/)
-      .filter((pid) => /^\d+$/.test(pid))
-      .map(Number)
-  }
-  const mark = `XDG_RUNTIME_DIR=${runtime}`
-  return readdirSync('/proc')
-    .filter((pid) => /^\d+$/.test(pid))
-    .filter((pid) => {
-      try {
-        const environment = readFileSync(`/proc/${pid}/environ`, 'utf8')
-        const command = readFileSync(`/proc/${pid}/cmdline`, 'utf8')
-        return (
-          environment.split('\0').includes(mark) &&
-          basename(command.split('\0')[0] ?? '') === name &&
-          alive(Number(pid))
-        )
-      } catch {
-        return false
-      }
-    })
-    .map(Number)
-}
-
 // It runs last: each later start of the app uses the remote engine.
 test(
-  'the connection manager adds a remote engine, and the app starts again on it',
+  'the connection manager changes only this window and remembers its engine',
   { skip: !app, timeout },
   async () => {
     const far = join(base, 'far')
@@ -686,23 +644,37 @@ test(
       try {
         await opened(session, 'access')
         // Exercise the real webview permissions before changing engines.
-        await (await session.wait('button[aria-label="Settings"]')).click()
-        await until(
-          () =>
-            session.findText(
-              'label:has(input[role="switch"])',
-              'Allow external connections',
-            ),
-          'the local engine returns its access settings',
-        ).catch(async (thrown: unknown) => {
-          throw new Error(`${String(thrown)}: ${await describe(session)}`)
-        })
         const local = await until(
           () =>
             session.findText('[aria-label="Status"] button', 'Local engine'),
           'the local engine shows in the status bar',
         )
         await local.click()
+        await until(
+          () =>
+            session.findText(
+              'label:has(input[role="switch"])',
+              'Remote connections',
+            ),
+          'the local engine returns its access settings',
+        ).catch(async (thrown: unknown) => {
+          throw new Error(`${String(thrown)}: ${await describe(session)}`)
+        })
+        const engineAction = (label: string) =>
+          until(
+            () => session.findText('[role="dialog"] button', label),
+            label + ' shows in Engines',
+          )
+        await (await session.wait('input[role="switch"]')).click()
+        await session.run(`const options=document.querySelector('[role="dialog"] select')
+          if(options){options.value='';options.dispatchEvent(new Event('change',{bubbles:true}))}
+          return true`)
+        await (
+          await session.wait('input[placeholder="100.64.0.2:7879"]')
+        ).type('127.0.0.1:' + (await freePort()))
+        await (await engineAction('Turn on')).click()
+        await (await engineAction('Advanced')).click()
+        await (await engineAction('Local forward')).click()
         await (
           await session.wait('input[placeholder="Build box"]')
         ).type('Far box')
@@ -716,20 +688,13 @@ test(
           'the Add button shows',
         )
         await add.click()
-        const use = await session.wait('[aria-label="Use Far box"]')
-        // The app starts again on the remote engine, out of the driver, and
-        // the driver can lose the reply of the click; the next start of the
-        // test takes its place, and shows if the click picked the engine.
-        await use.click().catch(() => undefined)
+        const use = await session.wait('[aria-label="Switch to Far box"]')
+        await use.click()
+        await (await engineAction('Switch window')).click()
         await until(
-          () =>
-            session.run('return 1').then(
-              () => false,
-              () => true,
-            ),
-          'the app starts again',
+          () => session.findText('[aria-label="Status"] button', 'Far box'),
+          'the current window connects to the remote engine',
         )
-        for (const pid of restartedApps(session.app?.pid)) await endProcess(pid)
       } finally {
         await session.close().catch(() => undefined)
       }

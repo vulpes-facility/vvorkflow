@@ -6,7 +6,7 @@ Its front end and its Rust engine are separate, so the app works with the engine
 ## Status
 
 The desktop app has its design tokens, its window shell, the Welcome tab, the terminal tabs on the sessions of the engine, an Explorer that reads real folders and their git status with a menu for their entries, the file tabs with the code editor, the diff, the Markdown preview, and the media viewer, which read again when a file changes, and a connection manager for the local engine and the remote engines.\
-The design follows the [core values](docs/core-values.md), [`docs/architecture.md`](docs/architecture.md), and [`docs/conventions/design.md`](docs/conventions/design.md).
+The design follows the [core values](docs/core-values.md), the [architecture](docs/architecture.md), the [roadmap](docs/roadmap.md), and [`docs/conventions/design.md`](docs/conventions/design.md).
 
 ## Requirements
 
@@ -38,6 +38,50 @@ An engine that accepts remote connections stays available even with no clients.\
 The engine keeps the projects in `~/vvorkflow`.\
 To use a different folder, set `VVORKFLOW_ROOT` to its absolute path, as `.env.example` shows.\
 To open only the web UI in a browser, run `pnpm --filter @vvorkflow/desktop dev:web`.
+
+## Android preview
+
+Use the [Android client](docs/architecture/android.md) with a desktop build from this branch.\
+The released desktop app 0.11.0 predates the new pairing handshake.\
+The preview targets ARM64 Android devices and uses the installed Android System WebView.
+
+On macOS, build a separate PC app with `pnpm --filter @vvorkflow/desktop preview:mac`.\
+Open `target/debug/bundle/macos/vvorkflow Preview.app`.\
+This debug app uses a separate engine, settings, device identity and pairing list.\
+By default, put the project folders you want to test under `~/vvorkflow-preview/`.\
+The phone will not list folders outside the engine's projects root.\
+The preview leaves the installed desktop app in place and does not check for release updates.
+
+1. Install the [Android prerequisites for Tauri](https://v2.tauri.app/start/prerequisites/#android), including a JDK, SDK platform 37.2, build tools 37, platform tools and an NDK.\
+   Set `JAVA_HOME`, `ANDROID_HOME` and `NDK_HOME` and put `adb` on `PATH`.\
+   The emulator check used JDK 21 and NDK 28.2.13676358.
+2. Set `ANDROID_SERIAL` to the test device shown by `adb devices`.\
+   From the repository root, build and install the debug APK.
+
+   ```sh
+   rustup target add aarch64-linux-android
+   pnpm --filter @vvorkflow/desktop android:debug
+   adb -s "$ANDROID_SERIAL" install -r apps/desktop/src-tauri/gen/android/app/build/outputs/apk/universal/debug/app-universal-debug.apk
+   ```
+
+3. On the PC, open **Engines**, enable **Remote connections** and select the PC address and port on your private network.\
+   Use a route the phone can reach, for example a Tailscale address.\
+   Select **Allow pairing** and enter that address and port in the app on the phone.
+4. Compare all eight digits.\
+   If they match, select **Read files** on the PC and confirm on both devices.\
+   Select **Change files** to save text or **Run terminals** to control shells.\
+   A shell runs with the permissions of the PC user.
+5. Select a workspace under **Recent** or a folder under **Projects**.\
+   **Files** opens text files and keeps drafts on the phone.\
+   **Terminal** opens an existing session or starts one in a project folder.\
+   Back leaves the shell running.
+
+For the automated check, use a dedicated ARM64 emulator with the debug APK installed and a macOS or Linux host.\
+Run `VVORKFLOW_ANDROID_SERIAL=emulator-5554 pnpm --filter @vvorkflow/desktop android:check` with its actual serial.\
+The check restarts the debug app, grants local network access on Android 17 and pairs it with a temporary loopback PC engine.\
+To test the packaged engine, also set `VVORKFLOW_ANDROID_PC_BUNDLE` to the absolute path of your `vvorkflow Preview.app`.\
+The engine runs with a temporary home, projects root and device identity.\
+It checks workspace isolation, versioned saves, draft recovery, terminal continuity, reconnection and a change to read-only access during an edit.
 
 ## Find files, search and review changes
 
@@ -87,6 +131,36 @@ Select **Configure** to save a program path or command and its start arguments f
 These preferences do not change your shell.\
 Under **Project files**, choose a worktree to open files such as `CLAUDE.md`, `AGENTS.md` or `.codex/config.toml` in the editor.
 
+### Account usage
+
+For a detected program, **Agents** shows the remaining allowance for each period and the reset time on your computer.\
+Expand the update time to see the scope and any token or cost figures.\
+**Stale** means that the last read failed, a reset time passed or the snapshot is more than 15 minutes old.\
+Use **Refresh** to read the current limits.\
+A custom start command cannot supply usage.
+
+Codex and Antigravity use the account on the connected engine.\
+To send [Claude Code status line data](https://code.claude.com/docs/en/statusline), start Claude Code in a workspace terminal.\
+If you have no status line, you can use this command as the `statusLine.command` value in a Bash shell.
+
+```sh
+if [ -n "$VVORKFLOW_CLI" ]; then "$VVORKFLOW_CLI" usage claude; fi
+```
+
+If you already use a script, keep it.\
+For example, in a Bash status line script that reads its input into `input`, add this after the read.
+
+```sh
+if [ -n "$VVORKFLOW_CLI" ]; then
+  printf '%s' "$input" | "$VVORKFLOW_CLI" usage claude >/dev/null
+fi
+```
+
+For a pipeline, `"$VVORKFLOW_CLI" usage claude --passthrough` copies its input to the next command unchanged.\
+On PowerShell, use `& $env:VVORKFLOW_CLI usage claude` for the same adapter.\
+The engine receives only numeric fields from the status line.\
+The app never changes Claude Code settings or starts a model turn to read limits.
+
 ## Read agent mail
 
 Open **Mail** in the activity bar or run **Show Mail** from the command palette.\
@@ -107,26 +181,33 @@ The agent CLI cannot read this history.
 
 Version 0.9.0 and later support an optional [plugin](plugins/vvorkflow-mail) for terminal launches.\
 Version 0.8.0 supports the [CLI launcher](#start-a-registered-run) only.\
-Install the plugin on the computer that runs the engine.\
-From the root of this checkout, use the commands for your agent.
+Install the plugin on the computer that runs the engine.
 
-```sh
-# Claude Code
-claude plugin marketplace add "$PWD"
-claude plugin install vvorkflow-mail@vvorkflow
+In a local workspace, open **Agents > Mail plugin**.\
+The view shows the detected plugin version and the minimum for each agent.\
+Select **Install**, **Update** or **Switch to vulpes** to run the installer in a new terminal.\
+Use a detected executable without a custom launch command.\
+Read the result and press Enter to close the terminal and refresh the versions.
 
-# Codex
-codex plugin marketplace add "$PWD"
-codex plugin add vvorkflow-mail@vvorkflow
+The only source is the [organization marketplace](https://github.com/vulpes-facility/claude-plugins).\
+The installer first checks the source, plugin path and version in a temporary profile.\
+If the listing is missing, the version is too old or a different repository uses the name `vulpes`, keep your existing plugin.\
+You can use the [CLI launcher](#start-a-registered-run) while the plugin is unavailable.
 
-# Antigravity
-agy plugin install "$PWD/plugins/vvorkflow-mail"
-```
+When switching from `vvorkflow-mail@vvorkflow`, the installer disables the previous plugin before it installs `vvorkflow-mail@vulpes`.\
+It removes the previous plugin only after the agent reports one working version.\
+If installation fails, check the terminal for the result of the recovery.\
+The installer leaves other plugins and marketplace registrations in place.\
+Antigravity installs from the verified plugin directory, using the same entry in the public catalog.
 
 Review the hooks before enabling them.\
-For Codex, use version 1.1.2 or later of the mail plugin.\
-In `/hooks`, review the `SessionStart` and `SessionEnd` commands from `vvorkflow-mail@vvorkflow`.\
-Both commands MUST run the bundled CLI with `msg hook codex` only when the terminal provides the CLI and mailbox key.\
+For mail during a Codex turn, use version 1.2.0 or later of the mail plugin and a new terminal from the updated engine.\
+In `/hooks`, review `SessionStart`, `UserPromptSubmit`, `PostToolUse`, `Stop`, `Interrupt` and `SessionEnd` from `vvorkflow-mail@vulpes`.\
+Each command MUST run the bundled CLI with `msg hook codex` only when the terminal provides the CLI and mailbox key.\
+The four turn hooks also require `VVORKFLOW_CODEX_TURN=1`, which the engine sets in new workspace terminals.\
+Codex can receive the notice after the current model request and tool calls finish.\
+Run `msg ack` with its normal output so the plugin can wait again in the same turn.\
+Older terminals and the `msg run codex` launcher use queued notices, which can wait for the turn to end.\
 Codex uses a PowerShell hook on Windows and a shell script on macOS and Linux.\
 Open a new vvorkflow workspace terminal for each agent and run `claude`, `codex` or `agy`.\
 The plugin uses the bundled CLI, with no MCP server.\
@@ -151,20 +232,14 @@ If a hook, the sandbox or the command shell blocks the plugin, use the CLI launc
 Keep sandbox protections in place.\
 The plugin and the launcher do not both register the same launch.
 
-### Install the optional agent skill
+### Workspace mail instructions
 
-The [vvorkflow-mail skill](skills/vvorkflow-mail/SKILL.md) teaches Claude Code, Codex and Antigravity how to use workspace mail.\
-It does not install vvorkflow, start an agent or register a mailbox.
-
-After the skill is on the default branch, run this command from the project where you want to use it.
-
-```sh
-npx skills add vulpes-facility/vvorkflow --skill vvorkflow-mail -a claude-code codex antigravity
-```
-
-To install from a local checkout, replace `vulpes-facility/vvorkflow` with the absolute path of the checkout.\
-In a project that requires pnpm, use `pnpm dlx skills add` with the same arguments.\
-You can select a single agent with `-a`.
+The [mail skill](plugins/vvorkflow-mail/skills/vvorkflow-mail/SKILL.md) is part of the plugin.\
+The CLI launcher uses the same source for its temporary Claude Code plugin.\
+Install the plugin from one marketplace only.\
+If an earlier setup also installed a separate `vvorkflow-mail` skill,
+remove that copy from the same agent and scope with its skill manager.\
+A skill alone cannot register a mailbox or deliver notices.
 
 ### Start a registered run
 
@@ -223,16 +298,23 @@ On the receiving side, reply only if needed, before acknowledging the message.
 Use the same key for retries of the same send.
 If `ack` reports more pending messages, read the inbox again.
 The inbox ends with the receiving run. The separate [Mail view](#read-agent-mail) keeps recent deliveries.
-See [Workspace mail](docs/architecture.md#workspace-mail) for limits and delivery rules.
+See [Workspace mail](docs/architecture/mail.md#workspace-mail) for limits and delivery rules.
 
 ## Resume work
 
 Open a folder on its own or open a workspace file.\
-When you switch workspaces or close the window, vvorkflow backs up the open tabs and unsaved text on the engine computer.\
+Use **File > New window**, the command palette or Cmd+Shift+N on macOS (Ctrl+Shift+N on Windows and Linux) for another workspace.\
+The new window starts on Welcome.\
+Opening the same workspace on the same engine focuses its existing window.
+
+When you switch workspaces or close the window, vvorkflow backs up open tabs and unsaved text.\
+For local work, the engine keeps this backup.\
+For a remote workspace, this app keeps a separate backup under `peer-workspaces` in its configuration folder.
+
 Use Save to write the original file.\
 Closing a file tab directly still asks whether to save or discard your edits.
 
-The backup is plain text under `VVORKFLOW_ROOT/.vvorkflow/state/`, separate from the workspace file.\
+The local engine stores plain text under `VVORKFLOW_ROOT/.vvorkflow/state/`, separate from the workspace file.\
 Keep that directory private and out of version control.\
 If a backup fails or exceeds 16 MiB, save the affected files and retry before leaving.\
 After a crash, edits since the last successful backup can be lost.
@@ -252,12 +334,11 @@ These actions are available only with the local engine.
 
 ## Mail between engines
 
-For pairing in the desktop app, install version 0.10.0 or later on both computers.\
+Use matching desktop and engine builds on both computers for two-way pairing.\
 For example, you can send a request from a macOS project to a different Windows workspace.
 
-1. On one computer, enable [remote access](#remote-engine) for the engine that owns the receiving terminal.\
-   On the other computer, add that engine once in the connection manager with [device pairing](#pair-two-computers) or a local forward.\
-   Keep the connection open.
+1. [Pair the two computers](#pair-two-computers) once.\
+   Select **Agent mail** on each computer.
 2. Start the plugin or the CLI launcher in a workspace terminal on each computer.\
    The engines register active runs automatically.\
    You can keep the local workspace open.\
@@ -275,9 +356,9 @@ Each recipient retains previously delivered mail until acknowledgment or exit.
 
 ## Remote engine
 
-The engine can run headless on a remote machine with [remote access](docs/architecture.md#remote-access) enabled.\
-The app and the remote engine MUST use the same protocol version (currently 11).\
-When you update from protocol 10 or earlier, rebuild the remote engine from the same release as the app.
+The engine can run headless on a remote machine with [remote access](docs/architecture/peers.md#remote-access) enabled.\
+The app and the remote engine MUST use the same protocol version (currently 12).\
+When you update from protocol 11 or earlier, rebuild the remote engine from the same release as the app.
 
 ### Network access
 
@@ -289,27 +370,37 @@ On a home network, check the router's inbound rules, port forwards and IPv6 fire
 
 ### Pair two computers
 
-1. On the computer that receives connections, open **Settings > Engine**.\
-   Check the local IP address and port.\
-   For Tailscale, select the address of this computer on your private network.\
-   Turn on **Allow external connections** and select **Allow pairing**.\
-   The engine waits up to two minutes for a new device.
-2. On the other computer, open **Engines** from the status bar.\
-   Enter a name and the displayed address, such as `wss://100.64.0.2:7879`.\
-   Select **Pair**.
-3. Compare all eight digits on both computers.\
-   If the codes differ, or you did not start the request, select **Reject**.\
-   On the receiving computer, select the permissions.\
-   Only **Agent mail** is selected at first.\
-   Terminal access lets the other computer run commands with your OS account.
-4. If both codes match, select **Codes match** on each computer within 90 seconds.\
-   The app saves the connection.\
-   For mail, keep the local engine selected on both computers.\
-   **Use** switches the workbench and requires additional permissions.
+On both computers, select the engine name in the status bar to open **Engines**.\
+You can also open **Settings > Engine > Manage engines**.
 
-To change or revoke a grant, open **Settings > Engine** and select **Manage** for that device.\
-Turning off external connections disconnects incoming devices and keeps their grants and terminal sessions.\
-While external connections are on, the engine stays available after the last window closes.\
+1. Turn on **Remote connections** on each computer.\
+   On first use, select the local IP address and port of that computer and select **Turn on**.\
+   For Tailscale, select the address of this computer on your private network.\
+   Select **Custom address…** to enter a different port.
+2. On either computer, select **Allow pairing**.\
+   The engine waits up to two minutes for a new device.\
+   On the other computer, select **Pair a device**, enter a name and the displayed address, such as `wss://100.64.0.2:7879`, and select **Pair**.
+3. Compare all eight digits on both computers.\
+   If the codes differ or you did not start the request, select **Reject**.\
+   On each computer, select what to share from that computer.\
+   All permissions start off.\
+   Terminal access lets the other device run commands with your OS account.
+4. If the codes match, select **Codes match** on each computer within 90 seconds.\
+   For mail, select **Agent mail** on both computers and keep the local workspaces open.\
+   To use a remote workspace, give the other device file and terminal access on its host.\
+   On the other device, select **Switch** and then **Switch window**.
+
+**In use** identifies the engine of this window.\
+**Refresh connections** checks mail status.\
+**Mail idle** means that no local agent has registered.\
+Older engines can show **Mail status unavailable**.
+
+Use **Manage permissions** to change what this computer shares.\
+Use **Forget device** to remove the local pairing and revoke its access.\
+Turning off **Remote connections** stops incoming and outgoing traffic on this computer.\
+The app keeps the paired devices and terminal sessions.\
+Turning it back on lets an open window reconnect.\
+While remote connections are on, the engine stays available after the last window closes.\
 The app does not change your firewall rules.
 
 ### Connect directly with device certificates
@@ -321,9 +412,9 @@ Keep the configuration folder outside the projects root.
 1. On the engine computer, run `vvorkflow-server device`.\
    From a source checkout, run `cargo run --locked -p vvorkflow-server -- device`.\
    This prints the public certificate, its SHA-256 fingerprint and the path to `trusted.json`.
-2. On the app computer, open **Engines** in the status bar.\
+2. On the app computer, turn on **Remote connections** in **Engines** and select **Advanced > Device certificate**.\
    Enter a name and an address such as `wss://100.64.0.2:7879`.\
-   Select **Enter a certificate manually**, then **Show this computer’s certificate**.\
+   Select **Show this computer’s certificate**.\
    Copy the public certificate from each computer to the other through a trusted channel.\
    Verify both values before accepting them.\
    Never copy `device.json`.
@@ -356,8 +447,8 @@ Keep the configuration folder outside the projects root.
 
 5. Paste the engine computer's certificate into **Remote device certificate** and select **Add**.\
    For mail only, keep the app on the local engine.\
-   For a remote workbench, grant the permissions below and select **Use**.\
-   The workbench restarts on the selected engine.
+   For a remote workbench, grant the permissions below and select **Switch** and then **Switch window**.\
+   Only the current window switches engines.
 
 The engine checks the certificate of the connecting device.\
 Each permission applies to that device across workspaces.
@@ -408,7 +499,8 @@ For example, you can use SSH to forward the port from your computer to the remot
 ssh -N -L 127.0.0.1:7878:127.0.0.1:7878 user@remote-machine
 ```
 
-In the app, select the engine in the status bar, and add a remote engine with the address `127.0.0.1:7878` and the token.\
+In the app, open **Engines** from the status bar and select **Advanced > Local forward**.\
+Enter the engine name, the address `127.0.0.1:7878` and the token, then select **Add**.\
 The app keeps the token in the credential store of your computer.
 
 ## Release
@@ -442,12 +534,12 @@ Each task MUST pass with no errors and no warnings before a pull request.
 ```text
 .
 ├── apps/
-│   └── desktop/            The desktop app
+│   └── desktop/            The desktop and Android clients
 │       ├── src/            The web UI, in Feature-Sliced Design layers
 │       │   ├── app/        The entry point, the design tokens, and the global styles
 │       │   ├── pages/      The workbench: the shell, the Explorer, the terminals, the editor, the viewers, and the tools
 │       │   └── shared/     The UI kit (shadcn), the Tauri window API, and the shared code
-│       ├── src-tauri/      The Tauri 2 shell, in Rust
+│       ├── src-tauri/      The Tauri 2 shell and the Android project in gen/android/
 │       ├── stories/        The Storybook stories of the screens and the tokens
 │       ├── fixtures/       The sample data of the stories
 │       ├── e2e/            The Playwright screen capture

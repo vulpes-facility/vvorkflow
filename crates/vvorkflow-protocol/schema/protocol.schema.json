@@ -27,6 +27,115 @@
         "command"
       ]
     },
+    "agent_usage": {
+      "description": "Times are UTC seconds. Only the client converts them to local time.",
+      "type": "object",
+      "properties": {
+        "agent": {
+          "type": "string",
+          "enum": [
+            "claude",
+            "codex",
+            "agy"
+          ]
+        },
+        "details": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "properties": {
+            "lifetimeTokens": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "format": "uint64",
+              "minimum": 0
+            },
+            "sessionCostMicrosUsd": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "format": "uint64",
+              "minimum": 0
+            },
+            "sessionInputTokens": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "format": "uint64",
+              "minimum": 0
+            },
+            "sessionOutputTokens": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "format": "uint64",
+              "minimum": 0
+            }
+          }
+        },
+        "stale": {
+          "type": "boolean"
+        },
+        "updatedAt": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "maximum": 253402300799,
+          "minimum": 1
+        },
+        "windows": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "group": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "period": {
+                "type": "string"
+              },
+              "remainingBps": {
+                "description": "A value of 10000 means the full allowance remains.",
+                "type": "integer",
+                "format": "uint16",
+                "maximum": 10000,
+                "minimum": 0
+              },
+              "resetsAt": {
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "format": "uint64",
+                "maximum": 253402300799,
+                "minimum": 1
+              }
+            },
+            "required": [
+              "period",
+              "remainingBps"
+            ]
+          },
+          "maxItems": 128
+        }
+      },
+      "required": [
+        "agent",
+        "stale",
+        "windows"
+      ]
+    },
     "attribution": {
       "type": "object",
       "properties": {
@@ -373,6 +482,36 @@
             },
             "params": {
               "type": "object"
+            }
+          },
+          "required": [
+            "event",
+            "params"
+          ]
+        },
+        {
+          "description": "The last status line report changed. Carry no account data.",
+          "type": "object",
+          "properties": {
+            "event": {
+              "type": "string",
+              "const": "agent.usageChanged"
+            },
+            "params": {
+              "type": "object",
+              "properties": {
+                "agent": {
+                  "type": "string",
+                  "enum": [
+                    "claude",
+                    "codex",
+                    "agy"
+                  ]
+                }
+              },
+              "required": [
+                "agent"
+              ]
             }
           },
           "required": [
@@ -1027,6 +1166,22 @@
         "name",
         "path",
         "git"
+      ]
+    },
+    "read_agent_usage": {
+      "type": "object",
+      "properties": {
+        "agent": {
+          "type": "string",
+          "enum": [
+            "claude",
+            "codex",
+            "agy"
+          ]
+        }
+      },
+      "required": [
+        "agent"
       ]
     },
     "read_file": {
@@ -1887,6 +2042,36 @@
             },
             "params": {
               "type": "object"
+            }
+          },
+          "required": [
+            "method",
+            "params"
+          ]
+        },
+        {
+          "description": "Read the provider's allowance on this engine, without starting a turn.",
+          "type": "object",
+          "properties": {
+            "method": {
+              "type": "string",
+              "const": "agent.usage"
+            },
+            "params": {
+              "type": "object",
+              "properties": {
+                "agent": {
+                  "type": "string",
+                  "enum": [
+                    "claude",
+                    "codex",
+                    "agy"
+                  ]
+                }
+              },
+              "required": [
+                "agent"
+              ]
             }
           },
           "required": [
@@ -3077,6 +3262,24 @@
             "null"
           ]
         },
+        "permissions": {
+          "description": "Only an authenticated peer receives this snapshot. Local connections\nand older engines omit it.",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "description": "Operations the owner grants to the current peer. The engine checks each\nrequest independently of the capabilities displayed by a client.",
+            "type": "string",
+            "enum": [
+              "mail",
+              "files.read",
+              "files.write",
+              "terminal",
+              "admin"
+            ]
+          }
+        },
         "protocol": {
           "type": "integer",
           "format": "uint32",
@@ -3281,6 +3484,8 @@
     "list_sessions",
     "list_profiles",
     "list_agents",
+    "read_agent_usage",
+    "agent_usage",
     "read_mail",
     "mail_snapshot",
     "agent_program",
@@ -3314,5 +3519,5 @@
     "save_workspace_state",
     "engine_error"
   ],
-  "x-protocol-version": 11
+  "x-protocol-version": 12
 }

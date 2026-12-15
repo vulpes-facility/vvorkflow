@@ -200,3 +200,178 @@ fn workbench_history_is_scoped_bounded_and_independent_of_inbox_state() {
     assert_eq!(recent.messages.len(), 256);
     assert!(!recent.messages.contains(message));
 }
+
+#[test]
+fn codex_hooks_route_each_batch_once_and_rearm_only_after_drain() {
+    use codex::Event::*;
+    let mail = Mail::default();
+    let (_, sender, _) = mail.join("w".into(), Agent::Claude);
+    let (key, thread, turn) = (Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4());
+    let (id, access, owner) = mail
+        .register("w".into(), Agent::Codex, Some((key, thread)))
+        .unwrap();
+    let hook = |event| mail.codex(key, thread, turn, event);
+    let ack = |sent: Value| {
+        mail.call(
+            access,
+            Some(thread),
+            Command::Ack(serde_json::from_value(sent["id"].clone()).unwrap()),
+        )
+        .unwrap();
+    };
+    let ignored = |answer| assert!(matches!(answer, Answer::Once(Value::Null)));
+    ignored(mail.codex(Uuid::new_v4(), thread, turn, Start));
+    ignored(mail.codex(key, Uuid::new_v4(), turn, Start));
+    let Answer::Turn(mut first) = hook(Start) else {
+        panic!()
+    };
+    ignored(hook(Start));
+    ignored(hook(Rearm));
+    let one = data(&mail, sender, send(id, "one"));
+    first.try_recv().unwrap();
+    assert!(owner.borrow().via_hook);
+    let two = data(&mail, sender, send(id, "two"));
+    ack(one);
+    ignored(hook(Rearm));
+    ack(two);
+    let Answer::Turn(mut next) = hook(Rearm) else {
+        panic!()
+    };
+    data(&mail, sender, send(id, "three"));
+    next.try_recv().unwrap();
+    mail.call(access, Some(thread), Command::Inbox).unwrap();
+    ignored(hook(Finish));
+    assert!(
+        owner.borrow().via_hook,
+        "an opened batch must not queue again"
+    );
+    ignored(hook(Rearm));
+    ignored(hook(Start));
+}
+
+#[test]
+fn codex_unread_and_disconnected_turns_fall_back_to_the_owner() {
+    use codex::Event::*;
+    let mail = Mail::default();
+    let (_, sender, _) = mail.join("w".into(), Agent::Claude);
+    let (key, thread) = (Uuid::new_v4(), Uuid::new_v4());
+    let (id, access, mut owner) = mail
+        .register("w".into(), Agent::Codex, Some((key, thread)))
+        .unwrap();
+    let hook = |turn, event| mail.codex(key, thread, turn, event);
+    let first = Uuid::new_v4();
+    let Answer::Turn(mut wait) = hook(first, Start) else {
+        panic!()
+    };
+    data(&mail, sender, send(id, "last request"));
+    wait.try_recv().unwrap();
+    assert!(owner.borrow().via_hook);
+    hook(first, Finish);
+    let batch = *owner.borrow_and_update();
+    assert!(!batch.via_hook);
+    assert_eq!(batch.thread, Some(thread));
+    hook(first, Finish);
+    assert!(!owner.has_changed().unwrap());
+    mail.call(access, Some(thread), Command::Ack(batch.batch.unwrap()))
+        .unwrap();
+
+    let next = Uuid::new_v4();
+    let Answer::Turn(wait) = hook(next, Start) else {
+        panic!()
+    };
+    assert!(matches!(hook(first, Start), Answer::Once(_)));
+    hook(first, Finish);
+    assert!(matches!(hook(next, Start), Answer::Once(_)));
+    drop(wait);
+    data(&mail, sender, send(id, "hook closed"));
+    assert!(!owner.borrow().via_hook);
+    hook(next, Finish);
+    let late = Uuid::new_v4();
+    hook(late, Finish);
+    assert!(matches!(hook(late, Start), Answer::Once(_)));
+}
+
+#[test]
+fn mail_between_ack_and_post_tool_use_reaches_the_active_turn_once() {
+    use codex::Event::*;
+    let mail = Mail::default();
+    let (_, sender, _) = mail.join("w".into(), Agent::Claude);
+    let (key, thread, turn) = (Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4());
+    let (id, access, owner) = mail
+        .register("w".into(), Agent::Codex, Some((key, thread)))
+        .unwrap();
+    let hook = |event| mail.codex(key, thread, turn, event);
+    let Answer::Turn(mut first) = hook(Start) else {
+        panic!()
+    };
+    data(&mail, sender, send(id, "first"));
+    first.try_recv().unwrap();
+    let ack = || {
+        let message = owner.borrow().batch.unwrap();
+        mail.call(access, Some(thread), Command::Ack(message))
+            .unwrap();
+    };
+    ack();
+    data(&mail, sender, send(id, "before the hook"));
+    assert!(owner.borrow().via_hook);
+    let Answer::Turn(mut next) = hook(Rearm) else {
+        panic!()
+    };
+    next.try_recv().unwrap();
+    assert!(matches!(hook(Rearm), Answer::Once(_)));
+    assert!(matches!(hook(Start), Answer::Once(_)));
+    ack();
+    data(&mail, sender, send(id, "when the hook never comes"));
+    assert!(owner.borrow().via_hook);
+    hook(Finish);
+    assert!(!owner.borrow().via_hook);
+}
+
+#[tokio::test]
+async fn owner_withdraws_only_after_the_last_ack_and_rearms_for_the_next_batch() {
+    use tokio_tungstenite::tungstenite::protocol::Role;
+    let mail = Mail::default();
+    let (_, a, _) = mail.join("w".into(), Agent::Claude);
+    let thread = Uuid::new_v4();
+    let (id, b, rx) = mail
+        .register("w".into(), Agent::Codex, Some((Uuid::new_v4(), thread)))
+        .unwrap();
+    let (writer, reader) = tokio::io::duplex(1024);
+    let mut reader = WebSocketStream::from_raw_socket(reader, Role::Client, None).await;
+    let mut writer = WebSocketStream::from_raw_socket(writer, Role::Server, None).await;
+    let task = tokio::spawn(async move { events(&mut writer, rx, true).await });
+    for batch in 0..6 {
+        let one = data(&mail, a, send(id, &format!("one-{batch}")));
+        let two = data(&mail, a, send(id, &format!("two-{batch}")));
+        let expected = |reply| Message::text(serde_json::to_string(&reply).unwrap());
+        let event = timeout(Duration::from_secs(2), reader.next())
+            .await
+            .unwrap()
+            .unwrap()
+            .unwrap();
+        assert_eq!(event, expected(Response::Queue(thread)));
+        mail.call(b, Some(thread), Command::Inbox).unwrap();
+        for (index, letter) in [one, two].iter().enumerate() {
+            let ack = Command::Ack(serde_json::from_value(letter["id"].clone()).unwrap());
+            mail.call(b, Some(thread), ack).unwrap();
+            if index == 0 {
+                assert!(
+                    timeout(Duration::from_millis(10), reader.next())
+                        .await
+                        .is_err()
+                );
+            }
+        }
+        let event = timeout(Duration::from_secs(2), reader.next())
+            .await
+            .unwrap()
+            .unwrap()
+            .unwrap();
+        assert_eq!(event, expected(Response::Withdraw(thread)));
+    }
+    mail.members().remove(&id);
+    timeout(Duration::from_secs(2), task)
+        .await
+        .unwrap()
+        .unwrap();
+}

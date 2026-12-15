@@ -27,7 +27,7 @@ pub fn profiles() -> Vec<TerminalProfile> {
     }
 }
 
-pub(crate) fn agents() -> Vec<vvorkflow_protocol::AgentProgram> {
+pub fn agents() -> Vec<vvorkflow_protocol::AgentProgram> {
     let path = std::env::var_os("PATH").unwrap_or_default();
     let mut directories: Vec<_> = std::env::split_paths(&path)
         .filter(|p| p.is_absolute())
@@ -36,8 +36,10 @@ pub(crate) fn agents() -> Vec<vvorkflow_protocol::AgentProgram> {
         directories.push(home.join(".local/bin"));
         directories.push(home.join(".codex/packages/standalone/current/bin"));
         directories.push(home.join(".antigravity/antigravity/bin"));
-        #[cfg(windows)]
-        directories.push(home.join("AppData/Roaming/npm"));
+    }
+    #[cfg(windows)]
+    if let Some(roaming) = dirs::data_dir() {
+        directories.push(roaming.join("npm"));
     }
     #[cfg(unix)]
     directories.extend([
@@ -64,6 +66,7 @@ pub(crate) fn agents() -> Vec<vvorkflow_protocol::AgentProgram> {
 
 // Keep this out of session.profiles so a project setting cannot select it.
 // Recheck the detected path at launch. Never execute a path from the client.
+pub(crate) const PLUGIN_PREFIX: &str = "vvorkflow/plugin/";
 pub(crate) const MAIL_PREFIX: &str = "vvorkflow/mail/codex/";
 
 pub(crate) fn mail_profile(name: &str) -> Option<TerminalProfile> {

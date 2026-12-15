@@ -1,26 +1,42 @@
 //! Direct WebSockets. Trust an exact device certificate independent of its
 //! route. Both sides also check the certificate chain and proof of possession.
+#[cfg(feature = "host")]
 pub mod access;
 mod device;
 mod pairing;
+#[cfg(feature = "host")]
 mod permissions;
 pub use device::Device;
+pub use pairing::{Pair, Prompt};
+#[cfg(feature = "host")]
 pub use permissions::{Permission, Permissions};
 
+#[cfg(feature = "host")]
 use std::collections::HashMap;
 use std::net::SocketAddr;
+#[cfg(feature = "host")]
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
+#[cfg(feature = "host")]
+use std::sync::Mutex;
 
+#[cfg(feature = "host")]
 use notify::{EventKind, RecommendedWatcher, RecursiveMode, Watcher};
 use serde::{Deserialize, Serialize};
-use tokio::net::{TcpListener, TcpStream};
+#[cfg(feature = "host")]
+use tokio::net::TcpListener;
+use tokio::net::TcpStream;
+#[cfg(feature = "host")]
 use tokio::sync::watch;
+use tokio_rustls::TlsConnector;
 use tokio_rustls::rustls::{
-    ClientConfig, RootCertStore, ServerConfig, pki_types::CertificateDer,
-    server::WebPkiClientVerifier, version::TLS13,
+    ClientConfig, RootCertStore, pki_types::CertificateDer, version::TLS13,
 };
-use tokio_rustls::{TlsAcceptor, TlsConnector};
+#[cfg(feature = "host")]
+use tokio_rustls::{
+    TlsAcceptor,
+    rustls::{ServerConfig, server::WebPkiClientVerifier},
+};
 
 const MAIL_LABEL: &[u8] = b"EXPORTER-vvorkflow-mail-v1";
 
@@ -104,27 +120,42 @@ impl DirectClient {
     }
 }
 
-#[derive(Clone, Deserialize, Serialize)]
+#[cfg(feature = "host")]
+#[derive(Clone, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 struct Entry {
+    #[serde(
+        default,
+        rename = "clientOnly",
+        skip_serializing_if = "std::ops::Not::not"
+    )]
+    client_only: bool,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     name: String,
     certificate: String,
+    // Legacy grants and mobile clients have no return endpoint.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    address: Option<SocketAddr>,
     permissions: Permissions,
 }
 
+#[cfg(feature = "host")]
 struct Grant {
+    address: Option<SocketAddr>,
     permissions: Permissions,
     // Removal closes the channel, even if the same device is added back.
     active: watch::Sender<()>,
 }
 
+#[cfg(feature = "host")]
 #[derive(Default)]
 struct Trust {
     tls: Option<TlsAcceptor>,
     grants: HashMap<CertificateDer<'static>, Grant>,
+    peers: Vec<access::Peer>,
 }
 
+#[cfg(feature = "host")]
 impl Trust {
     fn read(&self, path: &Path, device: &Device) -> Result<Self, String> {
         let data =
@@ -136,27 +167,38 @@ impl Trust {
         self.build(entries, device)
     }
     fn build(&self, entries: Vec<Entry>, device: &Device) -> Result<Self, String> {
+        let peers = access::routes(&entries)?;
         let mut roots = RootCertStore::empty();
         let mut grants = HashMap::new();
-        for Entry {
-            certificate: text,
-            permissions,
-            ..
-        } in entries
-        {
+        for entry in entries {
+            if entry.client_only {
+                entry.permissions.check_client()?;
+                if entry.address.is_some() {
+                    return Err("A client cannot have a return address.".into());
+                }
+            }
+            let Entry {
+                certificate: text,
+                address,
+                permissions,
+                ..
+            } = entry;
             let der = certificate(&text, &mut roots)?;
-            if grants.contains_key(&der) || permissions.is_empty() {
-                return Err("Each trusted device needs one entry with permissions.".into());
+            if grants.contains_key(&der) || (permissions.is_empty() && address.is_none()) {
+                return Err(
+                    "Check for duplicate devices and empty grants without a return address.".into(),
+                );
             }
             let active = self
                 .grants
                 .get(&der)
-                .filter(|old| old.permissions == permissions)
+                .filter(|old| old.permissions == permissions && old.address == address)
                 .map(|old| old.active.clone())
                 .unwrap_or_else(|| watch::channel(()).0);
             grants.insert(
                 der,
                 Grant {
+                    address,
                     permissions,
                     active,
                 },
@@ -172,19 +214,23 @@ impl Trust {
         Ok(Self {
             tls: Some(TlsAcceptor::from(Arc::new(config))),
             grants,
+            peers,
         })
     }
 }
 
+#[cfg(feature = "host")]
 pub struct DirectListener {
     listener: TcpListener,
     trust: Arc<Mutex<Trust>>,
     pub(crate) device: Arc<Device>,
     _watch: RecommendedWatcher,
+    changed: Arc<tokio::sync::Notify>,
     pairing: pairing::Slot,
     lifetime: watch::Sender<()>,
 }
 
+#[cfg(feature = "host")]
 impl DirectListener {
     pub async fn from_env(projects: &Path) -> Result<Option<Self>, String> {
         let Some(address) = std::env::var_os("VVORKFLOW_DIRECT_ADDR").filter(|v| !v.is_empty())
@@ -222,6 +268,8 @@ impl DirectListener {
         let device = Arc::new(device);
         let identity = device.clone();
         let file = path.clone();
+        let changed = Arc::new(tokio::sync::Notify::new());
+        let wake = changed.clone();
         let mut watcher =
             notify::recommended_watcher(move |event: notify::Result<notify::Event>| {
                 if matches!(&event, Ok(event) if matches!(event.kind, EventKind::Access(_))) {
@@ -235,6 +283,7 @@ impl DirectListener {
                         eprintln!("Direct access disabled: {e}");
                         Trust::default()
                     });
+                wake.notify_one();
             })
             .map_err(|e| e.to_string())?;
         watcher
@@ -249,9 +298,17 @@ impl DirectListener {
             trust,
             device,
             _watch: watcher,
+            changed,
             pairing: Default::default(),
             lifetime: watch::channel(()).0,
         })
+    }
+
+    pub(crate) async fn trust_changed(direct: &Option<Self>) {
+        match direct {
+            Some(d) => d.changed.notified().await,
+            None => std::future::pending().await,
+        }
     }
 
     pub(crate) async fn accept(direct: &Option<Self>) -> std::io::Result<Incoming> {
@@ -268,6 +325,7 @@ impl DirectListener {
     }
 }
 
+#[cfg(feature = "host")]
 pub(crate) struct Incoming {
     stream: TcpStream,
     trust: Arc<Mutex<Trust>>,
@@ -275,6 +333,7 @@ pub(crate) struct Incoming {
     closed: watch::Receiver<()>,
 }
 
+#[cfg(feature = "host")]
 impl Incoming {
     pub(crate) async fn serve(self, shared: Arc<crate::connection::Shared>, client: crate::Client) {
         let mut byte = [0];
@@ -316,6 +375,7 @@ impl Incoming {
                 grant.permissions.clone(),
                 key,
                 grant.active.subscribe(),
+                grant.address,
             )
         };
         crate::connection::serve(stream, shared, client, origin).await;

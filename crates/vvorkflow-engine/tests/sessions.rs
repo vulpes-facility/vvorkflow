@@ -208,6 +208,22 @@ fn mail_profiles_are_explicit_and_cannot_select_an_arbitrary_program() {
             .unwrap_err();
         assert_eq!(error.code, expected);
     }
+    for (profile, workspace) in [
+        ("vvorkflow/plugin/codex", None),
+        ("vvorkflow/plugin/claude;echo", Some("project".into())),
+        ("vvorkflow/plugin/../arbitrary", Some("project".into())),
+    ] {
+        let err = engine
+            .create_session(CreateSession {
+                columns: 80,
+                rows: 24,
+                worktree: None,
+                profile: Some(profile.into()),
+                workspace,
+            })
+            .unwrap_err();
+        assert_eq!(err.code, ErrorCode::InvalidArgument);
+    }
     assert!(engine.list_sessions(ListSessions::default()).is_empty());
 }
 

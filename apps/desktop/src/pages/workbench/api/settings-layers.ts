@@ -6,57 +6,13 @@ import {
   createDirectory,
   deleteEntry,
   EngineRequestError,
-  readFile,
+  PROJECT_SETTINGS,
+  readProjectSettings,
+  type ProjectSettings,
   writeFile,
   type Workspace,
   type WorkspaceSettings,
 } from '@/shared/api'
-
-/** The file of the settings of a project, in each of its worktrees. */
-const PROJECT_SETTINGS = '.vvorkflow/settings.json'
-
-/** The settings that a project can have (`docs/architecture.md`, "Settings"). */
-interface ProjectSettings {
-  terminalProfile?: string
-}
-
-/** The settings of a project in a worktree, and the version of their file. */
-interface ProjectFile {
-  settings: ProjectSettings
-  /** None when the worktree has no such file. */
-  version?: string
-}
-
-/**
- * Reads the settings of a project from a worktree.
- *
- * @returns No settings when the file is missing. Throws when the file is not
- *   a JSON object, or the engine cannot read it.
- */
-async function readProjectSettings(worktree: string): Promise<ProjectFile> {
-  let text: string
-  let version: string
-  try {
-    ;({ text, version } = await readFile(worktree, PROJECT_SETTINGS))
-  } catch (thrown) {
-    if (thrown instanceof EngineRequestError && thrown.code === 'notFound')
-      return { settings: {} }
-    throw thrown
-  }
-  let parsed: unknown
-  try {
-    parsed = JSON.parse(text)
-  } catch {
-    throw new Error(`${PROJECT_SETTINGS} is not valid JSON.`)
-  }
-  if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed))
-    throw new Error(`${PROJECT_SETTINGS} is not a JSON object.`)
-  const profile = (parsed as Record<string, unknown>).terminalProfile
-  return {
-    settings: typeof profile === 'string' ? { terminalProfile: profile } : {},
-    version,
-  }
-}
 
 /**
  * Writes the settings of a project to a worktree, over the version that the

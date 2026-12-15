@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Play, RefreshCw, Settings2, Terminal } from 'lucide-react'
 import {
@@ -11,7 +11,10 @@ import {
   IconButton,
   Input,
 } from '@/shared/ui'
-import type { listAgents } from '@/shared/api'
+import { usageAgent, type UsageSource } from '../../model/agent-usage'
+import { AgentAllowance } from './agent-allowance'
+import { UserInstructions } from './user-instructions'
+import type { agentHome, listAgents } from '@/shared/api'
 import type { Settings, SettingsSource } from '../../model/settings'
 
 const names: Record<string, string> = {
@@ -25,6 +28,8 @@ interface Props {
   engine: string
   name: string
   list: typeof listAgents
+  home?: typeof agentHome
+  usage?: UsageSource
   source: SettingsSource
   settings: Settings
   startMail?: (profile: string) => void
@@ -34,14 +39,31 @@ export function Agents({
   engine,
   name,
   list,
+  home,
+  usage,
   source,
   settings,
   startMail,
 }: Props) {
   const client = useQueryClient()
+  useEffect(
+    () =>
+      usage?.subscribe((agent) => {
+        void client.invalidateQueries({
+          queryKey: ['agent-usage', engine, agent],
+        })
+      }),
+    [client, engine, usage],
+  )
   const programs = useQuery({
     queryKey: ['agent-programs', engine],
     queryFn: list,
+    retry: false,
+  })
+  const inventory = useQuery({
+    queryKey: ['agent-home', engine],
+    queryFn: () => home!.list(),
+    enabled: !!home,
     retry: false,
   })
   const [edit, setEdit] = useState<Program>()
@@ -65,9 +87,16 @@ export function Agents({
         <span className="truncate">{name}</span>
         <IconButton
           icon={RefreshCw}
-          label="Refresh agent paths"
-          disabled={programs.isFetching}
-          onClick={() => void programs.refetch()}
+          label="Refresh agent paths and usage"
+          disabled={programs.isFetching || inventory.isFetching}
+          onClick={() => {
+            void programs.refetch()
+            if (home) void inventory.refetch()
+            if (usage)
+              void client.invalidateQueries({
+                queryKey: ['agent-usage', engine],
+              })
+          }}
         />
       </div>
       {programs.error && (
@@ -103,6 +132,18 @@ export function Agents({
             <span className="col-start-2 col-end-4 text-xs wrap-anywhere text-muted-foreground select-text">
               {launch?.program || program.path || 'Not found'}
             </span>
+            {usage &&
+              !launch &&
+              program.path &&
+              usageAgent(program.command) && (
+                <AgentAllowance
+                  source={usage}
+                  engine={engine}
+                  name={name}
+                  agent={program.command}
+                  label={label}
+                />
+              )}
             {launch && (
               <span className="col-start-2 col-end-4 text-xs text-muted-foreground">
                 Custom command
@@ -111,6 +152,85 @@ export function Agents({
           </div>
         )
       })}
+      {home && inventory.error && (
+        <p role="alert" className="px-3 wrap-anywhere text-destructive">
+          {String(inventory.error)}
+        </p>
+      )}
+      {home && inventory.data && (
+        <>
+          <details className="border-t border-hairline px-3 py-2">
+            <summary className="min-h-7 cursor-pointer content-center font-medium focus-visible:outline-ring">
+              Mail plugin
+            </summary>
+            <div className="grid gap-3 pt-2">
+              {inventory.data.plugins.map(
+                ({ command, installed, bundled, action, marketplace }) => {
+                  const program = programs.data?.find(
+                    (p) => p.command === command,
+                  )
+                  const legacy = marketplace === 'vvorkflow'
+                  const verb = legacy
+                    ? 'Switch'
+                    : installed
+                      ? 'Update'
+                      : 'Install'
+                  const canRun = program?.path && !configured(program)
+                  return (
+                    <div
+                      key={command}
+                      className="flex flex-wrap items-center justify-between gap-2"
+                    >
+                      <div className="grid gap-0.5">
+                        <span>{names[command]}</span>
+                        <span className="text-xs text-muted-foreground">
+                          {marketplace === 'both'
+                            ? 'Two installations found. Keep one in your agent.'
+                            : installed
+                              ? 'Detected ' + installed
+                              : 'Not detected'}
+                          {(legacy || marketplace === 'vulpes') && (
+                            <span className="block">
+                              {marketplace} marketplace
+                            </span>
+                          )}
+                          {marketplace !== 'both' && installed !== bundled && (
+                            <span className="block">Minimum {bundled}</span>
+                          )}
+                        </span>
+                      </div>
+                      {action && canRun && (
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          disabled={!startMail}
+                          aria-label={
+                            verb +
+                            ' ' +
+                            names[command] +
+                            ' mail plugin' +
+                            (legacy ? ' to vulpes' : '') +
+                            ' in a new terminal'
+                          }
+                          onClick={() => startMail?.(action)}
+                        >
+                          {legacy ? 'Switch to vulpes' : verb}
+                        </Button>
+                      )}
+                    </div>
+                  )
+                },
+              )}
+              <p className="text-xs text-muted-foreground">
+                {startMail
+                  ? 'Runs in a new terminal using the detected program. Review hooks before starting a new session.'
+                  : 'Open a workspace to install or update.'}
+              </p>
+            </div>
+          </details>
+          <UserInstructions files={inventory.data.files} read={home.read} />
+        </>
+      )}
       {edit && (
         <Configure
           program={edit}

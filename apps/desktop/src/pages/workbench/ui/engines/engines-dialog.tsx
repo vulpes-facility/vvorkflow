@@ -1,22 +1,28 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { Laptop, Server, Trash2 } from 'lucide-react'
-import { useContext, useId, useState } from 'react'
+import {
+  ChevronDown,
+  ChevronUp,
+  Laptop,
+  RefreshCw,
+  Server,
+  Trash2,
+} from 'lucide-react'
+import { useContext, useState } from 'react'
 import {
   Button,
   Dialog,
-  DialogClose,
   DialogContent,
   DialogDescription,
-  DialogFooter,
   DialogHeader,
   DialogTitle,
-  ErrorMark,
   IconButton,
-  Input,
 } from '@/shared/ui'
 import { CloseGuardContext } from '../../model/close-guard'
-import { Pairing } from './pairing'
+import { AccessSettings, PeerPermissions } from './access-settings'
+import { PermissionNames } from './pairing'
+import { AddEngine, type Method } from './add-engine'
 import type { EngineSource } from '../../model/engines'
+import type { AccessState } from '@/shared/api'
 
 interface EnginesDialogProps {
   version?: string
@@ -25,331 +31,403 @@ interface EnginesDialogProps {
   source: EngineSource
 }
 
-/**
- * The connection manager: the local engine and the remote engines, the one
- * that the app uses, and the form that adds a remote engine. To use another
- * engine waits for the workspace backup, because the app starts again on it.
- */
+function message(error: unknown) {
+  return error instanceof Error ? error.message : String(error)
+}
+
+function mailStatus(mail: AccessState['mail'], address: string) {
+  if (!mail) return 'Mail status unavailable'
+  if (!mail.active) return 'Mail idle'
+  return mail.connected.includes(address.replace(/^localhost:/, '127.0.0.1:'))
+    ? 'Mail connected'
+    : 'Mail disconnected'
+}
+
 export function EnginesDialog({
-  version,
   open,
   onOpenChange,
-  source,
+  ...props
 }: EnginesDialogProps) {
-  const list = useQuery({ queryKey: ['engines'], queryFn: source.list })
-  const queryClient = useQueryClient()
-  const guard = useContext(CloseGuardContext)
-  const [problem, setProblem] = useState<string>()
-  const alert = useId()
-
-  const act = async (action: () => Promise<unknown>) => {
-    setProblem(undefined)
-    try {
-      await action()
-      await queryClient.invalidateQueries({ queryKey: ['engines'] })
-    } catch (thrown) {
-      setProblem(thrown instanceof Error ? thrown.message : String(thrown))
-    }
-  }
-  const pick = (id: string | null) =>
-    act(async () => {
-      if (guard && !(await guard.confirmAll())) return
-      await source.pick(id)
-    })
-
-  const current = list.data?.current ?? null
-  const rows = [
-    { id: null, name: 'Local engine', address: 'This computer' },
-    ...(list.data?.engines ?? []),
-  ]
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="sm:max-w-md" showCloseButton={false}>
-        <DialogHeader>
-          <DialogTitle>Engines</DialogTitle>
-          <DialogDescription>
-            Switching engines restarts the app. Registered agents can exchange
-            mail across workspaces on connected engines.
-          </DialogDescription>
-        </DialogHeader>
-        <ul aria-label="Engines" className="grid gap-1">
-          {rows.map((engine) => {
-            const Icon = engine.id === null ? Laptop : Server
-            return (
-              <li
-                key={engine.id ?? 'local'}
-                className="flex min-h-9 items-center gap-2 rounded-md px-2"
-              >
-                <Icon
-                  className="size-icon-sm shrink-0 text-muted-foreground"
-                  strokeWidth={1.75}
-                  aria-hidden
-                />
-                <div className="grid min-w-0 flex-1">
-                  <span className="flex flex-wrap items-baseline gap-x-2">
-                    <span className="truncate">{engine.name}</span>
-                    {engine.id === current && (
-                      <span className="text-xs text-muted-foreground">
-                        {version ? 'v' + version : 'Version unavailable'}
-                      </span>
-                    )}
-                  </span>
-                  <span className="truncate text-xs text-muted-foreground">
-                    {engine.address}
-                  </span>
-                </div>
-                {engine.id === current ? (
-                  <span className="text-xs text-muted-foreground">In use</span>
-                ) : (
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    aria-label={`Use ${engine.name}`}
-                    onClick={() => void pick(engine.id)}
-                  >
-                    Use
-                  </Button>
-                )}
-                {engine.id !== null && engine.id !== current && (
-                  <IconButton
-                    icon={Trash2}
-                    label={`Remove ${engine.name}`}
-                    onClick={() => {
-                      const { id } = engine
-                      void act(() => source.remove(id))
-                    }}
-                  />
-                )}
-              </li>
-            )
-          })}
-        </ul>
-        {problem && (
-          <p id={alert} role="alert" className="text-xs text-destructive">
-            {problem}
-          </p>
-        )}
-        <AddEngineForm
-          certificate={source.certificate}
-          access={source.access}
-          onAdd={async (name, address, token) => {
-            await source.add(name, address, token)
-            await queryClient.invalidateQueries({ queryKey: ['engines'] })
-          }}
-        />
-        <DialogFooter>
-          <DialogClose render={<Button type="button" variant="ghost" />}>
-            Close
-          </DialogClose>
-        </DialogFooter>
+      <DialogContent className="min-w-0 grid-cols-1 sm:max-w-lg">
+        <Manager {...props} />
       </DialogContent>
     </Dialog>
   )
 }
 
-/** The form that adds a remote engine; its refusal shows next to the button. */
-function AddEngineForm({
-  onAdd,
-  certificate,
-  access,
-}: {
-  access: EngineSource['access']
-  certificate: EngineSource['certificate']
-  onAdd: (name: string, address: string, token: string) => Promise<void>
-}) {
-  const [values, setValues] = useState({ name: '', address: '', token: '' })
-  const [error, setError] = useState<string>()
-  const [pending, setPending] = useState(false)
-  const heading = useId()
-  const alert = useId()
-  const ids = { name: useId(), address: useId(), token: useId() }
-  const [manual, setManual] = useState(false)
-  const [pairing, setPairing] = useState(false)
-  const raw = values.address.trim()
-  const direct =
-    raw.startsWith('wss://') ||
-    /^((?!127\.)[0-9.]+|\[(?!::1\])[0-9a-fA-F:]+\]):\d+$/.test(raw)
-  const usePairing = !!access && direct && !manual
-  const [local, setLocal] = useState<string>()
-  const fields = [
-    { key: 'name', label: 'Name', type: 'text', placeholder: 'Build box' },
-    {
-      key: 'address',
-      label: 'Address',
-      type: 'text',
-      placeholder: '127.0.0.1:7878',
-    },
-    {
-      key: 'token',
-      label: direct ? 'Remote device certificate' : 'Token',
-      type: direct ? 'text' : 'password',
-      placeholder: direct ? 'Paste the verified public certificate' : '',
-    },
-  ] as const
-
-  async function add() {
-    setPending(true)
-    setError(undefined)
+function Manager({
+  version,
+  source,
+}: Pick<EnginesDialogProps, 'version' | 'source'>) {
+  const list = useQuery({ queryKey: ['engines'], queryFn: source.list })
+  const { access } = source
+  const local = useQuery({
+    queryKey: ['local-access'],
+    queryFn: () => access!.change({ action: 'read' }),
+    enabled: !!access,
+    retry: false,
+    refetchOnWindowFocus: false,
+  })
+  const cache = useQueryClient()
+  const guard = useContext(CloseGuardContext)
+  const [method, setMethod] = useState<Method>()
+  const [advanced, setAdvanced] = useState(!access)
+  const [problem, setProblem] = useState<string>()
+  const [busy, setBusy] = useState(false)
+  const [editing, setEditing] = useState<string>()
+  const [receiving, setReceiving] = useState(false)
+  const [confirm, setConfirm] = useState<{
+    action: 'use' | 'remove' | 'forget'
+    id: string | null
+  }>()
+  const [notice, setNotice] = useState<string>()
+  const blocked = busy || receiving
+  function refresh() {
+    void cache.invalidateQueries({ queryKey: ['engines'] })
+    if (access) void cache.invalidateQueries({ queryKey: ['local-access'] })
+  }
+  async function apply() {
+    if (!confirm || blocked) return
+    setProblem(undefined)
+    setBusy(true)
     try {
-      await onAdd(
-        values.name.trim(),
-        direct && !raw.startsWith('wss://') ? 'wss://' + raw : raw,
-        values.token,
-      )
-      setValues({ name: '', address: '', token: '' })
-    } catch (thrown) {
-      setError(thrown instanceof Error ? thrown.message : String(thrown))
+      if (confirm.action === 'use') {
+        if (guard && !(await guard.confirmAll())) return
+        await source.pick(confirm.id)
+      } else if (confirm.id !== null) {
+        if (confirm.action === 'forget' && access)
+          await access.change({ action: 'forget', id: confirm.id.slice(5) })
+        else await source.remove(confirm.id)
+        refresh()
+      }
+    } catch (error) {
+      setProblem(message(error))
     } finally {
-      setPending(false)
+      setBusy(false)
+      setConfirm(undefined)
+      setNotice(undefined)
     }
   }
-
-  const complete = fields.every(({ key }) => values[key].trim() !== '')
+  const localState = local.isError ? undefined : local.data
+  const enabled = !access || !!(localState?.address && localState.peers)
+  if (method && enabled)
+    return (
+      <AddEngine
+        method={method}
+        source={source}
+        back={() => setMethod(undefined)}
+        done={() => {
+          setNotice(method === 'pair' ? 'Device paired' : 'Engine added')
+          setMethod(undefined)
+          setAdvanced(false)
+          refresh()
+        }}
+      />
+    )
+  const current = list.data?.current
+  const devices = localState?.devices ?? []
+  const known = list.data?.engines ?? []
+  const rows = [
+    {
+      id: null,
+      name: 'Local engine',
+      address: local.isError
+        ? 'Unavailable'
+        : localState
+          ? 'Running on this computer'
+          : 'This computer',
+    },
+    ...(enabled ? known : []),
+    ...(enabled
+      ? devices
+          .filter((device) => !known.some((e) => e.id === 'peer-' + device.id))
+          .map((device) => ({
+            id: 'peer-' + device.id,
+            name: device.name || 'Paired device',
+            address: device.address ? 'wss://' + device.address : '',
+          }))
+      : []),
+  ]
+  const status = localState?.mail
+  function start(method: Method) {
+    setProblem(undefined)
+    setNotice(undefined)
+    setConfirm(undefined)
+    setMethod(method)
+  }
   return (
-    <form
-      aria-labelledby={heading}
-      className="grid gap-3 border-t border-hairline pt-4"
-      onSubmit={(event) => {
-        event.preventDefault()
-        if (!pending && !usePairing && complete) void add()
-      }}
-    >
-      <h3 id={heading} className="text-xs font-medium">
-        Add a remote engine
-      </h3>
-      <p className="text-xs text-muted-foreground">
-        Use wss://100.64.0.2:7879 for a direct connection or 127.0.0.1:7878 for
-        a local forward.
-      </p>
-      {fields
-        .filter((f) => f.key !== 'token' || !usePairing)
-        .map(({ key, label, type, placeholder }) => (
-          <div key={key} className="grid gap-1.5">
-            <label
-              htmlFor={ids[key]}
-              className="text-xs font-medium text-muted-foreground"
-            >
-              {label}
-            </label>
-            <Input
-              id={ids[key]}
-              type={type}
-              value={values[key]}
-              placeholder={placeholder || undefined}
-              onChange={(event) => {
-                const value = event.target.value
-                if (key === 'address') {
-                  setManual(false)
-                  setLocal(undefined)
-                }
-                setValues((current) => ({
-                  ...current,
-                  ...(key === 'address' ? { token: '' } : {}),
-                  [key]: value,
-                }))
-                setError(undefined)
-              }}
-              readOnly={pending || pairing}
-              autoComplete="off"
-              autoCapitalize="off"
-              spellCheck={false}
-              // The refusal names the field that is wrong; each field points
-              // to it, and none is marked invalid, because the app core does
-              // not tell which one.
-              aria-describedby={error ? alert : undefined}
+    <>
+      <DialogHeader className="gap-1 pr-7">
+        <DialogTitle>Engines</DialogTitle>
+        <DialogDescription>
+          {receiving
+            ? 'Review the request to pair with this computer.'
+            : 'Choose the engine for this window and what to share with each device.'}
+        </DialogDescription>
+      </DialogHeader>
+      {access && (
+        <section
+          aria-label="Peer connections"
+          className="grid min-w-0 gap-3 border-b border-hairline pb-3"
+        >
+          {local.isLoading && <p role="status">Checking local engine…</p>}
+          {local.error ? (
+            <div className="grid justify-items-start gap-2">
+              <p
+                role="alert"
+                className="text-xs wrap-anywhere text-destructive"
+              >
+                {message(local.error)}
+              </p>
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={() => void local.refetch()}
+              >
+                Retry
+              </Button>
+            </div>
+          ) : (
+            localState && (
+              <AccessSettings
+                access={access}
+                data={localState}
+                disabled={busy || !!confirm || !!editing || local.isFetching}
+                onBusy={setBusy}
+                onPairing={setReceiving}
+                onConnect={() => start('pair')}
+              />
+            )
+          )}
+        </section>
+      )}
+      {!receiving && current && !enabled && (
+        <p role="status" className="text-xs">
+          Turn on remote connections to resume, or switch to the local engine.
+        </p>
+      )}
+      {!receiving && (
+        <section className="grid min-w-0 gap-2" aria-label="Engine connections">
+          <div className="flex items-center justify-between gap-2">
+            <h3 className="text-xs font-medium text-muted-foreground">
+              {enabled ? 'Devices' : 'This window'}
+            </h3>
+            <IconButton
+              icon={RefreshCw}
+              label="Refresh connections"
+              disabled={blocked || list.isFetching || local.isFetching}
+              onClick={refresh}
             />
           </div>
-        ))}
-      {access && direct && (
-        <>
-          {usePairing && (
-            <>
-              <p className="text-xs text-muted-foreground">
-                On the remote device, open Settings → Engine and select Allow
-                pairing.
-              </p>
-              <Pairing
-                access={access}
-                target={{ name: values.name.trim(), address: raw }}
-                disabled={!values.name.trim() || pending}
-                onBusy={setPairing}
-                onPaired={() => setValues({ name: '', address: '', token: '' })}
-              />
-            </>
+          {list.isLoading && <p role="status">Loading engines…</p>}
+          {list.error && (
+            <p role="alert" className="wrap-anywhere text-destructive">
+              {message(list.error)}
+            </p>
           )}
-          {!pairing && (
-            <Button
-              type="button"
-              size="sm"
-              variant="ghost"
-              disabled={pending}
-              onClick={() => {
-                setManual(!manual)
-                setValues({ ...values, token: '' })
-                setError(undefined)
-              }}
+          {list.data && (
+            <ul
+              aria-label="Engines"
+              className="grid min-w-0 divide-y divide-hairline"
             >
-              {manual ? 'Pair with a code' : 'Enter a certificate manually'}
-            </Button>
+              {rows.map((engine) => {
+                const Icon = engine.id === null ? Laptop : Server
+                const selected = engine.id === current
+                const localVersion =
+                  engine.id === null ? localState?.version : undefined
+                const release = (selected ? version : undefined) ?? localVersion
+                const device = devices.find((d) => engine.id === 'peer-' + d.id)
+                const incomingOnly = !!device && !device.address
+                const isConfirming = confirm?.id === engine.id
+                return (
+                  <li
+                    key={engine.id ?? 'local'}
+                    className="grid min-w-0 gap-2 py-2"
+                  >
+                    <div className="flex flex-wrap items-center gap-2">
+                      <Icon
+                        className="size-icon shrink-0 text-muted-foreground"
+                        strokeWidth={1.75}
+                        aria-hidden
+                      />
+                      <div className="grid min-w-0 flex-1 gap-0.5">
+                        <span className="flex flex-wrap items-baseline gap-x-2">
+                          <span className="font-medium wrap-anywhere">
+                            {engine.name}
+                          </span>
+                          {(selected || release) && (
+                            <span className="text-xs text-muted-foreground">
+                              {release ? 'v' + release : 'Version unavailable'}
+                            </span>
+                          )}
+                        </span>
+                        <span className="text-xs wrap-anywhere text-muted-foreground">
+                          {engine.address}
+                        </span>
+                        {device && (
+                          <span className="text-xs wrap-anywhere text-muted-foreground">
+                            <PermissionNames value={device.permissions} />
+                          </span>
+                        )}
+                        {engine.id !== null &&
+                          (!device || device.permissions.includes('mail')) && (
+                            <span className="text-xs text-muted-foreground">
+                              {local.isFetching
+                                ? 'Checking mail…'
+                                : mailStatus(status, engine.address)}
+                            </span>
+                          )}
+                      </div>
+                      {selected ? (
+                        <span className="text-xs font-medium">In use</span>
+                      ) : (
+                        <div className="flex flex-wrap items-center gap-1">
+                          {!incomingOnly && (
+                            <Button
+                              size="sm"
+                              variant="outline"
+                              aria-label={`Switch to ${engine.name}`}
+                              disabled={blocked || !!editing}
+                              onClick={() =>
+                                setConfirm({ action: 'use', id: engine.id })
+                              }
+                            >
+                              Switch
+                            </Button>
+                          )}
+                          {engine.id !== null && (
+                            <IconButton
+                              icon={Trash2}
+                              label={`Remove ${engine.name}`}
+                              disabled={blocked || !!editing}
+                              onClick={() =>
+                                setConfirm({
+                                  action: device ? 'forget' : 'remove',
+                                  id: engine.id,
+                                })
+                              }
+                            />
+                          )}
+                        </div>
+                      )}
+                    </div>
+                    {device &&
+                      access &&
+                      localState?.managed &&
+                      !isConfirming &&
+                      (editing === device.id ? (
+                        <PeerPermissions
+                          access={access}
+                          device={device}
+                          onBusy={setBusy}
+                          onClose={() => setEditing(undefined)}
+                        />
+                      ) : (
+                        <div>
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            disabled={blocked || !!confirm || !!editing}
+                            onClick={() => setEditing(device.id)}
+                          >
+                            Manage permissions
+                          </Button>
+                        </div>
+                      ))}
+                    {isConfirming && (
+                      <div className="grid gap-2 rounded-md bg-secondary p-3">
+                        <p className="text-xs wrap-anywhere">
+                          {confirm.action === 'use'
+                            ? `Use ${engine.name} in this window? Other windows stay connected.`
+                            : confirm.action === 'forget'
+                              ? `Forget ${engine.name} and revoke its access to this device?`
+                              : `Remove ${engine.name} and its saved credential from this computer?`}
+                        </p>
+                        <div className="flex flex-wrap justify-end gap-2">
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            disabled={busy}
+                            onClick={() => setConfirm(undefined)}
+                          >
+                            Cancel
+                          </Button>
+                          <Button
+                            size="sm"
+                            disabled={blocked || !!editing}
+                            onClick={() => void apply()}
+                          >
+                            {confirm.action === 'use'
+                              ? 'Switch window'
+                              : confirm.action === 'forget'
+                                ? 'Forget device'
+                                : 'Remove engine'}
+                          </Button>
+                        </div>
+                      </div>
+                    )}
+                  </li>
+                )
+              })}
+            </ul>
           )}
-        </>
-      )}
-      {direct && !usePairing && (
-        <div className="grid gap-1.5">
-          <p className="text-xs text-muted-foreground">
-            Add this computer’s public certificate to trusted.json on the remote
-            engine. Get its certificate with vvorkflow-server device.
-          </p>
-          {local ? (
-            <Input
-              aria-label="This computer’s public certificate"
-              readOnly
-              value={local}
-              onFocus={(event) => event.currentTarget.select()}
-              onClick={(event) => event.currentTarget.select()}
-            />
-          ) : (
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              disabled={pending}
-              onClick={() => {
-                setPending(true)
-                setError(undefined)
-                void certificate()
-                  .then(setLocal)
-                  .catch((e: unknown) =>
-                    setError(e instanceof Error ? e.message : String(e)),
-                  )
-                  .finally(() => setPending(false))
-              }}
-            >
-              Show this computer’s certificate
-            </Button>
+          {enabled && status && !status.active && rows.length > 1 && (
+            <p className="text-xs text-muted-foreground">
+              Mail connects when a local agent registers.
+            </p>
           )}
-        </div>
-      )}
-      {!usePairing && (
-        <div className="flex items-center justify-end gap-1">
-          {error && (
-            <ErrorMark
-              label="Engine error"
-              message={error}
-              messageId={alert}
-              side="top"
-            />
+          {problem && (
+            <p role="alert" className="text-xs wrap-anywhere text-destructive">
+              {problem}
+            </p>
           )}
-          <Button
-            type="submit"
-            variant="secondary"
-            disabled={!complete || pending}
-          >
-            Add
-          </Button>
-        </div>
+          {notice && (
+            <p role="status" className="text-xs">
+              {notice}
+            </p>
+          )}
+          {enabled && (
+            <div className="flex flex-wrap items-center gap-2">
+              <Button
+                size="sm"
+                variant="ghost"
+                aria-expanded={advanced}
+                disabled={blocked || !!editing}
+                onClick={() => setAdvanced(!advanced)}
+              >
+                Advanced
+                {advanced ? (
+                  <ChevronUp aria-hidden />
+                ) : (
+                  <ChevronDown aria-hidden />
+                )}
+              </Button>
+            </div>
+          )}
+          {enabled && advanced && (
+            <div className="flex flex-wrap gap-2">
+              <Button
+                variant="outline"
+                size="sm"
+                disabled={blocked || !!editing}
+                onClick={() => start('certificate')}
+              >
+                Device certificate
+              </Button>
+              <Button
+                variant="outline"
+                size="sm"
+                disabled={blocked || !!editing}
+                onClick={() => start('token')}
+              >
+                Local forward
+              </Button>
+            </div>
+          )}
+        </section>
       )}
-    </form>
+    </>
   )
 }

@@ -15,42 +15,59 @@ const choices: [Permission, string][] = [
   ['terminal', 'Run terminals'],
   ['admin', 'View mail and stop the engine'],
 ]
+export function PermissionNames({ value }: { value: Permission[] }) {
+  if (!value.length) return 'Nothing shared'
+  return choices
+    .filter(([permission]) => value.includes(permission))
+    .map(([, label]) => label)
+    .join(', ')
+}
+
 export function Grants({
   value,
   change,
+  clientOnly = false,
   disabled = false,
 }: {
   value: Permission[]
   change: (value: Permission[]) => void
+  clientOnly?: boolean
   disabled?: boolean
 }) {
   return (
     <fieldset disabled={disabled} className="grid min-w-0 gap-1">
       <legend className="mb-1 text-xs font-medium">
-        Access on this computer
+        Share from this device
       </legend>
       <div className="flex flex-wrap gap-x-4 gap-y-1">
-        {choices.map(([permission, label]) => (
-          <label
-            key={permission}
-            className="flex min-h-7 items-center gap-2 text-ui"
-          >
-            <input
-              type="checkbox"
-              className="size-6 shrink-0 accent-primary"
-              checked={value.includes(permission)}
-              onChange={(e) =>
-                change(
-                  e.target.checked
-                    ? [...value, permission]
-                    : value.filter((x) => x !== permission),
-                )
-              }
-            />
-            {label}
-          </label>
-        ))}
+        {choices
+          .filter(([key]) => !clientOnly || (key !== 'admin' && key !== 'mail'))
+          .map(([permission, label]) => (
+            <label
+              key={permission}
+              className="flex min-h-7 items-center gap-2 text-ui"
+            >
+              <input
+                type="checkbox"
+                className="size-6 shrink-0 accent-primary"
+                checked={value.includes(permission)}
+                onChange={(e) =>
+                  change(
+                    e.target.checked
+                      ? [...value, permission]
+                      : value.filter((x) => x !== permission),
+                  )
+                }
+              />
+              {label}
+            </label>
+          ))}
       </div>
+      <p className="text-xs text-muted-foreground">
+        {clientOnly
+          ? 'This device can connect to this PC only. Select Read files to open a workspace.'
+          : 'The other device chooses what to share with you.'}
+      </p>
       {value.includes('terminal') && (
         <p className="text-xs font-medium">
           Terminal access lets this device run commands with your account,
@@ -77,7 +94,7 @@ export function Pairing({
 }) {
   const [busy, setBusy] = useState(false)
   const [prompt, setPrompt] = useState<PairPrompt>()
-  const [grants, setGrants] = useState<Permission[]>(['mail'])
+  const [grants, setGrants] = useState<Permission[]>([])
   const [confirmed, setConfirmed] = useState(false)
   const [problem, setProblem] = useState<string>()
   const [paired, setPaired] = useState(false)
@@ -89,7 +106,7 @@ export function Pairing({
     onBusy?.(false)
     setPrompt(undefined)
     setConfirmed(false)
-    setGrants(['mail'])
+    setGrants([])
   }
   function cancel() {
     const id = active.current
@@ -109,9 +126,8 @@ export function Pairing({
         if (active.current === id) setPrompt(info)
       })
       .then(() => {
-        void cache.invalidateQueries({
-          queryKey: [target ? 'engines' : 'local-access'],
-        })
+        void cache.invalidateQueries({ queryKey: ['local-access'] })
+        void cache.invalidateQueries({ queryKey: ['engines'] })
         if (active.current === id) {
           setPaired(true)
           onPaired?.()
@@ -134,7 +150,7 @@ export function Pairing({
   )
   async function approve() {
     const id = active.current
-    if (!id || !prompt || confirmed || grants.length === 0) return
+    if (!id || !prompt || confirmed) return
     setConfirmed(true)
     try {
       await access.decide(id, grants)
@@ -152,7 +168,7 @@ export function Pairing({
           <Button
             type="button"
             size="sm"
-            variant="secondary"
+            variant={target ? 'default' : 'secondary'}
             disabled={disabled}
             onClick={start}
           >
@@ -179,7 +195,7 @@ export function Pairing({
                 <p className="text-xs">
                   {confirmed
                     ? 'Waiting for the other device to confirm…'
-                    : 'Compare the codes on both devices. Confirm only if they match.'}
+                    : 'Compare all eight digits. If they match, confirm on both devices within 90 seconds.'}
                 </p>
               </>
             ) : (
@@ -190,15 +206,20 @@ export function Pairing({
               </p>
             )}
           </div>
-          {prompt && !target && (
-            <Grants value={grants} change={setGrants} disabled={confirmed} />
+          {prompt && (
+            <Grants
+              clientOnly={prompt.clientOnly}
+              value={grants}
+              change={setGrants}
+              disabled={confirmed}
+            />
           )}
           <div className="flex flex-wrap items-center gap-2">
             {prompt && !confirmed && (
               <Button
                 size="sm"
                 type="button"
-                disabled={!grants.length}
+                disabled={prompt.clientOnly && !grants.includes('files.read')}
                 onClick={() => void approve()}
               >
                 Codes match

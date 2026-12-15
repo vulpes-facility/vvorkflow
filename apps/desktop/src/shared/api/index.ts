@@ -19,6 +19,7 @@ export {
   listProjects,
   listExternalTerminals,
   listAgents,
+  readAgentUsage,
   readMail,
   listProfiles,
   listRecentWorkspaces,
@@ -50,6 +51,7 @@ export {
   searchText,
   showFile,
   startupFolders,
+  claimWorkspace,
   unwatchWorktree,
   watchWorktree,
   writeFile,
@@ -74,6 +76,7 @@ export {
   type RecentWorkspace,
   type ExternalTerminal,
   type StreamMessage,
+  welcomeSchema,
   type Welcome,
   type WorktreeChange,
 } from './engine'
@@ -110,3 +113,10 @@ export {
   type PairTarget,
   type PairPrompt,
 } from './access'
+export { agentHome } from './agent-home'
+export {
+  PROJECT_SETTINGS,
+  readProjectSettings,
+  terminalProfileFromSettings,
+  type ProjectSettings,
+} from './project-settings'

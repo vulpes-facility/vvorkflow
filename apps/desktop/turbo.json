@@ -4,11 +4,19 @@
   "tasks": {
     "lint": {
       "dependsOn": ["build"],
-      "inputs": ["$TURBO_DEFAULT$", "$TURBO_ROOT$/crates/**"]
+      "inputs": [
+        "$TURBO_DEFAULT$",
+        "$TURBO_ROOT$/crates/**",
+        "$TURBO_ROOT$/plugins/vvorkflow-mail/**"
+      ]
     },
     "test": {
       "dependsOn": ["build"],
-      "inputs": ["$TURBO_DEFAULT$", "$TURBO_ROOT$/crates/**"]
+      "inputs": [
+        "$TURBO_DEFAULT$",
+        "$TURBO_ROOT$/crates/**",
+        "$TURBO_ROOT$/plugins/vvorkflow-mail/**"
+      ]
     }
   }
 }

@@ -21,3 +21,22 @@
    Merge pull requests with a merge commit (`--no-ff`) to preserve ancestry.
    Delete only short-lived branches after their changes have merged.
    Keep the branch that release-please manages under its generated name.
+
+## CI selection
+
+CI checks the pull request title and target on each edit.
+A title or description edit MUST NOT cancel the tests of a code change.
+Changing the target branch selects the checks again.
+
+- A change to the project documentation alone needs only the plan job.
+- A change to the engine, server, native shell or app tests alone runs the code checks and native app tests on pull requests.
+  The integrated version on `develop` also runs the browser tests.
+- A release-please change to only the version in the Tauri configuration, the release manifest and the changelog MUST have one matching version newer than the previous version.
+  Other configuration changes require the full suite.
+- Other changes run the full suite.
+  CI MAY reuse a full run from this repository from the last 24 hours if its tested Git tree matches the merge result.
+  The tree includes the workflow, tests and dependency locks.
+  A partial or skipped run cannot supply this evidence.
+  If the evidence is unavailable, CI MUST run the checks.
+
+The release workflow still builds and signs packages and tests the Windows update.
