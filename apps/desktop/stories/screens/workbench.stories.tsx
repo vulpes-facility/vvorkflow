@@ -10,6 +10,7 @@ import {
 } from '../../fixtures/repositories'
 import { fileRepositories, sampleFiles } from '../../fixtures/files'
 import { sampleEngines, sampleEngineList } from '../../fixtures/engines'
+import { sampleMail } from '../../fixtures/mail'
 import { sampleGit } from '../../fixtures/git'
 import { sampleSettings } from '../../fixtures/settings'
 import { sampleBrowser } from '../../fixtures/browser'
@@ -365,6 +366,15 @@ export const AgentsLight: Story = {
   ...Agents,
   globals: { colorScheme: 'light' },
 }
+export const Mail: Story = {
+  ...Files,
+  args: {
+    ...Files.args,
+    workspace: { key: '/code/vvorkflow', save: fn() },
+    mail: sampleMail(),
+  },
+}
+export const MailLight: Story = { ...Mail, globals: { colorScheme: 'light' } }
 export const SourceControl: Story = {
   ...Files,
   args: { ...Files.args, git: sampleGit() },

@@ -85,6 +85,20 @@ Select **Configure** to save a program path or command and its start arguments f
 These preferences do not change your shell.\
 Under **Project files**, choose a worktree to open files such as `CLAUDE.md`, `AGENTS.md` or `.codex/config.toml` in the editor.
 
+## Read agent mail
+
+Open **Mail** in the activity bar or run **Show Mail** from the command palette.\
+The list shows registered runs in the active workspace and runs on directly connected engines.\
+Select a run to filter its messages.\
+Select a message to read the full text, sender, recipient, time and reply reference.
+
+The view is read-only.\
+Opening a message does not acknowledge it or change the agent's notifications.\
+The engine keeps the last 256 deliveries across its workspaces in memory.\
+You see only deliveries that involve the active workspace.\
+The record can outlive the agent until it leaves this list or the engine stops.\
+The agent CLI cannot read this history.
+
 ## Send messages between agents
 
 ### Install the workspace mail plugin
@@ -191,7 +205,7 @@ On the receiving side, reply only if needed, before acknowledging the message.
 
 Use the same key for retries of the same send.
 If `ack` reports more pending messages, read the inbox again.
-Mail ends with the receiving run.
+The inbox ends with the receiving run. The separate [Mail view](#read-agent-mail) keeps recent deliveries.
 See [Workspace mail](docs/architecture.md#workspace-mail) for limits and delivery rules.
 
 ## Resume work

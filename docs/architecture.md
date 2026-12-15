@@ -973,6 +973,26 @@ The project files picker selects one open worktree.\
 The view uses the watched Explorer directories for root instructions and known configuration folders.\
 It opens a selected file in the existing editor and keeps its unsaved edits.
 
+### Mail view
+
+1. **Mail** in the activity bar and **Show Mail** in the command palette open a read-only view.\
+   The view shows local runs in the active workspace and the runs advertised by direct peers.\
+   Selecting a run filters the messages by its public ID.\
+   The view MUST show message bodies as plain text and MUST NOT acknowledge messages.
+2. The workbench uses `mail.read` with the workspace key on the app connection.\
+   Neither the agent CLI nor the engine-to-engine mail protocol provides this request.\
+   The response MUST omit credentials, retry keys, native conversation IDs and messages from other local workspaces.\
+   This interface has the same trust boundary as the app connection.
+3. The engine records local and incoming messages when the inbox accepts them.\
+   It records outgoing peer mail on receipt of delivery confirmation.\
+   The engine keeps at most 256 recent deliveries in memory across all workspaces.\
+   This history survives acknowledgment and run exit, and ends with the engine.\
+   It MUST NOT be part of workspace backups.
+4. A read arms one `mail.changed` event on the app connection.\
+   A registration change, a peer roster change or a delivery invalidates the snapshot.\
+   The event contains no mail data.\
+   The open view reads the next snapshot after a change or reconnection without polling.
+
 ### Settings
 
 1. The settings come from three layers: the app, the workspace, and the project ([Decisions](core-values.md#decisions)).\
@@ -1177,7 +1197,8 @@ It does not include the Agents tab.
   Matching workspace names, paths or Git remotes MUST NOT grant access.\
   Removing a saved engine MUST prevent further deliveries through that connection.\
   Delivery MUST preserve run IDs, retry keys, acknowledgments and event notifications.\
-  A retry MUST NOT redirect a message to a replacement run.
+  A retry MUST NOT redirect a message to a replacement run.\
+  The [Mail view](#mail-view) MUST let the owner inspect current registrations and recent deliveries without consuming an agent's mail.
 
 The Agents tab does not include enable switches, session management or task coordination.\
 The [terminal session](#terminal-sessions) determines how long an agent can run.

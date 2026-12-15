@@ -99,6 +99,7 @@ export interface WorkbenchPageProps {
    * with the engine that the app uses, which opens the connection manager.
    */
   engines?: EngineSource
+  mail?: import('../model/mail').MailSource
   /** Detect programs on the connected engine without launching them. */
   listAgents?: typeof import('@/shared/api').listAgents
   /**

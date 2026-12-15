@@ -1,11 +1,29 @@
 import {
   openStream,
+  readMail,
   routeStream,
   SessionHub,
   unwatchWorktree,
   watchWorktree,
   WorktreeWatch,
 } from '@/shared/api'
+import type { MailSource } from '../model/mail'
+
+const mailListeners = new Set<() => void>()
+function mailChanged() {
+  for (const notify of mailListeners) notify()
+}
+
+export const engineMail: MailSource = {
+  async read(workspace) {
+    await openEngineStream()
+    return readMail(workspace)
+  },
+  subscribe(notify) {
+    mailListeners.add(notify)
+    return () => mailListeners.delete(notify)
+  },
+}
 
 /** The terminal sessions of the engine, on the stream of the app core. */
 export const sessionHub = new SessionHub()
@@ -30,11 +48,11 @@ let opened: Promise<void> | undefined
  * opens again at the next call.
  */
 export function openEngineStream(): Promise<void> {
-  opened ??= openStream(routeStream(sessionHub, worktreeWatch)).catch(
-    (error: unknown) => {
-      opened = undefined
-      throw error
-    },
-  )
+  opened ??= openStream(
+    routeStream(sessionHub, worktreeWatch, undefined, mailChanged),
+  ).catch((error: unknown) => {
+    opened = undefined
+    throw error
+  })
   return opened
 }

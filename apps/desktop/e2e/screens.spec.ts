@@ -51,6 +51,8 @@ const screens = [
   'screens-workbench--command-palette-light',
   'screens-workbench--agents',
   'screens-workbench--agents-light',
+  'screens-workbench--mail',
+  'screens-workbench--mail-light',
   'screens-workbench--source-control',
   'screens-workbench--quick-open',
   'screens-workbench--search',
@@ -224,6 +226,10 @@ for (const id of screens) {
           document.getAnimations().map((animation) => animation.finished),
         ),
       )
+    }
+    if (id.startsWith('screens-workbench--mail')) {
+      await page.getByRole('tab', { name: 'Mail' }).click()
+      await page.getByRole('button', { name: /All 18 checks/ }).waitFor()
     }
     if (id.startsWith('screens-workbench--agents')) {
       await page.getByRole('tab', { name: 'Agents' }).click()

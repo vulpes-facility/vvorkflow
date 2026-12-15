@@ -15,7 +15,7 @@ import { engineConnections } from '../api/engine-connections'
 import { useEngineExplorer } from '../api/engine-explorer'
 import { engineFiles } from '../api/engine-files'
 import { useEngineProjects } from '../api/engine-projects'
-import { worktreeWatch } from '../api/engine-stream'
+import { engineMail, worktreeWatch } from '../api/engine-stream'
 import { WorkspaceJournal } from '../model/workspace-journal'
 import { useEngineTerminals, useSessionList } from '../api/engine-terminals'
 import { useEngineWorkspace } from '../api/engine-workspace'
@@ -121,6 +121,7 @@ export function Workbench({ platform, windowControls }: WorkbenchProps) {
       files={isTauri() ? engineFiles : undefined}
       changes={isTauri() ? worktreeWatch : undefined}
       engines={isTauri() ? engineConnections : undefined}
+      mail={isTauri() ? engineMail : undefined}
       listAgents={isTauri() ? listAgents : undefined}
       settings={isTauri() ? appSettings : undefined}
       settingsLayers={layers}

@@ -32,6 +32,7 @@ export type {
   SettingsSource,
 } from './model/settings'
 export type { SearchMatch, SearchOptions, SearchResult } from './model/search'
+export type { MailRun, MailSource, MailSnapshot } from './model/mail'
 export type { EngineList, EngineSource, RemoteEngine } from './model/engines'
 export { CodeEditor } from './ui/editor/code-editor'
 export type { CodeEditorProps, EditorHandle } from './ui/editor/code-editor'

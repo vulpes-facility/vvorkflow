@@ -76,6 +76,7 @@ import { NameDialog } from './name-dialog/name-dialog'
 import { EnginesDialog } from './engines/engines-dialog'
 import { AgentFiles } from './agents/agent-files'
 import { Agents } from './agents/agents'
+import { MailView } from './mail/mail-view'
 import { SourceControl } from './source-control/source-control'
 import { SearchView } from './search/search-view'
 import { focusTab } from './editor-area/focus-tab'
@@ -803,6 +804,17 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
               </Button>
             )}
           </EmptyState>
+        ))}
+      {view === 'mail' &&
+        (workspace && props.mail ? (
+          <MailView key={scope} workspace={workspace.key} source={props.mail} />
+        ) : (
+          <EmptyState
+            icon={FolderOpen}
+            title={
+              workspace ? 'Mail unavailable' : 'Open a workspace to see mail'
+            }
+          />
         ))}
       {view === 'agents' &&
         (props.listAgents &&
