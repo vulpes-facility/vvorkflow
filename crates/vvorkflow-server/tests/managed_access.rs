@@ -2,7 +2,7 @@
 //! Windows Credential Manager does not use HOME, so never use it in this test.
 #![cfg(unix)]
 use std::{
-    path::Path,
+    path::{Path, PathBuf},
     process::{Child, Command},
     time::Duration,
 };
@@ -25,9 +25,9 @@ impl Drop for Server {
         let _ = self.0.wait();
     }
 }
-async fn engine(home: &Path, endpoint: &Endpoint) -> Server {
+async fn engine(program: &Path, home: &Path, endpoint: &Endpoint) -> Server {
     let server = Server(
-        Command::new(env!("CARGO_BIN_EXE_vvorkflow-server"))
+        Command::new(program)
             .env_clear()
             .env("PATH", "/usr/bin:/bin")
             .env("HOME", home)
@@ -67,6 +67,7 @@ async fn read(ep: &Endpoint) -> access::State {
 }
 
 struct Machine {
+    program: PathBuf,
     server: Option<Server>,
     ep: Endpoint,
     address: String,
@@ -76,11 +77,19 @@ struct Machine {
 
 impl Machine {
     async fn start() -> Self {
+        Self::start_with(
+            env!("CARGO_BIN_EXE_vvorkflow-server").into(),
+            vvorkflow_server::PROFILE_DIR,
+        )
+        .await
+    }
+
+    async fn start_with(program: PathBuf, profile: &str) -> Self {
         let base = tempfile::tempdir_in("/tmp").unwrap();
         let home = base.path();
         std::fs::create_dir(home.join("projects")).unwrap();
-        let ep = Endpoint::in_folder(home.join("vvorkflow"));
-        let server = engine(home, &ep).await;
+        let ep = Endpoint::in_folder(home.join(profile));
+        let server = engine(&program, home, &ep).await;
         assert!(read(&ep).await.address.is_none());
         assert!(
             access::settings(
@@ -113,8 +122,9 @@ impl Machine {
             ".config"
         };
         let device =
-            Device::from_file(home.join(config).join("vvorkflow/direct/device.json")).unwrap();
+            Device::from_file(home.join(config).join(profile).join("direct/device.json")).unwrap();
         Self {
+            program,
             ep,
             server: Some(server),
             address,
@@ -175,7 +185,7 @@ impl Machine {
     }
     async fn restart(&mut self) {
         self.server.take();
-        self.server = Some(engine(self._home.path(), &self.ep).await);
+        self.server = Some(engine(&self.program, self._home.path(), &self.ep).await);
     }
 }
 
@@ -483,7 +493,18 @@ async fn a_workspace_client_has_no_return_route_and_needs_explicit_pc_access() {
 #[ignore = "requires a dedicated Android emulator and the WebView test driver"]
 async fn android_pc_fixture() {
     use std::io::{self, Write};
-    let pc = Machine::start().await;
+    let pc = if let Some(bundle) = std::env::var_os("VVORKFLOW_ANDROID_PC_BUNDLE") {
+        let bundle = PathBuf::from(bundle);
+        assert!(
+            bundle.is_absolute(),
+            "Supply the absolute path to the preview app."
+        );
+        let program = bundle.join("Contents/MacOS/vvorkflow-server");
+        assert!(program.is_file(), "Missing preview engine.");
+        Machine::start_with(program, "vvorkflow-preview").await
+    } else {
+        Machine::start().await
+    };
     let root = pc._home.path().join("projects");
     let project = root.join("sample");
     std::fs::create_dir_all(project.join("src")).unwrap();

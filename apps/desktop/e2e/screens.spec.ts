@@ -27,6 +27,7 @@ const screens = [
   'screens-android--workspaces',
   'screens-android--files',
   'screens-android--editor',
+  'screens-android--read-only',
   'screens-android--terminal',
   'screens-workbench--app-start',
   'screens-workbench--zoomed-200',
@@ -114,6 +115,7 @@ const viewports: Record<string, { width: number; height: number }> = {
   'screens-android--workspaces': { width: 390, height: 844 },
   'screens-android--files': { width: 390, height: 844 },
   'screens-android--editor': { width: 320, height: 640 },
+  'screens-android--read-only': { width: 320, height: 640 },
   'screens-android--terminal': { width: 390, height: 844 },
   'screens-workbench--zoomed-200': { width: 720, height: 450 },
   'screens-workbench--reflow-320': { width: 320, height: 256 },
@@ -150,6 +152,7 @@ for (const id of screens) {
         workspaces: 'Workspaces',
         files: 'README.md',
         editor: 'job-queue.ts',
+        'read-only': 'job-queue.ts',
         terminal: 'Ctrl+C',
       }
       await page
@@ -158,8 +161,12 @@ for (const id of screens) {
         })
         .first()
         .waitFor()
-      if (id.endsWith('--editor'))
+      if (id.endsWith('--editor') || id.endsWith('--read-only')) {
         await page.locator('.cm-line span[class]').first().waitFor()
+        await expect(
+          page.getByRole('textbox', { name: 'job-queue.ts' }),
+        ).toHaveAttribute('aria-readonly', String(id.endsWith('--read-only')))
+      }
       if (id.endsWith('--terminal'))
         await page.locator('.xterm-rows').first().waitFor()
     }

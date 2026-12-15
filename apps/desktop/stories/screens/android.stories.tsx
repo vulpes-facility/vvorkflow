@@ -6,7 +6,11 @@ import { phoneIPC, phoneSession, phoneTerminal } from '../../fixtures/android'
 const meta = {
   title: 'Screens/Android',
   component: AndroidApp,
-  beforeEach: (context) => phoneIPC(context.parameters.saved !== false),
+  beforeEach: (context) =>
+    phoneIPC(
+      context.parameters.saved !== false,
+      context.parameters.readOnly === true,
+    ),
   decorators: [
     (Story) => (
       <div className="flex h-dvh min-h-0 flex-col bg-background">
@@ -49,6 +53,11 @@ export const Editor: Story = {
     )
     await context.canvas.findByRole('textbox', { name: 'job-queue.ts' })
   },
+}
+export const ReadOnly: Story = {
+  ...Editor,
+  parameters: { readOnly: true },
+  globals: { colorScheme: 'light' },
 }
 export const Terminal: Story = {
   render: () => (
