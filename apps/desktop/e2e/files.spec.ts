@@ -685,3 +685,16 @@ for (const [platform, mod] of [
       ).toBeFocused()
     },
   )
+
+test('Go to line and Go back restore the editor cursor', async ({ page }) => {
+  const editor = await openScratch(page)
+  await editor.press('Control+g')
+  const line = page.locator('.cm-goto-line input[name=line]')
+  await line.fill('10')
+  await line.press('Enter')
+  const current = page.locator('.cm-lineNumbers .cm-activeLineGutter')
+  await expect(current).toHaveText('10')
+  await editor.press('Control+Alt+b')
+  await expect(current).toHaveText('1')
+  await expect(editor).toBeFocused()
+})

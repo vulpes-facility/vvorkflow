@@ -118,6 +118,7 @@ export function FileView({
     blame: git && { git, worktree, panel },
     path,
     documentId: panel.id,
+    location: { worktree, panel },
     language,
     memory: journal && { id: panel.id, journal, initial },
     text: file.disk?.text ?? '',

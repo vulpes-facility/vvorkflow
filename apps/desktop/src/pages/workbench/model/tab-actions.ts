@@ -1,3 +1,4 @@
+import type { Navigation } from './navigation'
 import type { Text } from '@codemirror/state'
 import { createContext } from 'react'
 
@@ -31,5 +32,6 @@ export const TabActions = createContext<{
   openChanges?: (worktree: string, path: string) => void
   /** Opens the preview of a Markdown file. */
   openPreview?: (worktree: string, path: string, split?: boolean) => void
+  navigation?: Navigation
   documents?: LiveDocuments
 }>({})
