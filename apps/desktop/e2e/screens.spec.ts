@@ -1,6 +1,6 @@
 import AxeBuilder from '@axe-core/playwright'
 import { expect, test, type Page } from '@playwright/test'
-import { tabToControl } from './keyboard'
+import { tabToControl } from './keyboard.js'
 
 /**
  * Waits until the open tooltip shows at full opacity. It fades in after it

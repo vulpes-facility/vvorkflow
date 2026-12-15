@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test'
-import { tabToControl } from './keyboard'
+import { tabToControl } from './keyboard.js'
 
 // The New project dialog of the Welcome tab.
 const story = (id: string) =>

@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test'
-import { tabToControl } from './keyboard'
+import { tabToControl } from './keyboard.js'
 
 // The projects of the Welcome tab when the engine changes them.
 const storyId = 'screens-workbench--macos-dark'
