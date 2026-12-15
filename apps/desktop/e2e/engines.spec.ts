@@ -34,6 +34,8 @@ test('the engine in the status bar opens the connection manager, and Escape give
   await expect(rows).toHaveCount(2)
   await expect(rows.first()).toContainText('Local engine')
   await expect(rows.first()).toContainText('In use')
+  await expect(rows.first()).toContainText('v0.8.0')
+  await expect(rows.nth(1)).not.toContainText('v0.8.0')
   await expect(rows.nth(1)).toContainText('Build box127.0.0.1:7878')
   // The engine in use has no Use or Remove button.
   await expect(rows.first().getByRole('button')).toHaveCount(0)

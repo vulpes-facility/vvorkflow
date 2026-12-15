@@ -113,7 +113,7 @@ async fn a_client_says_hello_then_sends_requests() {
     let welcome = hello(&mut socket, PROTOCOL_VERSION).await;
     assert_eq!(
         welcome,
-        json!({"id": 1, "result": {"protocol": PROTOCOL_VERSION, "root": place.root.to_string_lossy()}})
+        json!({"id": 1, "result": {"protocol": PROTOCOL_VERSION, "engineVersion": vvorkflow_server::ENGINE_VERSION, "root": place.root.to_string_lossy()}})
     );
 
     std::fs::create_dir(place.root.join("app")).unwrap();

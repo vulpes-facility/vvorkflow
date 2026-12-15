@@ -17,6 +17,7 @@ fn main() {
         .and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok())
         .and_then(|config| config["version"].as_str().map(str::to_owned))
         .unwrap_or_else(|| env!("CARGO_PKG_VERSION").to_owned());
+    semver::Version::parse(&version).expect("The engine release must be a semantic version");
     // The version is part of a file name in the folder of the endpoint.
     assert!(
         !version.is_empty()

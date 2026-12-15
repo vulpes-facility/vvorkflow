@@ -18,6 +18,7 @@ import { CloseGuardContext } from '../../model/close-guard'
 import type { EngineSource } from '../../model/engines'
 
 interface EnginesDialogProps {
+  version?: string
   open: boolean
   onOpenChange: (open: boolean) => void
   source: EngineSource
@@ -29,6 +30,7 @@ interface EnginesDialogProps {
  * engine waits for the workspace backup, because the app starts again on it.
  */
 export function EnginesDialog({
+  version,
   open,
   onOpenChange,
   source,
@@ -83,7 +85,14 @@ export function EnginesDialog({
                   aria-hidden
                 />
                 <div className="grid min-w-0 flex-1">
-                  <span className="truncate">{engine.name}</span>
+                  <span className="flex flex-wrap items-baseline gap-x-2">
+                    <span className="truncate">{engine.name}</span>
+                    {engine.id === current && (
+                      <span className="text-xs text-muted-foreground">
+                        {version ? 'v' + version : 'Version unavailable'}
+                      </span>
+                    )}
+                  </span>
                   <span className="truncate text-xs text-muted-foreground">
                     {engine.address}
                   </span>

@@ -282,6 +282,10 @@ app core ──► engine of its own version: projects, files, watches, workspac
    The engine of each version has its own endpoint, so the engines of two versions can run at the same time.\
    The engine of the version of the app does each request, except a request for a session of another engine.
 2. The version in the names of an engine is the version of its release, which release-please writes to the configuration of Tauri; the build script of `vvorkflow-server` reads it, so the engine and the app core of one release have the same version.\
+   The build checks this release against SemVer.\
+   `vvorkflow-server --version` prints it and `hello` returns it in the optional `engineVersion` field.\
+   The connection manager shows the release of the active engine if available.\
+   Protocol compatibility still depends on the separate protocol number.\
    A debug build adds `-d<protocol>` to the endpoint name so that it can coexist with an installed release of the same version.\
    An engine from before this rule uses `engine.lock`, `engine.sock`, and `engine.pipe`, with protocol 4 or earlier, and the app finds it as it finds the engines of the other versions.
 3. Each time the web UI lists the sessions, the app core looks for the endpoints of the other versions in the folder of the engine, and connects to each new one that answers.\

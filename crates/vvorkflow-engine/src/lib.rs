@@ -472,6 +472,7 @@ impl Engine {
             ));
         }
         Ok(Welcome {
+            engine_version: None,
             protocol: PROTOCOL_VERSION,
             root: display(&self.projects.path),
         })

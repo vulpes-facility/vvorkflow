@@ -24,4 +24,5 @@ libc = "0.2"
 windows-sys = { version = "0.61.2", features = ["Win32_Foundation", "Win32_Security", "Win32_Security_Authorization", "Win32_System_Pipes", "Win32_System_Threading"] }
 
 [build-dependencies]
+semver = "1.0.28"
 serde_json = "1"

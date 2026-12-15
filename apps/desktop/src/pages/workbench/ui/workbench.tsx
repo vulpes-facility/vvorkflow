@@ -43,7 +43,8 @@ export function Workbench({ platform, windowControls }: WorkbenchProps) {
   const projectErrors = workspaces.openError
     ? [workspaces.openError, ...errors]
     : errors
-  const { projects, engineError, createProject } = useEngineProjects()
+  const { projects, engineError, engineVersion, createProject } =
+    useEngineProjects()
   const { openPath, saveState, continues } = workspaces
   const workspace: WorkspaceView | undefined = useMemo(
     () =>
@@ -92,6 +93,7 @@ export function Workbench({ platform, windowControls }: WorkbenchProps) {
       windowControls={windowControls}
       projects={projects}
       engineError={engineError}
+      engineVersion={engineVersion}
       onOpenProject={(project) => openPath(project.id)}
       onCreateProject={
         createProject &&

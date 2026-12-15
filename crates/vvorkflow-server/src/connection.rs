@@ -377,7 +377,8 @@ async fn read<S>(
         };
         match request {
             Request::Hello(hello) => match shared.engine.hello(hello) {
-                Ok(welcome) => {
+                Ok(mut welcome) => {
+                    welcome.engine_version = Some(crate::ENGINE_VERSION.into());
                     greeted.store(true, Ordering::Release);
                     answer(send, id, Ok(Response::Welcome(welcome))).await;
                 }

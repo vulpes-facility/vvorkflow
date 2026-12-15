@@ -37,6 +37,8 @@ export interface WorkbenchPageProps {
   projects: WelcomeProject[]
   /** The message of an engine that did not start, on the Welcome tab. */
   engineError?: string
+  /** The release reported by the active engine during hello. */
+  engineVersion?: string
   status?: { start?: StatusItem[]; end?: StatusItem[] }
   /** The open repositories of the Explorer. Without them, the view shows its empty state. */
   repositories?: ExplorerRepository[]

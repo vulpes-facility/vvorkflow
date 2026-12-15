@@ -207,7 +207,9 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
           id: 'engine',
           label: currentEngineName(engineList.data),
           icon: engineList.data?.current ? Server : Laptop,
-          description: 'the engine of the app',
+          description: props.engineVersion
+            ? 'Engine v' + props.engineVersion
+            : 'the engine of the app',
           onClick: () => runCommand('engines'),
         },
       ]
@@ -1167,6 +1169,7 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
                 />
                 {engines && (
                   <EnginesDialog
+                    version={props.engineVersion}
                     open={enginesOpen}
                     onOpenChange={setEnginesOpen}
                     source={engines}

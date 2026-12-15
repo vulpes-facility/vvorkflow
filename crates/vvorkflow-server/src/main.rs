@@ -26,7 +26,12 @@ fn main() -> ExitCode {
 
 fn run() -> Result<(), String> {
     let mut args = std::env::args_os().skip(1);
-    if args.next().as_deref() == Some(std::ffi::OsStr::new("msg")) {
+    let command = args.next();
+    if command.as_deref() == Some(std::ffi::OsStr::new("--version")) {
+        println!("vvorkflow-server {}", vvorkflow_server::ENGINE_VERSION);
+        return Ok(());
+    }
+    if command.as_deref() == Some(std::ffi::OsStr::new("msg")) {
         return tokio::runtime::Builder::new_current_thread()
             .enable_all()
             .build()

@@ -213,6 +213,9 @@ pub struct Hello {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct Welcome {
+    /// The serving process reports its release. Earlier engines omit this field.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub engine_version: Option<String>,
     pub protocol: u32,
     /// The absolute path of the projects root.
     pub root: String,

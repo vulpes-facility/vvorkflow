@@ -1741,6 +1741,23 @@ export const protocol = z.object({
     .describe('A shell that the engine can start in a terminal session.'),
   welcome: z
     .object({
+      engineVersion: z
+        .union([
+          z
+            .string()
+            .describe(
+              'The serving process reports its release. Earlier engines omit this field.',
+            ),
+          z
+            .null()
+            .describe(
+              'The serving process reports its release. Earlier engines omit this field.',
+            ),
+        ])
+        .describe(
+          'The serving process reports its release. Earlier engines omit this field.',
+        )
+        .optional(),
       protocol: z.number().int().gte(0),
       root: z.string().describe('The absolute path of the projects root.'),
     })

@@ -196,7 +196,7 @@ export const NewProjectErrorReflow320: Story = {
 export const Engines: Story = {
   render: function Render(args) {
     const [engines] = useState(() => sampleEngines())
-    return <SampleWorkbench {...args} engines={engines} />
+    return <SampleWorkbench {...args} engines={engines} engineVersion="0.8.0" />
   },
 }
 

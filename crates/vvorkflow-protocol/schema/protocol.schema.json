@@ -2840,6 +2840,13 @@
       "description": "The answer to [`Hello`] when the engine speaks the protocol of the client.",
       "type": "object",
       "properties": {
+        "engineVersion": {
+          "description": "The serving process reports its release. Earlier engines omit this field.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "protocol": {
           "type": "integer",
           "format": "uint32",
