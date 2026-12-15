@@ -6,7 +6,7 @@ Its front end and its Rust engine are separate, so the app works with the engine
 ## Status
 
 The desktop app has its design tokens, its window shell, the Welcome tab, the terminal tabs on the sessions of the engine, an Explorer that reads real folders and their git status with a menu for their entries, the file tabs with the code editor, the diff, the Markdown preview, and the media viewer, which read again when a file changes, and a connection manager for the local engine and the remote engines.\
-The design follows the [core values](docs/core-values.md), [`docs/architecture.md`](docs/architecture.md), and [`docs/conventions/design.md`](docs/conventions/design.md).
+The design follows the [core values](docs/core-values.md), the [architecture](docs/architecture.md), the [roadmap](docs/roadmap.md), and [`docs/conventions/design.md`](docs/conventions/design.md).
 
 ## Requirements
 
@@ -237,7 +237,7 @@ On the receiving side, reply only if needed, before acknowledging the message.
 Use the same key for retries of the same send.
 If `ack` reports more pending messages, read the inbox again.
 The inbox ends with the receiving run. The separate [Mail view](#read-agent-mail) keeps recent deliveries.
-See [Workspace mail](docs/architecture.md#workspace-mail) for limits and delivery rules.
+See [Workspace mail](docs/architecture/mail.md#workspace-mail) for limits and delivery rules.
 
 ## Resume work
 
@@ -289,7 +289,7 @@ Each recipient retains previously delivered mail until acknowledgment or exit.
 
 ## Remote engine
 
-The engine can run headless on a remote machine with [remote access](docs/architecture.md#remote-access) enabled.\
+The engine can run headless on a remote machine with [remote access](docs/architecture/peers.md#remote-access) enabled.\
 The app and the remote engine MUST use the same protocol version (currently 11).\
 When you update from protocol 10 or earlier, rebuild the remote engine from the same release as the app.
 

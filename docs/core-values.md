@@ -89,7 +89,7 @@ The owner confirmed these decisions on 2026-11-09.
 - **Remote connection:** The owner controls network access with the host firewall, router and private network.\
   We recommend a WireGuard network such as Tailscale.\
   The app MUST NOT require a specific VPN or manage SSH, firewall rules or router ports.\
-  The engine MUST authenticate devices and enforce their permissions for [direct connections](architecture.md#direct-remote-access-m31).
+  The engine MUST authenticate devices and enforce their permissions for [direct connections](architecture/peers.md#direct-remote-access-m31).
 - **Terminal privileges:** A shell runs with the user and groups of the engine process.\
   The user handles elevated commands in the terminal.\
   The engine MUST NOT run `sudo` on the user's behalf or store administrator passwords.

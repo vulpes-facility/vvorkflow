@@ -10,7 +10,18 @@ The desktop app has its design tokens, its window shell, the Welcome tab, the te
 
 - `README.md` - The requirements, the start steps, the tasks, the folder layout, the generator commands, and the branch strategy.
 - `docs/core-values.md` - The quality bar, the purpose, the core values in priority order, and the decisions that the owner confirmed.
-- `docs/architecture.md` - The parts, the transports, the protocol envelope, the projects root, the workspaces with their tabs, the engine process and the engines of two versions, the terminal sessions, the files, the remote access, the tools with the layers of the settings, the memory limits, the security rules, and the roadmap.
+- `docs/architecture.md` - The parts of the app and the index of the architecture documents.
+- `docs/roadmap.md` - The current work, acceptance checks and status of each milestone.
+- `docs/architecture/protocol.md` - The IPC and network transports, request envelope, events and limits.
+- `docs/architecture/workspaces.md` - The projects root, workspace files, tabs, backups and terminal ownership.
+- `docs/architecture/engine.md` - Process startup, shutdown and the handover between engine versions.
+- `docs/architecture/terminals.md` - Sessions, profiles, terminal screens, input, output and session shutdown.
+- `docs/architecture/mail.md` - Agent registration, notification hooks and message delivery on one or more engines.
+- `docs/architecture/files.md` - File paths, text, byte ranges, changes, directory entries and external apps.
+- `docs/architecture/peers.md` - Connections between devices, pairing, trust, permissions and remote access.
+- `docs/architecture/tools.md` - Search, source control, file navigation, editor navigation and Git review.
+- `docs/architecture/workbench.md` - Commands, input, menus, the palette, Agents, Mail, Settings and the browser.
+- `docs/architecture/limits.md` - Memory limits and security rules for the app and the engine.
 - `docs/conventions/agent-instructions.md` - The rules for `CLAUDE.md`, `AGENTS.md`, `docs/conventions/`, and the format of each index.
 - `docs/conventions/writing.md` - How to write the documents: English, ASD-STE100, BCP 14 keywords, and Semantic Line Breaks.
 - `docs/conventions/git.md` - Git Flow, branch names, signed Conventional Commits, and release merges.

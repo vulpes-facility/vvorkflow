@@ -1,0 +1,132 @@
+# Search and Git
+
+[Architecture](../architecture.md) / [Roadmap](../roadmap.md)
+
+## Search
+
+1. The Search view of the side bar finds a text in the files of each open worktree, with the request `search.text`.\
+   Its params are `{worktree, query, matchCase, wholeWord, regex, folder, include, exclude, includeIgnored}`, and its answer is `{matches, truncated}`.\
+   Each match has `{path, version, line, column, preview, start, length}`: the line from 1, the column of the match in the line from 0, and the match in `preview`, a part of the line of at most 200 characters on each side of the match.\
+   Each column, start, and length counts UTF-16 code units, as the web UI does.
+2. The query has 1 to 1,000 characters.\
+   As a regular expression, it uses the syntax of the Rust crate `regex`, which takes linear time, so no query can stop the engine.\
+   A query that is not a valid expression is refused (`invalidArgument`), with the reason.\
+   Shift+Enter inserts a newline.
+   The matcher uses LF for a line break, including CRLF in a file.
+   A match MAY span lines.
+3. The files of a worktree of git are those that `git ls-files --cached --others --exclude-standard` lists, so the folders that git ignores are left out.\
+   **Include Git-ignored files** removes `--exclude-standard`.
+   The folder is a relative path.
+   The include and exclude fields take comma-separated globs, such as `**/*.{ts,tsx}`.
+   A name without a slash matches at any depth.
+   Exclusions take priority.
+   The files of a plain folder are each file of the folder, with no `.git` entry.\
+   The engine reads each file through the handle of the root, follows no symbolic link, and reads only a regular file of at most 1 MiB.\
+   It leaves out a file that has a NUL byte in its first 8 KiB, and it decodes the rest as UTF-8, with a replacement for each byte that is not.
+4. The engine stops at 2,000 matches or after 20,000 files, and then sets `truncated`.
+5. The web UI searches the open worktrees one after the other, and shows the matches in a tree, by worktree and by file.\
+   A new search makes the answers of the last one stale.\
+   A match opens its file in a tab, with the match selected.
+
+6. Replace All requires a complete result set, an explicit confirmation and the file version from the search.
+   Each `search.replace` request replaces the nonempty matches in one file.
+   Regex replacements accept capture references such as `$1`.
+   Each file is a separate write.
+   A failure leaves successful writes in place and the app reports the skipped files.
+
+## Source Control
+
+On Windows, Git commands that the engine starts MUST NOT open a console window.\
+This includes folder and worktree discovery, status after a file change, history, comparisons, and index changes.\
+The engine starts Git through one command builder because the detached engine has no console to share.\
+Status checks MUST skip optional index writes so that a check does not trigger another worktree refresh.\
+The engine MUST keep the input, output, and errors of these commands.\
+This rule does not apply to a terminal session or to **Open in external terminal**.\
+The console setting does not change device access or the behavior on macOS and Linux.
+
+The Source Control view reads `git.state` for one open worktree.
+The response includes the current branch, HEAD and the index and working tree status of each changed path.
+The branch name is read-only.
+Selecting a worktree changes only the worktree that the view shows.
+Use an external Git client such as GitHub Desktop or the Git CLI to create or switch branches.
+When the worktree watch reports a change to HEAD, the view reads the current branch again.
+The engine uses literal paths for file operations.
+Selecting a path opens a read-only editor tab scoped to the workspace, worktree, path and comparison.
+The tab uses `git.snapshot` to read the index or a version from a commit.
+It also uses `git.show` for HEAD and `file.read` for the saved working file.
+For an addition or deletion the missing side is empty.
+When both texts are the same, `git.patch` can show metadata changes.
+A file button opens the editable tab independently of the comparison.
+
+The same view shows up to 40 commits reachable from HEAD with `git.history`.
+Graph mode also includes local branches and remote tracking branches in topological order.
+Select a commit as the comparison base and expand a second commit to see the paths that differ.
+These actions MUST NOT change branches or contact a remote.
+Expanding one commit reads up to 2,000 paths with `git.commitFiles`.
+A merge compares with its first parent.
+A root commit compares with an empty tree.
+A review tab stores only its identity in the workspace and can reopen even if the file no longer exists on disk.
+
+For a modified regular text file, **Select lines** shows the saved patch.
+A user MAY select a hunk or individual additions and deletions.
+Only **Stage selected lines** or **Unstage selected lines** changes the index.
+The engine MUST regenerate the patch, check its revision against the reviewed patch and Git status, and accept only row numbers in that patch.
+The selector supports up to 5,000 patch lines.
+The working file stays intact.
+
+A whole-file `git.update` request MUST specify the action and the revision of the Git status that the user saw.
+The engine checks the revision again before the action.
+This check includes the staged object IDs.
+It does not cover the contents of unstaged files or lock out external Git processes.
+The engine accepts only `stage`, `unstage` and `commit` as actions of `git.update`.
+The view requires confirmation for a commit.
+A commit takes only staged changes.
+An external branch switch invalidates the previous revision even when both branches point to the same commit.
+
+The editor requests `git.blame` after a change to the current line, document, tab visibility or watched Git data.
+It waits 220 ms after the last event and drops stale responses.
+The engine uses the unsaved text when supplied.
+Otherwise it checks the saved file version before it runs Git.
+Select the line note to read its commit, the history of the original line at that commit or revisions of the current file path.
+The gutter marks additions, changes and deletions in the live text against HEAD.
+Click a mark to inspect the comparison.
+The line note belongs to the editor view and never enters the document.
+
+## Editor navigation
+
+**Go to line** opens the line input of the current text editor.
+**Go back** returns to a previous editor position in the same workspace.
+The app keeps up to 100 locations in memory and skips worktrees that have closed.
+Changing workspaces resets the list.
+Both commands appear in the command palette and support custom shortcuts.
+
+## File navigation, search and source control
+
+- Quick Open MUST list files of the current workspace on `mod+P`.
+  It MUST filter by file name or relative path and show the worktree for ambiguous names.
+  The command palette keeps `mod+Shift+P`.
+- Search MUST accept include and exclude globs, a folder scope, an option to search ignored files and multiline queries.
+  Replace All MUST require confirmation and check the version of each file.
+  It MUST leave unsaved edits and changed files alone and report partial results.
+- Source Control MUST separate staged and unstaged files per worktree.
+  The user can stage, unstage, inspect changes and commit the index.
+  Source Control MUST NOT create or switch branches.
+  The editor MUST show the author, date, commit and branch context of the current line on cursor, document and Git changes.
+  A commit records no original branch.
+  The UI MUST identify the current branch separately from branches that contain the commit.
+
+## Integrated Git review
+
+Source Control MUST be the single activity for changes, commits and history.
+It MUST use the same selected worktree for each section.
+The reference workflows are [VS Code change review](https://code.visualstudio.com/docs/sourcecontrol/staging-commits)
+and [GitLens history navigation](https://help.gitkraken.com/gitlens/gitlens-start-here/).
+
+- Selecting a change MUST open a comparison in the editor.
+  Staged changes compare HEAD with the index.
+  Other changes compare the index with the saved working file.
+  Opening the editable file is a separate action.
+- The user SHOULD be able to follow a line annotation to a commit, inspect its files and compare each file with its previous revision.
+  The interface MUST distinguish the current branch from the branches that contain a commit.
+- Looking at a change, changing the selection and refreshing a view MUST NOT stage, discard, commit or transmit changes.
+  A command that discards edits MUST require explicit confirmation.

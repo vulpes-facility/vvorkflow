@@ -1,0 +1,190 @@
+# File access
+
+[Architecture](../architecture.md) / [Roadmap](../roadmap.md)
+
+## Files
+
+```text
+open a file ──► file.read: the text and its version
+save ──► file.write with that version: the engine refuses when the file changed
+a change on the disk ──► event worktree.changed ──► the web UI reads again
+an image, a video ──► the app core reads the file in ranges for the web UI
+```
+
+| Method             | Params                                        | Result                   |
+| ------------------ | --------------------------------------------- | ------------------------ |
+| `file.read`        | `{worktree, path}`                            | `{text, version}`        |
+| `file.write`       | `{worktree, path, text, expected?}`           | `{version}`              |
+| `git.show`         | `{worktree, path}`                            | `{text, version}`        |
+| `file.readRange`   | `{worktree, path, offset, length, revision?}` | `{data, size, revision}` |
+| `directory.create` | `{worktree, path}`                            | `{}`                     |
+| `entry.copy`       | `{worktree, from, to}`                        | `{}`                     |
+| `entry.rename`     | `{worktree, from, to}`                        | `{}`                     |
+| `entry.delete`     | `{worktree, path}`                            | `{}`                     |
+| `entry.resolve`    | `{worktree, path}`                            | `{path, kind}`           |
+| `worktree.watch`   | `{worktree}`                                  | `{}`                     |
+| `worktree.unwatch` | `{worktree}`                                  | `{}`                     |
+
+M5 adds three error codes: `conflict`, the state is not the state that the client read; `notText`, the file is not text; and `tooLarge`, the file is larger than the limit of the request.
+
+### Paths
+
+1. The `worktree` of a request is the path of an open worktree on the machine of the engine, as `folder.open` answered it; a client never reads it as a path of its own machine.\
+   Each other path is a plain relative path in that worktree, as [`conventions/engine.md`](../conventions/engine.md) says, and it MUST NOT be empty.\
+   The engine does each request through the handle of the worktree, and never opens a path of the request as an absolute path.
+2. Each path and each name in the protocol is the exact name, as UTF-8.\
+   A listing leaves out a name that is not valid UTF-8, and `folder.open` refuses a folder whose path is not valid UTF-8 (`invalidArgument`).\
+   The engine never puts a replacement character in a name, so two entries never have one name in the protocol.
+3. The engine refuses each request of this section for the `.git` entry of a worktree and for each path in it (`permissionDenied`).\
+   The check is on the entries that the request reaches through its handles, and not only on its names:\
+   the engine refuses when the entry, or a folder above it in the worktree, is the same entry of the file system as `.git`.\
+   So a name in another letter case, a symbolic link, and another name of the file system for that folder, such as a short name on Windows, are refused too.
+4. On Windows, the engine refuses a name with a colon, which can name another stream of a file, and the name of a device (`invalidArgument`).
+5. A request reads and writes only a regular file, and lists, makes, renames, and deletes only files, folders, and symbolic links.\
+   The engine refuses each other kind, such as a pipe or a device (`invalidArgument`).
+
+### Text
+
+1. `file.read` answers the text of a file, and its version.\
+   The text is the bytes of the file as UTF-8, with nothing changed: the line endings and a byte order mark stay.\
+   The engine refuses a file that is not valid UTF-8 or that has a NUL byte (`notText`), a file of more than 4 MiB (`tooLarge`), and a path that does not exist (`notFound`).\
+   It stops to read at the limit, and does not read a larger file into memory first.
+2. The version is the SHA-256 of the bytes, as 64 lowercase hexadecimal characters.\
+   So a version tells the content, and not the time: a file that a program writes again with the same bytes keeps its version.
+3. `file.write` writes the text of a file.\
+   With `expected`, the engine opens the file, reads it through that handle, and writes through the same handle only when the version is `expected`.\
+   When it is not, or when the file is gone, the engine refuses with `conflict`, and changes nothing.\
+   With no `expected`, the engine makes a new file with an operation that fails when the name is there, also as a symbolic link with no target, and then answers `conflict`.\
+   The text has at most 4 MiB (`tooLarge`); the engine checks this, and each other rule, before it changes the file.
+4. The engine writes into the file that is there: it does not put a new file in its place.\
+   So the file keeps its mode and its owner, and a program that watches it sees a change and not a new file.\
+   It writes all the bytes, sets the length, and syncs the file to the disk before it answers.\
+   The engine does one write of this section at a time, so two requests cannot both pass the check of one file.
+5. The engine refuses to write a file that has more than one name (a hard link), because its other name can be outside the worktree (`permissionDenied`).\
+   It reads such a file.
+6. Known limits: between the check of the version and the write, a program that is not the engine can change the file, and that change is lost;\
+   and an error or a stop of the machine in the middle of a write can leave a part of the text.\
+   So the web UI keeps the unsaved text until a write answers with its version.
+7. The engine has no write that skips the check.\
+   The web UI keeps, for each open file, the version of the text that its edits started from, and a save sends that version as `expected`.\
+   A later read does not change that version while the file has unsaved edits.\
+   After a `conflict`, the web UI asks the user: to write over the file, it reads the file again and writes with the new version; to take the file of the disk, it drops the edits.\
+   An answer to a save is about the text of that request: the edits that the user made after it stay unsaved.
+8. A save with no edit writes the bytes that the engine read: the web UI keeps the line endings and a byte order mark of the text.
+9. From M5, a message to the engine has at most 32 MiB, because the JSON of a text of 4 MiB can have 24 MiB.\
+   Each reader of a connection takes a message of that size.
+10. `git.show` answers the text of a file in the commit `HEAD` of its worktree, and its version, for the diff.\
+    It has the limits and the errors of `file.read`.\
+    A file that is not in that commit, and a repository with no commit, answer `notFound`: the diff then shows each line as new.\
+    Each other error, such as `notText`, shows as an error in the place of the diff, and never as an empty text.
+
+### Ranges
+
+1. `file.readRange` answers a part of a regular file: the bytes from `offset`, at most `length` of them, in Base64 (RFC 4648, with padding), the size of the file, and a revision.\
+   `offset` and `size` are whole numbers of at most 2^53 − 1, and `length` is from 0 to 1,048,576.\
+   An offset at the size answers no bytes, an offset after it is refused (`invalidArgument`), and a part that goes over the end is cut at the end.\
+   It reads a file of each size.
+2. The revision is an opaque text that changes when the file is another file, has another size, or has another time of change.\
+   It is not a hash, so the first part of a large file comes at once.\
+   The engine gets the size, the revision, and the bytes through one open handle of the file, and checks the revision before and after the read.\
+   A request with a `revision` that is not the revision of the file, before or after the read, answers `conflict`.\
+   Known limit: a write that keeps the size and the time of change is not seen.
+3. The web UI gets an image, a video, or a sound from a URL of the app core, in a scheme of its own (`vvfile`).\
+   The URL names the worktree, the path, and the revision, which the web UI reads first with a `file.readRange` of length 0.\
+   So a URL is one state of one file: the app core gives the revision with each request, and a file that changed ends the load with an error, and never joins the parts of two files.\
+   After a change, the web UI makes a new URL.
+4. The app core answers only a read request for such a URL, only with `file.readRange`, and off the thread of the web UI.\
+   For a request with a range, it answers 206 with at most 1 MiB from the start of that range, and with `Content-Range`, `Accept-Ranges`, and the size, as the asset protocol of Tauri does; the web UI asks for the next part.\
+   For a range that is not in the file, it answers 416.\
+   For a request with no range, it answers the whole file when it has at most 64 MiB, and an error for a larger one.
+5. A file from this scheme is never a document and never active content.\
+   The app core answers with the media type of an image, a video, or a sound, from a list, by the name of the file; each other name gets `application/octet-stream` as an attachment.\
+   Each answer has `X-Content-Type-Options: nosniff` and a content security policy of its own with `sandbox` and `default-src 'none'`, so that a file that the webview shows as a document, such as an SVG image, runs no script and loads nothing.\
+   The web UI uses such a URL only in an image, a video, or a sound element: it does not go to one, and does not put one in a frame, an object, or an embed.\
+   The content security policy of the app lets the scheme in only for images and media, and lets in no object and no frame.\
+   A file of the scheme has no access to the IPC of Tauri.
+6. The policy of the app also lets in images from `https:`, for the remote images of a Markdown document; the preview decides for each document if it loads them.\
+   An image from `http:` stays blocked.
+7. M5 checks on WebKitGTK, WKWebView, and WebView2 that a video larger than one part starts and seeks from this scheme.\
+   On a webview that cannot do it, the app core gives the same answers from a listener on `127.0.0.1` with a random port and a random secret in each URL; the protocol of the engine stays the same.\
+   WebKitGTK plays no video from the scheme, also a video of one part, and shows its images: on Linux, the web UI gets each image, video, and sound from the listener, with the secret of the start of the app as the path of the URL, and the content security policy of Linux lets in `http://127.0.0.1:*` only for images and media.
+
+### Changes
+
+1. `worktree.watch` tells the engine that this connection watches an open worktree, and `worktree.unwatch` ends that; each one is safe to repeat.\
+   The app stops the watches for checkouts that leave the active workspace.\
+   The end of the connection ends its watches.\
+   The web UI watches a worktree before it reads it, so that no change is lost between the read and the watch, and watches again after `connection.closed`.
+2. The engine watches a worktree while a connection watches it, with one watch of the system for all its connections.\
+   It does not watch the folders that git ignores.\
+   It does not follow a symbolic link out of the worktree.
+3. The engine collects the changes of 100 ms, and sends each connection that watches the worktree the event `worktree.changed` with `{worktree, paths}`.\
+   `paths` holds at most 256 changed paths, relative to the worktree.\
+   `paths` is `null` when each path can be new: for more than 256 paths, when the system lost changes, when a folder was made, renamed, or deleted, when an ignore rule changed, and when the path of the worktree no longer leads to its handle.
+4. A connection has at most one event that waits for each worktree: the engine adds the new paths to it, up to the limit, and never waits for a client.
+5. The engine also watches the git data of the worktree, in the folders that git names: `HEAD`, the index, the references, and `packed-refs`, but not the objects.\
+   The engine watches the common Git directory for the first linked checkout and the `worktrees` directory for registrations, moves and removals.\
+   A change there sends `worktree.changed` with `paths` as `null`.\
+   This watch gives a client no way to read the git data.
+6. After an event, the web UI reads again: the folders of the Explorer that the paths are in, the open files and diffs among them, and, 300 ms after the last event, the git status.\
+   For `paths` as `null`, it reads again each folder that the Explorer shows, each open file and diff, the worktrees of the repository, and the git status.\
+   It does these reads a few at a time, in the limit of 16 open requests, and one read of a thing stands for all the events before it.
+7. An open file with no unsaved edits takes the new text.\
+   An open file with unsaved edits keeps them, and shows that the file changed on the disk.
+8. Known limit: the system can refuse a watch, for example at the limit of inotify watches on Linux, and a change in an ignored folder sends no event.\
+   So the web UI also reads all again when the window gets the focus, and reads an open file again when its tab shows.\
+   The engine writes a refused watch to its log.
+
+### Entries
+
+1. `directory.create` makes a folder, and `file.write` with no `expected` makes a file.\
+   Each one refuses a name that is there (`conflict`).
+2. `entry.rename` gives a file, a folder, or a symbolic link a new path in the same worktree.\
+   It uses an operation of the system that cannot write over an entry, and refuses a new path that is another entry (`conflict`), and a folder that moves into itself (`invalidArgument`).\
+   A change of only the letter case of a name works.\
+   A new path on another file system is refused (`failedPrecondition`); the engine does not copy and delete.
+3. `entry.delete` moves a file, a folder, or a symbolic link to the trash of the machine of the engine: the freedesktop trash on Linux, also with no desktop, the Trash on macOS, and the Recycle Bin on Windows.\
+   When the trash cannot take the entry, the engine refuses (`failedPrecondition`), and deletes nothing.\
+   It never deletes for good.
+4. A rename and a delete act on the entry itself: for a symbolic link, on the link and not on its target.\
+   No request renames or deletes the worktree itself.
+5. `entry.copy` copies a saved file or folder inside one worktree.
+   The engine MUST refuse links, special files, Git data, nested worktrees, and a destination inside the source folder.
+   It builds a temporary copy and publishes it with the same operation as a rename.
+   A destination that already exists MUST remain unchanged.
+6. Explorer keeps its copy selection while the view is mounted.
+   Pasting and dragging into a folder MUST ask for the destination name before changing files.
+   A move MUST stop if a source tab has unsaved edits.
+
+Status: `file.read`, `file.write`, and `git.show` are done (M5), in `crates/vvorkflow-engine/src/files.rs`, with the three error codes and the messages of 32 MiB.\
+The web UI opens a text file of the Explorer in a tab, saves it with `mod+S` from the version that its edits started from, asks after a `conflict`, asks before a tab with unsaved edits closes, and reads an open file again when the window gets the focus and when its tab shows (Text, rules 6 to 8, and Changes, rule 8).\
+Open changes in the menu of a file tab opens its diff with the text of `HEAD` (Text, rule 10), and Open preview opens the preview of a Markdown file, with its local images.\
+`file.readRange` and the scheme `vvfile` are done (Ranges, rules 1 to 6): an image, a video, or a sound of the Explorer opens in the media viewer.\
+`directory.create`, `entry.copy`, `entry.rename`, and `entry.delete` are done (Entries), in `crates/vvorkflow-engine/src/entries.rs`: the menu of a row of the Explorer makes a file or a folder, renames an entry, and moves it to the trash, after a question.\
+The watch is done (Changes): the engine watches in `crates/vvorkflow-engine/src/watch.rs`, the connection sends `worktree.changed`, and the web UI watches each worktree before its first read, in `apps/desktop/src/shared/api/worktrees.ts`, and reads again after each change, in `apps/desktop/src/pages/workbench/model/changes.ts`.\
+A link of the Markdown preview with the scheme `http`, `https`, or `mailto` opens outside the app, through the command `open_link` of the app core, which checks the link again (`apps/desktop/src-tauri/src/links.rs`); the web UI has no permission of the opener plugin.\
+The listener of rule 7 of Ranges is done for WebKitGTK, in `apps/desktop/src-tauri/src/media_listener.rs`, and the `app` job of CI checks an image, a video of one part, and a video of more than one part in the real app on Linux.\
+The `app-windows` job checks the same media from the scheme in the real app on Windows: WebView2 plays them, so Windows needs no listener.\
+The `app-macos` job checks a video of one part and a video of more than one part from the scheme on WKWebView, with the app core built with a page of the check in the place of the web UI (`apps/desktop/e2e-app/macos.test.ts`): WKWebView plays them, so macOS needs no listener.
+
+### External apps and file managers
+
+The [roadmap](../roadmap.md#roadmap) includes two actions in the Explorer menu for local worktrees (M10).
+
+1. **Open in default app** MUST open the selected file with the app that the operating system assigns to its file type.\
+   The action MUST use the file on disk and leave unsaved edits in the editor.
+2. **Reveal in Finder** on macOS, **Show in File Explorer** on Windows, and **Show in File Manager** on Linux MUST show the selected file or folder in its parent folder.\
+   If the file manager cannot select the entry, the action MUST open the parent folder.
+
+The app core MUST check that the entry belongs to an open local worktree before it asks the operating system to open or show it.\
+The Explorer MUST hide both actions for remote worktrees.
+
+The app core sends `entry.resolve` (protocol 6) to the local engine.\
+An empty path selects the worktree itself.\
+The engine resolves symbolic links through the handle of the worktree and checks that the root still names that folder.\
+It refuses remote requests, paths outside the worktree, and paths in the git data.\
+The operating system takes a path, so the time between the check and the operation has the same limit as a move to the trash ([Engine rules](../conventions/engine.md), rule 8).
+
+Status: done (M10).\
+The `open_external_entry` command in `apps/desktop/src-tauri/src/external_entry.rs` calls the system opener.\
+The web UI has no direct permission to start an external app.

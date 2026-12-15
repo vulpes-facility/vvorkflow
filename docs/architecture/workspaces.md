@@ -1,0 +1,139 @@
+# Projects and workspaces
+
+[Architecture](../architecture.md) / [Roadmap](../roadmap.md)
+
+## Projects root
+
+1. The engine has one projects root: `~/vvorkflow`, or the folder in `VVORKFLOW_ROOT`.\
+   `VVORKFLOW_ROOT` MUST be an absolute path to a folder.\
+   An empty value is the same as no value.\
+   The path of the root MUST be UTF-8, because the protocol sends paths as text.
+2. At start, the engine checks the root, and stops with a message when it is not correct.\
+   It makes `~/vvorkflow` when that folder does not exist.
+3. A project is a folder directly in the root.\
+   A name that starts with `.`, or that is not UTF-8, is not a project.\
+   A symbolic link that leads out of the root is not a project, because the engine reads the root through a directory handle.
+4. `project.create` makes a project: a new, empty folder in the root, through the same handle.\
+   The engine refuses it when the path of the root no longer leads to that handle, because the answer gives the path of the project.\
+   Its name is one name that Linux, macOS, and Windows accept as a file name, and it does not start with `.`.\
+   The engine refuses a name that is in the root already, and does not change that folder.\
+   The engine does not run `git init`: the user does that in a terminal.
+5. Explorer groups the open worktrees of one repository by the hash of its common Git directory.\
+   The engine reads `git worktree list --porcelain -z` to find linked checkouts.\
+   It MUST check the real path and the repository before it opens a checkout.\
+   It MUST open registered checkouts inside the selected checkout, including `.claude/worktrees/<name>`, and in the managed folder.\
+   The default managed folder is `.worktrees` in the projects root.\
+   The user MAY select another local folder in Settings.\
+   The engine lists other paths as pending until the user selects and confirms a path in Explorer.\
+   The app keeps this approval for the engine, project and exact checkout path in app settings.\
+   Project and workspace settings MUST NOT grant approval.\
+   The engine MUST omit paths outside the remote projects root from both lists on a remote connection.\
+   A nested checkout has its own Explorer tree, search results and file events.\
+   Git stores registration data in `.git/worktrees`. The app MUST NOT open this directory as a checkout.
+6. The desktop app can also open other folders on its own computer, as in VS Code.\
+   A remote client can open only the projects in the root.
+
+Status: done (M3), with the methods `project.list` and `project.create`.\
+The Welcome tab shows the projects, or the message of a root that is not correct.\
+Its New project action asks for a name in a dialog, makes the project, and opens it.\
+The engine process stops on a root that is not correct, and the app shows its message.
+
+[`conventions/engine.md`](../conventions/engine.md) gives the rules that keep each request in these folders.
+
+## Workspaces
+
+```text
+open a workspace ──► its projects in the Explorer, its tabs back in the editor area
+open another one ──► its tabs take the place of the last tabs; the terminals continue in the engine
+```
+
+### Workspace
+
+1. A workspace is a group of projects, as a workspace of VS Code or a solution of Visual Studio ([Decisions](../core-values.md#decisions)).\
+   A project is a folder of the projects root, or another folder on the computer of the engine ([Projects root](#projects-root), rule 6), with the worktrees of its repository.
+2. A workspace file keeps the projects and the settings of a workspace.\
+   It is a JSON file with the extension `.vvorkflow-workspace`, which the user saves where they like, also in a repository, as a `.code-workspace` file of VS Code.\
+   The name of the workspace is the name of the file without the extension.\
+   A relative path is relative to the folder of the file.
+
+   ```json
+   {
+     "projects": [{ "path": "api" }, { "path": "/Users/me/code/web" }],
+     "settings": { "terminalProfile": "zsh" }
+   }
+   ```
+
+3. A project that the user opens alone is a workspace of one project, with no workspace file.\
+   Its name is the name of the project.
+4. The key of a workspace is the canonical path of its workspace file, or of the folder of its one project, on the computer of the engine.
+5. The window shows one workspace at a time: the current workspace.\
+   The Explorer, the Search view, New terminal, and Open in external terminal use the projects of the current workspace.
+6. Open project, Open folder, and Open workspace make the workspace that they open the current workspace, in place of the last one.\
+   Add project to workspace adds a project to the current workspace, and Remove from workspace takes one away; each one writes the workspace file.\
+   Before the first added project of a workspace of one project, the app asks where to save the new workspace file.
+7. At start, the current workspace is the last current workspace of the engine, or the workspace of the folder of the command line.\
+   The Welcome tab lists the recent workspaces of the engine, and the projects of the root.
+8. `workspace.open` takes the path of a workspace file or of a folder, and answers the key, the name, the projects as absolute paths, the settings, and the state of the workspace.\
+   `workspace.write` writes the projects and the settings to a workspace file, and `workspace.recent` lists the recent workspaces of the engine with their keys and their names.\
+   A remote client opens and writes only the workspace files in the projects root, and opens only the projects in it ([Remote engine](peers.md#remote-engine), rule 5).
+9. When a project of a workspace is gone, the workspace opens with its other projects, and the app shows the error for that project.
+
+### Tabs
+
+1. The Welcome tab and the Settings tab belong to no workspace: they stay when the current workspace changes.
+2. Each other tab belongs to the workspace that is current when the tab opens: a file tab with the text, the diff, the Markdown preview, or the media viewer, a terminal tab, and a browser tab.\
+   Only the tabs of the current workspace show.
+3. The engine keeps the state of each workspace: its tabs, their groups, their order, and the active tab of each group.\
+   It writes each state to `.vvorkflow/state/` in the projects root, in a file whose name is the SHA-256 of the key.\
+   The state is not in a project, so that a change of the tabs changes no file of a repository.\
+   The name `.vvorkflow` starts with `.`, so it is not a project ([Projects root](#projects-root), rule 3).
+4. The state saved by `workspace.saveState` has a 16 MiB limit, including the key and JSON overhead.\
+   A workspace file still has a 1 MiB limit.
+5. When a workspace becomes current, the window restores its groups, tab order, active tabs and split sizes.\
+   It waits for the list of live sessions before it restores terminal tabs.\
+   A tab with no live session or a missing file without a draft does not come back.
+6. Closing a file tab with edits MUST ask whether to save, discard or cancel.\
+   Switching workspaces and closing the window MUST keep the edits in a [workspace backup](#workspace-backups).
+
+### Workspace backups
+
+The window starts a backup 750 ms after the first change.\
+It waits for the last write before switching workspaces, closing the window, changing engines or installing an update.\
+If an edit arrives during a write, the window writes the new state before it leaves.\
+If the engine refuses a write, the window MUST stay open with the edits and show the error.\
+An unexpected exit can lose changes since the last successful write.
+
+The engine keeps one JSON file per workspace in `.vvorkflow/state/` under the projects root.\
+It writes a new file and replaces the old file by rename.\
+The file contains plain text, including drafts, and only its owner has access on Unix.\
+Two clients that edit the same workspace share the backup and the last write wins.
+
+A file or diff tab records its selection and scroll position.\
+A draft also records the edited text and the version of the original file.\
+The app keeps the undo and redo history of a draft when its serialized length is below 262144 UTF-16 code units.\
+If the original changes, the editor MUST keep the draft and check its original version on Save.\
+If the worktree is unavailable, the app retains the draft until that worktree opens again.\
+The Explorer keeps the expanded folders.\
+Search keeps the query and options and reads new results only from the worktrees in this workspace.
+
+Removing a project asks about its edited files and lets the user end its terminals or keep them running.\
+The Welcome tab lists the terminals that the user kept.\
+A failed terminal close shows the error and leaves the tab available.
+
+### Terminals of a workspace
+
+1. A session belongs to the workspace in which the user starts it.\
+   `session.create` takes the key of the current workspace, and `session.list` answers the key of each session.\
+   Both fields have been optional since protocol 5, as rule 6 of [Engine versions](engine.md#engine-versions) allows.
+2. When a workspace becomes current, each of its sessions has a tab.\
+   The close of a terminal tab ends its session, after a question with two choices, End terminal and Cancel; the close of the window and a change of the workspace close no session ([Decisions](../core-values.md#decisions)).\
+   A tab and its session are one: when the shell of a session ends, its tab closes with no question, and the session leaves the command palette and the list of terminals of the Welcome tab.\
+   The command palette has Show terminal for each session of the current workspace that has no tab.\
+   When the user adds a project and saves a workspace file, the new workspace also restores the sessions named in its saved tabs.
+3. A session with no key, such as a session of an engine of protocol 4, shows in the current workspace when a project of that workspace holds the folder of the session.\
+   A session with no key and no such project shows in the list of terminals of the Welcome tab, which shows it in the current workspace.
+
+Status: done (M9).\
+The engine part is in `crates/vvorkflow-engine/src/workspaces.rs`: the requests `workspace.open`, `workspace.write`, `workspace.recent`, and `workspace.saveState`, the state in `.vvorkflow/state/`, and the key of the workspace of each session.\
+The web UI part is in `apps/desktop/src/pages/workbench/api/engine-workspace.ts` and `apps/desktop/src/pages/workbench/model/workspace-tabs.ts`: the dialogs of Open workspace and Add project to workspace are dialogs of the computer of the app, so they pick the paths of a remote engine only when the two computers have the same paths.\
+The `app` and `app-windows` jobs of CI check in the real app on Linux and Windows that a file tab and a terminal tab of a workspace come back when the app starts again, with the screen of the session.

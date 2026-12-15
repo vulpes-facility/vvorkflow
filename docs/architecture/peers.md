@@ -1,0 +1,148 @@
+# Engine connections
+
+[Architecture](../architecture.md) / [Roadmap](../roadmap.md)
+
+## Remote access
+
+A headless engine on a remote machine is the same process, `vvorkflow-server`, with remote access on.\
+The [owner](../core-values.md#decisions) controls network access.\
+The owner can select [direct access](#direct-remote-access-m31) with a device certificate.\
+For an existing token connection, the owner provides secure forwarding between the computers, for example through SSH.\
+The app does not start or manage a tunnel.
+
+```text
+app core ──WSS with mutual TLS──► engine on a selected network interface
+app core ──WebSocket──► 127.0.0.1:7878 ══secure forwarding══► 127.0.0.1:7878 of the remote machine ──► engine
+```
+
+### Remote engine
+
+1. Remote access is off by default.\
+   The loopback listener is on when the environment variable `VVORKFLOW_REMOTE_PORT` has a port from 1024 to 65535.\
+   The engine then listens on `127.0.0.1` at that port, in addition to its local endpoint.\
+   The direct listener has a separate setting.
+2. The loopback listener needs the token in the environment variable `VVORKFLOW_TOKEN`: 32 to 256 characters, each a letter, a digit, `-`, or `_`.\
+   For example, `openssl rand -base64 32 | tr '+/' '-_' | tr -d '='` makes one.\
+   When the port is not correct, or when the token is missing or not correct, the engine writes the message to stderr and stops with exit code 1.\
+   Without the port, the engine does not read the token, and it never writes the token to its log.
+3. An app client on the loopback listener sends the token in the WebSocket handshake, in the header `Authorization: Bearer <token>`.\
+   The engine compares it in constant time.\
+   When the header is missing or the token is different, the engine refuses the handshake with the HTTP status 401.\
+   No app request, including `hello` or `shutdown`, can run before the check.\
+   The separate [mail path](mail.md#mail-between-engines) uses mutual authentication and accepts no app requests.
+4. A remote client has the limits of a local client ([Engine process](engine.md#engine-process), rule 7), and the 32 clients are the clients of all listeners.
+5. A remote client can open and reach only the folders in the projects root, also after a symbolic link (`permissionDenied`).\
+   A local client can open each folder of its computer, as in VS Code.
+6. With remote access on, the engine does not stop when no client is connected, because no app can start an engine on another machine: only `shutdown` stops it.
+
+### Connection manager
+
+1. The connection manager of the app lists the engines: the local engine, and each remote engine that the user added with a name, an address, and a device certificate or token.
+2. A direct address starts with `wss://` and contains an IP address and a port.\
+   A token connection uses a port on the loopback interface of the app computer: `127.0.0.1`, `[::1]`, or `localhost`, with the port.\
+   The app MUST check each saved address before it reads the token.\
+   The client MUST reject a non-loopback address before it opens a plain WebSocket.
+3. The app core keeps each token in the credential store of the system: the Keychain on macOS, the Credential Manager on Windows, and the Secret Service on Linux.\
+   The web UI sends a token once, when the user adds the engine, and never gets it back.
+4. The workbench shows one engine at a time.\
+   Pairing a device MUST keep the current workbench active.\
+   When the user confirms a switch, the app checks for unsaved work before it restarts on the selected engine.
+5. The app does not start, stop, or replace a remote engine.\
+   When the protocol version of a remote engine differs, the app shows the error, and the user updates the engine on that machine.
+6. The manager reads the local engine version and outgoing mail connections from the private local access endpoint when it opens or the user requests a refresh.\
+   The snapshot contains no credentials.\
+   A link is connected after authentication and the first roster exchange, even if the remote roster is empty.\
+   Older engines can omit the snapshot.\
+   The manager MUST distinguish missing status from a disconnected link.
+
+Status: done (M6): the remote engine in `crates/vvorkflow-server/src/remote.rs`, the remote client in `crates/vvorkflow-server/src/client.rs`, the engines and their tokens in `apps/desktop/src-tauri/src/engines.rs`, and the connection manager, which the engine in the status bar opens, in `apps/desktop/src/pages/workbench/ui/engines/`.\
+CI checks the credential store of macOS, Windows, and Linux with gnome-keyring (`apps/desktop/src-tauri/src/engines.rs`), and a remote engine through a real SSH tunnel to the `sshd` of a Linux runner (`crates/vvorkflow-server/tests/ssh_tunnel.rs`).\
+The `app` and `app-windows` jobs of CI check the connection manager in the real app on Linux and Windows: they add a remote engine with its token, pick it, and open its project and a terminal after the app starts again.
+
+### Direct remote access (M31)
+
+The owner SHOULD use a private WireGuard network such as Tailscale.\
+A LAN behind a router is also an option.\
+The owner controls routing, inbound firewall rules, NAT and IPv6 access.\
+vvorkflow MUST NOT open router ports, change firewall rules or require a specific network provider.
+
+1. Remote access MUST stay off by default.\
+   The owner MUST explicitly select a listen address and port for direct connections.\
+   The engine MUST NOT switch to a wildcard address if the selected interface disappears.
+2. The app and the mail client MUST support direct WebSocket connections with mutual TLS.\
+   The owner verifies the device identity once before granting access.\
+   A changed address MUST NOT change the trusted identity.\
+   A changed or revoked key MUST stop access until the owner approves a new key.\
+   Store private keys in the OS credential store or a protected key file on a headless host.
+3. The engine MUST enforce device permissions on each request.\
+   Separate mail, file reads, file writes, terminal control and administration.\
+   Mail access alone MUST NOT allow file access, shell input or engine shutdown.\
+   Terminal access can run commands with the OS user's permissions.\
+   Revocation MUST close active connections and reject new ones.
+4. Keep existing loopback connections during migration.\
+   A direct connection MUST NOT fall back to a plain WebSocket or send an old bearer token to a new address.\
+   Reconnect to the same engine without starting a replacement terminal or agent run.
+5. Test the workbench and mail on macOS and Windows with no SSH service.\
+   Cover unknown and revoked devices, a changed certificate, denied actions, network loss, terminal reattachment and mail retries.\
+   Keep the existing SSH test as a compatibility check for external forwarding.
+
+#### Desktop access and pairing
+
+The desktop starts with external access off.\
+Only the local native client uses the private `/access/v1` endpoint to configure its engine.\
+The engine MUST bind the selected address before saving it in `listener.json` beside the app settings.\
+If it cannot restore that address, local work MUST remain available.\
+An explicit headless listener remains under the control of its operator.\
+Disabling the listener closes incoming connections, cancels pairing and restores the idle policy.\
+It MUST NOT end terminal sessions.
+
+The owner opens a two-minute window for one incoming [pairing request](../../README.md#pair-two-computers).\
+A pairing socket has a separate prefix and MUST NOT carry workbench or mail requests.\
+Both devices exchange public certificates and prove possession with mutual TLS 1.3.\
+The temporary pins only apply to this socket.\
+A separate [TLS exporter](https://www.rfc-editor.org/rfc/rfc8446.html#section-7.5) binds the comparison to this connection.\
+The initiator commits to a random nonce before the receiver supplies its nonce.\
+Each side calculates the same eight digits locally.\
+Both owners MUST compare and confirm the digits within 90 seconds.\
+Only the receiving computer selects permissions, with mail alone selected initially.\
+Before committing the grant the receiver checks that the initiator is still connected and confirmed.\
+The initiating app saves the pinned engine after the receiver acknowledges the grant.
+
+#### How the engine checks permissions
+
+The [setup guide](../../README.md#connect-directly-with-device-certificates) shows how to exchange public certificates.\
+For manual setup, `VVORKFLOW_DIRECT_ADDR` selects the listener.\
+The app stores the expected engine certificate in the OS credential store.\
+The local app and daemon share a device identity per OS account.\
+Windows stores it in Credential Manager.\
+macOS and Linux use a private device file in a user-only folder.
+
+During TLS 1.3 setup, each side MUST validate the certificate chain and match the exact peer certificate before it sends WebSocket messages.\
+The address selects the route.\
+The certificate identifies the device.\
+The listener loads the device grants from `trusted.json` and watches its folder for replacements.\
+Each active connection has a reference to its grant.\
+Removing a grant or changing its permissions closes the affected connections.\
+An invalid trust file disables incoming direct access.
+
+The authenticated device is the principal for direct requests.\
+The engine checks the WebSocket path first.\
+The peer mail path requires `mail`.\
+A device with only that permission cannot open the workbench.\
+The agent CLI uses a separate local endpoint and session credentials.\
+The engine MUST NOT accept CLI requests over a direct WebSocket.
+
+For workbench requests, [the permission map](../../crates/vvorkflow-server/src/direct/permissions.rs) matches every Rust `Request` variant before dispatch.\
+The JSON file lists grants, with no expressions or shell command rules.\
+A new request variant MUST specify its required permission.\
+For example, `file.write` requires `files.write`, `session.write` requires `terminal`, and `mail.read` and `shutdown` require `admin`.\
+The permissions do not imply one another.\
+The OS checks file access by a shell under the engine user's account.\
+A terminal can use all privileges of that account, including local services.\
+The user handles elevation in the terminal.
+
+Status: testing.\
+The direct client tests cover authentication, permissions, revocation and reattachment to the original terminal.\
+The mail tests use two real shells and retry a delivery over a new connection.\
+The macOS and Windows CI jobs run both tests without an SSH server.\
+A live check between a Mac and a Windows PC remains open.
