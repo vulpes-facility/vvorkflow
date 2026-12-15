@@ -21,14 +21,9 @@ export function LanguageSettings({
     .replace(/^\*?\./, '')
   const valid = /^[a-z0-9_+-]+(\.[a-z0-9_+-]+)*$/.test(ext)
   return (
-    <fieldset className="grid gap-2">
-      <legend className="font-medium">File associations</legend>
-      <p className="text-xs text-muted-foreground">
-        Choose a language for an extension. A tab’s manual selection takes
-        priority.
-      </p>
+    <>
       <form
-        className="flex flex-wrap items-center gap-2"
+        className="grid grid-cols-[minmax(0,2fr)_minmax(0,3fr)_auto] items-center gap-2"
         onSubmit={(event) => {
           event.preventDefault()
           if (valid) {
@@ -39,7 +34,7 @@ export function LanguageSettings({
       >
         <input
           className={control}
-          placeholder=".example"
+          placeholder=".ext"
           maxLength={64}
           aria-label="File extension"
           value={suffix}
@@ -47,12 +42,21 @@ export function LanguageSettings({
         />
         <ChoiceButton
           label="Associated language"
+          className="w-full"
           options={languageChoices}
           value={language}
           choose={pick}
         />
-        <Button size="sm" variant="outline" disabled={!valid} type="submit">
-          {Object.hasOwn(rules, ext) ? 'Update' : 'Add association'}
+        <Button
+          size="sm"
+          variant="outline"
+          aria-label={
+            Object.hasOwn(rules, ext) ? 'Update association' : 'Add association'
+          }
+          disabled={!valid}
+          type="submit"
+        >
+          {Object.hasOwn(rules, ext) ? 'Update' : 'Add'}
         </Button>
       </form>
       {suffix && !valid && (
@@ -60,8 +64,8 @@ export function LanguageSettings({
       )}
       {Object.entries(rules).map(([key, name]) => (
         <div key={key} className="flex items-center gap-3 text-ui">
-          <code>.{key}</code>
-          <span className="flex-1">{name}</span>
+          <code className="min-w-0 wrap-anywhere">.{key}</code>
+          <span className="min-w-0 flex-1 wrap-anywhere">{name}</span>
           <Button
             size="sm"
             variant="outline"
@@ -76,6 +80,6 @@ export function LanguageSettings({
           </Button>
         </div>
       ))}
-    </fieldset>
+    </>
   )
 }

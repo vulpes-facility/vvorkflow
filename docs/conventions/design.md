@@ -111,6 +111,17 @@ The shell follows value 5 of the [core values](../core-values.md).
    An error shows as a warning icon, with its message in a tooltip on hover and on keyboard focus, and in an alert for assistive technology.\
    The owner asked for this rule on 2026-11-09.
 
+## Settings
+
+1. The Settings tab groups controls by category.\
+   A wide tab shows the categories on the left.\
+   A narrow tab uses the command palette to select a category and puts each control below its label when space is limited.
+2. Search covers all categories that have controls in the current window.\
+   A change of category clears the search.\
+   A search or a change of category MUST preserve unfinished input.
+3. The terminal profile has a row for each available layer.\
+   If the workspace or a project has no available profile of its own, its row shows which profile a new terminal will use and where it comes from.
+
 ## Explorer
 
 The Explorer follows value 4 of the [core values](../core-values.md).

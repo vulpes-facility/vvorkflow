@@ -210,7 +210,7 @@ for (const id of screens) {
       )
     }
 
-    if (id.startsWith('screens-workbench--settings-tab')) {
+    if (id.startsWith('screens-workbench--settings-')) {
       await page.getByRole('button', { name: 'Settings' }).click()
       await page.getByRole('heading', { name: 'Settings' }).waitFor()
     }

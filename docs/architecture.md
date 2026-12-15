@@ -898,19 +898,24 @@ The engine MUST check the worktree boundary and the expected file revision indep
    The file is there only when the project has a setting.\
    The web UI reads and writes it with `file.read` and `file.write`.
 5. The Settings tab is a tab of the editor area, which `mod+,` and the Settings button of the activity bar open.\
-   Each setting has a name, a description, and one control, for each layer that it allows: the app, the current workspace, and each project of the current workspace.
+   The tab groups settings by category and lets the user [search across categories](conventions/design.md#settings).\
+   Each setting has a name, a description, and controls for the layers that it supports.
 6. Each setting allows these layers, and has this default:
 
    | Setting                             | Layers                  | Default                                                                           |
    | ----------------------------------- | ----------------------- | --------------------------------------------------------------------------------- |
    | Color theme: System, Light, or Dark | App                     | System                                                                            |
+   | File associations                   | App                     | Built-in language detection                                                       |
    | Screen reader mode of the terminals | App                     | Off                                                                               |
    | Terminal profile                    | App, workspace, project | The default profile of the engine ([Profiles](#profiles))                         |
    | External terminal                   | App                     | The default app of the operating system ([External terminal](#external-terminal)) |
+   | Git worktrees                       | App                     | `.worktrees` in the projects root, with no saved approvals                         |
+   | Keyboard shortcuts                  | App                     | Built-in shortcuts for the platform                                               |
 
    A change applies at once, and stays after a new start.
 
-7. A new terminal takes the terminal profile of the project of its folder, then that of the current workspace, then that of the app, and then the default profile of the engine.
+7. Unless the user selects a profile when opening a terminal, the app checks the project of the folder, the current workspace, and the app in that order.\
+   The terminal uses the first profile that the engine has, or the default profile of the engine if none is available.
 
 Status: the app settings are done (M7), and the workspace and the project layers (M9), in `apps/desktop/src/pages/workbench/api/settings-layers.ts`.\
 The workspace layer has a control only for a workspace file; a workspace of one project has no workspace settings.\
