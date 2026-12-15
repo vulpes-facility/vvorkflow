@@ -200,3 +200,93 @@ fn workbench_history_is_scoped_bounded_and_independent_of_inbox_state() {
     assert_eq!(recent.messages.len(), 256);
     assert!(!recent.messages.contains(message));
 }
+
+#[test]
+fn codex_hooks_route_each_batch_once_and_rearm_only_after_drain() {
+    use codex::Event::*;
+    let mail = Mail::default();
+    let (_, sender, _) = mail.join("w".into(), Agent::Claude);
+    let (key, thread, turn) = (Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4());
+    let (id, access, owner) = mail
+        .register("w".into(), Agent::Codex, Some((key, thread)))
+        .unwrap();
+    let hook = |event| mail.codex(key, thread, turn, event);
+    let ack = |sent: Value| {
+        mail.call(
+            access,
+            Some(thread),
+            Command::Ack(serde_json::from_value(sent["id"].clone()).unwrap()),
+        )
+        .unwrap();
+    };
+    let ignored = |answer| assert!(matches!(answer, Answer::Once(Value::Null)));
+    ignored(mail.codex(Uuid::new_v4(), thread, turn, Start));
+    ignored(mail.codex(key, Uuid::new_v4(), turn, Start));
+    let Answer::Turn(mut first) = hook(Start) else {
+        panic!()
+    };
+    ignored(hook(Start));
+    ignored(hook(Rearm));
+    let one = data(&mail, sender, send(id, "one"));
+    first.try_recv().unwrap();
+    assert!(owner.borrow().via_hook);
+    let two = data(&mail, sender, send(id, "two"));
+    ack(one);
+    ignored(hook(Rearm));
+    ack(two);
+    let Answer::Turn(mut next) = hook(Rearm) else {
+        panic!()
+    };
+    data(&mail, sender, send(id, "three"));
+    next.try_recv().unwrap();
+    mail.call(access, Some(thread), Command::Inbox).unwrap();
+    ignored(hook(Finish));
+    assert!(
+        owner.borrow().via_hook,
+        "an opened batch must not queue again"
+    );
+    ignored(hook(Rearm));
+    ignored(hook(Start));
+}
+
+#[test]
+fn codex_unread_and_disconnected_turns_fall_back_to_the_owner() {
+    use codex::Event::*;
+    let mail = Mail::default();
+    let (_, sender, _) = mail.join("w".into(), Agent::Claude);
+    let (key, thread) = (Uuid::new_v4(), Uuid::new_v4());
+    let (id, access, mut owner) = mail
+        .register("w".into(), Agent::Codex, Some((key, thread)))
+        .unwrap();
+    let hook = |turn, event| mail.codex(key, thread, turn, event);
+    let first = Uuid::new_v4();
+    let Answer::Turn(mut wait) = hook(first, Start) else {
+        panic!()
+    };
+    data(&mail, sender, send(id, "last request"));
+    wait.try_recv().unwrap();
+    assert!(owner.borrow().via_hook);
+    hook(first, Finish);
+    let batch = *owner.borrow_and_update();
+    assert!(!batch.via_hook);
+    assert_eq!(batch.thread, Some(thread));
+    hook(first, Finish);
+    assert!(!owner.has_changed().unwrap());
+    mail.call(access, Some(thread), Command::Ack(batch.batch.unwrap()))
+        .unwrap();
+
+    let next = Uuid::new_v4();
+    let Answer::Turn(wait) = hook(next, Start) else {
+        panic!()
+    };
+    assert!(matches!(hook(first, Start), Answer::Once(_)));
+    hook(first, Finish);
+    assert!(matches!(hook(next, Start), Answer::Once(_)));
+    drop(wait);
+    data(&mail, sender, send(id, "hook closed"));
+    assert!(!owner.borrow().via_hook);
+    hook(next, Finish);
+    let late = Uuid::new_v4();
+    hook(late, Finish);
+    assert!(matches!(hook(late, Start), Answer::Once(_)));
+}

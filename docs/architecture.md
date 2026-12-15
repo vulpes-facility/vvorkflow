@@ -406,8 +406,17 @@ close tab (after a question) / end of the shell ──► the session ends
    The engine checks the key against the active terminal and gets the workspace from the terminal.\
    The hook returns only the public run ID and usage instructions.\
    The plugin uses no MCP server.
-8. Claude Code uses its plugin monitor and Codex uses `codex queue`.\
-   Their SessionEnd hooks remove the registration.\
+8. Claude Code uses its plugin monitor.\
+   In a new workspace terminal, the Codex plugin starts one asynchronous wait on `UserPromptSubmit`.\
+   The engine MUST match the terminal key and the Codex session ID, and keep the wait with its turn ID.\
+   The first new batch completes the wait with the fixed notice for the next model request.\
+   The `PostToolUse` hook checks the local shell output for the empty inbox result of `msg ack`.\
+   The engine MUST verify that the last acknowledgment emptied this inbox in the same turn before it accepts another wait.\
+   The CLI MUST NOT forward the prompt, command, output or assistant reply to the engine.\
+   `Stop` and `Interrupt` cancel the wait.\
+   If no wait is available, or if the turn ends before the agent opens the notified inbox, the registration process uses `codex queue`.\
+   An opened batch MUST NOT trigger a second notice when the turn ends.\
+   The `SessionEnd` hooks of Claude Code and Codex remove their registrations.\
    Antigravity passes its conversation ID to CLI commands and starts a background wait from the startup instructions.\
    The CLI tracks the exit of its hook's parent with a kernel event on macOS and Linux.\
    Closing the terminal always drops its registrations.\
