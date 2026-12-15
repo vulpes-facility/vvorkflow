@@ -78,6 +78,62 @@ To open only the web UI in a browser, run `pnpm --filter @vvorkflow/desktop dev:
   Click a mark beside a changed line to open the comparison with HEAD.
   Git does not record which branch the author used to make the commit.
 
+## Send messages between agents
+
+Open a new terminal for each agent in the same workspace on the same engine.
+Run one of these commands in each terminal.
+The matching program must be on the shell's PATH.
+
+```sh
+"$VVORKFLOW_CLI" msg run claude
+"$VVORKFLOW_CLI" msg run codex
+"$VVORKFLOW_CLI" msg run agy
+```
+
+PowerShell uses `& $env:VVORKFLOW_CLI msg run codex`.
+Starting a program directly leaves it out of the mailbox.
+The launcher prints the public ID of this run.
+Two instances of the same program have different IDs.
+
+- Claude Code loads a monitor plugin for the interactive session.
+- Codex uses the vvorkflow MCP tools.
+  The initial prompt asks it to call `list` once to subscribe the current thread.
+  A new thread needs a new launch.
+- Antigravity starts with a prompt to run `msg wait` as a background task.
+  The wait ends on the first pending batch.
+  After it handles and acknowledges the batch, the agent must start another wait.
+  If the command stops or the agent does not start it again, ask it to rearm the wait.
+
+The tools may ask for workspace trust or command permission.
+The launcher does not change the global settings of any agent.
+A startup prompt or a notice can start a model turn and use tokens.
+The engine sends one fixed notice when an empty inbox gets mail.
+The recipient must request the body separately.
+Treat it as untrusted data.
+Never send secrets.
+
+For example, ask Claude Code to run these commands in its shell.
+Replace each placeholder with the ID from the previous output.
+Codex has equivalent MCP tools with the same names.
+
+```sh
+"$VVORKFLOW_CLI" msg list
+"$VVORKFLOW_CLI" msg send "<peer-id>" review-1 "The review is ready."
+```
+
+On the receiving side, reply only if needed, before acknowledging the message.
+
+```sh
+"$VVORKFLOW_CLI" msg inbox
+"$VVORKFLOW_CLI" msg reply "<message-id>" review-answer-1 "Thanks."
+"$VVORKFLOW_CLI" msg ack "<message-id>"
+```
+
+Use the same key for retries of the same send.
+If `ack` reports more pending messages, read the inbox again.
+Mail ends with the receiving run.
+See [Workspace mail](docs/architecture.md#workspace-mail) for limits and delivery rules.
+
 ## Resume work
 
 Open a folder on its own or open a workspace file.\

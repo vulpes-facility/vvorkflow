@@ -38,7 +38,9 @@ vvorkflow is a light IDE that does four things:
 3. **Agents are programs in terminals.**\
    An agent, such as Claude Code or Codex, runs as its real TUI in a terminal tab.\
    The app does not read the state of an agent, and it does not coordinate agents.\
-   The plugins of Claude Code and Codex do the coordination.
+   The user can start an agent with a mailbox in one workspace.\
+   The engine delivers messages between these programs.\
+   The user and the programs decide what work to do.
 4. **The design follows the real workflow.**\
    A project is a folder in the projects root.\
    The worktrees of one repository are in one group in the Explorer.\
@@ -73,7 +75,7 @@ The owner confirmed these decisions on 2026-11-09.
 - **Browser panel:** The IDE has a browser panel, which is a child webview of Tauri 2 multiwebview.\
   Multiwebview needs the `unstable` feature of the `tauri` crate.\
   Until it is stable, follow its API changes at each Tauri update.
-- **No agent graph:** The app has no agent graph and no command line tool to coordinate agents (value 3).
+- **No agent graph:** The app has no agent graph. The mailbox cannot assign work, execute a message, or start another agent (value 3).
 - **Headless engine:** Its name is `vvorkflow-server`.
 - **Projects root:** It is `~/vvorkflow`, or the folder in the environment variable `VVORKFLOW_ROOT`.\
   The engine checks it at start, and stops when it is not correct.\

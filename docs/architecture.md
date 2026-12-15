@@ -348,7 +348,46 @@ close tab (after a question) / end of the shell ──► the session ends
    An attached terminal reads a new title from the output.
 7. Each client of the engine is the same owner, and can list, attach, write, resize, and kill each session.
 8. The engine does not read the state of an agent.\
-   An agent is only the program in a terminal.
+   An agent runs as a program in a terminal and MAY subscribe to workspace mail.
+
+### Workspace mail
+
+1. A workspace terminal gets the path of the server binary in `VVORKFLOW_CLI`, its session ID and a private registration key.
+   Only an explicit `msg run` registers a program.
+   The CLI connects through `/mailbox/v1` on the same user's local endpoint on the engine host.
+   This path has a separate, versioned protocol.
+   A connection through the remote TCP listener cannot use it.
+2. The engine MUST check the terminal key and take the workspace from the live terminal.
+   Each run gets a new public UUID and a separate private credential.
+   The engine keeps the credential and adapter files in a temporary folder under the private runtime folder.
+   All programs run as the same OS user.
+   Workspace routing does not isolate hostile processes of that user.
+3. The registration connection owns the mailbox.
+   The engine MUST discard its address, pending messages, receipts and temporary files when the launcher disconnects or its terminal ends.
+   Switching workspaces or closing the window leaves a live terminal registered.
+   Mail stays in memory on one engine version.
+   Restarting the engine discards it.
+4. The engine accepts at most 64 pending messages per recipient and 1,024 distinct sends per sender run.
+   A message has a body of up to 4,096 UTF-8 bytes and a retry key of 1 to 128 bytes.
+   Reusing the key with the same destination and body MUST return the original receipt, even after acknowledgment.
+   A conflicting retry MUST fail.
+   A failed delivery does not spend the key.
+5. A change from an empty inbox to a nonempty inbox wakes listeners through a watch channel.
+   A listener that starts later MUST also see the pending batch.
+   A notice has fixed text.
+   The recipient reads at most eight messages at a time and explicitly acknowledges each handled ID.
+   The launcher MUST NOT type into the PTY or forward a message body as a user prompt.
+6. Claude Code gets a monitor plugin for this run.
+   Codex gets a local stdio MCP server for this run.
+   Its first `list` call binds the thread ID from the tool metadata.
+   Other threads cannot take the registration.
+   The launcher uses `codex queue` without resuming a closed thread.
+   Antigravity runs a single background `msg wait` and must arm it again after it drains the inbox.
+   On Unix the launcher adds a temporary folder to the Antigravity workspace for this run only.
+   The folder contains a copy of the CLI and named pipes for commands and waits.
+   The launcher keeps the credential and opens the engine connection on behalf of that run.
+   A pending wait MUST NOT block other mailbox commands.
+   No adapter sends automatic replies.
 
 ### Profiles
 
@@ -1012,6 +1051,7 @@ and [GitLens history navigation](https://help.gitkraken.com/gitlens/gitlens-star
 | M22 Commit graph       | Explore branches, merges, commit details and comparisons across revisions.                                                                                    | Done    |
 | M23 Git operations     | Use external Git tools to manage branches, create or remove worktrees, fetch, pull, push, sync, and manage remotes, stashes and tags.                         | External |
 | M24 Linked worktrees   | Detect linked checkouts, group approved paths in Explorer and keep nested checkouts separate in Search and file watches.                                      | Done    |
+| M25 Workspace mail     | Deliver messages between active Claude Code, Codex and Antigravity runs in one workspace.                                                                    | Done    |
 
 ### Editor and viewer requirements
 
