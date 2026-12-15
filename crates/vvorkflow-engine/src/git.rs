@@ -7,9 +7,27 @@ use std::process::{Command, Stdio};
 
 use vvorkflow_protocol::{ChangedPath, EngineError, ErrorCode, GitStatus};
 
+// An engine without a console must not open one for Git. Returning focus
+// to the workbench would start another status read. An optional index write
+// would also wake the worktree watch.
+fn background(program: impl AsRef<std::ffi::OsStr>) -> Command {
+    let mut command = Command::new(program);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        use windows_sys::Win32::System::Threading::CREATE_NO_WINDOW;
+        command.creation_flags(CREATE_NO_WINDOW);
+    }
+    command
+        .env("GIT_OPTIONAL_LOCKS", "0")
+        .env("GIT_TERMINAL_PROMPT", "0")
+        .stdin(Stdio::null());
+    command
+}
+
 fn git(directory: &Path, arguments: &[&str]) -> Result<Vec<u8>, EngineError> {
     run(
-        Command::new("git").arg("-C").arg(directory).args(arguments),
+        background("git").arg("-C").arg(directory).args(arguments),
         arguments,
     )
 }
@@ -106,7 +124,7 @@ pub fn worktrees(top: &Path) -> Result<Vec<(PathBuf, Option<String>)>, EngineErr
 /// Git with the git directory and the worktree of an opened folder, so that
 /// it does not look for a repository on its own.
 pub(crate) fn in_worktree(git_dir: &Path, worktree: &Path) -> Command {
-    let mut command = Command::new("git");
+    let mut command = background("git");
     command
         .arg("--git-dir")
         .arg(git_dir)
@@ -299,4 +317,28 @@ fn changed(rest: &str) -> GitStatus {
     } else {
         GitStatus::Modified
     }
+}
+
+#[cfg(all(test, windows))]
+#[test]
+fn background_git_runs_without_a_console() {
+    const CHILD: &str = "VVORKFLOW_TEST_GIT_CHILD";
+    if std::env::var_os(CHILD).is_some() {
+        // SAFETY: GetConsoleWindow has no arguments or preconditions.
+        let window = unsafe { windows_sys::Win32::System::Console::GetConsoleWindow() };
+        assert!(window.is_null(), "Git would have a console window");
+        return;
+    }
+    // Use the test executable as a console program that can inspect its
+    // own window. Run only this test in the child.
+    let result = background(std::env::current_exe().unwrap())
+        .env(CHILD, "1")
+        .args(["--exact", "git::background_git_runs_without_a_console"])
+        .output()
+        .unwrap();
+    let output = String::from_utf8_lossy(&result.stdout);
+    assert!(
+        result.status.success() && output.contains("1 passed"),
+        "{output}"
+    );
 }

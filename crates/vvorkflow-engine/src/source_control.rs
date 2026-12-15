@@ -41,11 +41,7 @@ impl Root {
             ));
         }
         let mut cmd = git::in_worktree(dir, &self.path);
-        cmd.env("GIT_TERMINAL_PROMPT", "0")
-            .env("GIT_OPTIONAL_LOCKS", "0")
-            .arg("--literal-pathspecs")
-            .args(args)
-            .stdin(Stdio::null());
+        cmd.arg("--literal-pathspecs").args(args);
         Ok(cmd)
     }
 
