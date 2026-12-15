@@ -1128,3 +1128,94 @@ async fn remote_access_keeps_the_engine() {
     request(&mut socket, 2, "shutdown", json!({})).await;
     server.await.unwrap().unwrap();
 }
+
+#[tokio::test]
+async fn idle_preference_waits_for_the_last_client_and_the_last_shell() {
+    let place = place();
+    let engine = Arc::new(Engine::new(&place.root).unwrap());
+    let shared = engine.clone();
+    let endpoint = place.endpoint.clone();
+    let settings = place._base.path().join("settings.json");
+    let file = settings.clone();
+    let enabled = r#"{"stopEngineWhenIdle":true}"#;
+    std::fs::write(&settings, enabled).unwrap();
+    let mut server = tokio::spawn(async move {
+        vvorkflow_server::serve_configured(&endpoint, shared, limits(), None, None, Some(file))
+            .await
+    });
+    // The app probes the endpoint before making its first protocol request.
+    drop(connect(&place.endpoint).await);
+    let grace = Duration::from_millis(150);
+    assert!(tokio::time::timeout(grace, &mut server).await.is_err());
+    let mut first = connect(&place.endpoint).await;
+    hello(&mut first, PROTOCOL_VERSION).await;
+    let mut second = connect(&place.endpoint).await;
+    hello(&mut second, PROTOCOL_VERSION).await;
+    drop(first);
+    assert!(tokio::time::timeout(grace, &mut server).await.is_err());
+
+    // A change made while connected applies without an engine restart.
+    std::fs::write(&settings, r#"{"stopEngineWhenIdle":false}"#).unwrap();
+    drop(second);
+    assert!(tokio::time::timeout(grace, &mut server).await.is_err());
+    let mut third = connect(&place.endpoint).await;
+    hello(&mut third, PROTOCOL_VERSION).await;
+    let session = create_session(&mut third).await;
+    let shell = engine.sessions().get(&session).unwrap();
+    std::fs::write(&settings, enabled).unwrap();
+    drop(third);
+    assert!(tokio::time::timeout(grace, &mut server).await.is_err());
+    assert_eq!(engine.sessions().count(), 1);
+    shell.kill();
+    tokio::time::timeout(Duration::from_secs(5), server)
+        .await
+        .expect("the shell exit wakes the idle engine")
+        .unwrap()
+        .unwrap();
+}
+
+#[tokio::test]
+async fn idle_preference_never_stops_an_engine_that_accepts_remote_connections() {
+    use vvorkflow_server::{Device, DirectListener, serve_configured};
+    for use_tls in [true, false] {
+        let place = place();
+        let settings = place._base.path().join("settings.json");
+        std::fs::write(&settings, r#"{"stopEngineWhenIdle":true}"#).unwrap();
+        let (forward, direct) = if use_tls {
+            let trust = place._base.path().join("trusted.json");
+            std::fs::write(&trust, "[]").unwrap();
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let direct = DirectListener::new(listener, Device::generate().unwrap(), trust).unwrap();
+            (None, Some(direct))
+        } else {
+            (
+                Some(Remote {
+                    port: free_port(),
+                    token: Token::new(TOKEN).unwrap(),
+                }),
+                None,
+            )
+        };
+        let engine = Arc::new(Engine::new(&place.root).unwrap());
+        let endpoint = place.endpoint.clone();
+        let short = Limits {
+            idle: Duration::from_millis(100),
+            ..limits()
+        };
+        let mut server = tokio::spawn(async move {
+            serve_configured(&endpoint, engine, short, forward, direct, Some(settings)).await
+        });
+        let mut socket = connect(&place.endpoint).await;
+        hello(&mut socket, PROTOCOL_VERSION).await;
+        drop(socket);
+        assert!(
+            tokio::time::timeout(Duration::from_millis(350), &mut server)
+                .await
+                .is_err()
+        );
+        let mut next = connect(&place.endpoint).await;
+        send(&mut next, json!({"id":1,"method":"shutdown","params":{}})).await;
+        assert_eq!(receive(&mut next).await.unwrap()["result"], json!({}));
+        server.await.unwrap().unwrap();
+    }
+}

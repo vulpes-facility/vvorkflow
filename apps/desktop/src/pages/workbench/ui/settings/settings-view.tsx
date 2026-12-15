@@ -62,6 +62,7 @@ export function SettingsView({
   const profileId = useId()
   const appId = useId()
   const readerId = useId()
+  const idleId = useId()
   const app = settings.externalTerminal
   const defaultApp = terminalApps?.find((candidate) => candidate.default)
   const missingApp =
@@ -122,6 +123,29 @@ export function SettingsView({
       setChanged(undefined)
       await queryClient.invalidateQueries({ queryKey: ['settings'] })
     }
+  }
+
+  function toggle(
+    id: string,
+    key: 'terminalScreenReader' | 'stopEngineWhenIdle',
+  ) {
+    return (
+      <div className="flex min-h-8 items-center gap-2">
+        <input
+          id={id}
+          type="checkbox"
+          checked={settings[key] ?? false}
+          onChange={(event) =>
+            void change({ ...settings, [key]: event.target.checked })
+          }
+          aria-describedby={id + '-hint'}
+          className="size-6 shrink-0 accent-primary"
+        />
+        <span aria-hidden className="text-ui">
+          {settings[key] ? 'On' : 'Off'}
+        </span>
+      </div>
+    )
   }
 
   const workspace = layers.find((layer) => layer.id === 'workspace')
@@ -293,26 +317,14 @@ export function SettingsView({
           hint: 'Keep terminal text for screen readers. This can slow down output.',
           inputId: readerId,
           terms: 'accessibility',
-          control: (
-            <div className="flex min-h-8 items-center gap-2">
-              <input
-                id={readerId}
-                type="checkbox"
-                checked={settings.terminalScreenReader}
-                onChange={(event) =>
-                  void change({
-                    ...settings,
-                    terminalScreenReader: event.target.checked,
-                  })
-                }
-                aria-describedby={readerId + '-hint'}
-                className="size-6 shrink-0 accent-primary"
-              />
-              <span aria-hidden className="text-ui">
-                {settings.terminalScreenReader ? 'On' : 'Off'}
-              </span>
-            </div>
-          ),
+          control: toggle(readerId, 'terminalScreenReader'),
+        },
+        idle: {
+          label: 'Stop the local engine when idle',
+          hint: 'Skip the 5-minute wait after the last client disconnects and all terminals end. Engines with remote access stay on.',
+          terms: 'background quit exit shutdown',
+          inputId: idleId,
+          control: toggle(idleId, 'stopEngineWhenIdle'),
         },
         worktrees: source.chooseWorktreeRoot
           ? {

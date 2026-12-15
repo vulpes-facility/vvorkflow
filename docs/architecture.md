@@ -19,7 +19,7 @@ web UI (React) ──Tauri IPC──► app core (Rust) ──local socket──
 | Engine   | One Rust process. It owns the projects root, the files, git, and the terminal sessions. On the desktop, the app starts it as a daemon. On a remote machine, it runs headless.             | Done as the process `vvorkflow-server` (M3), with the terminal sessions (M4); the files and their watch (M5), WebSocket with the token (M6), and the search (M7) wait for their checks in the real app   |
 | Protocol | The Rust types of `crates/vvorkflow-protocol`, their JSON Schema, and the TypeScript client that the schema makes.                                                                        | Done for `hello`, the projects, the folders, git, the terminal sessions, the files and their entries, the watch of the worktrees, and the search                                                         |
 
-The engine continues when the app closes, so its terminal sessions continue.
+Running terminal sessions keep the engine alive after the app closes.
 
 ## Transports
 
@@ -267,8 +267,8 @@ The `app` and `app-windows` jobs of CI check in the real app on Linux and Window
    It keeps at most 16 requests open; a further request waits.\
    When the engine sends a text that is not an answer and not an event, the app ends the connection, and each open request gets an error.\
    When the engine stops, the next request opens a new connection, and starts an engine when none listens.
-10. The engine continues when the app closes, with the projects root that it started with.\
-    To use another root, set `VVORKFLOW_ROOT` and start the app after the engine stops: 5 minutes after the last client leaves.
+10. The engine keeps the same projects root until it stops.\
+    To use another root, set `VVORKFLOW_ROOT` and start the app after the engine stops ([Engine stop with sessions](#engine-stop-with-sessions)).
 
 Status: done (M3), and the names with the version (M9).
 
@@ -538,7 +538,15 @@ close tab (after a question) / end of the shell ──► the session ends
 
 ### Engine stop with sessions
 
-1. The engine does not stop for the idle time while a session runs.
+1. The engine MUST stay active while a client is connected or a terminal session runs.\
+   The desktop passes its settings path to the local engine at startup.\
+   After the first successful `hello`, the engine reads `stopEngineWhenIdle` when the last client disconnects and the last terminal ends.\
+   The last shell wakes the engine even if the app has closed.\
+   A startup probe cannot trigger immediate shutdown.\
+   The setting MUST NOT terminate a running session.\
+   When enabled, it skips the default 5-minute wait.\
+   An engine that listens for remote connections on either a loopback port or a direct address MUST stay available even with no connected clients.\
+   An engine that the user starts separately does not read the desktop preference.
 2. `shutdown` has the optional param `force`.\
    Without it, or with `false`, an engine with sessions refuses `shutdown` (`failedPrecondition`), tells the number of sessions, and continues to listen.\
    With `true`, the engine takes no new session, ends all sessions at the same time as `session.kill` does, with one limit of 3 seconds for all of them, and then stops.
@@ -1056,6 +1064,7 @@ It opens a selected file in the existing editor and keeps its unsaved edits.
    | ----------------------------------- | ----------------------- | --------------------------------------------------------------------------------- |
    | Color theme: System, Light, or Dark | App                     | System                                                                            |
    | File associations                   | App                     | Built-in language detection                                                       |
+   | Stop the local engine when idle     | App                     | Off                                                                               |
    | Screen reader mode of the terminals | App                     | Off                                                                               |
    | Terminal profile                    | App, workspace, project | The default profile of the engine ([Profiles](#profiles))                         |
    | External terminal                   | App                     | The default app of the operating system ([External terminal](#external-terminal)) |
@@ -1117,7 +1126,7 @@ A setting changes each one.
 
 | Part                | Rule                                                                                                                                                                                                                      | Default                            |
 | ------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------- |
-| Engine process      | The engine process stops when no client is connected for a time. From M4, it does not stop while a session runs, and from M6, not with remote access on.                                                                  | 5 minutes                          |
+| Engine process      | The local engine stops after the last client leaves and the last terminal ends. Remote access disables idle shutdown.                                                                                                        | 5 minutes or immediately                          |
 | Requests            | At most 32 clients; at most 8 requests of all clients run at a time; at most 16 open requests on each connection; a message to the engine has at most 1 MiB, and from M5 at most 32 MiB.                                  | -                                  |
 | Text files          | The engine reads and writes the text of a file up to a limit.                                                                                                                                                             | 4 MiB                              |
 | Sessions            | The engine keeps a limited number of sessions.                                                                                                                                                                            | 64 sessions                        |

@@ -63,7 +63,7 @@ type EngineState = Result<EngineRouter, EngineError>;
 /// starts `vvorkflow-server` from the folder of its own executable when no
 /// engine of its version listens; the process gets the environment of the
 /// app, such as `VVORKFLOW_ROOT`.
-fn engine_client(engines: &Engines) -> EngineState {
+fn engine_client(engines: &Engines, settings: PathBuf) -> EngineState {
     let refused = |message: String| EngineError {
         code: ErrorCode::FailedPrecondition,
         message,
@@ -84,7 +84,11 @@ fn engine_client(engines: &Engines) -> EngineState {
     let endpoint = Endpoint::of_user().map_err(refused)?;
     let program = engine_file::program()
         .map_err(|error| refused(format!("The app cannot find its own folder: {error}.")))?;
-    Ok(EngineRouter::new(endpoint, move || Command::new(&program)))
+    Ok(EngineRouter::new(endpoint, move || {
+        let mut command = Command::new(&program);
+        command.arg("--app-settings").arg(&settings);
+        command
+    }))
 }
 
 /// Sends one request of the web UI to its engine, with an id: a request for a
@@ -535,7 +539,7 @@ pub fn run() {
             let config = app.path().app_config_dir()?;
             app.manage(SettingsFile::load(config.join("settings.json")));
             let engines = Engines::load(config.join("engines.json"), Box::new(SystemSecrets));
-            app.manage(engine_client(&engines));
+            app.manage(engine_client(&engines, config.join("settings.json")));
             app.manage(engines);
             if cfg!(debug_assertions) {
                 app.handle().plugin(

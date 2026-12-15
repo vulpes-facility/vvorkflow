@@ -5,6 +5,7 @@ import {
   ListFilter,
   Palette,
   Search,
+  Server,
   SquareTerminal,
   X,
 } from 'lucide-react'
@@ -23,6 +24,7 @@ const groups = [
     items: ['profile', 'external', 'reader'],
   },
   { id: 'git', name: 'Source Control', icon: GitBranch, items: ['worktrees'] },
+  { id: 'engine', name: 'Engine', icon: Server, items: ['idle'] },
   { id: 'keyboard', name: 'Keyboard', icon: Keyboard, items: ['shortcuts'] },
 ] as const
 type Item = (typeof groups)[number]['items'][number]

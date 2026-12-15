@@ -31,8 +31,10 @@ pnpm dev
 ```
 
 `pnpm dev` builds the engine process, `vvorkflow-server`, and opens the desktop app in a Tauri window.\
-The local engine continues after the app closes.\
-It can stop after 5 minutes without clients if no terminal session is running and remote access is off.\
+The local engine waits 5 minutes after its last client disconnects and all terminal sessions end.\
+To skip this wait, turn on **Settings → Engine → Stop the local engine when idle**.\
+A running terminal keeps the engine alive even after you close the app.\
+An engine that accepts remote connections stays available even with no clients.\
 The engine keeps the projects in `~/vvorkflow`.\
 To use a different folder, set `VVORKFLOW_ROOT` to its absolute path, as `.env.example` shows.\
 To open only the web UI in a browser, run `pnpm --filter @vvorkflow/desktop dev:web`.

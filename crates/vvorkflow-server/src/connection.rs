@@ -89,6 +89,8 @@ struct Id {
 
 /// The things that one connection shares with the engine.
 pub(crate) struct Shared {
+    // An endpoint probe during startup must not trigger an immediate stop.
+    pub(crate) greeted: AtomicBool,
     pub(crate) runtime: std::path::PathBuf,
     pub(crate) mail: Arc<crate::mailbox::Mail>,
     pub(crate) engine: Arc<Engine>,
@@ -471,6 +473,7 @@ async fn read<S>(
                 Ok(mut welcome) => {
                     welcome.engine_version = Some(crate::ENGINE_VERSION.into());
                     greeted.store(true, Ordering::Release);
+                    shared.greeted.store(true, Ordering::Release);
                     answer(send, id, Ok(Response::Welcome(welcome))).await;
                 }
                 Err(error) => {

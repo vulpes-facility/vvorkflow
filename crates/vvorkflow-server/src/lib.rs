@@ -86,12 +86,26 @@ pub async fn serve(
     serve_with_direct(endpoint, engine, limits, remote, None).await
 }
 
+/// Serve a standalone engine with optional direct network access.
 pub async fn serve_with_direct(
     endpoint: &Endpoint,
     engine: Arc<Engine>,
     limits: Limits,
     remote: Option<Remote>,
+    direct: Option<DirectListener>,
+) -> Result<(), String> {
+    serve_configured(endpoint, engine, limits, remote, direct, None).await
+}
+
+/// Serve a standalone or desktop-managed engine. Only a local engine
+/// launched by the desktop reads the app's idle preference.
+pub async fn serve_configured(
+    endpoint: &Endpoint,
+    engine: Arc<Engine>,
+    limits: Limits,
+    remote: Option<Remote>,
     mut direct: Option<DirectListener>,
+    settings: Option<std::path::PathBuf>,
 ) -> Result<(), String> {
     endpoint.prepare()?;
     // The lock stays held until this function returns, after the listener
@@ -118,7 +132,15 @@ pub async fn serve_with_direct(
     // client reaches an engine that stops.
     let mut listener = Some(listener);
     let stop = Arc::new(Stop::default());
+    let empty = Arc::new(Notify::new());
+    if !remote_access {
+        let wake = empty.clone();
+        engine
+            .sessions()
+            .on_empty(Arc::new(move || wake.notify_one()));
+    }
     let shared = Arc::new(connection::Shared {
+        greeted: Default::default(),
         runtime: endpoint.check().map_err(|e| e.to_string())?,
         mail: Arc::new(mailbox::Mail::new(
             direct.as_ref().map(|d| d.device.clone()),
@@ -130,8 +152,13 @@ pub async fn serve_with_direct(
     });
     let (clients, mut count) = watch::channel(0_usize);
     let clients = Arc::new(clients);
+    let mut starting_session = false;
     loop {
         let alone = *count.borrow_and_update() == 0;
+        let idle =
+            alone && !remote_access && listener.is_some() && shared.engine.sessions().count() == 0;
+        let can_stop_now =
+            shared.greeted.load(std::sync::atomic::Ordering::Acquire) && !starting_session;
         tokio::select! {
             accepted = accept(&mut listener) => match accepted {
                 Ok(stream) if *clients.borrow() < limits.clients => {
@@ -163,7 +190,7 @@ pub async fn serve_with_direct(
                 Ok(_) => {}
                 Err(_) => tokio::time::sleep(Duration::from_millis(100)).await,
             },
-            _ = count.changed() => {}
+            _ = count.changed() => starting_session = false,
             () = stop.closing.notified() => {
                 listener = None;
                 remote = None;
@@ -171,15 +198,37 @@ pub async fn serve_with_direct(
                 stop.closed.notify_one();
             }
             () = stop.done.notified() => return Ok(()),
-            // The engine does not stop for the idle time while a session runs,
-            // and with remote access, which no app can start again.
-            () = tokio::time::sleep(limits.idle), if alone && !remote_access => {
-                if shared.engine.sessions().count() == 0 {
+            () = empty.notified() => starting_session = false,
+            () = idle_delay(settings.as_deref(), can_stop_now, limits.idle), if idle => {
+                // Reserve the gate against a session starting on a worker
+                // after its client disconnected.
+                if shared.engine.sessions().close_if_idle().is_ok() {
                     return Ok(());
                 }
+                // Wait for the end event. Keep the normal timeout as a
+                // fallback if the shell fails to start without an event.
+                starting_session = true;
             }
         }
     }
+}
+
+/// Read the latest saved choice only on transition to idle. A new
+/// connection cancels both the read and the delay.
+async fn idle_delay(settings: Option<&std::path::Path>, can_stop_now: bool, delay: Duration) {
+    #[derive(serde::Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct Preference {
+        stop_engine_when_idle: bool,
+    }
+    if can_stop_now
+        && let Some(path) = settings
+        && let Ok(data) = tokio::fs::read(path).await
+        && serde_json::from_slice::<Preference>(&data).is_ok_and(|p| p.stop_engine_when_idle)
+    {
+        return;
+    }
+    tokio::time::sleep(delay).await;
 }
 
 /// The stop of the engine after `shutdown`: first it stops to listen, then

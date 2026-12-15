@@ -6,6 +6,7 @@ declare global {
   interface Window {
     keptSettings?: {
       colorTheme: string
+      stopEngineWhenIdle?: boolean
       terminalScreenReader: boolean
       terminalProfile: string | null
       externalTerminal: string | null
@@ -80,6 +81,31 @@ test('the Settings button opens the Settings tab, and a change is kept at once',
   await expect
     .poll(() => page.evaluate(() => window.keptSettings?.externalTerminal))
     .toBe('com.apple.Terminal')
+})
+
+test('the local engine can stop as soon as it becomes idle', async ({
+  page,
+}) => {
+  await page.goto(story('settings-tab'))
+  await page.getByRole('button', { name: 'Settings', exact: true }).click()
+  await page
+    .getByRole('textbox', { name: 'Search settings' })
+    .fill('background')
+  const idle = page.getByRole('checkbox', {
+    name: 'Stop the local engine when idle',
+  })
+  await expect(idle).not.toBeChecked()
+  await expect(idle).toHaveAccessibleDescription(
+    /all terminals end.*remote access stay on/,
+  )
+  await idle.check()
+  await expect
+    .poll(() => page.evaluate(() => window.keptSettings?.stopEngineWhenIdle))
+    .toBe(true)
+  await idle.uncheck()
+  await expect
+    .poll(() => page.evaluate(() => window.keptSettings?.stopEngineWhenIdle))
+    .toBe(false)
 })
 
 test('a terminal keeps its text for screen readers when the setting is on', async ({

@@ -43,6 +43,8 @@ pub struct Settings {
     pub agent_commands: std::collections::BTreeMap<String, AgentCommand>,
     pub hotkeys: std::collections::BTreeMap<String, String>,
     pub color_theme: ColorTheme,
+    /// Skip the local idle delay after the last client and session leave.
+    pub stop_engine_when_idle: bool,
     /// Whether the terminals keep a text for screen readers.
     pub terminal_screen_reader: bool,
     /// The name of the profile of a new terminal, or none for the default
@@ -174,6 +176,7 @@ mod tests {
             .into(),
             hotkeys: [("markdown-preview".to_owned(), "ctrl+shift+k".to_owned())].into(),
             color_theme: ColorTheme::Light,
+            stop_engine_when_idle: true,
             terminal_screen_reader: true,
             terminal_profile: Some("bash".to_owned()),
             external_terminal: Some("com.googlecode.iterm2".to_owned()),
@@ -197,6 +200,7 @@ mod tests {
         std::fs::write(&file, r#"{"colorTheme":"dark"}"#).unwrap();
         let partial = SettingsFile::load(file.clone()).read();
         assert_eq!(partial.color_theme, ColorTheme::Dark);
+        assert!(!partial.stop_engine_when_idle);
         assert!(!partial.terminal_screen_reader);
         assert_eq!(partial.terminal_profile, None);
         std::fs::write(&file, "not json").unwrap();
