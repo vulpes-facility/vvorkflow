@@ -203,6 +203,7 @@ async fn codex_plugin_uses_the_host_hook_command_and_only_joins_workspace_termin
     .unwrap();
     let id = Uuid::new_v4().to_string();
     let hook = |event: &str, workspace: bool| {
+        eprintln!("Checking Codex {event} with workspace={workspace}");
         let handler = &manifest["hooks"]["hooks"][event][0]["hooks"][0];
         #[cfg(windows)]
         let (program, args, field) = (
