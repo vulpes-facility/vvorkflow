@@ -10,7 +10,7 @@ A feature stays in testing until the checks for its target platforms finish.
 | [M33 Mail distribution](#m33-mail-distribution) | Use the organization marketplace and keep one skill for all three agents. | In progress |
 | [M34 Workspace windows](#m34-workspace-windows) | Open more than one workspace in separate native windows. | In progress |
 | [M35 Peer connections](#m35-peer-connections) | Control all remote connections with one switch and grant access independently. | In progress |
-| [M36 Android](#m36-android) | Bring vvorkflow to Android after the desktop connection work. | Next |
+| [M36 Android](#m36-android) | Use PC workspaces, files and terminals from Android. | Next |
 | M32 Agent usage | Show the remaining allowance and the next reset for each supported agent in the Agents tab. | Planned |
 
 ### M33 Mail distribution
@@ -51,6 +51,9 @@ A feature stays in testing until the checks for its target platforms finish.
 
 - Target Android for the first mobile release.\
   Follow the [platform decision](core-values.md#decisions) and use the system WebView.
+- Connect to a PC engine and open its workspaces.\
+  The user MUST be able to browse, read, edit and save files and use terminal sessions on the PC.\
+  Keep the mobile device identity in the app sandbox and require approval on the PC.
 - Reuse the engine protocol and connection model.\
   Check the app on a small touch screen and verify recovery after it moves to the background.
 - Build a debug APK and run it on an Android emulator.\
