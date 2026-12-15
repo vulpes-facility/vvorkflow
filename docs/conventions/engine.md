@@ -3,14 +3,14 @@
 The engine follows values 2 and 6 of the [core values](../core-values.md).\
 These rules keep each request of the protocol inside the folders that the user opened.
 
-1. A request can reach only a root: a folder that the user opened, or a worktree that the engine admitted under [Projects root](../architecture.md#projects-root).\
+1. A request can reach only a root: a folder that the user opened, or a worktree that the engine admitted under [Projects root](../architecture/workspaces.md#projects-root).\
    A Git registration alone MUST NOT grant access to an external checkout.\
    A path in a request is absolute for a root, and relative to the root for a folder in it.\
    A relative path MUST hold plain names only, with no `..`, no `.`, and no root.
 2. The engine also reaches the projects root, only to list its projects and to make a new, empty project folder in it.\
    It opens the projects root as a directory handle when it starts, and does both through that handle.\
    The name of a new project is one plain name, so it cannot lead out of the root, and the engine never changes a folder that exists.\
-   [`architecture.md`](../architecture.md#projects-root) gives the rules of the projects root.
+   [Projects and workspaces](../architecture/workspaces.md#projects-root) gives the rules of the projects root.
 3. The engine opens each root as a directory handle (`cap-std`), and reads the folders through it.\
    So a path that turns into a symbolic link later cannot lead a read out of the root.\
    A symbolic link that stays in the root works.
@@ -32,4 +32,4 @@ These rules keep each request of the protocol inside the folders that the user o
    Known limit: between that check and the operation, another process that runs as the user can replace a folder, as rule 5 says.
 9. The engine also reaches the workspace files that the user opens, and `.vvorkflow/state/` in the projects root, only to read and write the workspaces and their state.\
    A remote client reaches only the workspace files in the projects root.\
-   [`architecture.md`](../architecture.md#workspaces) gives the rules of the workspaces.
+   [Projects and workspaces](../architecture/workspaces.md#workspaces) gives the rules of the workspaces.

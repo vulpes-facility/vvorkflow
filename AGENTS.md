@@ -10,15 +10,28 @@ The desktop app has its design tokens, its window shell, the Welcome tab, the te
 
 - `README.md` - The requirements, the start steps, the tasks, the folder layout, the generator commands, and the branch strategy.
 - `docs/core-values.md` - The quality bar, the purpose, the core values in priority order, and the decisions that the owner confirmed.
-- `docs/architecture.md` - The parts, the transports, the protocol envelope, the projects root, the workspaces with their tabs, the engine process and the engines of two versions, the terminal sessions, the files, the remote access, the tools with the layers of the settings, the memory limits, the security rules, and the roadmap.
+- `docs/architecture.md` - The parts of the app and the index of the architecture documents.
+- `docs/roadmap.md` - The current work, acceptance checks and status of each milestone.
+- `docs/architecture/protocol.md` - The IPC and network transports, request envelope, events and limits.
+- `docs/architecture/workspaces.md` - The projects root, workspace files, tabs, backups and terminal ownership.
+- `docs/architecture/engine.md` - Process startup, shutdown and the handover between engine versions.
+- `docs/architecture/terminals.md` - Sessions, profiles, terminal screens, input, output and session shutdown.
+- `docs/architecture/mail.md` - Agent registration, notification hooks and message delivery on one or more engines.
+- `docs/architecture/files.md` - File paths, text, byte ranges, changes, directory entries and external apps.
+- `docs/architecture/peers.md` - Connections between devices, pairing, trust, permissions and remote access.
+- `docs/architecture/tools.md` - Search, source control, file navigation, editor navigation and Git review.
+- `docs/architecture/workbench.md` - Commands, input, menus, the palette, Agents, Mail, Settings and the browser.
+- `docs/architecture/limits.md` - Memory limits and security rules for the app and the engine.
 - `docs/conventions/agent-instructions.md` - The rules for `CLAUDE.md`, `AGENTS.md`, `docs/conventions/`, and the format of each index.
 - `docs/conventions/writing.md` - How to write the documents: English, ASD-STE100, BCP 14 keywords, and Semantic Line Breaks.
 - `docs/conventions/git.md` - Git Flow, branch names, signed Conventional Commits, and release merges.
 - `docs/conventions/design.md` - The design rules: the tokens, WCAG 2.2 AA, the window shell, and the stories and screen captures.
 - `docs/conventions/engine.md` - The rules that keep each request of the engine in the opened folders, and their known limit.
-- `docs/conventions/tooling.md` - The tool rules that differ from the `vulpes-conventions` plugin: oxlint, the shadcn folder, the Node.js and Rust versions, the Turborepo settings, and the `crates/` folder.
+- `docs/conventions/tooling.md` - How to reuse libraries across platforms and apply the project rules for oxlint, shadcn, Node.js, Rust, Turborepo and the `crates/` folder.
 - `docs/conventions/release.md` - The release decisions of the owner: the systems, the packages, the signatures, release-please, and the updates through GitHub Releases with their key.
 - `apps/desktop/` - The desktop app: the React web UI in `src/`, and the Tauri 2 shell in `src-tauri/`.
+- `apps/desktop/src-tauri/src/workbenches.rs` - Native workspace windows, routers and workspace claims.
+- `apps/desktop/src-tauri/src/drafts.rs` - Local backups of remote workspaces by device and workspace key.
 - `apps/desktop/scripts/build-server.mjs` - Builds the engine process `vvorkflow-server` before `tauri dev` and `tauri build`, and copies it as the sidecar of the bundle.
 - `apps/desktop/src/app/styles/tokens.css` - The design tokens, the only source of design values, for the light and the dark theme.
 - `apps/desktop/src/pages/workbench/` - The window shell: the activity bar, the side bar, the title bar with the menu bar of Windows and Linux, the menus, the editor area with the tabs of the current workspace, the status bar, the Welcome tab with the recent workspaces, the dialog that asks for a name, the connection manager of the engines, the Explorer tree with its menu, the Search view, the command palette, the Settings tab, the browser tabs, the terminal tabs, the file tabs with their saves, the code editor with its diff, the Markdown preview, and the media viewer.
@@ -31,7 +44,7 @@ The desktop app has its design tokens, its window shell, the Welcome tab, the te
 - `apps/desktop/src/shared/api/worktrees.ts` - The watches of the worktrees on the connection of the app core, which watch each worktree before its first read and again after the connection ends.
 - `apps/desktop/src/shared/api/stream.ts` - The route of each message of the stream to the terminal sessions or to the watches of the worktrees.
 - `crates/vvorkflow-protocol/` - The protocol of the engine, as serde types, and its JSON Schema in `schema/`, the source of the TypeScript client.
-- `skills/vvorkflow-mail/SKILL.md` - The installable instructions for workspace mail in Claude Code, Codex and Antigravity.
+- `plugins/vvorkflow-mail/skills/vvorkflow-mail/SKILL.md` - The shared plugin instructions for workspace mail in Claude Code, Codex and Antigravity.
 - `crates/vvorkflow-server/` - The engine process `vvorkflow-server`: its local endpoint with the version of its release, its lock, and its WebSocket connections with the envelope of each request, and the frames of the terminal sessions that each connection attaches to; and the client and the router of the app core, which use the engines of two versions as one.
 - `crates/vvorkflow-engine/` - The engine: the projects root, the folders, the worktrees, the files and their entries, the watch of the worktrees, and the git status, inside the roots that the user opened, the terminal sessions with the state of their screens and the shells of their profiles, and the workspaces with the state of their tabs.
 - `.env.example` - The environment variables of the engine, such as the projects root `VVORKFLOW_ROOT`.

@@ -745,6 +745,26 @@ async fn the_client_reaches_a_remote_engine_with_its_token() {
     let refused = wrong.request(hello()).await.unwrap_err();
     assert_eq!(refused.message, "The remote engine refuses the token.");
 
+    let (sent, mut events) = tokio::sync::mpsc::unbounded_channel();
+    client.stream(move |event| {
+        let _ = sent.send(event);
+    });
+    client.set_remote_enabled(false).await;
+    assert_eq!(
+        client.request(hello()).await.unwrap_err().message,
+        "Remote connections are off."
+    );
+    assert!(events.try_recv().is_err());
+    client.set_remote_enabled(true).await;
+    client.set_remote_enabled(true).await;
+    let event: serde_json::Value = serde_json::from_slice(&events.try_recv().unwrap()).unwrap();
+    assert_eq!(event["event"], "connection.closed");
+    assert!(events.try_recv().is_err());
+    assert_eq!(
+        client.request(hello()).await.unwrap()["protocol"],
+        PROTOCOL_VERSION
+    );
+
     shutdown(&client).await;
     assert_eq!(server.await.unwrap(), Ok(()));
     let gone = client.request(hello()).await.unwrap_err();
@@ -876,4 +896,83 @@ async fn direct_authentication_permissions_revocation_and_reattachment() {
         .await
         .unwrap();
     server.await.unwrap().unwrap();
+}
+
+/// The installer runs in its own PTY with a fixed CLI, outside the project.
+/// A test program records the source that the packaged installer supplied.
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread")]
+async fn plugin_profile_installs_the_bundle_in_a_workspace_terminal() {
+    use std::os::unix::fs::PermissionsExt;
+    let place = place();
+    let home = place.runtime.clone();
+    let agy = home.join("agy");
+    std::fs::write(
+        &agy,
+        r#"#!/bin/sh
+set -eu
+test -t 0
+test "$1" = plugin && test "$2" = install
+out="$HOME/.gemini/config/plugins/vvorkflow-mail/.antigravity-plugin"
+/bin/mkdir -p "$out"
+/bin/cp "$3/.antigravity-plugin/plugin.json" "$out/plugin.json"
+"#,
+    )
+    .unwrap();
+    std::fs::set_permissions(&agy, std::fs::Permissions::from_mode(0o700)).unwrap();
+    let root = place.root.clone();
+    let client = EngineClient::new(endpoint(&place), move || {
+        let mut program = Command::new(env!("CARGO_BIN_EXE_vvorkflow-server"));
+        program
+            .env("VVORKFLOW_ROOT", &root)
+            .env("XDG_RUNTIME_DIR", &home)
+            .env("XDG_DATA_HOME", &home)
+            .env("HOME", &home)
+            .env("PATH", &home)
+            .env("CLAUDE_CONFIG_DIR", home.join(".claude"))
+            .env("CODEX_HOME", home.join(".codex"));
+        program
+    });
+    let mut stream = stream_of(&client);
+    client.request(hello()).await.unwrap();
+    let created = client
+        .request(Request::CreateSession(vvorkflow_protocol::CreateSession {
+            columns: 100,
+            rows: 32,
+            worktree: None,
+            workspace: Some("fixture".into()),
+            profile: Some("vvorkflow/plugin/agy".into()),
+        }))
+        .await
+        .unwrap();
+    let id = created["id"].as_str().unwrap().to_owned();
+    client
+        .request(Request::AttachSession(session(&id)))
+        .await
+        .unwrap();
+    client
+        .request(Request::WriteSession(vvorkflow_protocol::WriteSession {
+            session: id.clone(),
+            data: "DQ==".to_owned(),
+        }))
+        .await
+        .unwrap();
+    let result = loop {
+        let bytes = next(&mut stream).await;
+        if bytes.first() == Some(&b'{') {
+            let event = serde_json::from_slice::<Value>(&bytes).unwrap();
+            if event["event"] == "session.ended" {
+                break event;
+            }
+        }
+    };
+    shutdown(&client).await;
+    assert_eq!(result["params"]["exitCode"], 0);
+    let manifest = place
+        .runtime
+        .join(".gemini/config/plugins/vvorkflow-mail/.antigravity-plugin/plugin.json");
+    assert_eq!(
+        std::fs::read(manifest).unwrap(),
+        include_bytes!("../../../plugins/vvorkflow-mail/.antigravity-plugin/plugin.json")
+    );
 }

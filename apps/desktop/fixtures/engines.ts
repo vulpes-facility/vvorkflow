@@ -25,11 +25,18 @@ export const sampleEngineList: EngineList = {
  * not on the loopback interface, a wrong token, and the engine in use. A
  * pick does not start the app again: it goes to `window.pickedEngine`.
  */
-export function sampleEngines(start = sampleEngineList): EngineSource {
+export function sampleEngines(
+  start = sampleEngineList,
+  enabled = true,
+): EngineSource {
   const list = structuredClone(start)
   return {
-    access: sampleAccess((target) =>
-      list.engines.push({ ...target, id: String(list.engines.length + 2) }),
+    access: sampleAccess(
+      enabled,
+      (target) => list.engines.push({ ...target, id: 'peer-f94a15c86d33884e' }),
+      (id) => {
+        list.engines = list.engines.filter((e) => e.id !== id)
+      },
     ),
     certificate: () => Promise.resolve('sample-public-certificate'),
     list: () => Promise.resolve(structuredClone(list)),

@@ -1,4 +1,4 @@
-import { useQuery } from '@tanstack/react-query'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { parseTabs, terminalsOf } from '../model/workspace-tabs'
 import {
@@ -169,6 +169,7 @@ export function useEngineTerminals(
       })),
     [key],
   )
+  const cache = useQueryClient()
   const newTerminalWith = useCallback(
     (named?: string) => {
       // The terminal takes the size of its tab when it opens.
@@ -176,6 +177,13 @@ export function useEngineTerminals(
       void profileOf(named, layerProfiles(start))
         .then((profile) => createSession(80, 24, start, profile, key))
         .then((info) => {
+          if (named?.startsWith('vvorkflow/plugin/')) {
+            const stop = hub.onEnd((id) => {
+              if (id !== info.id) return
+              stop()
+              void cache.invalidateQueries({ queryKey: ['agent-home'] })
+            })
+          }
           change(info.id, info)
           requestTerminal(info.id)
           setProblem(undefined)
@@ -183,7 +191,7 @@ export function useEngineTerminals(
         })
         .catch((error: unknown) => setProblem(String(error)))
     },
-    [folder, key, adopt, layerProfiles, change],
+    [folder, key, adopt, layerProfiles, change, cache],
   )
   const newTerminal = useCallback(() => newTerminalWith(), [newTerminalWith])
   const killTerminal = useCallback(

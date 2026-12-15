@@ -32,6 +32,21 @@ fn run() -> Result<(), String> {
         println!("vvorkflow-server {}", vvorkflow_server::ENGINE_VERSION);
         return Ok(());
     }
+    if command.as_deref() == Some(std::ffi::OsStr::new("--mail-plugin")) {
+        let agent = args
+            .next()
+            .and_then(|s| s.into_string().ok())
+            .ok_or("Missing agent.")?;
+        let result = vvorkflow_server::agent_tools::install(&agent);
+        // Finished terminals close automatically. Leave the result visible
+        // until the user has reviewed the installer output.
+        if let Err(message) = &result {
+            eprintln!("{message}");
+        }
+        println!("Press Enter to close this terminal.");
+        let _ = std::io::stdin().read_line(&mut String::new());
+        return result;
+    }
     if command.as_deref() == Some(std::ffi::OsStr::new("msg")) {
         return tokio::runtime::Builder::new_current_thread()
             .enable_all()

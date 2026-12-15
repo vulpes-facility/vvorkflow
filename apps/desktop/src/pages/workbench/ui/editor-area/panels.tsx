@@ -234,6 +234,7 @@ export function SettingsPanel() {
     <SettingsView
       platform={props.platform}
       source={props.settings}
+      onManageEngines={props.onManageEngines}
       profiles={props.terminalProfiles}
       defaultProfile={props.defaultTerminalProfile}
       terminalApps={props.externalTerminals}

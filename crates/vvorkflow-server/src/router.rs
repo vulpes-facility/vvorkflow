@@ -88,6 +88,10 @@ impl EngineRouter {
         self.endpoint.is_some()
     }
 
+    pub async fn set_remote_enabled(&self, enabled: bool) {
+        self.own.set_remote_enabled(enabled).await;
+    }
+
     /// The same router with another time that a new engine process has to
     /// listen, in place of 10 seconds.
     #[must_use]

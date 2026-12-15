@@ -24,6 +24,12 @@ const HEAD_TIME: Duration = Duration::from_secs(10);
 /// to which the web UI adds the query of the scheme.
 pub struct MediaListener {
     pub base: String,
+    task: tauri::async_runtime::JoinHandle<()>,
+}
+impl Drop for MediaListener {
+    fn drop(&mut self) {
+        self.task.abort();
+    }
 }
 
 /// Starts the listener on a random port of `127.0.0.1`, with a new secret,
@@ -45,7 +51,7 @@ where
         listener.local_addr()?.port()
     );
     let secret: Arc<str> = secret.into();
-    tauri::async_runtime::spawn(async move {
+    let task = tauri::async_runtime::spawn(async move {
         let Ok(listener) = TcpListener::from_std(listener) else {
             return;
         };
@@ -54,7 +60,7 @@ where
             tauri::async_runtime::spawn(async move { serve(stream, &secret, read).await });
         }
     });
-    Ok(MediaListener { base })
+    Ok(MediaListener { base, task })
 }
 
 /// Answers one request of a connection, and closes it.

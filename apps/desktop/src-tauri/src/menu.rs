@@ -240,15 +240,15 @@ pub fn build<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Menu<R>> {
 pub fn on_event<R: Runtime>(app: &AppHandle<R>, event: MenuEvent) {
     let id = event.id().as_ref();
     if id == "quit-app" {
-        if let Some(window) = app.get_webview_window(crate::MAIN_WEBVIEW) {
+        for window in app.windows().values() {
             let _ = window.close();
         }
     } else if id == CLOSE_WINDOW {
         if let Some(window) = app.get_focused_window() {
             let _ = window.close();
         }
-    } else {
-        let _ = app.emit_to(crate::MAIN_WEBVIEW, MENU_COMMAND, id);
+    } else if let Some(window) = app.get_focused_window() {
+        let _ = app.emit_to(window.label(), MENU_COMMAND, id);
     }
 }
 

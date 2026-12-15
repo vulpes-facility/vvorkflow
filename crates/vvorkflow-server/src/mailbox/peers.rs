@@ -24,7 +24,7 @@ enum MailKey {
     Direct(String),
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 pub(crate) struct Destination {
     address: SocketAddr,
     key: MailKey,
@@ -109,6 +109,8 @@ struct Outgoing {
 }
 
 struct Route {
+    address: Option<SocketAddr>,
+    ready: bool,
     engine: Uuid,
     platform: String,
     runs: HashMap<Uuid, Run>,
@@ -138,7 +140,45 @@ struct Worker {
     _stop: oneshot::Sender<()>,
 }
 
+// The daemon owns peer links. A second desktop window or a stale local
+// Configure request must not re-enable a revoked connection.
+#[derive(Default)]
+struct Sources {
+    manual: Vec<Destination>,
+    disabled: bool,
+    paired: Vec<crate::access::Peer>,
+}
+impl Sources {
+    fn targets(&self) -> Vec<Destination> {
+        if self.disabled {
+            return Vec::new();
+        }
+        let mut targets = self
+            .paired
+            .iter()
+            .filter(|peer| peer.permissions.mail())
+            .map(|peer| Destination {
+                address: peer.address,
+                key: MailKey::Direct(peer.certificate.clone()),
+            })
+            .collect::<Vec<_>>();
+        targets.extend(
+            self.manual
+                .iter()
+                .filter(|d| {
+                    !self.paired.iter().any(|p| {
+                        p.address == d.address
+                            || matches!(&d.key,MailKey::Direct(cert) if cert==&p.certificate)
+                    })
+                })
+                .cloned(),
+        );
+        targets
+    }
+}
+
 pub(super) struct Peers {
+    sources: Mutex<Sources>,
     instance: Uuid,
     workers: Mutex<HashMap<SocketAddr, Worker>>,
     routes: Mutex<HashMap<Uuid, Route>>,
@@ -149,6 +189,7 @@ pub(super) struct Peers {
 impl Default for Peers {
     fn default() -> Self {
         Self {
+            sources: Mutex::default(),
             instance: Uuid::new_v4(),
             workers: Mutex::default(),
             routes: Mutex::default(),
@@ -175,12 +216,19 @@ impl Peers {
     // An explicit list after a tunnel opens should see the first roster.
     // An unreachable machine must not block local discovery indefinitely.
     pub(super) async fn discover(&self) {
+        let live = self
+            .routes()
+            .values()
+            .filter(|r| r.ready)
+            .filter_map(|r| r.address)
+            .collect::<std::collections::HashSet<_>>();
         let mut attempts: Vec<_> = self
             .workers
             .lock()
             .unwrap_or_else(|p| p.into_inner())
-            .values()
-            .map(|w| w.ready.clone())
+            .iter()
+            .filter(|(address, _)| !live.contains(*address))
+            .map(|(_, w)| w.ready.clone())
             .collect();
         attempts.retain_mut(|ready| !*ready.borrow_and_update());
         if attempts.is_empty() {
@@ -249,7 +297,51 @@ impl Peers {
 }
 
 impl Mail {
+    // An empty roster is still a live link, whichever end dialed it.
+    pub(crate) async fn connection_status(&self, discover: bool) -> crate::access::MailStatus {
+        if discover && !self.members().is_empty() {
+            self.peers.discover().await;
+        }
+        let active = !self.members().is_empty();
+        let workers = self.peers.workers.lock().unwrap_or_else(|p| p.into_inner());
+        let mut connected = workers
+            .iter()
+            .filter(|(_, worker)| *worker.ready.borrow())
+            .map(|(address, worker)| match worker.key {
+                MailKey::Direct(_) => format!("wss://{address}"),
+                MailKey::Loopback(_) => address.to_string(),
+            })
+            .collect::<std::collections::BTreeSet<_>>();
+        for route in self.peers.routes().values().filter(|r| r.ready) {
+            if let Some(address) = route.address {
+                connected.insert(format!("wss://{address}"));
+            }
+        }
+        crate::access::MailStatus {
+            active,
+            connected: connected.into_iter().collect(),
+        }
+    }
+
+    pub(crate) fn set_peers(self: &Arc<Self>, enabled: bool, peers: Vec<crate::access::Peer>) {
+        let mut sources = self.peers.sources.lock().unwrap();
+        sources.disabled = !enabled;
+        if !enabled {
+            sources.manual.clear();
+        }
+        sources.paired = peers;
+        self.reconcile(sources.targets());
+    }
+
     pub(crate) fn configure(self: &Arc<Self>, targets: Vec<Destination>) {
+        let mut sources = self.peers.sources.lock().unwrap();
+        if !sources.disabled {
+            sources.manual = targets;
+        }
+        self.reconcile(sources.targets());
+    }
+
+    fn reconcile(self: &Arc<Self>, targets: Vec<Destination>) {
         let mut workers = self.peers.workers.lock().unwrap_or_else(|p| p.into_inner());
         workers.retain(|address, w| {
             targets
@@ -262,6 +354,7 @@ impl Mail {
             routes.retain(|_, r| {
                 r.owner
                     .is_none_or(|id| workers.values().any(|w| w.id == id))
+                    && r.address.is_none_or(|a| workers.contains_key(&a))
             });
             if routes.len() != before {
                 self.activity.changed();
@@ -299,10 +392,22 @@ impl Mail {
         let mut wake = self.peers.dial.subscribe();
         loop {
             wake.borrow_and_update();
-            if !self.members().is_empty() {
+            let connected = self
+                .peers
+                .routes()
+                .values()
+                .any(|r| r.address == Some(dest.address));
+            if !connected && !self.members().is_empty() {
                 let open = async {
                     let (socket, key) = wire::connect(&dest, self.device.clone()).await?;
-                    Link::open(self, socket, &key, Some(owner)).await
+                    Link::open(
+                        self,
+                        socket,
+                        &key,
+                        Some(owner),
+                        matches!(dest.key, MailKey::Direct(_)).then_some(dest.address),
+                    )
+                    .await
                 };
                 if let Ok(Ok((link, channel))) = timeout(DEADLINE, open).await {
                     // Changes during a live connection are already on its
@@ -357,9 +462,12 @@ pub(crate) async fn accept<S: AsyncRead + AsyncWrite + Unpin>(
     ws: WebSocketStream<S>,
     mail: &Mail,
     key: [u8; 32],
+    address: Option<SocketAddr>,
     deadline: Instant,
 ) {
-    if let Ok(Ok((link, channel))) = timeout_at(deadline, Link::open(mail, ws, &key, None)).await {
+    if let Ok(Ok((link, channel))) =
+        timeout_at(deadline, Link::open(mail, ws, &key, None, address)).await
+    {
         let _ = link.exchange(channel, None).await;
     }
 }
@@ -384,6 +492,7 @@ impl<'a> Link<'a> {
         ws: WebSocketStream<S>,
         key: &[u8; 32],
         owner: Option<Uuid>,
+        address: Option<SocketAddr>,
     ) -> Result<(Self, wire::Channel<S>), ()> {
         let mut channel = wire::Channel::open(ws, key, owner.is_some()).await?;
         channel
@@ -404,9 +513,25 @@ impl<'a> Link<'a> {
         if owner.is_some_and(|id| !workers.values().any(|w| w.id == id)) {
             return Err(());
         }
-        mail.peers.routes().insert(
+        let mut routes = mail.peers.routes();
+        // Keep one full-duplex link. For simultaneous dials both ends
+        // prefer the same direction. A single dial from either side works.
+        if let Some(peer) = address
+            && let Some((&previous, route)) = routes
+                .iter()
+                .find(|(_, r)| r.address == Some(peer) && r.engine == engine)
+        {
+            let prefer_dial = mail.peers.instance < engine;
+            if route.owner.is_some() == prefer_dial || owner.is_some() != prefer_dial {
+                return Err(());
+            }
+            routes.remove(&previous);
+        }
+        routes.insert(
             id,
             Route {
+                address,
+                ready: false,
                 engine,
                 platform,
                 runs: HashMap::new(),
@@ -445,7 +570,12 @@ impl<'a> Link<'a> {
                     Packet::Hello { .. } => return Err(()),
                     Packet::Roster(runs) => {
                         if runs.len() > 256 || runs.values().any(|r| r.workspace.len() > 512) { return Err(()) }
-                        self.mail.peers.routes().get_mut(&self.id).ok_or(())?.runs = runs;
+                        {
+                            let mut routes=self.mail.peers.routes();
+                            let route=routes.get_mut(&self.id).ok_or(())?;
+                            route.runs=runs;
+                            route.ready=true;
+                        }
                         self.mail.activity.changed();
                         if let Some(notify) = ready.take() {
                             notify.send_replace(true);

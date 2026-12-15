@@ -207,10 +207,13 @@ export const EnginesLight: Story = {
   globals: { colorScheme: 'light' },
 }
 
-/**
- * The connection manager after the app core refused an address: the error is
- * an icon next to the Add button, with the message in its tooltip.
- */
+/** Start an outgoing pairing without switching the workbench. */
+export const EnginesPair: Story = { render: Engines.render }
+
+/** Verify the incoming code and default permissions in a narrow window. */
+export const EnginesReceiveReflow320: Story = { render: Engines.render }
+
+/** A refused local forward with its error next to the fields. */
 export const EnginesError: Story = { render: Engines.render }
 
 /** The same error at 320 CSS pixels wide (WCAG 2.2 SC 1.4.10). */
@@ -356,6 +359,33 @@ export const Agents: Story = {
       ),
     })),
     workspace: { key: '/code/vvorkflow', save: fn() },
+    agentHome: {
+      list: async () => ({
+        files: ['~/.claude/CLAUDE.md', '~/.codex/AGENTS.md'],
+        plugins: [
+          {
+            command: 'claude',
+            installed: null,
+            bundled: '1.1.3',
+            action: 'vvorkflow/plugin/claude',
+          },
+          {
+            command: 'codex',
+            installed: '1.1.1',
+            bundled: '1.2.1',
+            marketplace: 'vulpes',
+            action: 'vvorkflow/plugin/codex',
+          },
+          {
+            command: 'agy',
+            installed: '1.1.3',
+            bundled: '1.1.3',
+            action: null,
+          },
+        ],
+      }),
+      read: async (label) => '# User instructions for ' + label,
+    },
     listAgents: async () => [
       { command: 'claude', path: '/usr/local/bin/claude' },
       {
@@ -399,7 +429,8 @@ export const SettingsTab: Story = {
   args: { onOpenSettings: undefined },
   render: function Render(args) {
     const [settings] = useState(() => sampleSettings())
-    return <SampleWorkbench {...args} settings={settings} />
+    const [engines] = useState(() => sampleEngines(sampleEngineList, false))
+    return <SampleWorkbench {...args} settings={settings} engines={engines} />
   },
 }
 
@@ -419,6 +450,9 @@ export const SettingsLayers: Story = {
     )
   },
 }
+
+/** Theme selection with a compact category picker. */
+export const SettingsReflow320: Story = { ...SettingsTab }
 
 /** The same tab in the light theme. */
 export const SettingsTabLight: Story = {

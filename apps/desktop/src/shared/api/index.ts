@@ -50,6 +50,7 @@ export {
   searchText,
   showFile,
   startupFolders,
+  claimWorkspace,
   unwatchWorktree,
   watchWorktree,
   writeFile,
@@ -110,3 +111,4 @@ export {
   type PairTarget,
   type PairPrompt,
 } from './access'
+export { agentHome } from './agent-home'

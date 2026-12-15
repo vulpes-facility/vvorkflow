@@ -3,6 +3,7 @@
 //! WebSocket frames; a text frame holds one JSON message of the envelope of
 //! `vvorkflow-protocol`. `docs/architecture.md` gives the rules.
 
+pub mod agent_tools;
 mod client;
 mod connection;
 mod direct;
@@ -160,6 +161,7 @@ pub async fn serve_configured(
         hello: limits.hello,
         stop: Arc::clone(&stop),
     });
+    manager.sync(&direct, &shared.mail);
     let (clients, mut count) = watch::channel(0_usize);
     let clients = Arc::new(clients);
     let mut starting_session = false;
@@ -173,7 +175,8 @@ pub async fn serve_configured(
         let can_stop_now =
             shared.greeted.load(std::sync::atomic::Ordering::Acquire) && !starting_session;
         tokio::select! {
-            Some(cmd)=commands.recv(), if listener.is_some()=>manager.apply(cmd,&mut direct).await,
+            Some(cmd)=commands.recv(), if listener.is_some()=>manager.apply(cmd,&mut direct,&shared.mail).await,
+            ()=DirectListener::trust_changed(&direct), if listener.is_some()=>manager.sync(&direct,&shared.mail),
             accepted = accept(&mut listener) => match accepted {
                 Ok(stream) if *clients.borrow() < limits.clients => {
                     let client = Client::join(&clients);

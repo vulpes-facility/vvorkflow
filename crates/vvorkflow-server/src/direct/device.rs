@@ -81,7 +81,8 @@ impl Device {
     }
 
     #[cfg(unix)]
-    fn from_file(path: PathBuf) -> Result<Self, String> {
+    /// Load the identity in an isolated app sandbox.
+    pub fn from_file(path: PathBuf) -> Result<Self, String> {
         use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
         if !path.try_exists().map_err(io_error)? {
             let mut file =

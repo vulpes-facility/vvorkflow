@@ -52,6 +52,7 @@ export const status: { start: StatusItem[]; end: StatusItem[] } = {
 
 /** Window controls that do nothing, for a window outside Tauri. */
 export const windowControls: WindowControls = {
+  newWindow: fn(async () => {}),
   minimize: fn(),
   toggleMaximize: fn(),
   close: fn(),

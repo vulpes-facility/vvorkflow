@@ -34,6 +34,7 @@ use vvorkflow_protocol::{
 };
 
 pub use files::TEXT_LIMIT;
+pub use profiles::agents as detected_agents;
 #[cfg(windows)]
 pub use profiles::profiles as terminal_profiles;
 
@@ -430,6 +431,37 @@ impl Engine {
                     "The computer names no shell for the user: pick a terminal profile.".to_owned(),
                 )
             })?,
+            Some(name) if name.starts_with("vvorkflow/plugin/") => {
+                let command = &name["vvorkflow/plugin/".len()..];
+                if !matches!(command, "claude" | "codex" | "agy")
+                    || request
+                        .workspace
+                        .as_deref()
+                        .is_none_or(|key| key.trim().is_empty())
+                {
+                    return Err(error(
+                        ErrorCode::InvalidArgument,
+                        "Choose a supported agent in a workspace.".into(),
+                    ));
+                }
+                // Only the bundled installer can run here. A client cannot
+                // supply the executable, arguments or a marketplace path.
+                let program = std::env::current_exe()
+                    .ok()
+                    .and_then(|p| p.into_os_string().into_string().ok())
+                    .ok_or_else(|| {
+                        error(
+                            ErrorCode::FailedPrecondition,
+                            "Cannot locate the engine executable.".into(),
+                        )
+                    })?;
+                TerminalProfile {
+                    name: name.clone(),
+                    program,
+                    arguments: vec!["--mail-plugin".into(), command.to_owned()],
+                    default: false,
+                }
+            }
             Some(name) if name.starts_with(profiles::MAIL_PREFIX) => {
                 if request
                     .workspace
