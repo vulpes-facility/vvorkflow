@@ -109,6 +109,9 @@ async fn request(
     mut request: Request,
 ) -> Result<serde_json::Value, EngineError> {
     let (router, current) = views.route(window.label())?;
+    views
+        .check_workspace_write(window.label(), current.as_deref(), &request)
+        .await?;
     if let Request::OpenFolder(open) = &mut request {
         settings.read().scope_folder(open, current.as_deref());
     }

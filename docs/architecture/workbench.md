@@ -10,6 +10,8 @@ Each additional window starts on Welcome with the local engine.\
 The window owns its router, terminal stream, media listener, child browser views and workspace claim.\
 The operating system menu sends actions to the focused window.\
 A second claim for the same engine and canonical workspace key MUST focus the first window.\
+Before writing a workspace file or backup, the app MUST reject a request for a workspace that another window owns on that engine.\
+This check also applies when **Add project to workspace** opens a save dialog before the new workspace has a claim.\
 Closing a window releases its claim and connections.\
 The engine keeps the running terminals.
 
