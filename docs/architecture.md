@@ -406,8 +406,17 @@ close tab (after a question) / end of the shell ──► the session ends
    The engine checks the key against the active terminal and gets the workspace from the terminal.\
    The hook returns only the public run ID and usage instructions.\
    The plugin uses no MCP server.
-8. Claude Code uses its plugin monitor and Codex uses `codex queue`.\
-   Their SessionEnd hooks remove the registration.\
+8. Claude Code uses its plugin monitor.\
+   In a new workspace terminal, the Codex plugin starts one asynchronous wait on `UserPromptSubmit`.\
+   The engine MUST match the terminal key and the Codex session ID, and keep the wait with its turn ID.\
+   The first new batch completes the wait with the fixed notice for the next model request.\
+   The `PostToolUse` hook checks the local shell output for the empty inbox result of `msg ack`.\
+   The engine MUST verify that the last acknowledgment emptied this inbox in the same turn before it accepts another wait.\
+   The CLI MUST NOT forward the prompt, command, output or assistant reply to the engine.\
+   `Stop` and `Interrupt` cancel the wait.\
+   If no wait is available, or if the turn ends before the agent opens the notified inbox, the registration process uses `codex queue`.\
+   An opened batch MUST NOT trigger a second notice when the turn ends.\
+   The `SessionEnd` hooks of Claude Code and Codex remove their registrations.\
    Antigravity passes its conversation ID to CLI commands and starts a background wait from the startup instructions.\
    The CLI tracks the exit of its hook's parent with a kernel event on macOS and Linux.\
    Closing the terminal always drops its registrations.\
@@ -813,9 +822,15 @@ app core ──WebSocket──► 127.0.0.1:7878 ══secure forwarding══�
 3. The app core keeps each token in the credential store of the system: the Keychain on macOS, the Credential Manager on Windows, and the Secret Service on Linux.\
    The web UI sends a token once, when the user adds the engine, and never gets it back.
 4. The workbench shows one engine at a time.\
-   When the user picks another engine, the window starts again on it, so that no state of the last engine stays.
+   Pairing a device MUST keep the current workbench active.\
+   When the user confirms a switch, the app checks for unsaved work before it restarts on the selected engine.
 5. The app does not start, stop, or replace a remote engine.\
    When the protocol version of a remote engine differs, the app shows the error, and the user updates the engine on that machine.
+6. The manager reads the local engine version and outgoing mail connections from the private local access endpoint when it opens or the user requests a refresh.\
+   The snapshot contains no credentials.\
+   A link is connected after authentication and the first roster exchange, even if the remote roster is empty.\
+   Older engines can omit the snapshot.\
+   The manager MUST distinguish missing status from a disconnected link.
 
 Status: done (M6): the remote engine in `crates/vvorkflow-server/src/remote.rs`, the remote client in `crates/vvorkflow-server/src/client.rs`, the engines and their tokens in `apps/desktop/src-tauri/src/engines.rs`, and the connection manager, which the engine in the status bar opens, in `apps/desktop/src/pages/workbench/ui/engines/`.\
 CI checks the credential store of macOS, Windows, and Linux with gnome-keyring (`apps/desktop/src-tauri/src/engines.rs`), and a remote engine through a real SSH tunnel to the `sshd` of a Linux runner (`crates/vvorkflow-server/tests/ssh_tunnel.rs`).\
@@ -1088,6 +1103,22 @@ The project files picker selects one open worktree.\
 The view uses the watched Explorer directories for root instructions and known configuration folders.\
 It opens a selected file in the existing editor and keeps its unsaved edits.
 
+On the local engine, **User instructions** shows known Markdown files in the home folder and the Claude Code, Codex and Antigravity configuration folders.\
+These are candidates. The agent decides which files it loads.\
+The main webview requests an inventory and can request a read-only preview of a listed file up to 1 MiB.\
+The app MUST resolve the label against the current inventory and MUST NOT grant workspace access to the home folder.\
+Neither operation is available on the remote protocol.
+
+**Mail plugin** compares the detected user version with the bundled manifest for that agent.\
+The Codex version comes from the local plugin cache and can differ from the version loaded by a running agent.\
+Only a user action in a workspace starts the dedicated installer terminal.\
+The engine MUST limit the agent to `claude`, `codex` or `agy` and detect the executable again.\
+The installer uses the bundled marketplace in a separate data folder per agent.\
+If the user installed the plugin from the `vulpes` marketplace, the installer MUST update that source.\
+With both sources present the view MUST explain the conflict and disable the action.\
+It MUST NOT execute a custom command from Settings, use the project as a plugin source, approve hooks or downgrade a newer installation.\
+The app refreshes the inventory when that terminal ends.
+
 ### Mail view
 
 1. **Mail** in the activity bar and **Show Mail** in the command palette open a read-only view.\
@@ -1324,10 +1355,11 @@ It does not include the Agents tab.
   The user MUST be able to inspect and change the executable path, start command and arguments for each program.\
   Opening the tab MUST NOT start an agent.
 - **M28** The user MUST be able to see the project and path of each agent file, including `CLAUDE.md` and `AGENTS.md`.\
-  Selecting a file MUST open it in the existing editor with the usual save and draft recovery rules.
+  Selecting a project file MUST open it in the existing editor with the usual save and draft recovery rules.
 - **M29** After plugin setup, a normal launch of `claude`, `codex` or `agy` in a workspace terminal MUST register a distinct run without an MCP server.\
   The plugin MUST use the engine CLI for mail and the agent's hooks or monitor for events.\
-  The shared skill MUST remain available separately.\
+  The plugin and the CLI launcher MUST use one copy of the [mail skill](../plugins/vvorkflow-mail/skills/vvorkflow-mail/SKILL.md).\
+  A catalog MUST reference this source. It MUST NOT install another copy alongside the plugin.\
   Ending the run or its terminal MUST remove the registration.\
   Launch from the Agents tab is optional.\
   The existing `msg run` command MUST remain available.

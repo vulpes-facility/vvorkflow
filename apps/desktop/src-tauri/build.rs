@@ -16,6 +16,8 @@ fn main() {
             "open_external_entry",
             "list_engines",
             "device_certificate",
+            "agent_home",
+            "read_agent_instruction",
             "local_access",
             "pair_device",
             "pairing_decision",

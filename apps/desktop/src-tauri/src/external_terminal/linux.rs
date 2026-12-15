@@ -19,18 +19,13 @@ impl Launch {
 /// Specification. The default app is the one that `x-terminal-emulator`
 /// leads to, where the system has that alternative.
 pub(super) fn found() -> Vec<Found> {
-    let home = std::env::var_os("HOME").map(PathBuf::from);
-    let data_home = std::env::var_os("XDG_DATA_HOME")
+    let data_dirs = std::env::var_os("XDG_DATA_DIRS")
         .filter(|value| !value.is_empty())
-        .map(PathBuf::from)
-        .or_else(|| home.map(|home| home.join(".local/share")));
-    let data_dirs = std::env::var("XDG_DATA_DIRS")
-        .ok()
-        .filter(|value| !value.is_empty())
-        .unwrap_or_else(|| "/usr/local/share:/usr/share".to_owned());
-    let folders = data_home
+        .unwrap_or_else(|| "/usr/local/share:/usr/share".into());
+    let folders = dirs::data_dir()
         .into_iter()
-        .chain(data_dirs.split(':').map(PathBuf::from))
+        .chain(std::env::split_paths(&data_dirs))
+        .filter(|folder| folder.is_absolute())
         .map(|folder| folder.join("applications"));
     let default = in_path("x-terminal-emulator").and_then(|path| std::fs::canonicalize(path).ok());
     let mut seen: Vec<String> = Vec::new();

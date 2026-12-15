@@ -64,7 +64,7 @@ fn plugin(dir: &Path) -> std::io::Result<()> {
     std::fs::create_dir_all(&skill)?;
     std::fs::write(
         skill.join("SKILL.md"),
-        include_str!("../../../../skills/vvorkflow-mail/SKILL.md"),
+        include_str!("../../../../plugins/vvorkflow-mail/skills/vvorkflow-mail/SKILL.md"),
     )?;
     std::fs::write(
         dir.join(".claude-plugin/plugin.json"),
@@ -317,8 +317,8 @@ mod tests {
         assert!(dir.path().join("monitors/monitors.json").is_file());
         let skill = dir.path().join("skills/vvorkflow-mail/SKILL.md");
         assert_eq!(
-            std::fs::read_to_string(skill).unwrap(),
-            include_str!("../../../../plugins/vvorkflow-mail/skills/vvorkflow-mail/SKILL.md")
+            std::fs::read(skill).unwrap(),
+            include_bytes!("../../../../plugins/vvorkflow-mail/skills/vvorkflow-mail/SKILL.md")
         );
     }
 }

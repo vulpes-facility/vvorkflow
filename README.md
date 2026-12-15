@@ -107,8 +107,19 @@ The agent CLI cannot read this history.
 
 Version 0.9.0 and later support an optional [plugin](plugins/vvorkflow-mail) for terminal launches.\
 Version 0.8.0 supports the [CLI launcher](#start-a-registered-run) only.\
-Install the plugin on the computer that runs the engine.\
-From the root of this checkout, use the commands for your agent.
+Install the plugin on the computer that runs the engine.
+
+In a local workspace, open **Agents > Mail plugin**.\
+The view compares the version found on disk with the version included in the app for each agent.\
+Select **Install** or **Update** to run that agent's plugin command in a new terminal.\
+The action requires a detected executable without a custom launch command.\
+Read the result and press Enter to close the terminal and refresh the versions.\
+Review the hooks and start a new agent session.\
+An existing session can still use the previous version.\
+The updater keeps a plugin installed from the `vulpes` marketplace on that source.\
+If you registered a different marketplace named `vvorkflow`, update that source manually.
+
+For a manual installation from the root of this checkout, use the commands for your agent.
 
 ```sh
 # Claude Code
@@ -123,10 +134,19 @@ codex plugin add vvorkflow-mail@vvorkflow
 agy plugin install "$PWD/plugins/vvorkflow-mail"
 ```
 
+To update from this checkout, first bring the checkout up to date.\
+For Codex, run `codex plugin add vvorkflow-mail@vvorkflow` again.\
+For Claude Code, run `claude plugin update vvorkflow-mail@vvorkflow`.\
+For Antigravity, repeat the install command above.
+
 Review the hooks before enabling them.\
-For Codex, use version 1.1.2 or later of the mail plugin.\
-In `/hooks`, review the `SessionStart` and `SessionEnd` commands from `vvorkflow-mail@vvorkflow`.\
-Both commands MUST run the bundled CLI with `msg hook codex` only when the terminal provides the CLI and mailbox key.\
+For mail during a Codex turn, use version 1.2.0 or later of the mail plugin and a new terminal from the updated engine.\
+In `/hooks`, review `SessionStart`, `UserPromptSubmit`, `PostToolUse`, `Stop`, `Interrupt` and `SessionEnd` from `vvorkflow-mail@vvorkflow`.\
+Each command MUST run the bundled CLI with `msg hook codex` only when the terminal provides the CLI and mailbox key.\
+The four turn hooks also require `VVORKFLOW_CODEX_TURN=1`, which the engine sets in new workspace terminals.\
+Codex can receive the notice after the current model request and tool calls finish.\
+Run `msg ack` with its normal output so the plugin can wait again in the same turn.\
+Older terminals and the `msg run codex` launcher use queued notices, which can wait for the turn to end.\
 Codex uses a PowerShell hook on Windows and a shell script on macOS and Linux.\
 Open a new vvorkflow workspace terminal for each agent and run `claude`, `codex` or `agy`.\
 The plugin uses the bundled CLI, with no MCP server.\
@@ -151,20 +171,14 @@ If a hook, the sandbox or the command shell blocks the plugin, use the CLI launc
 Keep sandbox protections in place.\
 The plugin and the launcher do not both register the same launch.
 
-### Install the optional agent skill
+### Workspace mail instructions
 
-The [vvorkflow-mail skill](skills/vvorkflow-mail/SKILL.md) teaches Claude Code, Codex and Antigravity how to use workspace mail.\
-It does not install vvorkflow, start an agent or register a mailbox.
-
-After the skill is on the default branch, run this command from the project where you want to use it.
-
-```sh
-npx skills add vulpes-facility/vvorkflow --skill vvorkflow-mail -a claude-code codex antigravity
-```
-
-To install from a local checkout, replace `vulpes-facility/vvorkflow` with the absolute path of the checkout.\
-In a project that requires pnpm, use `pnpm dlx skills add` with the same arguments.\
-You can select a single agent with `-a`.
+The [mail skill](plugins/vvorkflow-mail/skills/vvorkflow-mail/SKILL.md) is part of the plugin.\
+The CLI launcher uses the same source for its temporary Claude Code plugin.\
+Install the plugin from one marketplace only.\
+If an earlier setup also installed a separate `vvorkflow-mail` skill,
+remove that copy from the same agent and scope with its skill manager.\
+A skill alone cannot register a mailbox or deliver notices.
 
 ### Start a registered run
 
@@ -289,12 +303,15 @@ On a home network, check the router's inbound rules, port forwards and IPv6 fire
 
 ### Pair two computers
 
-1. On the computer that receives connections, open **Settings > Engine**.\
-   Check the local IP address and port.\
+On both computers, select the engine name in the status bar to open **Engines**.\
+You can also open **Settings > Engine > Manage engines**.
+
+1. On the receiving computer, select **Local IP address and port**.\
+   Select **Custom address…** to enter a different port.\
    For Tailscale, select the address of this computer on your private network.\
    Turn on **Allow external connections** and select **Allow pairing**.\
    The engine waits up to two minutes for a new device.
-2. On the other computer, open **Engines** from the status bar.\
+2. On the other computer, select **Pair a device**.\
    Enter a name and the displayed address, such as `wss://100.64.0.2:7879`.\
    Select **Pair**.
 3. Compare all eight digits on both computers.\
@@ -305,9 +322,14 @@ On a home network, check the router's inbound rules, port forwards and IPv6 fire
 4. If both codes match, select **Codes match** on each computer within 90 seconds.\
    The app saves the connection.\
    For mail, keep the local engine selected on both computers.\
-   **Use** switches the workbench and requires additional permissions.
+   To work on the remote engine, grant the necessary permissions and select **Switch** and then **Switch and restart**.
 
-To change or revoke a grant, open **Settings > Engine** and select **Manage** for that device.\
+**In use** identifies the engine that runs the workbench.\
+The manager checks mail connections when it opens and when you select **Refresh connections**.\
+**Mail idle** means that no local agent has registered.\
+Older engines can show **Mail status unavailable**.
+
+To change or revoke a grant, select **Manage** for that device in **Engines** on the receiving computer.\
 Turning off external connections disconnects incoming devices and keeps their grants and terminal sessions.\
 While external connections are on, the engine stays available after the last window closes.\
 The app does not change your firewall rules.
@@ -321,9 +343,9 @@ Keep the configuration folder outside the projects root.
 1. On the engine computer, run `vvorkflow-server device`.\
    From a source checkout, run `cargo run --locked -p vvorkflow-server -- device`.\
    This prints the public certificate, its SHA-256 fingerprint and the path to `trusted.json`.
-2. On the app computer, open **Engines** in the status bar.\
+2. On the app computer, open **Engines** and select **Advanced > Device certificate**.\
    Enter a name and an address such as `wss://100.64.0.2:7879`.\
-   Select **Enter a certificate manually**, then **Show this computer’s certificate**.\
+   Select **Show this computer’s certificate**.\
    Copy the public certificate from each computer to the other through a trusted channel.\
    Verify both values before accepting them.\
    Never copy `device.json`.
@@ -356,7 +378,7 @@ Keep the configuration folder outside the projects root.
 
 5. Paste the engine computer's certificate into **Remote device certificate** and select **Add**.\
    For mail only, keep the app on the local engine.\
-   For a remote workbench, grant the permissions below and select **Use**.\
+   For a remote workbench, grant the permissions below and select **Switch** and then **Switch and restart**.\
    The workbench restarts on the selected engine.
 
 The engine checks the certificate of the connecting device.\
@@ -408,7 +430,8 @@ For example, you can use SSH to forward the port from your computer to the remot
 ssh -N -L 127.0.0.1:7878:127.0.0.1:7878 user@remote-machine
 ```
 
-In the app, select the engine in the status bar, and add a remote engine with the address `127.0.0.1:7878` and the token.\
+In the app, open **Engines** from the status bar and select **Advanced > Local forward**.\
+Enter the engine name, the address `127.0.0.1:7878` and the token, then select **Add**.\
 The app keeps the token in the credential store of your computer.
 
 ## Release

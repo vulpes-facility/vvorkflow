@@ -3,6 +3,7 @@
 //! WebSocket frames; a text frame holds one JSON message of the envelope of
 //! `vvorkflow-protocol`. `docs/architecture.md` gives the rules.
 
+pub mod agent_tools;
 mod client;
 mod connection;
 mod direct;

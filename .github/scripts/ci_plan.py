@@ -19,6 +19,30 @@ def git(*args):
     return subprocess.check_output(["git", *args], text=True)
 
 
+def newer_version(current, previous):
+    return (re.fullmatch(r"(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)", current)
+            and tuple(map(int, current.split("."))) > tuple(map(int, previous.split("."))))
+
+
+def mail_versions(paths, base):
+    """Plugin caches use the agent manifest version even for shared skill changes."""
+    root = "plugins/vvorkflow-mail/"
+    owners = {".codex-plugin": "codex", ".claude-plugin": "claude",
+              ".antigravity-plugin": "antigravity", "hooks.json": "antigravity",
+              "monitors": "claude"}
+    affected = set()
+    for path in paths:
+        if path.startswith(root):
+            owner = owners.get(path[len(root):].split("/")[0])
+            affected.update([owner] if owner else owners.values())
+    for agent in sorted(affected):
+        manifest = f"{root}.{agent}-plugin/plugin.json"
+        previous = json.loads(git("show", f"{base}:{manifest}"))["version"]
+        current = json.loads(Path(manifest).read_text())["version"]
+        if not newer_version(current, previous):
+            raise ValueError(f"Increase the {agent} mail plugin version in {manifest} from {previous}")
+
+
 def version_only(base):
     previous = json.loads(git("show", f"{base}:{APP}"))
     current = json.loads(Path(APP).read_text())
@@ -29,8 +53,7 @@ def version_only(base):
     manifest = json.loads(Path(MANIFEST).read_text())
     heading = next((line for line in Path(CHANGELOG).read_text().splitlines()
                     if line.startswith("## ")), "")
-    if not (re.fullmatch(r"(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)", version)
-            and tuple(map(int, version.split("."))) > tuple(map(int, old.split(".")))
+    if not (newer_version(version, old)
             and manifest == {".": version}
             and heading.startswith(f"## [{version}](")):
         raise ValueError("Check the app version, release manifest and first changelog heading")
@@ -94,6 +117,7 @@ def plan(event, is_pr, tree):
     if not base.strip("0"):
         return "full"
     paths = set(git("diff", "--name-only", "--no-renames", "-z", base, "HEAD").split("\0")[:-1])
+    mail_versions(paths, base)
     mode = select(paths, base, is_pr)
     if mode != "full":
         return mode

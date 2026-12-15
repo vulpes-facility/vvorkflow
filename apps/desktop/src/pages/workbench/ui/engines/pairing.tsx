@@ -15,6 +15,13 @@ const choices: [Permission, string][] = [
   ['terminal', 'Run terminals'],
   ['admin', 'View mail and stop the engine'],
 ]
+export function PermissionNames({ value }: { value: Permission[] }) {
+  return choices
+    .filter(([permission]) => value.includes(permission))
+    .map(([, label]) => label)
+    .join(', ')
+}
+
 export function Grants({
   value,
   change,
@@ -109,9 +116,8 @@ export function Pairing({
         if (active.current === id) setPrompt(info)
       })
       .then(() => {
-        void cache.invalidateQueries({
-          queryKey: [target ? 'engines' : 'local-access'],
-        })
+        if (!target)
+          void cache.invalidateQueries({ queryKey: ['local-access'] })
         if (active.current === id) {
           setPaired(true)
           onPaired?.()
@@ -152,7 +158,7 @@ export function Pairing({
           <Button
             type="button"
             size="sm"
-            variant="secondary"
+            variant={target ? 'default' : 'secondary'}
             disabled={disabled}
             onClick={start}
           >
@@ -179,7 +185,7 @@ export function Pairing({
                 <p className="text-xs">
                   {confirmed
                     ? 'Waiting for the other device to confirm…'
-                    : 'Compare the codes on both devices. Confirm only if they match.'}
+                    : 'Compare all eight digits. If they match, confirm on both devices within 90 seconds.'}
                 </p>
               </>
             ) : (

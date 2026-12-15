@@ -27,6 +27,8 @@
     "allow-open-external-entry",
     "allow-list-engines",
     "allow-device-certificate",
+    "allow-agent-home",
+    "allow-read-agent-instruction",
     "allow-local-access",
     "allow-pair-device",
     "allow-pairing-decision",

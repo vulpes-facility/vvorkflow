@@ -48,6 +48,7 @@ const screens = [
   'screens-workbench--settings-tab',
   'screens-workbench--settings-tab-light',
   'screens-workbench--settings-layers',
+  'screens-workbench--settings-reflow-320',
   'screens-workbench--command-palette',
   'screens-workbench--command-palette-light',
   'screens-workbench--agents',
@@ -60,6 +61,8 @@ const screens = [
   'screens-workbench--search-light',
   'screens-workbench--engines',
   'screens-workbench--engines-light',
+  'screens-workbench--engines-pair',
+  'screens-workbench--engines-receive-reflow-320',
   'screens-workbench--engines-error',
   'screens-workbench--engines-error-reflow-320',
   'screens-editor--type-script-dark',
@@ -105,6 +108,8 @@ const viewports: Record<string, { width: number; height: number }> = {
   'screens-workbench--root-error-reflow-320': { width: 320, height: 256 },
   'screens-editor--reflow-320': { width: 320, height: 256 },
   'screens-editor--search-reflow-320': { width: 320, height: 320 },
+  'screens-workbench--settings-reflow-320': { width: 320, height: 560 },
+  'screens-workbench--engines-receive-reflow-320': { width: 320, height: 640 },
   'screens-workbench--engines-error-reflow-320': { width: 320, height: 640 },
   'screens-workbench--new-project-error-reflow-320': {
     width: 320,
@@ -218,6 +223,13 @@ for (const id of screens) {
     if (id.startsWith('screens-workbench--settings-')) {
       await page.getByRole('button', { name: 'Settings' }).click()
       await page.getByRole('heading', { name: 'Settings' }).waitFor()
+      if (id.endsWith('settings-layers')) {
+        await page
+          .getByRole('navigation', { name: 'Settings categories' })
+          .getByRole('button', { name: 'Terminal' })
+          .click()
+        await page.getByText('Workspace and project profiles').click()
+      }
     }
     if (id.startsWith('screens-workbench--command-palette')) {
       await page.locator('body').press('F1')
@@ -268,18 +280,32 @@ for (const id of screens) {
         .getByRole('listitem')
         .filter({ hasText: 'Build box' })
         .waitFor()
+      if (id.endsWith('-pair')) {
+        await page.getByRole('button', { name: 'Pair a device' }).click()
+        await page.getByLabel('Name', { exact: true }).fill('Build lab')
+        await page
+          .getByLabel('Address', { exact: true })
+          .fill('100.64.0.8:7879')
+      }
+      if (id.includes('engines-receive')) {
+        await page
+          .getByRole('switch', { name: 'Allow external connections' })
+          .click()
+        await page.getByRole('button', { name: 'Allow pairing' }).click()
+        await page.getByText('8501 1934').waitFor()
+      }
       if (id.includes('error')) {
+        await page.getByRole('button', { name: 'Advanced' }).click()
+        await page.getByRole('button', { name: 'Local forward' }).click()
         await page.getByRole('textbox', { name: 'Name' }).fill('Lab')
         await page
           .getByRole('textbox', { name: 'Address' })
           .fill('invalid.example:7878')
         await page
-          .getByRole('textbox', { name: 'Token' })
+          .getByLabel('Token')
           .fill('0123456789abcdefghijklmnopqrstuvwxyz')
         await page.getByRole('button', { name: 'Add' }).click()
-        // The tooltip also opens on hover, which each browser does the same.
-        await page.getByRole('button', { name: 'Engine error' }).hover()
-        await tooltipShown(page)
+        await page.getByRole('dialog').getByRole('alert').waitFor()
       }
       await page.evaluate(() =>
         Promise.allSettled(

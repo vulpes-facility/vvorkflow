@@ -33,7 +33,10 @@ interface Setting {
   label: string
   hint: string
   terms?: string
+  compact?: boolean
   wide?: boolean
+  showHint?: boolean
+  overrides?: ReactNode
   inputId?: string
   control: ReactNode
 }
@@ -47,7 +50,7 @@ export function SettingsBrowser({
   problem?: string
 }) {
   const prefix = useId()
-  const [filter, setFilter] = useState('all')
+  const [filter, setFilter] = useState('appearance')
   const [query, setQuery] = useState('')
   const search = useRef<HTMLInputElement>(null)
   const results = useRef<HTMLDivElement>(null)
@@ -55,12 +58,15 @@ export function SettingsBrowser({
     group.items.some((id) => items[id]),
   )
   const options = [
-    { id: 'all', name: 'All settings', icon: ListFilter },
     ...available,
+    { id: 'all', name: 'All settings', icon: ListFilter },
   ]
-  const current = options.some((option) => option.id === filter)
-    ? filter
-    : 'all'
+  const searching = query.trim().length > 0
+  const current = searching
+    ? 'all'
+    : options.some((option) => option.id === filter)
+      ? filter
+      : 'appearance'
   const words = query.trim().toLowerCase().split(/\s+/)
   const visible = new Set<Item>()
   for (const group of available) {
@@ -80,24 +86,21 @@ export function SettingsBrowser({
     results.current?.scrollTo(0, 0)
   }
   function clear() {
-    setQuery('')
+    select(filter)
     search.current?.focus()
   }
   return (
-    <div className="@container h-full bg-editor text-foreground">
-      <div className="mx-auto grid h-full max-w-5xl grid-cols-1 grid-rows-[auto_minmax(0,1fr)] gap-x-6 px-4 @lg:px-6 @3xl:grid-cols-[auto_minmax(0,1fr)] @3xl:px-8">
-        <h1 className="hidden self-center text-xl font-semibold @3xl:block">
-          Settings
-        </h1>
-        <div className="grid min-w-0 gap-3 border-b border-hairline py-4 @3xl:py-5">
-          <div className="flex min-w-0 items-center justify-between gap-3 @3xl:hidden">
-            <h1 className="text-lg font-semibold">Settings</h1>
+    <div className="@container/settings h-full bg-editor text-foreground">
+      <div className="mx-auto grid h-full max-w-5xl grid-cols-1 grid-rows-[auto_minmax(0,1fr)] gap-x-10 px-4 @lg:px-6 @3xl:grid-cols-[auto_minmax(0,1fr)] @3xl:grid-rows-1 @3xl:px-8">
+        <div className="flex min-w-0 flex-col gap-3 py-4 @3xl:w-52 @3xl:py-8">
+          <div className="flex min-h-8 items-center justify-between gap-3">
+            <h1 className="text-xl font-semibold">Settings</h1>
             <ChoiceButton
               label="Settings category"
               value={current}
               choose={select}
               options={options}
-              className="max-w-1/2"
+              className="max-w-1/2 @3xl:hidden"
             />
           </div>
           <div className="relative flex items-center">
@@ -110,11 +113,10 @@ export function SettingsBrowser({
               aria-label="Search settings"
               placeholder="Search settings"
               data-tab-focus={visible.has('theme') ? undefined : ''}
-              className="h-9 px-9"
+              className="px-8"
               value={query}
               onChange={(event) => {
                 setQuery(event.target.value)
-                setFilter('all')
                 results.current?.scrollTo(0, 0)
               }}
               onKeyDown={(event) => {
@@ -138,33 +140,37 @@ export function SettingsBrowser({
               />
             )}
           </div>
+          <nav
+            aria-label="Settings categories"
+            className="hidden min-h-0 flex-col gap-1 overflow-y-auto @3xl:flex"
+          >
+            {options.map(({ id, name, icon: Icon }) => (
+              <button
+                key={id}
+                type="button"
+                aria-pressed={!searching && current === id}
+                className="flex min-h-9 shrink-0 items-center gap-2.5 rounded-md border-l-2 border-transparent px-2.5 text-left text-ui text-muted-foreground last:mt-3 hover:bg-hover hover:text-foreground focus-visible:-outline-offset-2 focus-visible:outline-ring aria-pressed:border-indicator aria-pressed:bg-selection aria-pressed:font-medium aria-pressed:text-foreground"
+                onClick={() => select(id)}
+              >
+                <Icon aria-hidden className="size-icon shrink-0" />
+                {name}
+              </button>
+            ))}
+          </nav>
+        </div>
+        <div
+          ref={results}
+          className="@container/content min-w-0 overflow-y-auto px-1 pb-8 @3xl:pt-8"
+        >
           {problem && (
-            <p role="alert" className="text-xs wrap-anywhere text-destructive">
+            <p
+              role="alert"
+              className="pt-4 text-xs wrap-anywhere text-destructive"
+            >
               {problem}
             </p>
           )}
-        </div>
-        <nav
-          aria-label="Settings categories"
-          className="hidden w-44 flex-col gap-1 overflow-y-auto py-5 pr-1 @3xl:flex"
-        >
-          {options.map(({ id, name, icon: Icon }) => (
-            <button
-              key={id}
-              type="button"
-              aria-pressed={current === id}
-              className="flex min-h-8 shrink-0 items-center gap-2.5 rounded-md border-l-2 border-transparent px-2.5 text-left text-ui text-muted-foreground hover:bg-hover hover:text-foreground focus-visible:-outline-offset-2 focus-visible:outline-ring aria-pressed:border-indicator aria-pressed:bg-selection aria-pressed:font-medium aria-pressed:text-foreground"
-              onClick={() => select(id)}
-            >
-              <Icon aria-hidden className="size-icon shrink-0" />
-              {name}
-            </button>
-          ))}
-        </nav>
-        <div
-          ref={results}
-          className="@container/content min-w-0 overflow-y-auto pb-8"
-        >
+
           {!visible.size && (
             <p role="status" className="py-6 text-muted-foreground">
               No matching settings.
@@ -174,10 +180,17 @@ export function SettingsBrowser({
             <section
               key={group.id}
               hidden={!group.items.some((id) => visible.has(id))}
-              className="border-b border-hairline py-5 last:border-b-0"
+              className="pb-8"
             >
-              <h2 className="mb-3 text-lg font-semibold">{group.name}</h2>
-              <div className="grid min-w-0 gap-5 px-0.5">
+              <h2
+                className={cn(
+                  'min-h-11 items-center border-b border-hairline pb-3 text-xl font-semibold',
+                  current === 'all' ? 'flex' : 'hidden @3xl/settings:flex',
+                )}
+              >
+                {group.name}
+              </h2>
+              <div className="grid min-w-0 divide-y divide-hairline">
                 {group.items.map(
                   (id) =>
                     items[id] && (
@@ -185,6 +198,7 @@ export function SettingsBrowser({
                         key={id}
                         id={prefix + id}
                         hidden={!visible.has(id)}
+                        searching={searching}
                         item={items[id]}
                       />
                     ),
@@ -201,26 +215,31 @@ export function SettingsBrowser({
 function SettingRow({
   id,
   hidden,
+  searching,
   item,
 }: {
   id: string
+  searching: boolean
   hidden: boolean
   item: Setting
 }) {
   const { label, hint, inputId, wide, control } = item
+  const [expanded, setExpanded] = useState(false)
   const title = id + '-label'
   const description = (inputId ?? id) + '-hint'
   return (
     <div
       hidden={hidden}
+      className="py-5"
       role="group"
       aria-labelledby={title}
       aria-describedby={description}
     >
       <div
         className={cn(
-          'grid grid-cols-1 gap-x-5 gap-y-2',
-          !wide && '@lg/content:grid-cols-2',
+          'grid grid-cols-1 items-center gap-x-5 gap-y-3',
+          !wide && !item.compact && '@lg/content:grid-cols-2',
+          item.compact && 'grid-cols-[minmax(0,1fr)_auto]',
         )}
       >
         <div className="grid content-start gap-1">
@@ -233,12 +252,33 @@ function SettingRow({
               {label}
             </span>
           )}
-          <p id={description} className="text-xs text-muted-foreground">
+          <p
+            id={description}
+            className={
+              item.showHint ? 'text-xs text-muted-foreground' : 'sr-only'
+            }
+          >
             {hint}
           </p>
         </div>
         <div className="grid min-w-0 content-start gap-2">{control}</div>
       </div>
+      {item.overrides && (
+        <details
+          className="mt-3"
+          open={searching || expanded}
+          onToggle={(event) => {
+            if (!searching) setExpanded(event.currentTarget.open)
+          }}
+        >
+          <summary className="min-h-7 cursor-pointer content-center text-ui text-muted-foreground hover:text-foreground focus-visible:outline-ring">
+            Workspace and project profiles
+          </summary>
+          <div className="mt-2 grid min-w-0 grid-cols-1 items-center gap-x-5 gap-y-2 @lg/content:grid-cols-2">
+            {item.overrides}
+          </div>
+        </details>
+      )}
     </div>
   )
 }

@@ -8,6 +8,8 @@ import type {
 export function sampleAccess(add?: (target: PairTarget) => void): DeviceAccess {
   const data: AccessState = {
     managed: true,
+    version: '0.8.0',
+    mail: { active: true, connected: ['127.0.0.1:7878'] },
     address: null,
     addresses: ['100.64.0.2:7879', '192.168.1.2:7879'],
     problem: null,
