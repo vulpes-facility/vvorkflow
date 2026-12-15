@@ -1,0 +1,8 @@
+{
+  "$schema": "../node_modules/@tauri-apps/cli/config.schema.json",
+  "identifier": "io.github.vulpes-facility.vvorkflow.preview",
+  "productName": "vvorkflow Preview",
+  "plugins": {
+    "updater": null
+  }
+}

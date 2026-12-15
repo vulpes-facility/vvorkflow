@@ -45,3 +45,4 @@ export {
   TooltipProvider,
   TooltipTrigger,
 } from './tooltip'
+export { TerminalSurface, type TerminalSurfaceProps } from './terminal-surface'

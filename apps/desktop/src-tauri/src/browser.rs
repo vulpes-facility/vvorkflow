@@ -4,12 +4,9 @@
 
 use serde::{Deserialize, Serialize};
 use tauri::{
-    AppHandle, Emitter, LogicalPosition, LogicalSize, Manager, Rect, Runtime, Url, Webview,
-    WebviewBuilder, WebviewUrl,
+    Emitter, LogicalPosition, LogicalSize, Manager, Rect, Runtime, Url, Webview, WebviewBuilder,
+    WebviewUrl, Window,
 };
-
-/// The label of the main window and of the webview of the web UI.
-pub const MAIN: &str = "main";
 
 /// The event that tells the web UI a new address of a page.
 pub const NAVIGATED: &str = "browser-navigated";
@@ -66,21 +63,22 @@ pub fn page_url(text: &str) -> Result<Url, String> {
 
 /// The label of the page of a tab. Refuses an id that is not 1 to 32
 /// lowercase letters, digits, and `-`.
-fn label(id: &str) -> Result<String, String> {
+fn label(owner: &str, id: &str) -> Result<String, String> {
     let valid = (1..=32).contains(&id.len())
         && id
             .bytes()
             .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-');
     if valid {
-        Ok(format!("browser-{id}"))
+        Ok(format!("browser-{owner}-{id}"))
     } else {
         Err(format!("{id} is not the id of a browser tab."))
     }
 }
 
 /// The page of a tab, which must be open.
-pub fn page<R: Runtime>(app: &AppHandle<R>, id: &str) -> Result<Webview<R>, String> {
-    app.get_webview(&label(id)?)
+pub fn page<R: Runtime>(window: &Window<R>, id: &str) -> Result<Webview<R>, String> {
+    window
+        .get_webview(&label(window.label(), id)?)
         .ok_or_else(|| format!("The browser tab {id} has no page."))
 }
 
@@ -91,20 +89,17 @@ pub fn page<R: Runtime>(app: &AppHandle<R>, id: &str) -> Result<Webview<R>, Stri
 /// does not happen. The web UI hears each new address with [`NAVIGATED`].
 /// It MUST NOT run on the main thread, which builds the webview.
 pub fn open<R: Runtime>(
-    app: &AppHandle<R>,
+    window: &Window<R>,
     id: &str,
     address: &str,
     bounds: Bounds,
 ) -> Result<(), String> {
-    let label = label(id)?;
-    if app.get_webview(&label).is_some() {
+    let label = label(window.label(), id)?;
+    if window.get_webview(&label).is_some() {
         return Ok(());
     }
     let url = page_url(address)?;
-    let window = app
-        .get_window(MAIN)
-        .ok_or_else(|| "The main window is gone.".to_owned())?;
-    let teller = app.clone();
+    let teller = window.clone();
     let tab = id.to_owned();
     let builder =
         WebviewBuilder::new(&label, WebviewUrl::External(url)).on_navigation(move |next| {
@@ -114,7 +109,7 @@ pub fn open<R: Runtime>(
                     id: tab.clone(),
                     url: next.to_string(),
                 };
-                let _ = teller.emit_to(MAIN, NAVIGATED, navigated);
+                let _ = teller.emit_to(teller.label(), NAVIGATED, navigated);
             }
             allowed
         });
@@ -127,12 +122,12 @@ pub fn open<R: Runtime>(
 
 /// Places the page of a tab over its area, and shows or hides it.
 pub fn place<R: Runtime>(
-    app: &AppHandle<R>,
+    window: &Window<R>,
     id: &str,
     bounds: Bounds,
     visible: bool,
 ) -> Result<(), String> {
-    let page = page(app, id)?;
+    let page = page(window, id)?;
     let shown = if visible {
         page.set_bounds(bounds.rect()).and_then(|()| page.show())
     } else {
@@ -173,12 +168,12 @@ mod tests {
 
     #[test]
     fn a_tab_id_is_a_short_plain_name() {
-        assert_eq!(label("b1").unwrap(), "browser-b1");
+        assert_eq!(label("main", "b1").unwrap(), "browser-main-b1");
         for id in ["", "main", "../x", "B1", &"a".repeat(33)] {
             if id == "main" {
-                assert_eq!(label(id).unwrap(), "browser-main");
+                assert_eq!(label("main", id).unwrap(), "browser-main-main");
             } else {
-                assert!(label(id).is_err(), "{id}");
+                assert!(label("main", id).is_err(), "{id}");
             }
         }
     }

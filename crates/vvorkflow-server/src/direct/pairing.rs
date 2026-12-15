@@ -2,19 +2,29 @@
 //! Exchange public certificates first, then prove possession on this socket.
 //! The temporary TLS configuration has no grant until both owners confirm.
 use super::*;
-use access::{Prompt, Review};
+
 use sha2::{Digest, Sha256};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
+#[cfg(feature = "host")]
 use tokio::sync::oneshot;
 use uuid::Uuid;
 
-pub(super) const PREFIX: &[u8; 4] = b"VVP1";
-const LABEL: &[u8] = b"EXPORTER-vvorkflow-pair-v1";
+pub(super) const PREFIX: &[u8; 4] = b"VVP2";
+const LABEL: &[u8] = b"EXPORTER-vvorkflow-pair-v2";
 const CLOSED: &str = "Pairing was cancelled or the other device disconnected.";
 
+#[cfg(feature = "host")]
 #[derive(Default, Clone)]
 pub(super) struct Slot(Arc<Mutex<Option<oneshot::Sender<TcpStream>>>>);
+#[cfg(feature = "host")]
 impl Slot {
+    pub(super) fn waiting(&self) -> bool {
+        self.0
+            .lock()
+            .unwrap()
+            .as_ref()
+            .is_some_and(|tx| !tx.is_closed())
+    }
     pub(super) fn wait(&self) -> Result<oneshot::Receiver<TcpStream>, String> {
         let mut slot = self.0.lock().unwrap();
         if slot.as_ref().is_some_and(|s| !s.is_closed()) {
@@ -69,15 +79,63 @@ fn code(key: &[u8; 32], client: &[u8; 16], server: &[u8; 16]) -> String {
     format!("{:04} {:04}", value / 10_000, value % 10_000)
 }
 
-pub(super) async fn dial(
-    device: &Device,
-    address: SocketAddr,
-    review: Review,
-) -> Result<String, String> {
-    let (mut tls, peer, code) = tokio::time::timeout(std::time::Duration::from_secs(10), async {
-        let mut stream = TcpStream::connect(address)
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Prompt {
+    pub code: String,
+    pub address: String,
+    #[serde(default)]
+    pub client_only: bool,
+}
+
+// The transport has a dialer and a listener. After the handshake both
+// owners use the same review, commit and confirmation protocol.
+pub struct Pair {
+    pub peer: String,
+    pub address: Option<SocketAddr>,
+    pub prompt: Prompt,
+    tls: tokio_rustls::TlsStream<TcpStream>,
+}
+
+impl Pair {
+    /// A client has no return route. Port zero tells the host to keep a
+    /// device grant without dialing the phone or advertising a mail route.
+    pub async fn client(device: &Device, address: SocketAddr) -> Result<Self, String> {
+        let stream = TcpStream::connect(address)
             .await
-            .map_err(|e| format!("Cannot connect to {address}: {e}"))?;
+            .map_err(|e| format!("Cannot reach {address}. {e}"))?;
+        Self::start(stream, device, address, 0).await
+    }
+
+    #[cfg(feature = "host")]
+    pub(super) async fn dial(
+        device: &Device,
+        local: SocketAddr,
+        address: SocketAddr,
+    ) -> Result<Self, String> {
+        let socket = if local.is_ipv4() {
+            tokio::net::TcpSocket::new_v4()
+        } else {
+            tokio::net::TcpSocket::new_v6()
+        }
+        .map_err(|e| e.to_string())?;
+        // The peer learns the IP from TCP, never from a supplied redirect.
+        socket
+            .bind(SocketAddr::new(local.ip(), 0))
+            .map_err(|e| e.to_string())?;
+        let stream = socket
+            .connect(address)
+            .await
+            .map_err(|e| format!("Cannot reach {address} from {local}. {e}"))?;
+        Self::start(stream, device, address, local.port()).await
+    }
+
+    async fn start(
+        mut stream: TcpStream,
+        device: &Device,
+        address: SocketAddr,
+        port: u16,
+    ) -> Result<Self, String> {
         stream.write_all(PREFIX).await.map_err(lost)?;
         let peer = exchange(&mut stream, device).await?;
         let (mut tls, key) = DirectClient::new(device, address, &peer)?
@@ -92,41 +150,23 @@ pub(super) async fn dial(
         tls.read_exact(&mut server).await.map_err(lost)?;
         tls.write_all(&client).await.map_err(lost)?;
         tls.flush().await.map_err(lost)?;
-        Ok::<_, String>((tls, peer, code(&key, &client, &server)))
-    })
-    .await
-    .map_err(|_| "Cannot pair. Check the address and open pairing on the other device.")??;
-    let prompt = Prompt {
-        address: address.to_string(),
-        code,
-    };
-    tokio::select! {
-        _ = tls.read_u8() => return Err(CLOSED.into()),
-        result = review.confirm(prompt) => { result?; }
+        tls.write_u16(port).await.map_err(lost)?;
+        tls.flush().await.map_err(lost)?;
+        Ok(Self {
+            peer,
+            address: Some(address),
+            prompt: Prompt {
+                address: address.to_string(),
+                client_only: false,
+                code: code(&key, &client, &server),
+            },
+            tls: tls.into(),
+        })
     }
-    tls.write_u8(1).await.map_err(lost)?;
-    tls.flush().await.map_err(lost)?;
-    // Keep the first approval cancellable while the other device reviews.
-    if tls.read_u8().await.map_err(lost)? != 2 {
-        return Err(CLOSED.into());
-    }
-    tls.write_u8(2).await.map_err(lost)?;
-    tls.flush().await.map_err(lost)?;
-    if tls.read_u8().await.map_err(lost)? != 1 {
-        return Err(CLOSED.into());
-    }
-    Ok(peer)
-}
 
-pub(super) struct IncomingPair {
-    pub peer: String,
-    pub prompt: Prompt,
-    tls: tokio_rustls::server::TlsStream<TcpStream>,
-}
-
-impl IncomingPair {
-    pub async fn accept(mut stream: TcpStream, device: &Device) -> Result<Self, String> {
-        let address = stream.peer_addr().map_err(lost)?.ip().to_string();
+    #[cfg(feature = "host")]
+    pub(super) async fn accept(mut stream: TcpStream, device: &Device) -> Result<Self, String> {
+        let ip = stream.peer_addr().map_err(lost)?.ip();
         let mut prefix = [0; 4];
         stream.read_exact(&mut prefix).await.map_err(lost)?;
         if prefix != *PREFIX {
@@ -163,72 +203,100 @@ impl IncomingPair {
         if commitment != hash(&key, &client, &[]) {
             return Err("Pairing verification failed.".into());
         }
+        let port = tls.read_u16().await.map_err(lost)?;
+        let address = (port != 0)
+            .then(|| direct_address(&SocketAddr::new(ip, port).to_string()))
+            .transpose()?;
         Ok(Self {
             peer,
+            address,
             prompt: Prompt {
-                address,
+                address: address
+                    .map(|v| v.to_string())
+                    .unwrap_or_else(|| ip.to_string()),
+                client_only: address.is_none(),
                 code: code(&key, &client, &server),
             },
-            tls,
+            tls: tls.into(),
         })
     }
-    pub async fn approved(&mut self) -> Result<(), String> {
-        if self.tls.read_u8().await.map_err(lost)? != 1 {
-            return Err(CLOSED.into());
-        }
-        Ok(())
+
+    // Signal consent only. Each device stores and enforces its own grants.
+    pub async fn review<T>(
+        &mut self,
+        local: impl Future<Output = Result<T, String>>,
+    ) -> Result<T, String> {
+        let (mut incoming, mut outgoing) = tokio::io::split(&mut self.tls);
+        let consent = async {
+            let permissions = local.await?;
+            outgoing.write_u8(1).await.map_err(lost)?;
+            outgoing.flush().await.map_err(lost)?;
+            Ok::<_, String>(permissions)
+        };
+        let peer = async {
+            if incoming.read_u8().await.map_err(lost)? != 1 {
+                return Err(CLOSED.into());
+            }
+            Ok::<_, String>(())
+        };
+        let (permissions, ()) = tokio::try_join!(consent, peer)?;
+        Ok(permissions)
     }
-    pub async fn commit(&mut self) -> Result<(), String> {
-        self.tls.write_u8(2).await.map_err(lost)?;
+
+    async fn exchange_step(&mut self, step: u8) -> Result<(), String> {
+        self.tls.write_u8(step).await.map_err(lost)?;
         self.tls.flush().await.map_err(lost)?;
-        if self.tls.read_u8().await.map_err(lost)? != 2 {
+        if self.tls.read_u8().await.map_err(lost)? != step {
             return Err(CLOSED.into());
         }
         Ok(())
     }
-    pub async fn finish(&mut self) -> Result<(), String> {
-        self.tls.write_u8(1).await.map_err(lost)?;
-        self.tls.flush().await.map_err(lost)
+
+    pub async fn ready(&mut self) -> Result<(), String> {
+        self.exchange_step(2).await
+    }
+    pub async fn saved(&mut self) -> Result<(), String> {
+        self.exchange_step(3).await
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "host"))]
 mod tests {
     use super::*;
     use std::time::Duration;
     use tokio::time::timeout;
 
-    // Both ends run on every CI platform without using the OS credential store.
     #[tokio::test]
-    async fn direct_pairing_proves_both_certificates_and_detects_cancellation() {
+    async fn symmetric_pairing_proves_both_identities_and_returns_only_local_grants() {
         timeout(Duration::from_secs(12), async {
-            let host = Device::generate().unwrap();
-            let peer = Arc::new(Device::generate().unwrap());
+            let left = Device::generate().unwrap();
+            let right = Device::generate().unwrap();
             let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-            let address = listener.local_addr().unwrap();
+            let dest = listener.local_addr().unwrap();
+            let origin = "127.0.0.1:7879".parse().unwrap();
             for cancel in [true, false] {
-                let (prompt, shown) = oneshot::channel();
-                let (decision, answer) = oneshot::channel();
-                let guest = peer.clone();
-                let dialing =
-                    tokio::spawn(
-                        async move { dial(&guest, address, Review { prompt, answer }).await },
-                    );
-                let mut pair = IncomingPair::accept(listener.accept().await.unwrap().0, &host)
-                    .await
-                    .unwrap();
-                assert_eq!(pair.peer, peer.certificate());
-                assert_eq!(pair.prompt.code, shown.await.unwrap().code);
-                decision.send(Permissions::default()).unwrap();
-                pair.approved().await.unwrap();
+                let (a, b) = tokio::join!(Pair::dial(&left, origin, dest), async {
+                    Pair::accept(listener.accept().await.unwrap().0, &right).await
+                });
+                let (mut a, mut b) = (a.unwrap(), b.unwrap());
+                assert_eq!(a.peer, right.certificate());
+                assert_eq!(b.peer, left.certificate());
+                assert_eq!(a.address, Some(dest));
+                assert_eq!(b.address, Some(origin));
+                assert_eq!(a.prompt.code, b.prompt.code);
+                let permissions = Permissions([Permission::Mail].into());
+                let (x, y) = tokio::join!(
+                    a.review(async { Ok(permissions.clone()) }),
+                    b.review(async { Ok(Permissions::default()) })
+                );
+                assert_eq!(x.unwrap(), permissions);
+                assert_eq!(y.unwrap(), Permissions::default());
                 if cancel {
-                    dialing.abort();
-                    assert!(dialing.await.unwrap_err().is_cancelled());
-                    assert!(pair.commit().await.is_err());
+                    drop(a);
+                    assert!(b.ready().await.is_err());
                 } else {
-                    pair.commit().await.unwrap();
-                    pair.finish().await.unwrap();
-                    assert_eq!(dialing.await.unwrap().unwrap(), host.certificate());
+                    tokio::try_join!(a.ready(), b.ready()).unwrap();
+                    tokio::try_join!(a.saved(), b.saved()).unwrap();
                 }
             }
         })

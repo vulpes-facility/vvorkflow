@@ -1,22 +1,25 @@
 use serde::{Deserialize, Serialize};
 use vvorkflow_protocol::Request;
 
-#[derive(Clone, Copy, Debug, Deserialize, Eq, Ord, PartialEq, PartialOrd, Serialize)]
-#[serde(rename_all = "lowercase")]
-pub enum Permission {
-    Mail,
-    #[serde(rename = "files.read")]
-    Read,
-    #[serde(rename = "files.write")]
-    Write,
-    Terminal,
-    Admin,
-}
+pub use vvorkflow_protocol::Permission;
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize, Default)]
 pub struct Permissions(pub std::collections::BTreeSet<Permission>);
 
 impl Permissions {
+    pub(super) fn check_client(&self) -> Result<(), String> {
+        if !self.0.contains(&Permission::Read)
+            || self.0.contains(&Permission::Mail)
+            || self.0.contains(&Permission::Admin)
+        {
+            return Err(
+                "A workspace client needs Read files. It can also change files or run terminals."
+                    .into(),
+            );
+        }
+        Ok(())
+    }
+
     pub(super) fn is_empty(&self) -> bool {
         self.0.is_empty()
     }

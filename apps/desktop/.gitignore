@@ -33,3 +33,6 @@ storybook-static
 /playwright/.cache/
 /playwright/.auth/
 /screens/
+
+# Android-only frontend for Tauri
+/dist-android/

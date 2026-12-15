@@ -68,12 +68,13 @@ pub(crate) enum Origin {
         crate::direct::Permissions,
         [u8; 32],
         tokio::sync::watch::Receiver<()>,
+        Option<std::net::SocketAddr>,
     ),
 }
 
 impl Origin {
     async fn revoked(&self) {
-        if let Self::Direct(_, _, active) = self {
+        if let Self::Direct(_, _, active, _) = self {
             let _ = active.clone().changed().await;
         } else {
             std::future::pending().await
@@ -103,7 +104,7 @@ pub(crate) struct Shared {
 
 impl Drop for Shared {
     fn drop(&mut self) {
-        self.mail.configure(Vec::new());
+        self.mail.set_peers(false, Vec::new());
     }
 }
 
@@ -111,9 +112,8 @@ impl Drop for Shared {
 /// them, or a watched worktree, has something for it.
 struct Attached {
     client: ClientId,
-    /// Whether the client is remote, and so reaches only the folders in the
-    /// projects root.
-    remote: bool,
+    /// The device fingerprint, or one shared scope for legacy token clients.
+    remote: Option<[u8; 32]>,
     permissions: Option<crate::direct::Permissions>,
     engine: Arc<Engine>,
     sessions: Mutex<HashMap<String, Arc<Session>>>,
@@ -293,7 +293,7 @@ where
         // This path authenticates both engines with the mail key before
         // exchanging any data. It cannot reach app or local CLI requests.
         Origin::Remote(token) if request.uri().path() == crate::mailbox::peers::PATH => {
-            peer = Some(token.mail_key());
+            peer = Some((token.mail_key(), None));
             Ok(response)
         }
         Origin::Remote(token)
@@ -308,13 +308,13 @@ where
             *refusal.status_mut() = StatusCode::UNAUTHORIZED;
             Err(refusal)
         }
-        Origin::Direct(rights, key, _)
+        Origin::Direct(rights, key, _, address)
             if request.uri().path() == crate::mailbox::peers::PATH && rights.mail() =>
         {
-            peer = Some(*key);
+            peer = Some((*key, *address));
             Ok(response)
         }
-        Origin::Direct(rights, _, _) if request.uri().path() == "/" && rights.app() => Ok(response),
+        Origin::Direct(rights, ..) if request.uri().path() == "/" && rights.app() => Ok(response),
         Origin::Direct(..) => {
             let mut refusal = ErrorResponse::new(Some("Device access denied.".to_owned()));
             *refusal.status_mut() = StatusCode::FORBIDDEN;
@@ -339,16 +339,16 @@ where
     let Ok(Ok(socket)) = result else {
         return;
     };
-    if let Some(key) = peer {
+    if let Some((key, address)) = peer {
         tokio::select! {
             biased;
             () = origin.revoked() => (),
-            () = crate::mailbox::peers::accept(socket, &shared.mail, key, deadline) => (),
+            () = crate::mailbox::peers::accept(socket, &shared.mail, key, address, deadline) => (),
         }
         return;
     }
     if access {
-        crate::access::serve(socket, &shared.access).await;
+        crate::access::serve(socket, &shared.access, &shared.mail).await;
         return;
     }
     if mailbox {
@@ -365,7 +365,11 @@ where
     let (send, outbox) = mpsc::channel::<Message>(64);
     let attached = Arc::new(Attached {
         client: NEXT_CLIENT.fetch_add(1, Ordering::Relaxed),
-        remote: !matches!(origin, Origin::Local),
+        remote: match &origin {
+            Origin::Local => None,
+            Origin::Remote(_) => Some([0; 32]),
+            Origin::Direct(_, key, ..) => Some(*key),
+        },
         permissions: match &origin {
             Origin::Direct(rights, ..) => Some(rights.clone()),
             _ => None,
@@ -482,6 +486,10 @@ async fn read<S>(
             Request::Hello(hello) => match shared.engine.hello(hello) {
                 Ok(mut welcome) => {
                     welcome.engine_version = Some(crate::ENGINE_VERSION.into());
+                    welcome.permissions = attached
+                        .permissions
+                        .as_ref()
+                        .map(|rights| rights.0.iter().copied().collect());
                     greeted.store(true, Ordering::Release);
                     shared.greeted.store(true, Ordering::Release);
                     answer(send, id, Ok(Response::Welcome(welcome))).await;
@@ -585,7 +593,7 @@ async fn read<S>(
                 answer(send, id, value).await;
             }
             Request::UnwatchWorktree(target) => {
-                let value = if attached.remote {
+                let value = if attached.remote.is_some() {
                     let request = Request::UnwatchWorktree(target.clone());
                     shared.engine.refuse_outside_projects(&request)
                 } else {
@@ -628,17 +636,19 @@ async fn read<S>(
                     };
                     let value = tokio::task::spawn_blocking(move || {
                         let _worker = worker;
-                        if remote {
-                            engine.refuse_outside_projects(&request)?;
-                        }
-                        match request {
-                            Request::OpenFolder(open) if remote => {
-                                engine.open_remote_folder(open).map(Response::Repository)
+                        match (request, remote) {
+                            (Request::WatchWorktree(target), remote) => {
+                                if remote.is_some() {
+                                    engine.refuse_outside_projects(&Request::WatchWorktree(
+                                        target.clone(),
+                                    ))?;
+                                }
+                                engine
+                                    .watch_worktree(&target.worktree, client, wake)
+                                    .map(|()| Response::Done(Done {}))
                             }
-                            Request::WatchWorktree(target) => engine
-                                .watch_worktree(&target.worktree, client, wake)
-                                .map(|()| Response::Done(Done {})),
-                            request => engine.handle(request),
+                            (request, Some(peer)) => engine.handle_remote(request, &peer),
+                            (request, None) => engine.handle(request),
                         }
                     })
                     .await

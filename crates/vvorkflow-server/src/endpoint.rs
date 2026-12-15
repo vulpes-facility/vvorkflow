@@ -75,7 +75,7 @@ impl Endpoint {
             std::env::var_os("LOCALAPPDATA")
                 .map(PathBuf::from)
                 .filter(|path| path.is_absolute())
-                .map(|local| Endpoint::in_folder(local.join("vvorkflow")))
+                .map(|local| Endpoint::in_folder(local.join(crate::PROFILE_DIR)))
                 .ok_or_else(|| "The engine cannot find %LOCALAPPDATA%.".to_owned())
         }
     }
@@ -447,11 +447,11 @@ const MAX_SOCKET_PATH: usize = 100;
 /// same folder there, because their socket names are short.
 #[cfg(unix)]
 fn unix_folder(runtime: Option<PathBuf>, temp: PathBuf, user: u32, socket: &str) -> PathBuf {
-    let name = format!("vvorkflow-{user}");
+    let name = format!("{}-{user}", crate::PROFILE_DIR);
     let last = Path::new("/tmp").join(&name);
     runtime
         .filter(|path| path.is_absolute())
-        .map(|path| path.join("vvorkflow"))
+        .map(|path| path.join(crate::PROFILE_DIR))
         .into_iter()
         .chain([temp.join(&name)])
         .find(|folder| socket_fits(folder, socket))

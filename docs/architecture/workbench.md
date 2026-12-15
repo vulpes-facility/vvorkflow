@@ -1,0 +1,210 @@
+# Workbench
+
+[Architecture](../architecture.md) / [Roadmap](../roadmap.md)
+
+## Workspace windows
+
+**File > New window**, the palette command and the configurable `mod+Shift+N` shortcut open a native window.\
+The first window can restore the last workspace.\
+Each additional window starts on Welcome with the local engine.\
+The window owns its router, terminal stream, media listener, child browser views and workspace claim.\
+The operating system menu sends actions to the focused window.\
+A second claim for the same engine and canonical workspace key MUST focus the first window.\
+Closing a window releases its claim and connections.\
+The engine keeps the running terminals.
+
+## Commands and input
+
+The application layer owns the commands of the workbench.
+An input adapter MUST translate a deliberate shortcut, a menu selection or a button activation to a command.
+The workbench model MUST check that the command is available for the current target when it runs.
+A delayed palette selection MUST expire if the workspace or the target tab changes.
+A modal dialog MUST keep the commands of the window from changing the workbench behind it.
+
+A control MUST keep the input it owns.
+A key that an input method or another control handled MUST NOT trigger an application command.
+Holding a key MAY repeat navigation or text input.
+It MUST NOT repeat a command that closes a tab or accepts a dialog.
+An editor, a terminal and the Explorer each have commands local to their focus and selection.
+
+The end of a session, a file change and a workspace switch are separate events.
+They MUST NOT imply consent to discard edits or stop a running terminal.
+The API adapter sends requests to the engine.
+The engine MUST check the worktree boundary and the expected file revision independently of the UI.
+
+## Command palette
+
+1. `mod+Shift+P` and `F1` open the command palette: a dialog with a combobox and the list of the commands of the window, each with its shortcut.
+2. The commands are the actions of the window that have a handler: the same actions as its menus and its shortcuts.\
+   A command that the window cannot do now, for example New terminal with no engine, is not in the list.
+3. The text of the combobox filters the commands: each word of the text is the start of a word of the name of the command.\
+   The arrow keys move in the list, Enter runs the command, and Escape closes the palette and gives the focus back.
+4. The palette follows the combobox pattern of the WAI-ARIA Authoring Practices, with `aria-activedescendant`, and the focus stays in the combobox.
+5. The workbench SHOULD use this palette for lists of choices.\
+   The language mode, file associations, keyboard shortcut commands, terminal profiles, external terminal apps, Git worktrees and search scopes use it.
+6. The language indicator in the status bar and **Change language mode** open the same list for the active editor.\
+   The user can search for a language by name, alias or extension.\
+   **Automatic** shows the language from file associations or the filename.\
+   Selecting a language MUST preserve edits and return focus to the editor.
+
+## Menus
+
+1. The window has a menu bar with the commands of the window: on macOS, the menu bar of the system; on Windows and Linux, a menu bar at the start of the title bar, as the custom title bar of VS Code has.
+2. The menus and their items:
+
+   | Menu      | Items                                                                                                                                                                                                                                                                                                         |
+   | --------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+   | vvorkflow | macOS only: About vvorkflow, Settings… (`mod+,`), Check for updates…, Services, Hide vvorkflow, Hide others, Show all, Quit vvorkflow                                                                                                                                                                         |
+   | File      | New window (`mod+Shift+N`), New project… (`mod+N`), Open folder… (`mod+O`), Open workspace…, Add project to workspace…, New terminal (`mod+Shift+T`), New browser tab, Open in external terminal, Save (`mod+S`), Close tab (`mod+W`), and Close window (`Cmd+Shift+W`) on macOS; on Windows and Linux, also Settings… (`mod+,`) and Exit |
+   | Edit      | Undo, Redo, Cut, Copy, Paste, Select all, Find (`mod+F`)                                                                                                                                                                                                                                                      |
+   | View      | Command palette (`mod+Shift+P`), Explorer (`mod+Shift+E`), Search (`mod+Shift+F`), Toggle side bar (`mod+B`), Engines…, and Full screen on macOS                                                                                                                                                              |
+   | Window    | macOS only: Minimize, Zoom, Close window                                                                                                                                                                                                                                                                      |
+   | Help      | Windows and Linux only: Check for updates…                                                                                                                                                                                                                                                                    |
+
+3. One list of the web UI defines the menus.\
+   Each item names a command of the window, which the command palette also runs, or an edit action of the system.\
+   An item whose command the window cannot do now is disabled, not hidden, so that each menu keeps its place for each item.
+4. On macOS, the web UI gives the app core the menus, with the name, the shortcut, and the state of each item, again after each change, and the app core builds the menu of the system from them.\
+   The shortcut of an item is its key equivalent, so the menu takes the key, and the app core sends the web UI the id of the command; Save, Close tab, and Find then act on the active tab, as their keys did.\
+   The edit items are the items of the system, which act on the element of the focus in the webview.
+5. On Windows and Linux, the menu bar follows the menubar pattern of the WAI-ARIA Authoring Practices: `F10`, or `Alt` pressed and released alone, gives it the focus, the arrow keys move in it, and Escape gives the focus back.\
+   The shortcuts stay with the web UI, and the menus show them.\
+   The edit items act on the element of the focus: Paste reads the clipboard through the Clipboard API, which the app core allows only for the webview `main`.
+
+## Agents
+
+Opening the Agents view or selecting Refresh calls `agent.list` on the connected engine.\
+The engine checks absolute folders from PATH and common installation folders for `claude`, `codex` and `agy`.\
+It does not start a shell or run an agent to detect it.\
+The app keeps an optional program and an argument list for each engine and agent in the app settings.\
+A project file cannot change these commands.
+
+For Codex, `agent.list` can supply a `mailProfile` for the detected installation.\
+Only **Start Codex with mail** in an open workspace passes this value to `session.create`.
+The action is unavailable for custom commands.
+The engine MUST check the profile against the current installation before it starts Codex with `--no-daemon` in a new terminal.
+It MUST NOT use a client path as an executable or list the profile as a shell for project settings.
+The action does not change a shell startup file or the shared server.
+The plugin registers the thread after the first prompt.
+A resumed conversation keeps its thread ID and gets a new mail ID after the old registration ends.
+
+The project files picker selects one open worktree.\
+The view uses the watched Explorer directories for root instructions and known configuration folders.\
+It opens a selected file in the existing editor and keeps its unsaved edits.
+
+On the local engine, **User instructions** shows known Markdown files in the home folder and the Claude Code, Codex and Antigravity configuration folders.\
+These are candidates. The agent decides which files it loads.\
+The main webview requests an inventory and can request a read-only preview of a listed file up to 1 MiB.\
+The app MUST resolve the label against the current inventory and MUST NOT grant workspace access to the home folder.\
+Neither operation is available on the remote protocol.
+
+**Mail plugin** compares the detected user version with the bundled manifest for that agent.\
+The Codex version comes from the local plugin cache and can differ from the version loaded by a running agent.\
+Only a user action in a workspace starts the dedicated installer terminal.\
+The engine MUST limit the agent to `claude`, `codex` or `agy` and detect the executable again.\
+The installer MUST use the [public organization catalog](https://github.com/vulpes-facility/claude-plugins).\
+Check the repository, subdirectory, manifest, version and skill in a temporary profile first.\
+A missing entry, a conflicting catalog named `vulpes` or an older version MUST stop the switch before it changes the working installation.\
+Antigravity accepts the directory that passed the check.\
+For Claude Code and Codex, **Switch to vulpes** disables the previous plugin before installing the new one.\
+Verify one enabled installation before removing the old plugin.\
+On failure, remove a partial new registration before restoring the previous installation.\
+Report an incomplete recovery in the terminal.\
+With both sources present the view MUST explain the conflict and disable the action.\
+It MUST NOT execute a custom command from Settings, use the project as a plugin source, approve hooks or downgrade a newer installation.\
+The app refreshes the inventory when that terminal ends.
+
+## Mail view
+
+1. **Mail** in the activity bar and **Show Mail** in the command palette open a read-only view.\
+   The view shows local runs in the active workspace and the runs advertised by direct peers.\
+   Selecting a run filters the messages by its public ID.\
+   The view MUST show message bodies as plain text and MUST NOT acknowledge messages.
+2. The workbench uses `mail.read` with the workspace key on the app connection.\
+   Neither the agent CLI nor the engine-to-engine mail protocol provides this request.\
+   The response MUST omit credentials, retry keys, native conversation IDs and messages from other local workspaces.\
+   This interface has the same trust boundary as the app connection.
+3. The engine records local and incoming messages when the inbox accepts them.\
+   It records outgoing peer mail on receipt of delivery confirmation.\
+   The engine keeps at most 256 recent deliveries in memory across all workspaces.\
+   This history survives acknowledgment and run exit, and ends with the engine.\
+   It MUST NOT be part of workspace backups.
+4. A read arms one `mail.changed` event on the app connection.\
+   A registration change, a peer roster change or a delivery invalidates the snapshot.\
+   The event contains no mail data.\
+   The open view reads the next snapshot after a change or reconnection without polling.
+
+## Settings
+
+1. The settings come from three layers: the app, the workspace, and the project ([Decisions](../core-values.md#decisions)).\
+   A setting of a lower layer takes the place of the same setting of a layer above it: the project over the workspace, and the workspace over the app.
+2. The app core keeps the app settings in `settings.json` in the config folder of the app, on each computer, and the web UI reads and changes them through it.\
+   A file that is missing or that the app cannot read gives the defaults.
+3. The workspace file keeps the workspace settings in its `settings` ([Workspace](workspaces.md#workspace)).
+4. A project keeps its settings in `.vvorkflow/settings.json` in the folder of each worktree, which goes into its repository, as `.vscode/settings.json` of VS Code does.\
+   The file is there only when the project has a setting.\
+   The web UI reads and writes it with `file.read` and `file.write`.
+5. The Settings tab is a tab of the editor area, which `mod+,` and the Settings button of the activity bar open.\
+   The tab groups settings by category and lets the user [search across categories](../conventions/design.md#settings).\
+   Each setting has a name, a description, and controls for the layers that it supports.
+6. Each setting allows these layers, and has this default:
+
+   | Setting                             | Layers                  | Default                                                                           |
+   | ----------------------------------- | ----------------------- | --------------------------------------------------------------------------------- |
+   | Color theme: System, Light, or Dark | App                     | System                                                                            |
+   | File associations                   | App                     | Built-in language detection                                                       |
+   | Stop the local engine when idle     | App                     | Off                                                                               |
+   | Screen reader mode of the terminals | App                     | Off                                                                               |
+   | Terminal profile                    | App, workspace, project | The default profile of the engine ([Profiles](terminals.md#profiles))                         |
+   | External terminal                   | App                     | The default app of the operating system ([External terminal](#external-terminal)) |
+   | Git worktrees                       | App                     | `.worktrees` in the projects root, with no saved approvals                         |
+   | Keyboard shortcuts                  | App                     | Built-in shortcuts for the platform                                               |
+
+   A change applies at once, and stays after a new start.
+
+7. Unless the user selects a profile when opening a terminal, the app checks the project of the folder, the current workspace, and the app in that order.\
+   The terminal uses the first profile that the engine has, or the default profile of the engine if none is available.
+
+Status: the app settings are done (M7), and the workspace and the project layers (M9), in `apps/desktop/src/pages/workbench/api/settings-layers.ts`.\
+The workspace layer has a control only for a workspace file; a workspace of one project has no workspace settings.\
+The project layer of a project is its file in the worktree that the window works on.
+
+## External terminal
+
+1. Open in external terminal opens a folder of the local engine in a terminal app of the computer, as in VS Code.\
+   The command palette opens the folder of a new terminal: the current worktree of the first project of the current workspace, or the projects root.\
+   The menu of a worktree or a folder of the Explorer opens that folder.
+2. Only the local engine has this action: a folder of a remote engine is on another computer.
+3. Each platform supplies the installed apps and a launch command to the app core.
+   - macOS: the apps that Launch Services names to run a program (`public.unix-executable` in the shell role), and its default one, which the user picks, for example with the default terminal setting of iTerm2.
+     The app gets the folder as `open -b <bundle id> <folder>` gives it.
+   - Linux: the desktop files of the category `TerminalEmulator` in the data folders of the XDG Base Directory Specification.
+     The default app is the one that `x-terminal-emulator` leads to, where the system has that alternative.
+     The app starts with the folder as its working folder.
+   - Windows: the default opens a new console of the command interpreter.\
+     The user can also select Windows Terminal or a shell installed on the local computer.\
+     The desktop uses local discovery even when the engine is remote.
+4. The setting of the external terminal names one of those apps.\
+   With no setting, or with an app that the computer does not have, the action uses the default app.\
+   With no default app, the action fails, and tells the user to pick an app (`failedPrecondition`).
+5. The app core starts the app with the folder as one argument, never through a shell.\
+   It refuses a path that is not a folder (`invalidArgument`).
+
+## Browser panel
+
+The browser panel is a child webview of Tauri 2 multiwebview, with the `unstable` feature of the `tauri` crate ([Decisions](../core-values.md#decisions)).
+
+1. A browser tab is a tab of the editor area, which the command New browser tab opens.\
+   It has an address bar, with the address, Back, Forward, and Reload, and under it the page: a child webview of the window, which the app core places over the area of the tab.
+2. A webview stays over the web UI, so the app core hides the page while its tab does not show, and while a dialog or a menu of the window is open.
+3. The address is a URL with `http` or `https`.\
+   A text with no scheme gets `http` for `localhost`, `127.0.0.1`, and `[::1]`, and `https` for each other host.\
+   The app core refuses each other scheme, also for a navigation in the page, because the system gives another scheme to another app.
+4. The page gets no permission of the app: each capability names only the webview `main` of the web UI, and not the window, whose capabilities each webview in it would get.\
+   The scheme `vvfile` answers only the webview `main`, so a page cannot read a file of a worktree.
+5. The app core tells the web UI each new address of a page, and the address bar shows it.\
+   The close of a tab closes its page.
+
+Status: the search (`crates/vvorkflow-engine/src/search.rs`, `apps/desktop/src/pages/workbench/ui/search/`) the command palette (`apps/desktop/src/pages/workbench/ui/command-palette/`), the settings (`apps/desktop/src-tauri/src/settings.rs`, `apps/desktop/src/pages/workbench/ui/settings/`), and the browser panel (`apps/desktop/src-tauri/src/browser.rs`, `apps/desktop/src/pages/workbench/ui/browser/`) are done (M7).\
+The `app` and `app-windows` jobs of CI check on Linux and Windows that a page of the browser panel has the size of the area of its tab, and hides while the command palette is open; on Linux, Tauri 2.13 places the pages at their bounds.\
+On macOS, the `app-macos` job opens a page of the browser panel at known bounds with the app core built with a page of the check: the page has the size of its bounds, screen captures show it at its place in the window, and it hides and shows again.

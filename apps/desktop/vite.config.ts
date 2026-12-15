@@ -7,8 +7,16 @@ import { defineConfig } from 'vite'
 
 // https://vite.dev/config/
 // https://v2.tauri.app/start/frontend/vite/
-export default defineConfig({
+export default defineConfig(({ mode }) => ({
   plugins: [
+    mode === 'android' && {
+      name: 'android-entry',
+      transformIndexHtml: {
+        order: 'pre',
+        handler: (html) =>
+          html.replace('/src/app/main.tsx', '/src/app/android.tsx'),
+      },
+    },
     react(),
     babel({ presets: [reactCompilerPreset()] }),
     tailwindcss(),
@@ -33,4 +41,4 @@ export default defineConfig({
     // The Playwright specs in `e2e/` run with `pnpm screens`, not with Vitest.
     include: ['tests/**/*.test.ts', 'src/**/*.test.{ts,tsx}'],
   },
-})
+}))

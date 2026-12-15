@@ -1,0 +1,16 @@
+{
+  "$schema": "../node_modules/@tauri-apps/cli/config.schema.json",
+  "identifier": "io.github.vulpesfacility.vvorkflow",
+  "build": {
+    "beforeBuildCommand": "pnpm build:android",
+    "beforeDevCommand": "pnpm dev:web --mode android",
+    "frontendDist": "../dist-android"
+  },
+  "app": {
+    "windows": [{ "label": "main", "title": "vvorkflow" }],
+    "security": {
+      "capabilities": ["android"],
+      "csp": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; object-src 'none'; frame-src 'none'; font-src 'self' data:; connect-src ipc: http://ipc.localhost"
+    }
+  }
+}

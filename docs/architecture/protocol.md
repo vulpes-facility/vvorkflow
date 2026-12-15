@@ -1,0 +1,74 @@
+# Transport and protocol
+
+[Architecture](../architecture.md) / [Roadmap](../roadmap.md)
+
+## Transports
+
+| Transport    | Between                                                                                                                          | Status    |
+| ------------ | -------------------------------------------------------------------------------------------------------------------------------- | --------- |
+| Tauri IPC    | The web UI and the app core.                                                                                                     | Done      |
+| Local socket | The app core and the engine on the same computer: a Unix socket, or a named pipe on Windows ([Engine process](engine.md#engine-process)). | Done (M3) |
+| TCP          | The app core and a remote engine through a local port. The owner supplies secure forwarding.                                     | Done (M6) |
+| WSS          | The app core or a peer engine and a remote engine over a network the owner controls. Both devices authenticate with TLS.         | Testing (M31) |
+
+Each connection of the app core carries WebSocket frames, on the local socket or over TCP.\
+A text frame holds one JSON message of the protocol.\
+A binary frame holds terminal output ([Attach, output, and input](terminals.md#attach-output-and-input)).
+
+## Protocol
+
+Each message is a JSON object.\
+The receiver checks each message against the schema, at run time.
+
+```text
+→ {"id": 7, "method": "session.attach", "params": {"session": "5f0c2a9e41b7d386"}}
+← {"id": 7, "result": {"id": "5f0c2a9e41b7d386", "title": "zsh", "folder": "/code/app", "columns": 120, "rows": 30}}
+← {"id": 8, "error": {"code": "permissionDenied", "message": "…"}}
+← (binary frame: the screen of the session, then its output)
+← {"event": "session.ended", "params": {"session": "5f0c2a9e41b7d386", "exitCode": 0, "signal": null}}
+```
+
+1. A request has an `id`, a `method`, and `params`.\
+   Its response has the same `id`, and a `result` or an `error`.
+2. An event has no `id`.\
+   The engine sends the events of a subject only to the clients that watch it.\
+   For example, only the attached clients of a session get its output.
+3. The first request of a connection is `hello`, with the protocol version of the client.\
+   When the engine uses another version, it answers with the error `failedPrecondition`, and closes the connection.\
+   A request before `hello` gets `failedPrecondition`, and the connection stays open.\
+   The engine accepts `hello` again on the same connection.\
+   For a direct peer, the reply includes the permissions that this engine grants to this connection.\
+   Local connections and earlier engines omit `permissions`.\
+   The client can use the list for its controls.
+   The engine MUST check each request, including after a change to the grant.
+4. The protocol version changes at each change that an older client or an older engine cannot read.\
+   A new method is such a change, because an older engine does not know it.\
+   The session requests keep their shape from protocol 4, so that an app can use the sessions of an engine of an earlier version ([Engine versions](engine.md#engine-versions)).
+5. `shutdown` stops the engine process: the engine stops to listen, answers `{}`, closes the connection, and stops.\
+   It is valid before `hello`.\
+   Its params are `{}` or `{"force": true}` ([Engine stop with sessions](terminals.md#engine-stop-with-sessions)), and this shape never changes from M4, so that each app can stop an engine of another version.
+6. A message that is not a request with an `id` closes the connection.\
+   A request with an `id` and a method or params that the engine does not know gets `invalidArgument`.
+7. Over Tauri IPC, the web UI sends only `method` and `params`, and the app core adds the `id`.
+8. A client keeps at most 16 requests open on a connection: sent, and not answered yet.\
+   The engine closes the connection of a client that sends more.
+9. An event is a text frame with an `event` and `params`.\
+   The engine can send it at any time after `hello`, between the answers.
+10. The engine does the requests of a terminal session that must keep their order when it reads them ([Attach, output, and input](terminals.md#attach-output-and-input)).\
+    Each other request runs on a worker, and its answer can come in any order.
+11. Over Tauri IPC, the web UI gives the app core one channel.\
+    On it, the app core sends each event as JSON and each binary frame as bytes, in the order of the connection.
+12. The web UI writes the frames to its terminal in their order, one after the end of the other, and tells the app core the bytes that the terminal took.\
+    It tells the bytes of an event when it has noted what the event asks for, before the requests that follow from it.\
+    The app core counts the bytes of the frames and the events that the web UI did not take yet, also those that are on their way to it.\
+    When the count is 1 MiB or more, it stops to read the connection, so that the limits of the engine apply, and no queue of the app grows without a limit.\
+    One frame can take the count above 1 MiB, and a frame has at most 32 MiB and 21 bytes, so the count stays below 33 MiB and 21 bytes.
+13. When the connection of the app core to the engine ends, each open request fails, and the app core sends the event `connection.closed` on the channel:\
+    after the last frame of that connection, and before the first frame of the next connection.\
+    The attachments of that connection are gone: the web UI attaches again, and the next request opens a new connection.\
+    An attach is safe to repeat, so an event that the web UI reads late only brings the screen again.\
+    The app core never sends a request again by itself.\
+    The engine never sends this event.
+
+Status: the methods, the version check, `shutdown`, and the envelope with the `id` are done (M3).\
+The events and the binary frames of the engine, the channel of the Tauri IPC with its limit of 1 MiB, and the event `connection.closed` of the app core are done (M4).

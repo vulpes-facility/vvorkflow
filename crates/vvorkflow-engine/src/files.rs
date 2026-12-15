@@ -58,10 +58,20 @@ pub(crate) fn is_device_name(name: &str) -> bool {
 ///
 /// A path whose entry does not exist yet is checked through its folder.
 pub(crate) fn refuse_git(dir: &Dir, path: &Path, shown: &str) -> Result<(), EngineError> {
-    let git = match identity(dir, Path::new(".git")) {
-        Ok(git) => git,
+    refuse_internal(dir, path, shown, ".git")
+}
+
+/// Protect a reserved directory, including links that resolve into it.
+pub(crate) fn refuse_internal(
+    dir: &Dir,
+    path: &Path,
+    shown: &str,
+    name: &str,
+) -> Result<(), EngineError> {
+    let reserved = match identity(dir, Path::new(name)) {
+        Ok(entry) => entry,
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
-        Err(error) => return Err(io_error(error, ".git")),
+        Err(error) => return Err(io_error(error, name)),
     };
     let real = match dir.canonicalize(path) {
         Ok(real) => real,
@@ -81,10 +91,10 @@ pub(crate) fn refuse_git(dir: &Dir, path: &Path, shown: &str) -> Result<(), Engi
     for part in real.components() {
         prefix.push(part);
         match identity(dir, &prefix) {
-            Ok(entry) if entry == git => {
+            Ok(entry) if entry == reserved => {
                 return Err(error(
                     ErrorCode::PermissionDenied,
-                    format!("{shown} is in the git data of the worktree."),
+                    format!("{shown} is in the protected folder {name}."),
                 ));
             }
             Ok(_) => {}

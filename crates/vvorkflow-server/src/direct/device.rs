@@ -49,10 +49,11 @@ impl Device {
         Ok(PrivatePkcs8KeyDer::from(bytes).into())
     }
 
+    #[cfg(feature = "host")]
     pub fn trust_path() -> Result<PathBuf, String> {
         let folder = dirs::config_dir()
             .ok_or("No user configuration folder.")?
-            .join("vvorkflow")
+            .join(crate::PROFILE_DIR)
             .join("direct");
         #[cfg(unix)]
         {
@@ -75,13 +76,14 @@ impl Device {
         Ok(folder.join("trusted.json"))
     }
 
-    #[cfg(unix)]
+    #[cfg(all(unix, feature = "host"))]
     pub fn load() -> Result<Self, String> {
         Self::from_file(Self::trust_path()?.with_file_name("device.json"))
     }
 
     #[cfg(unix)]
-    fn from_file(path: PathBuf) -> Result<Self, String> {
+    /// Load the identity in an isolated app sandbox.
+    pub fn from_file(path: PathBuf) -> Result<Self, String> {
         use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
         if !path.try_exists().map_err(io_error)? {
             let mut file =
@@ -107,7 +109,7 @@ impl Device {
             .map_err(|_| "Invalid device identity.".into())
     }
 
-    #[cfg(windows)]
+    #[cfg(all(windows, feature = "host"))]
     pub fn load() -> Result<Self, String> {
         let lock = Self::trust_path()?.with_file_name("device.lock");
         let file = std::fs::File::options()
@@ -118,7 +120,8 @@ impl Device {
             .open(lock)
             .map_err(io_error)?;
         file.lock().map_err(io_error)?;
-        let entry = keyring::Entry::new("vvorkflow", "direct-device").map_err(|e| e.to_string())?;
+        let entry =
+            keyring::Entry::new(crate::PROFILE_DIR, "direct-device").map_err(|e| e.to_string())?;
         match entry.get_password() {
             Ok(data) => serde_json::from_str(&data)
                 .map(Self)

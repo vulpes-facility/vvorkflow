@@ -3077,6 +3077,24 @@
             "null"
           ]
         },
+        "permissions": {
+          "description": "Only an authenticated peer receives this snapshot. Local connections\nand older engines omit it.",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "description": "Operations the owner grants to the current peer. The engine checks each\nrequest independently of the capabilities displayed by a client.",
+            "type": "string",
+            "enum": [
+              "mail",
+              "files.read",
+              "files.write",
+              "terminal",
+              "admin"
+            ]
+          }
+        },
         "protocol": {
           "type": "integer",
           "format": "uint32",

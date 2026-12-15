@@ -74,15 +74,26 @@ impl Engine {
     /// (`tooLarge`), a path that is not UTF-8 (`invalidArgument`), and a path
     /// that does not exist (`notFound`).
     pub fn open_workspace(&self, request: OpenWorkspace) -> Result<Workspace, EngineError> {
+        self.open_scoped_workspace(request, None)
+    }
+
+    pub(super) fn open_scoped_workspace(
+        &self,
+        request: OpenWorkspace,
+        peer: Option<&[u8; 32]>,
+    ) -> Result<Workspace, EngineError> {
         let path = absolute(&request.path)?;
         let canonical = path
             .canonicalize()
             .map_err(|error| io_error(error, &request.path))?;
+        if peer.is_some() {
+            self.remote_project(&canonical, &request.path)?;
+        }
         let key = utf8(&canonical)?;
         let name = canonical
             .file_name()
             .map_or_else(|| key.clone(), |name| name.to_string_lossy().into_owned());
-        let workspace = if canonical.is_dir() {
+        let mut workspace = if canonical.is_dir() {
             Workspace {
                 key: key.clone(),
                 name,
@@ -122,7 +133,12 @@ impl Engine {
                 state: None,
             }
         };
-        let state = self.read_state(&workspace.key);
+        if peer.is_some() {
+            workspace
+                .projects
+                .retain(|path| self.check_remote_workspace(path).is_ok());
+        }
+        let state = self.read_state(&workspace.key, peer);
         self.remember(&workspace)?;
         Ok(Workspace { state, ..workspace })
     }
@@ -138,6 +154,14 @@ impl Engine {
     /// (`invalidArgument`), and a folder of the file that does not exist
     /// (`notFound`).
     pub fn write_workspace(&self, request: WriteWorkspace) -> Result<Workspace, EngineError> {
+        self.write_scoped_workspace(request, None)
+    }
+
+    pub(super) fn write_scoped_workspace(
+        &self,
+        request: WriteWorkspace,
+        peer: Option<&[u8; 32]>,
+    ) -> Result<Workspace, EngineError> {
         let path = absolute(&request.path)?;
         let file_name = path
             .file_name()
@@ -197,9 +221,12 @@ impl Engine {
                     io_error(failure, &request.path)
                 })?;
         }
-        self.open_workspace(OpenWorkspace {
-            path: display(&file),
-        })
+        self.open_scoped_workspace(
+            OpenWorkspace {
+                path: display(&file),
+            },
+            peer,
+        )
     }
 
     /// Lists the recent workspaces of the engine, the last one that opened
@@ -213,7 +240,15 @@ impl Engine {
     /// Refuses a state of more than 16 MiB as JSON (`tooLarge`), and fails
     /// when the engine cannot write in the projects root.
     pub fn save_workspace_state(&self, request: SaveWorkspaceState) -> Result<(), EngineError> {
-        let file = state_file(&request.key);
+        self.save_scoped_workspace_state(request, None)
+    }
+
+    pub(super) fn save_scoped_workspace_state(
+        &self,
+        request: SaveWorkspaceState,
+        peer: Option<&[u8; 32]>,
+    ) -> Result<(), EngineError> {
+        let file = scoped_state_file(&request.key, peer);
         let text = serde_json::to_string(&Kept {
             key: request.key,
             state: request.state,
@@ -229,8 +264,8 @@ impl Engine {
     }
 
     /// The state of a workspace that the engine kept, or none.
-    fn read_state(&self, key: &str) -> Option<Value> {
-        let text = self.read_in_state(&state_file(key))?;
+    fn read_state(&self, key: &str, peer: Option<&[u8; 32]>) -> Option<Value> {
+        let text = self.read_in_state(&scoped_state_file(key, peer))?;
         let kept: Kept = serde_json::from_str(&text).ok()?;
         (kept.key == key).then_some(kept.state)
     }
@@ -340,6 +375,19 @@ fn read_workspace_file(path: &Path, name: &str) -> Result<WorkspaceFile, EngineE
             format!("{name} is not a workspace file: {failure}."),
         )
     })
+}
+
+// Local paths are stable across upgrades. A remote client never falls back
+// to the local backup, even on its first request.
+fn scoped_state_file(key: &str, peer: Option<&[u8; 32]>) -> String {
+    let Some(peer) = peer else {
+        return state_file(key);
+    };
+    let hash = Sha256::new()
+        .chain_update(peer)
+        .chain_update(key.as_bytes())
+        .finalize();
+    format!("remote-{hash:x}.json")
 }
 
 /// The name of the file of the state of a workspace: the SHA-256 of its key.

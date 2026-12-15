@@ -1,4 +1,5 @@
 import { Channel, invoke } from '@tauri-apps/api/core'
+import { listen } from '@tauri-apps/api/event'
 import { z } from 'zod'
 
 const permission = z.enum([
@@ -10,18 +11,27 @@ const permission = z.enum([
 ])
 const state = z.object({
   managed: z.boolean(),
+  peers: z.boolean().default(false),
+  preferredAddress: z.string().nullish(),
+  version: z.string().nullish(),
+  mail: z
+    .object({ active: z.boolean(), connected: z.array(z.string()) })
+    .nullish(),
   address: z.string().nullable(),
   addresses: z.array(z.string()),
   problem: z.string().nullable(),
   devices: z.array(
     z.object({
       id: z.string(),
+      clientOnly: z.boolean().optional(),
       name: z.string(),
+      address: z.string().nullish(),
       permissions: z.array(permission),
     }),
   ),
 })
 const prompt = z.object({
+  clientOnly: z.boolean().optional(),
   address: z.string(),
   code: z.string().regex(/^\d{4} \d{4}$/),
 })
@@ -32,9 +42,11 @@ export type PairTarget = { name: string; address: string }
 type Action =
   | { action: 'read' }
   | { action: 'bind'; address: string | null }
+  | { action: 'forget'; id: string }
   | { action: 'update'; id: string; permissions: Permission[] }
 
 export interface DeviceAccess {
+  subscribe?: (changed: () => void) => () => void
   change: (action: Action) => Promise<AccessState>
   pair: (
     id: string,
@@ -45,6 +57,12 @@ export interface DeviceAccess {
 }
 
 export const deviceAccess: DeviceAccess = {
+  subscribe: (changed) => {
+    const unlisten = listen('peers-changed', changed)
+    return () => {
+      void unlisten.then((stop) => stop())
+    }
+  },
   change: async (action) =>
     state.parse(await invoke('local_access', { action })),
   pair: async (id, target, show) => {

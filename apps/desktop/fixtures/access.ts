@@ -5,10 +5,18 @@ import type {
   Permission,
 } from '../src/shared/api'
 
-export function sampleAccess(add?: (target: PairTarget) => void): DeviceAccess {
+export function sampleAccess(
+  enabled: boolean,
+  add: (target: PairTarget) => void,
+  remove: (id: string) => void,
+): DeviceAccess {
   const data: AccessState = {
     managed: true,
-    address: null,
+    peers: true,
+    version: '0.8.0',
+    mail: { active: true, connected: ['127.0.0.1:7878'] },
+    address: enabled ? '100.64.0.2:7879' : null,
+    preferredAddress: enabled ? '100.64.0.2:7879' : null,
     addresses: ['100.64.0.2:7879', '192.168.1.2:7879'],
     problem: null,
     devices: [],
@@ -22,14 +30,17 @@ export function sampleAccess(add?: (target: PairTarget) => void): DeviceAccess {
     | undefined
   return {
     change: async (action) => {
-      if (action.action === 'bind') data.address = action.address
+      if (action.action === 'bind') {
+        data.address = action.address
+        if (action.address) data.preferredAddress = action.address
+      }
+      if (action.action === 'forget') {
+        data.devices = data.devices.filter((d) => d.id !== action.id)
+        remove('peer-' + action.id)
+      }
       if (action.action === 'update')
-        data.devices = data.devices.flatMap((device) =>
-          device.id !== action.id
-            ? [device]
-            : action.permissions.length
-              ? [{ ...device, permissions: action.permissions }]
-              : [],
+        data.devices = data.devices.map((d) =>
+          d.id === action.id ? { ...d, permissions: action.permissions } : d,
         )
       return structuredClone(data)
     },
@@ -43,11 +54,19 @@ export function sampleAccess(add?: (target: PairTarget) => void): DeviceAccess {
               reject(new Error('Cancelled'))
               return
             }
-            if (target) add?.(target)
-            else
-              data.devices = [
-                { id: 'f94a15c86d33884e', name: '100.64.0.8', permissions },
-              ]
+            const peer = target ?? {
+              name: '100.64.0.8',
+              address: 'wss://100.64.0.8:7879',
+            }
+            add(peer)
+            data.devices = [
+              {
+                id: 'f94a15c86d33884e',
+                name: peer.name,
+                address: peer.address.replace('wss://', ''),
+                permissions,
+              },
+            ]
             resolve()
           },
         }

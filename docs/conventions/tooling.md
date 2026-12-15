@@ -40,8 +40,15 @@ This file gives only the rules that are different from that plugin, or that it d
 13. `apps/desktop/scripts/build-server.mjs` builds `vvorkflow-server` before `tauri dev` and `tauri build`, so that the app finds it next to its own executable.\
     `pnpm --filter @vvorkflow/desktop bundle` adds `src-tauri/tauri.bundle.json`, which puts the binary in the installer as a sidecar.\
     The sidecar is only in that file, because `tauri-build` copies each sidecar at each build of the app, also for the lint.\
-    The script builds only for the host: it stops when Tauri builds for another target, and `tauri build --target` is not supported.
-14. The `lint` and `test` scripts of `apps/desktop` check the whole Cargo workspace, and `apps/desktop/turbo.json` adds `crates/**` to their inputs.
+    The script builds only for the host: it stops when Tauri builds for another target, and `tauri build --target` is not supported.\
+    The [Android build](../../README.md#android-preview) uses its own frontend entry and the client features of the Rust library.\
+    It MUST omit the sidecar and the local engine.
+14. The `lint` and `test` scripts of `apps/desktop` check the whole Cargo workspace.\
+    `apps/desktop/turbo.json` MUST include `crates/**` and the mail plugin in both tasks.
+    The engine embeds the three version manifests and the shared skill.
+    The organization marketplace MUST use the plugin in this repository as its only source.\
+    When a mail plugin file changes, increase the version in each affected agent manifest.
+    A change to the shared skill requires a new version for all three agents.
 15. Check a change of the engine in the real app.\
     Run `pnpm --filter @vvorkflow/desktop tauri build --debug --no-bundle`, then `target/debug/vvorkflow-desktop <folder>`: each folder of the command line opens at start.\
     The build also makes `target/debug/vvorkflow-server`, and the app starts it as the engine process, which continues after the app closes.\
@@ -59,3 +66,7 @@ This file gives only the rules that are different from that plugin, or that it d
     On Windows, the test starts the app and the driver attaches to its WebView2, whose port of remote debugging comes from the `AdditionalBrowserArguments` policy in `HKLM`: WebView2 ignores the `WEBVIEW2_*` variables in an elevated process, as on the runners.\
     No driver drives WKWebView, so on macOS, in the `app-macos` job, the app core runs with the page of `e2e-app/macos-page/` in the place of the web UI, built with its own identifier (`--config e2e-app/macos-page/tauri.json`).\
     The page uses the app core and the engine as the web UI does, and tells the test each result over HTTP; the test reads the place of a page of the browser panel from screen captures (`e2e-app/macos.test.ts`).
+19. Before implementing reusable behavior, check the standard library, the framework and the packages already in the project.\
+    Use a maintained library when it covers the required behavior, especially when several platforms need the same operation.\
+    Check platform support, permissions, license, maintenance and the cost of new dependencies.\
+    If a platform needs custom code, isolate that code and test the behavior that the library does not cover.

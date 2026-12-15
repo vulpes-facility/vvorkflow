@@ -1,0 +1,71 @@
+import type { Meta, StoryObj } from '@storybook/react-vite'
+import { fn } from 'storybook/test'
+import { AndroidApp, AndroidTerminal } from '../../src/pages/android'
+import { phoneIPC, phoneSession, phoneTerminal } from '../../fixtures/android'
+
+const meta = {
+  title: 'Screens/Android',
+  component: AndroidApp,
+  beforeEach: (context) =>
+    phoneIPC(
+      context.parameters.saved !== false,
+      context.parameters.readOnly === true,
+    ),
+  decorators: [
+    (Story) => (
+      <div className="flex h-dvh min-h-0 flex-col bg-background">
+        <Story />
+      </div>
+    ),
+  ],
+} satisfies Meta<typeof AndroidApp>
+
+export default meta
+type Story = StoryObj<typeof meta>
+
+export const Pair: Story = {
+  parameters: { saved: false },
+  globals: { colorScheme: 'light' },
+}
+export const Computers: Story = {}
+export const Workspaces: Story = {
+  play: async ({ canvas, userEvent }) => {
+    await userEvent.click(
+      await canvas.findByRole('button', { name: /Studio Mac 100/ }),
+    )
+    await canvas.findByText('atlas-api')
+  },
+}
+export const Files: Story = {
+  globals: { colorScheme: 'light' },
+  play: async (context) => {
+    await Workspaces.play!(context)
+    await context.userEvent.click(await context.canvas.findByText('atlas-api'))
+    await context.canvas.findByText('README.md')
+  },
+}
+export const Editor: Story = {
+  play: async (context) => {
+    await Files.play!(context)
+    await context.userEvent.click(await context.canvas.findByText('src'))
+    await context.userEvent.click(
+      await context.canvas.findByText('job-queue.ts'),
+    )
+    await context.canvas.findByRole('textbox', { name: 'job-queue.ts' })
+  },
+}
+export const ReadOnly: Story = {
+  ...Editor,
+  parameters: { readOnly: true },
+  globals: { colorScheme: 'light' },
+}
+export const Terminal: Story = {
+  render: () => (
+    <AndroidTerminal
+      session={phoneSession}
+      info={phoneTerminal}
+      back={fn()}
+      offline={false}
+    />
+  ),
+}

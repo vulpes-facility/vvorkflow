@@ -1846,6 +1846,35 @@ export const protocol = z.object({
           'The serving process reports its release. Earlier engines omit this field.',
         )
         .optional(),
+      permissions: z
+        .union([
+          z
+            .array(
+              z
+                .enum([
+                  'mail',
+                  'files.read',
+                  'files.write',
+                  'terminal',
+                  'admin',
+                ])
+                .describe(
+                  'Operations the owner grants to the current peer. The engine checks each\nrequest independently of the capabilities displayed by a client.',
+                ),
+            )
+            .describe(
+              'Only an authenticated peer receives this snapshot. Local connections\nand older engines omit it.',
+            ),
+          z
+            .null()
+            .describe(
+              'Only an authenticated peer receives this snapshot. Local connections\nand older engines omit it.',
+            ),
+        ])
+        .describe(
+          'Only an authenticated peer receives this snapshot. Local connections\nand older engines omit it.',
+        )
+        .optional(),
       protocol: z.number().int().gte(0),
       root: z.string().describe('The absolute path of the projects root.'),
     })

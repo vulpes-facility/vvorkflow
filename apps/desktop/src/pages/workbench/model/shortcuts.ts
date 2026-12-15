@@ -6,6 +6,7 @@ export const bindings: Record<string, { name: string; key?: string }> = {
   'go-back': { name: 'Go back', key: 'ctrl+alt+b' },
   'language-mode': { name: 'Change language mode' },
   'markdown-split': { name: 'Preview to the side' },
+  'new-window': { name: 'New window', key: 'mod+shift+n' },
   'new-project': { name: 'New project', key: 'mod+n' },
   'open-folder': { name: 'Open folder', key: 'mod+o' },
   'open-workspace': { name: 'Open workspace' },

@@ -267,3 +267,138 @@ fn a_session_keeps_the_key_of_its_workspace() {
     assert_eq!(listed[0].workspace, Some(key));
     place.engine.sessions().get(&created.id).unwrap().kill();
 }
+
+#[test]
+fn a_remote_workspace_shares_only_its_project_paths_and_never_the_owners_drafts() {
+    use vvorkflow_protocol::{OpenFolder, Response};
+    let place = place();
+    let engine = &place.engine;
+    let file = place.root.join("group.vvorkflow-workspace");
+    let project = place.root.join("api");
+    write(&place, &file, &[&project, &place.outside], None);
+    open(&place, &place.outside);
+    let key = text(&file);
+    let state = |body: &str| SaveWorkspaceState {
+        key: key.clone(),
+        state: json!({"draft":body}),
+    };
+    engine.save_workspace_state(state("local")).unwrap();
+    let a = &[1; 32];
+    let b = &[2; 32];
+    let from = |peer| {
+        let request = Request::OpenWorkspace(OpenWorkspace { path: key.clone() });
+        let Response::Workspace(workspace) = engine.handle_remote(request, peer).unwrap() else {
+            panic!("expected workspace")
+        };
+        workspace
+    };
+    let Response::RecentWorkspaces(recent) = engine
+        .handle_remote(Request::ListRecentWorkspaces(ListRecentWorkspaces {}), a)
+        .unwrap()
+    else {
+        panic!("expected recents")
+    };
+    assert_eq!(recent.len(), 1);
+    assert_eq!(recent[0].key, key);
+    assert_eq!(from(a).projects, [text(&project)]);
+    assert_eq!(from(a).state, None);
+    engine
+        .handle_remote(Request::SaveWorkspaceState(state("from a")), a)
+        .unwrap();
+    assert_eq!(from(b).state, None);
+    let local = open(&place, &file);
+    assert_eq!(local.state, Some(state("local").state));
+    assert_eq!(local.projects, [text(&project), text(&place.outside)]);
+    assert_eq!(from(a).state, Some(state("from a").state));
+    let root = text(&place.root);
+    engine
+        .handle_remote(
+            Request::OpenFolder(OpenFolder {
+                path: root.clone(),
+                ..Default::default()
+            }),
+            a,
+        )
+        .unwrap();
+    let listing = engine
+        .list_directory(vvorkflow_protocol::ListDirectory {
+            worktree: root.clone(),
+            path: String::new(),
+        })
+        .unwrap();
+    assert!(!listing.iter().any(|e| e.name == ".vvorkflow"));
+    assert!(
+        engine
+            .search_files(&root)
+            .unwrap()
+            .paths
+            .iter()
+            .all(|p| !p.starts_with(".vvorkflow/"))
+    );
+    let read = |name: &str| {
+        engine
+            .read_file(vvorkflow_protocol::ReadFile {
+                worktree: root.clone(),
+                path: name.to_string(),
+            })
+            .unwrap_err()
+            .code
+    };
+    assert_eq!(
+        read(".vvorkflow/state/recent.json"),
+        ErrorCode::PermissionDenied
+    );
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink(".vvorkflow", place.root.join("alias")).unwrap();
+        assert_eq!(read("alias/state/recent.json"), ErrorCode::PermissionDenied);
+    }
+    for folder in [
+        &place.root.join(".vvorkflow"),
+        &place.root.join(".vvorkflow/state"),
+    ] {
+        let open = Request::OpenFolder(OpenFolder {
+            path: text(folder),
+            worktree_root: None,
+            approved: vec![],
+        });
+        assert_eq!(
+            engine.handle_remote(open, a).unwrap_err().code,
+            ErrorCode::PermissionDenied
+        );
+    }
+    let outside = SaveWorkspaceState {
+        key: text(&place.outside),
+        state: json!({}),
+    };
+    assert_eq!(
+        engine
+            .handle_remote(Request::SaveWorkspaceState(outside), a)
+            .unwrap_err()
+            .code,
+        ErrorCode::PermissionDenied
+    );
+}
+
+#[test]
+fn a_remote_terminal_cannot_select_the_local_mail_installer() {
+    let place = place();
+    let request = |profile: &str| {
+        Request::CreateSession(CreateSession {
+            columns: 80,
+            rows: 24,
+            worktree: None,
+            workspace: Some(text(&place.root.join("api"))),
+            profile: Some(profile.into()),
+        })
+    };
+    let engine = &place.engine;
+    assert!(engine.refuse_outside_projects(&request("zsh")).is_ok());
+    for name in ["claude", "codex", "agy"] {
+        let req = request(&format!("vvorkflow/plugin/{name}"));
+        assert_eq!(
+            engine.refuse_outside_projects(&req).unwrap_err().code,
+            ErrorCode::PermissionDenied
+        );
+    }
+}

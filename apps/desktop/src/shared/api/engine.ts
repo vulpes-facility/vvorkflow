@@ -103,7 +103,8 @@ export const methods = {
 
 type Method = keyof typeof methods
 
-export type Welcome = z.infer<typeof types.welcome>
+export const welcomeSchema = types.welcome
+export type Welcome = z.infer<typeof welcomeSchema>
 export type Project = z.infer<typeof types.project>
 export type Repository = z.infer<typeof types.repository>
 export type DirectoryEntry = z.infer<typeof types.directory_entry>
@@ -346,11 +347,11 @@ export async function removeEngine(id: string): Promise<void> {
 }
 
 /**
- * Picks the engine of the app, `null` for the local engine; the app starts
- * again on it, so the promise does not resolve.
+ * Switch only this workbench. Discard old queries and terminal channels.
  */
 export async function pickEngine(id: string | null): Promise<void> {
   await command('use_engine', { id }, z.null())
+  window.location.reload()
 }
 
 /**
@@ -616,13 +617,21 @@ export function readStatus(worktree: string): Promise<ChangedPath[]> {
 /**
  * The folders that the app opens at start: the paths of its command line.
  *
- * @returns Absolute paths, or none.
+ * A second window starts on Welcome, without reopening the last workspace.
  */
-export async function startupFolders(): Promise<string[]> {
-  const parsed = z.array(z.string()).safeParse(await invoke('startup_folders'))
+export async function startupFolders(): Promise<string[] | null> {
+  const parsed = z
+    .array(z.string())
+    .nullable()
+    .safeParse(await invoke('startup_folders'))
   if (!parsed.success)
     throw new EngineRequestError('invalidResponse', parsed.error.message)
   return parsed.data
+}
+
+/** A duplicate request focuses the existing workspace window. */
+export function claimWorkspace(key: string | null): Promise<boolean> {
+  return command('claim_workspace', { key }, z.boolean())
 }
 
 /** A binary frame of a terminal session (docs/architecture.md, "Attach, output, and input"). */

@@ -1,7 +1,9 @@
+import { invoke } from '@tauri-apps/api/core'
 import { getCurrentWindow } from '@tauri-apps/api/window'
 
 /** The controls of the native window, for the custom title bar. */
 export interface WindowControls {
+  newWindow: () => Promise<void>
   minimize: () => void
   toggleMaximize: () => void
   close: () => void
@@ -63,6 +65,7 @@ export function currentWindowControls(): WindowControls | undefined {
   if (!isTauri()) return undefined
   const window = getCurrentWindow()
   return {
+    newWindow: () => invoke<void>('new_window'),
     minimize: () => void window.minimize(),
     toggleMaximize: () => void window.toggleMaximize(),
     close: () => void window.close(),

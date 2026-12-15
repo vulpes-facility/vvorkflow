@@ -15,14 +15,20 @@ use vvorkflow_engine::{Engine, projects_root_from_env};
 use vvorkflow_server::{Device, DirectListener, Endpoint, Limits, Remote, serve_configured};
 
 fn main() -> ExitCode {
-    match run() {
+    let status = match run() {
         Ok(()) => ExitCode::SUCCESS,
         Err(message) => {
             // Stderr can be a closed pipe; the process stops in any case.
             let _ = writeln!(std::io::stderr(), "{message}");
             ExitCode::FAILURE
         }
+    };
+    // Terminals close at exit. Show the result once before waiting for Enter.
+    if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("--mail-plugin")) {
+        println!("Press Enter to close this terminal.");
+        let _ = std::io::stdin().read_line(&mut String::new());
     }
+    status
 }
 
 fn run() -> Result<(), String> {
@@ -31,6 +37,13 @@ fn run() -> Result<(), String> {
     if command.as_deref() == Some(std::ffi::OsStr::new("--version")) {
         println!("vvorkflow-server {}", vvorkflow_server::ENGINE_VERSION);
         return Ok(());
+    }
+    if command.as_deref() == Some(std::ffi::OsStr::new("--mail-plugin")) {
+        let agent = args
+            .next()
+            .and_then(|s| s.into_string().ok())
+            .ok_or("Missing agent.")?;
+        return vvorkflow_server::agent_tools::install(&agent);
     }
     if command.as_deref() == Some(std::ffi::OsStr::new("msg")) {
         return tokio::runtime::Builder::new_current_thread()

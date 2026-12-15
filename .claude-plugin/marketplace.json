@@ -1,6 +1,0 @@
-{
-  "name": "vvorkflow",
-  "description": "Workspace mail for agents in vvorkflow terminals.",
-  "owner": { "name": "vulpes-facility" },
-  "plugins": [{ "name": "vvorkflow-mail", "source": "./plugins/vvorkflow-mail" }]
-}

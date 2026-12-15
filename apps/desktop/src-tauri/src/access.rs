@@ -1,36 +1,80 @@
 //! Pairing stays in the native app. The UI sees the comparison code, never
 //! a device key. One pending operation is tied to one view and attempt ID.
-use crate::engines::Engines;
+use super::engines::Engines;
 use serde::Deserialize;
 use std::sync::Mutex;
-use tauri::{AppHandle, Manager, State, ipc::Channel};
+use tauri::{AppHandle, Emitter, Manager, State, Window, ipc::Channel};
 use tokio::sync::oneshot;
 use vvorkflow_protocol::{Hello, PROTOCOL_VERSION, Request};
 use vvorkflow_server::{
-    Device, Endpoint, Permissions,
+    Endpoint, Permissions,
     access::{self, Action, Prompt, Review},
     direct_address,
 };
 
-#[tauri::command]
-pub async fn local_access(
-    engine: State<'_, crate::EngineState>,
-    action: Action,
-) -> Result<access::State, String> {
-    // Settings can open before the workbench starts the local engine. Join
-    // its normal startup and never send a control request to a remote engine.
-    if matches!(action, Action::Read)
-        && let Ok(router) = engine.inner()
-        && router.is_local()
-    {
-        router
-            .request(Request::Hello(Hello {
-                protocol: PROTOCOL_VERSION,
-            }))
-            .await
-            .map_err(|error| error.message)?;
+pub fn changed(app: &AppHandle) {
+    for label in app.windows().keys() {
+        let _ = app.emit_to(label.as_str(), "peers-changed", ());
     }
-    access::settings(&Endpoint::of_user()?, action).await
+}
+
+pub async fn control(app: &AppHandle, action: Action) -> Result<access::State, String> {
+    let engine = app.state::<super::EngineState>();
+    let router = engine
+        .inner()
+        .as_ref()
+        .map_err(|error| error.message.clone())?;
+    router
+        .request(Request::Hello(Hello {
+            protocol: PROTOCOL_VERSION,
+        }))
+        .await
+        .map_err(|e| e.message)?;
+    let endpoint = Endpoint::of_user()?;
+    if !matches!(action, Action::Read) && !access::settings(&endpoint, Action::Read).await?.peers {
+        return Err(
+            "Restart the local engine with the updated version to manage peer connections.".into(),
+        );
+    }
+    access::settings(&endpoint, action).await
+}
+
+pub async fn require_enabled(app: &AppHandle) -> Result<(), vvorkflow_protocol::EngineError> {
+    let state = control(app, Action::Read)
+        .await
+        .map_err(super::browser_error)?;
+    if !state.peers || state.address.is_none() {
+        return Err(super::browser_error(
+            "Turn on remote connections on this device first.".into(),
+        ));
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn local_access(app: AppHandle, action: Action) -> Result<access::State, String> {
+    if matches!(action, Action::Read) {
+        return control(&app, action).await;
+    }
+    let engines = app.state::<Engines>();
+    let _change = engines.change.lock().await;
+    let views = app.state::<super::Workbenches>();
+    if let Action::Forget { id } = &action
+        && views.in_use(&format!("{}{id}", super::engines::PEER))
+    {
+        return Err("Switch the windows that use this device to another engine first.".into());
+    }
+    let binding = matches!(action, Action::Bind { .. });
+    let state = control(&app, action).await?;
+    if binding {
+        views.set_remote_enabled(state.address.is_some()).await;
+        if state.address.is_none() {
+            engines.select(None).map_err(|e| e.message)?;
+        }
+    }
+    super::sync_mail(app.clone()).await;
+    changed(&app);
+    Ok(state)
 }
 
 #[derive(Deserialize)]
@@ -40,21 +84,36 @@ pub struct Target {
 }
 
 struct Pending {
+    owner: String,
     id: String,
     answer: Option<oneshot::Sender<Permissions>>,
     cancel: oneshot::Sender<()>,
 }
 #[derive(Default)]
 pub struct Pairing(Mutex<Option<Pending>>);
+impl Pairing {
+    pub fn close(&self, owner: &str) {
+        let mut slot = self.0.lock().unwrap();
+        if slot.as_ref().is_some_and(|p| p.owner == owner)
+            && let Some(pending) = slot.take()
+        {
+            let _ = pending.cancel.send(());
+        }
+    }
+}
 
 #[tauri::command]
 pub fn pairing_decision(
+    window: Window,
     state: State<'_, Pairing>,
     id: String,
     permissions: Option<Permissions>,
 ) -> Result<(), String> {
     let mut slot = state.0.lock().unwrap();
-    let Some(pending) = slot.as_mut().filter(|p| p.id == id) else {
+    let Some(pending) = slot
+        .as_mut()
+        .filter(|p| p.id == id && p.owner == window.label())
+    else {
         return Err("This pairing is no longer active.".into());
     };
     if let Some(rights) = permissions {
@@ -71,6 +130,7 @@ pub fn pairing_decision(
 }
 
 async fn connect(app: &AppHandle, target: Option<Target>, review: Review) -> Result<(), String> {
+    require_enabled(app).await.map_err(|e| e.message)?;
     let Some(target) = target else {
         return access::receive(&Endpoint::of_user()?, review).await;
     };
@@ -89,18 +149,12 @@ async fn connect(app: &AppHandle, target: Option<Target>, review: Review) -> Res
             "This address is already saved. Remove the old connection to pair again.".into(),
         );
     }
-    let device = tauri::async_runtime::spawn_blocking(Device::load)
-        .await
-        .map_err(|e| e.to_string())??;
-    let peer = access::pair(&device, &address, review).await?;
-    engines
-        .add(name, &address, &peer)
-        .map_err(|e| format!("The other device accepted. Cannot save here: {}", e.message))?;
-    Ok(())
+    access::pair(&Endpoint::of_user()?, name.to_owned(), &address, review).await
 }
 
 #[tauri::command]
 pub async fn pair_device(
+    window: Window,
     app: AppHandle,
     state: State<'_, Pairing>,
     target: Option<Target>,
@@ -116,12 +170,12 @@ pub async fn pair_device(
             return Err("Finish the current pairing first.".into());
         }
         *slot = Some(Pending {
+            owner: window.label().to_owned(),
             id: id.clone(),
             answer: Some(send),
             cancel,
         });
     }
-    let outgoing = target.is_some();
     let result = {
         let operation = connect(&app, target, Review { prompt, answer });
         tokio::pin!(operation);
@@ -141,12 +195,15 @@ pub async fn pair_device(
     };
     {
         let mut slot = state.0.lock().unwrap();
-        if slot.as_ref().is_some_and(|p| p.id == id) {
+        if slot
+            .as_ref()
+            .is_some_and(|p| p.id == id && p.owner == window.label())
+        {
             slot.take();
         }
     }
-    if result.is_ok() && outgoing {
-        crate::sync_mail(app).await;
+    if result.is_ok() {
+        changed(&app);
     }
     result
 }
