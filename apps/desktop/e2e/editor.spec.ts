@@ -9,7 +9,7 @@ test('typing tells the dirty state once, and again when the text is equal', asyn
 }) => {
   await open(page, 'harness')
   await content(page).click()
-  await page.keyboard.press('ControlOrMeta+End')
+  await page.keyboard.press(`${await mod(page)}+End`)
   await page.keyboard.type('xy')
   expect(await calls(page)).toEqual(['dirty:true'])
   await page.keyboard.press('Backspace')
