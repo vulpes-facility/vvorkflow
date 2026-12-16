@@ -4,6 +4,11 @@
 
 ## Workspace mail
 
+The [shared skill](../../plugins/vvorkflow-mail/skills/vvorkflow-mail/SKILL.md) describes the commands, their results and how to send, read and acknowledge mail.\
+The hooks or the launcher register the run and set up notices.\
+The CLI and engine handle delivery, duplicate detection and the state of each inbox.\
+See the [README](../../README.md#install-the-workspace-mail-plugin) for installation and updates.
+
 1. A workspace terminal gets the path of the server binary in `VVORKFLOW_CLI`, its session ID and a private registration key.
    An installed plugin or the explicit `msg run` launcher registers a program.
    The CLI connects through `/mailbox/v1` on the same user's local endpoint on the engine host.

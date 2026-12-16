@@ -35,6 +35,8 @@ Use a new workspace terminal to start a run on the updated engine.
 
 - The public `vulpes` marketplace MUST reference the plugin in this repository.\
   Each agent MUST load a single copy of the skill.\
+  Limit the shared skill to commands, arguments, results and the steps to use them.\
+  Keep [installation and updates](../README.md#install-the-workspace-mail-plugin) in the app and README.\
   See [workspace mail](architecture/mail.md#workspace-mail) for registration and delivery.
 - Agents MUST show the detected and packaged versions and run an update only on request.\
   An update MUST protect the working installation when the new source is unavailable.\
