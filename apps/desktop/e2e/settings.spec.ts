@@ -18,6 +18,39 @@ declare global {
 const story = (id: string) =>
   `/iframe.html?id=screens-workbench--${id}&viewMode=story&globals=a11y.manual:!true`
 
+test('scrolling through all settings keeps the editor tabs and category navigation in place', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1420, height: 570 })
+  await page.goto(story('settings-tab'))
+  await page.getByRole('button', { name: 'Settings', exact: true }).click()
+  const tab = page.getByRole('tab', { name: 'Settings', exact: true })
+  const nav = page.getByRole('navigation', { name: 'Settings categories' })
+  await nav.getByRole('button', { name: 'All settings' }).click()
+  const theme = page.getByRole('group', { name: 'Color theme' })
+  const search = page.getByLabel('Search settings')
+  const positions = async () =>
+    Promise.all(
+      [tab, nav, search].map((item) =>
+        item.evaluate((node) => node.getBoundingClientRect().top),
+      ),
+    )
+  const before = await positions()
+  await theme.hover()
+  await page.mouse.wheel(0, 2400)
+  await expect(theme).not.toBeInViewport()
+  // Excess scroll input must not reach the group that owns the tab strip.
+  await page.mouse.wheel(0, 600)
+  await expect(tab).toBeInViewport()
+  expect(await positions()).toEqual(before)
+  expect(
+    await tab.evaluate((node) => {
+      const view = node.closest('.dv-view')!
+      return view.scrollHeight - view.clientHeight
+    }),
+  ).toBe(0)
+})
+
 test('the Settings button opens the Settings tab, and a change is kept at once', async ({
   page,
 }) => {

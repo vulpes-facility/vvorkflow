@@ -158,9 +158,11 @@ export function SettingsBrowser({
             ))}
           </nav>
         </div>
+        {/* Keep absolutely positioned hints inside the results scroller.
+            Otherwise they increase the scroll height of the entire tab group. */}
         <div
           ref={results}
-          className="@container/content min-w-0 overflow-y-auto px-1 pb-8 @3xl:pt-8"
+          className="@container/content relative min-h-0 min-w-0 overflow-y-auto overscroll-contain px-1 pb-8 @3xl:pt-8"
         >
           {problem && (
             <p
