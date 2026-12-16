@@ -920,6 +920,9 @@ END
 "#).unwrap();
     std::fs::set_permissions(git, std::fs::Permissions::from_mode(0o700)).unwrap();
     let agy = home.join("agy");
+    let other = home.join("claude");
+    std::fs::write(&other, "#!/bin/sh\n: > \"$HOME/unselected\"\nexit 98").unwrap();
+    std::fs::set_permissions(other, std::fs::Permissions::from_mode(0o700)).unwrap();
     let data = include_str!("../../../plugins/vvorkflow-mail/.antigravity-plugin/plugin.json");
     let manifest = serde_json::from_str::<Value>(data).unwrap();
     let version = manifest["version"].as_str().unwrap();
@@ -977,7 +980,7 @@ esac
             rows: 32,
             worktree: None,
             workspace: Some("fixture".into()),
-            profile: Some("vvorkflow/plugin/agy".into()),
+            profile: Some("vvorkflow/plugin/setup/claude,agy".into()),
         }))
         .await
         .unwrap();
@@ -989,7 +992,8 @@ esac
     client
         .request(Request::WriteSession(vvorkflow_protocol::WriteSession {
             session: id.clone(),
-            data: "DQ==".to_owned(),
+            // Select only the second program, then close the terminal.
+            data: "Mg0N".to_owned(),
         }))
         .await
         .unwrap();
@@ -1004,6 +1008,7 @@ esac
     };
     shutdown(&client).await;
     assert_eq!(result["params"]["exitCode"], 0);
+    assert!(!place.runtime.join("unselected").exists());
     let manifest = place
         .runtime
         .join(".gemini/config/plugins/vvorkflow-mail/.antigravity-plugin/plugin.json");

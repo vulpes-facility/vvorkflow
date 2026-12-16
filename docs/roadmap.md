@@ -37,6 +37,8 @@ Use a new workspace terminal to start a run on the updated engine.
   Each agent MUST load a single copy of the skill.\
   See [workspace mail](architecture/mail.md#workspace-mail) for registration and delivery.
 - Agents MUST show the detected and packaged versions and run an update only on request.\
+  Use one **Install** button and one terminal for the agents the user selects.\
+  Only the organization plugin counts as installed.\
   An update MUST protect the working installation when the new source is unavailable.\
   It MUST NOT approve hooks or activate two copies.
 - Validate upgrades from the previous marketplace on macOS and Windows.\
@@ -153,7 +155,8 @@ Before a mobile release, repeat the connection, keyboard and recovery checks on 
 - Prefer supported sources on the active engine.\
   Check Codex `account/rateLimits/read` and `account/rateLimits/updated`, [Claude Code status line data](https://code.claude.com/docs/en/statusline) and [Antigravity quota output](https://antigravity.google/docs/cli/commands/usage/).\
   Preserve the user's status line and settings.
-- Refresh on provider events, when the view opens or on explicit refresh.\
+- Keep reports in memory when the view closes and refresh them on provider events.\
+  Refresh expired reports when the view opens and allow a manual refresh for one agent or all agents.\
   Do not poll in the background, start a paid turn or infer a limit from a token count.\
   Show the last update time and distinguish unavailable or stale data from a zero balance.
 

@@ -339,10 +339,10 @@ fn compatible(candidate: &Version, minimum: &str, before: Option<&Version>) -> R
 
 pub(super) fn update(dirs: &Locations, program: &Path, plugin: &Plugin) -> Result<()> {
     let name = plugin.command;
-    let from = match (name, plugin.marketplace, &plugin.installed) {
-        ("agy", _, Some(_)) => Some(NAME),
-        (_, Some("vvorkflow"), Some(_)) => Some(ID),
-        (_, Some("vulpes"), Some(_)) => Some(ORG_ID),
+    let from = match (name, &plugin.previous, &plugin.installed) {
+        ("agy", None, Some(_)) => Some(NAME),
+        (_, Some(_), None) => Some(ID),
+        (_, None, Some(_)) => Some(ORG_ID),
         (_, None, None) => None,
         _ => return Err(AMBIGUOUS.into()),
     };
@@ -358,7 +358,9 @@ pub(super) fn update(dirs: &Locations, program: &Path, plugin: &Plugin) -> Resul
         real.marketplace()?;
     }
     let before = real.active(from)?;
-    if before.as_ref().map(Version::to_string) != plugin.installed {
+    if before.as_ref().map(Version::to_string).as_ref()
+        != plugin.previous.as_ref().or(plugin.installed.as_ref())
+    {
         return Err(AMBIGUOUS.into());
     }
 

@@ -135,9 +135,12 @@ Under **Project files**, choose a worktree to open files such as `CLAUDE.md`, `A
 ### Account usage
 
 For a detected program, **Agents** shows the remaining allowance for each period and the reset time on your computer.\
-Expand the update time to see the scope and any token or cost figures.\
-**Stale** means that the last read failed, a reset time passed or the snapshot is more than 15 minutes old.\
-Use **Refresh** to read the current limits.\
+The window keeps the last report in memory when you leave **Agents**.\
+Expand the update time to see when the report expires, the account scope and any token or cost figures.\
+The report expires at the first reset or after 15 minutes, whichever comes first.\
+Return to **Agents** to refresh expired reports, or select **Refresh** next to one report to read it now.\
+The refresh button next to the engine name checks all paths and reports.\
+If a read fails, **Stale** identifies the last available figures.\
 A custom start command cannot supply usage.
 
 Codex and Antigravity use the account on the connected engine.\
@@ -184,11 +187,17 @@ Version 0.9.0 and later support an optional [plugin](plugins/vvorkflow-mail) for
 Version 0.8.0 supports the [CLI launcher](#start-a-registered-run) only.\
 Install the plugin on the computer that runs the engine.
 
-In a local workspace, open **Agents > Mail plugin**.\
-The view shows the detected plugin version and the minimum for each agent.\
-Select **Install**, **Update** or **Switch to vulpes** to run the installer in a new terminal.\
-Use a detected executable without a custom launch command.\
+In a local workspace, open **Agents** and select **Install** next to **Mail plugin**.\
+One terminal lists the detected agents that need an installation or update.\
+It skips custom commands.\
+Enter one or more numbers separated by spaces, or enter `all` for all listed agents.\
+Press Enter without a selection to cancel.\
 Read the result and press Enter to close the terminal and refresh the versions.
+
+Expand **Mail plugin** to check the versions.\
+The previous `vvorkflow` marketplace does not count as an installation from `vulpes`.\
+The plugin includes the shared mail skill and the registration and notification hooks for each agent.\
+Installing the skill alone does not set up these hooks.
 
 The only source is the [organization marketplace](https://github.com/vulpes-facility/claude-plugins).\
 The installer first checks the source, plugin path and version in a temporary profile.\
@@ -200,7 +209,7 @@ If your local organization catalog predates this entry, the installer stops befo
 Review the source in Codex before refreshing the catalog.\
 The command `codex plugin marketplace upgrade vulpes` can also update other plugins from that marketplace.
 
-When switching from `vvorkflow-mail@vvorkflow`, the installer disables the previous plugin before it installs `vvorkflow-mail@vulpes`.\
+If you select an agent with `vvorkflow-mail@vvorkflow`, the installer disables the previous plugin before it installs `vvorkflow-mail@vulpes`.\
 It removes the previous plugin only after the agent reports one working version.\
 If installation fails, check the terminal for the result of the recovery.\
 The installer leaves other plugins and marketplace registrations in place.\

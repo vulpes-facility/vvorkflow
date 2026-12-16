@@ -210,6 +210,14 @@ fn mail_profiles_are_explicit_and_cannot_select_an_arbitrary_program() {
     }
     for (profile, workspace) in [
         ("vvorkflow/plugin/codex", None),
+        ("vvorkflow/plugin/setup/claude,codex", None),
+        ("vvorkflow/plugin/setup/", Some("project".into())),
+        ("vvorkflow/plugin/setup/codex,codex", Some("project".into())),
+        (
+            "vvorkflow/plugin/setup/claude,unknown",
+            Some("project".into()),
+        ),
+        ("vvorkflow/plugin/setup/agy,../path", Some("project".into())),
         ("vvorkflow/plugin/claude;echo", Some("project".into())),
         ("vvorkflow/plugin/../arbitrary", Some("project".into())),
     ] {
