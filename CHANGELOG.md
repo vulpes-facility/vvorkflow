@@ -1,5 +1,20 @@
 # Changelog
 
+## [0.13.0](https://github.com/vulpes-facility/vvorkflow/compare/v0.12.1...v0.13.0) (2026-12-16)
+
+
+### Features
+
+* **desktop:** install the mail plugin for selected agents in one terminal ([6f6a79e](https://github.com/vulpes-facility/vvorkflow/commit/6f6a79e1e154fb4632968edb5259e2e58092a6f8))
+* **desktop:** keep agent usage between views and refresh individual reports ([43bda02](https://github.com/vulpes-facility/vvorkflow/commit/43bda02780949f424ead9a1a0fc6f4e8ccc018c1))
+* **desktop:** keep usage reports and simplify engine settings and mail setup ([#125](https://github.com/vulpes-facility/vvorkflow/issues/125)) ([35339c3](https://github.com/vulpes-facility/vvorkflow/commit/35339c3a13b4fdaaf3b6b3b7a32961461cfb7999))
+* **desktop:** open engine connections directly in settings ([8f35d2c](https://github.com/vulpes-facility/vvorkflow/commit/8f35d2c9fb4ef7cb711bc0557d1e82c482721bbc))
+
+
+### Bug Fixes
+
+* **desktop:** keep editor tabs in place while scrolling settings ([3a4201a](https://github.com/vulpes-facility/vvorkflow/commit/3a4201ab1023d735cebe7cfbe4fe9651770d9a0c))
+
 ## [0.12.1](https://github.com/vulpes-facility/vvorkflow/compare/v0.12.0...v0.12.1) (2026-12-15)
 
 
