@@ -1,7 +1,9 @@
 import { displayPath } from '../../model/display-path'
-import { Switch } from '@base-ui/react/switch'
+import { SettingsSwitch } from './settings-switch'
 import { Check } from 'lucide-react'
 import { SettingsBrowser } from './settings-browser'
+import { EngineSettings } from '../engines/engine-settings'
+import type { EngineSource } from '../../model/engines'
 import { Button } from '@/shared/ui'
 import { ChoiceButton } from '../command-palette/command-palette'
 import type { Platform } from '@/shared/lib'
@@ -15,6 +17,7 @@ import {
   type ExternalTerminalApp,
   type Settings,
   type SettingsLayer,
+  type SettingsRequest,
   type SettingsSource,
 } from '../../model/settings'
 
@@ -80,7 +83,9 @@ function ThemePreview({ theme }: { theme: ColorTheme }) {
 export function SettingsView({
   platform,
   source,
-  onManageEngines,
+  request,
+  engines,
+  engineVersion,
   profiles = [],
   defaultProfile,
   terminalApps,
@@ -88,7 +93,9 @@ export function SettingsView({
 }: {
   platform: Platform
   source: SettingsSource
-  onManageEngines?: () => void
+  request?: SettingsRequest
+  engines?: EngineSource
+  engineVersion?: string
   profiles?: string[]
   defaultProfile?: string
   terminalApps?: ExternalTerminalApp[]
@@ -173,22 +180,13 @@ export function SettingsView({
     key: 'terminalScreenReader' | 'stopEngineWhenIdle',
   ) {
     return (
-      // The button owns the interaction. The extra input is only for forms.
-      <div className="justify-self-end [&>input]:hidden">
-        <Switch.Root
-          nativeButton
-          render={<button type="button" />}
-          id={id}
-          checked={settings[key] ?? false}
-          onCheckedChange={(checked) =>
-            void change({ ...settings, [key]: checked })
-          }
-          aria-describedby={id + '-hint'}
-          className="flex h-6 w-10 items-center rounded-full border border-input bg-secondary p-1 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring data-checked:justify-end data-checked:border-primary data-checked:bg-primary"
-        >
-          <Switch.Thumb className="size-3.5 rounded-full bg-muted-foreground data-checked:bg-primary-foreground" />
-        </Switch.Root>
-      </div>
+      <SettingsSwitch
+        id={id}
+        checked={settings[key] ?? false}
+        onCheckedChange={(checked) =>
+          void change({ ...settings, [key]: checked })
+        }
+      />
     )
   }
 
@@ -203,6 +201,7 @@ export function SettingsView({
   return (
     <SettingsBrowser
       problem={problem}
+      request={request}
       items={{
         theme: {
           label: 'Color theme',
@@ -362,22 +361,15 @@ export function SettingsView({
           terms: 'accessibility',
           control: toggle(readerId, 'terminalScreenReader'),
         },
-        access: onManageEngines
+        access: engines
           ? {
               label: 'Engine connections',
+              section: true,
               hint: 'Turn remote connections on or off and choose what to share with each device.',
               terms:
-                'remote access IP port certificates pairing permissions devices',
+                'remote access IP address port certificates pairing permissions devices mail token local forward',
               control: (
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  className="w-fit @lg/content:justify-self-end"
-                  onClick={onManageEngines}
-                >
-                  Manage engines
-                </Button>
+                <EngineSettings source={engines} version={engineVersion} />
               ),
             }
           : undefined,

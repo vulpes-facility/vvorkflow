@@ -37,7 +37,7 @@ app core ──WebSocket──► 127.0.0.1:7878 ══secure forwarding══�
 
 ### Connection manager
 
-1. The connection manager of the app lists the engines: the local engine, and each remote engine that the user added with a name, an address, and a device certificate or token.
+1. The **Engine** category of Settings lists the local engine and each remote engine that the user added with a name, an address, and a device certificate or token.
 2. A direct address starts with `wss://` and contains an IP address and a port.\
    A token connection uses a port on the loopback interface of the app computer: `127.0.0.1`, `[::1]`, or `localhost`, with the port.\
    The app MUST check each saved address before it reads the token.\

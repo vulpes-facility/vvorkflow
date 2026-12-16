@@ -78,7 +78,7 @@ test('the Settings button opens the Settings tab, and a change is kept at once',
     'true',
   )
   await expect(
-    page.getByRole('button', { name: 'Manage engines' }),
+    page.getByRole('group', { name: 'Engine connections' }),
   ).toBeHidden()
   await expect(page.getByLabel('File extension')).toBeHidden()
   await nav.getByRole('button', { name: 'Terminal' }).click()
@@ -306,9 +306,8 @@ test('peer connections start off, grant only selected permissions and can be rev
     .getByRole('navigation', { name: 'Settings categories' })
     .getByRole('button', { name: 'Engine' })
     .click()
-  await page.getByRole('button', { name: 'Manage engines' }).click()
-  const dialog = page.getByRole('dialog', { name: 'Engines' })
-  const group = dialog.getByRole('region', { name: 'Peer connections' })
+  const connections = page.getByRole('group', { name: 'Engine connections' })
+  const group = connections.getByRole('region', { name: 'Peer connections' })
   await expect(
     group.getByRole('button', { name: 'Allow pairing' }),
   ).toHaveCount(0)
@@ -327,23 +326,23 @@ test('peer connections start off, grant only selected permissions and can be rev
   await group.getByRole('button', { name: 'Allow pairing' }).click()
   await expect(group.getByText('8501 1934')).toBeVisible()
   await expect(
-    dialog.getByRole('button', { name: 'Pair a device' }),
+    connections.getByRole('button', { name: 'Pair a device' }),
   ).toHaveCount(0)
   await expect(group.getByLabel('Agent mail')).not.toBeChecked()
   await group.getByLabel('Agent mail').check()
   await expect(group.getByLabel('Run terminals')).not.toBeChecked()
   await group.getByRole('button', { name: 'Codes match' }).click()
-  await dialog.getByRole('button', { name: 'Manage permissions' }).click()
-  await dialog.getByLabel('Read files').check()
-  await dialog.getByRole('button', { name: 'Save permissions' }).click()
-  await expect(dialog.getByText('Agent mail, Read files')).toBeVisible()
+  await connections.getByRole('button', { name: 'Manage permissions' }).click()
+  await connections.getByLabel('Read files').check()
+  await connections.getByRole('button', { name: 'Save permissions' }).click()
+  await expect(connections.getByText('Agent mail, Read files')).toBeVisible()
   await toggle.click()
   await expect(toggle).not.toBeChecked()
   await expect(
-    dialog.getByRole('button', { name: 'Manage permissions' }),
+    connections.getByRole('button', { name: 'Manage permissions' }),
   ).toHaveCount(0)
   await toggle.click()
-  await dialog.getByRole('button', { name: 'Remove 100.64.0.8' }).click()
-  await dialog.getByRole('button', { name: 'Forget device' }).click()
-  await expect(dialog.getByText('100.64.0.8')).toHaveCount(0)
+  await connections.getByRole('button', { name: 'Remove 100.64.0.8' }).click()
+  await connections.getByRole('button', { name: 'Forget device' }).click()
+  await expect(connections.getByText('100.64.0.8')).toHaveCount(0)
 })

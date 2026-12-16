@@ -224,8 +224,15 @@ export function BrowserPanel({
   )
 }
 
-export function SettingsPanel() {
+export function SettingsPanel({ api }: IDockviewPanelProps) {
   const props = useContext(PageProps)
+  const [visible, setVisible] = useState(api.isVisible)
+  useEffect(() => {
+    const subscription = api.onDidVisibilityChange(({ isVisible }) =>
+      setVisible(isVisible),
+    )
+    return () => subscription.dispose()
+  }, [api])
   if (!props?.settings)
     throw new Error(
       'SettingsPanel renders only inside WorkbenchPage with settings',
@@ -234,7 +241,9 @@ export function SettingsPanel() {
     <SettingsView
       platform={props.platform}
       source={props.settings}
-      onManageEngines={props.onManageEngines}
+      request={props.settingsRequest}
+      engines={visible ? props.engines : undefined}
+      engineVersion={props.engineVersion}
       profiles={props.terminalProfiles}
       defaultProfile={props.defaultTerminalProfile}
       terminalApps={props.externalTerminals}

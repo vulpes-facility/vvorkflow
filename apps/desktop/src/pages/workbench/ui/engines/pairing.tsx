@@ -202,7 +202,7 @@ export function Pairing({
               <p className="text-ui">
                 {target
                   ? 'Connecting to the other device…'
-                  : 'Waiting for a request for up to two minutes. On the other device, open Engines and pair with the address above.'}
+                  : 'Waiting for a request for up to two minutes. On the other device, open Settings → Engine and pair with the address above.'}
               </p>
             )}
           </div>

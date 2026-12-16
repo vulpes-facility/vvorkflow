@@ -8,28 +8,13 @@ import {
   Trash2,
 } from 'lucide-react'
 import { useContext, useState } from 'react'
-import {
-  Button,
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogHeader,
-  DialogTitle,
-  IconButton,
-} from '@/shared/ui'
+import { Button, IconButton } from '@/shared/ui'
 import { CloseGuardContext } from '../../model/close-guard'
 import { AccessSettings, PeerPermissions } from './access-settings'
 import { PermissionNames } from './pairing'
 import { AddEngine, type Method } from './add-engine'
 import type { EngineSource } from '../../model/engines'
 import type { AccessState } from '@/shared/api'
-
-interface EnginesDialogProps {
-  version?: string
-  open: boolean
-  onOpenChange: (open: boolean) => void
-  source: EngineSource
-}
 
 function message(error: unknown) {
   return error instanceof Error ? error.message : String(error)
@@ -43,24 +28,13 @@ function mailStatus(mail: AccessState['mail'], address: string) {
     : 'Mail disconnected'
 }
 
-export function EnginesDialog({
-  open,
-  onOpenChange,
-  ...props
-}: EnginesDialogProps) {
-  return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="min-w-0 grid-cols-1 sm:max-w-lg">
-        <Manager {...props} />
-      </DialogContent>
-    </Dialog>
-  )
-}
-
-function Manager({
+export function EngineSettings({
   version,
   source,
-}: Pick<EnginesDialogProps, 'version' | 'source'>) {
+}: {
+  version?: string
+  source: EngineSource
+}) {
   const list = useQuery({ queryKey: ['engines'], queryFn: source.list })
   const { access } = source
   const local = useQuery({
@@ -158,15 +132,7 @@ function Manager({
     setMethod(method)
   }
   return (
-    <>
-      <DialogHeader className="gap-1 pr-7">
-        <DialogTitle>Engines</DialogTitle>
-        <DialogDescription>
-          {receiving
-            ? 'Review the request to pair with this computer.'
-            : 'Choose the engine for this window and what to share with each device.'}
-        </DialogDescription>
-      </DialogHeader>
+    <div className="grid min-w-0 gap-4 text-ui">
       {access && (
         <section
           aria-label="Peer connections"
@@ -209,7 +175,7 @@ function Manager({
         </p>
       )}
       {!receiving && (
-        <section className="grid min-w-0 gap-2" aria-label="Engine connections">
+        <section className="grid min-w-0 gap-2" aria-label="Connected devices">
           <div className="flex items-center justify-between gap-2">
             <h3 className="text-xs font-medium text-muted-foreground">
               {enabled ? 'Devices' : 'This window'}
@@ -428,6 +394,6 @@ function Manager({
           )}
         </section>
       )}
-    </>
+    </div>
   )
 }
