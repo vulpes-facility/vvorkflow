@@ -1,6 +1,12 @@
 import { expect, test } from '@playwright/test'
 import AxeBuilder from '@axe-core/playwright'
 
+declare global {
+  interface Window {
+    usageReads?: string[]
+  }
+}
+
 test.beforeEach(async ({ page }) => {
   await page.goto(
     '/iframe.html?id=screens-workbench--agents&viewMode=story&globals=a11y.manual:!true',
@@ -157,6 +163,38 @@ test('limits show local resets and accept a Claude status event without launchin
   await page
     .getByRole('button', { name: 'Refresh agent paths and usage' })
     .click()
+  expect(await page.evaluate(() => window.startedProfiles ?? [])).toEqual([])
+})
+
+test('usage survives view changes, expires on demand and refreshes one agent at a time', async ({
+  page,
+}) => {
+  const agents = page.getByRole('tab', { name: 'Agents' })
+  const explorer = page.getByRole('tab', { name: 'Explorer' })
+  const codex = page.getByRole('region', { name: 'Codex usage' })
+  const claude = page.getByRole('region', { name: 'Claude Code usage' })
+  const reads = () => page.evaluate(() => [...(window.usageReads ?? [])].sort())
+  await expect(codex).toContainText('62% left')
+  await expect(claude).toContainText('Usage unavailable')
+  await page.clock.install()
+  await explorer.click()
+  await page.clock.fastForward(10 * 60_000)
+  await agents.click()
+  await expect(codex).toContainText('62% left')
+  expect(await reads()).toEqual(['claude', 'codex'])
+  await explorer.click()
+  await page.evaluate(() =>
+    window.dispatchEvent(new Event('example-status-line')),
+  )
+  expect(await reads()).toEqual(['claude', 'claude', 'codex'])
+  await page.clock.fastForward(6 * 60_000)
+  expect(await reads()).toEqual(['claude', 'claude', 'codex'])
+  await agents.click()
+  await expect(claude).toContainText('76.5% left')
+  await expect(codex).toContainText('Updated')
+  expect(await reads()).toEqual(['claude', 'claude', 'codex', 'codex'])
+  await codex.getByRole('button', { name: 'Refresh Codex usage' }).click()
+  expect(await reads()).toEqual(['claude', 'claude', 'codex', 'codex', 'codex'])
   expect(await page.evaluate(() => window.startedProfiles ?? [])).toEqual([])
 })
 

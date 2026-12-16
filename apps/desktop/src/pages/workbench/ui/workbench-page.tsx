@@ -212,6 +212,20 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
   })
   // Wait for the engine list before offering actions on this computer.
   const local = !engines || engineList.data?.current === null
+  const engine = engineList.data?.current ?? 'local'
+  const { agentUsage } = props
+  // Refresh a cached report on an engine event even when another view is open.
+  // An event never starts a first read for an agent the user has not viewed.
+  useEffect(
+    () =>
+      agentUsage?.subscribe((agent) => {
+        void queryCache.invalidateQueries({
+          queryKey: ['agent-usage', engine, agent],
+          refetchType: 'all',
+        })
+      }),
+    [agentUsage, engine, queryCache],
+  )
   const openExternalTerminal = local ? props.onOpenExternalTerminal : undefined
   const engineItem: StatusItem[] = engines
     ? [
@@ -847,14 +861,15 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
           />
         ))}
       {view === 'agents' &&
+        sideBarOpen &&
         (props.listAgents &&
         props.settings &&
         settings.data &&
         (!engines || engineList.data) ? (
           <>
             <Agents
-              key={engineList.data?.current ?? 'local'}
-              engine={engineList.data?.current ?? 'local'}
+              key={engine}
+              engine={engine}
               name={currentEngineName(engineList.data)}
               list={props.listAgents}
               usage={props.agentUsage}

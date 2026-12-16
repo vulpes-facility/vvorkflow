@@ -135,9 +135,12 @@ Under **Project files**, choose a worktree to open files such as `CLAUDE.md`, `A
 ### Account usage
 
 For a detected program, **Agents** shows the remaining allowance for each period and the reset time on your computer.\
-Expand the update time to see the scope and any token or cost figures.\
-**Stale** means that the last read failed, a reset time passed or the snapshot is more than 15 minutes old.\
-Use **Refresh** to read the current limits.\
+The window keeps the last report in memory when you leave **Agents**.\
+Expand the update time to see when the report expires, the account scope and any token or cost figures.\
+The report expires at the first reset or after 15 minutes, whichever comes first.\
+Return to **Agents** to refresh expired reports, or select **Refresh** next to one report to read it now.\
+The refresh button next to the engine name checks all paths and reports.\
+If a read fails, **Stale** identifies the last available figures.\
 A custom start command cannot supply usage.
 
 Codex and Antigravity use the account on the connected engine.\

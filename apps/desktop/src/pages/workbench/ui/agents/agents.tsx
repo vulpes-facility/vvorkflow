@@ -1,5 +1,5 @@
-import { useEffect, useState } from 'react'
-import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { useState } from 'react'
+import { useIsFetching, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Play, RefreshCw, Settings2, Terminal } from 'lucide-react'
 import {
   Button,
@@ -46,15 +46,7 @@ export function Agents({
   startMail,
 }: Props) {
   const client = useQueryClient()
-  useEffect(
-    () =>
-      usage?.subscribe((agent) => {
-        void client.invalidateQueries({
-          queryKey: ['agent-usage', engine, agent],
-        })
-      }),
-    [client, engine, usage],
-  )
+  const readingUsage = useIsFetching({ queryKey: ['agent-usage', engine] })
   const programs = useQuery({
     queryKey: ['agent-programs', engine],
     queryFn: list,
@@ -79,6 +71,7 @@ export function Agents({
       ['settings'],
       await source.write({ ...current, agentCommands }),
     )
+    client.removeQueries({ queryKey: ['agent-usage', engine, program.command] })
     setEdit(undefined)
   }
   return (
@@ -88,7 +81,9 @@ export function Agents({
         <IconButton
           icon={RefreshCw}
           label="Refresh agent paths and usage"
-          disabled={programs.isFetching || inventory.isFetching}
+          disabled={
+            programs.isFetching || inventory.isFetching || readingUsage > 0
+          }
           onClick={() => {
             void programs.refetch()
             if (home) void inventory.refetch()

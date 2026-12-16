@@ -1,9 +1,17 @@
 import type { UsageSource } from '../src/pages/workbench'
 
+declare global {
+  interface Window {
+    /** The requests that reached the sample engine. */
+    usageReads?: string[]
+  }
+}
+
 export function sampleUsage(): UsageSource {
   let statusLine = false
   return {
     async read(agent) {
+      ;(window.usageReads ??= []).push(agent)
       const now = Math.floor(Date.now() / 1000)
       if (agent === 'claude') {
         if (!statusLine)

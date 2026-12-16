@@ -86,7 +86,10 @@ The engine resolves the built-in provider name again and uses its own working di
 Direct peers MUST have the terminal grant.\
 Each provider shares one request across concurrent reads, with a ten-second deadline.\
 A failed read keeps the previous in-memory result and marks it stale.\
-The client marks data stale at the first reset or after 15 minutes without sending another request.
+The window keeps each report in memory by engine and agent after the user leaves **Agents**.\
+The client marks the report stale at the first reset or after 15 minutes.\
+Returning to the view or the window refreshes expired reports.\
+The user can refresh one report or all paths and reports at any time.
 
 - Codex reads [account limits](https://developers.openai.com/codex/app-server/) and optional lifetime tokens from a short-lived app server over standard input and output.\
   A metered response supersedes the legacy single limit.\
@@ -95,7 +98,7 @@ The client marks data stale at the first reset or after 15 minutes without sendi
   The adapter MUST ignore the token counts of the usage command.
 - The optional [Claude Code adapter](../../README.md#account-usage) sends only numerical status fields from an authenticated workspace terminal on this engine.\
   The most recent report supplies the session totals.\
-  A changed report invalidates the last Claude read with `agent.usageChanged`.\
+  An `agent.usageChanged` event refreshes the cached Claude report even when the user has closed the view.\
   The stream carries only the agent name.
 
 The view MUST distinguish missing data from zero.\

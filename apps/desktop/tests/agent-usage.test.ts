@@ -1,6 +1,7 @@
 import { expect, it } from 'vitest'
 import {
   staleAt,
+  usageFreshFor,
   type AgentUsage,
 } from '../src/pages/workbench/model/agent-usage.ts'
 import { methods } from '../src/shared/api/engine.ts'
@@ -17,6 +18,16 @@ it('marks a snapshot stale at a reset or after fifteen minutes without a provide
   expect(staleAt({ ...report, windows: [] })).toBe(10900000)
   expect(staleAt({ ...report, stale: true })).toBeUndefined()
   expect(staleAt({ ...report, updatedAt: null })).toBeUndefined()
+})
+
+it('uses the remaining lifetime at receipt and bounds missing reports and clock skew', () => {
+  expect(usageFreshFor(report, 10_250_000)).toBe(50_000)
+  expect(usageFreshFor(report, 10_300_001)).toBe(0)
+  expect(usageFreshFor({ ...report, stale: true }, 10_000_000)).toBe(0)
+  expect(usageFreshFor({ ...report, updatedAt: null }, 10_000_000)).toBe(
+    900_000,
+  )
+  expect(usageFreshFor(report, 1)).toBe(900_000)
 })
 
 it('rejects malformed quotas and invalid reset times on the remote connection', () => {
