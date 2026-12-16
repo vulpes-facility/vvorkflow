@@ -13,7 +13,7 @@ export const bindings: Record<string, { name: string; key?: string }> = {
   'add-project': { name: 'Add project to workspace' },
   'new-terminal': { name: 'New terminal', key: 'mod+shift+t' },
   'new-browser-tab': { name: 'New browser tab' },
-  engines: { name: 'Engines' },
+  engines: { name: 'Engine settings' },
   settings: { name: 'Settings', key: 'mod+,' },
   'show-source-control': { name: 'Show Source Control', key: 'ctrl+shift+g' },
   'show-agents': { name: 'Show Agents' },

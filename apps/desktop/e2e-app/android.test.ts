@@ -265,7 +265,9 @@ test(
     await tap(new RegExp('^' + label + ' '))
     await tap(/^sample /)
     await expect(button('Terminal')).toBeDisabled()
-    await expect(page.getByText(/allow Run terminals in Engines/)).toBeVisible()
+    await expect(
+      page.getByText(/allow Run terminals in Settings → Engine/),
+    ).toBeVisible()
     await tap(/^src\/main\.ts /)
     await expect(editor()).toHaveAttribute('aria-readonly', 'true')
     await expect(editor()).toContainText('const value = 994')

@@ -1,6 +1,11 @@
 /** The color theme of the app: the theme of the system, or one of its own. */
 export type ColorTheme = 'system' | 'light' | 'dark'
 
+/** A new request can reveal a category in the existing Settings tab. */
+export interface SettingsRequest {
+  category?: 'engine'
+}
+
 /** The settings of the app (`docs/architecture.md`, "Tools", "Settings"). */
 export interface Settings {
   worktreeRoot?: string | null

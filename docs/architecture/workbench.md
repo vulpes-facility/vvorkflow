@@ -59,7 +59,7 @@ The engine MUST check the worktree boundary and the expected file revision indep
    | vvorkflow | macOS only: About vvorkflow, Settings… (`mod+,`), Check for updates…, Services, Hide vvorkflow, Hide others, Show all, Quit vvorkflow                                                                                                                                                                         |
    | File      | New window (`mod+Shift+N`), New project… (`mod+N`), Open folder… (`mod+O`), Open workspace…, Add project to workspace…, New terminal (`mod+Shift+T`), New browser tab, Open in external terminal, Save (`mod+S`), Close tab (`mod+W`), and Close window (`Cmd+Shift+W`) on macOS; on Windows and Linux, also Settings… (`mod+,`) and Exit |
    | Edit      | Undo, Redo, Cut, Copy, Paste, Select all, Find (`mod+F`)                                                                                                                                                                                                                                                      |
-   | View      | Command palette (`mod+Shift+P`), Explorer (`mod+Shift+E`), Search (`mod+Shift+F`), Toggle side bar (`mod+B`), Engines…, and Full screen on macOS                                                                                                                                                              |
+   | View      | Command palette (`mod+Shift+P`), Explorer (`mod+Shift+E`), Search (`mod+Shift+F`), Toggle side bar (`mod+B`), Engine settings, and Full screen on macOS                                                                                                                                                              |
    | Window    | macOS only: Minimize, Zoom, Close window                                                                                                                                                                                                                                                                      |
    | Help      | Windows and Linux only: Check for updates…                                                                                                                                                                                                                                                                    |
 
@@ -86,7 +86,10 @@ The engine resolves the built-in provider name again and uses its own working di
 Direct peers MUST have the terminal grant.\
 Each provider shares one request across concurrent reads, with a ten-second deadline.\
 A failed read keeps the previous in-memory result and marks it stale.\
-The client marks data stale at the first reset or after 15 minutes without sending another request.
+The window keeps each report in memory by engine and agent after the user leaves **Agents**.\
+The client marks the report stale at the first reset or after 15 minutes.\
+Returning to the view or the window refreshes expired reports.\
+The user can refresh one report or all paths and reports at any time.
 
 - Codex reads [account limits](https://developers.openai.com/codex/app-server/) and optional lifetime tokens from a short-lived app server over standard input and output.\
   A metered response supersedes the legacy single limit.\
@@ -95,7 +98,7 @@ The client marks data stale at the first reset or after 15 minutes without sendi
   The adapter MUST ignore the token counts of the usage command.
 - The optional [Claude Code adapter](../../README.md#account-usage) sends only numerical status fields from an authenticated workspace terminal on this engine.\
   The most recent report supplies the session totals.\
-  A changed report invalidates the last Claude read with `agent.usageChanged`.\
+  An `agent.usageChanged` event refreshes the cached Claude report even when the user has closed the view.\
   The stream carries only the agent name.
 
 The view MUST distinguish missing data from zero.\
@@ -121,19 +124,24 @@ The main webview requests an inventory and can request a read-only preview of a 
 The app MUST resolve the label against the current inventory and MUST NOT grant workspace access to the home folder.\
 Neither operation is available on the remote protocol.
 
-**Mail plugin** compares the detected user version with the bundled manifest for that agent.\
-The Codex version comes from the local plugin cache and can differ from the version loaded by a running agent.\
-Only a user action in a workspace starts the dedicated installer terminal.\
-The engine MUST limit the agent to `claude`, `codex` or `agy` and detect the executable again.\
+**Mail plugin** compares the registered version with the bundled manifest for each agent.\
+For Codex, check the registration before reading the version from the local cache.\
+The previous marketplace alone MUST appear as **Not installed**.\
+One **Install** button in a local workspace opens one terminal for the detected programs that need installation or an update.\
+The engine MUST accept only distinct names from `claude`, `codex` and `agy`, and detect the executables again.\
+The terminal MUST wait for the user to select one or more listed agents.\
+An empty selection cancels installation.\
+Process each selection in order and report failures separately.
+
 The installer MUST use the [public organization catalog](https://github.com/vulpes-facility/claude-plugins).\
 Check the repository, subdirectory, manifest, version and skill in a temporary profile first.\
-A missing entry, a conflicting catalog named `vulpes` or an older version MUST stop the switch before it changes the working installation.\
+A missing entry, a conflicting catalog named `vulpes` or an older version MUST stop installation before it changes the working installation.\
 Antigravity accepts the directory that passed the check.\
-For Claude Code and Codex, **Switch to vulpes** disables the previous plugin before installing the new one.\
+For Claude Code and Codex, the installer disables a previous registration before installing the new one.\
 Verify one enabled installation before removing the old plugin.\
 On failure, remove a partial new registration before restoring the previous installation.\
 Report an incomplete recovery in the terminal.\
-With both sources present the view MUST explain the conflict and disable the action.\
+With both sources present the view MUST explain the conflict and omit that agent from the choices.\
 It MUST NOT execute a custom command from Settings, use the project as a plugin source, approve hooks or downgrade a newer installation.\
 The app refreshes the inventory when that terminal ends.
 
@@ -169,6 +177,9 @@ The app refreshes the inventory when that terminal ends.
    The web UI reads and writes it with `file.read` and `file.write`.
 5. The Settings tab is a tab of the editor area, which `mod+,` and the Settings button of the activity bar open.\
    The tab groups settings by category and lets the user [search across categories](../conventions/design.md#settings).\
+   The engine button in the status bar and **Engine settings** open the same tab at [Engine](peers.md#connection-manager).\
+   The tab clears the search and reveals the connection controls.\
+   Leaving the connection controls cancels a pending pairing and discards temporary credentials.\
    Each setting has a name, a description, and controls for the layers that it supports.
 6. Each setting allows these layers, and has this default:
 

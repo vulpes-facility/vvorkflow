@@ -340,6 +340,7 @@ export function openSettings(api: DockviewApi) {
   const open = api.getPanel('settings')
   if (open) {
     open.api.setActive()
+    focusTab(open)
     return
   }
   const params: EditorTabParams = { kind: 'settings' }

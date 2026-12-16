@@ -14,6 +14,7 @@ import type { MenuBarSource } from '../model/menus'
 import type {
   ExternalTerminalApp,
   SettingsLayer,
+  SettingsRequest,
   SettingsSource,
 } from '../model/settings'
 import type { UpdateSource } from '../model/updates'
@@ -96,7 +97,7 @@ export interface WorkbenchPageProps {
   changes?: ChangeSource
   /**
    * The engines of the connection manager. With it, the status bar starts
-   * with the engine that the app uses, which opens the connection manager.
+   * with the engine that the app uses, which opens Settings at Engine.
    */
   engines?: EngineSource
   mail?: import('../model/mail').MailSource
@@ -177,7 +178,7 @@ export interface WorkbenchPageProps {
  */
 export const PageProps = createContext<
   | (WorkbenchPageProps & {
-      onManageEngines?: () => void
+      settingsRequest?: SettingsRequest
       onNewProject?: () => void
       terminalScreenReader: boolean
     })

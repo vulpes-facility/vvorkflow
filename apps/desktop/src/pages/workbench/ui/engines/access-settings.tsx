@@ -1,5 +1,6 @@
 import { useQueryClient } from '@tanstack/react-query'
-import { useState } from 'react'
+import { useId, useState } from 'react'
+import { SettingsSwitch } from '../settings/settings-switch'
 import type { AccessState, DeviceAccess, Permission } from '@/shared/api'
 import { Button, Input } from '@/shared/ui'
 import { Grants, Pairing } from './pairing'
@@ -23,6 +24,7 @@ export function AccessSettings({
   onConnect: () => void
 }) {
   const cache = useQueryClient()
+  const switchId = useId()
   const [pairing, setPairing] = useState(false)
   const [draft, setDraft] = useState<string>()
   const [custom, setCustom] = useState(false)
@@ -57,15 +59,13 @@ export function AccessSettings({
     <div className="grid min-w-0 gap-3">
       {!pairing && (
         <div className="grid min-w-0 gap-1">
-          <label className="flex min-h-8 items-center justify-between gap-3 text-ui font-medium">
-            Remote connections
-            <input
-              className="size-6 shrink-0 accent-primary"
-              type="checkbox"
-              role="switch"
+          <div className="flex min-h-6 items-center justify-between gap-3 text-ui font-medium">
+            <label htmlFor={switchId}>Remote connections</label>
+            <SettingsSwitch
+              id={switchId}
               checked={!!address}
               disabled={busy || editing}
-              onChange={() => {
+              onCheckedChange={() => {
                 if (address) void bind(null)
                 else if (
                   data.preferredAddress &&
@@ -75,8 +75,8 @@ export function AccessSettings({
                 else chooseAddress()
               }}
             />
-          </label>
-          <p className="text-xs text-muted-foreground">
+          </div>
+          <p id={switchId + '-hint'} className="text-xs text-muted-foreground">
             {!data.peers
               ? 'Restart the local engine with the updated version to manage peer connections.'
               : !data.managed

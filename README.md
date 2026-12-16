@@ -65,7 +65,7 @@ The preview leaves the installed desktop app in place and does not check for rel
    adb -s "$ANDROID_SERIAL" install -r apps/desktop/src-tauri/gen/android/app/build/outputs/apk/universal/debug/app-universal-debug.apk
    ```
 
-3. On the PC, open **Engines**, enable **Remote connections** and select the PC address and port on your private network.\
+3. On the PC, open **Settings > Engine**, enable **Remote connections** and select the PC address and port on your private network.\
    Use a route the phone can reach, for example a Tailscale address.\
    Select **Allow pairing** and enter that address and port in the app on the phone.
 4. Compare all eight digits.\
@@ -135,9 +135,12 @@ Under **Project files**, choose a worktree to open files such as `CLAUDE.md`, `A
 ### Account usage
 
 For a detected program, **Agents** shows the remaining allowance for each period and the reset time on your computer.\
-Expand the update time to see the scope and any token or cost figures.\
-**Stale** means that the last read failed, a reset time passed or the snapshot is more than 15 minutes old.\
-Use **Refresh** to read the current limits.\
+The window keeps the last report in memory when you leave **Agents**.\
+Expand the update time to see when the report expires, the account scope and any token or cost figures.\
+The report expires at the first reset or after 15 minutes, whichever comes first.\
+Return to **Agents** to refresh expired reports, or select **Refresh** next to one report to read it now.\
+The refresh button next to the engine name checks all paths and reports.\
+If a read fails, **Stale** identifies the last available figures.\
 A custom start command cannot supply usage.
 
 Codex and Antigravity use the account on the connected engine.\
@@ -184,11 +187,17 @@ Version 0.9.0 and later support an optional [plugin](plugins/vvorkflow-mail) for
 Version 0.8.0 supports the [CLI launcher](#start-a-registered-run) only.\
 Install the plugin on the computer that runs the engine.
 
-In a local workspace, open **Agents > Mail plugin**.\
-The view shows the detected plugin version and the minimum for each agent.\
-Select **Install**, **Update** or **Switch to vulpes** to run the installer in a new terminal.\
-Use a detected executable without a custom launch command.\
+In a local workspace, open **Agents** and select **Install** next to **Mail plugin**.\
+One terminal lists the detected agents that need an installation or update.\
+It skips custom commands.\
+Enter one or more numbers separated by spaces, or enter `all` for all listed agents.\
+Press Enter without a selection to cancel.\
 Read the result and press Enter to close the terminal and refresh the versions.
+
+Expand **Mail plugin** to check the versions.\
+The previous `vvorkflow` marketplace does not count as an installation from `vulpes`.\
+The plugin includes the shared mail skill and the registration and notification hooks for each agent.\
+Installing the skill alone does not set up these hooks.
 
 The only source is the [organization marketplace](https://github.com/vulpes-facility/claude-plugins).\
 The installer first checks the source, plugin path and version in a temporary profile.\
@@ -200,7 +209,7 @@ If your local organization catalog predates this entry, the installer stops befo
 Review the source in Codex before refreshing the catalog.\
 The command `codex plugin marketplace upgrade vulpes` can also update other plugins from that marketplace.
 
-When switching from `vvorkflow-mail@vvorkflow`, the installer disables the previous plugin before it installs `vvorkflow-mail@vulpes`.\
+If you select an agent with `vvorkflow-mail@vvorkflow`, the installer disables the previous plugin before it installs `vvorkflow-mail@vulpes`.\
 It removes the previous plugin only after the agent reports one working version.\
 If installation fails, check the terminal for the result of the recovery.\
 The installer leaves other plugins and marketplace registrations in place.\
@@ -393,8 +402,8 @@ On a home network, check the router's inbound rules, port forwards and IPv6 fire
 
 ### Pair two computers
 
-On both computers, select the engine name in the status bar to open **Engines**.\
-You can also open **Settings > Engine > Manage engines**.
+On both computers, open **Settings > Engine**.\
+Select the engine name in the status bar to go directly to this category.
 
 1. Turn on **Remote connections** on each computer.\
    On first use, select the local IP address and port of that computer and select **Turn on**.\
@@ -435,7 +444,7 @@ Keep the configuration folder outside the projects root.
 1. On the engine computer, run `vvorkflow-server device`.\
    From a source checkout, run `cargo run --locked -p vvorkflow-server -- device`.\
    This prints the public certificate, its SHA-256 fingerprint and the path to `trusted.json`.
-2. On the app computer, turn on **Remote connections** in **Engines** and select **Advanced > Device certificate**.\
+2. On the app computer, turn on **Remote connections** in **Settings > Engine** and select **Advanced > Device certificate**.\
    Enter a name and an address such as `wss://100.64.0.2:7879`.\
    Select **Show this computer’s certificate**.\
    Copy the public certificate from each computer to the other through a trusted channel.\
@@ -522,7 +531,7 @@ For example, you can use SSH to forward the port from your computer to the remot
 ssh -N -L 127.0.0.1:7878:127.0.0.1:7878 user@remote-machine
 ```
 
-In the app, open **Engines** from the status bar and select **Advanced > Local forward**.\
+In the app, open **Settings > Engine** and select **Advanced > Local forward**.\
 Enter the engine name, the address `127.0.0.1:7878` and the token, then select **Add**.\
 The app keeps the token in the credential store of your computer.
 
