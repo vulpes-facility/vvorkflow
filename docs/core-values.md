@@ -53,8 +53,8 @@ vvorkflow is a light IDE that does four things:
    The terminals, the viewers, and the Welcome page are editor tabs.\
    There are no floating toolbars: actions open from context menus and commands.
 6. **The user is in control.**\
-   The app does not run installs for the user.\
-   It types a command in the terminal, and the user presses Enter.\
+   The user presses Enter to run a suggested command.\
+   For the mail plugin, the user can select **Install** or **Uninstall** to run the agent's command directly in a new terminal.\
    Remote access is off by default, listens only on 127.0.0.1, and MUST require a token.\
    A request can reach only the projects root, the folders that the user opened, and the worktrees of their repositories.
 7. **A predictable codebase.**\
@@ -103,8 +103,9 @@ The owner confirmed these decisions on 2026-12-11.
   On macOS, `Cmd+W` closes the active tab, and `Cmd+Shift+W` closes the window.
 - **Menus:** The window has a menu bar with the commands of the window: the menu bar of the system on macOS, and a menu bar in the title bar on Windows and Linux, as VS Code has (2026. 12. 11.).
 - **Updates:** An update of the app does not end a terminal session.\
-  The engine of each version runs on its own, and the app uses the engines of two versions at the same time: the engine of the earlier version keeps its sessions until each one ends, and the engine of the new version takes all new work.\
-  The user sees one engine, because the app core sends each request to its engine.
+  The latest compatible engine takes new work and owns the desktop listener.\
+  The user sees one engine because the primary routes each terminal request directly to the engine that started that session.\
+  Each earlier engine keeps its sessions until they end.
 - **Workspaces:** A workspace is a group of projects, as a workspace of VS Code or a solution of Visual Studio.\
   A project that the user opens alone is a workspace of one project.\
   The window shows one workspace at a time.\

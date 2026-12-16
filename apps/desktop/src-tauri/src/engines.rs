@@ -3,6 +3,7 @@
 //! in a file of the app, and their tokens, in the credential store of the
 //! system. The web UI never gets a token back.
 
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Mutex;
 
@@ -32,12 +33,21 @@ pub struct RemoteEngine {
 pub struct EngineList {
     pub engines: Vec<RemoteEngine>,
     pub current: Option<String>,
+    /// Only the live catalog reports a failed automatic credential read.
+    #[serde(skip_deserializing, skip_serializing_if = "Vec::is_empty")]
+    pub unavailable_credentials: Vec<String>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Prompt {
+    Never,
+    Allow,
 }
 
 /// Where the tokens are kept.
 pub trait Secrets: Send + Sync {
     fn set(&self, id: &str, token: &str) -> Result<(), String>;
-    fn get(&self, id: &str) -> Result<String, String>;
+    fn get(&self, id: &str, prompt: Prompt) -> Result<String, String>;
     fn delete(&self, id: &str) -> Result<(), String>;
 }
 
@@ -45,23 +55,57 @@ pub trait Secrets: Send + Sync {
 /// Manager on Windows, and the Secret Service on Linux.
 pub struct SystemSecrets;
 
+// keyring uses the file-based Keychain on macOS. Its interaction setting
+// applies to the process. Serialize all our accesses and restore the old
+// setting as soon as the synchronous call returns, including on failure.
+#[cfg(target_os = "macos")]
+fn with_keychain<T>(
+    prompt: Prompt,
+    operation: impl FnOnce() -> Result<T, String>,
+) -> Result<T, String> {
+    use security_framework::os::macos::keychain::SecKeychain;
+    static LOCK: Mutex<()> = Mutex::new(());
+    let _guard = LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let _quiet = if prompt == Prompt::Never
+        && SecKeychain::user_interaction_allowed().map_err(|e| e.to_string())?
+    {
+        Some(SecKeychain::disable_user_interaction().map_err(|e| e.to_string())?)
+    } else {
+        None
+    };
+    operation()
+}
+
+fn credential<T>(
+    id: &str,
+    prompt: Prompt,
+    operation: impl FnOnce(keyring::Entry) -> Result<T, keyring::Error>,
+) -> Result<T, String> {
+    let run = || {
+        keyring::Entry::new(SERVICE, id)
+            .and_then(operation)
+            .map_err(|e| e.to_string())
+    };
+    #[cfg(target_os = "macos")]
+    return with_keychain(prompt, run);
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = prompt;
+        run()
+    }
+}
+
 impl Secrets for SystemSecrets {
     fn set(&self, id: &str, token: &str) -> Result<(), String> {
-        keyring::Entry::new(SERVICE, id)
-            .and_then(|entry| entry.set_password(token))
-            .map_err(|error| error.to_string())
+        credential(id, Prompt::Allow, |entry| entry.set_password(token))
     }
 
-    fn get(&self, id: &str) -> Result<String, String> {
-        keyring::Entry::new(SERVICE, id)
-            .and_then(|entry| entry.get_password())
-            .map_err(|error| error.to_string())
+    fn get(&self, id: &str, prompt: Prompt) -> Result<String, String> {
+        credential(id, prompt, |entry| entry.get_password())
     }
 
     fn delete(&self, id: &str) -> Result<(), String> {
-        keyring::Entry::new(SERVICE, id)
-            .and_then(|entry| entry.delete_credential())
-            .map_err(|error| error.to_string())
+        credential(id, Prompt::Allow, |entry| entry.delete_credential())
     }
 }
 
@@ -69,6 +113,8 @@ impl Secrets for SystemSecrets {
 pub struct Engines {
     file: PathBuf,
     list: Mutex<EngineList>,
+    // Only validated credentials for this launch. Never serialize them.
+    credentials: Mutex<HashMap<String, Option<Credential>>>,
     secrets: Box<dyn Secrets>,
     pub(crate) mail_sync: tokio::sync::Mutex<()>,
     pub(crate) change: tokio::sync::Mutex<()>,
@@ -89,6 +135,7 @@ impl Engines {
         Engines {
             file,
             list: Mutex::new(list),
+            credentials: Mutex::default(),
             secrets,
             mail_sync: Default::default(),
             change: Default::default(),
@@ -105,10 +152,22 @@ impl Engines {
         self.lock().clone()
     }
 
+    pub fn clear_credentials(&self) {
+        self.credentials.lock().unwrap().clear();
+    }
+
     /// Paired routes are derived from the daemon's grants. They never need
     /// a second record or a credential-store write on the accepting computer.
     pub fn catalog(&self) -> EngineList {
         let mut result = self.list();
+        result.unavailable_credentials = self
+            .credentials
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|(_, value)| value.is_none())
+            .map(|(id, _)| id.clone())
+            .collect();
         let peers = access::peers().unwrap_or_default();
         for peer in peers {
             let address = format!("wss://{}", peer.address);
@@ -145,12 +204,17 @@ impl Engines {
         }
         let address = checked_address(address)?;
         let invalid = |message| error(ErrorCode::InvalidArgument, message);
-        let value = if address.starts_with("wss://") {
+        let (value, credential) = if address.starts_with("wss://") {
             validate_certificate(token.trim()).map_err(invalid)?;
-            format!("device:{}", token.trim())
+            (
+                format!("device:{}", token.trim()),
+                Credential::Direct(token.trim().to_owned()),
+            )
         } else {
-            Token::new(token).map_err(invalid)?;
-            token.to_owned()
+            (
+                token.to_owned(),
+                Credential::Loopback(Token::new(token).map_err(invalid)?),
+            )
         };
         let mut list = self.lock();
         let id = (1..)
@@ -175,6 +239,10 @@ impl Engines {
             return Err(failure);
         }
         *list = next;
+        self.credentials
+            .lock()
+            .unwrap()
+            .insert(engine.id.clone(), Some(credential));
         Ok(engine)
     }
 
@@ -200,6 +268,7 @@ impl Engines {
         }
         self.save(&next)?;
         *list = next;
+        self.credentials.lock().unwrap().remove(id);
         // A token that stays in the store is no risk, and the next engine
         // with this id replaces it.
         let _ = self.secrets.delete(id);
@@ -224,6 +293,7 @@ impl Engines {
     pub(crate) fn target(
         &self,
         engine: &RemoteEngine,
+        prompt: Prompt,
     ) -> Result<(String, Credential), EngineError> {
         let address = checked_address(&engine.address)?;
         let missing = |message: String| {
@@ -243,7 +313,20 @@ impl Engines {
                 .ok_or_else(|| missing("This device is no longer paired".into()))?;
             return Ok((address, Credential::Direct(peer.certificate)));
         }
-        let value = self.secrets.get(&engine.id).map_err(missing)?;
+        let mut credentials = self.credentials.lock().unwrap();
+        if let Some(Some(saved)) = credentials.get(&engine.id) {
+            if matches!(saved, Credential::Direct(_)) != address.starts_with("wss://") {
+                return Err(missing("The connection type changed".into()));
+            }
+            return Ok((address, saved.clone()));
+        }
+        let value = self.secrets.get(&engine.id, prompt).map_err(|message| {
+            credentials.insert(engine.id.clone(), None);
+            error(ErrorCode::FailedPrecondition, format!(
+                "Cannot read the credential for {} ({message}). Retry access in Settings > Engine.",
+                engine.name
+            ))
+        })?;
         let auth = if address.starts_with("wss://") {
             let pin = value
                 .strip_prefix("device:")
@@ -253,13 +336,14 @@ impl Engines {
         } else {
             Credential::Loopback(Token::new(&value).map_err(missing)?)
         };
+        credentials.insert(engine.id.clone(), Some(auth.clone()));
         Ok((address, auth))
     }
 
     pub fn current(&self) -> Result<Option<(String, Credential)>, EngineError> {
         let id = self.lock().current.clone();
         id.as_deref()
-            .map(|id| self.target(&self.find(id)?))
+            .map(|id| self.target(&self.find(id)?, Prompt::Never))
             .transpose()
     }
 
@@ -268,7 +352,7 @@ impl Engines {
         self.lock()
             .engines
             .iter()
-            .filter_map(|engine| self.target(engine).ok())
+            .filter_map(|engine| self.target(engine, Prompt::Never).ok())
             .collect()
     }
 
@@ -315,13 +399,16 @@ pub fn loopback_address(text: &str) -> Result<String, EngineError> {
 #[cfg(test)]
 mod tests {
     use std::collections::HashMap;
-    use std::sync::Mutex;
+    use std::sync::{Arc, Mutex};
 
-    use super::{EngineList, Engines, Secrets, SystemSecrets, loopback_address};
+    use super::{EngineList, Engines, Prompt, Secrets, SystemSecrets, loopback_address};
 
     /// The tokens in memory, for a test.
-    #[derive(Default)]
-    struct MemorySecrets(Mutex<HashMap<String, String>>);
+    #[derive(Clone, Default)]
+    struct MemorySecrets {
+        values: Arc<Mutex<HashMap<String, String>>>,
+        reads: Arc<Mutex<Vec<Prompt>>>,
+    }
 
     impl Secrets for MemorySecrets {
         fn set(&self, id: &str, token: &str) -> Result<(), String> {
@@ -329,7 +416,8 @@ mod tests {
             Ok(())
         }
 
-        fn get(&self, id: &str) -> Result<String, String> {
+        fn get(&self, id: &str, prompt: Prompt) -> Result<String, String> {
+            self.reads.lock().unwrap().push(prompt);
             self.map()
                 .get(id)
                 .cloned()
@@ -344,7 +432,7 @@ mod tests {
 
     impl MemorySecrets {
         fn map(&self) -> std::sync::MutexGuard<'_, HashMap<String, String>> {
-            self.0
+            self.values
                 .lock()
                 .unwrap_or_else(|poisoned| poisoned.into_inner())
         }
@@ -357,6 +445,73 @@ mod tests {
             folder.path().join("config").join("engines.json"),
             Box::new(MemorySecrets::default()),
         )
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn only_the_automatic_read_disables_keychain_dialogs() {
+        use security_framework::os::macos::keychain::SecKeychain;
+        let allowed = || SecKeychain::user_interaction_allowed().unwrap();
+        let previous = allowed();
+        let failed: Result<(), String> = super::with_keychain(Prompt::Never, || {
+            assert!(!allowed());
+            Err("locked".into())
+        });
+        assert!(failed.is_err());
+        super::with_keychain(Prompt::Allow, || {
+            assert_eq!(allowed(), previous);
+            Ok(())
+        })
+        .unwrap();
+    }
+
+    #[test]
+    fn a_restart_reads_the_pin_once_without_a_prompt_and_retries_after_a_refusal() {
+        let folder = tempfile::tempdir().unwrap();
+        let store = MemorySecrets::default();
+        let start = || Engines::load(folder.path().join("engines.json"), Box::new(store.clone()));
+        let device = vvorkflow_server::Device::generate().unwrap();
+        let first = start();
+        let host = first
+            .add("Host", "wss://192.0.2.1:7879", device.certificate())
+            .unwrap();
+        first.select(Some(&host.id)).unwrap();
+        assert_eq!(first.mail_targets().len(), 1);
+        assert!(store.reads.lock().unwrap().is_empty());
+        drop(first);
+
+        let restarted = start();
+        let (_, vvorkflow_server::Credential::Direct(pin)) = restarted.current().unwrap().unwrap()
+        else {
+            panic!("missing pin")
+        };
+        assert_eq!(pin, device.certificate());
+        assert_eq!(restarted.mail_targets().len(), 1);
+        assert_eq!(restarted.mail_targets().len(), 1);
+        assert_eq!(*store.reads.lock().unwrap(), [Prompt::Never]);
+        restarted.select(None).unwrap();
+        drop(restarted);
+
+        let local = start();
+        assert!(local.current().unwrap().is_none());
+        let pin = store.map().remove(&host.id).unwrap();
+        assert!(local.mail_targets().is_empty());
+        assert_eq!(local.catalog().unavailable_credentials, [host.id.as_str()]);
+        store.set(&host.id, &pin).unwrap();
+        local.target(&host, Prompt::Allow).unwrap();
+        assert!(local.catalog().unavailable_credentials.is_empty());
+        assert_eq!(local.mail_targets().len(), 1);
+        assert_eq!(
+            *store.reads.lock().unwrap(),
+            [Prompt::Never, Prompt::Never, Prompt::Allow]
+        );
+        local.remove(&host.id).unwrap();
+        let replacement = local.add("Other", "localhost:7878", TOKEN).unwrap();
+        assert_eq!(replacement.id, host.id);
+        assert_eq!(local.mail_targets()[0].0, "localhost:7878");
+        local.clear_credentials();
+        assert_eq!(local.mail_targets().len(), 1);
+        assert_eq!(store.reads.lock().unwrap().last(), Some(&Prompt::Never));
     }
 
     /// The credential store of the system keeps a token, gives it back, and
@@ -375,11 +530,11 @@ mod tests {
         let id = format!("test-{}-{nanos}", std::process::id());
         let store = SystemSecrets;
         store.set(&id, TOKEN).unwrap();
-        assert_eq!(store.get(&id).unwrap(), TOKEN);
+        assert_eq!(store.get(&id, Prompt::Never).unwrap(), TOKEN);
         store.set(&id, &TOKEN.to_lowercase()).unwrap();
-        assert_eq!(store.get(&id).unwrap(), TOKEN.to_lowercase());
+        assert_eq!(store.get(&id, Prompt::Never).unwrap(), TOKEN.to_lowercase());
         store.delete(&id).unwrap();
-        assert!(store.get(&id).is_err());
+        assert!(store.get(&id, Prompt::Never).is_err());
     }
 
     #[test]
@@ -509,7 +664,7 @@ mod tests {
             engines.list(),
             EngineList {
                 engines: vec![other],
-                current: None
+                ..Default::default()
             }
         );
         assert!(engines.remove(&engine.id).is_err());

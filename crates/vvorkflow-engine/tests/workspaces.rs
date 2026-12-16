@@ -381,7 +381,7 @@ fn a_remote_workspace_shares_only_its_project_paths_and_never_the_owners_drafts(
 }
 
 #[test]
-fn a_remote_terminal_cannot_select_the_local_mail_installer() {
+fn remote_terminals_reject_retired_installer_profiles() {
     let place = place();
     let request = |profile: &str| {
         Request::CreateSession(CreateSession {
@@ -397,8 +397,8 @@ fn a_remote_terminal_cannot_select_the_local_mail_installer() {
     for name in ["claude", "codex", "agy", "setup/claude,codex,agy"] {
         let req = request(&format!("vvorkflow/plugin/{name}"));
         assert_eq!(
-            engine.refuse_outside_projects(&req).unwrap_err().code,
-            ErrorCode::PermissionDenied
+            engine.handle_remote(req, &[0; 32]).unwrap_err().code,
+            ErrorCode::InvalidArgument
         );
     }
 }

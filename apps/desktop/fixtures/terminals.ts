@@ -7,7 +7,8 @@ declare global {
     /** Each folder that Open in external terminal opened, for the tests. */
     openedFolders?: string[]
     /** Each size that a terminal asked its session for, for the tests. */
-    sizeRequests?: [number, number][]
+    sizeRequests?: [number, number, { width: number; height: number }?][]
+    terminalOutput?: (data: string) => Promise<void>
   }
 }
 
@@ -32,8 +33,9 @@ export function openInTerminal(folder?: string) {
 }
 
 /** Starts a terminal with a profile: the stories only record it. */
-export function startProfile(profile: string) {
-  ;(window.startedProfiles ??= []).push(profile)
+export function startProfile(start: string | { command: string }) {
+  if (typeof start === 'string') (window.startedProfiles ??= []).push(start)
+  else (window.terminalInput ??= []).push(start.command)
 }
 
 const esc = '\u001b['
@@ -126,12 +128,18 @@ export const lateSizeTerminal: TerminalSession = (() => {
     title: 'zsh late size',
     subscribe(next) {
       sink = next
+      window.terminalOutput = (data) =>
+        new Promise((done) => next.output(new TextEncoder().encode(data), done))
       return () => {
         sink = undefined
+        delete window.terminalOutput
       }
     },
-    resize(columns, rows) {
-      ;(window.sizeRequests ??= []).push([columns, rows])
+    write(data) {
+      ;(window.terminalInput ??= []).push(data)
+    },
+    resize(columns, rows, pixels) {
+      ;(window.sizeRequests ??= []).push([columns, rows, pixels])
       setTimeout(() => {
         sink?.output(`${esc}1;1H${esc}2K${esc}999CB`, () => {})
         sink?.resize(columns, rows)

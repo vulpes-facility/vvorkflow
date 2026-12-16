@@ -3,6 +3,7 @@ export {
   acknowledge,
   addEngine,
   attachSession,
+  authorizeEngine,
   checkUpdate,
   createDirectory,
   createProject,

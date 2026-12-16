@@ -63,6 +63,24 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Channel<S> {
         })
     }
 
+    // Only the final Roster replaces the visible runs. Leave space for the
+    // JSON envelope and Noise tag, and count escaped strings at wire size.
+    pub(super) async fn send_roster(&mut self, runs: HashMap<Uuid, Run>) -> Result<(), ()> {
+        let mut batch = HashMap::new();
+        let mut bytes = 0;
+        for (id, run) in runs {
+            let size = serde_json::to_vec(&run).map_err(|_| ())?.len() + 40; // UUID key and punctuation
+            if bytes + size > LIMIT - 64 {
+                self.send(&Packet::RosterPart(std::mem::take(&mut batch)))
+                    .await?;
+                bytes = 0;
+            }
+            bytes += size;
+            batch.insert(id, run);
+        }
+        self.send(&Packet::Roster(batch)).await
+    }
+
     pub(super) async fn send(&mut self, packet: &Packet) -> Result<(), ()> {
         let data = serde_json::to_vec(packet).map_err(|_| ())?;
         let n = self

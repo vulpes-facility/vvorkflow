@@ -31,6 +31,7 @@ export function AccessSettings({
   const [saving, setSaving] = useState(false)
   const [problem, setProblem] = useState<string>()
   const address = data.address
+  const enabled = data.enabled ?? !!address
   const editing = draft !== undefined
   const busy = saving || pairing || disabled || !data.managed || !data.peers
   const chooseAddress = () => {
@@ -63,10 +64,10 @@ export function AccessSettings({
             <label htmlFor={switchId}>Remote connections</label>
             <SettingsSwitch
               id={switchId}
-              checked={!!address}
+              checked={enabled}
               disabled={busy || editing}
               onCheckedChange={() => {
-                if (address) void bind(null)
+                if (enabled) void bind(null)
                 else if (
                   data.preferredAddress &&
                   data.addresses.includes(data.preferredAddress)
@@ -81,7 +82,7 @@ export function AccessSettings({
               ? 'Restart the local engine with the updated version to manage peer connections.'
               : !data.managed
                 ? 'Managed outside the app'
-                : address
+                : enabled
                   ? 'Turning this off disconnects peers in all windows. Saved devices stay paired.'
                   : 'Connect to other devices and let them connect to this one.'}
           </p>
@@ -143,41 +144,53 @@ export function AccessSettings({
               disabled={busy || !draft.trim()}
               onClick={() => void bind(draft.trim())}
             >
-              {address ? 'Save address' : 'Turn on'}
+              {enabled ? 'Save address' : 'Turn on'}
             </Button>
           </div>
         </div>
       ) : (
-        address &&
+        enabled &&
         data.peers && (
           <div className="grid min-w-0 gap-2">
-            <label className="grid min-w-0 gap-1 text-xs text-muted-foreground">
-              This device
-              <Input
-                aria-label="Connection address"
-                readOnly
-                value={'wss://' + address}
-                onFocus={(event) => event.currentTarget.select()}
-                onClick={(event) => event.currentTarget.select()}
-              />
-            </label>
+            {data.retrying && (
+              <p
+                role="status"
+                className="text-xs wrap-anywhere text-muted-foreground"
+              >
+                {data.problem} Retrying automatically.
+              </p>
+            )}
+            {address && (
+              <label className="grid min-w-0 gap-1 text-xs text-muted-foreground">
+                This device
+                <Input
+                  aria-label="Connection address"
+                  readOnly
+                  value={'wss://' + address}
+                  onFocus={(event) => event.currentTarget.select()}
+                  onClick={(event) => event.currentTarget.select()}
+                />
+              </label>
+            )}
             {data.managed && (
               <div className="flex min-w-0 flex-wrap items-center gap-2">
-                {!pairing && (
+                {address && !pairing && (
                   <Button size="sm" disabled={busy} onClick={onConnect}>
                     Pair a device
                   </Button>
                 )}
-                <Pairing
-                  key={address}
-                  access={access}
-                  target={null}
-                  disabled={busy}
-                  onBusy={(value) => {
-                    setPairing(value)
-                    onPairing(value)
-                  }}
-                />
+                {address && (
+                  <Pairing
+                    key={address}
+                    access={access}
+                    target={null}
+                    disabled={busy}
+                    onBusy={(value) => {
+                      setPairing(value)
+                      onPairing(value)
+                    }}
+                  />
+                )}
                 {!pairing && (
                   <Button
                     variant="ghost"
@@ -193,12 +206,12 @@ export function AccessSettings({
           </div>
         )
       )}
-      {(problem || data.problem) && (
+      {(problem || (!data.retrying && data.problem)) && (
         <p role="alert" className="text-xs wrap-anywhere text-destructive">
           {problem ?? data.problem}
         </p>
       )}
-      {data.problem && !address && !editing && data.managed && (
+      {!enabled && data.problem && !address && !editing && data.managed && (
         <Button
           size="sm"
           variant="outline"

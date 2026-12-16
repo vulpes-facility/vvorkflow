@@ -212,6 +212,7 @@ async fn sync_mail(app: AppHandle) {
         return;
     };
     if !vvorkflow_server::access::configured(&app.state::<Workbenches>().settings) {
+        engines.clear_credentials();
         let _ = vvorkflow_server::configure_connections(&endpoint, Vec::new()).await;
         return;
     }
@@ -295,6 +296,21 @@ async fn remove_engine(
     Ok(())
 }
 
+/// Retry access for mail without switching an open workspace.
+#[tauri::command]
+async fn authorize_engine(
+    app: AppHandle,
+    engines: State<'_, Engines>,
+    id: String,
+) -> Result<(), EngineError> {
+    let _change = engines.change.lock().await;
+    access::require_enabled(&app).await?;
+    engines.target(&engines.find(&id)?, engines::Prompt::Allow)?;
+    sync_mail(app.clone()).await;
+    access::changed(&app);
+    Ok(())
+}
+
 /// Switch this workbench only. A failed preflight leaves its router intact.
 #[tauri::command]
 async fn use_engine(
@@ -307,7 +323,7 @@ async fn use_engine(
     let _change = engines.change.lock().await;
     let target = if let Some(id) = id.as_deref() {
         access::require_enabled(&app).await?;
-        Some(engines.target(&engines.find(id)?)?)
+        Some(engines.target(&engines.find(id)?, engines::Prompt::Allow)?)
     } else {
         None
     };
@@ -595,6 +611,7 @@ pub fn run() {
             access::pair_device,
             access::pairing_decision,
             add_engine,
+            authorize_engine,
             remove_engine,
             use_engine,
             read_settings,

@@ -56,6 +56,11 @@ const screens = [
   'screens-workbench--settings-tab-light',
   'screens-workbench--settings-layers',
   'screens-workbench--settings-reflow-320',
+  'screens-workbench--settings-harnesses',
+  'screens-workbench--settings-harnesses-light',
+  'screens-workbench--settings-harnesses-reflow-320',
+  'screens-workbench--settings-hotkeys',
+  'screens-workbench--settings-hotkeys-reflow-320',
   'screens-workbench--command-palette',
   'screens-workbench--command-palette-light',
   'screens-workbench--agents',
@@ -69,6 +74,8 @@ const screens = [
   'screens-workbench--search-light',
   'screens-workbench--engines',
   'screens-workbench--engines-light',
+  'screens-workbench--engines-locked',
+  'screens-workbench--engines-waiting',
   'screens-workbench--engines-pair',
   'screens-workbench--engines-receive-reflow-320',
   'screens-workbench--engines-error',
@@ -124,6 +131,11 @@ const viewports: Record<string, { width: number; height: number }> = {
   'screens-editor--reflow-320': { width: 320, height: 256 },
   'screens-editor--search-reflow-320': { width: 320, height: 320 },
   'screens-workbench--settings-reflow-320': { width: 320, height: 560 },
+  'screens-workbench--settings-harnesses-reflow-320': {
+    width: 320,
+    height: 640,
+  },
+  'screens-workbench--settings-hotkeys-reflow-320': { width: 320, height: 640 },
   'screens-workbench--engines-receive-reflow-320': { width: 320, height: 640 },
   'screens-workbench--engines-error-reflow-320': { width: 320, height: 640 },
   'screens-workbench--new-project-error-reflow-320': {
@@ -263,6 +275,36 @@ for (const id of screens) {
     if (id.startsWith('screens-workbench--settings-')) {
       await page.getByRole('button', { name: 'Settings' }).click()
       await page.getByRole('heading', { name: 'Settings' }).waitFor()
+      if (id.includes('settings-harnesses')) {
+        if (viewport) {
+          await page.getByRole('button', { name: /Settings category/ }).click()
+          await page.getByRole('option', { name: 'Harnesses' }).click()
+        } else {
+          await page
+            .getByRole('button', { name: 'Harnesses', exact: true })
+            .click()
+        }
+        await page.getByPlaceholder('/Users/dev/.local/bin/codex').waitFor()
+      }
+      if (id.includes('settings-hotkeys')) {
+        if (viewport) {
+          await page.getByRole('button', { name: /Settings category/ }).click()
+          await page.getByRole('option', { name: 'Hotkeys' }).click()
+          const hotkey = page.getByRole('textbox', {
+            name: 'Hotkey for Change language mode',
+          })
+          await hotkey.press('Control+Alt+Shift+k')
+          await expect(hotkey).toHaveValue('Ctrl+Alt+Shift+K')
+          expect(
+            await hotkey.evaluate(
+              (field) => field.scrollWidth - field.clientWidth,
+            ),
+          ).toBeLessThanOrEqual(1)
+        } else {
+          await page.getByRole('button', { name: 'Hotkeys' }).click()
+        }
+        await page.getByRole('table', { name: 'Hotkeys' }).waitFor()
+      }
       if (id.endsWith('settings-layers')) {
         await page
           .getByRole('navigation', { name: 'Settings categories' })
@@ -287,7 +329,7 @@ for (const id of screens) {
     if (id.startsWith('screens-workbench--agents')) {
       await page.getByRole('tab', { name: 'Agents' }).click()
       await page
-        .getByRole('button', { name: 'Configure Claude Code' })
+        .getByRole('button', { name: 'Claude Code', exact: true })
         .waitFor()
     }
     if (id === 'screens-workbench--source-control') {
@@ -316,10 +358,14 @@ for (const id of screens) {
     }
     if (id.startsWith('screens-workbench--engines')) {
       await page.getByRole('button', { name: /^Local engine/ }).click()
-      await page
-        .getByRole('listitem')
-        .filter({ hasText: 'Build box' })
-        .waitFor()
+      if (id.endsWith('-waiting')) {
+        await page.getByText(/retrying automatically/i).waitFor()
+      } else {
+        await page
+          .getByRole('listitem')
+          .filter({ hasText: 'Build box' })
+          .waitFor()
+      }
       if (id.endsWith('-pair')) {
         await page.getByRole('button', { name: 'Pair a device' }).click()
         await page.getByLabel('Name', { exact: true }).fill('Build lab')

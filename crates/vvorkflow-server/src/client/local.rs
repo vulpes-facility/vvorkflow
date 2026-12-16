@@ -61,7 +61,9 @@ impl EngineClient {
     /// starts.
     fn local(&self) -> Result<(&Endpoint, &(dyn Fn() -> Command + Send + Sync)), EngineError> {
         match &self.target {
-            Target::Local { endpoint, program } => Ok((endpoint, program.as_ref())),
+            Target::Local {
+                endpoint, program, ..
+            } => Ok((endpoint, program.as_ref())),
             Target::Other { .. } | Target::Remote { .. } | Target::Direct { .. } => Err(refused(
                 "The app starts only the engine of its own version.".to_owned(),
             )),

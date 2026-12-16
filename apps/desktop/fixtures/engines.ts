@@ -27,7 +27,7 @@ export const sampleEngineList: EngineList = {
  */
 export function sampleEngines(
   start = sampleEngineList,
-  enabled = true,
+  enabled: boolean | 'waiting' = true,
 ): EngineSource {
   const list = structuredClone(start)
   return {
@@ -66,6 +66,12 @@ export function sampleEngines(
       }
       list.engines.push(engine)
       return Promise.resolve(engine)
+    },
+    authorize: (id) => {
+      list.unavailableCredentials = list.unavailableCredentials?.filter(
+        (key) => key !== id,
+      )
+      return Promise.resolve()
     },
     remove: (id) => {
       if (list.current === id)

@@ -1,10 +1,17 @@
-import { expect, test } from '@playwright/test'
+import { expect, test, type Page } from '@playwright/test'
 import AxeBuilder from '@axe-core/playwright'
 
 declare global {
   interface Window {
     usageReads?: string[]
   }
+}
+
+async function configureCodex(page: Page) {
+  await page.getByRole('button', { name: 'Open harness settings' }).click()
+  const codex = page.getByRole('group', { name: 'Codex', exact: true })
+  await codex.getByLabel('Path', { exact: true }).fill('/custom/codex')
+  await codex.getByRole('button', { name: 'Save', exact: true }).click()
 }
 
 test.beforeEach(async ({ page }) => {
@@ -16,9 +23,10 @@ test.beforeEach(async ({ page }) => {
 test('agent paths can be configured and reset without starting a terminal', async ({
   page,
 }) => {
-  const configure = page.getByRole('button', { name: 'Configure Antigravity' })
-  const program = page.getByLabel('Executable path or command')
-  const args = page.getByLabel('Start arguments')
+  const configure = page.getByRole('button', { name: 'Open harness settings' })
+  const form = page.getByRole('group', { name: 'Antigravity', exact: true })
+  const program = form.getByLabel('Path', { exact: true })
+  const args = form.getByLabel('Arguments', { exact: true })
   await expect(page.getByText('Not found', { exact: true })).toBeVisible()
   await expect(page.getByText('/Users/dev/.local/bin/codex')).toBeVisible()
   await expect(
@@ -29,21 +37,61 @@ test('agent paths can be configured and reset without starting a terminal', asyn
     ).violations,
   ).toEqual([])
   await configure.click()
+  await expect(page.getByRole('dialog')).toHaveCount(0)
   await program.fill('/custom path/agy')
-  await args.fill('--agent\ncustom agent')
-  await page.getByRole('button', { name: 'Save', exact: true }).click()
+  await args.fill('--agent "custom agent"')
+  const search = page.getByLabel('Search settings')
+  await search.fill('codex')
+  await expect(form).toBeHidden()
+  await expect(
+    page.getByRole('group', { name: 'Codex', exact: true }),
+  ).toBeVisible()
+  await search.clear()
+  await expect(program).toHaveValue('/custom path/agy')
+  await form.getByRole('button', { name: 'Save', exact: true }).click()
   await expect(page.getByText('/custom path/agy')).toBeVisible()
   await page.getByRole('tab', { name: 'Explorer' }).click()
   await page.getByRole('tab', { name: 'Agents' }).click()
   await configure.click()
-  await expect(args).toHaveValue('--agent\ncustom agent')
+  await expect(search).toBeFocused()
+  await expect(args).toHaveValue('--agent "custom agent"')
   await program.fill('discard')
   await page.keyboard.press('Escape')
-  await configure.click()
+  await expect(
+    page.getByRole('tab', { name: 'Settings', exact: true }),
+  ).toHaveCount(1)
   await expect(program).toHaveValue('/custom path/agy')
-  await page.getByRole('button', { name: 'Reset', exact: true }).click()
+  await form.getByRole('button', { name: 'Reset', exact: true }).click()
   await expect(page.getByText('Not found', { exact: true })).toBeVisible()
   await expect(page.getByRole('tab', { name: /terminal/i })).toHaveCount(0)
+})
+
+test('Start combines the executable with a single line of shell arguments only on click', async ({
+  page,
+}) => {
+  const commands = () => page.evaluate(() => window.terminalInput ?? [])
+  await page.getByRole('button', { name: 'Open harness settings' }).click()
+  const form = page.getByRole('group', { name: 'Claude Code', exact: true })
+  const args = form.getByLabel('Arguments', { exact: true })
+  await expect(args).toHaveJSProperty('tagName', 'INPUT')
+  await args.fill('--model sonnet --name "review team"')
+  await form.getByRole('button', { name: 'Save', exact: true }).click()
+  const start = page.getByRole('button', {
+    name: 'Start Claude Code',
+    exact: true,
+  })
+  expect(await commands()).toEqual([])
+  await start.click()
+  expect(await commands()).toEqual([
+    '/usr/local/bin/claude --model sonnet --name "review team"',
+  ])
+  await form.getByLabel('Path', { exact: true }).fill('/custom path/claude')
+  await form.getByRole('button', { name: 'Save', exact: true }).click()
+  await start.click()
+  expect(await commands()).toEqual([
+    '/usr/local/bin/claude --model sonnet --name "review team"',
+    `'/custom path/claude' --model sonnet --name "review team"`,
+  ])
 })
 
 test('agent files use the active worktree and reuse an edited file tab', async ({
@@ -68,78 +116,175 @@ test('agent files use the active worktree and reuse an edited file tab', async (
   await expect(editor).toContainText('my draft')
 })
 
-test('only the mail button starts the detected Codex profile', async ({
+test('Codex uses the standard workspace terminal without an implicit flag or launch profile', async ({
   page,
 }) => {
-  const start = page.getByRole('button', { name: 'Start Codex with mail' })
-  const started = () => page.evaluate(() => window.startedProfiles ?? [])
+  const start = page.getByRole('button', { name: 'Start Codex', exact: true })
+  const commands = () => page.evaluate(() => window.terminalInput ?? [])
   await expect(start).toBeVisible()
   await page.getByRole('button', { name: 'Refresh agent paths' }).click()
-  expect(await started()).toEqual([])
+  expect(await commands()).toEqual([])
   await start.click()
-  expect(await started()).toEqual(['codex-mail-fixture'])
-  await page.getByRole('button', { name: 'Configure Codex' }).click()
-  await page.getByLabel('Executable path or command').fill('/custom/codex')
-  await page.getByRole('button', { name: 'Save', exact: true }).click()
-  await expect(start).toHaveCount(0)
-  expect(await started()).toEqual(['codex-mail-fixture'])
+  expect(await commands()).toEqual(['/Users/dev/.local/bin/codex'])
+  await configureCodex(page)
+  await start.click()
+  expect(await commands()).toEqual([
+    '/Users/dev/.local/bin/codex',
+    '/custom/codex',
+  ])
+  expect(await page.evaluate(() => window.startedProfiles ?? [])).toEqual([])
 })
 
-test('user instructions are read-only and separate from the project', async ({
+test('user instructions reuse a read-only editor tab and leave the project draft alone', async ({
   page,
 }) => {
+  await page.getByRole('button', { name: 'AGENTS.md', exact: true }).click()
+  const project = page.getByRole('textbox', { name: 'AGENTS.md', exact: true })
+  await project.press('Meta+a')
+  await page.keyboard.insertText('my draft')
   const file = page.getByRole('button', {
     name: '~/.codex/AGENTS.md',
     exact: true,
   })
   await file.click()
-  const dialog = page.getByRole('dialog', { name: '~/.codex/AGENTS.md' })
-  await expect(dialog).toContainText(
-    '# User instructions for ~/.codex/AGENTS.md',
+  const tab = page.getByRole('tab', { name: 'AGENTS.md (read-only)' })
+  const editor = page.getByRole('textbox', { name: '~/.codex/AGENTS.md' })
+  await expect(page.getByRole('dialog')).toHaveCount(0)
+  await expect(tab).toHaveAttribute('aria-selected', 'true')
+  await expect(editor).toBeFocused()
+  await expect(editor).toHaveAttribute('aria-readonly', 'true')
+  await editor.press('Meta+a')
+  await page.keyboard.type('ignored')
+  await editor.press('Meta+s')
+  await expect(editor).toHaveText('# User instructions for ~/.codex/AGENTS.md')
+  await editor.press('Meta+f')
+  await expect(page.getByRole('textbox', { name: 'Find' })).toBeFocused()
+  await expect(page.getByRole('button', { name: 'Show replace' })).toHaveCount(
+    0,
   )
-  await expect(dialog).toContainText('read-only')
   await page.keyboard.press('Escape')
-  await expect(dialog).toBeHidden()
-  await expect(page.getByRole('tab', { name: /AGENTS\.md/ })).toHaveCount(0)
+  await page.getByRole('tab', { name: 'AGENTS.md', exact: true }).click()
+  await expect(project).toHaveText('my draft')
+  await file.click()
+  await expect(tab).toHaveCount(1)
+  await expect(editor).toBeFocused()
+  await editor.press('Meta+w')
+  await expect(tab).toHaveCount(0)
+  await expect(page.getByRole('dialog')).toHaveCount(0)
+  await expect(project).toHaveText('my draft')
   await page.getByRole('button', { name: /Agent files in/ }).click()
   await page.getByRole('option', { name: 'vvorkflow (main)' }).click()
   await expect(file).toBeVisible()
 })
 
-test('one installer terminal offers only eligible default agents', async ({
+test('agent sections open by default and restore each choice after reload', async ({
   page,
 }) => {
-  const started = () => page.evaluate(() => window.startedProfiles ?? [])
-  const install = page.getByRole('button', {
-    name: 'Install mail plugin in a new terminal',
+  const codex = page.getByRole('button', { name: 'Codex', exact: true })
+  const claude = page.getByRole('region', { name: 'Claude Code usage' })
+  const first = page.getByRole('button', { name: 'Mail plugin', exact: true })
+  const plugin = page.getByRole('button', {
+    name: 'Install mail plugin for Claude Code',
   })
-  await expect(install).toHaveText('Install')
-  await page.getByText('Mail plugin', { exact: true }).click()
-  await expect(page.getByText('Minimum 1.2.1')).toBeVisible()
-  await expect(page.getByText('Not installed', { exact: true })).toHaveCount(2)
+  const path = page.getByText('/Users/dev/.local/bin/codex')
+  const details = claude.getByText(/usage claude/)
+  await expect(path).toBeVisible()
+  await expect(details).toBeVisible()
+  await expect(plugin).toBeVisible()
+  await first.click()
+  await claude.getByRole('button', { name: 'Usage unavailable' }).press('Space')
+  await codex.click()
+  await expect(plugin).toBeHidden()
+  await expect(path).toBeHidden()
+  await expect(details).toBeHidden()
+  await page.getByRole('tab', { name: 'Explorer' }).click()
+  await page.getByRole('tab', { name: 'Agents' }).click()
+  await expect(first).toBeVisible()
+  await expect(plugin).toBeHidden()
+  await expect(path).toBeHidden()
+  await expect(details).toBeHidden()
+  await first.press('Enter')
+  await expect(plugin).toBeVisible()
+  await page.reload()
+  await page.getByRole('tab', { name: 'Agents' }).click()
+  await expect(plugin).toBeVisible()
+  await expect(claude).toBeVisible()
+  await expect(path).toBeHidden()
+  await expect(details).toBeHidden()
+  await codex.click()
+  await expect(path).toBeVisible()
+  expect(await page.evaluate(() => window.terminalInput ?? [])).toEqual([])
+})
+
+test('one action per agent sends only its native command to a new terminal', async ({
+  page,
+}) => {
+  const commands = () => page.evaluate(() => window.terminalInput ?? [])
+  const install = page.getByRole('button', {
+    name: 'Install mail plugin for Claude Code',
+  })
+  const uninstall = page.getByRole('button', {
+    name: 'Uninstall mail plugin for Codex',
+  })
   await expect(
-    page.getByText(/Switch to vulpes|vvorkflow marketplace/),
-  ).toHaveCount(0)
-  await expect(page.getByRole('button', { name: /mail plugin/i })).toHaveCount(
-    1,
-  )
-  expect(await started()).toEqual([])
+    page.getByRole('button', { name: /mail plugin for/ }),
+  ).toHaveCount(3)
+  await expect(install).toHaveText('Install')
+  await expect(uninstall).toHaveText('Uninstall')
+  await expect(page.getByText('1.2.1', { exact: true })).toBeVisible()
+  await expect(
+    page.getByRole('button', { name: 'Uninstall mail plugin for Antigravity' }),
+  ).toBeDisabled()
+  expect(await commands()).toEqual([])
   await install.click()
-  expect(await started()).toEqual(['vvorkflow/plugin/setup/claude,codex'])
-  await page.getByRole('button', { name: 'Configure Codex' }).click()
-  await page.getByLabel('Executable path or command').fill('/custom/codex')
-  await page.getByRole('button', { name: 'Save', exact: true }).click()
-  await expect(page.getByText('/custom/codex')).toBeVisible()
-  await install.click()
-  expect(await started()).toEqual([
-    'vvorkflow/plugin/setup/claude,codex',
-    'vvorkflow/plugin/setup/claude',
+  await uninstall.click()
+  expect(await commands()).toEqual([
+    'claude plugin install vvorkflow-mail --marketplace vulpes-facility/claude-plugins',
+    'codex plugin remove vvorkflow-mail@vulpes',
   ])
-  await page.getByRole('button', { name: 'Configure Claude Code' }).click()
-  await page.getByLabel('Executable path or command').fill('/custom/claude')
-  await page.getByRole('button', { name: 'Save', exact: true }).click()
-  await expect(install).toBeDisabled()
-  expect(await started()).toHaveLength(2)
+  expect(await page.evaluate(() => window.startedProfiles ?? [])).toEqual([])
+  await configureCodex(page)
+  await expect(page.getByText('/custom/codex')).toBeVisible()
+  await expect(uninstall).toBeDisabled()
+  await expect(install).toBeEnabled()
+  expect(await commands()).toHaveLength(2)
+})
+
+test('legacy uninstall and new installs stay with their respective agents', async ({
+  page,
+}) => {
+  await page.goto(
+    '/iframe.html?id=screens-workbench--agents-plugins&viewMode=story&globals=a11y.manual:!true',
+  )
+  await page.getByRole('tab', { name: 'Agents' }).click()
+  await page
+    .getByRole('button', { name: 'Uninstall mail plugin for Claude Code' })
+    .click()
+  await page
+    .getByRole('button', { name: 'Install mail plugin for Codex', exact: true })
+    .click()
+  await page
+    .getByRole('button', {
+      name: 'Install mail plugin for Antigravity',
+      exact: true,
+    })
+    .click()
+  expect(await page.evaluate(() => window.terminalInput)).toEqual([
+    'claude plugin uninstall vvorkflow-mail@vvorkflow --keep-data',
+    'codex plugin marketplace add vulpes-facility/claude-plugins && codex plugin add vvorkflow-mail@vulpes',
+    'agy plugin install https://github.com/vulpes-facility/vvorkflow/tree/main/plugins/vvorkflow-mail',
+  ])
+  // The CLI changed its registration while the shell remained open.
+  await expect(
+    page.getByRole('button', { name: 'Uninstall mail plugin for Codex' }),
+  ).toBeVisible()
+  await expect(
+    page.getByRole('button', {
+      name: 'Install mail plugin for Codex',
+      exact: true,
+    }),
+  ).toHaveCount(0)
+  expect(await page.evaluate(() => window.terminalInput)).toHaveLength(3)
 })
 
 test('limits show local resets and accept a Claude status event without launching an agent', async ({
@@ -154,10 +299,8 @@ test('limits show local resets and accept a Claude status event without launchin
   await expect(codex).toContainText('88% left')
   await expect(codex.locator('time')).toHaveCount(2)
   await expect(codex.locator('time').first()).toHaveAttribute('datetime', /Z$/)
-  await codex.locator('summary').click()
   await expect(codex.getByText(/Lifetime tokens/)).toBeVisible()
   await expect(claude).toContainText('Usage unavailable')
-  await claude.locator('summary').click()
   await expect(claude.getByText(/usage claude/)).toBeVisible()
   await page.evaluate(() =>
     window.dispatchEvent(new Event('example-status-line')),
@@ -216,6 +359,12 @@ test('a stale Antigravity balance retains model groups and a real zero', async (
   await expect(quotas.getByText('0% left', { exact: true })).toBeVisible()
   await expect(quotas).not.toContainText('Usage unavailable')
   await expect(quotas.locator('time')).toHaveCount(2)
+  await page
+    .getByRole('button', { name: 'Uninstall mail plugin for Antigravity' })
+    .click()
+  expect(await page.evaluate(() => window.terminalInput)).toEqual([
+    'agy plugin uninstall vvorkflow-mail',
+  ])
   const sidebar = page.locator('[data-region="side-bar"]')
   expect(await sidebar.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(
     true,

@@ -1,0 +1,10 @@
+{
+  "$schema": "../node_modules/@tauri-apps/cli/config.schema.json",
+  "bundle": {
+    "resources": {
+      "binaries/conpty/conpty.dll": "conpty.dll",
+      "binaries/conpty/OpenConsole.exe": "OpenConsole.exe",
+      "binaries/conpty/LICENSE-conpty.txt": "LICENSE-conpty.txt"
+    }
+  }
+}

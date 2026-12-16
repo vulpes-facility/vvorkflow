@@ -80,12 +80,31 @@ pub async fn serve_configured(
     // The lock stays held until this function returns, after the listener
     // removes the socket.
     let _lock = endpoint.lock()?;
+    if let Err(error) = mailbox::clear_stale_credentials(endpoint) {
+        eprintln!("Could not remove stale workspace mail credentials: {error}");
+    }
     let listener = endpoint.bind().map_err(|error| {
         format!(
             "The engine cannot listen in {}: {error}.",
             endpoint.folder().display()
         )
     })?;
+    // The login shell that started a shared daemon may never have seen
+    // VVORKFLOW_CLI. Publish only a path, never a shell script or a key.
+    let _cli_dir = match workspace_cli(endpoint) {
+        Ok(Some(dir)) => {
+            engine.sessions().set_cli_dir(dir.path());
+            Some(dir)
+        }
+        Ok(None) => None,
+        Err(error) => {
+            eprintln!("Could not provide vv in workspace terminals: {error}");
+            None
+        }
+    };
+    if let Err(error) = publish_mail_cli(endpoint) {
+        eprintln!("Could not publish the workspace mail CLI path: {error}");
+    }
     let mut remote = match remote {
         Some(Remote { port, token }) => {
             let address = (Ipv4Addr::LOCALHOST, port);
@@ -97,11 +116,12 @@ pub async fn serve_configured(
         None => None,
     };
     let mut manager = access::Manager::start(
+        remote.is_none().then_some(endpoint),
         engine.canonical_projects_root(),
         settings.as_deref(),
         &mut direct,
     )
-    .await;
+    .await?;
     let (access, mut commands) = tokio::sync::mpsc::channel(8);
     // The listeners go away when a client sends `shutdown`, so that no new
     // client reaches an engine that stops.
@@ -115,10 +135,11 @@ pub async fn serve_configured(
             .on_empty(Arc::new(move || wake.notify_one()));
     }
     let shared = Arc::new(connection::Shared {
+        endpoint: endpoint.clone(),
+        profile: manager.profile.clone(),
         access,
         greeted: Default::default(),
         usage: Arc::default(),
-        runtime: endpoint.check().map_err(|e| e.to_string())?,
         mail: Arc::new(mailbox::Mail::new(
             direct.as_ref().map(|d| d.device.clone()),
         )),
@@ -131,16 +152,34 @@ pub async fn serve_configured(
     let (clients, mut count) = watch::channel(0_usize);
     let clients = Arc::new(clients);
     let mut starting_session = false;
+    let mut retire_at = None;
     loop {
         let alone = *count.borrow_and_update() == 0;
-        let idle = alone
+        let draining = manager.secondary() && !manager.pending();
+        let idle = (alone || draining)
             && remote.is_none()
             && direct.is_none()
+            && !manager.pending()
             && listener.is_some()
             && shared.engine.sessions().count() == 0;
-        let can_stop_now =
-            shared.greeted.load(std::sync::atomic::Ordering::Acquire) && !starting_session;
+        let can_stop_now = !draining
+            && shared.greeted.load(std::sync::atomic::Ordering::Acquire)
+            && !starting_session;
+        // A workbench can disappear before the last session. Leave time
+        // for the exit event, then retire even without a router watching.
+        let delay = if idle && draining {
+            let at = retire_at
+                .get_or_insert_with(|| tokio::time::Instant::now() + Duration::from_secs(1));
+            at.saturating_duration_since(tokio::time::Instant::now())
+        } else {
+            retire_at = None;
+            limits.idle
+        };
         tokio::select! {
+            () = manager.retry_due(), if listener.is_some() => {
+                manager.restore(&mut direct).await;
+                manager.sync(&direct, &shared.mail);
+            }
             Some(cmd)=commands.recv(), if listener.is_some()=>manager.apply(cmd,&mut direct,&shared.mail).await,
             ()=DirectListener::trust_changed(&direct), if listener.is_some()=>manager.sync(&direct,&shared.mail),
             accepted = accept(&mut listener) => match accepted {
@@ -182,7 +221,7 @@ pub async fn serve_configured(
             }
             () = stop.done.notified() => return Ok(()),
             () = empty.notified() => starting_session = false,
-            () = idle_delay(settings.as_deref(), can_stop_now, limits.idle), if idle => {
+            () = idle_delay(settings.as_deref(), can_stop_now, delay), if idle => {
                 // Reserve the gate against a session starting on a worker
                 // after its client disconnected.
                 if shared.engine.sessions().close_if_idle().is_ok() {
@@ -191,6 +230,7 @@ pub async fn serve_configured(
                 // Wait for the end event. Keep the normal timeout as a
                 // fallback if the shell fails to start without an event.
                 starting_session = true;
+                retire_at = None;
             }
         }
     }
@@ -272,4 +312,65 @@ impl Drop for Client {
     fn drop(&mut self) {
         self.0.send_modify(|count| *count -= 1);
     }
+}
+
+// Only the standalone server provides the CLI. Embedded engines do not
+// replace it with their own binary.
+fn publish_mail_cli(endpoint: &Endpoint) -> std::io::Result<()> {
+    use std::io::Write;
+    let exe = std::env::current_exe()?;
+    if exe.file_stem().and_then(|s| s.to_str()) != Some("vvorkflow-server")
+        || PROFILE_DIR != "vvorkflow"
+    {
+        return Ok(());
+    }
+    let Some(program) = exe.to_str().filter(|path| !path.contains(['\n', '\r'])) else {
+        return Ok(());
+    };
+    #[cfg(unix)]
+    let folder = match std::env::var_os("XDG_RUNTIME_DIR").filter(|s| !s.is_empty()) {
+        Some(dir) => std::path::PathBuf::from(dir).join(PROFILE_DIR),
+        None => {
+            let Some(home) = std::env::home_dir() else {
+                return Ok(());
+            };
+            home.join(".local/share").join(PROFILE_DIR)
+        }
+    };
+    #[cfg(windows)]
+    let folder = endpoint.folder().to_owned();
+    if !folder.is_absolute() {
+        return Ok(());
+    }
+    if folder != endpoint.folder() {
+        std::fs::create_dir_all(&folder)?;
+    }
+    let mut file = tempfile::NamedTempFile::new_in(&folder)?;
+    writeln!(file, "{program}")?;
+    file.persist(folder.join("mail-cli"))?;
+    Ok(())
+}
+
+// Keep the engine's exact version on the shell PATH, without exposing the
+// other executables next to it or modifying any system or login profile.
+fn workspace_cli(endpoint: &Endpoint) -> std::io::Result<Option<tempfile::TempDir>> {
+    let exe = std::env::current_exe()?;
+    if exe.file_stem().and_then(|s| s.to_str()) != Some("vvorkflow-server") {
+        return Ok(None);
+    }
+    let dir = tempfile::Builder::new()
+        .prefix("cli-")
+        .tempdir_in(endpoint.check()?)?;
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(&exe, dir.path().join("vv"))?;
+    #[cfg(windows)]
+    {
+        let target = dir.path().join("vv.exe");
+        // A hard link needs no symlink privilege. A portable installation
+        // may be on a different volume from the local runtime directory.
+        if std::fs::hard_link(&exe, &target).is_err() {
+            std::fs::copy(exe, target)?;
+        }
+    }
+    Ok(Some(dir))
 }

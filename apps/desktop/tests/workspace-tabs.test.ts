@@ -73,9 +73,10 @@ describe('the tabs of a workspace', () => {
   })
 
   it('leaves out the tabs and the groups of no workspace', () => {
+    const instruction = { params: { kind: 'file', path: '~/.codex/AGENTS.md' } }
     const groups: TabGroup[] = [
-      { panels: [welcome, settings], activePanel: welcome },
-      { panels: [readme, settings], activePanel: settings },
+      { panels: [welcome, settings, instruction], activePanel: instruction },
+      { panels: [readme, instruction], activePanel: instruction },
     ]
     expect(captureTabs(groups)).toEqual({
       groups: [

@@ -6,19 +6,27 @@ import type {
 } from '../src/shared/api'
 
 export function sampleAccess(
-  enabled: boolean,
+  enabled: boolean | 'waiting',
   add: (target: PairTarget) => void,
   remove: (id: string) => void,
 ): DeviceAccess {
   const data: AccessState = {
     managed: true,
+    enabled: !!enabled,
+    retrying: enabled === 'waiting',
     peers: true,
     version: '0.8.0',
-    mail: { active: true, connected: ['127.0.0.1:7878'] },
-    address: enabled ? '100.64.0.2:7879' : null,
+    mail:
+      enabled === 'waiting'
+        ? { active: false, connected: [] }
+        : { active: true, connected: ['127.0.0.1:7878'] },
+    address: enabled === true ? '100.64.0.2:7879' : null,
     preferredAddress: enabled ? '100.64.0.2:7879' : null,
     addresses: ['100.64.0.2:7879', '192.168.1.2:7879'],
-    problem: null,
+    problem:
+      enabled === 'waiting'
+        ? 'Another process is using 100.64.0.2:7879.'
+        : null,
     devices: [],
   }
   let active:
@@ -31,6 +39,9 @@ export function sampleAccess(
   return {
     change: async (action) => {
       if (action.action === 'bind') {
+        data.enabled = !!action.address
+        data.retrying = false
+        data.problem = null
         data.address = action.address
         if (action.address) data.preferredAddress = action.address
       }

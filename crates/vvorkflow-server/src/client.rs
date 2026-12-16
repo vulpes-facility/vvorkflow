@@ -190,6 +190,9 @@ struct Waiting {
 /// connection ends, also when the caller no longer waits.
 struct Open {
     answer: oneshot::Sender<ServerMessage<Value>>,
+    // A forwarding connection queues the attach reply before the next
+    // screen frame can reach its writer.
+    queued: Option<oneshot::Receiver<()>>,
     _place: OwnedSemaphorePermit,
 }
 
@@ -220,11 +223,16 @@ enum Target {
     Local {
         endpoint: Endpoint,
         program: Box<dyn Fn() -> Command + Send + Sync>,
+        workbench: bool,
     },
     /// The engine of another version on this computer, which the client
     /// never starts, and uses only for its sessions.
     #[cfg(feature = "host")]
-    Other { endpoint: Endpoint, on_end: OnEnd },
+    Other {
+        endpoint: Endpoint,
+        on_end: OnEnd,
+        scope: crate::router::Scope,
+    },
     /// A remote engine, at a loopback address.
     #[cfg(feature = "host")]
     Remote { address: String, token: Token },
@@ -282,6 +290,7 @@ impl EngineClient {
             Target::Local {
                 endpoint,
                 program: Box::new(program),
+                workbench: false,
             },
             Arc::default(),
         )
@@ -310,14 +319,28 @@ impl EngineClient {
     /// [`FIRST_SESSION_PROTOCOL`], and passes its events and frames on to
     /// `flow`.
     #[cfg(feature = "host")]
-    pub(crate) fn other(endpoint: Endpoint, flow: Arc<Flow>, on_end: OnEnd) -> EngineClient {
-        EngineClient::to(Target::Other { endpoint, on_end }, flow)
+    pub(crate) fn other(
+        endpoint: Endpoint,
+        flow: Arc<Flow>,
+        on_end: OnEnd,
+        scope: crate::router::Scope,
+    ) -> EngineClient {
+        EngineClient::to(
+            Target::Other {
+                endpoint,
+                on_end,
+                scope,
+            },
+            flow,
+        )
     }
 
-    /// The same client, with the stream `flow` of a router.
+    /// Ask the local engine to include the sessions of previous releases.
     #[cfg(feature = "host")]
-    pub(crate) fn sharing(mut self, flow: Arc<Flow>) -> EngineClient {
-        self.flow = flow;
+    pub(crate) fn workbench(mut self) -> EngineClient {
+        if let Target::Local { workbench, .. } = &mut self.target {
+            *workbench = true;
+        }
         self
     }
 
@@ -426,6 +449,26 @@ impl EngineClient {
         matches!(answer, Ok(Some(ServerMessage::Result { .. })))
     }
 
+    /// Check the projects root of the desktop listener of a previous
+    /// release. Reuse that connection for an idle check.
+    #[cfg(feature = "host")]
+    pub(crate) async fn legacy(endpoint: Endpoint, root: &std::path::Path) -> Option<Self> {
+        let client = Self::other(
+            endpoint,
+            Arc::default(),
+            Arc::new(|_| ()),
+            crate::router::Scope::default(),
+        );
+        let (socket, welcome) = client.say_hello().await.ok()?;
+        let folder = std::fs::canonicalize(welcome["root"].as_str()?).ok()?;
+        if folder != root {
+            return None;
+        }
+        client.connection.lock().await.current =
+            Some(Connection::run(socket, client.flow.clone(), None));
+        Some(client)
+    }
+
     /// Sends one request to the engine, and waits for its answer.
     ///
     /// Returns the JSON value of the answer. Returns the error of the engine,
@@ -433,6 +476,33 @@ impl EngineClient {
     /// before it answers. A request that the engine did not answer is not
     /// sent again.
     pub async fn request(&self, request: Request) -> Result<Value, EngineError> {
+        self.request_before_frames(request, None).await
+    }
+
+    pub(crate) async fn request_before_frames(
+        &self,
+        request: Request,
+        queued: Option<oneshot::Receiver<()>>,
+    ) -> Result<Value, EngineError> {
+        let result = self.issue(request, queued);
+        #[cfg(feature = "host")]
+        if matches!(self.target, Target::Other { .. }) {
+            return match tokio::time::timeout(ANSWER, result).await {
+                Ok(answer) => answer,
+                Err(_) => {
+                    self.close_quietly().await;
+                    Err(refused("The earlier engine did not answer in time.".into()))
+                }
+            };
+        }
+        result.await
+    }
+
+    async fn issue(
+        &self,
+        request: Request,
+        queued: Option<oneshot::Receiver<()>>,
+    ) -> Result<Value, EngineError> {
         let place = Arc::clone(&self.open)
             .acquire_owned()
             .await
@@ -455,7 +525,7 @@ impl EngineClient {
         // The place in the queue of the writer comes first. Then nothing
         // waits between the entry of the request and its send, so a caller
         // that drops this future leaves no entry without a request.
-        let Ok(queued) = outbox.reserve().await else {
+        let Ok(permit) = outbox.reserve().await else {
             end(&pending);
             return Err(stopped());
         };
@@ -467,11 +537,12 @@ impl EngineClient {
             }
             let open = Open {
                 answer,
+                queued,
                 _place: place,
             };
             waiting.answers.insert(id, open);
         }
-        queued.send(Message::text(text));
+        permit.send(Message::text(text));
         match wait.await {
             Ok(ServerMessage::Result { result, .. }) => {
                 // The engine closes this connection now: the next request
@@ -535,7 +606,7 @@ impl EngineClient {
     }
 
     async fn greet(&self) -> Result<Connection, Refused> {
-        let socket = self.say_hello().await?;
+        let (socket, _) = self.say_hello().await?;
         let on_end = match &self.target {
             #[cfg(feature = "host")]
             Target::Other { on_end, .. } => Some(Arc::clone(on_end)),
@@ -550,7 +621,7 @@ impl EngineClient {
     /// earlier one, down to [`FIRST_SESSION_PROTOCOL`], because its session
     /// requests keep their shape. An engine closes the connection after it
     /// refuses a version, so each version gets a new connection.
-    async fn say_hello(&self) -> Result<Socket, Refused> {
+    async fn say_hello(&self) -> Result<(Socket, Value), Refused> {
         #[cfg(feature = "host")]
         let lowest = if matches!(self.target, Target::Other { .. }) {
             FIRST_SESSION_PROTOCOL
@@ -571,7 +642,7 @@ impl EngineClient {
                 .await
                 .map_err(|_| Refused::Absent)?;
             match receive(&mut socket).await {
-                Some(ServerMessage::Result { .. }) => return Ok(socket),
+                Some(ServerMessage::Result { result, .. }) => return Ok((socket, result)),
                 Some(ServerMessage::Error { error, .. })
                     if error.code == ErrorCode::FailedPrecondition => {}
                 Some(ServerMessage::Error { error, .. }) => return Err(Refused::Failed(error)),
@@ -598,7 +669,21 @@ impl EngineClient {
             #[cfg(feature = "host")]
             Target::Local { endpoint, .. } | Target::Other { endpoint, .. } => {
                 let stream = endpoint.connect().await.map_err(absent)?;
-                (Box::new(stream), "ws://localhost/".into_client_request())
+                let path = if matches!(
+                    self.target,
+                    Target::Local {
+                        workbench: true,
+                        ..
+                    }
+                ) {
+                    crate::router::WORKBENCH
+                } else {
+                    "/"
+                };
+                (
+                    Box::new(stream),
+                    format!("ws://localhost{path}").into_client_request(),
+                )
             }
             Target::Direct { address, peer } => {
                 let (stream, _) = peer.connect().await.map_err(|e| {
@@ -642,22 +727,34 @@ impl EngineClient {
         let config = WebSocketConfig::default()
             .max_message_size(Some(MAX_ENGINE_MESSAGE))
             .max_frame_size(Some(MAX_ENGINE_MESSAGE));
-        tokio_tungstenite::client_async_with_config(request, stream, Some(config))
-            .await
-            .map(|(socket, _)| socket)
-            .map_err(|error| match error {
-                tokio_tungstenite::tungstenite::Error::Http(response)
-                    if response.status() == StatusCode::UNAUTHORIZED =>
-                {
-                    Refused::Failed(refused("The remote engine refuses the token.".to_owned()))
-                }
-                tokio_tungstenite::tungstenite::Error::Http(response)
-                    if response.status() == StatusCode::FORBIDDEN =>
-                {
-                    Refused::Failed(refused("This device cannot open the workbench.".into()))
-                }
-                _ => Refused::Absent,
-            })
+        let (socket, _reply) =
+            tokio_tungstenite::client_async_with_config(request, stream, Some(config))
+                .await
+                .map_err(|error| match error {
+                    tokio_tungstenite::tungstenite::Error::Http(response)
+                        if response.status() == StatusCode::UNAUTHORIZED =>
+                    {
+                        Refused::Failed(refused("The remote engine refuses the token.".to_owned()))
+                    }
+                    tokio_tungstenite::tungstenite::Error::Http(response)
+                        if response.status() == StatusCode::FORBIDDEN =>
+                    {
+                        Refused::Failed(refused("This device cannot open the workbench.".into()))
+                    }
+                    _ => Refused::Absent,
+                })?;
+        #[cfg(feature = "host")]
+        if let Target::Other { scope, .. } = &self.target
+            && !scope.allows(
+                _reply
+                    .headers()
+                    .get(crate::router::PROFILE)
+                    .map(|v| v.as_bytes()),
+            )
+        {
+            return Err(Refused::OtherVersion);
+        }
+        Ok(socket)
     }
 }
 
@@ -741,6 +838,9 @@ impl Connection {
                     .remove(&id);
                 if let Some(open) = open {
                     let _ = open.answer.send(answer);
+                    if let Some(queued) = open.queued {
+                        let _ = queued.await;
+                    }
                 }
             }
             ending.close();

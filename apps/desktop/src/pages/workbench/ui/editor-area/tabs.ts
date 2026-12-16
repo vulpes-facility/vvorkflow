@@ -21,10 +21,11 @@ import type { EditorTabParams } from './editor-tab'
 /**
  * Opens a file, its diff with its text in `HEAD`, or its preview, in a tab
  * of the editor area, or shows its tab when it is open.
+ * A user instruction has no worktree and stays out of workspace state.
  */
 export function openFile(
   api: DockviewApi,
-  worktree: string,
+  worktree: string | undefined,
   path: string,
   kind: 'file' | 'diff' | 'preview' = 'file',
   reveal?: Reveal,
@@ -33,7 +34,7 @@ export function openFile(
   if (open) {
     if (reveal) open.api.updateParameters({ reveal })
     open.api.setActive()
-    if (reveal) focusTab(open)
+    if (reveal || worktree === undefined) focusTab(open)
     return
   }
   focusTab(addFile(api, kind, worktree, path, reveal))
@@ -81,10 +82,10 @@ function addReview(
 
 export function filePanelId(
   kind: string,
-  worktree: string,
+  worktree: string | undefined,
   path: string,
 ): string {
-  return `${kind}\0${worktree}\0${path}`
+  return `${kind}\0${worktree ?? ''}\0${path}`
 }
 
 export function showPreview(
@@ -118,7 +119,7 @@ export function showPreview(
 function addFile(
   api: DockviewApi,
   kind: 'file' | 'diff' | 'preview',
-  worktree: string,
+  worktree: string | undefined,
   path: string,
   reveal?: Reveal,
   position?: AddPanelPositionOptions,
@@ -126,7 +127,7 @@ function addFile(
   language?: string,
   viewer?: EditorTabParams['viewer'],
 ): IDockviewPanel {
-  const name = path.split('/').at(-1) ?? path
+  const name = path.split(worktree === undefined ? /[/\\]/ : '/').at(-1) ?? path
   const params: EditorTabParams = {
     kind,
     worktree,
@@ -144,7 +145,9 @@ function addFile(
         ? `${name} (changes)`
         : kind === 'preview'
           ? `${name} (preview)`
-          : name,
+          : worktree === undefined
+            ? `${name} (read-only)`
+            : name,
     params,
     position,
   })

@@ -90,6 +90,16 @@ describe('the session hub', () => {
     ])
   })
 
+  it('passes the grid pixel size to the engine even when the grid stays the same', async () => {
+    const { requests } = recorder()
+    const resize = vi.spyOn(requests, 'resize')
+    const session = new SessionHub(requests).session(info)
+    const pixels = { width: 640, height: 384 }
+    session.resize?.(info.columns, info.rows, pixels)
+    await flush()
+    expect(resize).toHaveBeenCalledWith(info.id, 80, 24, pixels)
+  })
+
   it('acknowledges a frame when each terminal took it', () => {
     const { requests, acknowledged } = recorder()
     const hub = new SessionHub(requests)

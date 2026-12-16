@@ -9,6 +9,7 @@ import type {
   ExplorerSource,
   OpenExternalEntry,
 } from '../model/explorer'
+import type { HarnessSource, TerminalStart } from '../model/harnesses'
 import type { FileSource } from '../model/files'
 import type { MenuBarSource } from '../model/menus'
 import type {
@@ -152,8 +153,8 @@ export interface WorkbenchPageProps {
    * the user, which a new terminal starts with no setting.
    */
   defaultTerminalProfile?: string
-  /** Starts the shell of a named profile in a new terminal session. */
-  onNewTerminalWith?: (profile: string) => void
+  /** Open a named profile, or run a user-selected command in a fresh default shell. */
+  onNewTerminalWith?: (start: TerminalStart) => void
   /**
    * The terminal apps of the computer. With them, the Settings tab has the
    * setting of the external terminal.
@@ -179,6 +180,7 @@ export interface WorkbenchPageProps {
 export const PageProps = createContext<
   | (WorkbenchPageProps & {
       settingsRequest?: SettingsRequest
+      harnesses?: HarnessSource
       onNewProject?: () => void
       terminalScreenReader: boolean
     })

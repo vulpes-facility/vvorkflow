@@ -1,4 +1,5 @@
 import { FitAddon } from '@xterm/addon-fit'
+import { ImageAddon } from '@xterm/addon-image'
 import { Unicode11Addon } from '@xterm/addon-unicode11'
 import { Terminal, type ITheme } from '@xterm/xterm'
 import '@xterm/xterm/css/xterm.css'
@@ -133,6 +134,15 @@ export function TerminalSurface({
     terminal.loadAddon(fit)
     terminal.loadAddon(new Unicode11Addon())
     terminal.unicode.activeVersion = '11'
+    // Bound the SIXEL and iTerm image data separately for each open surface.
+    terminal.loadAddon(
+      new ImageAddon({
+        storageLimit: 32,
+        pixelLimit: 8_000_000,
+        sixelSizeLimit: 8 * 1024 * 1024,
+        iipSizeLimit: 8 * 1024 * 1024,
+      }),
+    )
 
     if (handleKey)
       terminal.attachCustomKeyEventHandler((event) =>
@@ -167,10 +177,19 @@ export function TerminalSurface({
           terminal.resize(size.cols, size.rows)
         return
       }
-      const key = `${size.cols}x${size.rows}`
-      if (key === (asked ?? `${terminal.cols}x${terminal.rows}`)) return
+      // The PTY needs the pixel extent of the proposed grid. The current
+      // screen excludes the host padding, scrollbar and unused partial cells.
+      const screen =
+        terminal.element?.querySelector<HTMLElement>('.xterm-screen')
+      if (!screen?.clientWidth || !screen.clientHeight) return
+      const pixels = {
+        width: Math.round((screen.clientWidth * size.cols) / terminal.cols),
+        height: Math.round((screen.clientHeight * size.rows) / terminal.rows),
+      }
+      const key = `${size.cols}x${size.rows}:${pixels.width}x${pixels.height}`
+      if (key === asked) return
       asked = key
-      session.resize(size.cols, size.rows)
+      session.resize(size.cols, size.rows, pixels)
     }
 
     // Take the output from the start. Until the terminal opens, its buffer

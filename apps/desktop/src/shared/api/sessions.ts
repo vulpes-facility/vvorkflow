@@ -7,6 +7,7 @@ import {
   writeSession,
   type SessionInfo,
   type StreamMessage,
+  type TerminalPixels,
 } from './engine'
 
 /**
@@ -50,7 +51,7 @@ export interface TerminalSession {
    */
   write?: (data: string, binary?: boolean) => void
   /** Tells the process the new size of the terminal. */
-  resize?: (columns: number, rows: number) => void
+  resize?: (columns: number, rows: number, pixels?: TerminalPixels) => void
 }
 
 /** The requests of a session that the hub sends, which a test can replace. */
@@ -58,7 +59,7 @@ export interface SessionRequests {
   attach: (session: string) => Promise<unknown>
   detach: (session: string) => Promise<unknown>
   write: (session: string, data: string, binary: boolean) => Promise<unknown>
-  resize: (session: string, columns: number, rows: number) => Promise<unknown>
+  resize: typeof resizeSession
   acknowledge: (bytes: number) => void
 }
 
@@ -136,9 +137,11 @@ export class SessionHub {
           if (!entry.ended)
             this.enqueue(entry, () => this.requests.write(id, data, binary))
         },
-        resize: (columns, rows) => {
+        resize: (columns, rows, pixels) => {
           if (!entry.ended)
-            this.enqueue(entry, () => this.requests.resize(id, columns, rows))
+            this.enqueue(entry, () =>
+              this.requests.resize(id, columns, rows, pixels),
+            )
         },
       },
     }

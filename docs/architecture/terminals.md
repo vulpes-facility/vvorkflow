@@ -71,6 +71,19 @@ An external terminal MUST open in the selected folder, including a subfolder wit
    When the engine has no profile of that name, a new terminal starts the default profile.\
    With more than one profile, the command palette also has New terminal with each profile.
 
+### Inline images
+
+An attached terminal uses the xterm.js image add-on to draw SIXEL and iTerm2 inline images in the output.\
+The add-on reports SIXEL support in the primary device attributes (DA1).\
+The shell profile does not change these capabilities.\
+The engine omits images from the screen it sends to a client.\
+After a client gets a new screen, the program MUST send the image again to show it.
+
+On Windows, `portable-pty` looks for `conpty.dll` next to the engine.\
+The matching `OpenConsole.exe` [forwards the terminal output](https://github.com/microsoft/terminal/blob/release-1.25/src/host/_stream.cpp#L390-L465) to the engine.\
+The Windows system host can discard SIXEL before the engine gets the output.\
+An existing shell keeps its host until the session ends.
+
 ### Screen state
 
 1. The engine reads the output of each session, also while no client is attached, and keeps the state that the output makes:\
@@ -133,6 +146,9 @@ An external terminal MUST open in the selected folder, including a subfolder wit
    An answer tells that the bytes are in the queue, not that the program read them.\
    One thread of the session writes the queue to the pseudo-terminal, in order.
 6. `session.resize` changes the size of the pseudo-terminal and of the kept state.\
+   The web UI sends the width and height of the grid in CSS pixels in the optional `pixels` field, even if only the pixel size changes.\
+   The engine passes these values to the pseudo-terminal so that a program can calculate the size of a cell.\
+   If the client omits this field, the pixel dimensions are zero.\
    A session has one size: the last `session.resize` of any client sets it.\
    The engine then sends the event `session.resized` with the size to each attached client, before the output that follows the change; each terminal takes that size.\
    A terminal MUST change its size only at that event, after it draws the output that came before the event.\
@@ -171,10 +187,10 @@ An external terminal MUST open in the selected folder, including a subfolder wit
    Without it, or with `false`, an engine with sessions refuses `shutdown` (`failedPrecondition`), tells the number of sessions, and continues to listen.\
    With `true`, the engine takes no new session, ends all sessions at the same time as `session.kill` does, with one limit of 3 seconds for all of them, and then stops.
 3. So no app ends the sessions of an engine without the user.\
-   The app sends `shutdown` without `force` to an engine of another version only when that engine has no session ([Engine versions](engine.md#engine-versions)).\
+   The primary uses `shutdown` without `force` to retire an earlier engine only when that engine can stop safely ([Engine versions](engine.md#engine-versions)).\
    `force` stays in the protocol for the engines and the apps of protocol 4 and earlier.
 
 Status: the sessions of the engine are done (M4), in `crates/vvorkflow-engine/src/session.rs`, with the methods, the frames, the events, and `shutdown` with `force`.\
 The screen state is done, in `crates/vvorkflow-engine/src/terminal/`: the engine reads the output as xterm.js 6.0.0 reads it, with the options of the web UI, and also wraps the long lines again as xterm.js does at a change of the size.\
 The terminal tabs show the real sessions: New terminal on the Welcome tab (`mod+Shift+T`) starts a session in the first open worktree, a tab that stays hidden for 5 minutes drops its terminal, and the close of a terminal tab ends the session, after a question.\
-The app uses the sessions of an engine of another version, and stops it only when it has no session ([Engine versions](engine.md#engine-versions)).
+The primary uses the sessions of an earlier engine and stops it only when it has no session ([Engine versions](engine.md#engine-versions)).

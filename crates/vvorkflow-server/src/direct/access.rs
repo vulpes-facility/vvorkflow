@@ -13,6 +13,8 @@ use tokio::{
 };
 use tokio_tungstenite::{WebSocketStream, tungstenite::Message};
 use uuid::Uuid;
+mod primary;
+pub(crate) use primary::{Profile, SECONDARY};
 
 pub(crate) const PATH: &str = "/access/v1";
 const STOPPED: &str = "The local engine is unavailable. Connect to the local engine first.";
@@ -37,6 +39,12 @@ pub enum Action {
 }
 #[derive(Serialize, Deserialize)]
 pub struct State {
+    /// The saved choice is independent of a successful bind. Earlier
+    /// engines report only the address that is currently listening.
+    #[serde(default)]
+    pub enabled: Option<bool>,
+    #[serde(default)]
+    pub retrying: bool,
     // Older engines omit the release and the connection snapshot.
     #[serde(default)]
     pub version: Option<String>,
@@ -83,13 +91,24 @@ impl Review {
     }
 }
 #[derive(Serialize, Deserialize)]
+struct Handover {
+    profile: String,
+    release: String,
+    first: u32,
+    protocol: u32,
+}
+
+#[derive(Serialize, Deserialize)]
 enum Local {
     Settings(Action),
+    Handover(Handover),
     Listen,
     Dial { name: String, address: SocketAddr },
 }
 enum Change {
     Settings(Action),
+    Handover(Handover),
+    Finish(bool),
     Begin { listen: bool },
     Check { generation: Uuid, entry: Entry },
     Pair { generation: Uuid, entry: Entry },
@@ -104,6 +123,7 @@ struct Waiting {
 }
 enum Reply {
     View(State),
+    Released(bool),
     Ready(Waiting),
     Done,
 }
@@ -237,48 +257,103 @@ fn addresses() -> Vec<String> {
 }
 
 pub(crate) struct Manager {
+    pub(crate) profile: Option<Arc<Profile>>,
+    primary: Option<std::fs::File>,
+    transferring: bool,
+    retired: Option<(RecommendedWatcher, RecommendedWatcher)>,
     file: Option<PathBuf>,
     preferred: Option<SocketAddr>,
+    enabled: bool,
+    retry: Option<(tokio::time::Instant, std::io::ErrorKind)>,
+    delay: u64,
     generation: Uuid,
     problem: Option<String>,
     root: PathBuf,
 }
 impl Manager {
     pub async fn start(
+        endpoint: Option<&Endpoint>,
         root: &Path,
         settings: Option<&Path>,
         direct: &mut Option<DirectListener>,
-    ) -> Self {
+    ) -> Result<Self, String> {
         let file = settings
             .filter(|_| direct.is_none())
             .map(|p| p.with_file_name("listener.json"));
         let mut manager = Self {
+            profile: endpoint
+                .zip(file.as_deref())
+                .map(|(ep, path)| Arc::new(Profile::new(ep, root, path))),
+            primary: None,
+            transferring: false,
+            retired: None,
             file,
             preferred: None,
+            enabled: direct.is_some(),
+            retry: None,
+            delay: 1,
             generation: Uuid::new_v4(),
             problem: None,
             root: root.to_owned(),
         };
-        if let Some(path) = &manager.file {
-            let restore = async {
-                let (enabled, address) = Preference::read(path)?;
-                manager.preferred = address;
-                if enabled {
-                    *direct = Some(
-                        DirectListener::open(
-                            root,
-                            address.ok_or("Select a network address.")?,
-                            false,
-                        )
-                        .await?,
-                    );
-                }
-                Ok::<(), String>(())
+        manager.start_primary(direct).await?;
+        Ok(manager)
+    }
+
+    pub fn pending(&self) -> bool {
+        self.retry.is_some() || self.transferring
+    }
+
+    pub async fn retry_due(&self) {
+        match self.retry {
+            Some((at, _)) => {
+                tokio::time::sleep_until(at).await;
+                let _ = timeout(Duration::from_secs(1), async {
+                    if let Some((_, client)) = self.legacy().await {
+                        let _ = client
+                            .request(vvorkflow_protocol::Request::Shutdown(Default::default()))
+                            .await;
+                    }
+                })
+                .await;
             }
-            .await;
-            manager.problem = restore.err();
+            None => std::future::pending().await,
         }
-        manager
+    }
+
+    // Read the preference again on every attempt. Another instance can
+    // turn access off or select a different address while this one waits.
+    pub async fn restore(&mut self, direct: &mut Option<DirectListener>) {
+        let Some(path) = &self.file else { return };
+        self.retry = None;
+        self.problem = async {
+            (self.enabled, self.preferred) = Preference::read(path)?;
+            if !self.enabled {
+                return Ok(());
+            }
+            let address = self.preferred.ok_or("Select a network address.")?;
+            let listener = TcpListener::bind(address).await.map_err(|e| {
+                use std::io::ErrorKind::{AddrInUse, AddrNotAvailable};
+                if matches!(e.kind(), AddrInUse | AddrNotAvailable) {
+                    self.retry = Some((
+                        tokio::time::Instant::now() + Duration::from_secs(self.delay),
+                        e.kind(),
+                    ));
+                    self.delay = (self.delay * 2).min(15);
+                    return if e.kind() == AddrInUse {
+                        format!("Another process is using {address}.")
+                    } else {
+                        format!("This device cannot use {address} yet.")
+                    };
+                }
+                format!("Cannot listen on {address}: {e}")
+            })?;
+            *direct = Some(DirectListener::from_bound(&self.root, listener, false)?);
+            self.delay = 1;
+            Ok::<(), String>(())
+        }
+        .await
+        .err();
     }
 
     pub fn sync(&self, direct: &Option<DirectListener>, mail: &Arc<crate::mailbox::Mail>) {
@@ -316,11 +391,19 @@ impl Manager {
         direct: &mut Option<DirectListener>,
     ) -> Result<Reply, String> {
         let managed = self.file.is_some();
+        match change {
+            Change::Handover(claim) => return self.release(claim, direct),
+            Change::Finish(success) => return self.finish(success, direct).await,
+            Change::Settings(Action::Read) => {}
+            _ if self.secondary() => return Err(primary::SECONDARY.into()),
+            _ => {}
+        }
         if !managed && !matches!(change, Change::Settings(Action::Read)) {
             return Err("This engine is managed outside the app.".into());
         }
         let persist = matches!(change, Change::Pair { .. });
         match change {
+            Change::Handover(_) | Change::Finish(_) => unreachable!(),
             Change::Settings(Action::Read) => {}
             Change::Settings(Action::Bind { address }) => {
                 let next = address.as_deref().map(direct_address).transpose()?;
@@ -329,13 +412,19 @@ impl Manager {
                     .map(|d| d.listener.local_addr())
                     .transpose()
                     .map_err(error)?;
-                if current != next || self.problem.is_some() {
+                if current != next || self.problem.is_some() || self.enabled != next.is_some() {
                     let listener = match next {
                         Some(address) => {
                             Some(DirectListener::open(&self.root, address, true).await?)
                         }
                         None => None,
                     };
+                    // Only an explicit user change may disable the old
+                    // listener. A handover must never change this file.
+                    if let Ok(Some((ep, _))) = timeout(Duration::from_secs(2), self.legacy()).await
+                    {
+                        settings(&ep, Action::Bind { address: None }).await?;
+                    }
                     let preferred = next.or(self.preferred);
                     write(
                         self.file.as_ref().unwrap(),
@@ -345,6 +434,9 @@ impl Manager {
                         },
                     )?;
                     self.preferred = preferred;
+                    self.enabled = next.is_some();
+                    self.retry = None;
+                    self.delay = 1;
                     // End each grant through the connection's own cleanup path.
                     // A normal engine shutdown instead drains the admin reply.
                     if let Some(previous) = direct.take() {
@@ -440,6 +532,8 @@ impl Manager {
             .clone()
             .or_else(|| devices.as_ref().err().cloned());
         Ok(Reply::View(State {
+            enabled: Some(self.enabled),
+            retrying: self.retry.is_some(),
             version: Some(crate::ENGINE_VERSION.to_owned()),
             mail: None,
             peers: true,
@@ -452,7 +546,7 @@ impl Manager {
                 .map_err(error)?,
             devices: devices.unwrap_or_default(),
             addresses: addresses(),
-            managed,
+            managed: managed && !self.secondary(),
             problem,
         }))
     }
@@ -613,6 +707,16 @@ pub(crate) async fn serve<S: AsyncRead + AsyncWrite + Unpin>(
     mail: &crate::mailbox::Mail,
 ) {
     match timeout(Duration::from_secs(5), read(&mut ws)).await {
+        Ok(Ok(Local::Handover(claim))) => {
+            if let Ok(Reply::Released(listening)) = dispatch(tx, Change::Handover(claim)).await {
+                let success = timeout(primary::DEADLINE, async {
+                    send(&mut ws, &listening).await?;
+                    read::<_, bool>(&mut ws).await
+                })
+                .await;
+                let _ = dispatch(tx, Change::Finish(matches!(success, Ok(Ok(true))))).await;
+            }
+        }
         Ok(Ok(Local::Settings(action))) => {
             let discover = matches!(action, Action::Read);
             let mut result = dispatch(tx, Change::Settings(action))
@@ -630,7 +734,7 @@ pub(crate) async fn serve<S: AsyncRead + AsyncWrite + Unpin>(
             let target = match action {
                 Local::Dial { name, address } => Some((name, address)),
                 Local::Listen => None,
-                Local::Settings(_) => unreachable!(),
+                Local::Settings(_) | Local::Handover(_) => unreachable!(),
             };
             let result = pair_device(&mut ws, tx, target).await;
             let _ = send(&mut ws, &result).await;

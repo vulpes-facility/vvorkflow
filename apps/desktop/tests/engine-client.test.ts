@@ -5,6 +5,8 @@ const { invoke } = vi.hoisted(() => ({ invoke: vi.fn() }))
 vi.mock('@tauri-apps/api/core', () => ({ invoke }))
 const {
   hello,
+  authorizeEngine,
+  listEngines,
   listProjects,
   openFolder,
   readStatus,
@@ -18,6 +20,18 @@ beforeEach(() => {
 })
 
 describe('the engine client', () => {
+  it('reports and retries an unavailable credential using only the engine id', async () => {
+    const list = {
+      current: null,
+      engines: [{ id: '1', name: 'Host', address: 'localhost:9000' }],
+      unavailableCredentials: ['1'],
+    }
+    invoke.mockResolvedValueOnce(list).mockResolvedValueOnce(null)
+    expect(await listEngines()).toEqual(list)
+    await authorizeEngine('1')
+    expect(invoke).toHaveBeenLastCalledWith('authorize_engine', { id: '1' })
+  })
+
   it('sends the request and returns the parsed answer', async () => {
     const repository = {
       name: 'app',

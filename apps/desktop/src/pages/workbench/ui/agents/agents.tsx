@@ -1,49 +1,65 @@
 import { useState } from 'react'
 import { useIsFetching, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Play, RefreshCw, Settings2, Terminal } from 'lucide-react'
+import { Play, RefreshCw, Settings2 } from 'lucide-react'
+import { Button, IconButton } from '@/shared/ui'
 import {
-  Button,
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogTitle,
-  IconButton,
-  Input,
-} from '@/shared/ui'
+  harnessCommand,
+  harnessKey,
+  harnessNames as names,
+} from '../../model/harnesses'
 import { usageAgent, type UsageSource } from '../../model/agent-usage'
 import { AgentAllowance } from './agent-allowance'
+import { AgentDetails } from './agent-details'
+import type { WorkbenchPageProps } from '../page-props'
 import { UserInstructions } from './user-instructions'
 import type { agentHome, listAgents } from '@/shared/api'
-import type { Settings, SettingsSource } from '../../model/settings'
+import type { Settings } from '../../model/settings'
 
-const names: Record<string, string> = {
-  claude: 'Claude Code',
-  codex: 'Codex',
-  agy: 'Antigravity',
-}
 type Program = Awaited<ReturnType<typeof listAgents>>[number]
-type Launch = NonNullable<Settings['agentCommands']>[string]
+type Plugin = Awaited<ReturnType<typeof agentHome.list>>['plugins'][number]
+
+function pluginCommand({ command, installed, legacy }: Plugin) {
+  const id = legacy ? 'vvorkflow-mail@vvorkflow' : 'vvorkflow-mail@vulpes'
+  switch (command) {
+    case 'claude':
+      return installed
+        ? 'claude plugin uninstall ' + id + ' --keep-data'
+        : 'claude plugin install vvorkflow-mail --marketplace vulpes-facility/claude-plugins'
+    case 'codex':
+      return installed
+        ? 'codex plugin remove ' + id
+        : 'codex plugin marketplace add vulpes-facility/claude-plugins && codex plugin add vvorkflow-mail@vulpes'
+    case 'agy':
+      return installed
+        ? 'agy plugin uninstall vvorkflow-mail'
+        : 'agy plugin install https://github.com/vulpes-facility/vvorkflow/tree/main/plugins/vvorkflow-mail'
+  }
+}
+
 interface Props {
   engine: string
+  shell?: string
   name: string
   list: typeof listAgents
   home?: typeof agentHome
+  openInstruction: (path: string) => void
   usage?: UsageSource
-  source: SettingsSource
+  openSettings: () => void
   settings: Settings
-  startMail?: (profile: string) => void
+  startTerminal?: WorkbenchPageProps['onNewTerminalWith']
 }
 
 export function Agents({
   engine,
+  shell,
   name,
   list,
   home,
+  openInstruction,
   usage,
-  source,
+  openSettings,
   settings,
-  startMail,
+  startTerminal,
 }: Props) {
   const client = useQueryClient()
   const readingUsage = useIsFetching({ queryKey: ['agent-usage', engine] })
@@ -52,40 +68,36 @@ export function Agents({
     queryFn: list,
     retry: false,
   })
+  // The shell stays open after the CLI exits. Recheck only until the
+  // registration changes or the command needs more time or user input.
+  const [checks, setChecks] = useState<
+    Record<string, { installed: boolean; until: number }>
+  >({})
   const inventory = useQuery({
     queryKey: ['agent-home', engine],
     queryFn: () => home!.list(),
     enabled: !!home,
     retry: false,
+    refetchInterval: ({ state }) =>
+      !state.error &&
+      state.data?.plugins.some(({ command, installed }) => {
+        const check = checks[command]
+        return check?.installed === installed && Date.now() < check.until
+      })
+        ? 2000
+        : false,
   })
-  const [edit, setEdit] = useState<Program>()
-  const key = (program: Program) => engine + ':' + program.command
   const configured = (program: Program) =>
-    settings.agentCommands?.[key(program)]
-  const targets = inventory.data?.plugins.flatMap(
-    ({ command, canInstall, conflict }) => {
-      const program = programs.data?.find((agent) => agent.command === command)
-      return canInstall && !conflict && program?.path && !configured(program)
-        ? [command]
-        : []
-    },
-  )
-  async function save(program: Program, launch?: Launch) {
-    const current = client.getQueryData<Settings>(['settings']) ?? settings
-    const agentCommands = { ...current.agentCommands }
-    if (launch) agentCommands[key(program)] = launch
-    else delete agentCommands[key(program)]
-    client.setQueryData(
-      ['settings'],
-      await source.write({ ...current, agentCommands }),
-    )
-    client.removeQueries({ queryKey: ['agent-usage', engine, program.command] })
-    setEdit(undefined)
-  }
+    settings.agentCommands?.[harnessKey(engine, program.command)]
   return (
     <div className="min-w-0 text-ui">
       <div className="flex items-center justify-between gap-2 px-3 py-1 text-muted-foreground">
-        <span className="truncate">{name}</span>
+        <span className="min-w-0 flex-1 truncate">{name}</span>
+        <IconButton
+          icon={Settings2}
+          label="Open harness settings"
+          onClick={openSettings}
+        />
         <IconButton
           icon={RefreshCw}
           label="Refresh agent paths and usage"
@@ -110,49 +122,52 @@ export function Agents({
       {programs.data?.map((program) => {
         const label = names[program.command] ?? program.command
         const launch = configured(program)
-        const mailProfile = !launch && program.mailProfile
+        const path =
+          launch?.program || program.path || (launch && program.command)
+        const line =
+          path && shell && harnessCommand(path, launch?.args ?? '', shell)
         return (
-          <div
+          <AgentDetails
             key={program.command}
-            className="grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-x-2 gap-y-1 border-t border-hairline px-3 py-2"
-          >
-            <Terminal aria-hidden className="size-icon text-muted-foreground" />
-            <span className="truncate font-medium">{label}</span>
-            <div className="flex">
-              {mailProfile && startMail && (
+            section={program.command}
+            label={<span className="font-medium">{label}</span>}
+            className="border-t border-hairline px-3 py-2"
+            actions={
+              line &&
+              startTerminal && (
                 <IconButton
-                  label={'Start ' + label + ' with mail'}
+                  label={'Start ' + label}
                   icon={Play}
-                  onClick={() => startMail(mailProfile)}
+                  onClick={() =>
+                    startTerminal({ command: line, inWorkspace: true })
+                  }
                 />
-              )}
-              <IconButton
-                label={'Configure ' + label}
-                icon={Settings2}
-                onClick={() => setEdit(program)}
-              />
-            </div>
-            <span className="col-start-2 col-end-4 text-xs wrap-anywhere text-muted-foreground select-text">
-              {launch?.program || program.path || 'Not found'}
-            </span>
-            {usage &&
-              !launch &&
-              program.path &&
-              usageAgent(program.command) && (
-                <AgentAllowance
-                  source={usage}
-                  engine={engine}
-                  name={name}
-                  agent={program.command}
-                  label={label}
-                />
-              )}
-            {launch && (
-              <span className="col-start-2 col-end-4 text-xs text-muted-foreground">
-                Custom command
+              )
+            }
+          >
+            <div className="grid min-w-0 gap-1 pl-4">
+              <span className="text-xs wrap-anywhere text-muted-foreground select-text">
+                {path || 'Not found'}
               </span>
-            )}
-          </div>
+              {usage &&
+                !launch &&
+                program.path &&
+                usageAgent(program.command) && (
+                  <AgentAllowance
+                    source={usage}
+                    engine={engine}
+                    name={name}
+                    agent={program.command}
+                    label={label}
+                  />
+                )}
+              {launch && (
+                <span className="text-xs text-muted-foreground">
+                  Custom command
+                </span>
+              )}
+            </div>
+          </AgentDetails>
         )
       })}
       {home && inventory.error && (
@@ -162,178 +177,76 @@ export function Agents({
       )}
       {home && inventory.data && (
         <>
-          <div className="relative border-t border-hairline px-3 py-2">
-            <details>
-              <summary className="mr-20 min-h-7 cursor-pointer content-center font-medium focus-visible:outline-ring">
-                Mail plugin
-              </summary>
-              <dl className="grid gap-2 pt-3">
-                {inventory.data.plugins.map(
-                  ({ command, installed, bundled, canInstall, conflict }) => (
-                    <div
-                      key={command}
-                      className="flex flex-wrap items-baseline justify-between gap-x-2 gap-y-0.5"
-                    >
-                      <dt>{names[command]}</dt>
-                      <dd className="text-right text-xs text-muted-foreground">
-                        <span>
-                          {conflict
-                            ? 'Two installations found. Keep one in your agent.'
-                            : (installed ?? 'Not installed')}
-                        </span>
-                        {canInstall && (
-                          <span className="block">Minimum {bundled}</span>
-                        )}
-                        {!conflict && !installed && !canInstall && (
-                          <span className="block">
-                            Check the plugin in your agent.
-                          </span>
-                        )}
-                      </dd>
+          <AgentDetails
+            section="mail-plugin"
+            label={<span className="font-medium">Mail plugin</span>}
+            className="border-t border-hairline px-3 py-2"
+          >
+            <ul className="grid gap-2 pt-2 pl-4">
+              {inventory.data.plugins.map((plugin) => {
+                const { command, installed, version, legacy, conflict } = plugin
+                const program = programs.data?.find(
+                  (agent) => agent.command === command,
+                )
+                const action = installed ? 'Uninstall' : 'Install'
+                const line = pluginCommand(plugin)
+                return (
+                  <li
+                    key={command}
+                    className="flex flex-wrap items-center justify-between gap-1"
+                  >
+                    <div className="grid min-w-0 gap-0.5">
+                      <span>{names[command]}</span>
+                      <span className="text-xs wrap-anywhere text-muted-foreground">
+                        {conflict
+                          ? 'Two installations found. Keep one in your agent.'
+                          : installed
+                            ? (version ?? 'Installed') +
+                              (legacy ? ' · @vvorkflow' : '')
+                            : 'Not installed'}
+                      </span>
                     </div>
-                  ),
-                )}
-              </dl>
-              <p className="pt-3 text-xs text-muted-foreground">
-                {!startMail
-                  ? 'Open a workspace to install or update.'
-                  : targets?.length
-                    ? 'Choose agents in the terminal to install or update the shared skill and their mail hooks.'
-                    : 'No detected default command needs an installation or update.'}
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      aria-label={action + ' mail plugin for ' + names[command]}
+                      title={line}
+                      disabled={
+                        !startTerminal ||
+                        !program?.path ||
+                        !!configured(program) ||
+                        conflict ||
+                        programs.isError ||
+                        inventory.isError ||
+                        programs.isFetching ||
+                        inventory.isFetching
+                      }
+                      onClick={() => {
+                        startTerminal?.({ command: line })
+                        setChecks((previous) => ({
+                          ...previous,
+                          [command]: { installed, until: Date.now() + 30_000 },
+                        }))
+                      }}
+                    >
+                      {action}
+                    </Button>
+                  </li>
+                )
+              })}
+            </ul>
+            {!startTerminal && (
+              <p className="pt-2 pl-4 text-xs text-muted-foreground">
+                Open a workspace to manage plugins.
               </p>
-            </details>
-            <Button
-              size="sm"
-              variant="outline"
-              className="absolute top-2 right-3"
-              aria-label="Install mail plugin in a new terminal"
-              disabled={
-                !startMail ||
-                !targets?.length ||
-                programs.isError ||
-                inventory.isError ||
-                programs.isFetching ||
-                inventory.isFetching
-              }
-              onClick={() => {
-                if (targets?.length)
-                  startMail?.('vvorkflow/plugin/setup/' + targets.join(','))
-              }}
-            >
-              Install
-            </Button>
-          </div>
-          <UserInstructions files={inventory.data.files} read={home.read} />
+            )}
+          </AgentDetails>
+          <UserInstructions
+            files={inventory.data.files}
+            open={openInstruction}
+          />
         </>
       )}
-      {edit && (
-        <Configure
-          program={edit}
-          name={name}
-          value={configured(edit)}
-          close={() => setEdit(undefined)}
-          save={(launch) => save(edit, launch)}
-        />
-      )}
     </div>
-  )
-}
-
-function Configure({
-  program,
-  name,
-  value,
-  close,
-  save,
-}: {
-  program: Program
-  name: string
-  value?: Launch
-  close: () => void
-  save: (launch?: Launch) => Promise<void>
-}) {
-  const [command, setCommand] = useState(value?.program ?? '')
-  const [args, setArgs] = useState(value?.args.join('\n') ?? '')
-  const [problem, report] = useState('')
-  const [busy, setBusy] = useState(false)
-  async function submit(reset = false) {
-    setBusy(true)
-    const lines = args.split('\n').filter((line) => line.length > 0)
-    try {
-      await save(
-        reset || (!command.trim() && !lines.length)
-          ? undefined
-          : { program: command.trim(), args: lines },
-      )
-    } catch (error) {
-      report(error instanceof Error ? error.message : String(error))
-      setBusy(false)
-    }
-  }
-  return (
-    <Dialog
-      open
-      onOpenChange={(open) => {
-        if (!open && !busy) close()
-      }}
-    >
-      <DialogContent>
-        <DialogTitle>Configure {names[program.command]}</DialogTitle>
-        <DialogDescription>{name}</DialogDescription>
-        <form
-          className="grid gap-4 text-ui"
-          onSubmit={(event) => {
-            event.preventDefault()
-            if (!busy) void submit()
-          }}
-        >
-          <label className="grid gap-1.5">
-            Executable path or command
-            <Input
-              placeholder={program.path ?? program.command}
-              value={command}
-              onChange={(event) => setCommand(event.target.value)}
-            />
-          </label>
-          <label className="grid gap-1.5">
-            Start arguments (one per line)
-            <textarea
-              rows={4}
-              value={args}
-              onChange={(event) => setArgs(event.target.value)}
-              className="min-w-0 resize-y rounded-md border border-input bg-editor p-2 font-mono text-ui focus-visible:outline-ring"
-            />
-          </label>
-          {problem && (
-            <p role="alert" className="wrap-anywhere text-destructive">
-              {problem}
-            </p>
-          )}
-          <DialogFooter>
-            {value && (
-              <Button
-                type="button"
-                variant="outline"
-                disabled={busy}
-                onClick={() => void submit(true)}
-              >
-                Reset
-              </Button>
-            )}
-            <Button
-              type="button"
-              variant="ghost"
-              disabled={busy}
-              onClick={close}
-            >
-              Cancel
-            </Button>
-            <Button type="submit" disabled={busy}>
-              Save
-            </Button>
-          </DialogFooter>
-        </form>
-      </DialogContent>
-    </Dialog>
   )
 }

@@ -6,6 +6,7 @@ declare global {
   interface Window {
     keptSettings?: {
       colorTheme: string
+      hotkeys?: Record<string, string>
       stopEngineWhenIdle?: boolean
       terminalScreenReader: boolean
       terminalProfile: string | null
@@ -248,9 +249,10 @@ test('settings filters keep a draft and search across categories', async ({
   )
   await expect(extension).toHaveValue('.draft')
   await search.fill('hotkey')
-  await expect(
-    page.getByRole('textbox', { name: 'Keyboard shortcut', exact: true }),
-  ).toBeVisible()
+  const hotkeys = page.getByRole('table', { name: 'Hotkeys' })
+  await expect(hotkeys).toBeVisible()
+  await search.fill('keyboard shortcuts')
+  await expect(hotkeys).toBeVisible()
   await page.getByRole('button', { name: 'Clear settings search' }).click()
   await expect(search).toBeFocused()
   await expect(nav.getByRole('button', { name: 'Editor' })).toHaveAttribute(
@@ -258,6 +260,75 @@ test('settings filters keep a draft and search across categories', async ({
     'true',
   )
   await expect(extension).toHaveValue('.draft')
+})
+
+test('Hotkeys filters the table by command or key and edits the matching row', async ({
+  page,
+}) => {
+  await page.goto(story('settings-hotkeys'))
+  await page.getByRole('button', { name: 'Settings', exact: true }).click()
+  await page.getByRole('button', { name: 'Hotkeys' }).click()
+  const table = page.getByRole('table', { name: 'Hotkeys' })
+  const search = page.getByRole('textbox', { name: 'Search hotkeys' })
+  await expect(table.getByRole('columnheader')).toHaveText([
+    'Command',
+    'Hotkey',
+  ])
+  await expect(
+    page.getByRole('button', { name: /Shortcut command/ }),
+  ).toHaveCount(0)
+  const rows = table.getByRole('rowheader')
+  const change = table.getByRole('textbox', {
+    name: 'Hotkey for Change language mode',
+  })
+  const palette = table.getByRole('textbox', {
+    name: 'Hotkey for Command palette',
+  })
+  await expect(change).toHaveValue('')
+  await expect(palette).toHaveValue('⇧⌘P')
+  await search.fill('cmd+shift+p')
+  await expect(rows).toHaveText(['Command palette'])
+  await search.fill('⇧⌘P')
+  await expect(rows).toHaveText(['Command palette'])
+  await search.fill('LANG mode')
+  await expect(rows).toHaveText(['Change language mode'])
+  await change.press('Meta+Shift+p')
+  await expect(change).toHaveAccessibleDescription(
+    /reserved for Command palette/,
+  )
+  await expect(change).toHaveValue('')
+  await change.press('Meta+Shift+l')
+  await expect(change).toHaveValue('⇧⌘L')
+  await expect(change).toBeFocused()
+  await expect
+    .poll(() => page.evaluate(() => window.keptSettings?.hotkeys))
+    .toEqual({
+      'language-mode': 'mod+shift+l',
+    })
+  await search.fill('Command + Shift + L')
+  await expect(rows).toHaveText(['Change language mode'])
+  await table
+    .getByRole('button', { name: 'Reset hotkey for Change language mode' })
+    .click()
+  await expect(change).toBeFocused()
+  await expect(change).toHaveValue('')
+  await expect
+    .poll(() => page.evaluate(() => window.keptSettings?.hotkeys))
+    .toEqual({})
+  await search.fill('unknown command')
+  await expect(table.getByRole('status')).toHaveText('No matching hotkeys.')
+  await search.press('Escape')
+  await expect(search).toBeFocused()
+  await expect(search).toHaveValue('')
+  await expect(palette).toHaveValue('⇧⌘P')
+  await expect(change).toHaveAttribute('placeholder', 'Unassigned')
+  await search.fill('line')
+  await page.getByRole('button', { name: 'Clear hotkeys search' }).click()
+  await expect(search).toBeFocused()
+  await expect(search).toHaveValue('')
+  await expect(
+    page.getByRole('button', { name: 'Hotkeys', exact: true }),
+  ).toHaveAttribute('aria-pressed', 'true')
 })
 
 test('the compact settings picker works at 320 pixels', async ({ page }) => {

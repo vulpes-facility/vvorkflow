@@ -38,11 +38,9 @@ Use a new workspace terminal to start a run on the updated engine.
   Limit the shared skill to commands, arguments, results and the steps to use them.\
   Keep [installation and updates](../README.md#install-the-workspace-mail-plugin) in the app and README.\
   See [workspace mail](architecture/mail.md#workspace-mail) for registration and delivery.
-- Agents MUST show the detected and packaged versions and run an update only on request.\
-  Use one **Install** button and one terminal for the agents the user selects.\
-  Only the organization plugin counts as installed.\
-  An update MUST protect the working installation when the new source is unavailable.\
-  It MUST NOT approve hooks or activate two copies.
+- **Agents** MUST show the installed version and one **Install** or **Uninstall** button per agent.\
+  The button MUST run that agent's own command in a new local terminal.\
+  The app MUST NOT approve hooks, install a separate skill or automatically replace a previous registration.
 - Validate upgrades from the previous marketplace on macOS and Windows.\
   Verify that a changed skill invalidates the build cache and requires a version change for each agent.\
   Check registration, notices during long tasks, acknowledgment and cleanup for each supported host.
@@ -146,7 +144,7 @@ Before a mobile release, repeat the connection, keyboard and recovery checks on 
 | M24 Linked worktrees | Detect linked checkouts, group approved paths in Explorer and keep nested checkouts separate in Search and file watches. | Done |
 | M25 Workspace mail | Deliver messages between active Claude Code, Codex and Antigravity runs in one workspace on one engine. | Done |
 | M26 Settings layout | Group settings by category, search across categories and show which terminal profile each layer inherits. | Done |
-| M27 Agents tab | Find Claude Code, Codex and Antigravity on the active engine and configure their executable paths and start commands. | Done |
+| M27 Agents tab | Find Claude Code, Codex and Antigravity on the active engine and configure them in Settings > Harnesses. | Done |
 | M28 Agent files | Find and edit agent instructions and configuration files in the active workspace. | Done |
 
 ## Agent usage (M32)
@@ -181,7 +179,7 @@ The following checks used separate profiles and local test models.
   The queue was empty at the end of the turn.
 - On Windows, the Codex 0.178.0-alpha.5 app server registered after the first prompt and received one notice during the turn.\
   The shell in the tested Windows sandbox could not open the engine pipe.
-- On both systems, `msg run codex` received mail through the MCP tools for that run.\
+- On both systems, the retired Codex launcher received mail through MCP in the earlier release.\
   With version 0.12.1, ending the turn immediately after acknowledgment did not start another turn.\
   A second message started one new turn with only the new message.\
   The queue checks kept a user submission with the same text as the notice.
@@ -190,26 +188,26 @@ The following checks used separate profiles and local test models.
 Antigravity registered after its first prompt in an earlier check.\
 Two simultaneous Codex terminals on macOS registered separate runs with a local test model.\
 Both `resume --last` and `resume <thread-id>` continued the same conversation with `--no-daemon`.\
-On the tested Mac, Codex registered with `--no-daemon` and failed to register with the default daemon.\
+Before plugin 1.5.0, Codex on the tested Mac registered with `--no-daemon` and failed to register with the default daemon.\
 A [shared Codex server](https://github.com/openai/codex/issues/64518) can use the environment of a different terminal.\
-Check registration in a normal Windows terminal with the default daemon.\
+The 1.6.0 integration tests cover missing and stale terminal variables, three runs in two terminals in the same folder, ID prefixes, generated retry keys and the shared inbox.\
+Check the new registration flow on macOS and Windows with the default daemon and Remote Control.\
 See [the launch instructions](../README.md#install-the-workspace-mail-plugin) for this case.
 
 - **M26** The [Settings tab](architecture/workbench.md#settings) MUST support category selection and search in both wide and narrow layouts.\
   Filtering MUST preserve unfinished input.\
   Each workspace or project that inherits a terminal profile MUST show the profile and its source.
 - **M27** The Agents tab in the activity bar MUST show which supported programs the active engine can find.\
-  The user MUST be able to inspect and change the executable path, start command and arguments for each program.\
+  The user MUST be able to change the command and arguments for each program in **Settings > Harnesses**.\
   Opening the tab MUST NOT start an agent.
 - **M28** The user MUST be able to see the project and path of each agent file, including `CLAUDE.md` and `AGENTS.md`.\
   Selecting a project file MUST open it in the existing editor with the usual save and draft recovery rules.
 - **M29** After plugin setup, a normal launch of `claude`, `codex` or `agy` in a workspace terminal MUST register a distinct run without an MCP server.\
   The plugin MUST use the engine CLI for mail and the agent's hooks or monitor for events.\
-  The plugin and the CLI launcher MUST use one copy of the [mail skill](../plugins/vvorkflow-mail/skills/vvorkflow-mail/SKILL.md).\
+  The plugins MUST share the [mail skill](../plugins/vvorkflow-mail/skills/vvorkflow-mail/SKILL.md).\
   A catalog MUST reference this source. It MUST NOT install another copy alongside the plugin.\
-  Ending the run or its terminal MUST remove the registration.\
-  Launch from the Agents tab is optional.\
-  The existing `msg run` command MUST remain available.
+  Ending the run or its bound terminal MUST remove its registration without disrupting agents in other terminals.\
+  Launch from the Agents tab is optional. The mail CLI MUST NOT launch a harness.
 - **M30** The engine MUST automatically register active mail listeners on [trusted engines](architecture/mail.md#mail-between-engines) without a workspace invitation.\
   For example, an agent in a macOS workspace can send mail to a Windows workspace on a registered engine for testing.\
   Matching workspace names, paths or Git remotes MUST NOT grant access.\
@@ -239,7 +237,8 @@ The [terminal session](architecture/terminals.md#terminal-sessions) determines h
 
 In a Markdown tab, Ctrl+Shift+V opens the preview and returns to the source from the preview.\
 The file tab menu also has **Preview to the side**.\
-In Settings, select a command in **Keyboard shortcuts**, focus the shortcut field and press the keys.\
+In **Settings**, select **Hotkeys** and search for a command or key combination.\
+Focus the hotkey field in the command's row and press the keys.\
 The app keeps the overrides in `settings.json`.\
 The editor, terminal and system shortcuts keep their own bindings.
 

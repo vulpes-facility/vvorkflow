@@ -78,17 +78,35 @@ pub async fn configure_connections(
 
 #[derive(Serialize, Deserialize)]
 struct Run {
+    #[serde(default, skip_serializing_if = "rooms::Rooms::is_empty")]
+    rooms: rooms::Rooms,
     agent: Agent,
     workspace: String,
 }
 
 #[derive(Serialize, Deserialize)]
 enum Packet {
-    Hello { engine: Uuid, platform: String },
+    Hello {
+        engine: Uuid,
+        platform: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        machine: Option<String>,
+    },
+    RosterPart(HashMap<Uuid, Run>),
     Roster(HashMap<Uuid, Run>),
-    Deliver { to: Uuid, letter: Letter },
-    Receipt { id: Uuid, result: Delivery },
-    Confirm { to: Uuid, from: Uuid, id: Uuid },
+    Deliver {
+        to: Uuid,
+        letter: Letter,
+    },
+    Receipt {
+        id: Uuid,
+        result: Delivery,
+    },
+    Confirm {
+        to: Uuid,
+        from: Uuid,
+        id: Uuid,
+    },
 }
 
 #[derive(Serialize, Deserialize)]
@@ -113,6 +131,7 @@ struct Route {
     ready: bool,
     engine: Uuid,
     platform: String,
+    machine: Option<String>,
     runs: HashMap<Uuid, Run>,
     tx: mpsc::Sender<Outgoing>,
     owner: Option<Uuid>,
@@ -123,8 +142,10 @@ impl Route {
         MailRun {
             id: id.to_string(),
             agent: run.agent,
+            workspace: None,
             remote: Some(vvorkflow_protocol::MailPeer {
                 engine: self.engine.to_string(),
+                machine: self.machine.clone(),
                 platform: self.platform.clone(),
                 workspace: run.workspace.clone(),
             }),
@@ -180,10 +201,21 @@ impl Sources {
 pub(super) struct Peers {
     sources: Mutex<Sources>,
     instance: Uuid,
+    pub(super) machine: Option<String>,
     workers: Mutex<HashMap<SocketAddr, Worker>>,
     routes: Mutex<HashMap<Uuid, Route>>,
     roster: watch::Sender<()>,
     dial: watch::Sender<()>,
+}
+
+// Only share a short display name, without the DNS suffix. Routing uses the engine UUID.
+fn machine_name(host: &str) -> Option<String> {
+    let name = host.split('.').next()?.trim();
+    (!name.is_empty()
+        && name.len() <= 255
+        && !name.contains(['/', '\\'])
+        && !name.contains(char::is_control))
+    .then(|| name.to_owned())
 }
 
 impl Default for Peers {
@@ -191,6 +223,9 @@ impl Default for Peers {
         Self {
             sources: Mutex::default(),
             instance: Uuid::new_v4(),
+            machine: hostname::get()
+                .ok()
+                .and_then(|name| machine_name(name.to_str()?)),
             workers: Mutex::default(),
             routes: Mutex::default(),
             roster: watch::channel(()).0,
@@ -243,6 +278,14 @@ impl Peers {
         .await;
     }
 
+    pub(super) fn each_membership(&self, mut visit: impl FnMut(Uuid, &rooms::Rooms)) {
+        for route in self.routes().values() {
+            for (&id, run) in &route.runs {
+                visit(id, &run.rooms);
+            }
+        }
+    }
+
     pub(super) fn visible_runs(&self) -> Vec<MailRun> {
         let mut peers = Vec::new();
         let mut seen = std::collections::HashSet::new();
@@ -260,7 +303,7 @@ impl Peers {
         for run in self.visible_runs() {
             if let Some(peer) = run.remote {
                 peers.push(json!({"id":run.id,"agent":run.agent,"engine":peer.engine,
-                        "platform":peer.platform,"workspace":peer.workspace}));
+                        "machine":peer.machine,"platform":peer.platform,"workspace":peer.workspace}));
             }
         }
     }
@@ -278,8 +321,15 @@ impl Peers {
         }
         let (&link, route) = routes
             .iter()
-            .find(|(_, r)| r.runs.contains_key(&to))
-            .ok_or("No such peer in this workspace or on a connected engine.")?;
+            .find(|(_, r)| {
+                r.runs.get(&to).is_some_and(|run| {
+                    letter
+                        .room
+                        .as_ref()
+                        .is_none_or(|name| run.rooms.contains_key(name))
+                })
+            })
+            .ok_or("No such peer at this destination.")?;
         let (reply, response) = oneshot::channel();
         route
             .tx
@@ -357,6 +407,8 @@ impl Mail {
                     && r.address.is_none_or(|a| workers.contains_key(&a))
             });
             if routes.len() != before {
+                drop(routes);
+                self.refresh_subscriptions(&mut self.members(), None);
                 self.activity.changed();
             }
         }
@@ -433,28 +485,21 @@ impl Mail {
         }
     }
 
-    fn roster(&self) -> Packet {
-        Packet::Roster(
-            self.members()
-                .iter()
-                .map(|(&id, member)| {
-                    let workspace = std::path::Path::new(&member.workspace)
-                        .file_name()
-                        .and_then(|name| name.to_str())
-                        .unwrap_or_default()
-                        .chars()
-                        .take(128)
-                        .collect();
-                    (
-                        id,
-                        Run {
-                            agent: member.agent,
-                            workspace,
-                        },
-                    )
-                })
-                .collect(),
-        )
+    fn roster(&self) -> HashMap<Uuid, Run> {
+        self.members()
+            .iter()
+            .map(|(&id, member)| {
+                let workspace = activity::label(&member.workspace);
+                (
+                    id,
+                    Run {
+                        agent: member.agent,
+                        rooms: member.rooms.clone(),
+                        workspace,
+                    },
+                )
+            })
+            .collect()
     }
 }
 
@@ -472,6 +517,19 @@ pub(crate) async fn accept<S: AsyncRead + AsyncWrite + Unpin>(
     }
 }
 
+fn append_roster(runs: &mut HashMap<Uuid, Run>, batch: HashMap<Uuid, Run>) -> Result<(), ()> {
+    if runs.len() + batch.len() > 256 {
+        return Err(());
+    }
+    for (id, run) in batch {
+        if run.workspace.len() > 512 || !rooms::valid(&run.rooms) || runs.insert(id, run).is_some()
+        {
+            return Err(());
+        }
+    }
+    Ok(())
+}
+
 struct Link<'a> {
     mail: &'a Mail,
     id: Uuid,
@@ -480,7 +538,10 @@ struct Link<'a> {
 
 impl Drop for Link<'_> {
     fn drop(&mut self) {
-        if self.mail.peers.routes().remove(&self.id).is_some() {
+        let removed = self.mail.peers.routes().remove(&self.id).is_some();
+        if removed {
+            self.mail
+                .refresh_subscriptions(&mut self.mail.members(), None);
             self.mail.activity.changed();
         }
     }
@@ -498,10 +559,16 @@ impl<'a> Link<'a> {
         channel
             .send(&Packet::Hello {
                 engine: mail.peers.instance,
+                machine: mail.peers.machine.clone(),
                 platform: std::env::consts::OS.into(),
             })
             .await?;
-        let Packet::Hello { engine, platform } = channel.read().await? else {
+        let Packet::Hello {
+            engine,
+            platform,
+            machine,
+        } = channel.read().await?
+        else {
             return Err(());
         };
         if engine == mail.peers.instance || platform.len() > 32 {
@@ -534,6 +601,7 @@ impl<'a> Link<'a> {
                 ready: false,
                 engine,
                 platform,
+                machine: machine.as_deref().and_then(machine_name),
                 runs: HashMap::new(),
                 tx,
                 owner,
@@ -548,18 +616,19 @@ impl<'a> Link<'a> {
         mut ready: Option<&watch::Sender<bool>>,
     ) -> Result<(), ()> {
         let mut roster = self.mail.peers.roster.subscribe();
-        channel.send(&self.mail.roster()).await?;
+        let mut parts = HashMap::new();
+        channel.send_roster(self.mail.roster()).await?;
         let mut pending = HashMap::<Uuid, Outgoing>::new();
         loop {
             let expiry = pending.values().map(|out| out.expires).min();
             tokio::select! {
                 _ = tokio::time::sleep_until(expiry.unwrap_or_else(Instant::now)), if expiry.is_some() => return Err(()),
-                _ = roster.changed() => channel.send(&self.mail.roster()).await?,
+                _ = roster.changed() => channel.send_roster(self.mail.roster()).await?,
                 out = self.outgoing.recv(), if pending.len() < MAX_PENDING => {
                     let out = out.ok_or(())?;
                     if roster.has_changed().unwrap_or(false) {
                         roster.borrow_and_update();
-                        channel.send(&self.mail.roster()).await?;
+                        channel.send_roster(self.mail.roster()).await?;
                     }
                     let id = out.letter.id;
                     let packet = Packet::Deliver { to: out.to, letter: out.letter.clone() };
@@ -568,14 +637,27 @@ impl<'a> Link<'a> {
                 }
                 packet = channel.read() => match packet? {
                     Packet::Hello { .. } => return Err(()),
-                    Packet::Roster(runs) => {
-                        if runs.len() > 256 || runs.values().any(|r| r.workspace.len() > 512) { return Err(()) }
+                    Packet::RosterPart(batch) => {
+                        if batch.is_empty() { return Err(()) }
+                        append_roster(&mut parts, batch)?;
+                    }
+                    Packet::Roster(batch) => {
+                        append_roster(&mut parts, batch)?;
+                        let runs = std::mem::take(&mut parts);
+                        let mut edits = rooms::Rooms::new();
+                        for run in runs.values() {
+                            for (name, value) in &run.rooms {
+                                let latest = edits.entry(name.clone()).or_default();
+                                if value > latest { *latest = value.clone(); }
+                            }
+                        }
                         {
                             let mut routes=self.mail.peers.routes();
                             let route=routes.get_mut(&self.id).ok_or(())?;
                             route.runs=runs;
                             route.ready=true;
                         }
+                        self.mail.merge_descriptions(&edits);
                         self.mail.activity.changed();
                         if let Some(notify) = ready.take() {
                             notify.send_replace(true);
@@ -622,14 +704,23 @@ impl<'a> Link<'a> {
         let Some(sender) = route.runs.get(&letter.from) else {
             return Ok(Delivery::Gone);
         };
+        if letter.broadcast && letter.room.is_none() {
+            return Err(());
+        }
+        if let Some(room) = &letter.room
+            && (!recipient.rooms.contains_key(room) || !sender.rooms.contains_key(room))
+        {
+            return Ok(Delivery::Gone);
+        }
         if recipient.unconfirmed.len() >= MAX_SENT || recipient.enqueue(letter.clone()).is_err() {
             return Ok(Delivery::Full);
         }
         recipient.unconfirmed.insert(stamp);
         self.mail.activity.record(
             &recipient.workspace,
+            None,
             route.describe(letter.from, sender),
-            activity::local(to, recipient.agent),
+            activity::local(to, recipient),
             &letter,
         );
         Ok(Delivery::Accepted)
@@ -649,18 +740,20 @@ impl<'a> Link<'a> {
         let reply = match result {
             Delivery::Accepted | Delivery::Duplicate => {
                 receipt.pending = None;
+                let id = receipt.id;
                 self.mail.activity.record(
                     &sender.workspace,
-                    activity::local(out.letter.from, sender.agent),
+                    None,
+                    activity::local(out.letter.from, sender),
                     out.recipient,
                     &out.letter,
                 );
-                Ok(json!({"id":receipt.id,"duplicate":matches!(result,Delivery::Duplicate)}))
+                Ok(json!({"id":id,"duplicate":matches!(result,Delivery::Duplicate)}))
             }
             Delivery::Gone | Delivery::Full => {
                 sender.sent.remove(&out.key);
                 Err(if matches!(result, Delivery::Gone) {
-                    "The run ended."
+                    "The run ended or left the room."
                 } else {
                     "The inbox is full."
                 })
