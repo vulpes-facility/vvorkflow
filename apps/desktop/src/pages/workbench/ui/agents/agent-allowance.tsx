@@ -1,8 +1,9 @@
-import { useEffect, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import { RotateCcw } from 'lucide-react'
+import { RefreshCw, RotateCcw } from 'lucide-react'
+import { IconButton } from '@/shared/ui'
 import {
   staleAt,
+  usageFreshFor,
   type AgentUsage,
   type UsageAgent,
   type UsageSource,
@@ -41,26 +42,14 @@ export function AgentAllowance({ source, engine, name, agent, label }: Props) {
       if (report.agent !== agent) throw new Error('Unexpected provider')
       return report
     },
-    refetchOnWindowFocus: false,
-    refetchOnReconnect: false,
-    refetchOnMount: 'always',
+    staleTime: ({ state }) => usageFreshFor(state.data, state.dataUpdatedAt),
+    // At most three reports for the engine in this window. Keep them off disk.
+    gcTime: Infinity,
     retry: false,
-    gcTime: 0,
   })
   const report = query.data
   const expires = report && staleAt(report)
-  const [expired, setExpired] = useState<number>()
-  useEffect(() => {
-    if (!expires) return
-    const timer = setTimeout(
-      () => setExpired(expires),
-      Math.max(0, expires - Date.now()),
-    )
-    return () => clearTimeout(timer)
-  }, [expires])
-  const stale =
-    !!report?.updatedAt &&
-    (query.isError || report.stale || expired === expires)
+  const stale = query.isError || query.isStale
   return (
     <section
       className="col-start-2 col-end-4 grid min-w-0 gap-0.5 text-xs tabular-nums"
@@ -102,44 +91,58 @@ export function AgentAllowance({ source, engine, name, agent, label }: Props) {
               </div>
             </div>
           ))}
-          <details className="text-muted-foreground">
-            <summary className="min-h-6 cursor-pointer content-center focus-visible:outline-ring">
-              {stale && report?.updatedAt ? (
-                <span className="font-medium text-foreground">
-                  Stale as of {clock.format(report.updatedAt * 1000)}
-                </span>
-              ) : !report?.windows.length ? (
-                'Usage unavailable'
-              ) : report.updatedAt ? (
-                'Updated ' + clock.format(report.updatedAt * 1000)
-              ) : (
-                'Usage details'
-              )}
-            </summary>
-            <div className="grid gap-1 pb-1 wrap-anywhere">
-              <span>
-                {agent === 'claude'
-                  ? 'Last reporting Claude Code session'
-                  : 'Signed-in account'}{' '}
-                on {name}
-              </span>
-              {report?.updatedAt && (
-                <span>
-                  Updated {date.format(report.updatedAt * 1000)} local time
-                </span>
-              )}
-              {report?.details && <UsageDetails details={report.details} />}
-              {!report?.windows.length &&
-                (agent === 'claude' ? (
-                  <ClaudeSetup />
-                ) : (
-                  <span>
-                    Check sign-in and CLI support on this engine, then refresh
-                    Agents.
+          <div className="relative">
+            <details className="text-muted-foreground">
+              <summary className="mr-7 min-h-6 cursor-pointer content-center focus-visible:outline-ring">
+                {query.isFetching ? (
+                  'Refreshing…'
+                ) : stale && report?.updatedAt ? (
+                  <span className="font-medium text-foreground">
+                    Stale as of {clock.format(report.updatedAt * 1000)}
                   </span>
-                ))}
-            </div>
-          </details>
+                ) : !report?.windows.length ? (
+                  'Usage unavailable'
+                ) : report.updatedAt ? (
+                  'Updated ' + clock.format(report.updatedAt * 1000)
+                ) : (
+                  'Usage details'
+                )}
+              </summary>
+              <div className="grid gap-1 pb-1 wrap-anywhere">
+                <span>
+                  {agent === 'claude'
+                    ? 'Last reporting Claude Code session'
+                    : 'Signed-in account'}{' '}
+                  on {name}
+                </span>
+                {report?.updatedAt && (
+                  <span>
+                    Updated {date.format(report.updatedAt * 1000)} local time
+                  </span>
+                )}
+                {expires && !stale && (
+                  <span>Cache expires {clock.format(expires)}</span>
+                )}
+                {report?.details && <UsageDetails details={report.details} />}
+                {!report?.windows.length &&
+                  (agent === 'claude' ? (
+                    <ClaudeSetup />
+                  ) : (
+                    <span>
+                      Check sign-in and CLI support on this engine, then refresh
+                      Agents.
+                    </span>
+                  ))}
+              </div>
+            </details>
+            <IconButton
+              className="absolute top-0 right-0"
+              icon={RefreshCw}
+              label={'Refresh ' + label + ' usage'}
+              disabled={query.isFetching}
+              onClick={() => void query.refetch({ cancelRefetch: false })}
+            />
+          </div>
         </>
       )}
     </section>

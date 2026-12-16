@@ -3,31 +3,60 @@
 See the [architecture](architecture.md) for the design and [core values](core-values.md) for owner decisions.\
 A feature stays in testing until the checks for its target platforms finish.
 
-## Current work
+## Version 0.12
+
+The [desktop release](https://github.com/vulpes-facility/vvorkflow/releases/tag/v0.12.0) includes the changes to Agents, workspace windows and peer connections.\
+[Version 0.12.1](https://github.com/vulpes-facility/vvorkflow/releases/tag/v0.12.1) corrects a late Codex notice after the last acknowledgment.\
+The Android client is a developer preview.
 
 | Step | Scope | Status |
 | --- | --- | --- |
-| [M33 Mail distribution](#m33-mail-distribution) | Use the organization marketplace and keep one skill for all three agents. | In progress |
-| [M34 Workspace windows](#m34-workspace-windows) | Open more than one workspace in separate native windows. | In testing |
+| [M29 Agent plugins](#settings-and-agent-requirements) | Register Claude Code, Codex and Antigravity from a workspace terminal. | In testing |
+| [M30 Cross-engine mail](#settings-and-agent-requirements) | Exchange mail across workspaces on trusted engines. | Done |
+| [M31 Direct access](architecture/peers.md#direct-remote-access-m31) | Connect over WSS with device authentication and permissions on a network the owner controls. | In testing |
+| [M32 Agent usage](#agent-usage-m32) | Show the remaining allowance and the next reset for each supported agent in the Agents tab. | Done |
+| [M33 Mail distribution](#m33-mail-distribution) | Use the organization marketplace and keep one skill for all three agents. | Published, in testing |
+| [M34 Workspace windows](#m34-workspace-windows) | Open more than one workspace in separate native windows. | Done |
 | [M35 Peer connections](#m35-peer-connections) | Control all remote connections with one switch and grant access independently. | In testing |
-| [M36 Android](#m36-android) | Use PC workspaces, files and terminals from Android. | In testing |
-| [M32 Agent usage](#agent-usage-m32) | Show the remaining allowance and the next reset for each supported agent in the Agents tab. | In testing |
+| [M36 Android](#m36-android) | Use PC workspaces, files and terminals from Android. | Preview, in testing |
+
+The remaining checks cover [agent registration](#settings-and-agent-requirements), [notices in Antigravity](#m33-mail-distribution), [pairing a Mac and a Windows PC](#m35-peer-connections) and [a physical Android phone](#m36-android).
+
+### Desktop updates
+
+On Windows, the engine with the open terminal stayed active when the installer started the new engine.\
+The update checks passed for [0.11.0 to 0.12.0](https://github.com/vulpes-facility/vvorkflow/actions/runs/49629628752) and [0.12.0 to 0.12.1](https://github.com/vulpes-facility/vvorkflow/actions/runs/49637018639).\
+In the [Windows terminal check](https://github.com/vulpes-facility/vvorkflow/actions/runs/49641124491), a new command after the 0.12.1 update returned the same session ID as before the update.\
+On macOS, the engines from the published apps kept the terminal tab, session ID and a shell variable across both updates.\
+The macOS check also passed for a direct update from 0.11.0 to 0.12.1.\
+Use a new workspace terminal to start a run on the updated engine.
 
 ### M33 Mail distribution
 
 - The public `vulpes` marketplace MUST reference the plugin in this repository.\
   Each agent MUST load a single copy of the skill.\
+  Limit the shared skill to commands, arguments, results and the steps to use them.\
+  Keep [installation and updates](../README.md#install-the-workspace-mail-plugin) in the app and README.\
   See [workspace mail](architecture/mail.md#workspace-mail) for registration and delivery.
 - Agents MUST show the detected and packaged versions and run an update only on request.\
+  Use one **Install** button and one terminal for the agents the user selects.\
+  Only the organization plugin counts as installed.\
   An update MUST protect the working installation when the new source is unavailable.\
   It MUST NOT approve hooks or activate two copies.
 - Validate upgrades from the previous marketplace on macOS and Windows.\
   Verify that a changed skill invalidates the build cache and requires a version change for each agent.\
   Check registration, notices during long tasks, acknowledgment and cleanup for each supported host.
 
-Publish the plugin in this repository on `main` before adding its entry to the organization marketplace.\
-The installer checks the public catalog in a temporary profile.\
-A live switch still needs the published entry and verification on both systems.
+The [public catalog](https://github.com/vulpes-facility/claude-plugins/blob/main/.claude-plugin/marketplace.json) points to the plugin on `main`.\
+Tests in separate macOS and Windows profiles covered a new installation and an upgrade for all three agents.\
+Each profile had one active copy after the upgrade.\
+On both systems, updating the Codex mail plugin left the other installed plugin and its files unchanged.
+
+The [Windows Antigravity check](https://github.com/vulpes-facility/vvorkflow/actions/runs/49648173689) used the published 0.12.1 engine and Antigravity CLI 1.5.31.\
+It installed mail plugin 1.1.3 in a new account and upgraded the plugin from 1.1.1 to 1.1.3.\
+To repeat the check, run **Update check** on `develop` and select the Antigravity option.\
+The check uses no model account.\
+Confirm notification, acknowledgment and the next notice during a live Antigravity task.
 
 ### M34 Workspace windows
 
@@ -41,7 +70,8 @@ A live switch still needs the published entry and verification on both systems.
 
 The macOS app check opens two native windows on one engine.\
 The second window cannot claim the first workspace, change its project list or replace its draft.\
-Each shell receives its own input. After the second window closes, the first shell still works and the second workspace is available.\
+Each shell receives its own input.\
+After the second window closes, the first shell still works and the second workspace is available.\
 Chromium and WebKit check the menu, palette, platform shortcuts and modal dialogs.
 
 ### M35 Peer connections
@@ -56,6 +86,17 @@ Chromium and WebKit check the menu, palette, platform shortcuts and modal dialog
   Test mail across different workspaces and verify that simultaneous connection attempts do not duplicate delivery.\
   Check macOS and Windows together before release.
 
+The macOS and Windows checks used two engines on each system.\
+They covered pairing from either side, separate permissions, one mail route, revocation and reconnection.\
+Engines on a Mac and a Windows PC exchanged workspace mail before the protocol 12 update.\
+The end-to-end check with protocol 12 on both computers is still open for M31 and M35.
+
+For this check, [pair the Mac and Windows PC](../README.md#pair-two-computers) with only **Agent mail** on both sides.\
+Send one message in each direction from different workspaces.\
+Confirm that each message arrives once and that neither peer can use the other computer's files or terminals.\
+Turn **Remote connections** off and on again on one computer.\
+Check that both local terminals still work and that the saved pair delivers new mail once.
+
 ### M36 Android
 
 - Target Android for the first mobile release.\
@@ -68,10 +109,12 @@ Chromium and WebKit check the menu, palette, platform shortcuts and modal dialog
 - Build a debug APK and run it on an Android emulator.\
   The iOS app stays outside this milestone.
 
-The [Android preview](architecture/android.md) passed the ARM64 Android 17 emulator check with a macOS PC engine.\
+The [Android preview](architecture/android.md) passed the ARM64 Android 17 emulator check with the 0.12.1 preview engine on macOS.\
 A running editor kept its draft when the PC withdrew write access.\
 The terminal restored its shell after disconnection and an app restart.\
-Before release, check a physical phone with a Windows PC, a private network and the on-screen keyboard.
+Android showed the nearby devices request again after a refusal and kept the PC address.\
+With the on-screen keyboard open, the editor kept **Save** in view and the terminal kept **Enter** in view.\
+Before a mobile release, repeat the connection, keyboard and recovery checks on a physical Android phone with a Windows PC on a private network.
 
 ## Existing milestones
 
@@ -105,9 +148,6 @@ Before release, check a physical phone with a Windows PC, a private network and 
 | M26 Settings layout | Group settings by category, search across categories and show which terminal profile each layer inherits. | Done |
 | M27 Agents tab | Find Claude Code, Codex and Antigravity on the active engine and configure their executable paths and start commands. | Done |
 | M28 Agent files | Find and edit agent instructions and configuration files in the active workspace. | Done |
-| M29 Agent plugins | Register ordinary terminal launches with workspace mail through plugins, a shared skill and the CLI. | Testing |
-| M30 Cross-engine mail | Discover registered runs on trusted engines and exchange mail across workspaces, including macOS and Windows. | Testing |
-| M31 Direct access | [Connect directly](architecture/peers.md#direct-remote-access-m31) over WSS with device authentication and permissions on an owner-managed network. | Testing |
 
 ## Agent usage (M32)
 
@@ -117,30 +157,43 @@ Before release, check a physical phone with a Windows PC, a private network and 
 - Prefer supported sources on the active engine.\
   Check Codex `account/rateLimits/read` and `account/rateLimits/updated`, [Claude Code status line data](https://code.claude.com/docs/en/statusline) and [Antigravity quota output](https://antigravity.google/docs/cli/commands/usage/).\
   Preserve the user's status line and settings.
-- Refresh on provider events, when the view opens or on explicit refresh.\
+- Keep reports in memory when the view closes and refresh them on provider events.\
+  Refresh expired reports when the view opens and allow a manual refresh for one agent or all agents.\
   Do not poll in the background, start a paid turn or infer a limit from a token count.\
   Show the last update time and distinguish unavailable or stale data from a zero balance.
 
 The [usage view](architecture/workbench.md#agents) reads active Codex and Antigravity accounts on the engine.\
 Claude Code can report status through the [optional adapter](../README.md#account-usage).\
-The macOS check used installed CLIs for Codex and Antigravity and a sample Claude status line in a real workspace terminal.\
+The macOS check used the installed Codex and Antigravity commands.\
+A Claude Code session with a local test model sent a status line update through the engine.\
+The engine received the session totals without a quota.\
+A separate status line sample supplied the quota and reset time.\
 The browser checks include an empty allowance, missing data, a stale snapshot and a live status change.
 
 ## Settings and agent requirements
 
-Version 0.9.0 includes M26 through M28.\
-M29 and M30 have automated CLI and engine tests.\
-On macOS with engine 0.9.0, Claude Code registered at startup and Antigravity registered after the first prompt.\
-With mail plugin 1.1.1, Codex 0.177.4 registered after the first prompt with `--no-daemon`.\
-The default Codex launch did not register on the same computer.\
-The three registrations ended when the respective programs exited.\
-Two simultaneous Codex terminals on macOS registered separate runs with a local test model.
-Both `resume --last` and `resume <thread-id>` continued the same conversation with `--no-daemon`.
-Registration with the shared Codex daemon remains open.\
-Test sessions exchanged mail between macOS and Windows.
-Automatic registration in a native Windows Codex session still needs verification.\
 Version 0.8.0 includes [workspace mail](architecture/mail.md#workspace-mail) through the CLI (M25).\
-It does not include the Agents tab.
+Version 0.9.0 includes M26 through M28.
+
+The following checks used separate profiles and local test models.
+
+- On macOS, the Codex 0.177.4 app server received and acknowledged two batches in one turn.\
+  The queue was empty at the end of the turn.
+- On Windows, the Codex 0.178.0-alpha.5 app server registered after the first prompt and received one notice during the turn.\
+  The shell in the tested Windows sandbox could not open the engine pipe.
+- On both systems, `msg run codex` received mail through the MCP tools for that run.\
+  With version 0.12.1, ending the turn immediately after acknowledgment did not start another turn.\
+  A second message started one new turn with only the new message.\
+  The queue checks kept a user submission with the same text as the notice.
+- On macOS, Claude Code 2.1.347 received two batches and released its registration on exit.
+
+Antigravity registered after its first prompt in an earlier check.\
+Two simultaneous Codex terminals on macOS registered separate runs with a local test model.\
+Both `resume --last` and `resume <thread-id>` continued the same conversation with `--no-daemon`.\
+On the tested Mac, Codex registered with `--no-daemon` and failed to register with the default daemon.\
+A [shared Codex server](https://github.com/openai/codex/issues/64518) can use the environment of a different terminal.\
+Check registration in a normal Windows terminal with the default daemon.\
+See [the launch instructions](../README.md#install-the-workspace-mail-plugin) for this case.
 
 - **M26** The [Settings tab](architecture/workbench.md#settings) MUST support category selection and search in both wide and narrow layouts.\
   Filtering MUST preserve unfinished input.\

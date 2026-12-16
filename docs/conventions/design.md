@@ -125,17 +125,19 @@ The shell follows value 5 of the [core values](../core-values.md).
 3. Show the app terminal profile first.\
    Put the workspace and project profiles in a disclosure and expand it for matching searches.\
    If the workspace or a project has no available profile of its own, its row shows which profile a new terminal will use and where it comes from.
-4. The engine name in the status bar and **Manage engines** in Settings MUST open the same dialog.\
-   Keep the idle preference in Settings.\
-   The dialog separates the workbench selection, outgoing mail connections and access to this computer.\
-   Show the actions to send and receive pairing requests before the advanced methods for certificates and local forwards.
+4. The engine name in the status bar and the **Engine settings** command MUST open **Engine** in the same Settings tab.\
+   Clear the search and scroll to the top of the category.\
+   Show the remote connections switch, the devices and the idle preference in the category.\
+   Show the actions to send and receive pairing requests before the advanced methods for certificates and local forwards.\
+   The editor tabs, settings search and category controls MUST stay in place when the user scrolls the results.
 
 ## Agents
 
 The Agents view shows the current engine and one row per supported program.\
 Each row shows the program path or its detection status.\
 For a detected default command, show the remaining percentage beside its period and the local reset time at the end of the row.\
-Show the account scope, tokens and cost only when the user expands the update time.\
+Place a refresh button next to each report and keep the last figures visible during a refresh.\
+Show the expiry time, account scope, tokens and cost only when the user expands the update time.\
 Label stale and unavailable data in text.\
 Configure opens a dialog with the executable and one argument per line.\
 Cancel and Escape MUST discard edits without changing the saved command.\
@@ -143,6 +145,7 @@ Project files shows the selected worktree path and each file path relative to it
 The picker changes only the worktree shown in this view.\
 Keep **User instructions** separate from **Project files** and label the preview as read-only.\
 Keep version details under **Mail plugin** until the user opens it.\
+Use one **Install** button beside **Mail plugin** and let the user select agents in the terminal.\
 Opening the view and refreshing paths MUST NOT start a terminal or change a plugin.
 
 ## Explorer

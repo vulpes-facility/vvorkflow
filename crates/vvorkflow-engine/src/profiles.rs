@@ -27,6 +27,8 @@ pub fn profiles() -> Vec<TerminalProfile> {
     }
 }
 
+pub(crate) const AGENT_NAMES: [&str; 3] = ["claude", "codex", "agy"];
+
 pub fn agents() -> Vec<vvorkflow_protocol::AgentProgram> {
     let path = std::env::var_os("PATH").unwrap_or_default();
     let mut directories: Vec<_> = std::env::split_paths(&path)
@@ -46,7 +48,7 @@ pub fn agents() -> Vec<vvorkflow_protocol::AgentProgram> {
         PathBuf::from("/opt/homebrew/bin"),
         PathBuf::from("/usr/local/bin"),
     ]);
-    ["claude", "codex", "agy"]
+    AGENT_NAMES
         .into_iter()
         .map(|command| {
             let path = directories.iter().find_map(|dir| find_agent(dir, command));
@@ -68,6 +70,19 @@ pub fn agents() -> Vec<vvorkflow_protocol::AgentProgram> {
 // Recheck the detected path at launch. Never execute a path from the client.
 pub(crate) const PLUGIN_PREFIX: &str = "vvorkflow/plugin/";
 pub(crate) const MAIL_PREFIX: &str = "vvorkflow/mail/codex/";
+
+/// The installer can offer a nonempty subset of the detected programs.
+/// Reject the whole request if it repeats or adds a name.
+pub fn plugin_setup_targets(command: &str) -> Option<Vec<&str>> {
+    let mut targets = Vec::new();
+    for name in command.strip_prefix("setup/")?.split(',') {
+        if !AGENT_NAMES.contains(&name) || targets.contains(&name) {
+            return None;
+        }
+        targets.push(name);
+    }
+    Some(targets)
+}
 
 pub(crate) fn mail_profile(name: &str) -> Option<TerminalProfile> {
     let agent = agents()

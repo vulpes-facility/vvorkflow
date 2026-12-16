@@ -5,10 +5,7 @@ mod installer;
 use super::Locations;
 use semver::Version;
 use serde_json::Value;
-use std::{
-    fs,
-    path::{Path, PathBuf},
-};
+use std::{fs, io, path::Path};
 
 const ID: &str = "vvorkflow-mail@vvorkflow";
 const ORG_ID: &str = "vvorkflow-mail@vulpes";
@@ -39,12 +36,16 @@ fn manifest(command: &str) -> (&'static str, &'static str) {
 }
 
 #[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct Plugin {
     command: &'static str,
     installed: Option<String>,
     bundled: String,
-    action: Option<String>,
-    marketplace: Option<&'static str>,
+    can_install: bool,
+    conflict: bool,
+    // Keep the previous registration only for verification and rollback.
+    #[serde(skip)]
+    previous: Option<String>,
 }
 
 fn json(path: &Path) -> Option<Value> {
@@ -144,61 +145,144 @@ pub(super) fn inventory(locations: &Locations) -> Vec<Plugin> {
             let (manifest, bytes) = manifest(command);
             let bundled = version(&serde_json::from_str(bytes).expect("mail manifest"))
                 .expect("mail plugin version");
-            let local = installed(locations, command, manifest, "vvorkflow");
-            let public = (command != "agy")
+            let legacy = registered(locations, command, ID);
+            let public = registered(locations, command, ORG_ID);
+            let current = (command == "agy" || public)
                 .then(|| installed(locations, command, manifest, "vulpes"))
                 .flatten();
-            let sources = (
-                registered(locations, command, ID),
-                registered(locations, command, ORG_ID),
-            );
-            let (installed, marketplace) = match sources {
-                (true, true) => (None, Some("both")),
-                (false, true) => (public, Some("vulpes")),
-                (true, false) => (local, Some("vvorkflow")),
-                _ if public.is_some() && local.is_some() => (None, Some("both")),
-                _ if public.is_some() => (public, Some("vulpes")),
-                _ => (local, None),
-            };
-            let action = (marketplace != Some("both")
-                && installed.as_ref().is_none_or(|v| {
-                    let order = v.cmp_precedence(&bundled);
-                    order.is_lt() || (order.is_eq() && marketplace == Some("vvorkflow"))
-                }))
-            .then(|| format!("vvorkflow/plugin/{command}"));
+            let previous = legacy
+                .then(|| installed(locations, command, manifest, "vvorkflow"))
+                .flatten();
+            let conflict = public && legacy;
+            let can_install = !conflict
+                && (!public || current.is_some())
+                && (!legacy || previous.is_some())
+                && current
+                    .as_ref()
+                    .is_none_or(|v| v.cmp_precedence(&bundled).is_lt())
+                && previous
+                    .as_ref()
+                    .is_none_or(|v| !v.cmp_precedence(&bundled).is_gt());
             Plugin {
                 command,
-                installed: installed.map(|v| v.to_string()),
+                installed: current.map(|v| v.to_string()),
                 bundled: bundled.to_string(),
-                marketplace,
-                action,
+                can_install,
+                conflict,
+                previous: previous.map(|v| v.to_string()),
             }
         })
         .collect()
 }
 
-pub fn install(command: &str) -> Result<(), String> {
-    let locations = Locations::user()?;
-    let plugin = inventory(&locations)
+fn install_one(locations: &Locations, command: &str) -> Result<(), String> {
+    let plugin = inventory(locations)
         .into_iter()
         .find(|p| p.command == command)
         .ok_or("Unknown agent.")?;
-    if plugin.marketplace == Some("both") {
+    if plugin.conflict {
         return Err("Keep one vvorkflow-mail installation in your agent before updating.".into());
     }
-    if plugin.action.is_none() {
+    if !plugin.can_install {
+        if plugin.installed.is_none() {
+            return Err("Check the existing mail plugin in your agent before installing.".into());
+        }
         println!("The installed plugin is current or newer.");
         return Ok(());
     }
-    let program = vvorkflow_engine::detected_agents()
-        .into_iter()
-        .find(|p| p.command == command)
-        .and_then(|p| p.path)
-        .map(PathBuf::from)
-        .ok_or("Agent not found. Refresh agent paths.")?;
-    installer::update(&locations, &program, &plugin)?;
+    let program = super::program(command).ok_or("Agent not found. Refresh agent paths.")?;
+    installer::update(locations, &program, &plugin)?;
     println!("Review the mail hooks and start a new agent session.");
     Ok(())
+}
+
+fn selection(input: &str, count: usize) -> Option<Vec<usize>> {
+    if input.trim().eq_ignore_ascii_case("all") {
+        return Some((0..count).collect());
+    }
+    let mut selected = Vec::new();
+    for entry in input.split_whitespace() {
+        let index = entry.parse::<usize>().ok()?.checked_sub(1)?;
+        if index >= count || selected.contains(&index) {
+            return None;
+        }
+        selected.push(index);
+    }
+    Some(selected)
+}
+
+/// Start one local terminal for the eligible agents. An existing single-agent
+/// invocation still works for older clients and the release checks.
+pub fn install(command: &str) -> Result<(), String> {
+    let locations = Locations::user()?;
+    let Some(targets) = vvorkflow_engine::plugin_setup_targets(command) else {
+        return install_one(&locations, command);
+    };
+    let detected = vvorkflow_engine::detected_agents();
+    let choices: Vec<_> = inventory(&locations)
+        .into_iter()
+        .filter(|p| {
+            p.can_install
+                && targets.contains(&p.command)
+                && detected
+                    .iter()
+                    .any(|a| a.command == p.command && a.path.is_some())
+        })
+        .collect();
+    if choices.is_empty() {
+        println!("No detected agents need the mail plugin. Refresh Agents to check again.");
+        return Ok(());
+    }
+    println!("vvorkflow-mail from the vulpes marketplace");
+    for (i, plugin) in choices.iter().enumerate() {
+        let name = match plugin.command {
+            "claude" => "Claude Code",
+            "agy" => "Antigravity",
+            _ => "Codex",
+        };
+        let action = if plugin.previous.is_some() {
+            "Install (replaces the previous registration after verification)"
+        } else if plugin.installed.is_some() {
+            "Update"
+        } else {
+            "Install"
+        };
+        println!("  {}. {name}    {action}", i + 1);
+    }
+    let selected = loop {
+        println!("Enter numbers separated by spaces, or all. Press Enter alone to cancel.");
+        let mut input = String::new();
+        io::stdin()
+            .read_line(&mut input)
+            .map_err(|e| e.to_string())?;
+        if let Some(list) = selection(&input, choices.len()) {
+            break list;
+        }
+        println!("Choose each listed number at most once.");
+    };
+    if selected.is_empty() {
+        println!("Installation cancelled.");
+        return Ok(());
+    }
+    let mut failed = Vec::new();
+    for i in selected {
+        let name = choices[i].command;
+        println!("Checking {name}.");
+        if let Err(error) = install_one(&locations, name) {
+            eprintln!("{name}: {error}");
+            failed.push(name);
+        } else {
+            println!("{name} is ready.");
+        }
+    }
+    if failed.is_empty() {
+        Ok(())
+    } else {
+        Err(format!(
+            "Could not install the mail plugin for {}.",
+            failed.join(", ")
+        ))
+    }
 }
 
 #[cfg(test)]
@@ -244,8 +328,8 @@ enabled=true"#
         }
         let plugins = inventory(&dirs);
         for p in &plugins[..2] {
-            assert_eq!(p.marketplace, Some("vulpes"));
-            assert!(p.action.is_some());
+            assert!(p.installed.is_some());
+            assert!(p.can_install);
         }
         assert_eq!(plugins[1].installed.as_deref(), Some("1.0.0"));
         fs::write(
@@ -259,8 +343,8 @@ enabled=true"#
         )
         .unwrap();
         let plugins = inventory(&dirs);
-        assert_eq!(plugins[1].marketplace, Some("both"));
-        assert!(plugins[1].action.is_none());
+        assert!(plugins[1].conflict);
+        assert!(!plugins[1].can_install);
     }
 
     #[test]
@@ -274,11 +358,7 @@ enabled=true"#
             home,
         };
         let first = inventory(&dirs);
-        assert!(
-            first
-                .iter()
-                .all(|p| p.installed.is_none() && p.action.is_some())
-        );
+        assert!(first.iter().all(|p| p.installed.is_none() && p.can_install));
         let (agy, data) = manifest("agy");
         let path = dirs.gemini.join("config").join(FOLDER).join(agy);
         fs::create_dir_all(path.parent().unwrap()).unwrap();
@@ -298,9 +378,33 @@ enabled=true"#
             fs::write(file, contents.to_string()).unwrap();
         }
         let [claude, codex, agy]: [Plugin; 3] = inventory(&dirs).try_into().ok().unwrap();
-        assert!(claude.action.is_none());
-        assert_eq!(codex.action.as_deref(), Some("vvorkflow/plugin/codex"));
+        assert!(!claude.can_install);
+        assert!(claude.installed.is_none());
+        assert!(codex.can_install);
+        assert!(codex.installed.is_none());
         assert_eq!(agy.installed.as_deref(), Some(agy.bundled.as_str()));
-        assert!(agy.action.is_none());
+        assert!(!agy.can_install);
+
+        // A cached copy alone must not count as an installation. Neither
+        // does a registered plugin from the previous marketplace.
+        fs::write(
+            dirs.codex.join("config.toml"),
+            format!(
+                r#"[plugins."{ID}"]
+enabled = true"#
+            ),
+        )
+        .unwrap();
+        let inventory = serde_json::to_value(inventory(&dirs)).unwrap();
+        assert_eq!(
+            inventory[1],
+            serde_json::json!({
+                "command": "codex",
+                "installed": null,
+                "bundled": codex.bundled,
+                "canInstall": true,
+                "conflict": false
+            })
+        );
     }
 }

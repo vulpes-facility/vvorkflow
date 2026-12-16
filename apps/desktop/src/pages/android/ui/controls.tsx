@@ -122,7 +122,7 @@ export function Section({
 }
 function message(error: unknown) {
   if (error instanceof EngineRequestError && error.code === 'permissionDenied')
-    return 'Access denied. Check this device’s permissions in Engines on the PC.'
+    return 'Access denied. Check this device’s permissions in Settings → Engine on the PC.'
   return error instanceof Error ? error.message : String(error)
 }
 export function Failure({

@@ -31,17 +31,25 @@ it('resolves project and workspace settings against PC shell profiles in order',
 
 it('never starts a launcher or installer selected by a settings file', async () => {
   const install = 'vvorkflow/plugin/codex'
+  const setup = 'vvorkflow/plugin/setup/claude,codex'
   const launcher = 'vvorkflow/mail/codex/path'
   expect(
-    await terminalProfileFromSettings(null, install, launcher, undefined),
+    await terminalProfileFromSettings(
+      null,
+      install,
+      setup,
+      launcher,
+      undefined,
+    ),
   ).toBeUndefined()
   expect(invoke).not.toHaveBeenCalled()
   vi.mocked(invoke).mockResolvedValue([
     shell(install),
+    shell(setup),
     shell(launcher),
     shell('bash'),
   ])
-  expect(await terminalProfileFromSettings(install, launcher, 'bash')).toBe(
-    'bash',
-  )
+  expect(
+    await terminalProfileFromSettings(install, setup, launcher, 'bash'),
+  ).toBe('bash')
 })

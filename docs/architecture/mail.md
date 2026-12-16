@@ -4,6 +4,11 @@
 
 ## Workspace mail
 
+The [shared skill](../../plugins/vvorkflow-mail/skills/vvorkflow-mail/SKILL.md) describes the commands, their results and how to send, read and acknowledge mail.\
+The hooks or the launcher register the run and set up notices.\
+The CLI and engine handle delivery, duplicate detection and the state of each inbox.\
+See the [README](../../README.md#install-the-workspace-mail-plugin) for installation and updates.
+
 1. A workspace terminal gets the path of the server binary in `VVORKFLOW_CLI`, its session ID and a private registration key.
    An installed plugin or the explicit `msg run` launcher registers a program.
    The CLI connects through `/mailbox/v1` on the same user's local endpoint on the engine host.
@@ -25,19 +30,24 @@
    A conflicting retry MUST fail.
    A refusal does not spend the key.\
    If a remote receipt is missing, the sender MUST keep the original message ID, key, destination and body digest for the retry.
-5. A change from an empty inbox to a nonempty inbox wakes listeners through a watch channel.
-   A listener that starts later MUST also see the pending batch.
-   Each notice MUST contain only `vvorkflow: new mail.`
-   The skill or the launch instructions explain how to handle mail.
-   Codex can defer a queued notice until the active turn ends.
-   The registration process uses the local Codex app server to keep at most one pending notice per run.
-   It remembers the thread, client message ID and submission ID in memory.
-   When the last acknowledgment empties the inbox or the registration ends, it checks that the queued input still matches all IDs and the original notice before it requests removal.
-   It MUST leave edited input and other submissions alone, even if they contain the same text.
-   It MUST NOT send queue contents to the engine or write them to a log.
-   Older Codex versions without the experimental queue API use `codex queue`.
-   They cannot withdraw pending notices.
-   The recipient reads at most eight messages at a time and explicitly acknowledges each handled ID.
+5. A change from an empty inbox to a nonempty inbox wakes listeners through a watch channel.\
+   A listener that starts later MUST also see the pending batch.\
+   Each notice MUST contain only `vvorkflow: new mail.`\
+   The skill or the launch instructions explain how to handle mail.\
+   Codex can defer a queued notice until the active turn ends.\
+   The registration process uses the local Codex app server to keep at most one pending notice per run.\
+   It remembers the thread, client message ID and submission ID in memory.\
+   When the last acknowledgment empties the inbox or the registration ends, it checks that the queued input still matches all IDs and the original notice before it requests removal.\
+   Starting with 0.12.1, the registration process tells the engine when it finishes the attempt to remove the notice.\
+   For a queued Codex notice, the final acknowledgment waits up to three seconds for this event.\
+   A timeout MUST NOT undo the acknowledgment.\
+   The engine accepts new mail while it waits.\
+   If the inbox still has messages or a turn hook delivered the notice, the acknowledgment returns immediately.\
+   The registration process MUST leave edited input and other submissions alone, even if they contain the same text.\
+   It MUST NOT send queue contents to the engine or write them to a log.\
+   Older Codex versions without the experimental queue API use `codex queue`.\
+   They cannot withdraw pending notices.\
+   The recipient reads at most eight messages at a time and explicitly acknowledges each handled ID.\
    The launcher MUST NOT type into the PTY or forward a message body as a user prompt.
 6. With `msg run`, Claude Code gets a temporary plugin with the monitor and the mail skill.
    Codex gets a local stdio MCP server for this run.

@@ -41,8 +41,9 @@ To open only the web UI in a browser, run `pnpm --filter @vvorkflow/desktop dev:
 
 ## Android preview
 
-Use the [Android client](docs/architecture/android.md) with a desktop build from this branch.\
-The released desktop app 0.11.0 predates the new pairing handshake.\
+Use the [Android client](docs/architecture/android.md) with the desktop app from the same release.\
+The 0.12 releases use protocol 12.\
+Version 0.11.0 predates the new pairing handshake.\
 The preview targets ARM64 Android devices and uses the installed Android System WebView.
 
 On macOS, build a separate PC app with `pnpm --filter @vvorkflow/desktop preview:mac`.\
@@ -64,7 +65,7 @@ The preview leaves the installed desktop app in place and does not check for rel
    adb -s "$ANDROID_SERIAL" install -r apps/desktop/src-tauri/gen/android/app/build/outputs/apk/universal/debug/app-universal-debug.apk
    ```
 
-3. On the PC, open **Engines**, enable **Remote connections** and select the PC address and port on your private network.\
+3. On the PC, open **Settings > Engine**, enable **Remote connections** and select the PC address and port on your private network.\
    Use a route the phone can reach, for example a Tailscale address.\
    Select **Allow pairing** and enter that address and port in the app on the phone.
 4. Compare all eight digits.\
@@ -134,9 +135,12 @@ Under **Project files**, choose a worktree to open files such as `CLAUDE.md`, `A
 ### Account usage
 
 For a detected program, **Agents** shows the remaining allowance for each period and the reset time on your computer.\
-Expand the update time to see the scope and any token or cost figures.\
-**Stale** means that the last read failed, a reset time passed or the snapshot is more than 15 minutes old.\
-Use **Refresh** to read the current limits.\
+The window keeps the last report in memory when you leave **Agents**.\
+Expand the update time to see when the report expires, the account scope and any token or cost figures.\
+The report expires at the first reset or after 15 minutes, whichever comes first.\
+Return to **Agents** to refresh expired reports, or select **Refresh** next to one report to read it now.\
+The refresh button next to the engine name checks all paths and reports.\
+If a read fails, **Stale** identifies the last available figures.\
 A custom start command cannot supply usage.
 
 Codex and Antigravity use the account on the connected engine.\
@@ -183,11 +187,17 @@ Version 0.9.0 and later support an optional [plugin](plugins/vvorkflow-mail) for
 Version 0.8.0 supports the [CLI launcher](#start-a-registered-run) only.\
 Install the plugin on the computer that runs the engine.
 
-In a local workspace, open **Agents > Mail plugin**.\
-The view shows the detected plugin version and the minimum for each agent.\
-Select **Install**, **Update** or **Switch to vulpes** to run the installer in a new terminal.\
-Use a detected executable without a custom launch command.\
+In a local workspace, open **Agents** and select **Install** next to **Mail plugin**.\
+One terminal lists the detected agents that need an installation or update.\
+It skips custom commands.\
+Enter one or more numbers separated by spaces, or enter `all` for all listed agents.\
+Press Enter without a selection to cancel.\
 Read the result and press Enter to close the terminal and refresh the versions.
+
+Expand **Mail plugin** to check the versions.\
+The previous `vvorkflow` marketplace does not count as an installation from `vulpes`.\
+The plugin includes the shared mail skill and the registration and notification hooks for each agent.\
+Installing the skill alone does not set up these hooks.
 
 The only source is the [organization marketplace](https://github.com/vulpes-facility/claude-plugins).\
 The installer first checks the source, plugin path and version in a temporary profile.\
@@ -199,7 +209,7 @@ If your local organization catalog predates this entry, the installer stops befo
 Review the source in Codex before refreshing the catalog.\
 The command `codex plugin marketplace upgrade vulpes` can also update other plugins from that marketplace.
 
-When switching from `vvorkflow-mail@vvorkflow`, the installer disables the previous plugin before it installs `vvorkflow-mail@vulpes`.\
+If you select an agent with `vvorkflow-mail@vvorkflow`, the installer disables the previous plugin before it installs `vvorkflow-mail@vulpes`.\
 It removes the previous plugin only after the agent reports one working version.\
 If installation fails, check the terminal for the result of the recovery.\
 The installer leaves other plugins and marketplace registrations in place.\
@@ -210,8 +220,20 @@ For mail during a Codex turn, use version 1.2.0 or later of the mail plugin and 
 In `/hooks`, review `SessionStart`, `UserPromptSubmit`, `PostToolUse`, `Stop`, `Interrupt` and `SessionEnd` from `vvorkflow-mail@vulpes`.\
 Each command MUST run the bundled CLI with `msg hook codex` only when the terminal provides the CLI and mailbox key.\
 The four turn hooks also require `VVORKFLOW_CODEX_TURN=1`, which the engine sets in new workspace terminals.\
-Codex can receive the notice after the current model request and tool calls finish.\
-Run `msg ack` with its normal output so the plugin can wait again in the same turn.\
+Codex can receive the notice after the current model request and tool calls finish.
+
+Acknowledge each message after you handle it.\
+Use `"$VVORKFLOW_CLI" msg ack <id>` in a Unix shell or `& $env:VVORKFLOW_CLI msg ack <id>` in PowerShell.\
+Replace `<id>` with the message ID from `msg inbox`.\
+Keep the normal output so Codex can wait for the next batch in the same turn.\
+When the last acknowledgment empties the inbox, the CLI tries to withdraw the pending notice that belongs to this run.\
+There is no manual reset.
+
+Open a new workspace terminal after an update.\
+A terminal that was already running stays on its previous engine.\
+A notice from an earlier engine can remain in the queue.\
+If the inbox is empty, continue your work.
+
 Older terminals and the `msg run codex` launcher use queued notices, which can wait for the turn to end.\
 Codex uses a PowerShell hook on Windows and a shell script on macOS and Linux.\
 Open a new vvorkflow workspace terminal for each agent and run `claude`, `codex` or `agy`.\
@@ -227,13 +249,18 @@ This action uses the detected executable with `--no-daemon` for one session.\
 It requires the mail plugin and is available when the engine supports the action and Codex has no custom command.\
 Ordinary terminals and the shared server keep their current settings.
 
-To continue an existing conversation, close it in its original client first.
+To continue an existing conversation, close it in its original client first.\
 In a vvorkflow terminal in the same project, run `codex --no-daemon resume --last` or `codex --no-daemon resume <thread-id>`.\
 If Codex reports that another app has the conversation open, wait for it to release the conversation and press **R** to retry.\
-After the first prompt, check **Mail** for the new run ID.
+After the first prompt, check **Mail** for the new run ID.\
 The Codex thread ID stays the same.
 
-If a hook, the sandbox or the command shell blocks the plugin, use the CLI launcher below.\
+A Codex hook can register even when the shell sandbox cannot reach the engine socket on macOS or the pipe on Windows.\
+If `msg inbox` reports `Operation not permitted` or `Access is denied`, use the [CLI launcher](#start-a-registered-run) in a new terminal.\
+The Codex launcher uses MCP tools for that session only.\
+Codex can ask for approval of `ack`.\
+Check the message ID before you allow the call.\
+If the policy blocks that call, the message stays in the inbox.\
 Keep sandbox protections in place.\
 The plugin and the launcher do not both register the same launch.
 
@@ -375,8 +402,8 @@ On a home network, check the router's inbound rules, port forwards and IPv6 fire
 
 ### Pair two computers
 
-On both computers, select the engine name in the status bar to open **Engines**.\
-You can also open **Settings > Engine > Manage engines**.
+On both computers, open **Settings > Engine**.\
+Select the engine name in the status bar to go directly to this category.
 
 1. Turn on **Remote connections** on each computer.\
    On first use, select the local IP address and port of that computer and select **Turn on**.\
@@ -417,7 +444,7 @@ Keep the configuration folder outside the projects root.
 1. On the engine computer, run `vvorkflow-server device`.\
    From a source checkout, run `cargo run --locked -p vvorkflow-server -- device`.\
    This prints the public certificate, its SHA-256 fingerprint and the path to `trusted.json`.
-2. On the app computer, turn on **Remote connections** in **Engines** and select **Advanced > Device certificate**.\
+2. On the app computer, turn on **Remote connections** in **Settings > Engine** and select **Advanced > Device certificate**.\
    Enter a name and an address such as `wss://100.64.0.2:7879`.\
    Select **Show this computer’s certificate**.\
    Copy the public certificate from each computer to the other through a trusted channel.\
@@ -504,7 +531,7 @@ For example, you can use SSH to forward the port from your computer to the remot
 ssh -N -L 127.0.0.1:7878:127.0.0.1:7878 user@remote-machine
 ```
 
-In the app, open **Engines** from the status bar and select **Advanced > Local forward**.\
+In the app, open **Settings > Engine** and select **Advanced > Local forward**.\
 Enter the engine name, the address `127.0.0.1:7878` and the token, then select **Add**.\
 The app keeps the token in the credential store of your computer.
 

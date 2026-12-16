@@ -9,7 +9,8 @@ import {
   SquareTerminal,
   X,
 } from 'lucide-react'
-import { useId, useRef, useState, type ReactNode } from 'react'
+import { useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
+import type { SettingsRequest } from '../../model/settings'
 import { cn } from '@/shared/lib'
 import { IconButton, Input } from '@/shared/ui'
 import { ChoiceButton } from '../command-palette/command-palette'
@@ -35,6 +36,8 @@ interface Setting {
   terms?: string
   compact?: boolean
   wide?: boolean
+  /** A section supplies its own labels and runs only while visible. */
+  section?: boolean
   showHint?: boolean
   overrides?: ReactNode
   inputId?: string
@@ -45,13 +48,25 @@ interface Setting {
 export function SettingsBrowser({
   items,
   problem,
+  request,
 }: {
   items: Record<Item, Setting | undefined>
   problem?: string
+  request?: SettingsRequest
 }) {
   const prefix = useId()
-  const [filter, setFilter] = useState('appearance')
+  const [filter, setFilter] = useState<string>(
+    request?.category ?? 'appearance',
+  )
   const [query, setQuery] = useState('')
+  const [previous, setPrevious] = useState(request)
+  if (request !== previous) {
+    setPrevious(request)
+    if (request?.category) {
+      setFilter(request.category)
+      setQuery('')
+    }
+  }
   const search = useRef<HTMLInputElement>(null)
   const results = useRef<HTMLDivElement>(null)
   const available = groups.filter((group) =>
@@ -85,6 +100,9 @@ export function SettingsBrowser({
     setQuery('')
     results.current?.scrollTo(0, 0)
   }
+  useLayoutEffect(() => {
+    if (request?.category) results.current?.scrollTo(0, 0)
+  }, [request])
   function clear() {
     select(filter)
     search.current?.focus()
@@ -158,9 +176,11 @@ export function SettingsBrowser({
             ))}
           </nav>
         </div>
+        {/* Keep absolutely positioned hints inside the results scroller.
+            Otherwise they increase the scroll height of the entire tab group. */}
         <div
           ref={results}
-          className="@container/content min-w-0 overflow-y-auto px-1 pb-8 @3xl:pt-8"
+          className="@container/content relative min-h-0 min-w-0 overflow-y-auto overscroll-contain px-1 pb-8 @3xl:pt-8"
         >
           {problem && (
             <p
@@ -227,6 +247,20 @@ function SettingRow({
   const [expanded, setExpanded] = useState(false)
   const title = id + '-label'
   const description = (inputId ?? id) + '-hint'
+  if (item.section)
+    return hidden ? null : (
+      <div
+        role="group"
+        aria-label={label}
+        aria-describedby={description}
+        className="min-w-0 py-5"
+      >
+        <p className="sr-only" id={description}>
+          {hint}
+        </p>
+        {control}
+      </div>
+    )
   return (
     <div
       hidden={hidden}

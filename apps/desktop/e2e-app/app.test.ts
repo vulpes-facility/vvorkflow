@@ -21,6 +21,7 @@ import { createServer, type AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { after, before, test } from 'node:test'
+import { activeTitle, screen, typeInTerminal } from './terminal.ts'
 import { Key, listens, Session, until } from './webdriver.ts'
 
 /** The app of this commit, as `tauri build --debug --no-bundle` makes it. */
@@ -142,23 +143,11 @@ const opened = (session: Session, name: string) =>
     `the folder ${name} shows in the Explorer`,
   )
 
-/** The text of the terminal in the active tab. */
-const screen = (session: Session) =>
-  session.run<string>(
-    `return document.querySelector('.dv-active-group .xterm-rows')?.textContent ?? ''`,
-  )
-
 /**
  * A line for each shell of each system that prints `<6 × 7><tail>`, a text
  * that is not in the line itself.
  */
 const printLine = (tail: string) => `node -e "console.log(6*7+'${tail}')"`
-
-/** The title of the active tab. */
-const activeTitle = (session: Session) =>
-  session.run<string>(
-    `return document.querySelector('.dv-active-group [role="tab"][aria-selected="true"]')?.textContent ?? ''`,
-  )
 
 /**
  * Starts a terminal with the shortcut, and runs `line` in it.
@@ -172,14 +161,7 @@ async function runInNewTerminal(
 ): Promise<string> {
   await ready(session)
   await session.keys([Key.control, Key.shift, 't'])
-  const input = await session.wait(
-    '.dv-active-group textarea[aria-label="Terminal input"]',
-  )
-  await until(
-    async () => (await screen(session)).trim().length > 0,
-    'the prompt shows',
-  )
-  await input.type(`${line}${Key.enter}`)
+  await typeInTerminal(session, line)
   await until(
     async () => (await screen(session)).includes(shows),
     `${shows} shows`,
@@ -653,7 +635,7 @@ test(
         await until(
           () =>
             session.findText(
-              'label:has(input[role="switch"])',
+              '[aria-label="Peer connections"] label',
               'Remote connections',
             ),
           'the local engine returns its access settings',
@@ -662,11 +644,17 @@ test(
         })
         const engineAction = (label: string) =>
           until(
-            () => session.findText('[role="dialog"] button', label),
-            label + ' shows in Engines',
+            () =>
+              session.findText(
+                '[aria-label="Engine connections"] button',
+                label,
+              ),
+            label + ' shows in Engine settings',
           )
-        await (await session.wait('input[role="switch"]')).click()
-        await session.run(`const options=document.querySelector('[role="dialog"] select')
+        await (
+          await session.wait('[aria-label="Peer connections"] [role="switch"]')
+        ).click()
+        await session.run(`const options=document.querySelector('[aria-label="Engine connections"] select')
           if(options){options.value='';options.dispatchEvent(new Event('change',{bubbles:true}))}
           return true`)
         await (
@@ -684,7 +672,10 @@ test(
         await (await session.wait('input[type="password"]')).type(token)
         const add = await until(
           () =>
-            session.findText('[role="dialog"] button[type="submit"]', 'Add'),
+            session.findText(
+              '[aria-label="Engine connections"] button[type="submit"]',
+              'Add',
+            ),
           'the Add button shows',
         )
         await add.click()

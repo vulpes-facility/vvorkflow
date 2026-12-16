@@ -7,6 +7,11 @@ name: Update check
 # over the installed app of the latest release while its engine runs.
 on:
   workflow_dispatch:
+    inputs:
+      antigravity:
+        description: Also check the Antigravity mail plugin with the updated Windows engine
+        type: boolean
+        default: false
   workflow_call:
   # A change of the check itself runs it.
   pull_request:
@@ -49,6 +54,21 @@ jobs:
 
       - name: Update the installed app to the latest release
         run: pnpm --filter @vvorkflow/desktop test:update
+
+      # Run only on an explicit request. The normal releases need no agent CLI.
+      - name: Take the mail plugin from v0.11.0
+        if: github.event_name == 'workflow_dispatch' && inputs.antigravity
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: 41f7f5a012709e4ada1153f8fe095c01821a7053
+          path: previous
+          sparse-checkout: plugins/vvorkflow-mail
+          persist-credentials: false
+
+      - name: Install and upgrade the Antigravity mail plugin
+        if: github.event_name == 'workflow_dispatch' && inputs.antigravity
+        shell: pwsh
+        run: .github/scripts/check-antigravity-mail.ps1
 
   installer:
     if: github.event_name == 'pull_request'
