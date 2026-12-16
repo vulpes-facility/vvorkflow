@@ -1,6 +1,7 @@
 import { useQuery } from '@tanstack/react-query'
 import { RefreshCw, RotateCcw } from 'lucide-react'
 import { IconButton } from '@/shared/ui'
+import { AgentDetails } from './agent-details'
 import {
   staleAt,
   usageFreshFor,
@@ -52,7 +53,7 @@ export function AgentAllowance({ source, engine, name, agent, label }: Props) {
   const stale = query.isError || query.isStale
   return (
     <section
-      className="col-start-2 col-end-4 grid min-w-0 gap-0.5 text-xs tabular-nums"
+      className="grid min-w-0 gap-0.5 text-xs tabular-nums"
       aria-label={label + ' usage'}
       aria-busy={query.isFetching}
     >
@@ -91,58 +92,60 @@ export function AgentAllowance({ source, engine, name, agent, label }: Props) {
               </div>
             </div>
           ))}
-          <div className="relative">
-            <details className="text-muted-foreground">
-              <summary className="mr-7 min-h-6 cursor-pointer content-center focus-visible:outline-ring">
-                {query.isFetching ? (
-                  'Refreshing…'
-                ) : stale && report?.updatedAt ? (
-                  <span className="font-medium text-foreground">
-                    Stale as of {clock.format(report.updatedAt * 1000)}
-                  </span>
-                ) : !report?.windows.length ? (
-                  'Usage unavailable'
-                ) : report.updatedAt ? (
-                  'Updated ' + clock.format(report.updatedAt * 1000)
-                ) : (
-                  'Usage details'
-                )}
-              </summary>
-              <div className="grid gap-1 pb-1 wrap-anywhere">
-                <span>
-                  {agent === 'claude'
-                    ? 'Last reporting Claude Code session'
-                    : 'Signed-in account'}{' '}
-                  on {name}
+          <AgentDetails
+            section={agent + '-usage'}
+            className="text-muted-foreground"
+            label={
+              query.isFetching ? (
+                'Refreshing…'
+              ) : stale && report?.updatedAt ? (
+                <span className="font-medium text-foreground">
+                  Stale as of {clock.format(report.updatedAt * 1000)}
                 </span>
-                {report?.updatedAt && (
+              ) : !report?.windows.length ? (
+                'Usage unavailable'
+              ) : report.updatedAt ? (
+                'Updated ' + clock.format(report.updatedAt * 1000)
+              ) : (
+                'Usage details'
+              )
+            }
+            actions={
+              <IconButton
+                icon={RefreshCw}
+                label={'Refresh ' + label + ' usage'}
+                disabled={query.isFetching}
+                onClick={() => void query.refetch({ cancelRefetch: false })}
+              />
+            }
+          >
+            <div className="grid gap-1 pb-1 wrap-anywhere">
+              <span>
+                {agent === 'claude'
+                  ? 'Last reporting Claude Code session'
+                  : 'Signed-in account'}{' '}
+                on {name}
+              </span>
+              {report?.updatedAt && (
+                <span>
+                  Updated {date.format(report.updatedAt * 1000)} local time
+                </span>
+              )}
+              {expires && !stale && (
+                <span>Cache expires {clock.format(expires)}</span>
+              )}
+              {report?.details && <UsageDetails details={report.details} />}
+              {!report?.windows.length &&
+                (agent === 'claude' ? (
+                  <ClaudeSetup />
+                ) : (
                   <span>
-                    Updated {date.format(report.updatedAt * 1000)} local time
+                    Check sign-in and CLI support on this engine, then refresh
+                    Agents.
                   </span>
-                )}
-                {expires && !stale && (
-                  <span>Cache expires {clock.format(expires)}</span>
-                )}
-                {report?.details && <UsageDetails details={report.details} />}
-                {!report?.windows.length &&
-                  (agent === 'claude' ? (
-                    <ClaudeSetup />
-                  ) : (
-                    <span>
-                      Check sign-in and CLI support on this engine, then refresh
-                      Agents.
-                    </span>
-                  ))}
-              </div>
-            </details>
-            <IconButton
-              className="absolute top-0 right-0"
-              icon={RefreshCw}
-              label={'Refresh ' + label + ' usage'}
-              disabled={query.isFetching}
-              onClick={() => void query.refetch({ cancelRefetch: false })}
-            />
-          </div>
+                ))}
+            </div>
+          </AgentDetails>
         </>
       )}
     </section>

@@ -43,7 +43,7 @@ The engine MUST check the worktree boundary and the expected file revision indep
    The arrow keys move in the list, Enter runs the command, and Escape closes the palette and gives the focus back.
 4. The palette follows the combobox pattern of the WAI-ARIA Authoring Practices, with `aria-activedescendant`, and the focus stays in the combobox.
 5. The workbench SHOULD use this palette for lists of choices.\
-   The language mode, file associations, keyboard shortcut commands, terminal profiles, external terminal apps, Git worktrees and search scopes use it.
+   The language mode, file associations, terminal profiles, external terminal apps, Git worktrees and search scopes use it.
 6. The language indicator in the status bar and **Change language mode** open the same list for the active editor.\
    The user can search for a language by name, alias or extension.\
    **Automatic** shows the language from file associations or the filename.\
@@ -75,10 +75,14 @@ The engine MUST check the worktree boundary and the expected file revision indep
 
 ## Agents
 
-Opening the Agents view or selecting Refresh calls `agent.list` on the connected engine.\
+The Agents view and Settings share the result of `agent.list` for the connected engine.\
+Refresh in the Agents view requests the paths again.\
 The engine checks absolute folders from PATH and common installation folders for `claude`, `codex` and `agy`.\
 It does not start a shell or run an agent to detect it.\
-The app keeps an optional program and an argument list for each engine and agent in the app settings.\
+The shortcut in Agents opens **Harnesses** in the existing Settings tab.\
+The app stores the program and its arguments by engine and agent.\
+The app stores the argument line as entered and can read older lists of separate arguments.\
+Saving or resetting a command updates the Agents view without starting a terminal.\
 A project file cannot change these commands.
 
 For each detected agent with its default command, the view also calls `agent.usage` on the active engine.\
@@ -105,14 +109,15 @@ The view MUST distinguish missing data from zero.\
 It MUST NOT poll, start a model turn, read a provider credential file or run user-configured commands to get usage.\
 The engine keeps no usage history on disk.
 
-For Codex, `agent.list` can supply a `mailProfile` for the detected installation.\
-Only **Start Codex with mail** in an open workspace passes this value to `session.create`.
-The action is unavailable for custom commands.
-The engine MUST check the profile against the current installation before it starts Codex with `--no-daemon` in a new terminal.
-It MUST NOT use a client path as an executable or list the profile as a shell for project settings.
-The action does not change a shell startup file or the shared server.
-The plugin registers the thread after the first prompt.
-A resumed conversation keeps its thread ID and gets a new mail ID after the old registration ends.
+In an open workspace, **Start** opens a terminal in the current worktree with the default shell of the connected engine.\
+The app quotes the configured or detected executable for that shell, appends the single line of arguments and sends Enter once.\
+The shell interprets the argument line.\
+Project files and workspace settings cannot supply that line or select the shell for this action.
+
+Codex uses the same **Start** action as the other harnesses.\
+The app MUST NOT override the Codex daemon settings.\
+The [mail plugin](mail.md) can register after the first prompt.\
+The engine uses the calling console when available and the conversation's working directory for detached hooks.
 
 The project files picker selects one open worktree.\
 The view uses the watched Explorer directories for root instructions and known configuration folders.\
@@ -120,40 +125,38 @@ It opens a selected file in the existing editor and keeps its unsaved edits.
 
 On the local engine, **User instructions** shows known Markdown files in the home folder and the Claude Code, Codex and Antigravity configuration folders.\
 These are candidates. The agent decides which files it loads.\
-The main webview requests an inventory and can request a read-only preview of a listed file up to 1 MiB.\
+The main webview opens a listed file of up to 1 MiB in a read-only editor tab.\
+The tab has no worktree and MUST stay out of saved workspace state.\
 The app MUST resolve the label against the current inventory and MUST NOT grant workspace access to the home folder.\
 Neither operation is available on the remote protocol.
 
-**Mail plugin** compares the registered version with the bundled manifest for each agent.\
-For Codex, check the registration before reading the version from the local cache.\
-The previous marketplace alone MUST appear as **Not installed**.\
-One **Install** button in a local workspace opens one terminal for the detected programs that need installation or an update.\
-The engine MUST accept only distinct names from `claude`, `codex` and `agy`, and detect the executables again.\
-The terminal MUST wait for the user to select one or more listed agents.\
-An empty selection cancels installation.\
-Process each selection in order and report failures separately.
+Each agent, its usage details and **Mail plugin** start expanded.\
+The app keeps only their open or closed state in local webview storage.
 
-The installer MUST use the [public organization catalog](https://github.com/vulpes-facility/claude-plugins).\
-Check the repository, subdirectory, manifest, version and skill in a temporary profile first.\
-A missing entry, a conflicting catalog named `vulpes` or an older version MUST stop installation before it changes the working installation.\
-Antigravity accepts the directory that passed the check.\
-For Claude Code and Codex, the installer disables a previous registration before installing the new one.\
-Verify one enabled installation before removing the old plugin.\
-On failure, remove a partial new registration before restoring the previous installation.\
-Report an incomplete recovery in the terminal.\
-With both sources present the view MUST explain the conflict and omit that agent from the choices.\
-It MUST NOT execute a custom command from Settings, use the project as a plugin source, approve hooks or downgrade a newer installation.\
-The app refreshes the inventory when that terminal ends.
+**Mail plugin** shows each agent's registration and version.\
+For Claude Code and Codex, a cached version alone does not indicate an installation.\
+The previous `@vvorkflow` registration has its own label and removal command.\
+If both marketplaces have a registration, the user MUST resolve the conflict in the agent.
+
+Each row has one **Install** or **Uninstall** button.\
+Only a detected default command in a local workspace can run the [agent's plugin command](../../README.md#install-the-workspace-mail-plugin).\
+The button opens a new terminal at the projects root and sends the fixed command and Enter once.\
+The terminal uses the system shell and stays open for prompts and output.\
+Plugin management MUST NOT execute a command from a project or a custom agent setting, approve hooks or remove another registration.\
+The agent manages the marketplace and the plugin files.\
+While the view stays open, it checks the registration until it changes or 30 seconds elapse.\
+Closing the terminal or refreshing **Agents** also updates the inventory.
 
 ## Mail view
 
 1. **Mail** in the activity bar and **Show Mail** in the command palette open a read-only view.\
-   The view shows local runs in the active workspace and the runs advertised by direct peers.\
+   The view shows runs in all local workspaces and the runs advertised by direct peers.\
+   Selecting a room filters the roster and message list without changing membership.\
    Selecting a run filters the messages by its public ID.\
    The view MUST show message bodies as plain text and MUST NOT acknowledge messages.
 2. The workbench uses `mail.read` with the workspace key on the app connection.\
    Neither the agent CLI nor the engine-to-engine mail protocol provides this request.\
-   The response MUST omit credentials, retry keys, native conversation IDs and messages from other local workspaces.\
+   The response MUST omit credentials, retry keys, native conversation IDs and message bodies unrelated to the selected workspace.\
    This interface has the same trust boundary as the app connection.
 3. The engine records local and incoming messages when the inbox accepts them.\
    It records outgoing peer mail on receipt of delivery confirmation.\
@@ -161,7 +164,7 @@ The app refreshes the inventory when that terminal ends.
    This history survives acknowledgment and run exit, and ends with the engine.\
    It MUST NOT be part of workspace backups.
 4. A read arms one `mail.changed` event on the app connection.\
-   A registration change, a peer roster change or a delivery invalidates the snapshot.\
+   A registration, membership, description or peer roster change or a delivery invalidates the snapshot.\
    The event contains no mail data.\
    The open view reads the next snapshot after a change or reconnection without polling.
 
@@ -192,12 +195,16 @@ The app refreshes the inventory when that terminal ends.
    | Terminal profile                    | App, workspace, project | The default profile of the engine ([Profiles](terminals.md#profiles))                         |
    | External terminal                   | App                     | The default app of the operating system ([External terminal](#external-terminal)) |
    | Git worktrees                       | App                     | `.worktrees` in the projects root, with no saved approvals                         |
-   | Keyboard shortcuts                  | App                     | Built-in shortcuts for the platform                                               |
+   | Hotkeys                             | App                     | Built-in shortcuts for the platform                                               |
 
    A change applies at once, and stays after a new start.
 
 7. Unless the user selects a profile when opening a terminal, the app checks the project of the folder, the current workspace, and the app in that order.\
    The terminal uses the first profile that the engine has, or the default profile of the engine if none is available.
+8. **Hotkeys** lists each command that accepts a user shortcut.\
+   The search above the table filters the rows by command name or key combination.\
+   The user can change or reset a hotkey in its row.\
+   The app MUST check for conflicts with all commands, including those that the search hides.
 
 Status: the app settings are done (M7), and the workspace and the project layers (M9), in `apps/desktop/src/pages/workbench/api/settings-layers.ts`.\
 The workspace layer has a control only for a workspace file; a workspace of one project has no workspace settings.\

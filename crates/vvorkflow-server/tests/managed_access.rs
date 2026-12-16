@@ -11,7 +11,8 @@ use tokio::{
     time::{sleep, timeout},
 };
 use vvorkflow_protocol::{
-    CreateSession, Hello, ListProjects, PROTOCOL_VERSION, Request, SessionRef,
+    CreateSession, ErrorCode, Hello, ListProjects, ListSessions, PROTOCOL_VERSION, Request,
+    SessionRef,
 };
 use vvorkflow_server::{
     Device, DirectClient, Endpoint, EngineClient, Permission, Permissions,
@@ -189,6 +190,52 @@ impl Machine {
     }
 }
 
+#[tokio::test]
+async fn a_busy_address_keeps_the_preference_and_recovers_after_the_port_is_free() {
+    let mut pc = Machine::start().await;
+    pc.server.take();
+    let blocker = std::net::TcpListener::bind(&pc.address).unwrap();
+    pc.restart().await;
+    let state = read(&pc.ep).await;
+    assert!(state.address.is_none());
+    assert_eq!(state.enabled, Some(true));
+    assert!(state.retrying);
+    assert_eq!(state.preferred_address.as_ref(), Some(&pc.address));
+    assert!(state.problem.is_some());
+    assert!(access::configured(
+        &pc._home.path().join("config/settings.json")
+    ));
+    drop(blocker);
+    timeout(Duration::from_secs(6), async {
+        loop {
+            let state = read(&pc.ep).await;
+            if state.address.as_ref() == Some(&pc.address) {
+                assert!(state.problem.is_none());
+                assert!(!state.retrying);
+                break;
+            }
+            sleep(Duration::from_millis(80)).await;
+        }
+    })
+    .await
+    .expect("the engine reopens the saved listener");
+
+    pc.server.take();
+    let blocker = std::net::TcpListener::bind(&pc.address).unwrap();
+    pc.restart().await;
+    pc.toggle(false).await;
+    drop(blocker);
+    assert!(!access::configured(
+        &pc._home.path().join("config/settings.json")
+    ));
+    pc.restart().await;
+    let state = read(&pc.ep).await;
+    assert!(state.address.is_none());
+    assert!(state.problem.is_none());
+    assert_eq!(state.enabled, Some(false));
+    assert!(!state.retrying);
+}
+
 async fn exchange(from: &Machine, to: &Machine, approve: bool) {
     let (host, host_code, allow) = review();
     let local = to.ep.clone();
@@ -230,6 +277,303 @@ async fn exchange(from: &Machine, to: &Machine, approve: bool) {
     assert_eq!(right.permissions, Permissions([Permission::Mail].into()));
     assert_eq!(left.address.as_ref(), Some(&to.address));
     assert_eq!(right.address.as_ref(), Some(&from.address));
+}
+
+// Run the same production host on a different release endpoint, in the
+// disposable machine's process environment (including device storage).
+#[tokio::test]
+async fn release_fixture() {
+    let Ok(release) = std::env::var("VVORKFLOW_TEST_RELEASE") else {
+        return;
+    };
+    let home = PathBuf::from(std::env::var_os("HOME").unwrap());
+    let endpoint = Endpoint::of_user().unwrap().of_version(&release);
+    let engine = vvorkflow_engine::Engine::new(&home.join("projects")).unwrap();
+    vvorkflow_server::serve_configured(
+        &endpoint,
+        std::sync::Arc::new(engine),
+        vvorkflow_server::Limits::default(),
+        None,
+        None,
+        Some(home.join("config/settings.json")),
+    )
+    .await
+    .unwrap();
+}
+
+async fn upgrade(pc: &mut Machine, release: &str) -> (Endpoint, Server) {
+    let home = pc._home.path();
+    let server = Server(
+        Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "release_fixture"])
+            .env_clear()
+            .env("VVORKFLOW_TEST_RELEASE", release)
+            .env("PATH", "/usr/bin:/bin")
+            .env("HOME", home)
+            .env("XDG_RUNTIME_DIR", home)
+            .env("VVORKFLOW_ROOT", home.join("projects"))
+            .spawn()
+            .unwrap(),
+    );
+    let next = pc.ep.of_version(release);
+    let old = std::mem::replace(&mut pc.ep, next);
+    let previous = pc.server.replace(server).unwrap();
+    timeout(Duration::from_secs(8), async {
+        while access::settings(&pc.ep, Action::Read).await.is_err() {
+            sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("the new release answers");
+    (old, previous)
+}
+
+fn create_terminal() -> Request {
+    Request::CreateSession(CreateSession {
+        columns: 80,
+        rows: 24,
+        workspace: Some("demo".into()),
+        profile: None,
+        worktree: None,
+    })
+}
+
+async fn retired(server: &mut Server) {
+    timeout(Duration::from_secs(6), async {
+        while server.0.try_wait().unwrap().is_none() {
+            sleep(Duration::from_millis(30)).await;
+        }
+    })
+    .await
+    .expect("an empty secondary stops");
+}
+
+#[tokio::test]
+async fn losing_the_new_owner_before_confirmation_restores_the_previous_listener() {
+    use futures_util::{SinkExt, StreamExt};
+    use tokio_tungstenite::{client_async, tungstenite::Message};
+    let pc = Machine::start().await;
+    let (_, response) = client_async("ws://localhost/", pc.ep.connect().await.unwrap())
+        .await
+        .unwrap();
+    let key = response.headers()["x-vvorkflow-profile"].to_str().unwrap();
+    for (profile, release, first) in [
+        (key, "0.0.1", 4),
+        ("different", "1.9.0", 4),
+        (key, "1.9.0", PROTOCOL_VERSION + 1),
+    ] {
+        let (mut ws, _) = client_async("ws://localhost/access/v1", pc.ep.connect().await.unwrap())
+            .await
+            .unwrap();
+        let claim = serde_json::json!({"Handover": {"profile":profile,"release":release,"first":first,"protocol":PROTOCOL_VERSION+1}});
+        ws.send(Message::text(claim.to_string())).await.unwrap();
+        assert!(!matches!(ws.next().await, Some(Ok(Message::Text(_)))));
+        assert_eq!(read(&pc.ep).await.address.as_ref(), Some(&pc.address));
+    }
+    let (mut ws, _) = client_async("ws://localhost/access/v1", pc.ep.connect().await.unwrap())
+        .await
+        .unwrap();
+    let claim = serde_json::json!({"Handover": {"profile":key,"release":"1.9.0-d12", "first":4, "protocol":PROTOCOL_VERSION}});
+    ws.send(Message::text(claim.to_string())).await.unwrap();
+    assert_eq!(ws.next().await.unwrap().unwrap().to_text().unwrap(), "true");
+    assert!(read(&pc.ep).await.address.is_none());
+    drop(ws);
+    timeout(Duration::from_secs(6), async {
+        while read(&pc.ep).await.address.as_ref() != Some(&pc.address) {
+            sleep(Duration::from_millis(25)).await;
+        }
+    })
+    .await
+    .expect("the original engine resumes");
+    pc.toggle(false).await;
+}
+
+#[tokio::test]
+async fn a_lower_release_cannot_take_back_a_newer_engines_listener() {
+    let mut pc = Machine::start().await;
+    let (_, mut first) = upgrade(&mut pc, "1.10.0-d12").await;
+    retired(&mut first).await;
+    let (active, _newer) = upgrade(&mut pc, "1.9.0-d12").await;
+    assert!(!read(&pc.ep).await.managed);
+    assert!(read(&pc.ep).await.address.is_none());
+    assert!(
+        access::settings(&pc.ep, Action::Bind { address: None })
+            .await
+            .is_err()
+    );
+    assert_eq!(read(&active).await.address.as_ref(), Some(&pc.address));
+    retired(pc.server.as_mut().unwrap()).await;
+    assert_eq!(read(&active).await.address.as_ref(), Some(&pc.address));
+}
+
+#[tokio::test]
+async fn a_secondary_retires_when_its_last_shell_exits_without_a_workbench() {
+    let mut pc = Machine::start().await;
+    let local = EngineClient::new(pc.ep.clone(), || panic!("engine is running"));
+    let session = local.request(create_terminal()).await.unwrap();
+    let (_, mut old) = upgrade(&mut pc, "1.10.0-d12").await;
+    local
+        .request(Request::KillSession(SessionRef {
+            session: session["id"].as_str().unwrap().to_owned(),
+        }))
+        .await
+        .unwrap();
+    drop(local);
+    retired(&mut old).await;
+    assert_eq!(read(&pc.ep).await.address, Some(pc.address.clone()));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_new_primary_takes_the_port_and_reaches_each_older_terminal_directly() {
+    timeout(Duration::from_secs(35), async {
+        let mut pc = Machine::start().await;
+        let peer = Machine::start().await;
+        exchange(&pc, &peer, true).await;
+        pc.update(
+            &peer,
+            Permissions([Permission::Read, Permission::Terminal].into()),
+        )
+        .await;
+        let first = peer.to(&pc);
+        let session = |value: serde_json::Value| SessionRef {
+            session: value["id"].as_str().unwrap().to_owned(),
+        };
+        let list = || Request::ListSessions(ListSessions::default());
+        let old = session(first.request(create_terminal()).await.unwrap());
+        let (old_ep, mut oldest) = upgrade(&mut pc, "1.9.0-d12").await;
+        assert_eq!(read(&pc.ep).await.address, Some(pc.address.clone()));
+        assert!(read(&old_ep).await.address.is_none());
+        assert!(access::configured(
+            &pc._home.path().join("config/settings.json")
+        ));
+        assert_eq!(first.request(list()).await.unwrap()[0]["id"], old.session);
+        assert!(first.request(create_terminal()).await.is_err());
+        assert!(
+            access::settings(&old_ep, Action::Bind { address: None })
+                .await
+                .is_err()
+        );
+        let second = peer.to(&pc);
+        let middle = session(second.request(create_terminal()).await.unwrap());
+        let (_, mut previous) = upgrade(&mut pc, "1.10.0-d12").await;
+        assert_eq!(read(&pc.ep).await.address, Some(pc.address.clone()));
+        let latest = peer.to(&pc);
+        let (send, mut stream) = tokio::sync::mpsc::unbounded_channel();
+        latest.stream(move |event| {
+            let _ = send.send(event);
+        });
+        let newest = session(latest.request(create_terminal()).await.unwrap());
+        let live = latest.request(list()).await.unwrap();
+        let ids: Vec<_> = live
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|v| v["id"].as_str().unwrap())
+            .collect();
+        assert_eq!(
+            ids,
+            [
+                old.session.as_str(),
+                middle.session.as_str(),
+                newest.session.as_str()
+            ]
+        );
+        latest.request(Request::KillSession(middle)).await.unwrap();
+        retired(&mut previous).await;
+        latest
+            .request(Request::AttachSession(old.clone()))
+            .await
+            .unwrap();
+        loop {
+            let frame = stream.recv().await.unwrap();
+            latest.ack(frame.len());
+            if frame.first() == Some(&1) {
+                assert_eq!(&frame[1..17], old.session.as_bytes());
+                break;
+            }
+        }
+        latest
+            .request(Request::ResizeSession(vvorkflow_protocol::ResizeSession {
+                session: old.session.clone(),
+                columns: 92,
+                rows: 32,
+                pixels: None,
+            }))
+            .await
+            .unwrap();
+        assert_eq!(latest.request(list()).await.unwrap()[0]["columns"], 92);
+        use base64::Engine as _;
+        latest
+            .request(Request::WriteSession(vvorkflow_protocol::WriteSession {
+                session: old.session.clone(),
+                data: base64::engine::general_purpose::STANDARD.encode(b"echo vvprimary\r"),
+            }))
+            .await
+            .unwrap();
+        let mut output = Vec::new();
+        while !String::from_utf8_lossy(&output).contains("vvprimary") {
+            let frame = stream.recv().await.unwrap();
+            latest.ack(frame.len());
+            if let Some(vvorkflow_protocol::Frame::Output { session, bytes }) =
+                vvorkflow_protocol::Frame::decode(&frame)
+            {
+                assert_eq!(session, old.session);
+                output.extend_from_slice(bytes);
+            }
+        }
+        latest
+            .request(Request::DetachSession(old.clone()))
+            .await
+            .unwrap();
+        // The first connection survived both handovers. Turning access off
+        // on the third release must also revoke this old connection.
+        assert_eq!(first.request(list()).await.unwrap()[0]["id"], old.session);
+        pc.toggle(false).await;
+        timeout(Duration::from_secs(3), async {
+            while first.request(list()).await.is_ok() {
+                sleep(Duration::from_millis(25)).await;
+            }
+        })
+        .await
+        .expect("switching off closes old connections");
+        pc.toggle(true).await;
+        assert_eq!(
+            peer.to(&pc)
+                .request(list())
+                .await
+                .unwrap()
+                .as_array()
+                .unwrap()
+                .len(),
+            2
+        );
+        pc.update(&peer, Permissions([Permission::Read].into()))
+            .await;
+        let limited = peer.to(&pc);
+        assert_eq!(
+            limited.request(list()).await.unwrap_err().code,
+            ErrorCode::PermissionDenied
+        );
+        assert_eq!(
+            limited
+                .request(Request::KillSession(old.clone()))
+                .await
+                .unwrap_err()
+                .code,
+            ErrorCode::PermissionDenied
+        );
+        let local =
+            vvorkflow_server::EngineRouter::new(pc.ep.clone(), || panic!("engine is running"));
+        local.request(Request::KillSession(old)).await.unwrap();
+        retired(&mut oldest).await;
+        assert_eq!(
+            local.request(list()).await.unwrap()[0]["id"],
+            newest.session
+        );
+        local.request(Request::KillSession(newest)).await.unwrap();
+    })
+    .await
+    .unwrap();
 }
 
 #[tokio::test]
@@ -324,9 +668,17 @@ impl Machine {
             .as_str()
             .unwrap()
             .to_owned();
+        assert_eq!(
+            std::fs::read_to_string(self.ep.folder().join("mail-cli"))
+                .unwrap()
+                .trim(),
+            env!("CARGO_BIN_EXE_vvorkflow-server")
+        );
         let event =
             serde_json::json!({"hook_event_name":"SessionStart","session_id":uuid::Uuid::new_v4()});
-        let script = format!("printf '%s' '{event}' | \"$VVORKFLOW_CLI\" msg hook claude\r");
+        let script = format!(
+            "printf '%s' '{event}' | vv agent hook claude && vv agent whoami > me.tmp && mv me.tmp me.json\r"
+        );
         client
             .request(Request::WriteSession(WriteSession {
                 session: session.clone(),
@@ -334,6 +686,15 @@ impl Machine {
             }))
             .await
             .unwrap();
+        let result = self.ep.folder().parent().unwrap().join("projects/me.json");
+        while !result.exists() {
+            sleep(Duration::from_millis(20)).await;
+        }
+        let me: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(result).unwrap()).unwrap();
+        assert_eq!(me["terminal"], session);
+        assert_eq!(me["workspace"], workspace);
+        assert_eq!(me["agent"], "claude");
         (client, session)
     }
 }

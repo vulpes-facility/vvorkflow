@@ -4,8 +4,13 @@
 mod activity;
 mod cli;
 mod codex;
+mod ids;
 pub(crate) mod peers;
+mod registration;
+mod rooms;
+mod subscriptions;
 pub use cli::{cli, status_line};
+pub(crate) use registration::clear_stale_credentials;
 
 use std::collections::{HashMap, VecDeque};
 use std::sync::{Arc, Mutex};
@@ -26,6 +31,9 @@ use crate::connection::Shared;
 
 pub(crate) const PATH: &str = "/mailbox/v1";
 const MAX_PENDING: usize = 64;
+const MAX_HISTORY: usize = 256;
+const DEFAULT_PAGE: usize = 20;
+const MAX_PAGE: usize = 50;
 const MAX_SENT: usize = 1024;
 const QUEUE_TIMEOUT: Duration = Duration::from_secs(10);
 
@@ -37,12 +45,11 @@ enum Request {
         key: Uuid,
         report: crate::agent_tools::usage::ClaudeReport,
     },
-    Join {
-        session: String,
-        key: Uuid,
+    Register {
+        scope: registration::Scope,
+        monitor: Option<Uuid>,
         agent: Agent,
-        #[serde(default)]
-        native: Option<Uuid>,
+        native: Uuid,
     },
     Codex {
         key: Uuid,
@@ -50,48 +57,73 @@ enum Request {
         turn: Uuid,
         event: codex::Event,
     },
-    Monitor {
+    Monitor(ClaudeMonitor),
+    Identify {
+        processes: Vec<u32>,
         key: Uuid,
-        native: Option<Uuid>,
     },
     Plugin {
+        processes: Vec<u32>,
         agent: Agent,
         key: Uuid,
         native: Uuid,
         command: Option<Command>,
     },
-    Call {
-        access: Uuid,
-        thread: Option<Uuid>,
-        command: Command,
-    },
+}
+
+#[derive(Serialize, Deserialize)]
+enum ClaudeMonitor {
+    Conversation(Uuid),
+    Terminal(Uuid),
 }
 
 #[derive(Serialize, Deserialize)]
 enum Command {
+    Whoami,
     List,
+    History {
+        cursor: Option<Uuid>,
+        limit: usize,
+    },
+    Rooms(Option<String>),
+    Subscriptions,
+    Subscribe {
+        topic: String,
+        enabled: bool,
+    },
+    Join {
+        room: String,
+        description: Option<String>,
+    },
+    Leave(String),
+    Describe {
+        room: String,
+        description: String,
+    },
+    Broadcast {
+        room: String,
+        key: String,
+        body: String,
+    },
     Send {
-        target: Target,
+        target: Target<String>,
         key: String,
         body: String,
     },
     Inbox,
-    Ack(Uuid),
+    Ack(String),
     Listen,
 }
 
-#[derive(Serialize, Deserialize, PartialEq)]
-enum Target {
-    Agent(Uuid),
-    Reply(Uuid),
+#[derive(Clone, Serialize, Deserialize, PartialEq)]
+enum Target<I = Uuid> {
+    Agent(I),
+    Reply(I),
+    RoomReply(I),
 }
 
 #[derive(Serialize, Deserialize)]
 enum Response {
-    Joined {
-        id: Uuid,
-        directory: std::path::PathBuf,
-    },
     Data(Value),
     Notice,
     Ended,
@@ -104,6 +136,13 @@ enum Response {
 
 #[derive(Clone, Serialize, Deserialize)]
 struct Letter {
+    // Only the receiving run decides whether to announce this delivery.
+    #[serde(skip)]
+    muted: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    room: Option<String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    broadcast: bool,
     id: Uuid,
     from: Uuid,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -111,7 +150,15 @@ struct Letter {
     body: String,
 }
 
+#[derive(Serialize)]
+struct Received {
+    time_ms: u64,
+    #[serde(flatten)]
+    letter: Letter,
+}
+
 struct Receipt {
+    room: Option<String>,
     // A lost response reserves the same message and destination across reconnects.
     pending: Option<(Uuid, Uuid)>,
     id: Uuid,
@@ -119,7 +166,7 @@ struct Receipt {
     digest: [u8; 32],
 }
 
-// A new batch begins only on the empty-to-nonempty transition. A slow
+// A new batch begins with the first pending item that triggers a notice. A slow
 // listener can skip a whole drained batch without missing the next one.
 #[derive(Clone, Default)]
 struct Signal {
@@ -144,11 +191,18 @@ impl Signal {
 }
 
 struct Member {
+    rooms: rooms::Rooms,
+    subscriptions: subscriptions::Subscriptions,
+    changes: VecDeque<subscriptions::Change>,
+    broadcasts: HashMap<String, rooms::Broadcast>,
     agent: Agent,
     workspace: String,
-    access: Uuid,
-    binding: Option<(Uuid, Uuid)>,
+    binding: (Uuid, Uuid),
+    _credential: Option<tempfile::TempPath>,
+    origin: Option<registration::Workspace>,
+    monitor_key: Option<Uuid>,
     pending: VecDeque<Letter>,
+    history: VecDeque<Received>,
     sent: HashMap<String, Receipt>,
     unconfirmed: std::collections::HashSet<(Uuid, Uuid)>,
     signal: watch::Sender<Signal>,
@@ -166,8 +220,9 @@ pub(crate) struct Mail {
 
 enum Answer {
     Once(Value),
-    Drained(watch::Receiver<()>),
+    Drained(watch::Receiver<()>, Value),
     Forward(tokio::sync::oneshot::Receiver<Result<Value, &'static str>>),
+    Broadcast(Vec<(Uuid, Result<Answer, &'static str>)>),
     Listen(watch::Receiver<Signal>),
     Turn(tokio::sync::oneshot::Receiver<()>),
 }
@@ -182,20 +237,67 @@ impl Mail {
 }
 
 impl Member {
-    fn enqueue(&mut self, letter: Letter) -> Result<(), &'static str> {
+    fn history(&self, cursor: Option<Uuid>, limit: usize) -> Result<Value, &'static str> {
+        if !(1..=MAX_PAGE).contains(&limit) {
+            return Err("Use a limit between 1 and 50.");
+        }
+        let start = match cursor {
+            Some(id) => {
+                self.history
+                    .iter()
+                    .position(|item| item.letter.id == id)
+                    .ok_or("Unknown or expired cursor. Start again with dm list.")?
+                    + 1
+            }
+            None => 0,
+        };
+        let page: Vec<_> = self.history.iter().skip(start).take(limit).collect();
+        let next = if start + page.len() < self.history.len() {
+            page.last().map(|item| item.letter.id)
+        } else {
+            None
+        };
+        Ok(json!({"messages":page, "next_cursor":next}))
+    }
+
+    fn enqueue(&mut self, mut letter: Letter) -> Result<(), &'static str> {
         if self.pending.len() >= MAX_PENDING {
             return Err("The inbox is full.");
         }
-        let message = letter.id;
+        if letter.room.is_none() {
+            if self.history.len() == MAX_HISTORY {
+                self.history.pop_back();
+            }
+            self.history.push_front(Received {
+                time_ms: activity::now_ms(),
+                letter: letter.clone(),
+            });
+        }
+        let topic = if letter.room.is_some() {
+            "room.message"
+        } else {
+            "dm.received"
+        };
+        letter.muted = !self.subscriptions.contains(topic);
+        if !letter.muted {
+            self.notify(letter.id);
+        }
         self.pending.push_back(letter);
-        if self.pending.len() == 1 {
+        Ok(())
+    }
+
+    fn remaining(&self) -> usize {
+        self.pending.len() + self.changes.len()
+    }
+
+    fn notify(&mut self, message: Uuid) {
+        if self.signal.borrow().batch.is_none() {
             let via_hook = self.turn.notify();
             self.signal.send_modify(|s| {
                 s.batch = Some(message);
                 s.via_hook = via_hook;
             });
         }
-        Ok(())
     }
 }
 
@@ -204,34 +306,36 @@ impl Mail {
         self.runs.lock().unwrap_or_else(|p| p.into_inner())
     }
 
-    #[cfg(test)]
-    fn join(&self, workspace: String, agent: Agent) -> (Uuid, Uuid, watch::Receiver<Signal>) {
-        self.register(workspace, agent, None).unwrap()
-    }
-
     // A repeated startup hook (for example after context compaction) must
     // neither duplicate the address nor take ownership from the first run.
     fn register(
         &self,
         workspace: String,
         agent: Agent,
-        binding: Option<(Uuid, Uuid)>,
-    ) -> Result<(Uuid, Uuid, watch::Receiver<Signal>), Uuid> {
+        binding: (Uuid, Uuid),
+        local: Option<(&crate::Endpoint, registration::Workspace)>,
+        monitor_key: Option<Uuid>,
+    ) -> Result<(Uuid, Option<watch::Receiver<Signal>>), &'static str> {
         let mut members = self.members();
-        if binding.is_some()
-            && let Some((&id, _)) = members
-                .iter()
-                .find(|(_, m)| m.agent == agent && m.binding == binding)
+        if let Some((&id, member)) = members
+            .iter_mut()
+            .find(|(_, m)| m.agent == agent && m.binding.1 == binding.1)
         {
-            return Err(id);
+            if member.workspace != workspace {
+                return Err("This conversation is already registered in another workspace.");
+            }
+            if let (Some(origin), Some((_, target))) = (&mut member.origin, &local) {
+                origin.narrow(target)?;
+            }
+            return Ok((id, None));
         }
+        let credential = local
+            .as_ref()
+            .map(|(ep, _)| registration::issue(ep, agent, binding.1, binding.0))
+            .transpose()
+            .map_err(|_| "Cannot keep the local mail credential.")?;
         let id = Uuid::new_v4();
-        let access = Uuid::new_v4();
-        let thread = if agent == Agent::Codex {
-            binding.map(|(_, native)| native)
-        } else {
-            None
-        };
+        let thread = (agent == Agent::Codex).then_some(binding.1);
         let (signal, rx) = watch::channel(Signal {
             thread,
             ..Signal::default()
@@ -239,37 +343,46 @@ impl Mail {
         members.insert(
             id,
             Member {
+                rooms: Default::default(),
+                subscriptions: Default::default(),
+                changes: VecDeque::new(),
+                broadcasts: Default::default(),
                 agent,
                 workspace,
-                access,
                 binding,
+                _credential: credential,
+                origin: local.map(|(_, origin)| origin),
+                monitor_key,
                 pending: VecDeque::new(),
+                history: VecDeque::new(),
                 sent: HashMap::new(),
                 unconfirmed: Default::default(),
                 signal,
                 turn: codex::Turn::default(),
             },
         );
+        self.refresh_subscriptions(&mut members, None);
         self.peers.changed();
         self.activity.changed();
-        if agent == Agent::Claude && binding.is_some() {
+        if agent == Agent::Claude {
             self.registered.notify_waiters();
         }
-        Ok((id, access, rx))
+        Ok((id, Some(rx)))
     }
 
     // Claude can start its monitor before SessionStart. A monitor receives
     // only a fixed notice. Never choose between two possible conversations.
-    async fn monitor(&self, key: Uuid, native: Option<Uuid>) -> Result<Answer, &'static str> {
+    async fn monitor(&self, monitor: ClaudeMonitor) -> Result<Answer, &'static str> {
         loop {
             let registered = self.registered.notified();
             {
                 let members = self.members();
                 let mut runs = members.values().filter(|m| {
                     m.agent == Agent::Claude
-                        && m.binding.is_some_and(|(k, n)| {
-                            k == key && native.is_none_or(|wanted| wanted == n)
-                        })
+                        && match monitor {
+                            ClaudeMonitor::Conversation(id) => id == m.binding.1,
+                            ClaudeMonitor::Terminal(key) => m.monitor_key == Some(key),
+                        }
                 });
                 if let Some(run) = runs.next() {
                     if runs.next().is_some() {
@@ -282,162 +395,262 @@ impl Mail {
         }
     }
 
+    fn unregister(&self, members: &mut HashMap<Uuid, Member>, id: Uuid) {
+        if members.remove(&id).is_some() {
+            self.refresh_subscriptions(members, None);
+            self.peers.changed();
+            self.activity.changed();
+        }
+    }
+
     fn plugin(
         &self,
         agent: Agent,
         key: Uuid,
         native: Uuid,
         command: Option<Command>,
-    ) -> Result<Answer, &'static str> {
-        let (access, command) = {
-            let mut members = self.members();
-            let Some((&id, member)) = members
-                .iter()
-                .find(|(_, m)| m.agent == agent && m.binding == Some((key, native)))
-            else {
-                if command.is_none() {
-                    return Ok(Answer::Once(Value::Null));
-                }
-                return Err("No registered plugin run in this terminal.");
-            };
-            let Some(command) = command else {
-                members.remove(&id);
-                self.peers.changed();
-                self.activity.changed();
-                return Ok(Answer::Once(Value::Null));
-            };
-            (member.access, command)
-        };
-        self.call(access, (agent == Agent::Codex).then_some(native), command)
-    }
-
-    fn call(
-        &self,
-        access: Uuid,
-        thread: Option<Uuid>,
-        command: Command,
+        caller: Option<&str>,
     ) -> Result<Answer, &'static str> {
         let mut members = self.members();
-        let (&id, member) = members
+        let Some((&id, member)) = members
             .iter_mut()
-            .find(|(_, m)| m.access == access)
-            .ok_or("This agent run is no longer registered.")?;
-        if member.agent == Agent::Codex {
-            let thread = thread.ok_or("Use the vvorkflow MCP tools inside Codex.")?;
-            let bound = member.signal.borrow().thread;
-            match bound {
-                Some(id) if id != thread => return Err("Start a separate run for this thread."),
-                None if matches!(command, Command::List) => {
-                    member.signal.send_modify(|s| s.thread = Some(thread))
-                }
-                None => return Err("Call list to subscribe first."),
-                _ => {}
+            .find(|(_, m)| m.agent == agent && m.binding == (key, native))
+        else {
+            if command.is_none() {
+                return Ok(Answer::Once(Value::Null));
             }
-        } else if thread.is_some() {
-            return Err("This is not a Codex run.");
+            return Err("No registered run for this conversation.");
+        };
+        if let (Some(terminal), Some(origin)) = (caller, &member.origin)
+            && !origin.includes(terminal)
+        {
+            return Err(
+                "The inferred conversation belongs to another terminal. Check vv help agent.",
+            );
         }
+        let Some(command) = command else {
+            self.unregister(&mut members, id);
+            return Ok(Answer::Once(Value::Null));
+        };
         let value = match command {
-            Command::List => {
-                let workspace = member.workspace.clone();
+            Command::Whoami => {
+                json!({"id":id,"agent":agent,"workspace":activity::label(&member.workspace),
+                    "machine":self.peers.machine, "terminal":member.origin.as_ref().and_then(|o| o.terminal())})
+            }
+            Command::History { cursor, limit } => member.history(cursor, limit)?,
+            Command::Rooms(None) => {
+                let joined = member.rooms.keys().collect::<Vec<_>>();
+                json!({"self":id,"joined":joined,"rooms":self.directory(&members)})
+            }
+            Command::List | Command::Rooms(Some(_)) => {
+                let room = if let Command::Rooms(Some(name)) = command {
+                    rooms::validate(&name)?;
+                    Some(
+                        self.directory(&members)
+                            .into_iter()
+                            .find(|r| r.id == name)
+                            .ok_or("No such room.")?,
+                    )
+                } else {
+                    None
+                };
                 let mut peers: Vec<_> = members
                     .iter()
-                    .filter(|(other, m)| **other != id && m.workspace == workspace)
-                    .map(|(id, m)| json!({"id":id,"agent":m.agent}))
+                    .filter(|(other, _)| room.is_some() || **other != id)
+                    .map(|(id, m)| {
+                        json!({"id":id,"agent":m.agent,
+                        "workspace":activity::label(&m.workspace),"machine":self.peers.machine})
+                    })
                     .collect();
                 self.peers.list(&mut peers);
-                json!({"self":id,"peers":peers})
+                if let Some(room) = room {
+                    peers.retain(|peer| room.members.iter().any(|run| peer["id"] == *run));
+                    json!({"self":id,"room":room.id,"description":room.description,"members":peers})
+                } else {
+                    json!({"self":id,"peers":peers})
+                }
+            }
+            Command::Join { room, description } => {
+                self.change_room(&mut members, id, room, description, false)?
+            }
+            Command::Describe { room, description } => {
+                self.change_room(&mut members, id, room, Some(description), true)?
+            }
+            Command::Leave(room) => {
+                rooms::validate(&room)?;
+                let left = member.rooms.remove(&room).is_some();
+                if left {
+                    self.refresh_subscriptions(&mut members, None);
+                    self.peers.changed();
+                    self.activity.changed();
+                }
+                json!({"room":room,"left":left})
+            }
+            Command::Broadcast { room, key, body } => {
+                return self.broadcast(&mut members, id, room, key, body);
+            }
+            Command::Subscriptions => member.subscriptions.list(),
+            Command::Subscribe { topic, enabled } => {
+                member.subscriptions.update(&topic, enabled)?;
+                self.refresh_subscriptions(&mut members, None);
+                members[&id].subscriptions.list()
             }
             Command::Inbox => {
-                member.turn.read();
-                json!(member.pending.iter().take(8).collect::<Vec<_>>())
+                // Muted mail must not hide the items that triggered a wake.
+                let mut batch = member
+                    .pending
+                    .iter()
+                    .filter(|m| !m.muted)
+                    .map(|m| json!(m))
+                    .chain(member.changes.iter().map(|c| json!(c)))
+                    .take(8)
+                    .collect::<Vec<_>>();
+                if !batch.is_empty() {
+                    member.turn.read();
+                }
+                batch.extend(
+                    member
+                        .pending
+                        .iter()
+                        .filter(|m| m.muted)
+                        .take(8 - batch.len())
+                        .map(|m| json!(m)),
+                );
+                Value::Array(batch)
             }
-            Command::Ack(message) => {
-                let was_empty = member.pending.is_empty();
-                member.pending.retain(|m| m.id != message);
-                if !was_empty && member.pending.is_empty() {
+            Command::Ack(input) => {
+                let message = ids::resolve(&input, member.pending_ids())?;
+                if let Some(index) = member.pending.iter().position(|m| m.id == message) {
+                    member.pending.remove(index);
+                } else if let Some(index) = member
+                    .changes
+                    .iter()
+                    .position(|change| change.id == message)
+                {
+                    member.changes.remove(index);
+                } else {
+                    return Err("No pending item with this ID.");
+                }
+                let mut result = json!({"remaining":member.remaining()});
+                if member.signal.borrow().batch.is_some()
+                    && member.changes.is_empty()
+                    && member.pending.iter().all(|m| m.muted)
+                {
+                    // Muted mail stays readable but cannot hold a notification open.
+                    if member.remaining() > 0 {
+                        result["drained"] = json!(true);
+                    }
                     member.turn.drained();
                     let mut wait = None;
                     member.signal.send_modify(|s| wait = s.drain());
                     if let Some(rx) = wait {
-                        return Ok(Answer::Drained(rx));
+                        return Ok(Answer::Drained(rx, result));
                     }
                 }
-                json!({"remaining":member.pending.len()})
+                result
             }
             Command::Listen => return Ok(Answer::Listen(member.signal.subscribe())),
             Command::Send { target, key, body } => {
-                if key.is_empty() || key.len() > 128 || body.trim().is_empty() || body.len() > 4096
-                {
-                    return Err(
-                        "Use a key of 1–128 bytes and a nonblank body of at most 4096 bytes.",
-                    );
+                rooms::check_message(&key, &body)?;
+                if member.broadcasts.contains_key(&key) {
+                    return Err("This key already names a broadcast.");
                 }
-                let digest: [u8; 32] = Sha256::digest(body.as_bytes()).into();
-                let (message, to, previous) = if let Some(receipt) = member.sent.get(&key) {
-                    if receipt.target != target || receipt.digest != digest {
-                        return Err("This key already names a different message.");
-                    }
-                    let Some((link, to)) = receipt.pending else {
-                        return Ok(Answer::Once(json!({"id":receipt.id,"duplicate":true})));
-                    };
-                    (receipt.id, to, Some(link))
-                } else {
-                    if member.sent.len() >= MAX_SENT {
-                        return Err("This run has reached its message limit.");
-                    }
-                    let to = match target {
-                        Target::Agent(to) => to,
-                        Target::Reply(parent) => {
-                            member
-                                .pending
-                                .iter()
-                                .find(|m| m.id == parent)
-                                .ok_or("Reply before acknowledging the message.")?
-                                .from
-                        }
-                    };
-                    (Uuid::new_v4(), to, None)
-                };
-                let reply_to = match target {
-                    Target::Reply(parent) => Some(parent),
-                    Target::Agent(_) => None,
-                };
-                let letter = Letter {
-                    id: message,
-                    from: id,
-                    reply_to,
-                    body,
-                };
-                let mut receipt = Receipt {
-                    id: message,
-                    target,
-                    digest,
-                    pending: None,
-                };
-                let sender_agent = member.agent;
-                let workspace = member.workspace.clone();
-                if !members.contains_key(&to) {
-                    let (link, rx) = self.peers.forward(to, &key, letter, previous)?;
-                    receipt.pending = Some((link, to));
-                    members.get_mut(&id).unwrap().sent.insert(key, receipt);
-                    return Ok(Answer::Forward(rx));
-                }
-                let recipient = members
-                    .get_mut(&to)
-                    .filter(|m| previous.is_none() && m.workspace == workspace && id != to)
-                    .ok_or("No such peer in this workspace.")?;
-                recipient.enqueue(letter.clone())?;
-                self.activity.record(
-                    &workspace,
-                    activity::local(id, sender_agent),
-                    activity::local(to, recipient.agent),
-                    &letter,
-                );
-                members.get_mut(&id).unwrap().sent.insert(key, receipt);
-                json!({"id":message,"duplicate":false})
+                let target = self.resolve_target(&members, id, target, &key)?;
+                return self.send(&mut members, id, target, key, body, None);
             }
         };
         Ok(Answer::Once(value))
+    }
+
+    fn send(
+        &self,
+        members: &mut HashMap<Uuid, Member>,
+        id: Uuid,
+        target: Target,
+        key: String,
+        body: String,
+        broadcast: Option<&str>,
+    ) -> Result<Answer, &'static str> {
+        let member = &members[&id];
+        let digest: [u8; 32] = Sha256::digest(body.as_bytes()).into();
+        let (message, to, previous, room) = if let Some(receipt) = member.sent.get(&key) {
+            if receipt.target != target || receipt.digest != digest {
+                return Err("This key already names a different message.");
+            }
+            let Some((link, to)) = receipt.pending else {
+                return Ok(Answer::Once(json!({"id":receipt.id,"duplicate":true})));
+            };
+            (receipt.id, to, Some(link), receipt.room.clone())
+        } else {
+            if member.sent.len() >= MAX_SENT {
+                return Err("This run has reached its message limit.");
+            }
+            let (to, room) = match target {
+                Target::Agent(to) => (to, broadcast.map(str::to_owned)),
+                Target::Reply(parent) | Target::RoomReply(parent) => {
+                    let original = member
+                        .pending
+                        .iter()
+                        .find(|m| m.id == parent)
+                        .ok_or("Reply before acknowledging the message.")?;
+                    if original.room.is_some() != matches!(target, Target::RoomReply(_)) {
+                        return Err("Use the reply command for the original inbox.");
+                    }
+                    (original.from, original.room.clone())
+                }
+            };
+            (Uuid::new_v4(), to, None, room)
+        };
+        let reply_to = match target {
+            Target::Reply(parent) | Target::RoomReply(parent) => Some(parent),
+            Target::Agent(_) => None,
+        };
+        if let Some(name) = &room
+            && (!member.rooms.contains_key(name)
+                || members
+                    .get(&to)
+                    .is_some_and(|other| !other.rooms.contains_key(name)))
+        {
+            return Err("Both runs must still belong to this room.");
+        }
+        let letter = Letter {
+            muted: false,
+            room: room.clone(),
+            broadcast: broadcast.is_some(),
+            id: message,
+            from: id,
+            reply_to,
+            body,
+        };
+        let mut receipt = Receipt {
+            room,
+            id: message,
+            target,
+            digest,
+            pending: None,
+        };
+        let sender = activity::local(id, member);
+        let workspace = member.workspace.clone();
+        if !members.contains_key(&to) {
+            let (link, rx) = self.peers.forward(to, &key, letter, previous)?;
+            receipt.pending = Some((link, to));
+            members.get_mut(&id).unwrap().sent.insert(key, receipt);
+            return Ok(Answer::Forward(rx));
+        }
+        let recipient = members
+            .get_mut(&to)
+            .filter(|_| previous.is_none() && id != to)
+            .ok_or("No such peer or cannot send to yourself.")?;
+        recipient.enqueue(letter.clone())?;
+        self.activity.record(
+            &workspace,
+            Some(&recipient.workspace),
+            sender,
+            activity::local(to, recipient),
+            &letter,
+        );
+        members.get_mut(&id).unwrap().sent.insert(key, receipt);
+        Ok(Answer::Once(json!({"id":message,"duplicate":false})))
     }
 }
 
@@ -466,7 +679,7 @@ async fn settled<S: AsyncRead + AsyncWrite + Unpin>(ws: &mut WebSocketStream<S>)
     )
 }
 
-// The owner socket also relays Codex notices to the launcher. A monitor
+// The owner socket relays Codex notices to the plugin. A monitor
 // instead gets a fixed signal without the thread id or any sender text.
 async fn events<S: AsyncRead + AsyncWrite + Unpin>(
     ws: &mut WebSocketStream<S>,
@@ -528,10 +741,14 @@ pub(crate) async fn serve<S: AsyncRead + AsyncWrite + Unpin>(
     if matches!(
         &request,
         Request::Plugin {
-            command: Some(Command::List),
-            ..
-        } | Request::Call {
-            command: Command::List,
+            command: Some(
+                Command::List
+                    | Command::Rooms(_)
+                    | Command::Send {
+                        target: Target::Agent(_),
+                        ..
+                    }
+            ),
             ..
         }
     ) {
@@ -556,77 +773,17 @@ pub(crate) async fn serve<S: AsyncRead + AsyncWrite + Unpin>(
             shared.mail.configure(destinations);
             Ok(Answer::Once(Value::Null))
         }
-        Request::Join {
-            session,
-            key,
+        Request::Register {
+            scope,
+            monitor,
             agent,
             native,
         } => {
-            let end = Arc::new(Notify::new());
-            let wake = Arc::clone(&end);
-            let Some((session, workspace)) = shared
-                .engine
-                .sessions()
-                .get(&session)
-                .ok()
-                .filter(|s| s.admits_mailbox(key))
-                .and_then(|s| s.info().workspace.filter(|w| !w.is_empty()).map(|w| (s, w)))
-                .filter(|(s, _)| s.watch_end(client, Arc::new(move || wake.notify_one())))
-            else {
-                write(
-                    &mut ws,
-                    Response::Error("Start in an active workspace terminal.".into()),
-                )
-                .await;
-                return;
-            };
-            // The engine owns the files so an abrupt launcher exit (including
-            // a hung-up PTY) also discards its credentials and monitor.
-            let (id, access, rx) =
-                match shared
-                    .mail
-                    .register(workspace, agent, native.map(|id| (key, id)))
-                {
-                    Ok(registration) => registration,
-                    Err(existing) => {
-                        session.detach(client);
-                        write(
-                            &mut ws,
-                            Response::Data(json!({"id":existing,"existing":true})),
-                        )
-                        .await;
-                        return;
-                    }
-                };
-            let files = if native.is_some() {
-                Ok(None)
-            } else {
-                tempfile::Builder::new()
-                    .prefix("agent-")
-                    .tempdir_in(&shared.runtime)
-                    .and_then(|dir| {
-                        std::fs::write(dir.path().join("access"), access.to_string())?;
-                        Ok(Some(dir))
-                    })
-            };
-            let response = match &files {
-                Ok(None) => Response::Data(json!({"id":id})),
-                Ok(Some(dir)) => Response::Joined {
-                    id,
-                    directory: dir.path().to_owned(),
-                },
-                Err(e) => Response::Error(e.to_string()),
-            };
-            if write(&mut ws, response).await && files.is_ok() {
-                tokio::select! {
-                    _ = end.notified() => {}
-                    _ = events(&mut ws, rx, true) => {}
-                }
+            if let Err(reason) =
+                registration::join(&mut ws, shared, client, agent, native, scope, monitor).await
+            {
+                write(&mut ws, Response::Error(reason)).await;
             }
-            shared.mail.members().remove(&id);
-            shared.mail.peers.changed();
-            shared.mail.activity.changed();
-            session.detach(client);
             return;
         }
         Request::Codex {
@@ -635,28 +792,31 @@ pub(crate) async fn serve<S: AsyncRead + AsyncWrite + Unpin>(
             turn,
             event,
         } => Ok(shared.mail.codex(key, native, turn, event)),
-        Request::Monitor { key, native } => tokio::select! {
+        Request::Identify { processes, key } => shared.mail.identify(&processes, key),
+        Request::Monitor(monitor) => tokio::select! {
             _=ws.next()=>return,
-            result=timeout(Duration::from_secs(30),shared.mail.monitor(key,native))=>result.unwrap_or(Err("Claude Code did not register.")),
+            result=timeout(Duration::from_secs(30),shared.mail.monitor(monitor))=>result.unwrap_or(Err("Claude Code did not register.")),
         },
         Request::Plugin {
+            processes,
             agent,
             key,
             native,
             command,
-        } => shared.mail.plugin(agent, key, native, command),
-        Request::Call {
-            access,
-            thread,
-            command,
-        } => shared.mail.call(access, thread, command),
+        } => registration::calling_terminal(shared.engine.sessions(), &processes).and_then(
+            |caller| {
+                shared
+                    .mail
+                    .plugin(agent, key, native, command, caller.as_deref())
+            },
+        ),
     };
     match answer {
-        Ok(Answer::Drained(mut rx)) => {
+        Ok(Answer::Drained(mut rx, result)) => {
             // The message is already acknowledged. A slow or unavailable
             // Codex process must not hold the caller indefinitely.
             let _ = timeout(Duration::from_secs(3), rx.changed()).await;
-            write(&mut ws, Response::Data(json!({"remaining":0}))).await;
+            write(&mut ws, Response::Data(result)).await;
         }
         Ok(Answer::Turn(rx)) => {
             let response = tokio::select! {
@@ -669,6 +829,26 @@ pub(crate) async fn serve<S: AsyncRead + AsyncWrite + Unpin>(
             shared.mail.peers.listening();
             events(&mut ws, rx, false).await;
             write(&mut ws, Response::Ended).await;
+        }
+        Ok(Answer::Broadcast(deliveries)) => {
+            let results = futures_util::future::join_all(deliveries.into_iter().map(
+                |(to, result)| async move {
+                    let result = match result {
+                        Ok(Answer::Once(value)) => Ok(value),
+                        Ok(Answer::Forward(rx)) => rx
+                            .await
+                            .unwrap_or(Err("Lost contact. Retry with the same key.")),
+                        Err(reason) => Err(reason),
+                        _ => unreachable!(),
+                    };
+                    match result {
+                        Ok(receipt) => json!({"to":to, "receipt":receipt}),
+                        Err(reason) => json!({"to":to, "error":reason}),
+                    }
+                },
+            ))
+            .await;
+            write(&mut ws, Response::Data(json!({"deliveries":results}))).await;
         }
         Ok(Answer::Forward(rx)) => {
             let reply = match rx.await {

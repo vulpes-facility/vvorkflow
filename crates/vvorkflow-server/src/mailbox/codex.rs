@@ -59,7 +59,7 @@ impl Mail {
         let mut members = self.members();
         let Some(member) = members
             .values_mut()
-            .find(|m| m.agent == Agent::Codex && m.binding == Some((key, native)))
+            .find(|m| m.agent == Agent::Codex && m.binding == (key, native))
         else {
             return Answer::Once(Value::Null);
         };

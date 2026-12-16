@@ -34,9 +34,9 @@ use vvorkflow_protocol::{
 };
 
 pub use files::TEXT_LIMIT;
+pub use profiles::agents as detected_agents;
 #[cfg(windows)]
 pub use profiles::profiles as terminal_profiles;
-pub use profiles::{agents as detected_agents, plugin_setup_targets};
 
 use crate::session::Sessions;
 
@@ -243,15 +243,6 @@ impl Engine {
     /// that reaches no folder.
     pub fn refuse_outside_projects(&self, request: &Request) -> Result<(), EngineError> {
         let worktree = match request {
-            Request::CreateSession(CreateSession {
-                profile: Some(profile),
-                ..
-            }) if profile.starts_with(profiles::PLUGIN_PREFIX) => {
-                return Err(error(
-                    ErrorCode::PermissionDenied,
-                    "Only the local Agents view can start a plugin installer.".into(),
-                ));
-            }
             Request::ResolveEntry(_) => {
                 return Err(error(
                     ErrorCode::PermissionDenied,
@@ -514,56 +505,6 @@ impl Engine {
                     "The computer names no shell for the user: pick a terminal profile.".to_owned(),
                 )
             })?,
-            Some(name) if name.starts_with(profiles::PLUGIN_PREFIX) => {
-                let command = &name[profiles::PLUGIN_PREFIX.len()..];
-                if (!profiles::AGENT_NAMES.contains(&command)
-                    && plugin_setup_targets(command).is_none())
-                    || request
-                        .workspace
-                        .as_deref()
-                        .is_none_or(|key| key.trim().is_empty())
-                {
-                    return Err(error(
-                        ErrorCode::InvalidArgument,
-                        "Choose supported agents in a workspace.".into(),
-                    ));
-                }
-                // Only the bundled installer can run here. A client cannot
-                // supply the executable, arguments or a marketplace path.
-                let program = std::env::current_exe()
-                    .ok()
-                    .and_then(|p| p.into_os_string().into_string().ok())
-                    .ok_or_else(|| {
-                        error(
-                            ErrorCode::FailedPrecondition,
-                            "Cannot locate the engine executable.".into(),
-                        )
-                    })?;
-                TerminalProfile {
-                    name: name.clone(),
-                    program,
-                    arguments: vec!["--mail-plugin".into(), command.to_owned()],
-                    default: false,
-                }
-            }
-            Some(name) if name.starts_with(profiles::MAIL_PREFIX) => {
-                if request
-                    .workspace
-                    .as_deref()
-                    .is_none_or(|key| key.trim().is_empty())
-                {
-                    return Err(error(
-                        ErrorCode::InvalidArgument,
-                        "Open a workspace before starting Codex with mail.".into(),
-                    ));
-                }
-                profiles::mail_profile(name).ok_or_else(|| {
-                    error(
-                        ErrorCode::FailedPrecondition,
-                        "Codex is no longer available at this path. Refresh agent paths.".into(),
-                    )
-                })?
-            }
             Some(name) => found.find(|profile| &profile.name == name).ok_or_else(|| {
                 error(
                     ErrorCode::InvalidArgument,

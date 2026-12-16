@@ -93,7 +93,9 @@ export function MenuBar({ menus, platform, onCommand }: MenuBarProps) {
     >
       {menus.map((menu) => (
         <MenubarMenu key={menu.label}>
-          <MenubarTrigger>{menu.label}</MenubarTrigger>
+          <MenubarTrigger className="@max-xs/titlebar:px-1">
+            {menu.label}
+          </MenubarTrigger>
           <MenubarContent finalFocus={back}>
             {menu.items.map((item, index) => {
               if (item.kind === 'separator')

@@ -84,7 +84,7 @@ impl Queue {
             .await
             .ok()
             .and_then(Result::ok)
-            .ok_or("Could not update the Codex notice. Check msg inbox.")
+            .ok_or("Could not update the Codex notice. Check vv inbox.")
     }
 
     async fn sync(&mut self, path: &Path, thread: Uuid, needed: bool) -> Result<(), Error> {

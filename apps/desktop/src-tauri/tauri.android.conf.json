@@ -10,7 +10,7 @@
     "windows": [{ "label": "main", "title": "vvorkflow" }],
     "security": {
       "capabilities": ["android"],
-      "csp": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; object-src 'none'; frame-src 'none'; font-src 'self' data:; connect-src ipc: http://ipc.localhost"
+      "csp": "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; object-src 'none'; frame-src 'none'; font-src 'self' data:; connect-src ipc: http://ipc.localhost"
     }
   }
 }

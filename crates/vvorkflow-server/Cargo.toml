@@ -5,7 +5,7 @@ edition = "2024"
 
 [features]
 default = ["host"]
-host = ["dep:vvorkflow-engine", "dep:dirs", "dep:snow", "dep:cap-std", "dep:if-addrs", "dep:notify", "dep:semver", "dep:toml_edit", "dep:subtle", "tokio/process", "dep:time"]
+host = ["dep:vvorkflow-engine", "dep:dirs", "dep:snow", "dep:cap-std", "dep:if-addrs", "dep:notify", "dep:semver", "dep:toml_edit", "dep:subtle", "tokio/process", "dep:time", "dep:hostname"]
 
 [[bin]]
 name = "vvorkflow-server"
@@ -34,13 +34,14 @@ toml_edit = { version = "0.25", optional = true }
 cap-std = { version = "4.0.3", optional = true }
 notify = { version = "9", optional = true }
 if-addrs = { version = "0.14", optional = true }
+hostname = { version = "0.4", optional = true }
 
 [target."cfg(unix)".dependencies]
 libc = "0.2"
 
 [target."cfg(windows)".dependencies]
 keyring = "4.2.0"
-windows-sys = { version = "0.61.2", features = ["Win32_Foundation", "Win32_Security", "Win32_Security_Authorization", "Win32_System_Pipes", "Win32_System_Threading"] }
+windows-sys = { version = "0.61.2", features = ["Win32_Foundation", "Win32_Security", "Win32_Security_Authorization", "Win32_System_Console", "Win32_System_Pipes", "Win32_System_Threading"] }
 
 [build-dependencies]
 semver = "1.0.28"

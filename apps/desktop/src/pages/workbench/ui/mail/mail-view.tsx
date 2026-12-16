@@ -1,14 +1,13 @@
 import { useEffect, useState } from 'react'
+import { Collapsible } from '@base-ui/react/collapsible'
+import { ArrowRight, Bot, Globe, Hash, Inbox, X } from 'lucide-react'
 import {
-  ArrowRight,
-  Bot,
-  ChevronRight,
-  Globe,
-  Inbox,
-  Reply,
-  X,
-} from 'lucide-react'
-import { Button, IconButton } from '@/shared/ui'
+  Button,
+  IconButton,
+  Tooltip,
+  TooltipContent,
+  TooltipTrigger,
+} from '@/shared/ui'
 import type {
   MailMessage,
   MailRun,
@@ -23,14 +22,21 @@ const platforms: Record<string, string> = {
   linux: 'Linux',
 }
 const clock = new Intl.DateTimeFormat(undefined, {
-  hour: '2-digit',
+  hour: 'numeric',
   minute: '2-digit',
 })
 
-function location(run: MailRun) {
+function location(run: MailRun, current: string, workspace: string) {
   const remote = run.remote
-  if (!remote) return 'This workspace'
-  return [platforms[remote.platform] ?? remote.platform, remote.workspace]
+  const machine = remote
+    ? remote.machine ||
+      (platforms[remote.platform] ?? remote.platform) +
+        ' ' +
+        remote.engine.slice(0, 4)
+    : current
+  const name =
+    remote?.workspace ?? run.workspace ?? workspace.split(/[\\/]/).at(-1)
+  return [machine, name?.replace(/\.vvorkflow-workspace$/, '')]
     .filter(Boolean)
     .join(' / ')
 }
@@ -41,15 +47,18 @@ function identity(run: MailRun) {
 
 export function MailView({
   source,
+  engineName,
   workspace,
 }: {
   source: MailSource
+  engineName: string
   workspace: string
 }) {
   const [snapshot, setSnapshot] = useState<MailSnapshot>()
   const [problem, report] = useState('')
   const [retry, refresh] = useState(0)
   const [filter, select] = useState<MailRun>()
+  const [roomId, chooseRoom] = useState<string>()
 
   useEffect(() => {
     let closed = false
@@ -103,42 +112,95 @@ export function MailView({
         Loading mail…
       </p>
     )
+  const placeOf = (run: MailRun) =>
+    location(run, snapshot.machine || engineName, workspace)
+  const room = snapshot.rooms?.find((item) => item.id === roomId)
+  const runs = room
+    ? snapshot.runs.filter((run) => room.members.includes(run.id))
+    : snapshot.runs
   const messages = snapshot.messages.filter(
-    ({ from, to }) => !filter || from.id === filter.id || to.id === filter.id,
+    ({ from, to, room: id }) =>
+      (!room || room.id === id) &&
+      (!filter || from.id === filter.id || to.id === filter.id),
   )
   return (
     <div className="min-w-0 text-ui">
-      <section aria-label="Registered agents" className="pb-2">
-        <h3 className="flex min-h-8 items-center justify-between gap-2 px-3 font-medium">
-          Registered agents{' '}
-          <span className="text-xs text-muted-foreground">
-            {snapshot.runs.length}
-          </span>
-        </h3>
-        {snapshot.runs.length === 0 && (
-          <p className="px-3 text-muted-foreground">No agents registered</p>
-        )}
-        {snapshot.runs.map((run) => {
-          const active = filter?.id === run.id
-          const Icon = run.remote ? Globe : Bot
-          return (
+      {!!snapshot.rooms?.length && (
+        <section aria-label="Rooms" className="border-b border-hairline pb-2">
+          <h3 className="flex min-h-8 items-center px-3 font-medium">Rooms</h3>
+          {snapshot.rooms.map(({ id, description, members }) => (
             <button
+              key={id}
               type="button"
-              key={run.id}
-              aria-pressed={active}
-              title={[run.id, run.remote?.engine].filter(Boolean).join('\n')}
-              onClick={() => select(active ? undefined : run)}
-              className="grid w-full grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-x-2 px-3 py-1 text-left hover:bg-accent focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring aria-pressed:bg-accent aria-pressed:text-accent-foreground"
+              aria-pressed={room?.id === id}
+              title={description || id}
+              onClick={() => {
+                chooseRoom(room?.id === id ? undefined : id)
+                select(undefined)
+              }}
+              className="flex min-h-7 w-full items-center gap-2 px-3 text-left hover:bg-hover focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring aria-pressed:bg-accent aria-pressed:font-medium"
             >
-              <Icon aria-hidden className="size-icon text-muted-foreground" />
-              <span className="truncate">{names[run.agent]}</span>
-              <span className="font-mono text-xs text-muted-foreground">
-                {run.id.slice(0, 8)}
+              <Hash
+                aria-hidden
+                className="size-icon shrink-0 text-muted-foreground"
+              />
+              <span className="min-w-0 flex-1">
+                <span className="block truncate">{id}</span>
+                {room?.id === id && description && (
+                  <span className="block pb-1 text-xs font-normal wrap-anywhere text-muted-foreground">
+                    {description}
+                  </span>
+                )}
               </span>
-              <span className="col-start-2 col-end-4 truncate text-xs text-muted-foreground">
-                {location(run)}
+              <span className="text-xs text-muted-foreground">
+                {members.length}
+                <span className="sr-only"> members</span>
               </span>
             </button>
+          ))}
+        </section>
+      )}
+      <section aria-label="Registered agents" className="pb-2">
+        <h3 className="flex min-h-8 items-center justify-between gap-2 px-3 font-medium">
+          Agents{' '}
+          <span className="text-xs text-muted-foreground">{runs.length}</span>
+        </h3>
+        {runs.length === 0 && (
+          <p className="px-3 text-muted-foreground">No agents registered</p>
+        )}
+        {runs.map((run) => {
+          const active = filter?.id === run.id
+          const Icon = run.remote ? Globe : Bot
+          const place = placeOf(run)
+          return (
+            <Tooltip key={run.id}>
+              <TooltipTrigger
+                render={<button type="button" />}
+                aria-pressed={active}
+                onClick={() => select(active ? undefined : run)}
+                className="grid w-full grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-x-2 px-3 py-1 text-left hover:bg-accent focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring aria-pressed:bg-accent aria-pressed:font-medium aria-pressed:text-accent-foreground"
+              >
+                <Icon
+                  aria-hidden
+                  className="row-span-2 size-icon text-muted-foreground"
+                />
+                <span className="truncate">{names[run.agent]}</span>
+                <span className="font-mono text-xs text-muted-foreground">
+                  {run.id.slice(0, 4)}
+                </span>
+                <span className="col-span-2 truncate text-xs text-muted-foreground">
+                  {place}
+                </span>
+              </TooltipTrigger>
+              <TooltipContent
+                role="tooltip"
+                side="right"
+                className="grid gap-1 wrap-anywhere"
+              >
+                <span className="font-mono">{run.id}</span>
+                <span>{place}</span>
+              </TooltipContent>
+            </Tooltip>
           )
         })}
       </section>
@@ -162,7 +224,11 @@ export function MailView({
         {messages.length ? (
           <ol>
             {messages.map((message) => (
-              <MessageRow key={message.id} message={message} />
+              <MessageRow
+                key={message.id}
+                message={message}
+                placeOf={placeOf}
+              />
             ))}
           </ol>
         ) : (
@@ -176,65 +242,73 @@ export function MailView({
   )
 }
 
-function MessageRow({ message }: { message: MailMessage }) {
+function MessageRow({
+  message,
+  placeOf,
+}: {
+  message: MailMessage
+  placeOf: (run: MailRun) => string
+}) {
   const { from, to } = message
-  const [expanded, toggle] = useState(false)
+  const [expanded, setExpanded] = useState(false)
   const date = new Date(message.timeMs)
+  const sameAgent = from.agent === to.agent
   return (
-    <li className="border-t border-hairline">
-      <button
-        type="button"
-        aria-expanded={expanded}
-        onClick={() => toggle(!expanded)}
-        className="grid w-full gap-1 px-3 py-2 text-left hover:bg-accent focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
-      >
-        <span className="flex flex-wrap items-center gap-x-1 text-xs font-medium">
-          {message.replyTo && (
-            <Reply aria-label="Reply" className="size-icon" />
-          )}
-          {names[from.agent]}
-          <ArrowRight aria-hidden className="size-icon text-muted-foreground" />
-          <span className="sr-only">to</span>
-          {names[to.agent]}
-          <ChevronRight
-            aria-hidden
-            className={
-              expanded ? 'ml-auto size-icon rotate-90' : 'ml-auto size-icon'
-            }
-          />
-        </span>
-        {!expanded && (
-          <span className="line-clamp-2 wrap-anywhere">{message.body}</span>
-        )}
-        <span className="flex items-center justify-between gap-2 text-xs text-muted-foreground">
-          <span className="truncate">
-            {from.remote ? location(from) : location(to)}
+    <Collapsible.Root
+      render={<li />}
+      open={expanded}
+      onOpenChange={setExpanded}
+      className="data-open:bg-accent"
+    >
+      <Collapsible.Trigger className="grid w-full gap-1 px-3 py-2 text-left hover:bg-hover focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring">
+        <span className="flex items-start justify-between gap-2 text-xs text-muted-foreground">
+          <span className="flex flex-wrap items-center gap-x-1">
+            <span>
+              {names[from.agent]}
+              {sameAgent && ' ' + from.id.slice(0, 4)}
+            </span>
+            <span className="flex items-center gap-1">
+              <ArrowRight aria-hidden className="size-icon-sm" />
+              <span className="sr-only">to</span>
+              {names[to.agent]}
+              {sameAgent && ' ' + to.id.slice(0, 4)}
+            </span>
           </span>
           <time
             dateTime={date.toISOString()}
             title={date.toLocaleString()}
-            className="shrink-0"
+            className="whitespace-nowrap tabular-nums"
           >
             {clock.format(date)}
           </time>
         </span>
-      </button>
-      {expanded && (
-        <div className="grid min-w-0 gap-2 px-3 pb-3 wrap-anywhere select-text">
-          <p className="whitespace-pre-wrap">{message.body}</p>
-          <dl className="grid gap-1 text-xs text-muted-foreground">
+        {!expanded && (
+          <span className="line-clamp-2 wrap-anywhere">{message.body}</span>
+        )}
+      </Collapsible.Trigger>
+      <Collapsible.Panel className="px-3 pb-2 wrap-anywhere select-text">
+        <p className="whitespace-pre-wrap">{message.body}</p>
+        <details className="mt-1 text-xs text-muted-foreground">
+          <summary className="min-h-6 cursor-pointer content-center hover:text-foreground focus-visible:outline-ring">
+            Delivery details
+          </summary>
+          <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-2 pt-2">
             <dt>From</dt>
             <dd>
-              {identity(from)}
-              <br />
-              {location(from)}
+              <span className="block text-foreground">{identity(from)}</span>
+              {placeOf(from)}
             </dd>
             <dt>To</dt>
             <dd>
-              {identity(to)}
-              <br />
-              {location(to)}
+              <span className="block text-foreground">{identity(to)}</span>
+              {placeOf(to)}
             </dd>
+            {message.room && (
+              <>
+                <dt>{message.broadcast ? 'Broadcast' : 'Room'}</dt>
+                <dd>{message.room}</dd>
+              </>
+            )}
             <dt>Delivered</dt>
             <dd>{date.toLocaleString()}</dd>
             <dt>Message ID</dt>
@@ -246,8 +320,8 @@ function MessageRow({ message }: { message: MailMessage }) {
               </>
             )}
           </dl>
-        </div>
-      )}
-    </li>
+        </details>
+      </Collapsible.Panel>
+    </Collapsible.Root>
   )
 }

@@ -1,8 +1,7 @@
 //! The program of the engine next to the app (`docs/architecture.md`,
-//! "Engine versions", rule 9). The installer of Windows moves the program of
-//! an engine that runs aside, as `vvorkflow-server.<n>.old`
-//! (`windows/installer-hooks.nsh`), and the app deletes it after its engine
-//! has ended.
+//! "Engine versions", rule 9). The Windows installer moves the engine, its
+//! ConPTY DLL and the console host to separate `vvorkflow-server.<n>.old`
+//! files (`windows/installer-hooks.nsh`). The app removes them after use.
 
 use std::io;
 use std::path::{Path, PathBuf};
@@ -16,9 +15,7 @@ pub fn program() -> io::Result<PathBuf> {
         .with_file_name(format!("vvorkflow-server{}", std::env::consts::EXE_SUFFIX)))
 }
 
-/// Deletes each program of an engine that the installer moved aside in
-/// `folder`. The program of an engine that still runs stays, because Windows
-/// does not delete it, until a later start.
+/// Windows keeps files still in use. Retry those at the next app start.
 pub fn clean(folder: &Path) {
     let Ok(entries) = std::fs::read_dir(folder) else {
         return;

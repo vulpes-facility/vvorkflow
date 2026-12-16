@@ -13,8 +13,8 @@ const story =
   '/iframe.html?id=screens-workbench--engines&viewMode=story&globals=a11y.manual:!true'
 const token = '0123456789abcdefghijklmnopqrstuvwxyz'
 
-async function openEngines(page: Page) {
-  await page.goto(story)
+async function openEngines(page: Page, url = story) {
+  await page.goto(url)
   const engine = page.getByRole('button', { name: /^Local engine/ })
   // WebKit gives no focus to a button on a click, so the keys open it.
   await engine.focus()
@@ -23,6 +23,26 @@ async function openEngines(page: Page) {
   await expect(connections).toBeVisible()
   return { engine, connections }
 }
+
+test('retrying a mail credential keeps the local window in place', async ({
+  page,
+}) => {
+  const { connections } = await openEngines(
+    page,
+    story.replace('--engines', '--engines-locked'),
+  )
+  const retry = connections.getByRole('button', {
+    name: 'Retry access to Build box',
+  })
+  await expect(connections.getByText('Credential unavailable')).toBeVisible()
+  await retry.click()
+  await expect(retry).toHaveCount(0)
+  await expect(connections.getByText('Credential unavailable')).toHaveCount(0)
+  await expect(
+    connections.getByRole('button', { name: 'Switch to Build box' }),
+  ).toBeVisible()
+  expect(await page.evaluate(() => window.pickedEngine)).toBeUndefined()
+})
 
 test('the status bar opens Engine in Settings and reuses the tab after a search', async ({
   page,
@@ -208,6 +228,37 @@ test('a pairing saves a direct engine only after explicit confirmation', async (
   await expect
     .poll(() => page.evaluate(() => window.pickedEngine))
     .toBeUndefined()
+})
+
+test('a busy port keeps remote connections on until the owner turns them off', async ({
+  page,
+}) => {
+  const { connections } = await openEngines(
+    page,
+    story.replace('--engines', '--engines-waiting'),
+  )
+  const toggle = connections.getByRole('switch', { name: 'Remote connections' })
+  await expect(toggle).toBeChecked()
+  const saved = connections.getByRole('button', { name: 'Switch to Build box' })
+  await expect(saved).toBeDisabled()
+  await expect(
+    connections.getByRole('status').filter({ hasText: /retry/i }),
+  ).toBeVisible()
+  await expect(
+    connections.getByRole('button', { name: 'Pair a device' }),
+  ).toHaveCount(0)
+  await connections.getByRole('button', { name: 'Edit address' }).click()
+  await expect(connections.getByRole('combobox')).toHaveValue('100.64.0.2:7879')
+  await connections.getByRole('button', { name: 'Cancel' }).click()
+  await toggle.click()
+  await expect(toggle).not.toBeChecked()
+  await expect(connections.getByText(/retrying/i)).toHaveCount(0)
+  await expect(saved).toHaveCount(0)
+  await toggle.click()
+  await expect(saved).toBeEnabled()
+  await expect(connections.getByLabel('Connection address')).toHaveValue(
+    'wss://100.64.0.2:7879',
+  )
 })
 
 test('turning off remote connections hides both directions and keeps the saved devices', async ({

@@ -2,6 +2,7 @@ import type { EngineSource } from '../model/engines'
 import {
   deviceAccess,
   addEngine,
+  authorizeEngine,
   deviceCertificate,
   listEngines,
   pickEngine,
@@ -17,6 +18,7 @@ export const engineConnections: EngineSource = {
   list: listEngines,
   certificate: deviceCertificate,
   add: addEngine,
+  authorize: authorizeEngine,
   remove: removeEngine,
   pick: pickEngine,
 }

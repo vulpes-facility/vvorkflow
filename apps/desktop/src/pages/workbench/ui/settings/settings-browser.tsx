@@ -1,18 +1,17 @@
 import {
+  Bot,
   FileCode2,
   GitBranch,
   Keyboard,
   ListFilter,
   Palette,
-  Search,
   Server,
   SquareTerminal,
-  X,
 } from 'lucide-react'
 import { useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import type { SettingsRequest } from '../../model/settings'
 import { cn } from '@/shared/lib'
-import { IconButton, Input } from '@/shared/ui'
+import { SettingsSearch } from './settings-search'
 import { ChoiceButton } from '../command-palette/command-palette'
 
 const groups = [
@@ -24,9 +23,15 @@ const groups = [
     icon: SquareTerminal,
     items: ['profile', 'external', 'reader'],
   },
+  {
+    id: 'harnesses',
+    name: 'Harnesses',
+    icon: Bot,
+    items: ['claude', 'codex', 'agy'],
+  },
   { id: 'git', name: 'Source Control', icon: GitBranch, items: ['worktrees'] },
   { id: 'engine', name: 'Engine', icon: Server, items: ['access', 'idle'] },
-  { id: 'keyboard', name: 'Keyboard', icon: Keyboard, items: ['shortcuts'] },
+  { id: 'hotkeys', name: 'Hotkeys', icon: Keyboard, items: ['hotkeys'] },
 ] as const
 type Item = (typeof groups)[number]['items'][number]
 
@@ -47,10 +52,12 @@ interface Setting {
 /** Keep form state while a filter hides a setting, including an unfinished extension. */
 export function SettingsBrowser({
   items,
+  harnessInfo,
   problem,
   request,
 }: {
   items: Record<Item, Setting | undefined>
+  harnessInfo?: ReactNode
   problem?: string
   request?: SettingsRequest
 }) {
@@ -67,7 +74,6 @@ export function SettingsBrowser({
       setQuery('')
     }
   }
-  const search = useRef<HTMLInputElement>(null)
   const results = useRef<HTMLDivElement>(null)
   const available = groups.filter((group) =>
     group.items.some((id) => items[id]),
@@ -103,10 +109,6 @@ export function SettingsBrowser({
   useLayoutEffect(() => {
     if (request?.category) results.current?.scrollTo(0, 0)
   }, [request])
-  function clear() {
-    select(filter)
-    search.current?.focus()
-  }
   return (
     <div className="@container/settings h-full bg-editor text-foreground">
       <div className="mx-auto grid h-full max-w-5xl grid-cols-1 grid-rows-[auto_minmax(0,1fr)] gap-x-10 px-4 @lg:px-6 @3xl:grid-cols-[auto_minmax(0,1fr)] @3xl:grid-rows-1 @3xl:px-8">
@@ -121,43 +123,15 @@ export function SettingsBrowser({
               className="max-w-1/2 @3xl:hidden"
             />
           </div>
-          <div className="relative flex items-center">
-            <Search
-              aria-hidden
-              className="pointer-events-none absolute left-2.5 size-icon text-muted-foreground"
-            />
-            <Input
-              ref={search}
-              aria-label="Search settings"
-              placeholder="Search settings"
-              data-tab-focus={visible.has('theme') ? undefined : ''}
-              className="px-8"
-              value={query}
-              onChange={(event) => {
-                setQuery(event.target.value)
-                results.current?.scrollTo(0, 0)
-              }}
-              onKeyDown={(event) => {
-                if (
-                  event.key === 'Escape' &&
-                  query &&
-                  !event.nativeEvent.isComposing
-                ) {
-                  event.stopPropagation()
-                  event.preventDefault()
-                  clear()
-                }
-              }}
-            />
-            {query && (
-              <IconButton
-                icon={X}
-                label="Clear settings search"
-                className="absolute right-1.5"
-                onClick={clear}
-              />
-            )}
-          </div>
+          <SettingsSearch
+            subject="settings"
+            tabFocus={!visible.has('theme')}
+            value={query}
+            onChange={(value) => {
+              setQuery(value)
+              results.current?.scrollTo(0, 0)
+            }}
+          />
           <nav
             aria-label="Settings categories"
             className="hidden min-h-0 flex-col gap-1 overflow-y-auto @3xl:flex"
@@ -210,6 +184,7 @@ export function SettingsBrowser({
               >
                 {group.name}
               </h2>
+              {group.id === 'harnesses' && harnessInfo}
               <div className="grid min-w-0 divide-y divide-hairline">
                 {group.items.map(
                   (id) =>

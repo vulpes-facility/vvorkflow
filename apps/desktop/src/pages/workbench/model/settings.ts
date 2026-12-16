@@ -3,7 +3,7 @@ export type ColorTheme = 'system' | 'light' | 'dark'
 
 /** A new request can reveal a category in the existing Settings tab. */
 export interface SettingsRequest {
-  category?: 'engine'
+  category?: 'engine' | 'harnesses'
 }
 
 /** The settings of the app (`docs/architecture.md`, "Tools", "Settings"). */
@@ -11,7 +11,7 @@ export interface Settings {
   worktreeRoot?: string | null
   approvedWorktrees?: { engine: string | null; project: string; path: string }[]
   associations?: Record<string, string>
-  agentCommands?: Record<string, { program: string; args: string[] }>
+  agentCommands?: Record<string, { program: string; args: string | string[] }>
   hotkeys?: Record<string, string>
   stopEngineWhenIdle?: boolean
   colorTheme: ColorTheme

@@ -119,6 +119,16 @@ impl Endpoint {
         &self.name
     }
 
+    pub(crate) fn version(&self) -> Option<semver::Version> {
+        semver::Version::parse(self.name.strip_prefix("engine-")?).ok()
+    }
+
+    pub(crate) fn earlier_than(&self, other: &Endpoint) -> bool {
+        self.name == UNVERSIONED
+            || matches!((self.version(), other.version()),
+            (Some(a), Some(b)) if a.cmp_precedence(&b).is_lt())
+    }
+
     /// The endpoints of the engines of the other versions in the folder: each
     /// one with a socket on Unix, or a pipe file on Windows, in name order.
     /// An engine that stopped can leave its socket, so a caller connects to
@@ -247,7 +257,7 @@ impl Endpoint {
 
     /// Opens the file `name` in the folder, and locks it. Returns `None` when
     /// another holder has the lock.
-    fn try_lock(&self, name: &str) -> Result<Option<File>, String> {
+    pub(crate) fn try_lock(&self, name: &str) -> Result<Option<File>, String> {
         let path = self.check().map_err(|error| error.to_string())?.join(name);
         let file = File::options()
             .create(true)

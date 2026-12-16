@@ -8,8 +8,14 @@ import { Button } from '@/shared/ui'
 import { ChoiceButton } from '../command-palette/command-palette'
 import type { Platform } from '@/shared/lib'
 import { LanguageSettings } from './languages'
-import { KeyboardSettings } from './keyboard-settings'
-import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { HotkeySettings } from './hotkey-settings'
+import { HarnessSettings } from './harness-settings'
+import {
+  harnessKey,
+  harnessNames,
+  type HarnessSource,
+} from '../../model/harnesses'
+import { skipToken, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useId, useState } from 'react'
 import {
   DEFAULT_SETTINGS,
@@ -84,6 +90,7 @@ export function SettingsView({
   platform,
   source,
   request,
+  harnesses,
   engines,
   engineVersion,
   profiles = [],
@@ -94,6 +101,7 @@ export function SettingsView({
   platform: Platform
   source: SettingsSource
   request?: SettingsRequest
+  harnesses?: HarnessSource
   engines?: EngineSource
   engineVersion?: string
   profiles?: string[]
@@ -107,6 +115,50 @@ export function SettingsView({
   // later, and a control would show the old value in between.
   const [changed, setChanged] = useState<Settings>()
   const settings = changed ?? read ?? DEFAULT_SETTINGS
+  const programs = useQuery({
+    queryKey: ['agent-programs', harnesses?.engine],
+    queryFn: harnesses?.list ?? skipToken,
+    retry: false,
+  })
+  function harness(command: string) {
+    if (!harnesses || !read) return
+    const { engine, name } = harnesses
+    const key = harnessKey(engine, command)
+    const value = settings.agentCommands?.[key]
+    const path = programs.data?.find(
+      (program) => program.command === command,
+    )?.path
+    return {
+      label: harnessNames[command],
+      wide: true,
+      hint: name,
+      terms: [
+        'agents executable path command start arguments',
+        command,
+        path,
+        value?.program,
+      ].join(' '),
+      control: (
+        <HarnessSettings
+          key={key}
+          command={command}
+          shell={defaultProfile ?? ''}
+          path={path}
+          value={value}
+          onSave={async (launch) => {
+            const agentCommands = { ...settings.agentCommands }
+            if (launch) agentCommands[key] = launch
+            else delete agentCommands[key]
+            if (!(await change({ ...settings, agentCommands }))) return false
+            queryClient.removeQueries({
+              queryKey: ['agent-usage', engine, command],
+            })
+            return true
+          }}
+        />
+      ),
+    }
+  }
   const [problem, setProblem] = useState<string>()
   const themeId = useId()
   const profileId = useId()
@@ -123,6 +175,7 @@ export function SettingsView({
     setProblem(undefined)
     try {
       await layer.setTerminalProfile(next)
+      return true
     } catch (thrown) {
       setProblem(thrown instanceof Error ? thrown.message : String(thrown))
     }
@@ -172,6 +225,7 @@ export function SettingsView({
       setProblem(thrown instanceof Error ? thrown.message : String(thrown))
       setChanged(undefined)
       await queryClient.invalidateQueries({ queryKey: ['settings'] })
+      return false
     }
   }
 
@@ -202,6 +256,18 @@ export function SettingsView({
     <SettingsBrowser
       problem={problem}
       request={request}
+      harnessInfo={
+        harnesses && (
+          <div className="pt-3 text-xs wrap-anywhere text-muted-foreground">
+            {harnesses.name}
+            {programs.error && (
+              <p role="alert" className="text-destructive">
+                {programs.error.message}
+              </p>
+            )}
+          </div>
+        )
+      }
       items={{
         theme: {
           label: 'Color theme',
@@ -260,18 +326,21 @@ export function SettingsView({
             />
           ),
         },
-        shortcuts: {
-          label: 'Keyboard shortcuts',
-          showHint: true,
+        claude: harness('claude'),
+        codex: harness('codex'),
+        agy: harness('agy'),
+        hotkeys: {
+          label: 'Hotkeys',
+          section: true,
           hint:
-            'Choose a command, then press Ctrl' +
+            'Focus a hotkey field and press Ctrl' +
             (platform === 'macos' ? ' or Command' : '') +
-            ' with a key in the shortcut field.',
-          terms: 'hotkeys bindings keys',
+            ' with a letter, number or comma.',
+          terms: 'keyboard shortcuts bindings keys',
           control: (
-            <KeyboardSettings
+            <HotkeySettings
               platform={platform}
-              changes={settings.hotkeys}
+              changes={settings.hotkeys ?? {}}
               save={(hotkeys) => void change({ ...settings, hotkeys })}
             />
           ),

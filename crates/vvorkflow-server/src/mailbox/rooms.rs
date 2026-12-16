@@ -1,0 +1,265 @@
+//! Membership belongs to a live run. Direct peers exchange only their own runs.
+use super::*;
+use std::collections::{BTreeMap, BTreeSet};
+use vvorkflow_protocol::MailRoom;
+
+const MAX_ROOMS: usize = 16;
+const MAX_DESCRIPTION: usize = 256;
+pub(super) type Rooms = BTreeMap<String, Description>;
+pub(super) type Roster = BTreeMap<String, (Description, BTreeSet<Uuid>)>;
+
+// A revision advances on an edit, never on a join or reconnect. Concurrent
+// edits with the same revision converge by comparing the text byte for byte.
+#[derive(Clone, Default, Serialize, Deserialize, PartialEq, Eq, PartialOrd, Ord)]
+pub(super) struct Description {
+    revision: u64,
+    text: String,
+}
+
+pub(super) fn validate(id: &str) -> Result<(), &'static str> {
+    if !(3..=32).contains(&id.len())
+        || !id
+            .split('-')
+            .all(|part| !part.is_empty() && part.bytes().all(|c| c.is_ascii_alphanumeric()))
+    {
+        return Err(
+            "Use 3–32 ASCII letters or digits, with optional single hyphens between groups.",
+        );
+    }
+    Ok(())
+}
+
+pub(super) fn valid(rooms: &Rooms) -> bool {
+    rooms.len() <= MAX_ROOMS
+        && rooms
+            .iter()
+            .all(|(id, value)| validate(id).is_ok() && value.text.len() <= MAX_DESCRIPTION)
+}
+
+pub(super) fn check_message(key: &str, body: &str) -> Result<(), &'static str> {
+    if key.is_empty()
+        || key.len() > 128
+        || key.contains('\0')
+        || body.trim().is_empty()
+        || body.len() > 4096
+    {
+        return Err("Use a key of 1–128 bytes and a nonblank body of at most 4096 bytes.");
+    }
+    Ok(())
+}
+
+pub(super) struct Broadcast {
+    room: String,
+    digest: [u8; 32],
+    recipients: Vec<Uuid>,
+}
+
+impl Mail {
+    fn room_members(&self, members: &HashMap<Uuid, Member>) -> Roster {
+        let mut rooms = BTreeMap::new();
+        let mut add = |id: Uuid, joined: &Rooms| {
+            for (room, value) in joined {
+                let (latest, ids) = rooms
+                    .entry(room.clone())
+                    .or_insert_with(|| (value.clone(), BTreeSet::new()));
+                if value > latest {
+                    *latest = value.clone();
+                }
+                ids.insert(id);
+            }
+        };
+        for (&id, member) in members {
+            add(id, &member.rooms);
+        }
+        self.peers.each_membership(add);
+        rooms
+    }
+
+    // Compare only visible rooms. A fresh subscription or a newly joined
+    // room starts at the current roster, without replaying previous arrivals.
+    pub(super) fn refresh_rooms(&self, members: &mut HashMap<Uuid, Member>, editor: Option<Uuid>) {
+        if !members
+            .values()
+            .any(|member| member.subscriptions.rooms.is_some())
+        {
+            return;
+        }
+        let current = self.room_members(members);
+        for (&id, member) in members {
+            let Some(mut seen) = member.subscriptions.rooms.take() else {
+                continue;
+            };
+            seen.retain(|name, _| member.rooms.contains_key(name));
+            for name in member.rooms.keys().cloned().collect::<Vec<_>>() {
+                let Some((description, ids)) = current.get(&name) else {
+                    continue;
+                };
+                if let Some((previous, before)) = seen.get(&name) {
+                    for joined in ids.difference(before) {
+                        member.change(Some(&name), "room.join", Some(*joined));
+                    }
+                    for left in before.difference(ids) {
+                        member.change(Some(&name), "room.leave", Some(*left));
+                    }
+                    if previous.text != description.text && editor != Some(id) {
+                        member.change(Some(&name), "room.describe", None);
+                    }
+                }
+                seen.insert(name, (description.clone(), ids.clone()));
+            }
+            member.subscriptions.rooms = Some(seen);
+        }
+    }
+
+    pub(super) fn directory(&self, members: &HashMap<Uuid, Member>) -> Vec<MailRoom> {
+        self.room_members(members)
+            .into_iter()
+            .map(|(id, (value, ids))| MailRoom {
+                id,
+                description: value.text,
+                members: ids.into_iter().map(|id| id.to_string()).collect(),
+            })
+            .collect()
+    }
+
+    // Carry an edit forward while at least one local participant remains.
+    // Never join a run in response to a peer's announcement.
+    pub(super) fn merge_descriptions(&self, remote: &Rooms) {
+        let mut changed = false;
+        let mut members = self.members();
+        for member in members.values_mut() {
+            for (name, value) in &mut member.rooms {
+                if let Some(new) = remote.get(name)
+                    && new > value
+                {
+                    *value = new.clone();
+                    changed = true;
+                }
+            }
+        }
+        self.refresh_subscriptions(&mut members, None);
+        if changed {
+            self.peers.changed();
+        }
+    }
+
+    pub(super) fn change_room(
+        &self,
+        members: &mut HashMap<Uuid, Member>,
+        id: Uuid,
+        room: String,
+        description: Option<String>,
+        edit: bool,
+    ) -> Result<Value, &'static str> {
+        validate(&room)?;
+        let mine = &members[&id].rooms;
+        if edit && !mine.contains_key(&room) {
+            return Err("Join this room before changing its description.");
+        }
+        if !mine.contains_key(&room) && mine.len() >= MAX_ROOMS {
+            return Err("Leave a room first. A run can join up to 16 rooms.");
+        }
+        let text = description.unwrap_or_default();
+        if text.len() > MAX_DESCRIPTION {
+            return Err("Use a room description of up to 256 UTF-8 bytes.");
+        }
+        let existing = self.room_members(members).remove(&room);
+        let create = existing.is_none();
+        let mut value = existing.map(|(value, _)| value).unwrap_or_default();
+        if (edit || create) && text != value.text {
+            value.revision = value
+                .revision
+                .checked_add(1)
+                .ok_or("Room revision exhausted.")?;
+            value.text = text;
+        }
+        let mut changed = false;
+        for (&run, member) in members.iter_mut() {
+            if (id == run || member.rooms.contains_key(&room))
+                && member.rooms.get(&room) != Some(&value)
+            {
+                member.rooms.insert(room.clone(), value.clone());
+                changed = true;
+            }
+        }
+        if changed {
+            self.refresh_subscriptions(members, edit.then_some(id));
+            self.peers.changed();
+            self.activity.changed();
+        }
+        Ok(json!({"room":room,"description":value.text}))
+    }
+
+    pub(super) fn broadcast(
+        &self,
+        members: &mut HashMap<Uuid, Member>,
+        id: Uuid,
+        room: String,
+        key: String,
+        body: String,
+    ) -> Result<Answer, &'static str> {
+        validate(&room)?;
+        check_message(&key, &body)?;
+        let sender = &members[&id];
+        if !sender.rooms.contains_key(&room) {
+            return Err("Join this room before broadcasting.");
+        }
+        let digest = Sha256::digest(body.as_bytes()).into();
+        let recipients = if let Some(batch) = sender.broadcasts.get(&key) {
+            if batch.room != room || batch.digest != digest {
+                return Err("This key already names a different broadcast.");
+            }
+            batch.recipients.clone()
+        } else {
+            if sender.sent.contains_key(&key) {
+                return Err("This key already names a direct message.");
+            }
+            let (_, mut ids) = self.room_members(members).remove(&room).unwrap();
+            ids.remove(&id);
+            if ids.is_empty() {
+                return Err("No other members in this room.");
+            }
+            if sender.sent.len() + ids.len() > MAX_SENT
+                || sender
+                    .broadcasts
+                    .values()
+                    .map(|batch| batch.recipients.len())
+                    .sum::<usize>()
+                    + ids.len()
+                    > MAX_SENT
+            {
+                return Err("This run has reached its message limit.");
+            }
+            let recipients: Vec<_> = ids.into_iter().collect();
+            members.get_mut(&id).unwrap().broadcasts.insert(
+                key.clone(),
+                Broadcast {
+                    room: room.clone(),
+                    digest,
+                    recipients: recipients.clone(),
+                },
+            );
+            recipients
+        };
+        // Reserve a separate, unreachable key per recipient. Reuse the direct
+        // delivery path, including duplicate receipts and the lost-link retry.
+        let deliveries = recipients
+            .into_iter()
+            .map(|to| {
+                let child = format!("\0{to}{key}");
+                (
+                    to,
+                    self.send(
+                        members,
+                        id,
+                        Target::Agent(to),
+                        child,
+                        body.clone(),
+                        Some(&room),
+                    ),
+                )
+            })
+            .collect();
+        Ok(Answer::Broadcast(deliveries))
+    }
+}

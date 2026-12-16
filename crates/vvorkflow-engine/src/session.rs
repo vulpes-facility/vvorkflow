@@ -22,7 +22,7 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 use portable_pty::{CommandBuilder, MasterPty, PtySize, native_pty_system};
-use vvorkflow_protocol::{EngineError, ErrorCode, TerminalProfile};
+use vvorkflow_protocol::{EngineError, ErrorCode, TerminalPixels, TerminalProfile};
 
 use crate::terminal::{COLUMNS, ROWS, Terminal};
 
@@ -126,8 +126,7 @@ pub struct Session {
     input: Arc<Input>,
     master: Mutex<Option<Box<dyn MasterPty + Send>>>,
     stop: port::Stop,
-    /// The shell, which gets the signals of a kill.
-    #[cfg(unix)]
+    /// The shell that owns the PTY or ConPTY.
     process: Option<u32>,
     #[cfg(windows)]
     killer: Mutex<Box<dyn portable_pty::ChildKiller + Send + Sync>>,
@@ -170,6 +169,11 @@ impl Session {
     /// Prove that a mailbox registration came from this shell.
     pub fn admits_mailbox(&self, key: uuid::Uuid) -> bool {
         self.mailbox_key == key && !lock(&self.state).ended
+    }
+
+    /// Match an OS session leader or one of the processes on a Windows console.
+    pub fn has_shell_in(&self, processes: &[u32]) -> bool {
+        self.process.is_some_and(|pid| processes.contains(&pid))
     }
 
     pub fn id(&self) -> &str {
@@ -375,18 +379,24 @@ impl Session {
 
     /// Changes the size of the pseudo-terminal and of the state, and tells
     /// each attached client before the output that follows.
-    pub fn resize(&self, columns: u16, rows: u16) -> Result<(), EngineError> {
+    pub fn resize(
+        &self,
+        columns: u16,
+        rows: u16,
+        pixels: Option<TerminalPixels>,
+    ) -> Result<(), EngineError> {
         check_size(columns, rows)?;
         let mut state = lock(&self.state);
         if state.ended {
             return Err(self.gone());
         }
         if let Some(master) = lock(&self.master).as_ref() {
+            let pixels = pixels.unwrap_or_default();
             let _ = master.resize(PtySize {
                 rows,
                 cols: columns,
-                pixel_width: 0,
-                pixel_height: 0,
+                pixel_width: pixels.width,
+                pixel_height: pixels.height,
             });
         }
         state.terminal.resize(columns, rows);
@@ -491,7 +501,7 @@ impl Session {
 
     /// Whether the shell ended: a client that got [`Delivery::Ended`] sees it,
     /// because both change under one lock.
-    fn has_ended(&self) -> bool {
+    pub fn has_ended(&self) -> bool {
         lock(&self.state).ended
     }
 
@@ -521,6 +531,7 @@ impl Session {
 /// The sessions of one engine, in the order of their start.
 #[derive(Default)]
 pub struct Sessions {
+    cli_dir: std::sync::OnceLock<std::path::PathBuf>,
     list: Mutex<Vec<Arc<Session>>>,
     changed: Condvar,
     on_empty: Mutex<Option<Waker>>,
@@ -542,6 +553,20 @@ fn new_id(counter: u64) -> String {
 }
 
 impl Sessions {
+    /// Look up a caller without reading the screens or titles of other shells.
+    pub fn shells_in(&self, processes: &[u32]) -> Vec<String> {
+        lock(&self.list)
+            .iter()
+            .filter(|s| s.has_shell_in(processes) && !s.has_ended())
+            .map(|s| s.id.clone())
+            .collect()
+    }
+
+    /// Only workspace shells see the running server's private CLI directory.
+    pub fn set_cli_dir(&self, dir: &Path) {
+        let _ = self.cli_dir.set(dir.to_owned());
+    }
+
     /// Wake the engine when the last shell has ended, even without a client.
     pub fn on_empty(&self, wake: Waker) {
         *lock(&self.on_empty) = Some(wake);
@@ -639,17 +664,6 @@ impl Sessions {
         let program = &profile.program;
         let mut command = CommandBuilder::new(program);
         command.args(&profile.arguments);
-        // A GUI engine may have found Codex outside PATH. Its hooks also
-        // need the same installation for "codex queue".
-        if let Some(codex) = profile.name.strip_prefix(crate::profiles::MAIL_PREFIX)
-            && let Some(dir) = Path::new(codex).parent()
-        {
-            let path = command.get_env("PATH").unwrap_or_default();
-            let dirs = std::iter::once(dir.to_owned()).chain(std::env::split_paths(path));
-            if let Ok(path) = std::env::join_paths(dirs) {
-                command.env("PATH", path);
-            }
-        }
         // cmd.exe can fall back to the Windows directory for a verbatim
         // path. Use its DOS spelling when both names address the same folder.
         #[cfg(windows)]
@@ -667,11 +681,20 @@ impl Sessions {
         if workspace.is_some()
             && let Ok(cli) = std::env::current_exe()
         {
+            if let Some(dir) = self.cli_dir.get() {
+                let inherited = command
+                    .get_env("PATH")
+                    .into_iter()
+                    .flat_map(std::env::split_paths);
+                if let Ok(path) =
+                    std::env::join_paths(std::iter::once(dir.clone()).chain(inherited))
+                {
+                    command.env("PATH", path);
+                }
+            }
             command.env("VVORKFLOW_CLI", cli);
             command.env("VVORKFLOW_SESSION", &id);
             command.env("VVORKFLOW_MAILBOX_KEY", mailbox_key.to_string());
-            // Updated plugins must leave terminals from older engines on queue delivery.
-            command.env("VVORKFLOW_CODEX_TURN", "1");
         }
         if let Some((name, value)) = crate::locale::shell_locale() {
             command.env(name, value);
@@ -710,7 +733,6 @@ impl Sessions {
                 queue: Mutex::new((VecDeque::new(), false)),
                 ready: Condvar::new(),
             }),
-            #[cfg(unix)]
             process: child.process_id(),
             #[cfg(windows)]
             killer: Mutex::new(child.clone_killer()),
@@ -799,6 +821,36 @@ impl Sessions {
             session.force();
         }
     }
+}
+
+#[cfg(all(test, unix))]
+#[test]
+fn a_client_can_set_the_pixel_extent_without_changing_the_grid() {
+    let root = tempfile::tempdir().unwrap();
+    let sessions = Arc::new(Sessions::default());
+    let profile = TerminalProfile {
+        name: "cat".into(),
+        program: "/bin/cat".into(),
+        arguments: vec![],
+        default: false,
+    };
+    let info = sessions
+        .create(root.path(), 80, 24, &profile, None)
+        .unwrap();
+    let session = sessions.get(&info.id).unwrap();
+    let size = || lock(&session.master).as_ref().unwrap().get_size().unwrap();
+    let pixels = TerminalPixels {
+        width: 640,
+        height: 384,
+    };
+    session.resize(80, 24, Some(pixels)).unwrap();
+    let measured = size();
+    assert_eq!((measured.cols, measured.rows), (80, 24));
+    assert_eq!((measured.pixel_width, measured.pixel_height), (640, 384));
+    session.resize(90, 25, None).unwrap();
+    let legacy = size();
+    assert_eq!((legacy.pixel_width, legacy.pixel_height), (0, 0));
+    sessions.end_all();
 }
 
 /// Waits for the end of the shell, and tells how it ended.

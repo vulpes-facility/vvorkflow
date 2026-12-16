@@ -6,9 +6,9 @@ const inventory = z.object({
   plugins: z.array(
     z.object({
       command: z.enum(['claude', 'codex', 'agy']),
-      installed: z.string().nullable(),
-      bundled: z.string(),
-      canInstall: z.boolean(),
+      installed: z.boolean(),
+      version: z.string().nullable(),
+      legacy: z.boolean(),
       conflict: z.boolean(),
     }),
   ),

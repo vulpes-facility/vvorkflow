@@ -6,8 +6,15 @@ use vvorkflow_protocol::{MailMessage, MailSnapshot};
 
 const LIMIT: usize = 256;
 
+pub(super) fn now_ms() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_millis() as u64
+}
+
 pub(super) struct Activity {
-    recent: Mutex<VecDeque<(String, MailMessage)>>,
+    recent: Mutex<VecDeque<(String, Option<String>, MailMessage)>>,
     changes: watch::Sender<()>,
 }
 
@@ -20,10 +27,21 @@ impl Default for Activity {
     }
 }
 
-pub(super) fn local(id: Uuid, agent: Agent) -> MailRun {
+pub(super) fn label(workspace: &str) -> String {
+    std::path::Path::new(workspace)
+        .file_name()
+        .and_then(|name| name.to_str())
+        .unwrap_or_default()
+        .chars()
+        .take(128)
+        .collect()
+}
+
+pub(super) fn local(id: Uuid, member: &Member) -> MailRun {
     MailRun {
         id: id.to_string(),
-        agent,
+        agent: member.agent,
+        workspace: Some(label(&member.workspace)),
         remote: None,
     }
 }
@@ -33,23 +51,30 @@ impl Activity {
         self.changes.send_replace(());
     }
 
-    pub(super) fn record(&self, workspace: &str, from: MailRun, to: MailRun, letter: &Letter) {
+    pub(super) fn record(
+        &self,
+        workspace: &str,
+        other: Option<&str>,
+        from: MailRun,
+        to: MailRun,
+        letter: &Letter,
+    ) {
         let mut recent = self.recent.lock().unwrap_or_else(|p| p.into_inner());
         if recent.len() == LIMIT {
             recent.pop_back();
         }
         recent.push_front((
             workspace.to_owned(),
+            other.filter(|name| *name != workspace).map(str::to_owned),
             MailMessage {
+                room: letter.room.clone(),
+                broadcast: letter.broadcast.then_some(true),
                 id: letter.id.to_string(),
                 from,
                 to,
                 body: letter.body.clone(),
                 reply_to: letter.reply_to.map(|id| id.to_string()),
-                time_ms: SystemTime::now()
-                    .duration_since(UNIX_EPOCH)
-                    .unwrap_or_default()
-                    .as_millis() as u64,
+                time_ms: now_ms(),
             },
         ));
         self.changed();
@@ -63,11 +88,7 @@ impl Mail {
 
     pub(crate) fn snapshot(&self, workspace: &str) -> MailSnapshot {
         let members = self.members();
-        let mut runs: Vec<_> = members
-            .iter()
-            .filter(|(_, m)| m.workspace == workspace)
-            .map(|(&id, m)| local(id, m.agent))
-            .collect();
+        let mut runs: Vec<_> = members.iter().map(|(&id, m)| local(id, m)).collect();
         runs.extend(self.peers.visible_runs());
         runs.sort_by(|a, b| (a.remote.is_some(), &a.id).cmp(&(b.remote.is_some(), &b.id)));
         let messages = self
@@ -76,9 +97,14 @@ impl Mail {
             .lock()
             .unwrap_or_else(|p| p.into_inner())
             .iter()
-            .filter(|(key, _)| key == workspace)
-            .map(|(_, letter)| letter.clone())
+            .filter(|(key, other, _)| key == workspace || other.as_deref() == Some(workspace))
+            .map(|(_, _, letter)| letter.clone())
             .collect();
-        MailSnapshot { runs, messages }
+        MailSnapshot {
+            machine: self.peers.machine.clone(),
+            rooms: Some(self.directory(&members)),
+            runs,
+            messages,
+        }
     }
 }

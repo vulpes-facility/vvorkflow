@@ -197,7 +197,7 @@ export const NewProjectErrorReflow320: Story = {
  */
 export const Engines: Story = {
   render: function Render(args) {
-    const [engines] = useState(() => sampleEngines())
+    const [engines] = useState(() => args.engines ?? sampleEngines())
     const [settings] = useState(() => sampleSettings())
     return (
       <SampleWorkbench
@@ -215,6 +215,23 @@ export const Engines: Story = {
 export const EnginesLight: Story = {
   render: Engines.render,
   globals: { colorScheme: 'light' },
+}
+
+/** A background connection that needs permission to read its credential. */
+export const EnginesLocked: Story = {
+  render: Engines.render,
+  args: {
+    engines: sampleEngines({
+      ...sampleEngineList,
+      unavailableCredentials: ['1'],
+    }),
+  },
+}
+
+/** The previous engine still owns the saved address. */
+export const EnginesWaiting: Story = {
+  render: Engines.render,
+  args: { engines: sampleEngines(sampleEngineList, 'waiting') },
 }
 
 /** Start an outgoing pairing without switching the workbench. */
@@ -377,23 +394,23 @@ export const Agents: Story = {
         plugins: [
           {
             command: 'claude',
-            installed: null,
-            bundled: '1.1.3',
-            canInstall: true,
+            installed: false,
+            version: null,
+            legacy: false,
             conflict: false,
           },
           {
             command: 'codex',
-            installed: null,
-            bundled: '1.2.1',
-            canInstall: true,
+            installed: true,
+            version: '1.2.1',
+            legacy: false,
             conflict: false,
           },
           {
             command: 'agy',
-            installed: '1.1.3',
-            bundled: '1.1.3',
-            canInstall: false,
+            installed: true,
+            version: '1.1.3',
+            legacy: false,
             conflict: false,
           },
         ],
@@ -406,7 +423,6 @@ export const Agents: Story = {
       {
         command: 'codex',
         path: '/Users/dev/.local/bin/codex',
-        mailProfile: 'codex-mail-fixture',
       },
       { command: 'agy', path: null },
     ],
@@ -416,6 +432,9 @@ export const AgentsLight: Story = {
   ...Agents,
   globals: { colorScheme: 'light' },
 }
+export const SettingsHarnesses: Story = { ...Agents }
+export const SettingsHarnessesLight: Story = { ...AgentsLight }
+export const SettingsHarnessesReflow320: Story = { ...AgentsLight }
 export const AgentsUsage: Story = {
   ...Agents,
   args: {
@@ -425,6 +444,43 @@ export const AgentsUsage: Story = {
       { command: 'codex', path: '/Users/dev/.local/bin/codex' },
       { command: 'agy', path: '/Users/dev/.local/bin/agy' },
     ],
+  },
+}
+export const AgentsPlugins: Story = {
+  ...AgentsUsage,
+  args: {
+    ...AgentsUsage.args,
+    agentHome: {
+      list: async () => ({
+        files: [],
+        plugins: [
+          {
+            command: 'claude',
+            installed: true,
+            version: '1.1.0',
+            legacy: true,
+            conflict: false,
+          },
+          {
+            command: 'codex',
+            installed: !!window.terminalInput?.some((line) =>
+              line.startsWith('codex plugin marketplace add '),
+            ),
+            version: null,
+            legacy: false,
+            conflict: false,
+          },
+          {
+            command: 'agy',
+            installed: false,
+            version: null,
+            legacy: false,
+            conflict: false,
+          },
+        ],
+      }),
+      read: async () => '',
+    },
   },
 }
 export const Mail: Story = {
@@ -479,6 +535,16 @@ export const SettingsLayers: Story = {
 
 /** Theme selection with a compact category picker. */
 export const SettingsReflow320: Story = { ...SettingsTab }
+
+/** The Hotkeys table with assigned and unassigned commands. */
+export const SettingsHotkeys: Story = { ...SettingsTab }
+
+/** Windows key names in the narrow Settings tab. */
+export const SettingsHotkeysReflow320: Story = {
+  ...SettingsTab,
+  args: { ...SettingsTab.args, platform: 'windows' },
+  globals: { colorScheme: 'light' },
+}
 
 /** The same tab in the light theme. */
 export const SettingsTabLight: Story = {

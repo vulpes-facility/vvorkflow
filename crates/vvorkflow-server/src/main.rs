@@ -15,35 +15,27 @@ use vvorkflow_engine::{Engine, projects_root_from_env};
 use vvorkflow_server::{Device, DirectListener, Endpoint, Limits, Remote, serve_configured};
 
 fn main() -> ExitCode {
-    let status = match run() {
+    match run() {
         Ok(()) => ExitCode::SUCCESS,
         Err(message) => {
             // Stderr can be a closed pipe; the process stops in any case.
             let _ = writeln!(std::io::stderr(), "{message}");
             ExitCode::FAILURE
         }
-    };
-    // Terminals close at exit. Show the result once before waiting for Enter.
-    if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("--mail-plugin")) {
-        println!("Press Enter to close this terminal.");
-        let _ = std::io::stdin().read_line(&mut String::new());
     }
-    status
 }
 
 fn run() -> Result<(), String> {
-    let mut args = std::env::args_os().skip(1);
-    let command = args.next();
+    let mut args = std::env::args_os();
+    let is_vv = args.next().is_some_and(|path| {
+        std::path::Path::new(&path)
+            .file_stem()
+            .is_some_and(|stem| stem.eq_ignore_ascii_case(std::ffi::OsStr::new("vv")))
+    });
+    let command = args.next().or_else(|| is_vv.then(|| "help".into()));
     if command.as_deref() == Some(std::ffi::OsStr::new("--version")) {
         println!("vvorkflow-server {}", vvorkflow_server::ENGINE_VERSION);
         return Ok(());
-    }
-    if command.as_deref() == Some(std::ffi::OsStr::new("--mail-plugin")) {
-        let agent = args
-            .next()
-            .and_then(|s| s.into_string().ok())
-            .ok_or("Missing agent.")?;
-        return vvorkflow_server::agent_tools::install(&agent);
     }
     if command.as_deref() == Some(std::ffi::OsStr::new("usage")) {
         return tokio::runtime::Builder::new_current_thread()
@@ -52,12 +44,16 @@ fn run() -> Result<(), String> {
             .map_err(|e| e.to_string())?
             .block_on(vvorkflow_server::status_line(args.collect()));
     }
-    if command.as_deref() == Some(std::ffi::OsStr::new("msg")) {
+    if let Some(
+        group @ ("agent" | "dm" | "room" | "event" | "--session" | "inbox" | "ack" | "help"
+        | "--help" | "-h"),
+    ) = command.as_deref().and_then(|arg| arg.to_str())
+    {
         return tokio::runtime::Builder::new_current_thread()
             .enable_all()
             .build()
             .map_err(|e| e.to_string())?
-            .block_on(vvorkflow_server::cli(args.collect()));
+            .block_on(vvorkflow_server::cli(group, args.collect()));
     }
     if command.as_deref() == Some(std::ffi::OsStr::new("device")) {
         let device = Device::load()?;
@@ -66,10 +62,15 @@ fn run() -> Result<(), String> {
         println!("Trust file: {}", Device::trust_path()?.display());
         return Ok(());
     }
+    if is_vv {
+        return Err("Unknown command. Use vv help.".into());
+    }
     let settings = if command.as_deref() == Some(std::ffi::OsStr::new("--app-settings")) {
         Some(std::path::PathBuf::from(
             args.next().ok_or("Missing app settings path.")?,
         ))
+    } else if command.is_some() {
+        return Err("Unknown server command.".into());
     } else {
         None
     };

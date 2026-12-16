@@ -54,9 +54,9 @@ export interface EditorTabParams {
   url?: string
   /** The terminal session of a terminal panel. */
   sessionId?: string
-  /** The worktree of a file or a diff panel, as the engine opened it. */
+  /** The worktree of a project file. A local user instruction has none. */
   worktree?: string
-  /** The path of a file or a diff panel, relative to its worktree. */
+  /** The relative project path or a label from the user instruction inventory. */
   path?: string
   comparison?: string
   language?: string

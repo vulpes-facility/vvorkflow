@@ -90,10 +90,11 @@ struct Id {
 
 /// The things that one connection shares with the engine.
 pub(crate) struct Shared {
+    pub(crate) endpoint: crate::Endpoint,
+    pub(crate) profile: Option<Arc<crate::access::Profile>>,
     pub(crate) access: crate::access::Sender,
     // An endpoint probe during startup must not trigger an immediate stop.
     pub(crate) greeted: AtomicBool,
-    pub(crate) runtime: std::path::PathBuf,
     pub(crate) mail: Arc<crate::mailbox::Mail>,
     pub(crate) usage: Arc<crate::agent_tools::usage::Usage>,
     pub(crate) engine: Arc<Engine>,
@@ -112,6 +113,7 @@ impl Drop for Shared {
 /// The sessions that one connection attached to, and the signal that one of
 /// them, or a watched worktree, has something for it.
 struct Attached {
+    router: Option<crate::router::SessionRouter>,
     client: ClientId,
     /// The device fingerprint, or one shared scope for legacy token clients.
     remote: Option<[u8; 32]>,
@@ -183,6 +185,9 @@ impl Attached {
             attached
         });
         drop(sessions);
+        if let Some(router) = &self.router {
+            router.take(&mut messages);
+        }
         for change in self.engine.take_changes(self.client) {
             messages.push(event(Event::WorktreeChanged(WorktreeChanged {
                 worktree: change.worktree,
@@ -283,6 +288,7 @@ where
         .max_message_size(Some(MAX_MESSAGE))
         .max_frame_size(Some(MAX_MESSAGE));
     let mut access = false;
+    let mut workbench = matches!(origin, Origin::Direct(..)) && shared.profile.is_some();
     let mut mailbox = false;
     let mut peer = None;
     // A remote client shows its token in the handshake, before any message.
@@ -290,7 +296,7 @@ where
         clippy::result_large_err,
         reason = "the handshake callback of tungstenite has this error type"
     )]
-    let admit = |request: &HandshakeRequest, response: HandshakeResponse| match &origin {
+    let admit = |request: &HandshakeRequest, mut response: HandshakeResponse| match &origin {
         // This path authenticates both engines with the mail key before
         // exchanging any data. It cannot reach app or local CLI requests.
         Origin::Remote(token) if request.uri().path() == crate::mailbox::peers::PATH => {
@@ -329,6 +335,17 @@ where
             mailbox = true;
             Ok(response)
         }
+        Origin::Local => {
+            workbench = request.uri().path() == crate::router::WORKBENCH;
+            let scope = shared
+                .profile
+                .as_ref()
+                .map_or(crate::router::STANDALONE, |profile| profile.key.as_str());
+            if let Ok(key) = scope.parse() {
+                response.headers_mut().insert(crate::router::PROFILE, key);
+            }
+            Ok(response)
+        }
         _ => Ok(response),
     };
     let handshake = tokio_tungstenite::accept_hdr_async_with_config(stream, admit, Some(config));
@@ -364,7 +381,19 @@ where
     }
     let (sink, mut source) = socket.split();
     let (send, outbox) = mpsc::channel::<Message>(64);
+    let wake = Arc::new(Notify::new());
+    let router = (workbench && shared.profile.as_ref().is_none_or(|p| p.active())).then(|| {
+        crate::router::SessionRouter::new(
+            shared.endpoint.clone(),
+            crate::router::Scope {
+                profile: shared.profile.as_ref().map(|p| p.key.clone()),
+                remote: !matches!(origin, Origin::Local),
+            },
+            wake.clone(),
+        )
+    });
     let attached = Arc::new(Attached {
+        router,
         client: NEXT_CLIENT.fetch_add(1, Ordering::Relaxed),
         remote: match &origin {
             Origin::Local => None,
@@ -377,7 +406,7 @@ where
         },
         engine: Arc::clone(&shared.engine),
         sessions: Mutex::default(),
-        wake: Arc::new(Notify::new()),
+        wake,
     });
     let mut writer = tokio::spawn(write(sink, outbox, Arc::clone(&attached), progress));
     let mut requests = JoinSet::new();
@@ -491,6 +520,22 @@ async fn read<S>(
             .await;
             continue;
         }
+        let target = match &request {
+            Request::AttachSession(r) | Request::DetachSession(r) | Request::KillSession(r) => {
+                Some(&r.session)
+            }
+            Request::ResizeSession(r) => Some(&r.session),
+            Request::WriteSession(r) => Some(&r.session),
+            _ => None,
+        };
+        if greeted.load(Ordering::Acquire)
+            && let Some(router) = &attached.router
+            && let Some(target) = target
+            && shared.engine.sessions().get(target).is_err()
+            && router.forward(target, &request, send, id).await
+        {
+            continue;
+        }
         match request {
             Request::Hello(hello) => match shared.engine.hello(hello) {
                 Ok(mut welcome) => {
@@ -534,17 +579,32 @@ async fn read<S>(
                 )
                 .await;
             }
+            _ if target.is_none()
+                && !matches!(request, Request::ListSessions(_))
+                && shared.profile.as_ref().is_some_and(|p| !p.active()) =>
+            {
+                answer(
+                    send,
+                    id,
+                    Err(refusal(
+                        ErrorCode::FailedPrecondition,
+                        crate::access::SECONDARY.into(),
+                    )),
+                )
+                .await;
+            }
             Request::ReadMail(view) => {
                 mail.borrow_and_update();
                 watching_mail = true;
                 let snapshot = shared.mail.snapshot(&view.workspace);
                 answer(send, id, Ok(Response::Mail(snapshot))).await;
             }
-            Request::ListSessions(list) if list.watch_ends == Some(true) => {
+            Request::ListSessions(list) => {
                 // Register before returning each id. A shell that already
                 // ended belongs neither in the answer nor in a new watch.
+                let watch = list.watch_ends == Some(true);
                 let mut live = shared.engine.list_sessions(list);
-                {
+                if watch {
                     let mut watched = attached.sessions();
                     live.retain(|info| {
                         let Ok(session) = shared.engine.sessions().get(&info.id) else {
@@ -556,6 +616,9 @@ async fn read<S>(
                         watched.insert(info.id.clone(), session);
                         true
                     });
+                }
+                if let Some(router) = &attached.router {
+                    live = router.list_sessions(live).await;
                 }
                 answer(send, id, Ok(Response::Sessions(live))).await;
             }
@@ -621,7 +684,7 @@ async fn read<S>(
                     .engine
                     .sessions()
                     .get(&resize.session)
-                    .and_then(|session| session.resize(resize.columns, resize.rows))
+                    .and_then(|session| session.resize(resize.columns, resize.rows, resize.pixels))
                     .map(|()| Response::Done(Done {}));
                 answer(send, id, value).await;
             }
@@ -765,7 +828,15 @@ async fn write<S>(
 }
 
 async fn answer(send: &mpsc::Sender<Message>, id: u64, value: Result<Response, EngineError>) {
-    let message: ServerMessage = match value {
+    reply(send, id, value).await;
+}
+
+pub(crate) async fn reply<T: serde::Serialize>(
+    send: &mpsc::Sender<Message>,
+    id: u64,
+    value: Result<T, EngineError>,
+) {
+    let message = match value {
         Ok(result) => ServerMessage::Result { id, result },
         Err(error) => ServerMessage::Error { id, error },
     };

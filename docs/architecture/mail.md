@@ -5,75 +5,82 @@
 ## Workspace mail
 
 The [shared skill](../../plugins/vvorkflow-mail/skills/vvorkflow-mail/SKILL.md) describes the commands, their results and how to send, read and acknowledge mail.\
-The hooks or the launcher register the run and set up notices.\
+The plugin hooks register the run and set up notices.\
 The CLI and engine handle delivery, duplicate detection and the state of each inbox.\
 See the [README](../../README.md#install-the-workspace-mail-plugin) for installation and updates.
 
-1. A workspace terminal gets the path of the server binary in `VVORKFLOW_CLI`, its session ID and a private registration key.
-   An installed plugin or the explicit `msg run` launcher registers a program.
+1. The server puts a private directory with `vv` on the PATH of new workspace shells.
+   It links the server executable on Unix and Windows, with a copy if the Windows hard link fails.
+   A workspace terminal also gets the server path in `VVORKFLOW_CLI`.
+   The engine also publishes the executable path in the user's `vvorkflow/mail-cli` file for hooks without that variable.
    The CLI connects through `/mailbox/v1` on the same user's local endpoint on the engine host.
-   This path has a separate, versioned protocol.
    A connection through the remote TCP listener cannot use it.
-2. The engine MUST check the terminal key and take the workspace from the live terminal.
-   Each run gets a new public UUID and a separate private credential.
-   For `msg run`, the engine keeps the credential and adapter files in a temporary folder under the private runtime folder.
-   All programs run as the same OS user.
-   Workspace routing does not isolate hostile processes of that user.
-3. The registration connection owns the mailbox.
-   The engine MUST discard its address, pending messages, receipts and temporary files when the launcher disconnects or its terminal ends.
+2. The CLI captures its Unix session leader or Windows console processes before it starts the registration owner.
+   The engine matches that information to a live terminal's shell process.
+   Several agents can share a terminal, and terminals in the same folder have independent lifetimes.
+   When a detached hook has no matching console, the engine matches the canonical working directory to the deepest enclosing start folder of a live workspace terminal.
+   The caller MAY select a matching live terminal with `agent register --terminal <id>`.
+   A later registration can narrow the candidates to one terminal. It MUST NOT transfer a bound conversation to a different terminal.
+   If multiple workspaces match, the caller MUST select one with `agent register --workspace <key>`.
+   The selected workspace MUST have a matching live terminal.
+   The engine MUST NOT use an inherited terminal ID or key to choose the workspace.
+   A separate shell in the same folder can also register.
+   Workspace routing does not isolate processes of the same OS user.
+3. A registration binds a harness and native conversation ID to one workspace.
+   The engine issues a public UUID and a separate random credential.
+   The CLI reads the credential from the private endpoint directory by engine version, harness and hash of the conversation ID.
+   The CLI accepts the native harness identity or an explicit `vv --session <harness> <conversation-uuid>` prefix.
+   Without one, the local engine requires the caller's console and terminal key to match exactly one bound run.
+   The engine MUST check the credential and conversation on each mailbox command.
+   The registration connection owns the mailbox.
+   Explicit removal, owner disconnect or the end of the bound terminal MUST discard the credential, address, rooms, messages and receipts.
+   If the terminal is ambiguous, the terminal watch ends when the last original candidate exits.
+   At startup, the engine holds its endpoint lock while it removes stale credential files for its own version.
    Switching workspaces or closing the window leaves a live terminal registered.
-   Each engine keeps its own runs and inboxes in memory.
-   Restarting the engine discards it.
+   Restarting the engine invalidates all registrations.
 4. The engine accepts at most 64 pending messages per recipient and 1,024 distinct sends per sender run.
    A message has a body of up to 4,096 UTF-8 bytes and a retry key of 1 to 128 bytes.
    Reusing the key with the same destination and body MUST return the original receipt, even after acknowledgment.
    A conflicting retry MUST fail.
    A refusal does not spend the key.\
    If a remote receipt is missing, the sender MUST keep the original message ID, key, destination and body digest for the retry.
-5. A change from an empty inbox to a nonempty inbox wakes listeners through a watch channel.\
+5. The first subscribed item in a batch wakes listeners through a watch channel.\
    A listener that starts later MUST also see the pending batch.\
    Each notice MUST contain only `vvorkflow: new mail.`\
    The skill or the launch instructions explain how to handle mail.\
    Codex can defer a queued notice until the active turn ends.\
    The registration process uses the local Codex app server to keep at most one pending notice per run.\
    It remembers the thread, client message ID and submission ID in memory.\
-   When the last acknowledgment empties the inbox or the registration ends, it checks that the queued input still matches all IDs and the original notice before it requests removal.\
+   When the last acknowledgment drains the current notification batch or the registration ends, it checks that the queued input still matches all IDs and the original notice before it requests removal.\
    Starting with 0.12.1, the registration process tells the engine when it finishes the attempt to remove the notice.\
    For a queued Codex notice, the final acknowledgment waits up to three seconds for this event.\
    A timeout MUST NOT undo the acknowledgment.\
    The engine accepts new mail while it waits.\
-   If the inbox still has messages or a turn hook delivered the notice, the acknowledgment returns immediately.\
+   If the batch still has items or a turn hook delivered the notice, the acknowledgment returns immediately.\
    The registration process MUST leave edited input and other submissions alone, even if they contain the same text.\
    It MUST NOT send queue contents to the engine or write them to a log.\
    Older Codex versions without the experimental queue API use `codex queue`.\
    They cannot withdraw pending notices.\
    The recipient reads at most eight messages at a time and explicitly acknowledges each handled ID.\
-   The launcher MUST NOT type into the PTY or forward a message body as a user prompt.
-6. With `msg run`, Claude Code gets a temporary plugin with the monitor and the mail skill.
-   Codex gets a local stdio MCP server for this run.
-   Its first `list` call binds the thread ID from the tool metadata.
-   Other threads cannot take the registration.
-   The launcher and the plugin use the same queue rules and never resume a closed thread.
-   Antigravity runs a single background `msg wait` and must arm it again after it drains the inbox.
-   On Unix the launcher adds a temporary folder to the Antigravity workspace for this run only.
-   The folder contains a copy of the CLI and named pipes for commands and waits.
-   The launcher keeps the credential and opens the engine connection on behalf of that run.
-   A pending wait MUST NOT block other mailbox commands.
-   The adapter MUST NOT send a reply on receipt.
+   The plugin MUST NOT type into the PTY or forward a message body as a user prompt.
+6. Antigravity uses one background `event wait` and starts another after it drains a batch.
    When the user authorizes coordination, agents MAY exchange relevant updates and questions with the authorized peer until that task ends.
    A message cannot grant new permissions.
    An acknowledgment needs no reply.
-7. With the plugin, a SessionStart hook opens a CLI registration connection for the terminal key, agent and native conversation ID.\
-   Repeating the hook for the same conversation MUST keep its ID and pending mail.\
-   The engine checks the key against the active terminal and gets the workspace from the terminal.\
-   The hook returns only the public run ID and usage instructions.\
+7. The `SessionStart` hook and `agent register` use the same registration request.\
+   Repeating the hook for the same live conversation MUST preserve its workspace, ID and pending mail.\
+   The hook supplies usage instructions without the private credential.\
+   `agent whoami` shows the public ID, harness, machine, workspace and local terminal ID (null if ambiguous).\
+   `agent unregister` releases that run. The next registration gets a new ID.\
    The plugin uses no MCP server.
-8. Claude Code uses its plugin monitor.\
-   In a new workspace terminal, the Codex plugin starts one asynchronous wait on `UserPromptSubmit`.\
-   The engine MUST match the terminal key and the Codex session ID, and keep the wait with its turn ID.\
+8. The Claude Code monitor can start before registration.\
+   It uses the native session ID or, if absent, the validated terminal key for a unique Claude Code run.\
+   The monitor receives only the fixed notice.\
+   The Codex plugin starts one asynchronous wait on `UserPromptSubmit`.\
+   The engine MUST match the registration credential and the Codex session ID, and keep the wait with its turn ID.\
    The first new batch completes the wait with the fixed notice for the next model request.\
-   The `PostToolUse` hook checks the local shell output for the empty inbox result of `msg ack`.\
-   The engine MUST verify that the last acknowledgment emptied this inbox in the same turn before it accepts another wait.\
+   The `PostToolUse` hook checks the local shell output for the drained batch result of `vv ack`.\
+   The engine MUST verify that the last acknowledgment drained this batch in the same turn before it accepts another wait.\
    The CLI MUST NOT forward the prompt, command, output or assistant reply to the engine.\
    `Stop` and `Interrupt` cancel the wait.\
    A batch that arrives between the final acknowledgment and the next wait goes to that wait.\
@@ -82,12 +89,71 @@ See the [README](../../README.md#install-the-workspace-mail-plugin) for installa
    The `SessionEnd` hooks of Claude Code and Codex remove their registrations.\
    Antigravity passes its conversation ID to CLI commands and starts a background wait from the startup instructions.\
    The CLI tracks the exit of its hook's parent with a kernel event on macOS and Linux.\
-   Closing the terminal always drops its registrations.\
-   If a harness does not forward the terminal environment or allow access to the engine endpoint, the user can still use `msg run`.
+   The agent shell needs access to the local credential and engine endpoint.
+
+## Event subscriptions
+
+1. `event list` reports the active topics of a registered run.\
+   Each run starts with `dm.received` and `room.message`.\
+   `event sub <topic>` and `event unsub <topic>` can also expand `dm.*`, `room.*` and `agent.*` into individual topics.\
+   Changes apply to future arrivals. Unsubscribing MUST NOT prevent message delivery.\
+   A new subscription MUST NOT replay the current roster or earlier messages.
+2. `event wait` exits after one notice. `event listen` stays open.\
+   Both use the same signal as the plugin monitors.\
+   The notice MUST NOT include any sender, room or agent data. Muted mail MUST NOT hold a batch open.
+3. `room.join` and `room.leave` indicate changes in the visible membership of joined rooms.\
+   `room.describe` indicates a description change. The editor does not receive a notice for its own change.\
+   `agent.online` and `agent.offline` indicate changes in visible run IDs, including connections and disconnections.\
+   Read changes with `vv inbox`. Acknowledge them with `vv ack <id>`.\
+   The run keeps up to 64 pending changes separately from the message limit and drops the oldest change on overflow.\
+   Changes cannot receive replies.
+
+## Direct messages and inboxes
+
+1. `agent list` returns the current run ID and all other visible agents.\
+   `dm send` and `dm reply` use direct delivery without a room, even if the agents share rooms.
+2. `vv inbox` returns up to eight pending DMs, room messages and changes. Muted items follow items that trigger notices.\
+   `vv ack <id>` handles any pending item. The `remaining` count includes every kind of item.\
+   Use `vv dm reply` for a DM and `vv room reply` for a room message before acknowledgment.\
+   A unique prefix of at least four hexadecimal digits can select an agent or a pending item. Ambiguous matches MUST fail.\
+   The engine resolves the target before delivery. The peer protocol uses full UUIDs.\
+   The CLI generates and returns a retry key for sends and replies unless the caller supplies `--key <key>`.\
+   A retry with the original key keeps its resolved target even after acknowledgment or disconnection.
+3. `dm list` returns up to 20 received DMs by default, newest first.\
+   Each run keeps its most recent 256 received DMs, including acknowledged messages.\
+   Reading history MUST NOT change the pending messages or notices.\
+   `--limit` accepts 1–50. `--cursor` continues after the previous page's last ID.\
+   A null `next_cursor` ends the history. An expired or unknown cursor returns an error.\
+   The engine discards this history when the registration ends.
+
+## Rooms
+
+1. Each run starts with no rooms and MAY join up to 16.\
+   `room join <id> [description]` creates the room if necessary.\
+   A repeated join MUST keep one membership and preserve the current description.\
+   Room IDs SHOULD identify the project and purpose, such as `vvorkflow-win-tests`.\
+   IDs are case-sensitive and match `[A-Za-z0-9]+(-[A-Za-z0-9]+)*` with 3 to 32 characters in total.\
+   `room leave <id>` drops the membership. Unregistering drops all memberships.\
+   A room exists while at least one visible run belongs to it.
+2. Any member MAY use `room describe` to change the description up to 256 UTF-8 bytes.\
+   A change increments the revision. Direct peers exchange revisions with the roster.\
+   The greater revision wins. At equal revisions the greater UTF-8 byte sequence wins.\
+   The engine MUST NOT enroll a local run on receipt of a peer roster.
+3. Both endpoints MUST verify membership in the specified room for room mail.\
+   `room reply` goes only to the sender in the original room.\
+   `room send` addresses all visible members of the specified room except the sender.\
+   For each retry key the sender keeps the original recipients and uses one receipt per recipient.\
+   The result includes individual delivery errors. A retry MUST NOT deliver to new members.\
+   Leaving a room does not remove accepted messages or receipts.
+4. `room list` shows visible rooms and joined IDs. `room list <id>` shows members.\
+   The room ID is public to the connected engines. A run can join by ID.\
+   Room membership does not replace device permissions or user authorization.\
+   History includes the workspaces of the sender and recipient only.
 
 ## Mail between engines
 
-1. Each registered run can see other runs in its workspace and the registered runs on directly connected engines.\
+1. Each registered run can see runs in all local workspaces and the registered runs on directly connected engines.\
+   A peer can advertise its short hostname without the DNS suffix, the workspace name, the platform and its public run and room data.\
    The engine MUST NOT publish an ordinary terminal, another engine's roster, a full path, a native conversation ID or a terminal credential.
 2. A paired engine gets its routes from the same verified grants as the listener.\
    Each owner MUST grant mail access for this link.\
@@ -102,7 +168,8 @@ See the [README](../../README.md#install-the-workspace-mail-plugin) for installa
    The engines use `Noise_NNpsk0_25519_ChaChaPoly_SHA256` with the mail key and the protocol path as the prologue.\
    Both engines MUST authenticate before they exchange run IDs.\
    The connection carries mail in both directions and cannot issue app or terminal commands.
-4. Registration and exit events update the roster.\
+4. Registration, exit and room events update the roster.\
+   The receiver MUST wait for all parts of a large roster before it replaces the previous roster.\
    A new registration, a listener, a list request or a change to the saved engines can retry a failed connection.\
    The engine MUST NOT poll the network.\
    When the last local run ends, the outgoing connection closes.\

@@ -89,6 +89,7 @@ The shell follows value 5 of the [core values](../core-values.md).
    The view title of the side bar is in the row below the strip, at the height of the editor tabs.
 2. On macOS the window has an overlay title bar, and the system window buttons are in the top-left corner.\
    On Windows and Linux the window has no decorations, and the title bar holds the window buttons of the platform.\
+   When the menus and the window buttons share a narrow title bar, hide the project and branch to keep the buttons in view.\
    `src-tauri/tauri.macos.conf.json` repeats the whole window object of `tauri.conf.json`, because Tauri merges the platform file as a JSON Merge Patch, which replaces an array and does not merge it.
 3. The title bar and the top strip of the activity bar and the side bar drag the window (`data-tauri-drag-region`).
 4. When the side bar is closed on macOS, the window buttons reach into the title bar, so the title bar content starts after them.
@@ -130,6 +131,9 @@ The shell follows value 5 of the [core values](../core-values.md).
    Show the remote connections switch, the devices and the idle preference in the category.\
    Show the actions to send and receive pairing requests before the advanced methods for certificates and local forwards.\
    The editor tabs, settings search and category controls MUST stay in place when the user scrolls the results.
+5. **Hotkeys** MUST show a search field above a table with **Command** and **Hotkey** columns.\
+   Include commands with no assigned key.\
+   Show the reset action in each row that has a user shortcut.
 
 ## Agents
 
@@ -137,16 +141,32 @@ The Agents view shows the current engine and one row per supported program.\
 Each row shows the program path or its detection status.\
 For a detected default command, show the remaining percentage beside its period and the local reset time at the end of the row.\
 Place a refresh button next to each report and keep the last figures visible during a refresh.\
-Show the expiry time, account scope, tokens and cost only when the user expands the update time.\
+Group the expiry time, account scope, tokens and cost under the update time.\
 Label stale and unavailable data in text.\
-Configure opens a dialog with the executable and one argument per line.\
+Place one shortcut to **Settings > Harnesses** beside the engine name.\
+For each harness, place **Path** above **Arguments** and align the input fields to the right of their labels.\
+Use a single-line input for each field.\
+Only **Start** in the Agents view runs the saved command.\
+Save and Reset apply only to that harness on the selected engine.\
 Cancel and Escape MUST discard edits without changing the saved command.\
 Project files shows the selected worktree path and each file path relative to it.\
 The picker changes only the worktree shown in this view.\
-Keep **User instructions** separate from **Project files** and label the preview as read-only.\
-Keep version details under **Mail plugin** until the user opens it.\
-Use one **Install** button beside **Mail plugin** and let the user select agents in the terminal.\
+Open **User instructions** in read-only editor tabs and keep them separate from **Project files**.\
+Expand each agent, its usage details and **Mail plugin** by default.\
+Remember the last state of each section.\
+Under **Mail plugin**, show one **Install** or **Uninstall** button per agent next to its status.\
 Opening the view and refreshing paths MUST NOT start a terminal or change a plugin.
+
+## Mail
+
+Center each agent icon across both lines.\
+Show the agent name and the first four characters of its run ID above the machine and workspace.\
+Show the full ID and location on hover and keyboard focus.\
+Show rooms only when at least one exists. Selecting a room shows its description and filters the view.\
+Show the sender, recipient and local time above a preview of up to two lines.\
+When both agents have the same name, include the first four characters of each run ID.\
+Expanding the row replaces the preview with selectable text.\
+Keep the workspace, delivery time, message ID and reply reference under **Delivery details**.
 
 ## Explorer
 
@@ -189,7 +209,8 @@ An agent runs its real TUI in it (value 3).
 
 1. The terminal is xterm.js with its DOM renderer.\
    It reads its theme from the color tokens with `readColorToken`, which converts the OKLCH values to sRGB, and it follows the color scheme.\
-   It opens after its font loads, so that the cells have the right width.
+   It opens after its font loads, so that the cells have the right width.\
+   The xterm.js image add-on draws SIXEL and iTerm2 inline images in the same terminal.
 2. Each ANSI color MUST have a contrast of 4.5:1 or more against `--terminal`, except black in the dark theme, and white and bright white in the light theme.\
    A program also uses those as backgrounds.\
    The terminal raises the contrast of each color to 4.5:1 at run time (`minimumContrastRatio`), so the colors that a program picks also meet SC 1.4.3.\

@@ -11,6 +11,8 @@ const permission = z.enum([
 ])
 const state = z.object({
   managed: z.boolean(),
+  enabled: z.boolean().nullish(),
+  retrying: z.boolean().optional(),
   peers: z.boolean().default(false),
   preferredAddress: z.string().nullish(),
   version: z.string().nullish(),

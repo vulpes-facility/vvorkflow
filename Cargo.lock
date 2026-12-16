@@ -748,6 +748,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "conpty-bin-vendored"
+version = "1.25.2609300030"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "daa0dd037769bb46a68d776940d3d867baad4d04c32ffba4c83dfe89716b153c"
+
+[[package]]
 name = "const-oid"
 version = "0.10.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1947,6 +1953,17 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "6303bc9732ae41b04cb554b844a762b4115a61bfaa81e3e83050991eeb56863f"
 dependencies = [
  "digest 0.11.3",
+]
+
+[[package]]
+name = "hostname"
+version = "0.4.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "617aaa3557aef3810a6369d0a99fac8a080891b68bd9f9812a1eeda0c0730cbd"
+dependencies = [
+ "cfg-if",
+ "libc",
+ "windows-link 0.2.1",
 ]
 
 [[package]]
@@ -5545,12 +5562,14 @@ name = "vvorkflow-desktop"
 version = "0.1.0"
 dependencies = [
  "base64 0.23.1",
+ "conpty-bin-vendored",
  "core-foundation 0.10.1",
  "dirs",
  "dunce",
  "getrandom 0.3.4",
  "keyring",
  "log",
+ "security-framework",
  "serde",
  "serde_json",
  "sha2 0.10.9",
@@ -5613,6 +5632,7 @@ dependencies = [
  "cap-std",
  "dirs",
  "futures-util",
+ "hostname",
  "if-addrs",
  "keyring",
  "libc",

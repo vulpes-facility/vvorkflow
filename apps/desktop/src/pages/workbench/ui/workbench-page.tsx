@@ -320,7 +320,8 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
     () => new Navigation(props.workspace?.key),
     [props.workspace?.key],
   )
-  const textFile = code?.kind === 'file' && activePanel
+  const instruction = active?.kind === 'file' && !file
+  const textFile = (code?.kind === 'file' || instruction) && activePanel
   const table = [
     ...command(
       'go-to-line',
@@ -460,7 +461,7 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
     ...command(
       'find',
       'Find',
-      code ? () => void findInActiveEditor() : undefined,
+      code || instruction ? () => void findInActiveEditor() : undefined,
       'mod+f',
     ),
     ...command(
@@ -793,6 +794,11 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
   )
   useFocusRescue(root, { sideBarOpen, drawer, view, contentFocusable })
   const projectErrors = props.projectErrors ?? []
+  function openAgentFile(tree: string | undefined, path: string) {
+    if (!editor.current) return
+    if (drawer) setSideBarOpen(false)
+    openFile(editor.current, tree, path)
+  }
   const sideBarContent = (
     <>
       {view === 'explorer' && projectErrors.length > 0 && (
@@ -852,7 +858,12 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
         ))}
       {view === 'mail' &&
         (workspace && props.mail ? (
-          <MailView key={scope} workspace={workspace.key} source={props.mail} />
+          <MailView
+            key={scope}
+            engineName={currentEngineName(engineList.data)}
+            workspace={workspace.key}
+            source={props.mail}
+          />
         ) : (
           <EmptyState
             icon={FolderOpen}
@@ -875,8 +886,20 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
               list={props.listAgents}
               usage={props.agentUsage}
               home={local ? props.agentHome : undefined}
-              startMail={workspace ? props.onNewTerminalWith : undefined}
-              source={props.settings}
+              openInstruction={(path) => openAgentFile(undefined, path)}
+              shell={props.defaultTerminalProfile}
+              startTerminal={
+                workspace && props.onNewTerminalWith
+                  ? (start) => {
+                      if (drawer) setSideBarOpen(false)
+                      props.onNewTerminalWith?.(start)
+                    }
+                  : undefined
+              }
+              openSettings={() => {
+                if (drawer) setSideBarOpen(false)
+                setSettingsAsked({ category: 'harnesses' })
+              }}
               settings={settings.data}
             />
             {explorer && props.files && (
@@ -885,12 +908,7 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
                 source={explorer}
                 repositories={repositories ?? []}
                 active={code?.worktree}
-                open={(tree, path) => {
-                  if (editor.current) {
-                    if (drawer) setSideBarOpen(false)
-                    openFile(editor.current, tree, path)
-                  }
-                }}
+                open={openAgentFile}
               />
             )}
           </>
@@ -1039,11 +1057,20 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
     <PageProps.Provider
       value={{
         ...props,
+        agentHome: local ? props.agentHome : undefined,
         onOpenFolder: onOpenFolder && action('open-folder'),
         onOpenProject,
         onOpenWorkspace: onOpenWorkspace && action('open-workspace'),
         onOpenRecentWorkspace,
         settingsRequest: settingsAsked,
+        harnesses:
+          props.listAgents && (!engines || engineList.data)
+            ? {
+                engine,
+                name: currentEngineName(engineList.data),
+                list: props.listAgents,
+              }
+            : undefined,
         onNewProject: onNewProject && action('new-project'),
         onNewTerminal: props.onNewTerminal && action('new-terminal'),
         associations,

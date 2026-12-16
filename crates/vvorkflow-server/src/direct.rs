@@ -242,6 +242,17 @@ impl DirectListener {
     }
 
     async fn open(projects: &Path, address: SocketAddr, initialize: bool) -> Result<Self, String> {
+        let listener = TcpListener::bind(address)
+            .await
+            .map_err(|e| format!("Cannot listen on {address}: {e}"))?;
+        Self::from_bound(projects, listener, initialize)
+    }
+
+    fn from_bound(
+        projects: &Path,
+        listener: TcpListener,
+        initialize: bool,
+    ) -> Result<Self, String> {
         let path = Device::trust_path()?;
         let folder = path
             .parent()
@@ -252,9 +263,6 @@ impl DirectListener {
         if folder.starts_with(&root) || root.starts_with(&folder) {
             return Err("Keep the device configuration outside the projects root.".into());
         }
-        let listener = TcpListener::bind(address)
-            .await
-            .map_err(|e| format!("Cannot listen on {address}: {e}"))?;
         if initialize && !path.try_exists().map_err(|e| e.to_string())? {
             access::write(&path, &Vec::<Entry>::new())?;
         }

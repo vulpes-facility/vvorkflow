@@ -54,7 +54,7 @@ export function WindowControls({ controls, variant }: WindowControlsProps) {
           className={cn(
             'flex items-center justify-center text-chrome-foreground outline-none focus-visible:ring-1 focus-visible:ring-ring focus-visible:ring-inset',
             variant === 'windows' && [
-              'h-full w-caption-button',
+              'h-full w-caption-button @max-xs/titlebar:w-8',
               button.close
                 ? // With the focus, the button keeps the neutral hover, so that the ring keeps its contrast.
                   'hover:bg-window-close-hover hover:text-window-close-hover-foreground focus-visible:bg-hover focus-visible:text-foreground'

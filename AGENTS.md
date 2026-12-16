@@ -53,8 +53,9 @@ The desktop app has its design tokens, its window shell, the Welcome tab, the te
 - `apps/desktop/src/shared/api/stream.ts` - The route of each message of the stream to the terminal sessions or to the watches of the worktrees.
 - `crates/vvorkflow-protocol/` - The protocol of the engine, as serde types, and its JSON Schema in `schema/`, the source of the TypeScript client.
 - `plugins/vvorkflow-mail/skills/vvorkflow-mail/SKILL.md` - The shared plugin instructions for workspace mail in Claude Code, Codex and Antigravity.
-- `crates/vvorkflow-server/src/agent_tools/plugin/` - The organization catalog checks, temporary profile and switch from the previous mail plugin.
-- `crates/vvorkflow-server/` - The engine process `vvorkflow-server`: its local endpoint with the version of its release, its lock, and its WebSocket connections with the envelope of each request, and the frames of the terminal sessions that each connection attaches to; and the client and the router of the app core, which use the engines of two versions as one.
+- `crates/vvorkflow-server/src/agent_tools/plugin.rs` - The read-only inventory of mail plugin registrations and versions on this computer.
+- `crates/vvorkflow-server/` - The engine process, the app client and the primary engine that routes terminal requests to the earlier engines on the same computer.
+- `crates/vvorkflow-server/src/direct/access/primary.rs` - The local handover of the desktop listener and the recovery of the previous owner if the handover fails.
 - `crates/vvorkflow-engine/` - The engine: the projects root, the folders, the worktrees, the files and their entries, the watch of the worktrees, and the git status, inside the roots that the user opened, the terminal sessions with the state of their screens and the shells of their profiles, and the workspaces with the state of their tabs.
 - `.env.example` - The environment variables of the engine, such as the projects root `VVORKFLOW_ROOT`.
 - `package.json` - The root scripts that run each task with Turborepo, and the pinned versions of pnpm and Node.js.

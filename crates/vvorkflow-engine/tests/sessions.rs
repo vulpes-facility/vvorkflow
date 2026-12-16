@@ -184,7 +184,7 @@ fn a_session_starts_the_shell_of_a_profile() {
 }
 
 #[test]
-fn mail_profiles_are_explicit_and_cannot_select_an_arbitrary_program() {
+fn retired_mail_and_setup_profiles_cannot_launch_programs() {
     let (_root, engine) = engine();
     assert!(
         engine
@@ -192,25 +192,17 @@ fn mail_profiles_are_explicit_and_cannot_select_an_arbitrary_program() {
             .iter()
             .all(|p| !p.name.starts_with("vvorkflow/mail/"))
     );
-    for (workspace, expected) in [
-        (None, ErrorCode::InvalidArgument),
-        (Some(" ".to_owned()), ErrorCode::InvalidArgument),
-        (Some("project".to_owned()), ErrorCode::FailedPrecondition),
-    ] {
-        let error = engine
-            .create_session(CreateSession {
-                columns: 80,
-                rows: 24,
-                worktree: None,
-                profile: Some("vvorkflow/mail/codex/untrusted/program".into()),
-                workspace,
-            })
-            .unwrap_err();
-        assert_eq!(error.code, expected);
-    }
     for (profile, workspace) in [
-        ("vvorkflow/plugin/codex", None),
-        ("vvorkflow/plugin/setup/claude,codex", None),
+        ("vvorkflow/mail/codex/untrusted/program", None),
+        (
+            "vvorkflow/mail/codex/untrusted/program",
+            Some("project".into()),
+        ),
+        ("vvorkflow/plugin/codex", Some("project".into())),
+        (
+            "vvorkflow/plugin/setup/claude,codex",
+            Some("project".into()),
+        ),
         ("vvorkflow/plugin/setup/", Some("project".into())),
         ("vvorkflow/plugin/setup/codex,codex", Some("project".into())),
         (
@@ -243,7 +235,7 @@ fn a_resize_reaches_each_client() {
     let session = create(&engine, 80, 24);
     session.attach(7, waker()).unwrap();
     take_until(&session, 7, |all| !all.is_empty());
-    session.resize(100, 30).unwrap();
+    session.resize(100, 30, None).unwrap();
     take_until(&session, 7, |all| {
         all.contains(&Delivery::Resized {
             columns: 100,
@@ -253,7 +245,7 @@ fn a_resize_reaches_each_client() {
     let info = session.info();
     assert_eq!((info.columns, info.rows), (100, 30));
     assert_eq!(
-        session.resize(1, 30).unwrap_err().code,
+        session.resize(1, 30, None).unwrap_err().code,
         ErrorCode::InvalidArgument
     );
     assert_eq!(
@@ -414,7 +406,7 @@ fn an_end_watch_has_no_output_and_survives_detach() {
     let session = create(&engine, 80, 24);
     assert!(session.watch_end(1, waker()));
     assert!(session.watch_end(1, waker()));
-    session.resize(81, 25).unwrap();
+    session.resize(81, 25, None).unwrap();
     assert!(session.take(1).is_empty());
     session.attach(1, waker()).unwrap();
     assert!(matches!(
@@ -422,7 +414,7 @@ fn an_end_watch_has_no_output_and_survives_detach() {
         Some(Delivery::Screen { .. })
     ));
     assert!(session.detach_output(1));
-    session.resize(82, 26).unwrap();
+    session.resize(82, 26, None).unwrap();
     session.write(b"echo hello\rexit 0\r").unwrap();
     let messages = take_until(&session, 1, |all| {
         matches!(all.last(), Some(Delivery::Ended(_)))

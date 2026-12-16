@@ -65,7 +65,7 @@ jobs:
           sparse-checkout: plugins/vvorkflow-mail
           persist-credentials: false
 
-      - name: Install and upgrade the Antigravity mail plugin
+      - name: Install, remove and reinstall the Antigravity mail plugin
         if: github.event_name == 'workflow_dispatch' && inputs.antigravity
         shell: pwsh
         run: .github/scripts/check-antigravity-mail.ps1

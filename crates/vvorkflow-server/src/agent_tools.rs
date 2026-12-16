@@ -1,9 +1,9 @@
-//! The desktop and the installer share this inventory. It is never exposed
+//! The desktop reads this local inventory. It is never exposed
 //! through a remote engine request or the workspace file API.
 pub(crate) mod codex;
 mod plugin;
 pub(crate) mod usage;
-pub use plugin::{Plugin, install};
+use plugin::Plugin;
 
 use cap_std::{ambient_authority, fs::Dir};
 use std::{
@@ -32,8 +32,6 @@ pub(crate) fn background(path: &Path) -> tokio::process::Command {
         "VVORKFLOW_MAILBOX_KEY",
         "VVORKFLOW_AGENT_TOKEN",
         "VVORKFLOW_TOKEN",
-        "VVORKFLOW_MAIL_PIPE",
-        "VVORKFLOW_ACCESS",
         "VVORKFLOW_CLI",
         "VVORKFLOW_SESSION",
         "VVORKFLOW_CODEX_TURN",

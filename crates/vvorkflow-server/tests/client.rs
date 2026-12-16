@@ -898,67 +898,14 @@ async fn direct_authentication_permissions_revocation_and_reattachment() {
     server.await.unwrap().unwrap();
 }
 
-/// The installer runs in its own PTY with a fixed CLI, outside the project.
-/// A test program records the source that the packaged installer supplied.
+/// The desktop sends the command as input to the freshly created shell.
+/// It can arrive before the terminal component attaches to the new session.
 #[cfg(unix)]
 #[tokio::test(flavor = "multi_thread")]
-async fn plugin_profile_checks_the_public_listing_before_installing_in_a_terminal() {
-    use std::os::unix::fs::PermissionsExt;
+async fn a_new_terminal_accepts_a_command_before_its_tab_attaches() {
+    use base64::Engine as _;
     let place = place();
     let home = place.runtime.clone();
-    let git = home.join("git");
-    std::fs::write(&git, r#"#!/bin/sh
-set -eu
-test "$1" = clone
-test "$GIT_ALLOW_PROTOCOL" = https
-for arg; do prev="${last:-}"; last=$arg; done
-test "$prev" = https://github.com/vulpes-facility/claude-plugins.git
-/bin/mkdir -p "$last/.claude-plugin"
-/bin/cat > "$last/.claude-plugin/marketplace.json" <<'END'
-{"name":"vulpes","plugins":[{"name":"vvorkflow-mail","source":{"source":"git-subdir","url":"https://github.com/vulpes-facility/vvorkflow.git","path":"plugins/vvorkflow-mail"}}]}
-END
-"#).unwrap();
-    std::fs::set_permissions(git, std::fs::Permissions::from_mode(0o700)).unwrap();
-    let agy = home.join("agy");
-    let other = home.join("claude");
-    std::fs::write(&other, "#!/bin/sh\n: > \"$HOME/unselected\"\nexit 98").unwrap();
-    std::fs::set_permissions(other, std::fs::Permissions::from_mode(0o700)).unwrap();
-    let data = include_str!("../../../plugins/vvorkflow-mail/.antigravity-plugin/plugin.json");
-    let manifest = serde_json::from_str::<Value>(data).unwrap();
-    let version = manifest["version"].as_str().unwrap();
-    std::fs::write(
-        &agy,
-        r#"#!/bin/sh
-set -eu
-test "$1" = plugin
-out="$HOME/.gemini/config/plugins/vvorkflow-mail"
-url=https://github.com/vulpes-facility/vvorkflow/tree/main/plugins/vvorkflow-mail
-case "$2" in
-  list) if test -f "$out/.antigravity-plugin/plugin.json"; then
-          echo '[{"name":"vvorkflow-mail","enabled":true,"version":"VERSION"}]'
-        else echo '[]'; fi ;;
-  validate) test "$3" = "$url"; test "$4" = --strict ;;
-  install)
-    if test "$3" = "$url"; then
-      test ! -t 0
-      /bin/mkdir -p "$out/.antigravity-plugin" "$out/skills/vvorkflow-mail"
-      /bin/cat > "$out/.antigravity-plugin/plugin.json" <<'END'
-MANIFEST
-END
-      echo skill > "$out/skills/vvorkflow-mail/SKILL.md"
-    else
-      test -t 0
-      /bin/mkdir -p "$HOME/.gemini/config/plugins"
-      /bin/cp -R "$3" "$out"
-    fi ;;
-  *) exit 1 ;;
-esac
-"#
-        .replace("VERSION", version)
-        .replace("MANIFEST", data.trim_end()),
-    )
-    .unwrap();
-    std::fs::set_permissions(&agy, std::fs::Permissions::from_mode(0o700)).unwrap();
     let root = place.root.clone();
     let client = EngineClient::new(endpoint(&place), move || {
         let mut program = Command::new(env!("CARGO_BIN_EXE_vvorkflow-server"));
@@ -967,53 +914,46 @@ esac
             .env("XDG_RUNTIME_DIR", &home)
             .env("XDG_DATA_HOME", &home)
             .env("HOME", &home)
-            .env("PATH", &home)
-            .env("CLAUDE_CONFIG_DIR", home.join(".claude"))
-            .env("CODEX_HOME", home.join(".codex"));
+            .env("ZDOTDIR", &home);
         program
     });
     let mut stream = stream_of(&client);
     client.request(hello()).await.unwrap();
-    let created = client
-        .request(Request::CreateSession(vvorkflow_protocol::CreateSession {
-            columns: 100,
-            rows: 32,
-            worktree: None,
-            workspace: Some("fixture".into()),
-            profile: Some("vvorkflow/plugin/setup/claude,agy".into()),
-        }))
+    let created = client.request(create_session()).await.unwrap();
+    let id = created["id"].as_str().unwrap().to_owned();
+    let write = |input: &str| {
+        Request::WriteSession(vvorkflow_protocol::WriteSession {
+            session: id.clone(),
+            data: base64::engine::general_purpose::STANDARD.encode(input),
+        })
+    };
+    client
+        .request(write("echo ready >> ran-command\r"))
         .await
         .unwrap();
-    let id = created["id"].as_str().unwrap().to_owned();
     client
         .request(Request::AttachSession(session(&id)))
         .await
         .unwrap();
-    client
-        .request(Request::WriteSession(vvorkflow_protocol::WriteSession {
-            session: id.clone(),
-            // Select only the second program, then close the terminal.
-            data: "Mg0N".to_owned(),
-        }))
-        .await
-        .unwrap();
-    let result = loop {
-        let bytes = next(&mut stream).await;
-        if bytes.first() == Some(&b'{') {
-            let event = serde_json::from_slice::<Value>(&bytes).unwrap();
-            if event["event"] == "session.ended" {
-                break event;
-            }
+    let mut terminal = Terminal::new(80, 24);
+    while !place.root.join("ran-command").exists() {
+        let frame = next(&mut stream).await;
+        answer(&client, &id, &mut terminal, &frame).await;
+    }
+    client.request(write("exit\r")).await.unwrap();
+    loop {
+        let frame = next(&mut stream).await;
+        if frame.first() == Some(&b'{') {
+            let event = serde_json::from_slice::<Value>(&frame).unwrap();
+            assert_eq!(event["event"], "session.ended");
+            assert_eq!(event["params"]["exitCode"], 0);
+            break;
         }
-    };
+        answer(&client, &id, &mut terminal, &frame).await;
+    }
     shutdown(&client).await;
-    assert_eq!(result["params"]["exitCode"], 0);
-    assert!(!place.runtime.join("unselected").exists());
-    let manifest = place
-        .runtime
-        .join(".gemini/config/plugins/vvorkflow-mail/.antigravity-plugin/plugin.json");
     assert_eq!(
-        std::fs::read(manifest).unwrap(),
-        include_bytes!("../../../plugins/vvorkflow-mail/.antigravity-plugin/plugin.json")
+        std::fs::read_to_string(place.root.join("ran-command")).unwrap(),
+        "ready\n"
     );
 }

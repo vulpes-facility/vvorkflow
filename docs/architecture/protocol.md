@@ -43,7 +43,8 @@ The receiver checks each message against the schema, at run time.
    The engine MUST check each request, including after a change to the grant.
 4. The protocol version changes at each change that an older client or an older engine cannot read.\
    A new method is such a change, because an older engine does not know it.\
-   The session requests keep their shape from protocol 4, so that an app can use the sessions of an engine of an earlier version ([Engine versions](engine.md#engine-versions)).
+   The session requests keep the required fields from protocol 4, so that an app can use the sessions of an engine of an earlier version ([Engine versions](engine.md#engine-versions)).\
+   For example, an earlier engine ignores the optional `pixels` field of [`session.resize`](terminals.md#attach-output-and-input).
 5. `shutdown` stops the engine process: the engine stops to listen, answers `{}`, closes the connection, and stops.\
    It is valid before `hello`.\
    Its params are `{}` or `{"force": true}` ([Engine stop with sessions](terminals.md#engine-stop-with-sessions)), and this shape never changes from M4, so that each app can stop an engine of another version.
