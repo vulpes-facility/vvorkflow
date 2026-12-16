@@ -1,12 +1,6 @@
 import { useId, useState } from 'react'
 import { ArrowLeft } from 'lucide-react'
-import {
-  Button,
-  DialogDescription,
-  DialogHeader,
-  DialogTitle,
-  Input,
-} from '@/shared/ui'
+import { Button, Input } from '@/shared/ui'
 import type { EngineSource } from '../../model/engines'
 import { Pairing } from './pairing'
 
@@ -62,22 +56,22 @@ export function AddEngine({
   }
   return (
     <>
-      <DialogHeader className="pr-7">
-        <DialogTitle>
+      <div className="grid min-w-0 gap-1">
+        <h3 className="font-medium">
           {pairing
             ? 'Pair a device'
             : token
               ? 'Local forward'
               : 'Device certificate'}
-        </DialogTitle>
-        <DialogDescription>
+        </h3>
+        <p className="text-xs text-muted-foreground">
           {pairing
-            ? 'On the other computer, open Engines and select Allow pairing. Enter its connection address here.'
+            ? 'On the other computer, open Settings → Engine and select Allow pairing. Enter its connection address here.'
             : token
               ? 'Enter the loopback address of your local forward and the engine token.'
               : 'Add this computer’s public certificate to trusted.json on the remote engine. Verify its public certificate before adding it here.'}
-        </DialogDescription>
-      </DialogHeader>
+        </p>
+      </div>
       <form
         className="grid min-w-0 gap-3"
         onSubmit={(event) => {

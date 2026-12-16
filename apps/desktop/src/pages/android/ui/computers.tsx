@@ -169,8 +169,8 @@ export function Computers({
                 Connect to a PC
               </h1>
               <p className="text-lg text-muted-foreground">
-                On your PC, open Engines, turn on Remote connections and select
-                Allow pairing.
+                On your PC, open Settings → Engine, turn on Remote connections
+                and select Allow pairing.
               </p>
             </div>
             <label className="grid gap-2 text-sm font-medium">
@@ -247,8 +247,8 @@ export function Computers({
                   Forget {removing.name}?
                 </h2>
                 <p className="text-sm text-muted-foreground">
-                  Remove this device in Engines on the PC to revoke access or
-                  pair again.
+                  Remove this device in Settings → Engine on the PC to revoke
+                  access or pair again.
                 </p>
                 <div className="flex justify-end gap-2">
                   <Button className="h-12" variant="ghost" onClick={cancel}>

@@ -342,7 +342,10 @@ for (const id of screens) {
           .getByLabel('Token')
           .fill('0123456789abcdefghijklmnopqrstuvwxyz')
         await page.getByRole('button', { name: 'Add' }).click()
-        await page.getByRole('dialog').getByRole('alert').waitFor()
+        await page
+          .getByRole('group', { name: 'Engine connections' })
+          .getByRole('alert')
+          .waitFor()
       }
       await page.evaluate(() =>
         Promise.allSettled(

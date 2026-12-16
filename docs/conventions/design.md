@@ -125,10 +125,11 @@ The shell follows value 5 of the [core values](../core-values.md).
 3. Show the app terminal profile first.\
    Put the workspace and project profiles in a disclosure and expand it for matching searches.\
    If the workspace or a project has no available profile of its own, its row shows which profile a new terminal will use and where it comes from.
-4. The engine name in the status bar and **Manage engines** in Settings MUST open the same dialog.\
-   Keep the idle preference in Settings.\
-   The dialog separates the workbench selection, outgoing mail connections and access to this computer.\
-   Show the actions to send and receive pairing requests before the advanced methods for certificates and local forwards.
+4. The engine name in the status bar and the **Engine settings** command MUST open **Engine** in the same Settings tab.\
+   Clear the search and scroll to the top of the category.\
+   Show the remote connections switch, the devices and the idle preference in the category.\
+   Show the actions to send and receive pairing requests before the advanced methods for certificates and local forwards.\
+   The editor tabs, settings search and category controls MUST stay in place when the user scrolls the results.
 
 ## Agents
 

@@ -192,17 +192,26 @@ export const NewProjectErrorReflow320: Story = {
 }
 
 /**
- * The connection manager, which the screen capture opens from the engine in
+ * Engine settings, which the screen capture opens from the engine in
  * the status bar: the local engine in use, and one remote engine.
  */
 export const Engines: Story = {
   render: function Render(args) {
     const [engines] = useState(() => sampleEngines())
-    return <SampleWorkbench {...args} engines={engines} engineVersion="0.8.0" />
+    const [settings] = useState(() => sampleSettings())
+    return (
+      <SampleWorkbench
+        {...args}
+        engines={engines}
+        settings={settings}
+        onOpenSettings={undefined}
+        engineVersion="0.8.0"
+      />
+    )
   },
 }
 
-/** The same dialog in the light theme. */
+/** The same settings in the light theme. */
 export const EnginesLight: Story = {
   render: Engines.render,
   globals: { colorScheme: 'light' },
@@ -286,6 +295,8 @@ export const RemoteExplorer: Story = {
     repositories,
     expandedPaths,
     engines: sampleEngines({ ...sampleEngineList, current: '1' }),
+    settings: sampleSettings(),
+    onOpenSettings: undefined,
   },
 }
 

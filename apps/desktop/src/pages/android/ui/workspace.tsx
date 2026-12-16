@@ -214,7 +214,8 @@ export function Workspace({
           >
             {atTop && !canRun && (
               <Note>
-                To use a terminal, allow Run terminals in Engines on the PC.
+                To use a terminal, allow Run terminals in Settings → Engine on
+                the PC.
               </Note>
             )}
             {atTop &&

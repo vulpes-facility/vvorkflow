@@ -65,7 +65,7 @@ The preview leaves the installed desktop app in place and does not check for rel
    adb -s "$ANDROID_SERIAL" install -r apps/desktop/src-tauri/gen/android/app/build/outputs/apk/universal/debug/app-universal-debug.apk
    ```
 
-3. On the PC, open **Engines**, enable **Remote connections** and select the PC address and port on your private network.\
+3. On the PC, open **Settings > Engine**, enable **Remote connections** and select the PC address and port on your private network.\
    Use a route the phone can reach, for example a Tailscale address.\
    Select **Allow pairing** and enter that address and port in the app on the phone.
 4. Compare all eight digits.\
@@ -402,8 +402,8 @@ On a home network, check the router's inbound rules, port forwards and IPv6 fire
 
 ### Pair two computers
 
-On both computers, select the engine name in the status bar to open **Engines**.\
-You can also open **Settings > Engine > Manage engines**.
+On both computers, open **Settings > Engine**.\
+Select the engine name in the status bar to go directly to this category.
 
 1. Turn on **Remote connections** on each computer.\
    On first use, select the local IP address and port of that computer and select **Turn on**.\
@@ -444,7 +444,7 @@ Keep the configuration folder outside the projects root.
 1. On the engine computer, run `vvorkflow-server device`.\
    From a source checkout, run `cargo run --locked -p vvorkflow-server -- device`.\
    This prints the public certificate, its SHA-256 fingerprint and the path to `trusted.json`.
-2. On the app computer, turn on **Remote connections** in **Engines** and select **Advanced > Device certificate**.\
+2. On the app computer, turn on **Remote connections** in **Settings > Engine** and select **Advanced > Device certificate**.\
    Enter a name and an address such as `wss://100.64.0.2:7879`.\
    Select **Show this computer’s certificate**.\
    Copy the public certificate from each computer to the other through a trusted channel.\
@@ -531,7 +531,7 @@ For example, you can use SSH to forward the port from your computer to the remot
 ssh -N -L 127.0.0.1:7878:127.0.0.1:7878 user@remote-machine
 ```
 
-In the app, open **Engines** from the status bar and select **Advanced > Local forward**.\
+In the app, open **Settings > Engine** and select **Advanced > Local forward**.\
 Enter the engine name, the address `127.0.0.1:7878` and the token, then select **Add**.\
 The app keeps the token in the credential store of your computer.
 

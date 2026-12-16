@@ -59,7 +59,7 @@ The engine MUST check the worktree boundary and the expected file revision indep
    | vvorkflow | macOS only: About vvorkflow, Settings… (`mod+,`), Check for updates…, Services, Hide vvorkflow, Hide others, Show all, Quit vvorkflow                                                                                                                                                                         |
    | File      | New window (`mod+Shift+N`), New project… (`mod+N`), Open folder… (`mod+O`), Open workspace…, Add project to workspace…, New terminal (`mod+Shift+T`), New browser tab, Open in external terminal, Save (`mod+S`), Close tab (`mod+W`), and Close window (`Cmd+Shift+W`) on macOS; on Windows and Linux, also Settings… (`mod+,`) and Exit |
    | Edit      | Undo, Redo, Cut, Copy, Paste, Select all, Find (`mod+F`)                                                                                                                                                                                                                                                      |
-   | View      | Command palette (`mod+Shift+P`), Explorer (`mod+Shift+E`), Search (`mod+Shift+F`), Toggle side bar (`mod+B`), Engines…, and Full screen on macOS                                                                                                                                                              |
+   | View      | Command palette (`mod+Shift+P`), Explorer (`mod+Shift+E`), Search (`mod+Shift+F`), Toggle side bar (`mod+B`), Engine settings, and Full screen on macOS                                                                                                                                                              |
    | Window    | macOS only: Minimize, Zoom, Close window                                                                                                                                                                                                                                                                      |
    | Help      | Windows and Linux only: Check for updates…                                                                                                                                                                                                                                                                    |
 
@@ -177,6 +177,9 @@ The app refreshes the inventory when that terminal ends.
    The web UI reads and writes it with `file.read` and `file.write`.
 5. The Settings tab is a tab of the editor area, which `mod+,` and the Settings button of the activity bar open.\
    The tab groups settings by category and lets the user [search across categories](../conventions/design.md#settings).\
+   The engine button in the status bar and **Engine settings** open the same tab at [Engine](peers.md#connection-manager).\
+   The tab clears the search and reveals the connection controls.\
+   Leaving the connection controls cancels a pending pairing and discards temporary credentials.\
    Each setting has a name, a description, and controls for the layers that it supports.
 6. Each setting allows these layers, and has this default:
 

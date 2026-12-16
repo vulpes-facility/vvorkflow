@@ -635,7 +635,7 @@ test(
         await until(
           () =>
             session.findText(
-              'label:has(input[role="switch"])',
+              '[aria-label="Peer connections"] label',
               'Remote connections',
             ),
           'the local engine returns its access settings',
@@ -644,11 +644,17 @@ test(
         })
         const engineAction = (label: string) =>
           until(
-            () => session.findText('[role="dialog"] button', label),
-            label + ' shows in Engines',
+            () =>
+              session.findText(
+                '[aria-label="Engine connections"] button',
+                label,
+              ),
+            label + ' shows in Engine settings',
           )
-        await (await session.wait('input[role="switch"]')).click()
-        await session.run(`const options=document.querySelector('[role="dialog"] select')
+        await (
+          await session.wait('[aria-label="Peer connections"] [role="switch"]')
+        ).click()
+        await session.run(`const options=document.querySelector('[aria-label="Engine connections"] select')
           if(options){options.value='';options.dispatchEvent(new Event('change',{bubbles:true}))}
           return true`)
         await (
@@ -666,7 +672,10 @@ test(
         await (await session.wait('input[type="password"]')).type(token)
         const add = await until(
           () =>
-            session.findText('[role="dialog"] button[type="submit"]', 'Add'),
+            session.findText(
+              '[aria-label="Engine connections"] button[type="submit"]',
+              'Add',
+            ),
           'the Add button shows',
         )
         await add.click()

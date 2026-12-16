@@ -74,7 +74,7 @@ import { PageProps, type WorkbenchPageProps } from './page-props'
 import { ExplorerView } from './explorer/explorer-view'
 import { SideBar } from './side-bar/side-bar'
 import { NameDialog } from './name-dialog/name-dialog'
-import { EnginesDialog } from './engines/engines-dialog'
+import type { SettingsRequest } from '../model/settings'
 import { AgentFiles } from './agents/agent-files'
 import { Agents } from './agents/agents'
 import { MailView } from './mail/mail-view'
@@ -185,16 +185,15 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
     enabled: props.settings !== undefined,
   })
   // A request opens the tab in an effect, which reaches the editor area.
-  const [settingsAsked, setSettingsAsked] = useState(0)
+  const [settingsAsked, setSettingsAsked] = useState<SettingsRequest>()
   const [browserAsked, setBrowserAsked] = useState(0)
   const [terminalAsked, setTerminalAsked] = useState<{
     session: TerminalSession
   }>()
   const onOpenSettings =
     props.onOpenSettings ??
-    (props.settings ? () => setSettingsAsked((count) => count + 1) : undefined)
+    (props.settings ? () => setSettingsAsked({}) : undefined)
   const [newProjectOpen, setNewProjectOpen] = useState(false)
-  const [enginesOpen, setEnginesOpen] = useState(false)
   const { engines } = props
   const queryCache = useQueryClient()
   useEffect(
@@ -236,7 +235,7 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
           description: props.engineVersion
             ? 'Engine v' + props.engineVersion
             : 'the engine of the app',
-          onClick: () => runCommand('engines'),
+          onClick: props.settings ? () => runCommand('engines') : undefined,
         },
       ]
     : []
@@ -420,8 +419,10 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
     ...command('toggle-side-bar', 'Toggle side bar', toggleSideBar, 'mod+b'),
     ...command(
       'engines',
-      'Engines…',
-      props.engines && (() => setEnginesOpen(true)),
+      'Engine settings',
+      engines &&
+        props.settings &&
+        (() => setSettingsAsked({ category: 'engine' })),
     ),
     ...command(
       'new-browser-tab',
@@ -535,7 +536,7 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
   }, [drawer, setSideBarOpen])
 
   useEffect(() => {
-    if (settingsAsked > 0 && editor.current) openSettings(editor.current)
+    if (settingsAsked && editor.current) openSettings(editor.current)
   }, [settingsAsked])
   useEffect(() => {
     if (browserAsked > 0 && editor.current) openBrowser(editor.current)
@@ -1042,7 +1043,7 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
         onOpenProject,
         onOpenWorkspace: onOpenWorkspace && action('open-workspace'),
         onOpenRecentWorkspace,
-        onManageEngines: engines && action('engines'),
+        settingsRequest: settingsAsked,
         onNewProject: onNewProject && action('new-project'),
         onNewTerminal: props.onNewTerminal && action('new-terminal'),
         associations,
@@ -1245,14 +1246,6 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
                   source={paletteSource}
                   onClose={() => setPalette(undefined)}
                 />
-                {engines && (
-                  <EnginesDialog
-                    version={props.engineVersion}
-                    open={enginesOpen}
-                    onOpenChange={setEnginesOpen}
-                    source={engines}
-                  />
-                )}
               </TooltipProvider>
               <Dialog
                 open={removal !== undefined}

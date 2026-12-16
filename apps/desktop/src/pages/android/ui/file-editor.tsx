@@ -262,7 +262,8 @@ export function FileEditor({
       )}
       {readOnly && (
         <Note>
-          Read only. Allow Change files in Engines on the PC to edit this file.
+          Read only. Allow Change files in Settings → Engine on the PC to edit
+          this file.
         </Note>
       )}
       {conflict && (
