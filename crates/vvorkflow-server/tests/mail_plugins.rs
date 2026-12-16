@@ -138,6 +138,11 @@ impl Terminal {
         let base = tempfile::tempdir().unwrap();
         #[cfg(unix)]
         let base = tempfile::tempdir_in("/tmp").unwrap();
+        // Match the LOCALAPPDATA path that Windows supplies. PowerShell 5.1
+        // cannot use Join-Path on the verbatim prefix from canonicalize().
+        #[cfg(windows)]
+        let root = std::path::absolute(base.path()).unwrap();
+        #[cfg(unix)]
         let root = base.path().canonicalize().unwrap();
         let endpoint = Endpoint::in_folder(root.join("vvorkflow"));
         let engine = Arc::new(Engine::new(&root).unwrap());
