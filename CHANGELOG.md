@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.14.0](https://github.com/vulpes-facility/vvorkflow/compare/v0.13.0...v0.14.0) (2026-12-16)
+
+
+### Features
+
+* **desktop:** add agent rooms, the vv CLI and engine handover ([f56d5b9](https://github.com/vulpes-facility/vvorkflow/commit/f56d5b955ffdd1bcf2c04503f82ac4069a37948c))
+* **desktop:** support terminal images, harness settings and hotkey search ([#129](https://github.com/vulpes-facility/vvorkflow/issues/129)) ([1818409](https://github.com/vulpes-facility/vvorkflow/commit/1818409fdd031f7c5b7c338830aa06e30c70c54a))
+
 ## [0.13.0](https://github.com/vulpes-facility/vvorkflow/compare/v0.12.1...v0.13.0) (2026-12-16)
 
 
