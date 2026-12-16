@@ -29,7 +29,16 @@ pub struct WorktreeApproval {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AgentCommand {
     pub program: String,
-    pub args: Vec<String>,
+    pub args: AgentArguments,
+}
+
+// Keep old per-argument settings intact until the user edits them. Only the
+// connected engine knows which shell will interpret the combined line.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum AgentArguments {
+    Line(String),
+    List(Vec<String>),
 }
 
 /// The settings of the app. A setting that a file does not have takes its
@@ -146,6 +155,18 @@ mod tests {
     use super::{ColorTheme, Settings, SettingsFile};
 
     #[test]
+    fn old_agent_arguments_do_not_reset_the_rest_of_the_settings() {
+        let settings: Settings = serde_json::from_str(
+            r#"{"colorTheme":"dark","agentCommands":{"local:codex":{"program":"codex","args":["--profile","my profile"]}}}"#,
+        ).unwrap();
+        assert_eq!(settings.color_theme, ColorTheme::Dark);
+        assert_eq!(
+            settings.agent_commands["local:codex"].args,
+            super::AgentArguments::List(vec!["--profile".into(), "my profile".into()])
+        );
+    }
+
+    #[test]
     fn the_settings_stay_after_a_start_and_a_missing_one_takes_its_default() {
         let folder = tempfile::tempdir().unwrap();
         let file = folder.path().join("config").join("settings.json");
@@ -170,7 +191,7 @@ mod tests {
                 "local:codex".into(),
                 super::AgentCommand {
                     program: "/usr/bin/codex".into(),
-                    args: vec!["--no-daemon".into()],
+                    args: super::AgentArguments::Line("--profile review".into()),
                 },
             )]
             .into(),

@@ -82,7 +82,7 @@ for (const platform of ['macos', 'windows', 'linux'] as const) {
     // The header row stays above the drawer, so the window buttons stay usable.
     if (platform !== 'macos') {
       const close = page.getByRole('button', { name: 'Close' })
-      await expect(close).toBeVisible()
+      await expect(close).toBeInViewport({ ratio: 1 })
       expect(
         await close.evaluate((button) => button.closest('[inert]') === null),
       ).toBe(true)

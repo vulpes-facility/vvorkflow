@@ -1,4 +1,32 @@
+// portable-pty looks next to the engine for Microsoft's ConPTY. Tauri copies
+// the matching host, DLL and notice to both the build and the installation.
+#[cfg(windows)]
+fn stage_conpty() -> std::io::Result<()> {
+    use conpty_bin_vendored::{CONPTY_DLL, MICROSOFT_LICENSE, OPENCONSOLE_EXE};
+    use std::fs;
+
+    let folder = std::path::Path::new("binaries/conpty");
+    fs::create_dir_all(folder)?;
+    for (name, bytes) in [
+        ("conpty.dll", CONPTY_DLL),
+        ("OpenConsole.exe", OPENCONSOLE_EXE),
+        ("LICENSE-conpty.txt", MICROSOFT_LICENSE.as_bytes()),
+    ] {
+        let path = folder.join(name);
+        // tauri-build watches its resources. Leave unchanged inputs alone.
+        if fs::read(&path).as_deref().ok() != Some(bytes) {
+            fs::write(path, bytes)?;
+        }
+    }
+    Ok(())
+}
+
 fn main() {
+    #[cfg(windows)]
+    if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {
+        stage_conpty().expect("cannot stage the Windows console host");
+    }
+
     // The app manifest makes each command of the app a permission, so that a
     // capability file allows it (`allow-<command>`), as the plugin commands.
     tauri_build::try_build(tauri_build::Attributes::new().app_manifest(
@@ -31,6 +59,7 @@ fn main() {
             "pair_device",
             "pairing_decision",
             "add_engine",
+            "authorize_engine",
             "remove_engine",
             "use_engine",
             "read_settings",

@@ -41,6 +41,7 @@ export function EngineSettings({
     queryKey: ['local-access'],
     queryFn: () => access!.change({ action: 'read' }),
     enabled: !!access,
+    refetchInterval: ({ state }) => (state.data?.retrying ? 2000 : false),
     retry: false,
     refetchOnWindowFocus: false,
   })
@@ -62,18 +63,24 @@ export function EngineSettings({
     void cache.invalidateQueries({ queryKey: ['engines'] })
     if (access) void cache.invalidateQueries({ queryKey: ['local-access'] })
   }
-  async function apply() {
-    if (!confirm || blocked) return
+  async function apply(
+    action: 'use' | 'remove' | 'forget' | 'authorize',
+    id: string | null,
+  ) {
+    if (blocked) return
     setProblem(undefined)
     setBusy(true)
     try {
-      if (confirm.action === 'use') {
+      if (action === 'authorize' && id !== null) {
+        await source.authorize(id)
+        refresh()
+      } else if (action === 'use') {
         if (guard && !(await guard.confirmAll())) return
-        await source.pick(confirm.id)
-      } else if (confirm.id !== null) {
-        if (confirm.action === 'forget' && access)
-          await access.change({ action: 'forget', id: confirm.id.slice(5) })
-        else await source.remove(confirm.id)
+        await source.pick(id)
+      } else if (id !== null) {
+        if (action === 'forget' && access)
+          await access.change({ action: 'forget', id: id.slice(5) })
+        else await source.remove(id)
         refresh()
       }
     } catch (error) {
@@ -85,8 +92,9 @@ export function EngineSettings({
     }
   }
   const localState = local.isError ? undefined : local.data
-  const enabled = !access || !!(localState?.address && localState.peers)
-  if (method && enabled)
+  const ready = !access || !!(localState?.address && localState.peers)
+  const enabled = localState?.enabled ?? ready
+  if (method && ready)
     return (
       <AddEngine
         method={method}
@@ -201,6 +209,9 @@ export function EngineSettings({
               {rows.map((engine) => {
                 const Icon = engine.id === null ? Laptop : Server
                 const selected = engine.id === current
+                const unavailable =
+                  engine.id !== null &&
+                  list.data?.unavailableCredentials?.includes(engine.id)
                 const localVersion =
                   engine.id === null ? localState?.version : undefined
                 const release = (selected ? version : undefined) ?? localVersion
@@ -237,17 +248,41 @@ export function EngineSettings({
                             <PermissionNames value={device.permissions} />
                           </span>
                         )}
-                        {engine.id !== null &&
+                        {unavailable ? (
+                          <span className="text-xs text-destructive">
+                            Credential unavailable
+                          </span>
+                        ) : (
+                          engine.id !== null &&
                           (!device || device.permissions.includes('mail')) && (
                             <span className="text-xs text-muted-foreground">
                               {local.isFetching
                                 ? 'Checking mail…'
                                 : mailStatus(status, engine.address)}
                             </span>
-                          )}
+                          )
+                        )}
                       </div>
+                      {unavailable && (
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          disabled={!ready || blocked || !!editing || !!confirm}
+                          aria-label={`Retry access to ${engine.name}`}
+                          onClick={() =>
+                            void apply(
+                              selected ? 'use' : 'authorize',
+                              engine.id,
+                            )
+                          }
+                        >
+                          Retry access
+                        </Button>
+                      )}
                       {selected ? (
-                        <span className="text-xs font-medium">In use</span>
+                        !unavailable && (
+                          <span className="text-xs font-medium">In use</span>
+                        )
                       ) : (
                         <div className="flex flex-wrap items-center gap-1">
                           {!incomingOnly && (
@@ -255,7 +290,11 @@ export function EngineSettings({
                               size="sm"
                               variant="outline"
                               aria-label={`Switch to ${engine.name}`}
-                              disabled={blocked || !!editing}
+                              disabled={
+                                blocked ||
+                                !!editing ||
+                                (!ready && engine.id !== null)
+                              }
                               onClick={() =>
                                 setConfirm({ action: 'use', id: engine.id })
                               }
@@ -323,7 +362,9 @@ export function EngineSettings({
                           <Button
                             size="sm"
                             disabled={blocked || !!editing}
-                            onClick={() => void apply()}
+                            onClick={() =>
+                              void apply(confirm.action, confirm.id)
+                            }
                           >
                             {confirm.action === 'use'
                               ? 'Switch window'
@@ -339,7 +380,7 @@ export function EngineSettings({
               })}
             </ul>
           )}
-          {enabled && status && !status.active && rows.length > 1 && (
+          {ready && status && !status.active && rows.length > 1 && (
             <p className="text-xs text-muted-foreground">
               Mail connects when a local agent registers.
             </p>
@@ -354,7 +395,7 @@ export function EngineSettings({
               {notice}
             </p>
           )}
-          {enabled && (
+          {ready && (
             <div className="flex flex-wrap items-center gap-2">
               <Button
                 size="sm"
@@ -372,7 +413,7 @@ export function EngineSettings({
               </Button>
             </div>
           )}
-          {enabled && advanced && (
+          {ready && advanced && (
             <div className="flex flex-wrap gap-2">
               <Button
                 variant="outline"

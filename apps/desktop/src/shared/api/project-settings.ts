@@ -49,7 +49,7 @@ export async function readProjectSettings(
 }
 
 /** Settings can select a shell reported by the PC. Only a separate user
- * action may select an agent launcher or a plugin installer. */
+ * action may select an agent launcher or send a plugin command. */
 export async function terminalProfileFromSettings(
   ...preferences: (string | null | undefined)[]
 ): Promise<string | undefined> {

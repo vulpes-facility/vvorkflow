@@ -53,13 +53,22 @@ Status: done (M3), and the names with the version (M9).
 ### Engine versions
 
 ```text
-app core ──► engine of its own version: projects, files, watches, workspaces, new sessions
-        └──► engine of an earlier version: only its sessions, until each one ends
+local workbench ─────► primary engine ◄───── paired workbench
+                             ├────► earlier engine A, existing sessions
+                             └────► earlier engine B, existing sessions
 ```
 
-1. An update of the app does not end a terminal session ([Decisions](../core-values.md#decisions)).\
-   The engine of each version has its own endpoint, so the engines of two versions can run at the same time.\
-   The engine of the version of the app does each request, except a request for a session of another engine.
+1. An update of the app MUST preserve running terminal sessions ([Decisions](../core-values.md#decisions)).\
+   The newest compatible desktop engine is the primary for its settings file, projects root and build type.\
+   A private file lock gives one engine at a time the right to listen and start sessions.\
+   A later release uses the local `/access/v1` connection to ask the current primary to release the listener and the lock.\
+   The previous owner stops accepting new connections and cancels pairing.\
+   It keeps its sessions and the permission checks on existing connections.\
+   The new owner takes the lock and opens the saved address before it confirms the handover.\
+   If the new owner fails to open an active address or the connection closes before confirmation, the previous owner tries to take the lock and restore the listener.\
+   The previous owner waits at most four seconds for confirmation.\
+   A handover MUST NOT write the connection preference.\
+   A standalone engine or an explicit listener under operator control does not participate.
 2. The version in the names of an engine is the version of its release, which release-please writes to the configuration of Tauri; the build script of `vvorkflow-server` reads it, so the engine and the app core of one release have the same version.\
    The build checks this release against SemVer.\
    `vvorkflow-server --version` prints it and `hello` returns it in the optional `engineVersion` field.\
@@ -67,38 +76,46 @@ app core ──► engine of its own version: projects, files, watches, workspac
    Protocol compatibility still depends on the separate protocol number.\
    A debug build adds `-d<protocol>` to the endpoint name so that it can coexist with an installed release of the same version.\
    An engine from before this rule uses `engine.lock`, `engine.sock`, and `engine.pipe`, with protocol 4 or earlier, and the app finds it as it finds the engines of the other versions.
-3. Each time the web UI lists the sessions, the app core looks for the endpoints of the other versions in the folder of the engine, and connects to each new one that answers.\
-   It says `hello` with its own protocol version.\
-   When the engine refuses it, the app core says `hello` with each earlier version down to protocol 4, each time on a new connection, and keeps the first connection that the engine takes.\
-   An engine that takes none, such as an engine of a later version, stays as it is, with its sessions, and the app core does not ask it again.
-4. To an engine of another version, the app core sends only the session requests of rule 6 and `shutdown`.\
-   It never starts a session there, and never opens a folder, a file, or a workspace there.
-5. When an engine of another version has no session, the app core sends it `shutdown` without `force`, on a connection of its own, before `hello`, and closes its connection to it.\
-   The last `session.ended` event triggers the check without a timer or a new request from the web UI.\
-   That engine refuses the `shutdown` when it has a session again, for example from an app of its own version.\
+3. A local workbench uses `/workbench/v1`.\
+   An authenticated device uses the existing direct workbench path.\
+   The primary MUST check the device grant before it lists or forwards sessions.\
+   On a session list the primary finds earlier endpoints in its private runtime folder.\
+   It connects to each process directly on the local path `/`, which returns only the sessions of that process.\
+   It tries the current protocol first and then each earlier protocol down to 4, on a new connection each time.\
+   It skips engines with no common protocol.\
+   An engine that identifies a different profile MUST NOT receive a request for a session.\
+   A release that cannot identify its profile can supply sessions only to a local workbench.
+4. The primary starts all new sessions and handles files, workspaces and the mail links.\
+   To an earlier engine it sends only session operations and non-forced shutdown requests.\
+   A session stays on the engine that started it.
+5. The last `session.ended` event triggers a non-forced shutdown check.\
+   The earlier engine refuses if a session is still running.\
    After a refusal the router requests the live sessions once to watch their ends.\
-   With protocol 4 or 5, only attached sessions report their end.\
-   The app keeps an attached terminal connected after a successful kill until its shell ends.\
-   If a detached session ends silently on such an engine, the next session list detects its end.
+   An engine that has handed over the listener can also retire after its last session ends with no workbench open.\
+   A legacy engine that still owns the configured address keeps it while its sessions run.\
+   Before a retry the primary can request a non-forced shutdown of a desktop-managed earlier release on the same address and projects root.
 6. The session requests keep their shape from protocol 4: `session.list`, `session.attach`, `session.detach`, `session.write`, `session.resize`, and `session.kill`, with their params and their results, the binary frames, and the events `session.resized` and `session.ended`.\
    A later protocol MAY add a request or an optional field, and MUST NOT change or remove one, so that an app can use the sessions of an engine of an earlier version.
-7. For the web UI, the app core is one engine:
+7. Each workbench sees one engine.
    - `session.list` answers the sessions of all engines: those of the engines of earlier versions first, and then those of its own engine, each in the order of its start.
    - A request that names a session goes to the engine of that session.\
-     The app core learns the engine of each session from the answers of `session.list` and `session.create`.
+     The primary checks its own sessions first and refreshes the list for an unknown session.
    - `session.create` and each request that names no session go to its own engine.
    - The frames and the events of all its connections go to the one channel of the web UI, each in the order of its connection.\
      The limit of 1 MiB of the channel ([Protocol](protocol.md#protocol), rule 12) applies to the bytes of all its connections together, because the web UI tells the bytes that it took and not their connection.
    - When one of its connections ends, the app core sends `connection.closed`, and the web UI attaches each terminal again ([Protocol](protocol.md#protocol), rule 13).\
      The connection to an engine with no session closes with no such event, because no terminal of the web UI is on it.
-   - When two engines have a session with the same id, the app core shows only the session of its own engine.
-8. Only the local engine has other versions: the app does not start, stop, or replace a remote engine ([Connection manager](peers.md#connection-manager), rule 5).
+   - When two engines have a session with the same id, the primary shows only its own session.
+8. A workbench connects to one engine on a remote computer.\
+   The app does not start, stop, or replace that remote engine ([Connection manager](peers.md#connection-manager), rule 5).
 9. Windows lets no installer write over a program that runs, but lets it rename one.\
    The Windows updater checks write access to the desktop executable for up to 15 seconds before moving the engine.\
    If the file stays locked, the updater reports the file and the Windows error and leaves both programs in place.\
-   The installer moves the program of an engine that runs aside, as `vvorkflow-server.<n>.old`, before it writes the new program (`apps/desktop/src-tauri/windows/installer-hooks.nsh`), and the engine of the earlier version runs on from it.\
-   The app deletes such a program at its start when its engine has ended, and the uninstaller deletes each one that it can.
+   The installer moves `vvorkflow-server.exe`, `conpty.dll` and `OpenConsole.exe` aside before it writes their replacements (`apps/desktop/src-tauri/windows/installer-hooks.nsh`).\
+   Each file gets a separate name of the form `vvorkflow-server.<n>.old`.\
+   At startup the app deletes the files that are no longer in use.\
+   The uninstaller also deletes each file that it can.
 
-Status: done (M9), in `crates/vvorkflow-server/src/endpoint.rs` and `crates/vvorkflow-server/src/router.rs`, which the app core uses for each request.\
+The handover and routing tests in `crates/vvorkflow-server/tests/managed_access.rs` use three release endpoints, a paired device and real shells.\
 CI checks the router with the engine of the last release whose endpoint differs from that of the commit as a real process, from its Linux package (`crates/vvorkflow-server/tests/earlier_release.rs`); on this Mac, the engine of v0.3.0 passed the same test.\
 The `app` job of CI checks it in the real apps on Linux: a terminal of the app of that release keeps its session, its tab, and its screen after the update to the app of the commit (`apps/desktop/e2e-app/app.test.ts`).

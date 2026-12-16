@@ -30,11 +30,13 @@ fn route(mail: &Mail, peer: Uuid) -> Link<'_> {
             address: None,
             engine: Uuid::new_v4(),
             platform: "windows".into(),
+            machine: Some("build-pc".into()),
             owner: None,
             tx,
             runs: HashMap::from([(
                 peer,
                 Run {
+                    rooms: rooms::Rooms::from([("test".into(), Default::default())]),
                     agent: Agent::Claude,
                     workspace: "other".into(),
                 },
@@ -50,12 +52,11 @@ async fn lost_receipt_after_ack_retries_the_same_id_without_waking_twice() {
     let b = Mail::default();
     let (from, access, _) = a.join("first".into(), Agent::Claude);
     let (to, reader, mut signal) = b.join("other".into(), Agent::Claude);
-    let send = |to| {
+    let send = |to: Uuid| {
         a.call(
             access,
-            None,
             Command::Send {
-                target: Target::Agent(to),
+                target: Target::Agent(to.to_string()),
                 key: "review".into(),
                 body: "ready".into(),
             },
@@ -73,7 +74,7 @@ async fn lost_receipt_after_ack_retries_the_same_id_without_waking_twice() {
         Ok(Delivery::Accepted)
     ));
     assert_eq!(signal.borrow_and_update().batch, Some(id));
-    b.call(reader, None, Command::Ack(id)).unwrap();
+    b.call(reader, Command::Ack(id.to_string())).unwrap();
     assert_eq!(signal.borrow_and_update().batch, None);
     drop(out.reply);
     drop(left);
@@ -107,11 +108,12 @@ fn direct_peers_cannot_relay_to_another_engine_or_a_revoked_link() {
     let other = Uuid::new_v4();
     let left = route(&b, from);
     let _right = route(&b, other);
-    let Packet::Roster(runs) = b.roster() else {
-        panic!()
-    };
+    let runs = b.roster();
     assert_eq!(runs.keys().copied().collect::<Vec<_>>(), [to]);
     let letter = Letter {
+        muted: false,
+        room: Some("test".into()),
+        broadcast: false,
         from,
         id: Uuid::new_v4(),
         reply_to: None,
@@ -121,7 +123,78 @@ fn direct_peers_cannot_relay_to_another_engine_or_a_revoked_link() {
         left.deliver(other, letter.clone()),
         Ok(Delivery::Gone)
     ));
+    // Room mail still requires both members.
+    assert!(matches!(
+        left.deliver(to, letter.clone()),
+        Ok(Delivery::Gone)
+    ));
     b.peers.routes().remove(&left.id);
     assert!(left.deliver(to, letter).is_err());
     assert!(b.members()[&to].pending.is_empty());
+}
+
+#[test]
+fn machine_labels_are_optional_and_do_not_include_the_domain() {
+    let old: Packet = serde_json::from_value(json!({
+        "Hello": {"engine":Uuid::new_v4(), "platform":"windows"}
+    }))
+    .unwrap();
+    assert!(matches!(old, Packet::Hello { machine: None, .. }));
+    assert_eq!(
+        machine_name("build-pc.office.example").as_deref(),
+        Some("build-pc")
+    );
+    assert!(machine_name("bad/name").is_none());
+    assert!(machine_name("a\nb").is_none());
+    let mail = Mail::default();
+    let _link = route(&mail, Uuid::new_v4());
+    let snapshot = mail.snapshot("first");
+    assert_eq!(snapshot.machine, mail.peers.machine);
+    let peer = snapshot.runs[0].remote.as_ref().unwrap();
+    assert_eq!(peer.machine.as_deref(), Some("build-pc"));
+    assert_eq!(peer.workspace, "other");
+}
+
+#[tokio::test]
+async fn large_room_rosters_arrive_as_one_update() {
+    let sender = Mail::default();
+    let receiver = Mail::default();
+    for run in 0..20 {
+        let (id, _, _) = sender.join(format!("work-{run}"), Agent::Claude);
+        let mut members = sender.members();
+        for number in 0..16 {
+            sender
+                .change_room(
+                    &mut members,
+                    id,
+                    format!("room-{number}"),
+                    Some("x".repeat(256)),
+                    false,
+                )
+                .unwrap();
+        }
+    }
+    assert!(serde_json::to_vec(&sender.roster()).unwrap().len() > 65535);
+    let (left, right) = tokio::io::duplex(4096);
+    let client = WebSocketStream::from_raw_socket(left, Role::Client, None).await;
+    let server = WebSocketStream::from_raw_socket(right, Role::Server, None).await;
+    let (tx, rx) = tokio::join!(
+        wire::Channel::open(client, &[1; 32], true),
+        wire::Channel::open(server, &[1; 32], false)
+    );
+    let mut tx = tx.unwrap();
+    let link = route(&receiver, Uuid::new_v4());
+    let (ready, mut observed) = watch::channel(false);
+    tokio::select! {
+        result = link.exchange(rx.unwrap(), Some(&ready)) => panic!("{result:?}"),
+        _ = async {
+            tx.send_roster(sender.roster()).await.unwrap();
+            observed.changed().await.unwrap();
+            let snapshot = receiver.snapshot("local");
+            assert_eq!(snapshot.runs.len(), 20);
+            let rooms = snapshot.rooms.unwrap();
+            assert_eq!(rooms.len(), 16);
+            assert!(rooms.iter().all(|room| room.members.len() == 20));
+        } => {}
+    }
 }

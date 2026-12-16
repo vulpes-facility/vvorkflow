@@ -1,6 +1,6 @@
 {
   "name": "vvorkflow-mail",
-  "version": "1.1.4",
+  "version": "1.6.0",
   "description": "Send and receive mail in a vvorkflow workspace terminal.",
   "hooks": {
     "SessionStart": [
@@ -8,7 +8,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "if [ -n \"$VVORKFLOW_MAILBOX_KEY\" ] && [ -n \"$VVORKFLOW_CLI\" ]; then exec \"$VVORKFLOW_CLI\" msg hook claude; fi"
+            "command": "cli=$VVORKFLOW_CLI; if [ ! -x \"$cli\" ]; then file=\"${XDG_RUNTIME_DIR:-$HOME/.local/share}/vvorkflow/mail-cli\"; if [ -r \"$file\" ]; then IFS= read -r cli < \"$file\"; fi; fi; if [ -x \"$cli\" ]; then exec \"$cli\" agent hook claude; fi"
           }
         ]
       }
@@ -18,7 +18,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "if [ -n \"$VVORKFLOW_MAILBOX_KEY\" ] && [ -n \"$VVORKFLOW_CLI\" ]; then exec \"$VVORKFLOW_CLI\" msg hook claude; fi"
+            "command": "cli=$VVORKFLOW_CLI; if [ ! -x \"$cli\" ]; then file=\"${XDG_RUNTIME_DIR:-$HOME/.local/share}/vvorkflow/mail-cli\"; if [ -r \"$file\" ]; then IFS= read -r cli < \"$file\"; fi; fi; if [ -x \"$cli\" ]; then exec \"$cli\" agent hook claude; fi"
           }
         ]
       }

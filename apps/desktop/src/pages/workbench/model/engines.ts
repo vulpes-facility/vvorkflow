@@ -1,17 +1,5 @@
-import type { DeviceAccess } from '@/shared/api'
-/** A remote engine that the user added. Its token stays in the app core. */
-export interface RemoteEngine {
-  id: string
-  name: string
-  /** A direct wss:// address or a loopback port. */
-  address: string
-}
-
-/** The remote engines, and the one that the app uses: `null` for the local engine. */
-export interface EngineList {
-  engines: RemoteEngine[]
-  current: string | null
-}
+import type { DeviceAccess, EngineList, RemoteEngine } from '@/shared/api'
+export type { EngineList, RemoteEngine } from '@/shared/api'
 
 /**
  * The engines of the connection manager (`docs/architecture.md`, "Remote
@@ -26,6 +14,8 @@ export interface EngineSource {
    * invalid address, or an invalid credential.
    */
   add: (name: string, address: string, token: string) => Promise<RemoteEngine>
+  /** Retry a saved credential for mail without moving this window. */
+  authorize: (id: string) => Promise<void>
   /** Removes a remote engine that the app does not use. */
   remove: (id: string) => Promise<void>
   /**

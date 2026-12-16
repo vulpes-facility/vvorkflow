@@ -422,21 +422,19 @@ test('a shortcut can be changed and reset without stealing Save', async ({
   await editor.press('Meta+,')
   await page
     .getByRole('navigation', { name: 'Settings categories' })
-    .getByRole('button', { name: 'Keyboard' })
+    .getByRole('button', { name: 'Hotkeys' })
     .click()
-  const shortcut = page.getByRole('textbox', { name: 'Keyboard shortcut' })
-  await expect(shortcut).toBeVisible()
-  const picker = page.getByRole('button', { name: /Shortcut command/ })
-  await picker.click()
-  const filter = page.getByRole('combobox', { name: 'Shortcut command' })
-  await filter.fill('language')
-  await filter.press('Enter')
-  await expect(picker).toHaveText('Change language mode')
-  await picker.click()
-  await page.getByRole('option', { name: 'Toggle Markdown preview' }).click()
+  const shortcut = page.getByRole('textbox', {
+    name: 'Hotkey for Toggle Markdown preview',
+  })
+  await page.getByRole('textbox', { name: 'Search hotkeys' }).fill('markdown')
   await shortcut.press('Meta+s')
-  await expect(page.getByText(/reserved for/)).toBeVisible()
+  await expect(shortcut).toHaveAccessibleDescription(/reserved for/)
   await shortcut.press('Control+Shift+k')
+  await expect(shortcut).toHaveAttribute('aria-invalid', 'false')
+  await expect(
+    page.getByRole('table', { name: 'Hotkeys' }).getByRole('alert'),
+  ).toHaveCount(0)
   await expect(shortcut).toHaveValue(/K$/)
   await tab(page).click()
   await editor.press('Control+Shift+v')
@@ -447,7 +445,10 @@ test('a shortcut can be changed and reset without stealing Save', async ({
   const preview = page.getByRole('region', { name: 'Markdown preview' })
   await expect(preview).toBeVisible()
   await preview.press('Meta+,')
-  await page.getByRole('button', { name: 'Reset shortcut' }).click()
+  await page
+    .getByRole('button', { name: 'Reset hotkey for Toggle Markdown preview' })
+    .click()
+  await expect(shortcut).toBeFocused()
   await expect(shortcut).toHaveValue(/V$/)
   await tab(page).click()
   await editor.press('Control+Shift+v')

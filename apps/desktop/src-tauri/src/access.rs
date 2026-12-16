@@ -36,7 +36,12 @@ pub async fn control(app: &AppHandle, action: Action) -> Result<access::State, S
             "Restart the local engine with the updated version to manage peer connections.".into(),
         );
     }
-    access::settings(&endpoint, action).await
+    let mut state = access::settings(&endpoint, action).await?;
+    if state.enabled.is_none() && state.managed {
+        let views = app.state::<super::Workbenches>();
+        state.enabled = Some(state.address.is_some() || access::configured(&views.settings));
+    }
+    Ok(state)
 }
 
 pub async fn require_enabled(app: &AppHandle) -> Result<(), vvorkflow_protocol::EngineError> {
@@ -44,6 +49,13 @@ pub async fn require_enabled(app: &AppHandle) -> Result<(), vvorkflow_protocol::
         .await
         .map_err(super::browser_error)?;
     if !state.peers || state.address.is_none() {
+        if state.enabled == Some(true) {
+            return Err(super::browser_error(
+                state
+                    .problem
+                    .unwrap_or_else(|| "The local address is unavailable.".into()),
+            ));
+        }
         return Err(super::browser_error(
             "Turn on remote connections on this device first.".into(),
         ));

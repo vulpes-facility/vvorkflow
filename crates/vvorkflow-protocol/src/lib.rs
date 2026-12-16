@@ -415,7 +415,7 @@ pub struct CreateSession {
     /// The open worktree where the shell starts. None is the projects root.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub worktree: Option<String>,
-    /// A shell name or an explicit agent mail profile. None is the default shell.
+    /// A shell profile name. None selects the default shell.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub profile: Option<String>,
     /// The key of the workspace that the session belongs to. Since protocol
@@ -481,6 +481,8 @@ pub enum MailAgent {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct MailPeer {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub machine: Option<String>,
     pub engine: String,
     pub platform: String,
     pub workspace: String,
@@ -488,6 +490,8 @@ pub struct MailPeer {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct MailRun {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub workspace: Option<String>,
     pub id: String,
     pub agent: MailAgent,
     pub remote: Option<MailPeer>,
@@ -496,6 +500,10 @@ pub struct MailRun {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct MailMessage {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub room: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub broadcast: Option<bool>,
     pub id: String,
     pub from: MailRun,
     pub to: MailRun,
@@ -505,7 +513,18 @@ pub struct MailMessage {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct MailRoom {
+    pub id: String,
+    pub description: String,
+    pub members: Vec<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct MailSnapshot {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub rooms: Option<Vec<MailRoom>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub machine: Option<String>,
     pub runs: Vec<MailRun>,
     pub messages: Vec<MailMessage>,
 }
@@ -517,13 +536,6 @@ pub struct MailChanged {}
 pub struct AgentProgram {
     pub command: String,
     pub path: Option<String>,
-    /// Pass to session.create only for an explicit workspace mail launch.
-    #[serde(
-        default,
-        rename = "mailProfile",
-        skip_serializing_if = "Option::is_none"
-    )]
-    pub mail_profile: Option<String>,
 }
 
 /// Lists the terminal profiles of the engine.
@@ -579,6 +591,15 @@ pub struct ResizeSession {
     pub session: String,
     pub columns: u16,
     pub rows: u16,
+    /// The pixel extent of the grid, without the scrollbar and padding.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pixels: Option<TerminalPixels>,
+}
+
+#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, JsonSchema)]
+pub struct TerminalPixels {
+    pub width: u16,
+    pub height: u16,
 }
 
 /// A terminal session.

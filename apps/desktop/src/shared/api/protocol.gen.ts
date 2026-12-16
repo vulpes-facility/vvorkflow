@@ -3,23 +3,6 @@ import { z } from 'zod'
 export const protocol = z.object({
   agent_program: z.object({
     command: z.string(),
-    mailProfile: z
-      .union([
-        z
-          .string()
-          .describe(
-            'Pass to session.create only for an explicit workspace mail launch.',
-          ),
-        z
-          .null()
-          .describe(
-            'Pass to session.create only for an explicit workspace mail launch.',
-          ),
-      ])
-      .describe(
-        'Pass to session.create only for an explicit workspace mail launch.',
-      )
-      .optional(),
     path: z.union([z.string(), z.null()]).optional(),
   }),
   agent_usage: z
@@ -126,18 +109,12 @@ export const protocol = z.object({
         .union([
           z
             .string()
-            .describe(
-              'A shell name or an explicit agent mail profile. None is the default shell.',
-            ),
+            .describe('A shell profile name. None selects the default shell.'),
           z
             .null()
-            .describe(
-              'A shell name or an explicit agent mail profile. None is the default shell.',
-            ),
+            .describe('A shell profile name. None selects the default shell.'),
         ])
-        .describe(
-          'A shell name or an explicit agent mail profile. None is the default shell.',
-        )
+        .describe('A shell profile name. None selects the default shell.')
         .optional(),
       rows: z.number().int().gte(0).lte(65535).describe('1 to 200.'),
       workspace: z
@@ -541,9 +518,11 @@ export const protocol = z.object({
     })
     .describe('Lists the terminal sessions.'),
   mail_snapshot: z.object({
+    machine: z.union([z.string(), z.null()]).optional(),
     messages: z.array(
       z.object({
         body: z.string(),
+        broadcast: z.union([z.boolean(), z.null()]).optional(),
         from: z.object({
           agent: z.enum(['claude', 'codex', 'agy']),
           id: z.string(),
@@ -551,15 +530,18 @@ export const protocol = z.object({
             .union([
               z.object({
                 engine: z.string(),
+                machine: z.union([z.string(), z.null()]).optional(),
                 platform: z.string(),
                 workspace: z.string(),
               }),
               z.null(),
             ])
             .optional(),
+          workspace: z.union([z.string(), z.null()]).optional(),
         }),
         id: z.string(),
         replyTo: z.union([z.string(), z.null()]).optional(),
+        room: z.union([z.string(), z.null()]).optional(),
         timeMs: z.number().int().gte(0),
         to: z.object({
           agent: z.enum(['claude', 'codex', 'agy']),
@@ -568,15 +550,29 @@ export const protocol = z.object({
             .union([
               z.object({
                 engine: z.string(),
+                machine: z.union([z.string(), z.null()]).optional(),
                 platform: z.string(),
                 workspace: z.string(),
               }),
               z.null(),
             ])
             .optional(),
+          workspace: z.union([z.string(), z.null()]).optional(),
         }),
       }),
     ),
+    rooms: z
+      .union([
+        z.array(
+          z.object({
+            description: z.string(),
+            id: z.string(),
+            members: z.array(z.string()),
+          }),
+        ),
+        z.null(),
+      ])
+      .optional(),
     runs: z.array(
       z.object({
         agent: z.enum(['claude', 'codex', 'agy']),
@@ -585,12 +581,14 @@ export const protocol = z.object({
           .union([
             z.object({
               engine: z.string(),
+              machine: z.union([z.string(), z.null()]).optional(),
               platform: z.string(),
               workspace: z.string(),
             }),
             z.null(),
           ])
           .optional(),
+        workspace: z.union([z.string(), z.null()]).optional(),
       }),
     ),
   }),
@@ -1068,16 +1066,16 @@ export const protocol = z.object({
                     z
                       .string()
                       .describe(
-                        'A shell name or an explicit agent mail profile. None is the default shell.',
+                        'A shell profile name. None selects the default shell.',
                       ),
                     z
                       .null()
                       .describe(
-                        'A shell name or an explicit agent mail profile. None is the default shell.',
+                        'A shell profile name. None selects the default shell.',
                       ),
                   ])
                   .describe(
-                    'A shell name or an explicit agent mail profile. None is the default shell.',
+                    'A shell profile name. None selects the default shell.',
                   )
                   .optional(),
                 rows: z.number().int().gte(0).lte(65535).describe('1 to 200.'),
@@ -1236,6 +1234,26 @@ export const protocol = z.object({
             params: z
               .object({
                 columns: z.number().int().gte(0).lte(65535),
+                pixels: z
+                  .union([
+                    z
+                      .object({
+                        height: z.number().int().gte(0).lte(65535),
+                        width: z.number().int().gte(0).lte(65535),
+                      })
+                      .describe(
+                        'The pixel extent of the grid, without the scrollbar and padding.',
+                      ),
+                    z
+                      .null()
+                      .describe(
+                        'The pixel extent of the grid, without the scrollbar and padding.',
+                      ),
+                  ])
+                  .describe(
+                    'The pixel extent of the grid, without the scrollbar and padding.',
+                  )
+                  .optional(),
                 rows: z.number().int().gte(0).lte(65535),
                 session: z.string(),
               })
@@ -1728,6 +1746,26 @@ export const protocol = z.object({
   resize_session: z
     .object({
       columns: z.number().int().gte(0).lte(65535),
+      pixels: z
+        .union([
+          z
+            .object({
+              height: z.number().int().gte(0).lte(65535),
+              width: z.number().int().gte(0).lte(65535),
+            })
+            .describe(
+              'The pixel extent of the grid, without the scrollbar and padding.',
+            ),
+          z
+            .null()
+            .describe(
+              'The pixel extent of the grid, without the scrollbar and padding.',
+            ),
+        ])
+        .describe(
+          'The pixel extent of the grid, without the scrollbar and padding.',
+        )
+        .optional(),
       rows: z.number().int().gte(0).lte(65535),
       session: z.string(),
     })

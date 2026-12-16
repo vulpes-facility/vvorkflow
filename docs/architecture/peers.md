@@ -43,7 +43,11 @@ app core ──WebSocket──► 127.0.0.1:7878 ══secure forwarding══�
    The app MUST check each saved address before it reads the token.\
    The client MUST reject a non-loopback address before it opens a plain WebSocket.
 3. The app core keeps each token in the credential store of the system: the Keychain on macOS, the Credential Manager on Windows, and the Secret Service on Linux.\
-   The web UI sends a token once, when the user adds the engine, and never gets it back.
+   The web UI sends a token once, when the user adds the engine, and never gets it back.\
+   On macOS, startup and mail synchronization MUST read saved credentials without a Keychain dialog.\
+   The app core reuses validated credentials in memory until it exits, the user removes the connection or the user turns off remote connections.\
+   If a read fails, Settings shows **Retry access** for that connection.\
+   A retry for mail MUST keep the current workspace on its engine.
 4. The workbench shows one engine at a time.\
    Pairing a device MUST keep the current workbench active.\
    When the user confirms a switch, the app saves the workspace, checks the selected engine and reloads only that window.
@@ -96,6 +100,11 @@ The engine reads an existing listener address as an enabled preference.\
 Only the local native client uses the private `/access/v1` endpoint to configure its engine.\
 The engine MUST bind the selected address before saving it in `listener.json` beside the app settings.\
 If it cannot restore that address, local work MUST remain available.\
+The switch shows the saved choice, and the connection address shows only an active listener.\
+If the address is busy or unavailable, the engine MUST keep the choice and retry with a delay of 1 to 15 seconds.\
+It reads the preference again before each attempt.\
+The owner can turn off the switch during the wait or select a different address.\
+[Engine versions](engine.md#engine-versions) gives the rules for a port handover during an update.\
 An explicit headless listener remains under the control of its operator.\
 Turning off remote connections disconnects the peers, cancels pairing and restores the idle policy.\
 An open remote workbench keeps its edits and pauses its transport.\

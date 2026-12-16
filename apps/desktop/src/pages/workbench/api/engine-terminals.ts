@@ -1,5 +1,6 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import type { TerminalStart } from '../model/harnesses'
 import { parseTabs, terminalsOf } from '../model/workspace-tabs'
 import {
   createSession,
@@ -9,6 +10,7 @@ import {
   listSessions,
   readSettings,
   terminalProfileFromSettings,
+  writeSession,
   type SessionInfo,
   type TerminalSession,
 } from '@/shared/api'
@@ -167,25 +169,33 @@ export function useEngineTerminals(
   )
   const cache = useQueryClient()
   const newTerminalWith = useCallback(
-    (named?: string) => {
-      // The terminal takes the size of its tab when it opens.
-      const start = folder()
-      void profileOf(named, layerProfiles(start))
-        .then((profile) => createSession(80, 24, start, profile, key))
-        .then((info) => {
-          if (named?.startsWith('vvorkflow/plugin/')) {
-            const stop = hub.onEnd((id) => {
-              if (id !== info.id) return
-              stop()
-              void cache.invalidateQueries({ queryKey: ['agent-home'] })
-            })
-          }
-          change(info.id, info)
-          requestTerminal(info.id)
-          setProblem(undefined)
-          if (!info.workspace) adopt(info.id)
-        })
-        .catch((error: unknown) => setProblem(String(error)))
+    async (start?: TerminalStart) => {
+      try {
+        // A project setting cannot choose the shell that receives a command.
+        // Plugin management stays outside the worktree. Harnesses run in it.
+        const run = typeof start === 'object' ? start : undefined
+        const install = run && !run.inWorkspace
+        const cwd = install ? undefined : folder()
+        const profile =
+          typeof start === 'object'
+            ? undefined
+            : await profileOf(start, layerProfiles(cwd))
+        const info = await createSession(80, 24, cwd, profile, key)
+        change(info.id, info)
+        requestTerminal(info.id)
+        setProblem(undefined)
+        if (!info.workspace) adopt(info.id)
+        if (install) {
+          const stop = hub.onEnd((id) => {
+            if (id !== info.id) return
+            stop()
+            void cache.invalidateQueries({ queryKey: ['agent-home'] })
+          })
+        }
+        if (run) await writeSession(info.id, run.command + '\r')
+      } catch (error) {
+        setProblem(String(error))
+      }
     },
     [folder, key, adopt, layerProfiles, change, cache],
   )

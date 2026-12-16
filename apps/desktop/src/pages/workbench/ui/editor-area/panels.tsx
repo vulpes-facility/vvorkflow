@@ -7,6 +7,7 @@ import { languageOf } from '../../model/languages'
 import { isDocument } from '../../model/documents'
 import { DocumentFile } from '../file/document-file'
 import { mediaKind } from '../../model/media'
+import { InstructionFile } from '../agents/user-instructions'
 import { BrowserView } from '../browser/browser-view'
 import { FileView } from '../file/file-view'
 import { MarkdownFile } from '../file/markdown-file'
@@ -117,7 +118,16 @@ export function FilePanel({
   const props = useContext(PageProps)
   const guard = useContext(CloseGuardContext)
   if (!props) throw new Error('FilePanel renders only inside WorkbenchPage')
-  if (!props.files || params.worktree === undefined || !params.path) return null
+  if (!params.path) return null
+  if (params.worktree === undefined)
+    return props.agentHome && params.kind === 'file' ? (
+      <InstructionFile
+        path={params.path}
+        read={props.agentHome.read}
+        platform={props.platform}
+      />
+    ) : null
+  if (!props.files) return null
   const { worktree } = params
   if (params.kind === 'review' && params.comparison)
     return props.git ? (
@@ -242,6 +252,7 @@ export function SettingsPanel({ api }: IDockviewPanelProps) {
       platform={props.platform}
       source={props.settings}
       request={props.settingsRequest}
+      harnesses={props.harnesses}
       engines={visible ? props.engines : undefined}
       engineVersion={props.engineVersion}
       profiles={props.terminalProfiles}

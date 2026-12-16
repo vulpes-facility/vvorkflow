@@ -19,6 +19,62 @@ use vvorkflow_server::{
     configure_mail, serve_with_direct,
 };
 
+#[test]
+fn help_shows_groups_and_commands_without_a_registration() {
+    let show = |args: &[&str]| {
+        let output = Command::new(env!("CARGO_BIN_EXE_vvorkflow-server"))
+            .env_remove("VVORKFLOW_MAILBOX_KEY")
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{args:?}");
+        String::from_utf8(output.stdout).unwrap()
+    };
+    let all = show(&["help"]);
+    for command in ["register", "unregister", "whoami"] {
+        assert!(show(&["agent", command, "--help"]).contains(command));
+    }
+    assert!(all.starts_with("vv <command>"));
+    assert!(show(&["help", "room", "join"]).contains("vvorkflow-frontend"));
+    assert!(show(&["help", "inbox"]).contains("vv inbox"));
+    assert!(show(&["ack", "--help"]).contains("vv ack"));
+    assert!(!all.contains("--session"));
+    assert!(!all.contains("msg"));
+    assert!(!all.contains("run <"));
+    for args in [
+        ["agent", "inbox"],
+        ["dm", "inbox"],
+        ["room", "inbox"],
+        ["msg", "list"],
+        ["msg", "wait"],
+        ["msg", "listen"],
+        ["msg", "hook"],
+        ["dm", "run"],
+        ["dm", "mcp"],
+    ] {
+        let status = Command::new(env!("CARGO_BIN_EXE_vvorkflow-server"))
+            .args(args)
+            .output()
+            .unwrap()
+            .status;
+        assert!(!status.success(), "{args:?}");
+    }
+    assert_eq!(all, show(&["--help"]));
+    for group in ["agent", "room", "dm", "event"] {
+        assert!(all.lines().any(|line| line.starts_with(group)));
+        let details = show(&["help", group]);
+        assert_eq!(details, show(&[group, "--help"]));
+        assert!(details.contains("    list"));
+    }
+    assert!(show(&["event", "--help"]).contains("unsub <topic>"));
+    assert!(!show(&["dm", "--help"]).contains("listen"));
+    let room_send = show(&["help", "room", "send"]);
+    assert_eq!(room_send, show(&["room", "send", "--help"]));
+    assert!(room_send.contains("room send <room>"));
+    assert!(!room_send.contains("dm send"));
+    assert!(show(&["help", "dm", "list"]).contains("next_cursor"));
+}
+
 fn execute(mut command: Command, args: &[&str], input: Option<Value>) -> Value {
     let mut child = command
         .args(args)
@@ -82,6 +138,11 @@ impl Terminal {
         let base = tempfile::tempdir().unwrap();
         #[cfg(unix)]
         let base = tempfile::tempdir_in("/tmp").unwrap();
+        // Match the LOCALAPPDATA path that Windows supplies. PowerShell 5.1
+        // cannot use Join-Path on the verbatim prefix from canonicalize().
+        #[cfg(windows)]
+        let root = std::path::absolute(base.path()).unwrap();
+        #[cfg(unix)]
         let root = base.path().canonicalize().unwrap();
         let endpoint = Endpoint::in_folder(root.join("vvorkflow"));
         let engine = Arc::new(Engine::new(&root).unwrap());
@@ -152,8 +213,7 @@ impl Terminal {
         let root = self.endpoint.folder().parent().unwrap();
         #[cfg(unix)]
         c.env_clear().env("PATH", "/usr/bin:/bin");
-        c.env_remove("VVORKFLOW_ACCESS")
-            .env_remove("VVORKFLOW_MAIL_PIPE")
+        c.current_dir(root)
             .env_remove("CODEX_THREAD_ID")
             .env_remove("CLAUDE_CODE_SESSION_ID")
             .env("VVORKFLOW_CLI", env!("CARGO_BIN_EXE_vvorkflow-server"))
@@ -164,19 +224,41 @@ impl Terminal {
         c
     }
 
-    fn cli(&self) -> Command {
+    fn agents(&self) -> Command {
         let mut c = self.command(env!("CARGO_BIN_EXE_vvorkflow-server"));
-        c.arg("msg");
+        c.arg("agent");
         c
+    }
+
+    fn list(&self, key: &str, native: &str) -> Value {
+        let mut c = self.agents();
+        c.env(key, native);
+        execute(c, &["list"], None)
+    }
+
+    fn cli(&self) -> Command {
+        self.command(env!("CARGO_BIN_EXE_vvorkflow-server"))
+    }
+
+    fn room(&self, key: &str, native: &str, args: &[&str]) -> Value {
+        let mut command = self.command(env!("CARGO_BIN_EXE_vvorkflow-server"));
+        command.arg("room").env(key, native);
+        execute(command, args, None)
     }
 
     fn hook(&self, native: &str, event: &str) {
         execute(
-            self.cli(),
+            self.agents(),
             &["hook", "claude"],
             Some(json!({"hook_event_name":event,"session_id":native})),
         );
     }
+    fn event(&self, native: &str) -> Command {
+        let mut c = self.command(env!("CARGO_BIN_EXE_vvorkflow-server"));
+        c.arg("event").env("CLAUDE_CODE_SESSION_ID", native);
+        c
+    }
+
     fn agent(&self, native: &str) -> Command {
         let mut c = self.cli();
         c.env("CLAUDE_CODE_SESSION_ID", native);
@@ -186,7 +268,7 @@ impl Terminal {
     async fn peers(&self, native: &str, count: usize) -> Value {
         tokio::time::timeout(Duration::from_secs(5), async {
             loop {
-                let peers = execute(self.agent(native), &["list"], None);
+                let peers = self.list("CLAUDE_CODE_SESSION_ID", native);
                 if peers["peers"].as_array().unwrap().len() == count {
                     break peers;
                 }
@@ -201,6 +283,11 @@ impl Terminal {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn codex_plugin_uses_the_host_hook_command_and_only_joins_workspace_terminals() {
     let terminal = Terminal::new("codex-hooks", None).await;
+    std::fs::write(
+        terminal.endpoint.folder().join("mail-cli"),
+        concat!(env!("CARGO_BIN_EXE_vvorkflow-server"), "\n"),
+    )
+    .unwrap();
     let manifest: Value = serde_json::from_str(include_str!(
         "../../../plugins/vvorkflow-mail/.codex-plugin/plugin.json"
     ))
@@ -219,21 +306,37 @@ async fn codex_plugin_uses_the_host_hook_command_and_only_joins_workspace_termin
         #[cfg(unix)]
         let (program, args, field) = ("/bin/sh", &["-c"][..], "command");
         let mut process = terminal.command(program);
-        process.args(args).env("VVORKFLOW_CODEX_TURN", "1");
-        if !workspace {
-            process.env_remove("VVORKFLOW_MAILBOX_KEY");
+        process
+            .args(args)
+            .env_remove("VVORKFLOW_CLI")
+            .env_remove("VVORKFLOW_SESSION")
+            .env_remove("VVORKFLOW_MAILBOX_KEY")
+            .env_remove("VVORKFLOW_CODEX_TURN");
+        if event == "PostToolUse" {
+            // The daemon inherited a path that no longer exists after an update.
+            process.env(
+                "VVORKFLOW_CLI",
+                terminal.endpoint.folder().join("old-server"),
+            );
         }
+        let cwd = if workspace {
+            terminal.endpoint.folder().parent().unwrap()
+        } else {
+            terminal
+                .endpoint
+                .folder()
+                .parent()
+                .unwrap()
+                .parent()
+                .unwrap()
+        };
         execute(
             process,
             &[handler[field].as_str().unwrap()],
-            // Outside a workspace the hook exits without reading stdin.
-            // Writing to its pipe can race with that successful exit.
-            workspace.then(|| {
-                json!({
-                    "hook_event_name":event, "session_id":id, "turn_id":turn,
-                    "tool_name":"Bash", "tool_response":"{\"remaining\":0}\n"
-                })
-            }),
+            Some(json!({
+                "hook_event_name":event, "session_id":id, "turn_id":turn, "cwd":cwd,
+                "tool_name":"Bash", "tool_response":"{\"remaining\":0}\n"
+            })),
         )
     };
     assert!(hook("SessionStart", false).is_null());
@@ -245,11 +348,13 @@ async fn codex_plugin_uses_the_host_hook_command_and_only_joins_workspace_termin
     assert_eq!(registered, hook("SessionStart", true));
     let sender = Uuid::new_v4().to_string();
     terminal.hook(&sender, "SessionStart");
-    let list = execute(terminal.agent(&sender), &["list"], None);
+    let list = terminal.list("CLAUDE_CODE_SESSION_ID", &sender);
     let recipient = list["peers"][0]["id"].as_str().unwrap();
     let command = |args: &[&str]| {
         let mut cli = terminal.cli();
-        cli.env("CODEX_THREAD_ID", &id);
+        cli.env("CODEX_THREAD_ID", &id)
+            .env("VVORKFLOW_SESSION", "stale")
+            .env("VVORKFLOW_MAILBOX_KEY", Uuid::new_v4().to_string());
         execute(cli, args, None)
     };
     for event in ["UserPromptSubmit", "PostToolUse"] {
@@ -270,7 +375,7 @@ async fn codex_plugin_uses_the_host_hook_command_and_only_joins_workspace_termin
             assert!(next().is_null());
             let sent = execute(
                 terminal.agent(&sender),
-                &["send", recipient, event, "private"],
+                &["dm", "send", recipient, "private", "--key", event],
                 None,
             );
             assert_eq!(
@@ -294,7 +399,7 @@ async fn codex_plugin_uses_the_host_hook_command_and_only_joins_workspace_termin
     assert!(
         !terminal
             .cli()
-            .args(["--conversation", &id, "list"])
+            .args(["--session", "agy", &id, "agent", "list"])
             .output()
             .unwrap()
             .status
@@ -334,8 +439,23 @@ async fn hooks_and_cli_exchange_mail_and_release_registrations() {
         )
     };
     let monitor = plugin("monitors/monitors.json");
+    let command = monitor[0]["command"].as_str().unwrap();
+    std::fs::write(
+        terminal.endpoint.folder().join("mail-cli"),
+        concat!(env!("CARGO_BIN_EXE_vvorkflow-server"), "\n"),
+    )
+    .unwrap();
+    let by_conversation = process("sh")
+        .env_remove("VVORKFLOW_CLI")
+        .env_remove("VVORKFLOW_MAILBOX_KEY")
+        .env_remove("VVORKFLOW_SESSION")
+        .env("CLAUDE_CODE_SESSION_ID", &claude)
+        .args(["-c", command])
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
     let monitor = process("sh")
-        .args(["-c", monitor[0]["command"].as_str().unwrap()])
+        .args(["-c", command])
         .stdout(Stdio::piped())
         .spawn()
         .unwrap();
@@ -363,7 +483,7 @@ async fn hooks_and_cli_exchange_mail_and_release_registrations() {
         c.env(key, id);
         c
     };
-    let list = execute(as_agent("CODEX_THREAD_ID", &codex), &["list"], None);
+    let list = terminal.list("CODEX_THREAD_ID", &codex);
     assert_eq!(list["peers"].as_array().unwrap().len(), 2);
     let id = list["peers"]
         .as_array()
@@ -376,7 +496,7 @@ async fn hooks_and_cli_exchange_mail_and_release_registrations() {
     let send = || {
         execute(
             as_agent("CODEX_THREAD_ID", &codex),
-            &["send", id, "review", "hello"],
+            &["dm", "send", id, "hello", "--key", "review"],
             None,
         )
     };
@@ -389,23 +509,33 @@ async fn hooks_and_cli_exchange_mail_and_release_registrations() {
     );
     assert_eq!(inbox[0]["body"], "hello");
     hook("claude", &claude, "SessionEnd");
-    let result = monitor.wait_with_output().unwrap();
-    assert!(result.status.success());
-    let notice = String::from_utf8(result.stdout).unwrap();
-    assert_eq!(notice.lines().collect::<Vec<_>>(), ["vvorkflow: new mail."]);
-    let remaining = execute(cli(), &["--conversation", &agy, "list"], None);
-    assert_eq!(
-        remaining["peers"],
-        json!([{"agent":"codex","id":list["self"]}])
+    for listener in [monitor, by_conversation] {
+        let result = listener.wait_with_output().unwrap();
+        assert!(result.status.success());
+        let notice = String::from_utf8(result.stdout).unwrap();
+        assert_eq!(notice.lines().collect::<Vec<_>>(), ["vvorkflow: new mail."]);
+    }
+    let remaining = execute(
+        terminal.cli(),
+        &["--session", "agy", &agy, "agent", "list"],
+        None,
     );
+    assert_eq!(remaining["peers"].as_array().unwrap().len(), 1);
+    assert_eq!(remaining["peers"][0]["agent"], "codex");
+    assert_eq!(remaining["peers"][0]["id"], list["self"]);
     hook("codex", &codex, "SessionEnd");
-    let wrong = cli()
-        .args(["--conversation", &codex, "list"])
+    let wrong = terminal
+        .cli()
+        .args(["--session", "agy", &codex, "agent", "list"])
         .output()
         .unwrap();
     assert!(!wrong.status.success());
     assert_eq!(
-        execute(cli(), &["--conversation", &agy, "list"], None)["peers"],
+        execute(
+            terminal.cli(),
+            &["--session", "agy", &agy, "agent", "list"],
+            None
+        )["peers"],
         json!([])
     );
 }
@@ -486,7 +616,7 @@ async fn exchange(left: &Terminal, right: &Terminal, address: String, credential
     let run = |args: &[&str]| execute(left.agent(&a), args, None);
     let read = |args: &[&str]| execute(right.agent(&b), args, None);
     right.hook(&b, "SessionStart");
-    assert_eq!(read(&["list"])["peers"], json!([]));
+    assert_eq!(right.list("CLAUDE_CODE_SESSION_ID", &b)["peers"], json!([]));
     configure_connections(&left.endpoint, vec![(address.clone(), credential.clone())])
         .await
         .unwrap();
@@ -505,13 +635,15 @@ async fn exchange(left: &Terminal, right: &Terminal, address: String, credential
     let mail = access_state.mail.unwrap();
     assert!(mail.active);
     assert_eq!(mail.connected, std::slice::from_ref(&address));
-    let list = run(&["list"]);
+    let list = left.list("CLAUDE_CODE_SESSION_ID", &a);
     let remote = &list["peers"][0];
     assert_eq!(remote["workspace"], "checks");
     assert_eq!(remote["platform"], std::env::consts::OS);
     assert_eq!(discovered["peers"][0]["id"], list["self"]);
     let to = remote["id"].as_str().unwrap();
-    let send = || run(&["send", to, "key", "check build"]);
+    let room_a = |args: &[&str]| left.room("CLAUDE_CODE_SESSION_ID", &a, args);
+    let room_b = |args: &[&str]| right.room("CLAUDE_CODE_SESSION_ID", &b, args);
+    let send = || run(&["dm", "send", &to[..4], "check build", "--key", "key"]);
     let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
     mac.stream(move |bytes| {
         let _ = tx.send(bytes);
@@ -519,6 +651,7 @@ async fn exchange(left: &Terminal, right: &Terminal, address: String, credential
     let before = mac.request(view("code")).await.unwrap();
     assert_eq!(before["runs"].as_array().unwrap().len(), 2);
     assert_eq!(before["messages"], json!([]));
+    assert_eq!(before["runs"][1]["remote"]["machine"], before["machine"]);
     let sent = send();
     let event = tokio::time::timeout(Duration::from_secs(3), rx.recv())
         .await
@@ -547,7 +680,7 @@ async fn exchange(left: &Terminal, right: &Terminal, address: String, credential
     );
     let id = sent["id"].as_str().unwrap();
     let mut listener = right
-        .agent(&b)
+        .event(&b)
         .arg("wait")
         .stdout(Stdio::piped())
         .spawn()
@@ -569,10 +702,10 @@ async fn exchange(left: &Terminal, right: &Terminal, address: String, credential
         read(&["inbox"]),
         json!([{"id":id,"from":list["self"],"body":"check build"}])
     );
-    let reply = || read(&["reply", id, "reply", "passed"]);
+    let reply = || read(&["dm", "reply", &id[..4], "passed", "--key", "reply"]);
     let response = reply();
     assert_eq!(run(&["inbox"])[0]["reply_to"], id);
-    assert_eq!(read(&["ack", id])["remaining"], 0);
+    assert_eq!(read(&["ack", &id[..4]])["remaining"], 0);
     assert_eq!(reply()["id"], response["id"]);
     // Drop the route and establish a new connection before retrying.
     configure_mail(&left.endpoint, Vec::new()).await.unwrap();
@@ -582,7 +715,7 @@ async fn exchange(left: &Terminal, right: &Terminal, address: String, credential
         .await
         .unwrap();
     left.peers(&a, 1).await;
-    assert_eq!(send(), json!({"id":id,"duplicate":true}));
+    assert_eq!(send(), json!({"id":id,"duplicate":true, "key":"key"}));
     assert_eq!(read(&["inbox"]), json!([]));
     for (client, workspace) in [(&mac, "code"), (&windows, "checks")] {
         let snapshot = client.request(view(workspace)).await.unwrap();
@@ -599,17 +732,115 @@ async fn exchange(left: &Terminal, right: &Terminal, address: String, credential
             .status
             .success()
     );
+    let history = read(&["dm", "list", "--limit", "1"]);
+    assert_eq!(history["messages"][0]["id"], id);
+    assert!(history["next_cursor"].is_null());
+    run(&["ack", response["id"].as_str().unwrap()]);
+    room_a(&["join", "cross-1", "Review"]);
+    let event = |args: &[&str]| execute(left.event(&a), args, None);
+    assert_eq!(
+        event(&["list"])["subscriptions"],
+        json!(["dm.received", "room.message"])
+    );
+    assert_eq!(
+        event(&["sub", "room.*"])["subscriptions"],
+        json!([
+            "dm.received",
+            "room.message",
+            "room.join",
+            "room.leave",
+            "room.describe"
+        ])
+    );
+    room_b(&["join", "cross-1"]);
+    let synced = |who: &Terminal, native: &str, description: &str| {
+        let start = std::time::Instant::now();
+        loop {
+            let list = who.room("CLAUDE_CODE_SESSION_ID", native, &["list"]);
+            if list["rooms"][0]["members"]
+                .as_array()
+                .is_some_and(|m| m.len() == 2)
+                && list["rooms"][0]["description"] == description
+            {
+                break;
+            }
+            assert!(start.elapsed() < Duration::from_secs(5));
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    };
+    synced(right, &b, "Review");
+    synced(left, &a, "Review");
+    let change = run(&["inbox"]);
+    assert_eq!(change[0]["event"], "room.join");
+    assert_eq!(change[0]["agent"], to);
+    run(&["ack", change[0]["id"].as_str().unwrap()]);
+    room_b(&["describe", "cross-1", "Review the build"]);
+    synced(left, &a, "Review the build");
+    synced(right, &b, "Review the build");
+    let change = run(&["inbox"]);
+    assert_eq!(change[0]["event"], "room.describe");
+    assert!(change[0].get("body").is_none());
+    run(&["ack", change[0]["id"].as_str().unwrap()]);
+    assert_eq!(
+        event(&["unsub", "room.describe"])["subscriptions"],
+        json!(["dm.received", "room.message", "room.join", "room.leave"])
+    );
+    let members = room_a(&["list", "cross-1"]);
+    assert_eq!(members["members"].as_array().unwrap().len(), 2);
+    assert!(
+        members["members"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|member| member["id"] == to && member["workspace"] == "checks")
+    );
+    let broadcast = || room_b(&["send", "cross-1", "done", "--key", "announce"]);
+    let batch = broadcast();
+    assert_eq!(batch["deliveries"][0]["receipt"]["duplicate"], false);
+    assert_eq!(broadcast()["deliveries"][0]["receipt"]["duplicate"], true);
+    let inbox = run(&["inbox"]);
+    assert_eq!(inbox[0]["broadcast"], true);
+    assert_eq!(inbox[0]["room"], "cross-1");
+    assert_eq!(inbox.as_array().unwrap().len(), 1);
+    assert_eq!(run(&["inbox"]).as_array().unwrap().len(), 1);
+    assert_eq!(
+        run(&["dm", "list"])["messages"].as_array().unwrap().len(),
+        1
+    );
+    let parent = inbox[0]["id"].as_str().unwrap();
+    room_a(&["reply", &parent[..8], "thanks"]);
+    let received = read(&["inbox"]);
+    assert_eq!(received[0]["reply_to"], parent);
+    read(&["ack", received[0]["id"].as_str().unwrap()]);
+    assert_eq!(read(&["inbox"]), json!([]));
+    room_a(&["leave", "cross-1"]);
+    assert_eq!(run(&["ack", parent])["remaining"], 0);
+    let later = read(&["dm", "list"])["messages"][0]["id"].clone();
+    run(&["dm", "send", to, "after leaving"]);
+    let first = read(&["dm", "list", "--limit", "1"]);
+    let cursor = first["next_cursor"].as_str().unwrap();
+    assert_eq!(
+        read(&["dm", "list", "--cursor", cursor])["messages"][0]["id"],
+        later
+    );
+    event(&["sub", "agent.*"]);
+    let agent_inbox = || run(&["inbox"]);
+    assert_eq!(agent_inbox(), json!([]));
     right.hook(&b, "SessionEnd");
     left.peers(&a, 0).await;
+    assert_eq!(agent_inbox()[0]["event"], "agent.offline");
+    assert_eq!(agent_inbox()[0]["agent"], to);
     let c = Uuid::new_v4().to_string();
     right.hook(&c, "SessionStart");
     let replacement = left.peers(&a, 1).await;
     let next = replacement["peers"][0]["id"].as_str().unwrap();
     assert_ne!(to, next);
+    assert_eq!(agent_inbox()[1]["event"], "agent.online");
+    assert_eq!(agent_inbox()[1]["agent"], next);
     assert!(
         !left
             .agent(&a)
-            .args(["send", next, "key", "check build"])
+            .args(["dm", "send", next, "check build", "--key", "key"])
             .output()
             .unwrap()
             .status
@@ -618,12 +849,12 @@ async fn exchange(left: &Terminal, right: &Terminal, address: String, credential
     assert_eq!(send()["id"], id);
     assert_eq!(execute(right.agent(&c), &["inbox"], None), json!([]));
     configure_mail(&left.endpoint, Vec::new()).await.unwrap();
-    assert_eq!(run(&["list"])["peers"], json!([]));
+    assert_eq!(left.list("CLAUDE_CODE_SESSION_ID", &a)["peers"], json!([]));
     right.peers(&c, 0).await;
     assert!(
         !left
             .agent(&a)
-            .args(["send", next, "new", "test"])
+            .args(["dm", "send", next, "test"])
             .output()
             .unwrap()
             .status
@@ -681,4 +912,306 @@ async fn status_line_keeps_stdin_and_updates_only_the_authenticated_engine() {
     let snapshot = read().await.unwrap();
     assert_eq!(snapshot["windows"][0]["remainingBps"], 5300);
     assert!(!snapshot.to_string().contains("private"));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn register_without_terminal_variables_is_private_idempotent_and_revocable() {
+    let terminal = Terminal::new("registration", None).await;
+    let native = Uuid::new_v4().to_string();
+    let cli = |group: &str, session: &str| {
+        let mut cmd = terminal.command(env!("CARGO_BIN_EXE_vvorkflow-server"));
+        cmd.env_remove("VVORKFLOW_CLI")
+            .env_remove("VVORKFLOW_MAILBOX_KEY")
+            .env_remove("VVORKFLOW_SESSION")
+            .args(["--session", "codex", session, group]);
+        cmd
+    };
+    let agent = |args: &[&str]| execute(cli("agent", &native), args, None);
+    let wrong = cli("agent", &native)
+        .args(["register", "--workspace", "unrelated"])
+        .output()
+        .unwrap();
+    assert!(!wrong.status.success());
+    let first = agent(&["register"]);
+    let id = first["id"].as_str().unwrap();
+    assert_ne!(id, native);
+    assert_eq!(first, json!({"id":id}));
+    let me = agent(&["whoami"]);
+    assert_eq!(me["id"], id);
+    assert_eq!(me["agent"], "codex");
+    assert_eq!(me["workspace"], "registration");
+    assert!(me.get("key").is_none());
+    assert!(
+        !cli("agent", id)
+            .arg("unregister")
+            .output()
+            .unwrap()
+            .status
+            .success()
+    );
+    execute(cli("room", &native), &["join", "sample"], None);
+    assert_eq!(agent(&["register"]), first);
+    assert_eq!(
+        execute(cli("room", &native), &["list"], None)["joined"],
+        json!(["sample"])
+    );
+    let credential = || {
+        std::fs::read_dir(terminal.endpoint.folder())
+            .unwrap()
+            .flatten()
+            .find(|entry| entry.file_name().to_string_lossy().contains("-mail-Codex-"))
+            .map(|entry| entry.path())
+    };
+    let file = credential().unwrap();
+    let original = std::fs::read(&file).unwrap();
+    assert_ne!(Uuid::from_slice(&original).unwrap().to_string(), id);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        assert_eq!(file.metadata().unwrap().permissions().mode() & 0o077, 0);
+    }
+    assert_eq!(agent(&["unregister"]), json!({"unregistered":true}));
+    assert!(!file.exists());
+    assert!(
+        !cli("agent", &native)
+            .arg("whoami")
+            .output()
+            .unwrap()
+            .status
+            .success()
+    );
+    assert_ne!(agent(&["register"]), first);
+    assert_ne!(std::fs::read(&file).unwrap(), original);
+    assert_eq!(
+        execute(cli("room", &native), &["list"], None)["joined"],
+        json!([])
+    );
+    terminal.shell.kill();
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while file.exists() {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .unwrap();
+}
+
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn stale_daemon_environment_cannot_choose_between_workspaces() {
+    let terminal = Terminal::new("alpha", None).await;
+    let client = EngineClient::new(terminal.endpoint.clone(), || panic!("already running"));
+    let b = client
+        .request(Request::CreateSession(CreateSession {
+            columns: 80,
+            rows: 24,
+            worktree: None,
+            profile: None,
+            workspace: Some("beta".into()),
+        }))
+        .await
+        .unwrap();
+    let id = Uuid::new_v4().to_string();
+    let cmd = || {
+        let mut c = terminal.agents();
+        // A real but unrelated terminal key is inherited from alpha.
+        c.env("CODEX_THREAD_ID", &id);
+        c
+    };
+    let error = cmd().arg("register").output().unwrap();
+    assert!(!error.status.success());
+    let reason = String::from_utf8_lossy(&error.stderr);
+    assert!(reason.contains("--workspace"));
+    assert!(reason.contains("alpha") && reason.contains("beta"));
+    let first = execute(cmd(), &["register", "--workspace", "beta"], None);
+    assert_eq!(execute(cmd(), &["whoami"], None)["workspace"], "beta");
+    assert_eq!(execute(cmd(), &["register"], None), first);
+    assert!(
+        !cmd()
+            .args(["register", "--workspace", "alpha"])
+            .output()
+            .unwrap()
+            .status
+            .success()
+    );
+    terminal.shell.kill();
+    assert_eq!(execute(cmd(), &["whoami"], None)["id"], first["id"]);
+    execute(cmd(), &["unregister"], None);
+    client
+        .request(Request::KillSession(vvorkflow_protocol::SessionRef {
+            session: b["id"].as_str().unwrap().into(),
+        }))
+        .await
+        .unwrap();
+}
+
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn agents_in_two_terminals_in_the_same_directory_have_independent_lifetimes() {
+    use base64::{Engine as _, engine::general_purpose::STANDARD};
+    use vvorkflow_protocol::{SessionRef, WriteSession};
+
+    let t = Terminal::new("shared", None).await;
+    let client = EngineClient::new(t.endpoint.clone(), || panic!("already running"));
+    let second = client
+        .request(Request::CreateSession(CreateSession {
+            columns: 80,
+            rows: 24,
+            worktree: None,
+            profile: None,
+            workspace: Some("shared".into()),
+        }))
+        .await
+        .unwrap()["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let a = Uuid::new_v4().to_string();
+    let b = Uuid::new_v4().to_string();
+    let c = Uuid::new_v4().to_string();
+    let agent = |native: &str, args: &[&str]| {
+        let mut command = t.agents();
+        command.env("CLAUDE_CODE_SESSION_ID", native);
+        execute(command, args, None)
+    };
+    // A detached hook has no console. Pin it to the actual shell later.
+    let first = agent(&a, &["register"]);
+    assert_eq!(agent(&a, &["whoami"])["terminal"], Value::Null);
+    t.room("CLAUDE_CODE_SESSION_ID", &a, &["join", "shared-room"]);
+    let root = t.endpoint.folder().parent().unwrap();
+    for (session, native) in [(&t.session, &a), (&t.session, &b), (&second, &c)] {
+        let cli = env!("CARGO_BIN_EXE_vvorkflow-server").replace('\'', "'\\''");
+        let script = format!(
+            "XDG_RUNTIME_DIR=\"$PWD\" VVORKFLOW_SESSION=wrong VVORKFLOW_MAILBOX_KEY=wrong '{cli}' --session claude {native} agent register >{native}.tmp && mv {native}.tmp {native}\r"
+        );
+        client
+            .request(Request::WriteSession(WriteSession {
+                session: session.clone(),
+                data: STANDARD.encode(script),
+            }))
+            .await
+            .unwrap();
+        tokio::time::timeout(Duration::from_secs(5), async {
+            while !root.join(native).exists() {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        })
+        .await
+        .unwrap();
+        assert_eq!(agent(native, &["whoami"])["terminal"], *session);
+    }
+    assert_eq!(agent(&a, &["whoami"])["id"], first["id"]);
+    assert_eq!(
+        t.room("CLAUDE_CODE_SESSION_ID", &a, &["list"])["joined"],
+        json!(["shared-room"])
+    );
+    // No native identity in a terminal with two agents, then a stale
+    // identity from the other terminal. Neither may select a sender.
+    let cli = env!("CARGO_BIN_EXE_vvorkflow-server").replace('\'', "'\\''");
+    let checks = format!(
+        "(unset CODEX_THREAD_ID CLAUDE_CODE_SESSION_ID; export XDG_RUNTIME_DIR=\"$PWD\"; '{cli}' agent whoami >out 2>ambiguous; CLAUDE_CODE_SESSION_ID={c} '{cli}' agent whoami >>out 2>stale; touch checked)\r"
+    );
+    t.shell.write(checks.as_bytes()).unwrap();
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while !root.join("checked").exists() {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .unwrap();
+    assert!(std::fs::read(root.join("out")).unwrap().is_empty());
+    assert!(
+        std::fs::read_to_string(root.join("ambiguous"))
+            .unwrap()
+            .contains("Ambiguous")
+    );
+    assert!(
+        std::fs::read_to_string(root.join("stale"))
+            .unwrap()
+            .contains("another terminal")
+    );
+    let survivor = agent(&c, &["whoami"]);
+    assert_ne!(survivor["id"], first["id"]);
+    let mut wrong = t.agents();
+    assert!(
+        !wrong
+            .env("CLAUDE_CODE_SESSION_ID", &a)
+            .args(["register", "--terminal", &second])
+            .output()
+            .unwrap()
+            .status
+            .success()
+    );
+    assert_eq!(
+        agent(&c, &["register", "--terminal", &second])["id"],
+        survivor["id"]
+    );
+    execute(
+        t.agent(&a),
+        &["dm", "send", survivor["id"].as_str().unwrap(), "keep me"],
+        None,
+    );
+    assert_eq!(
+        t.list("CLAUDE_CODE_SESSION_ID", &c)["peers"]
+            .as_array()
+            .unwrap()
+            .len(),
+        2
+    );
+    t.hook(&b, "SessionEnd");
+    assert_eq!(
+        t.list("CLAUDE_CODE_SESSION_ID", &c)["peers"][0]["id"],
+        first["id"]
+    );
+    t.shell.kill();
+    t.peers(&c, 0).await;
+    assert_eq!(agent(&c, &["whoami"]), survivor);
+    assert_eq!(execute(t.agent(&c), &["inbox"], None)[0]["body"], "keep me");
+    client
+        .request(Request::KillSession(SessionRef { session: second }))
+        .await
+        .unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn short_commands_share_one_inbox_and_return_reusable_keys() {
+    let terminal = Terminal::new("short", None).await;
+    let a = Uuid::new_v4().to_string();
+    let b = Uuid::new_v4().to_string();
+    terminal.hook(&a, "SessionStart");
+    terminal.hook(&b, "SessionStart");
+    let send = |args: &[&str]| execute(terminal.agent(&a), args, None);
+    let read = |args: &[&str]| execute(terminal.agent(&b), args, None);
+    let id = read(&["agent", "whoami"])["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    read(&["event", "sub", "room.join"]);
+    read(&["room", "join", "vvorkflow-frontend"]);
+    send(&["room", "join", "vvorkflow-frontend"]);
+    let dm = send(&["dm", "send", &id[..4], "hello"]);
+    let key = dm["key"].as_str().unwrap();
+    assert!(Uuid::parse_str(key).is_ok());
+    assert_eq!(
+        send(&["dm", "send", &id[..4], "hello", "--key", key])["duplicate"],
+        true
+    );
+    let batch = send(&["room", "send", "vvorkflow-frontend", "review ready"]);
+    assert_ne!(batch["key"], dm["key"]);
+    assert_eq!(batch["deliveries"].as_array().unwrap().len(), 1);
+    let inbox = read(&["inbox"]);
+    assert_eq!(inbox.as_array().unwrap().len(), 3);
+    assert_eq!(inbox[0]["id"], dm["id"]);
+    assert_eq!(inbox[1]["room"], "vvorkflow-frontend");
+    assert_eq!(inbox[2]["event"], "room.join");
+    let reply = read(&["dm", "reply", &dm["id"].as_str().unwrap()[..8], "thanks"]);
+    assert_eq!(send(&["inbox"])[0]["id"], reply["id"]);
+    for (n, item) in inbox.as_array().unwrap().iter().enumerate() {
+        assert_eq!(
+            read(&["ack", &item["id"].as_str().unwrap()[..8]])["remaining"],
+            2 - n
+        );
+    }
+    assert_eq!(read(&["inbox"]), json!([]));
+    assert_eq!(read(&["dm", "list"])["messages"][0]["id"], dm["id"]);
 }

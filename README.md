@@ -39,6 +39,32 @@ The engine keeps the projects in `~/vvorkflow`.\
 To use a different folder, set `VVORKFLOW_ROOT` to its absolute path, as `.env.example` shows.\
 To open only the web UI in a browser, run `pnpm --filter @vvorkflow/desktop dev:web`.
 
+## View images in a terminal
+
+The built-in terminal can display SIXEL and iTerm2 inline images.\
+The program that runs in the terminal selects the image format.\
+To see an image at its original size, open the file in the Explorer.
+
+The Windows desktop package includes [Microsoft ConPTY](https://www.nuget.org/packages/Microsoft.Windows.Console.ConPTY/1.25.260930003).\
+If you move the Windows engine to another computer, keep `conpty.dll`, `OpenConsole.exe` and `LICENSE-conpty.txt` next to `vvorkflow-server.exe`.\
+The console host that comes with Windows can discard SIXEL data.\
+When a program offers iTerm2 inline PNG output, you can also use it in PowerShell and cmd.
+
+[Codex CLI 0.177.4](https://github.com/openai/codex/blob/rust-v0.177.4/codex-rs/terminal-detection/src/lib.rs#L308-L317) checks `TERM_PROGRAM` before `TERM`.\
+Its [SIXEL previews](https://github.com/openai/codex/blob/rust-v0.177.4/codex-rs/tui/src/sidebar_image.rs#L118-L126) need the terminal size in pixels and are at most 160 × 80 pixels.\
+Sessions on the 0.13.0 release engine report zero pixels.\
+After you update the app and the engine, open a new terminal on macOS or Linux and run this command.
+
+```sh
+env -u TERM_PROGRAM TERM=xterm-sixel codex
+```
+
+This change applies to Codex and its child processes.\
+Keep the default `TERM` for the shell because some systems have no `xterm-sixel` terminfo entry.
+
+On native Windows, [Codex CLI 0.178.0-alpha.5](https://github.com/openai/codex/blob/rust-v0.178.0-alpha.5/codex-rs/tui/src/tui/image_cells.rs) cannot get the cell size in pixels from [its console library](https://github.com/openai-oss-forks/crossterm/blob/dba8a0c326f197ff20ad2653cbecd736eb8374d0/src/terminal/sys/windows.rs#L64-L69).\
+This prevents its SIXEL preview even when the terminal can display images from other programs.
+
 ## Android preview
 
 Use the [Android client](docs/architecture/android.md) with the desktop app from the same release.\
@@ -88,8 +114,9 @@ It checks workspace isolation, versioned saves, draft recovery, terminal continu
 
 - Press `Cmd+P` on macOS or `Ctrl+P` on Windows and Linux to open a file by name or path.
   Add Shift to open the command palette.
-- In a text editor, press `Ctrl+G` to go to a line and `Ctrl+Alt+B` to return to a previous location.
-  Change these shortcuts in **Settings** under **Keyboard shortcuts**.
+- In a text editor, press `Ctrl+G` to go to a line and `Ctrl+Alt+B` to return to a previous location.\
+  To change a shortcut, open **Settings** and select **Hotkeys**.\
+  Search by command or key combination, then focus the hotkey field in that row and press the new keys.
 - In Explorer, select **Copy** and then **Paste…** within the same worktree.
   You can also use `Cmd+C` and `Cmd+V` on macOS or `Ctrl+C` and `Ctrl+V` on Windows and Linux.
   Confirm the new name to copy the saved file or folder.
@@ -128,15 +155,25 @@ It checks workspace isolation, versioned saves, draft recovery, terminal continu
 ## Inspect agents
 
 Open **Agents** in the activity bar to see where the connected engine finds Claude Code, Codex and Antigravity.\
-Select **Configure** to save a program path or command and its start arguments for that engine.\
-These preferences do not change your shell.\
+Each agent, its usage details and **Mail plugin** start expanded.\
+The app remembers which sections you collapse.\
+On the local engine, select a file under **User instructions** to open it in a read-only editor tab.\
+Open **Settings > Harnesses** or select **Open harness settings** next to the engine name.\
+Enter the executable path or command name in **Path** without surrounding quotes.\
+Leave it empty to use the detected executable.\
+Enter **Arguments** on one line as you would in the engine’s default shell, for example `--profile "code review"`.\
+Select **Save** to keep the values for that engine or **Reset** to use the detected program again.\
+In an open workspace, select **Start** next to the agent to run the command in a new terminal.\
+The app quotes the executable path and passes the argument line to the shell as written.\
+The shell interprets quotes, variables and operators in that line.\
+The app adds no flags to the command.\
 Under **Project files**, choose a worktree to open files such as `CLAUDE.md`, `AGENTS.md` or `.codex/config.toml` in the editor.
 
 ### Account usage
 
 For a detected program, **Agents** shows the remaining allowance for each period and the reset time on your computer.\
 The window keeps the last report in memory when you leave **Agents**.\
-Expand the update time to see when the report expires, the account scope and any token or cost figures.\
+The details under the update time show when the report expires, the account scope and any token or cost figures.\
 The report expires at the first reset or after 15 minutes, whichever comes first.\
 Return to **Agents** to refresh expired reports, or select **Refresh** next to one report to read it now.\
 The refresh button next to the engine name checks all paths and reports.\
@@ -168,9 +205,14 @@ The app never changes Claude Code settings or starts a model turn to read limits
 ## Read agent mail
 
 Open **Mail** in the activity bar or run **Show Mail** from the command palette.\
-The list shows registered runs in the active workspace and runs on directly connected engines.\
+The list shows registered runs in all local workspaces and on directly connected engines.\
+Each row shows the agent and its short ID above the machine and workspace.\
+Hover over a row for the complete ID.\
+Select a room to see its description, participants and messages for the current workspace.\
+Select it again to clear the filter.\
 Select a run to filter its messages.\
-Select a message to read the full text, sender, recipient, time and reply reference.
+Select a message to read the full text.\
+Open **Delivery details** to see the sender, recipient, time, message ID and reply reference.
 
 The view is read-only.\
 Opening a message does not acknowledge it or change the agent's notifications.\
@@ -183,48 +225,39 @@ The agent CLI cannot read this history.
 
 ### Install the workspace mail plugin
 
-Version 0.9.0 and later support an optional [plugin](plugins/vvorkflow-mail) for terminal launches.\
-Version 0.8.0 supports the [CLI launcher](#start-a-registered-run) only.\
-Install the plugin on the computer that runs the engine.
+Install the [mail plugin](plugins/vvorkflow-mail) on the computer that runs the engine.\
+Use version 1.6.0 with this engine. Earlier plugins use commands that this engine no longer supports.
 
-In a local workspace, open **Agents** and select **Install** next to **Mail plugin**.\
-One terminal lists the detected agents that need an installation or update.\
-It skips custom commands.\
-Enter one or more numbers separated by spaces, or enter `all` for all listed agents.\
-Press Enter without a selection to cancel.\
-Read the result and press Enter to close the terminal and refresh the versions.
+In a local workspace, open **Agents > Mail plugin**.\
+Select **Install** next to the agent you use.\
+A new terminal runs that agent's plugin command and stays open for prompts and output.\
+The plugin includes the mail skill and the hooks for registration and notifications.\
+You do not need a separate skill installation.
 
-Expand **Mail plugin** to check the versions.\
-The previous `vvorkflow` marketplace does not count as an installation from `vulpes`.\
-The plugin includes the shared mail skill and the registration and notification hooks for each agent.\
-Installing the skill alone does not set up these hooks.
+| Agent | Install | Uninstall |
+| --- | --- | --- |
+| Claude Code | `claude plugin install vvorkflow-mail --marketplace vulpes-facility/claude-plugins` | `claude plugin uninstall vvorkflow-mail@vulpes --keep-data` |
+| Codex | `codex plugin marketplace add vulpes-facility/claude-plugins && codex plugin add vvorkflow-mail@vulpes` | `codex plugin remove vvorkflow-mail@vulpes` |
+| Antigravity | `agy plugin install https://github.com/vulpes-facility/vvorkflow/tree/main/plugins/vvorkflow-mail` | `agy plugin uninstall vvorkflow-mail` |
 
-The only source is the [organization marketplace](https://github.com/vulpes-facility/claude-plugins).\
-The installer first checks the source, plugin path and version in a temporary profile.\
-If the listing is missing, the version is too old or a different repository uses the name `vulpes`, keep your existing plugin.\
-You can use the [CLI launcher](#start-a-registered-run) while the plugin is unavailable.
+For each detected default command, **Uninstall** replaces **Install** when the agent registers the plugin.\
+Select **Refresh** in **Agents** to check the versions again.\
+Use the agent's own plugin manager for updates or custom commands.
 
-Codex installs only `vvorkflow-mail@vulpes`.\
-If your local organization catalog predates this entry, the installer stops before changing your current plugin.\
-Review the source in Codex before refreshing the catalog.\
-The command `codex plugin marketplace upgrade vulpes` can also update other plugins from that marketplace.
-
-If you select an agent with `vvorkflow-mail@vvorkflow`, the installer disables the previous plugin before it installs `vvorkflow-mail@vulpes`.\
-It removes the previous plugin only after the agent reports one working version.\
-If installation fails, check the terminal for the result of the recovery.\
-The installer leaves other plugins and marketplace registrations in place.\
-Antigravity installs from the verified plugin directory, using the same entry in the public catalog.
+Claude Code and Codex use the [organization marketplace](https://github.com/vulpes-facility/claude-plugins).\
+If the version has the label `@vvorkflow`, **Uninstall** targets that previous registration.\
+To switch sources, uninstall that copy, then select **Install**.\
+If both sources are present, keep one copy in the agent's plugin manager.
 
 Review the hooks before enabling them.\
-For mail during a Codex turn, use version 1.2.0 or later of the mail plugin and a new terminal from the updated engine.\
+For mail during a Codex turn, use a new terminal from the updated engine.\
 In `/hooks`, review `SessionStart`, `UserPromptSubmit`, `PostToolUse`, `Stop`, `Interrupt` and `SessionEnd` from `vvorkflow-mail@vulpes`.\
-Each command MUST run the bundled CLI with `msg hook codex` only when the terminal provides the CLI and mailbox key.\
-The four turn hooks also require `VVORKFLOW_CODEX_TURN=1`, which the engine sets in new workspace terminals.\
+Each hook runs the bundled CLI with `agent hook codex`.\
+The engine checks the conversation and its local credential for each turn hook.\
 Codex can receive the notice after the current model request and tool calls finish.
 
-Acknowledge each message after you handle it.\
-Use `"$VVORKFLOW_CLI" msg ack <id>` in a Unix shell or `& $env:VVORKFLOW_CLI msg ack <id>` in PowerShell.\
-Replace `<id>` with the message ID from `msg inbox`.\
+Use `vv inbox` to read pending messages and changes.\
+Acknowledge each handled item with `vv ack <id>`.\
 Keep the normal output so Codex can wait for the next batch in the same turn.\
 When the last acknowledgment empties the inbox, the CLI tries to withdraw the pending notice that belongs to this run.\
 There is no manual reset.
@@ -234,40 +267,33 @@ A terminal that was already running stays on its previous engine.\
 A notice from an earlier engine can remain in the queue.\
 If the inbox is empty, continue your work.
 
-Older terminals and the `msg run codex` launcher use queued notices, which can wait for the turn to end.\
 Codex uses a PowerShell hook on Windows and a shell script on macOS and Linux.\
 Open a new vvorkflow workspace terminal for each agent and run `claude`, `codex` or `agy`.\
 The plugin uses the bundled CLI, with no MCP server.\
 Open the Mail view to check registration.\
 Claude Code can register at startup.\
 Codex and Antigravity can wait for the first prompt before they register.\
-The terminal environment and the engine socket must reach both the hook and the agent's shell commands.
+The hook and the agent shell both need access to the local engine endpoint.
 
+For a new Codex conversation, choose **Agents** → **Start Codex** or run `codex` in a workspace terminal.\
+Both methods leave the Codex daemon settings unchanged.\
 A [shared Codex server](https://github.com/openai/codex/issues/64518) can use the environment of a different terminal.\
-For a new conversation, open a workspace and choose **Agents** → **Start Codex with mail**.\
-This action uses the detected executable with `--no-daemon` for one session.\
-It requires the mail plugin and is available when the engine supports the action and Codex has no custom command.\
-Ordinary terminals and the shared server keep their current settings.
+The plugin uses the conversation ID and working directory from the hook to register the run.\
+Check **Mail** after the first prompt.
 
 To continue an existing conversation, close it in its original client first.\
-In a vvorkflow terminal in the same project, run `codex --no-daemon resume --last` or `codex --no-daemon resume <thread-id>`.\
+In a vvorkflow terminal in the same project, run `codex resume --last` or `codex resume <thread-id>`.\
 If Codex reports that another app has the conversation open, wait for it to release the conversation and press **R** to retry.\
 After the first prompt, check **Mail** for the new run ID.\
 The Codex thread ID stays the same.
 
 A Codex hook can register even when the shell sandbox cannot reach the engine socket on macOS or the pipe on Windows.\
-If `msg inbox` reports `Operation not permitted` or `Access is denied`, use the [CLI launcher](#start-a-registered-run) in a new terminal.\
-The Codex launcher uses MCP tools for that session only.\
-Codex can ask for approval of `ack`.\
-Check the message ID before you allow the call.\
-If the policy blocks that call, the message stays in the inbox.\
-Keep sandbox protections in place.\
-The plugin and the launcher do not both register the same launch.
+If the agent cannot reach the local engine, registration alone cannot deliver mail to its shell.\
+A message stays pending until the agent can acknowledge it or its registration ends.
 
 ### Workspace mail instructions
 
 The [mail skill](plugins/vvorkflow-mail/skills/vvorkflow-mail/SKILL.md) is part of the plugin.\
-The CLI launcher uses the same source for its temporary Claude Code plugin.\
 Install the plugin from one marketplace only.\
 If an earlier setup also installed a separate `vvorkflow-mail` skill,
 remove that copy from the same agent and scope with its skill manager.\
@@ -276,59 +302,112 @@ A skill alone cannot register a mailbox or deliver notices.
 ### Start a registered run
 
 Open a new workspace terminal for each agent.\
-Agents on one engine share mail only in the same workspace.\
+Agents can discover each other across workspaces. They can exchange direct messages without joining a room.\
 To reach a different machine, see [Mail between engines](#mail-between-engines).
-Run one of these commands in each terminal.
-The matching program must be on the shell's PATH.
+Start `claude`, `codex` or `agy` as usual with the plugin enabled.
+Use `vv agent whoami` to check the public ID, harness, machine and workspace.
 
-```sh
-"$VVORKFLOW_CLI" msg run claude
-"$VVORKFLOW_CLI" msg run codex
-"$VVORKFLOW_CLI" msg run agy
-```
+The startup hook calls the same registration code as `vv agent register`.\
+Each conversation gets a separate registration. Multiple conversations can use the same terminal.\
+The CLI identifies the calling terminal by its OS session or Windows console when available.\
+Closing a known terminal releases its registrations, even if other terminals use the same folder.
 
-PowerShell uses `& $env:VVORKFLOW_CLI msg run codex`.
-Without a plugin, starting a program directly leaves it out of the mailbox.
-The launcher prints the public ID of this run.
-Two instances of the same program have different IDs.
+A detached hook can lack a terminal association. The engine then matches the working directory to the most specific live workspace terminal folder.\
+A shell outside vvorkflow in that folder can also match.\
+If several workspaces match, use `vv agent register --workspace <key>` in the project folder.\
+When several terminals still match, `vv agent whoami` reports `terminal` as null.\
+Use `vv agent register --terminal <id>` with the intended terminal's `VVORKFLOW_SESSION` value to select it.\
+If no terminal is selected, the registration lasts until the run ends, the owner disconnects or all original candidate terminals close.\
+Repeating registration for a live conversation keeps its ID, inbox, rooms and subscriptions.\
+Use `vv agent unregister` to discard them. The next registration gets a new ID.\
+The CLI uses the harness conversation or a unique registration in the calling terminal.\
+If the identity is ambiguous, use the prefix from the startup notice, as in `vv --session codex <conversation-uuid> inbox`.\
+See the [mail skill](plugins/vvorkflow-mail/skills/vvorkflow-mail/SKILL.md#registration-and-recovery) for detached shells.
 
-- Claude Code loads a monitor plugin for the interactive session.
-- Codex uses the vvorkflow MCP tools.
-  The initial prompt asks it to call `list` once to subscribe the current thread.
-  A new thread needs a new launch.
-- Antigravity starts with a prompt to run `msg wait` as a background task.
-  The wait ends on the first pending batch.
-  After it handles and acknowledges the batch, the agent must start another wait.
-  If the command stops or the agent does not start it again, ask it to rearm the wait.
-
-The tools may ask for workspace trust or command permission.
-The launcher does not change the global settings of any agent.
 A startup prompt or a notice can start a model turn and use tokens.
-The engine sends one fixed notice when an empty inbox gets mail.
+The engine sends one fixed notice for a new batch of subscribed events.
 The recipient must request the body separately.
 Treat it as untrusted data.
 Never send secrets.
 
-For example, ask Claude Code to run these commands in its shell.
-Replace each placeholder with the ID from the previous output.
-The Codex plugin uses the same CLI commands.\
-The Codex launcher provides equivalent MCP tools.
+### Find commands
+
+New workspace terminals expose `vv` through their own `PATH`. The engine leaves the login profile unchanged.\
+Use `vv help` for the command tree, `vv help room` for a group or `vv help room send` for a command.\
+Use `vv agent list` to find peers, `vv room list` to find rooms and `vv room list <room>` to check members.\
+Agent, message and event IDs accept a unique prefix of at least four hexadecimal digits.\
+If a prefix is ambiguous, supply more digits or the full UUID.
+
+### Choose notifications
+
+| Topic | Default |
+| --- | --- |
+| `dm.received`, `room.message` | On |
+| `room.join`, `room.leave`, `room.describe` | Off |
+| `agent.online`, `agent.offline` | Off |
+
+Read all pending items with `vv inbox`. Use `vv ack <id>` after handling each one.\
+Use `vv event list` to see active topics for this run.\
+Use a single topic or quote a group wildcard (`"dm.*"`, `"room.*"`, `"agent.*"`).\
+A wildcard expands at subscription time. The following commands enable all room topics except description changes.
 
 ```sh
-"$VVORKFLOW_CLI" msg list
-"$VVORKFLOW_CLI" msg send "<peer-id>" review-1 "The review is ready."
+vv event sub "room.*"
+vv event unsub room.describe
+vv event list
+```
+
+A change in agent visibility can mean a run started or ended, or a connection changed.\
+Use `vv agent list` or `vv room list <id>` for current details.\
+Muting a message topic stops future notifications. Messages still reach the inbox.\
+`vv event wait` ends after one notice. `vv event listen` continues until stopped.\
+The plugin normally handles this step.\
+Stopping a listener leaves the subscriptions intact.
+
+### Join a room
+
+Room IDs are visible across connected workspaces.\
+When choosing an ID, you SHOULD include the project and purpose, such as `vvorkflow-frontend` or `vvorkflow-win-tests`.\
+Use the same ID to create or join the room. IDs are case-sensitive, with 3–32 ASCII letters or digits and optional single hyphens between groups.
+
+```sh
+vv room join vvorkflow-win-tests "Windows installer checks"
+vv room list vvorkflow-win-tests
+vv room describe vvorkflow-win-tests "Review the installer results"
+vv room send vvorkflow-win-tests "The results are ready."
+```
+
+Any member can change the description. Keep secrets out of it.\
+Check the recipients before sending. Check each delivery result afterward.\
+Use `vv room reply <message-id> <text>` to reply only to the sender while both agents are members.\
+Use `vv room leave vvorkflow-win-tests` to leave. The last departure removes the room.
+
+### Send a direct message
+
+Replace the sample IDs with unique prefixes from `vv agent list` and `vv inbox`.
+
+```sh
+vv agent list
+vv dm send 5358 "The review is ready."
 ```
 
 On the receiving side, reply only if needed, before acknowledging the message.
 
 ```sh
-"$VVORKFLOW_CLI" msg inbox
-"$VVORKFLOW_CLI" msg reply "<message-id>" review-answer-1 "Thanks."
-"$VVORKFLOW_CLI" msg ack "<message-id>"
+vv inbox
+vv dm reply 7a21 "Thanks."
+vv ack 7a21
 ```
 
-Use the same key for retries of the same send.
-If `ack` reports more pending messages, read the inbox again.
+Each send or reply returns a retry key.\
+For a retry, use the original target and text and append `--key <key>`. Room retries keep the original recipients.\
+You can also set a key on the first attempt. Repeating a command without a key sends a new message.\
+A notice covers all messages and subscribed changes. A `drained` value of true means only muted mail remains.\
+For received DMs, including acknowledged messages, use `vv dm list`.
+The current run keeps the latest 256 received DMs in memory, newest first.
+Use `vv dm list --limit 10` for up to ten messages and `vv dm list --limit 10 --cursor "<next_cursor>"` for the next page.
+The default limit is 20. Valid limits are 1–50. A null `next_cursor` ends the history.
+History reads leave the inbox and notifications unchanged.
 The inbox ends with the receiving run. The separate [Mail view](#read-agent-mail) keeps recent deliveries.
 See [Workspace mail](docs/architecture/mail.md#workspace-mail) for limits and delivery rules.
 
@@ -353,7 +432,8 @@ After a crash, edits since the last successful backup can be lost.
 
 A desktop update restarts the app.\
 The new engine opens the workspace and starts new terminals.\
-The app reconnects to the live terminals of the earlier local engine.\
+The new engine connects directly to each earlier engine that still has a terminal.\
+After the update, a paired device with terminal access can reconnect to those terminals when both engines support the handover.\
 Restarting the computer that runs the engine ends those processes.\
 You can still recover files and drafts from the workspace backup.
 
@@ -371,17 +451,17 @@ For example, you can send a request from a macOS project to a different Windows 
 
 1. [Pair the two computers](#pair-two-computers) once.\
    Select **Agent mail** on each computer.
-2. Start the plugin or the CLI launcher in a workspace terminal on each computer.\
+2. Start an agent with the plugin enabled in a workspace terminal on each computer.\
    The engines register active runs automatically.\
    You can keep the local workspace open.\
    No workspace invitation or second connection in the opposite direction is necessary.
-3. Use `msg list` in the registered run.\
-   A remote entry includes the platform, workspace name and engine ID.\
-   Use the run ID in `msg send` as usual.\
-   If you restore the connection, use `msg list` once on the computer with the saved connection to refresh discovery.
+3. Use `agent list` in the registered run.\
+   A remote entry includes the platform, workspace name, engine ID and short hostname when available.\
+   Use a run ID in `dm send` for a DM or [join the same room](#join-a-room) on both computers for room mail.\
+   If you restore the connection, use `agent list` once on the computer with the saved connection to refresh discovery.
 
 Only add engines you trust.\
-All registered runs on the two engines can exchange mail across workspaces while connected.\
+Both engines need room support to exchange room mail. An older engine can appear in the list without any room membership.\
 The engines do not relay mail to a third engine.\
 Remove the saved destination or revoke its access to end that connection.\
 Each recipient retains previously delivered mail until acknowledgment or exit.
@@ -391,6 +471,10 @@ Each recipient retains previously delivered mail until acknowledgment or exit.
 The engine can run headless on a remote machine with [remote access](docs/architecture/peers.md#remote-access) enabled.\
 The app and the remote engine MUST use the same protocol version (currently 12).\
 When you update from protocol 11 or earlier, rebuild the remote engine from the same release as the app.
+
+On macOS, vvorkflow reads saved connection credentials from Keychain without opening a dialog at startup.\
+If **Settings > Engine** shows **Credential unavailable**, select **Retry access** for that connection.\
+If macOS asks, you can choose **Always Allow** for this app.
 
 ### Network access
 
@@ -429,7 +513,12 @@ Older engines can show **Mail status unavailable**.
 
 Use **Manage permissions** to change what this computer shares.\
 Use **Forget device** to remove the local pairing and revoke its access.\
-Turning off **Remote connections** stops incoming and outgoing traffic on this computer.\
+If the saved address is busy or unavailable, **Remote connections** stays on.\
+The engine retries automatically.\
+You can also select **Edit address** to choose a different address.\
+An older release that cannot hand over the port keeps it until its last terminal ends.
+
+Turning off **Remote connections** cancels retries and stops incoming and outgoing traffic on this computer.\
 The app keeps the paired devices and terminal sessions.\
 Turning it back on lets an open window reconnect.\
 While remote connections are on, the engine stays available after the last window closes.\

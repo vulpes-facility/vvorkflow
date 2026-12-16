@@ -4,7 +4,8 @@ declare global {
   interface Window {
     terminalInput?: string[]
     openedLinks?: string[]
-    sizeRequests?: [number, number][]
+    sizeRequests?: [number, number, { width: number; height: number }?][]
+    terminalOutput?: (data: string) => Promise<void>
   }
 }
 
@@ -226,6 +227,51 @@ test('the terminal draws the output before a size change of its session at the s
   const before = requests.length > 1 ? requests.at(-2)![0] : 80
   expect(await columnsTo(0)).toBe(before)
   expect(await columnsTo(1)).toBe(requests.at(-1)![0])
+  const actual = await page.locator('.xterm-screen').evaluate((screen) => ({
+    width: screen.clientWidth,
+    height: screen.clientHeight,
+  }))
+  const pixels = requests.at(-1)![2]!
+  expect(Math.abs(pixels.width - actual.width)).toBeLessThanOrEqual(1)
+  expect(Math.abs(pixels.height - actual.height)).toBeLessThanOrEqual(1)
+})
+
+test('the terminal advertises SIXEL and draws split SIXEL and iTerm image output', async ({
+  page,
+}) => {
+  await page.goto(
+    '/iframe.html?id=screens-workbench--terminal-sizes&viewMode=story&globals=a11y.manual:!true',
+  )
+  await expect(page.locator('.xterm-rows > div').nth(1)).toContainText('A')
+  const send = (value: string) =>
+    page.evaluate((data) => window.terminalOutput!(data), value)
+  const layer = page.locator('canvas.xterm-image-layer')
+  const pixel = (x: number, y: number) =>
+    layer.evaluateAll(
+      ([canvas], [x, y]) =>
+        canvas instanceof HTMLCanvasElement
+          ? Array.from(canvas.getContext('2d')!.getImageData(x, y, 1, 1).data)
+          : [],
+      [x, y],
+    )
+  await send('\x1b[c')
+  await expect
+    .poll(() => inputOf(page))
+    .toContainEqual(expect.stringContaining('\x1b[?62;4;'))
+
+  // A program can draw a preview in its alternate screen and restore the cursor.
+  await send('\x1b[?1049h\x1b[H\x1b7\x1bPq"1;1;24;12#1;2;100;0;0')
+  await send('#1!24~-!24~\x1b\\\x1b8')
+  await expect.poll(() => pixel(4, 4)).toEqual([255, 0, 0, 255])
+  await send('\x1b[?1049l')
+  await expect.poll(() => pixel(4, 4)).not.toEqual([255, 0, 0, 255])
+
+  const png = await (await page.request.get('/media/transparent.png')).body()
+  await send('\x1b[H\x1b]1337;File=inline=1;size=' + png.length + ':')
+  await send(png.toString('base64') + '\x07')
+  await expect.poll(async () => (await pixel(14, 32))[3]).toBeGreaterThan(0)
+  await send('\r\ntext after images')
+  await expect(page.locator('.xterm-rows')).toContainText('text after images')
 })
 
 test('the tab of a terminal closes when its shell ends', async ({ page }) => {

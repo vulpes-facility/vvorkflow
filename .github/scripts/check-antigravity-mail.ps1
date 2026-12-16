@@ -12,6 +12,7 @@ if ((& $engine --version) -ne "vvorkflow-server $env:VVORKFLOW_UPDATE_VERSION") 
 }
 $previous = Join-Path $env:GITHUB_WORKSPACE 'previous/plugins/vvorkflow-mail'
 $name = 'vvorkflow-mail'
+$source = 'https://github.com/vulpes-facility/vvorkflow/tree/main/plugins/vvorkflow-mail'
 $plugins = Join-Path ([Environment]::GetFolderPath('UserProfile')) '.gemini/config/plugins'
 $directory = Join-Path $plugins $name
 if (Test-Path -LiteralPath $directory) { throw 'The plugin folder must be empty.' }
@@ -42,12 +43,15 @@ function Confirm-MailPlugin {
   if (-not (Test-Path -LiteralPath $skill -PathType Leaf)) {
     throw 'The mail skill is missing from the installed plugin.'
   }
+  if (-not (Test-Path -LiteralPath (Join-Path $directory 'hooks.json') -PathType Leaf)) {
+    throw 'The mail hooks are missing from the installed plugin.'
+  }
   return $active[0].version
 }
 
 Set-Location $bin
 if (@(Get-MailPlugin).Count -ne 0) { throw 'Expected a new account.' }
-'' | & $engine --mail-plugin agy
+& $agy plugin install $source
 $current = Confirm-MailPlugin
 Write-Output "New installation of $name $current passed."
 
@@ -56,8 +60,9 @@ if (@(Get-MailPlugin).Count -ne 0) { throw 'The plugin was not removed.' }
 & $agy plugin install $previous
 $old = Confirm-MailPlugin
 if ($old -ne '1.1.1') { throw 'Expected the plugin from 0.11.0.' }
-'' | & $engine --mail-plugin agy
+& $agy plugin uninstall $name
+& $agy plugin install $source
 if ((Confirm-MailPlugin) -ne $current -or $old -eq $current) {
-  throw 'The earlier installation did not upgrade to the public version.'
+  throw 'Reinstallation did not get the public version.'
 }
-Write-Output "Upgrade from $old to $current passed with one active copy."
+Write-Output "Reinstallation from $old to $current passed with one active copy."

@@ -9,13 +9,6 @@
         "command": {
           "type": "string"
         },
-        "mailProfile": {
-          "description": "Pass to session.create only for an explicit workspace mail launch.",
-          "type": [
-            "string",
-            "null"
-          ]
-        },
         "path": {
           "type": [
             "string",
@@ -249,7 +242,7 @@
           "minimum": 0
         },
         "profile": {
-          "description": "A shell name or an explicit agent mail profile. None is the default shell.",
+          "description": "A shell profile name. None selects the default shell.",
           "type": [
             "string",
             "null"
@@ -924,6 +917,12 @@
     "mail_snapshot": {
       "type": "object",
       "properties": {
+        "machine": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "messages": {
           "type": "array",
           "items": {
@@ -931,6 +930,12 @@
             "properties": {
               "body": {
                 "type": "string"
+              },
+              "broadcast": {
+                "type": [
+                  "boolean",
+                  "null"
+                ]
               },
               "from": {
                 "type": "object",
@@ -955,6 +960,12 @@
                       "engine": {
                         "type": "string"
                       },
+                      "machine": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
                       "platform": {
                         "type": "string"
                       },
@@ -967,6 +978,12 @@
                       "platform",
                       "workspace"
                     ]
+                  },
+                  "workspace": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
                   }
                 },
                 "required": [
@@ -978,6 +995,12 @@
                 "type": "string"
               },
               "replyTo": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "room": {
                 "type": [
                   "string",
                   "null"
@@ -1011,6 +1034,12 @@
                       "engine": {
                         "type": "string"
                       },
+                      "machine": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
                       "platform": {
                         "type": "string"
                       },
@@ -1022,6 +1051,12 @@
                       "engine",
                       "platform",
                       "workspace"
+                    ]
+                  },
+                  "workspace": {
+                    "type": [
+                      "string",
+                      "null"
                     ]
                   }
                 },
@@ -1037,6 +1072,34 @@
               "to",
               "body",
               "timeMs"
+            ]
+          }
+        },
+        "rooms": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "object",
+            "properties": {
+              "description": {
+                "type": "string"
+              },
+              "id": {
+                "type": "string"
+              },
+              "members": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
+            },
+            "required": [
+              "id",
+              "description",
+              "members"
             ]
           }
         },
@@ -1065,6 +1128,12 @@
                   "engine": {
                     "type": "string"
                   },
+                  "machine": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
                   "platform": {
                     "type": "string"
                   },
@@ -1076,6 +1145,12 @@
                   "engine",
                   "platform",
                   "workspace"
+                ]
+              },
+              "workspace": {
+                "type": [
+                  "string",
+                  "null"
                 ]
               }
             },
@@ -1948,7 +2023,7 @@
                   "minimum": 0
                 },
                 "profile": {
-                  "description": "A shell name or an explicit agent mail profile. None is the default shell.",
+                  "description": "A shell profile name. None selects the default shell.",
                   "type": [
                     "string",
                     "null"
@@ -2206,6 +2281,31 @@
                   "format": "uint16",
                   "maximum": 65535,
                   "minimum": 0
+                },
+                "pixels": {
+                  "description": "The pixel extent of the grid, without the scrollbar and padding.",
+                  "type": [
+                    "object",
+                    "null"
+                  ],
+                  "properties": {
+                    "height": {
+                      "type": "integer",
+                      "format": "uint16",
+                      "maximum": 65535,
+                      "minimum": 0
+                    },
+                    "width": {
+                      "type": "integer",
+                      "format": "uint16",
+                      "maximum": 65535,
+                      "minimum": 0
+                    }
+                  },
+                  "required": [
+                    "width",
+                    "height"
+                  ]
                 },
                 "rows": {
                   "type": "integer",
@@ -2949,6 +3049,31 @@
           "format": "uint16",
           "maximum": 65535,
           "minimum": 0
+        },
+        "pixels": {
+          "description": "The pixel extent of the grid, without the scrollbar and padding.",
+          "type": [
+            "object",
+            "null"
+          ],
+          "properties": {
+            "height": {
+              "type": "integer",
+              "format": "uint16",
+              "maximum": 65535,
+              "minimum": 0
+            },
+            "width": {
+              "type": "integer",
+              "format": "uint16",
+              "maximum": 65535,
+              "minimum": 0
+            }
+          },
+          "required": [
+            "width",
+            "height"
+          ]
         },
         "rows": {
           "type": "integer",

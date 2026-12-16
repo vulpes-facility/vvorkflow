@@ -227,6 +227,68 @@ test(
 )
 
 test(
+  'Windows passes SIXEL and inline PNG output through ConPTY to WebView2',
+  { skip: !app || process.platform !== 'win32', timeout },
+  async () => {
+    const folder = project('terminal-images')
+    const png = readFileSync(
+      new URL('../fixtures/media/transparent.png', import.meta.url),
+    )
+    // One write from the shell. Neither the image bytes nor the completion
+    // marker can appear in the command that the shell echoes.
+    writeFileSync(
+      join(folder, 'images.bin'),
+      '\x1b[2J\x1b[H\x1bPq"1;1;24;12#1;2;100;0;0#1!24~-!24~\x1b\\' +
+        `\x1b[4;1H\x1b]1337;File=inline=1;size=${png.length}:` +
+        png.toString('base64') +
+        '\x07\x1b[10;1Himages-complete\r\n',
+    )
+    const session = await Session.start(driver, app!, [folder], environment())
+    try {
+      await opened(session, 'notes.md')
+      try {
+        await runInNewTerminal(
+          session,
+          `node -e "process.stdout.write(require('fs').readFileSync('images.bin'))"`,
+          'images-complete',
+        )
+        const pixels = () =>
+          session.run<{ sixel: string; pngAlpha: number } | null>(`
+            const term = document.querySelector('.dv-active-group .xterm-screen')
+            const canvas = term?.querySelector('canvas.xterm-image-layer')
+            if (!canvas) return null
+            const ctx = canvas.getContext('2d')
+            const cell = canvas.height / term.querySelector('.xterm-rows').childElementCount
+            return {
+              sixel: ctx.getImageData(4, 4, 1, 1).data.join(','),
+              pngAlpha: ctx.getImageData(14, 3 * cell + 32, 1, 1).data[3]
+            }
+          `)
+        await until(async () => {
+          const sample = await pixels()
+          return sample?.sixel === '255,0,0,255' && sample.pngAlpha > 0
+        }, 'SIXEL and PNG pixels').catch(async (error: unknown) => {
+          throw new Error(`${String(error)}: ${JSON.stringify(await pixels())}`)
+        })
+      } finally {
+        const selector =
+          '.dv-active-group textarea[aria-label="Terminal input"]'
+        const input = await session.find(selector)
+        if (input) {
+          await input.type(`exit${Key.enter}`)
+          await until(
+            async () => !(await session.find(selector)),
+            'the test shell exits',
+          )
+        }
+      }
+    } finally {
+      await session.close()
+    }
+  },
+)
+
+test(
   'a terminal and the tabs of a workspace stay when the app starts again',
   { skip: !app, timeout },
   async () => {

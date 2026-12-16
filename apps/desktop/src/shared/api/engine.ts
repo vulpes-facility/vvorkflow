@@ -116,6 +116,9 @@ export type ChangedPath = z.infer<typeof types.changed_path>
 export type FileText = z.infer<typeof types.file_text>
 export type EngineErrorCode = z.infer<typeof types.engine_error>['code']
 export type SessionInfo = z.infer<typeof types.session_info>
+export type TerminalPixels = NonNullable<
+  z.infer<typeof types.resize_session>['pixels']
+>
 export type TerminalProfile = z.infer<typeof types.terminal_profile>
 export type Workspace = z.infer<typeof types.workspace>
 export type WorkspaceSettings = z.infer<typeof types.workspace_settings>
@@ -189,6 +192,7 @@ const remoteEngine = z.object({
 const engineList = z.object({
   engines: z.array(remoteEngine),
   current: z.string().nullable(),
+  unavailableCredentials: z.array(z.string()).optional(),
 })
 /** A remote engine of the connection manager, with no token. */
 export type RemoteEngine = z.infer<typeof remoteEngine>
@@ -228,7 +232,10 @@ const appSettings = z.object({
   agentCommands: z
     .record(
       z.string(),
-      z.object({ program: z.string(), args: z.array(z.string()) }),
+      z.object({
+        program: z.string(),
+        args: z.union([z.string(), z.array(z.string())]),
+      }),
     )
     .optional(),
   hotkeys: z.record(z.string(), z.string()).optional(),
@@ -323,6 +330,11 @@ export function deviceCertificate(): Promise<string> {
 /** The remote engines of the connection manager, and the one in use. */
 export function listEngines(): Promise<EngineList> {
   return command('list_engines', {}, engineList)
+}
+
+/** Retry an unavailable credential for mail without switching this window. */
+export async function authorizeEngine(id: string): Promise<void> {
+  await command('authorize_engine', { id }, z.null())
 }
 
 /**
@@ -882,8 +894,9 @@ export async function resizeSession(
   session: string,
   columns: number,
   rows: number,
+  pixels?: TerminalPixels,
 ): Promise<void> {
-  await request('session.resize', { session, columns, rows })
+  await request('session.resize', { session, columns, rows, pixels })
 }
 
 /** Ends a session, as the close of a terminal window does. */

@@ -14,20 +14,23 @@ use windows_sys::Win32::System::Threading::{
     STARTF_USESTDHANDLES, STARTUPINFOEXW, TerminateProcess, UpdateProcThreadAttribute,
 };
 
-pub(super) fn start(name: &str, native: Uuid) -> Result<Uuid, String> {
-    let (reply, owner) = spawn(name, native).map_err(error)?;
+pub(super) fn start(name: &str, native: Uuid, scope: &str, _hook: bool) -> Result<Uuid, String> {
+    let (reply, owner) = spawn(name, native, scope).map_err(error)?;
     let mut line = String::new();
-    if BufReader::new(reply).take(256).read_line(&mut line).is_ok()
+    if BufReader::new(reply)
+        .take(4096)
+        .read_line(&mut line)
+        .is_ok()
         && let Ok(id) = line.trim().parse()
     {
         return Ok(id);
     }
     // SAFETY: This handle refers to our child, which failed to register.
     unsafe { TerminateProcess(owner.as_raw_handle(), 1) };
-    Err("Could not register this workspace terminal.".into())
+    Err(failure(&line))
 }
 
-fn spawn(name: &str, native: Uuid) -> io::Result<(io::PipeReader, OwnedHandle)> {
+fn spawn(name: &str, native: Uuid, scope: &str) -> io::Result<(io::PipeReader, OwnedHandle)> {
     let exe: Vec<u16> = std::env::current_exe()?
         .as_os_str()
         .encode_wide()
@@ -35,7 +38,7 @@ fn spawn(name: &str, native: Uuid) -> io::Result<(io::PipeReader, OwnedHandle)> 
         .collect();
     // The caller has validated the agent name. The absolute executable
     // path is passed separately and no shell parses this command.
-    let mut args: Vec<u16> = format!("vvorkflow-server msg owner {name} {native} 0\0")
+    let mut args: Vec<u16> = format!("vvorkflow-server agent owner {name} {native} 0 {scope}\0")
         .encode_utf16()
         .collect();
     let (reply, output) = io::pipe()?;

@@ -37,6 +37,7 @@
     "allow-pair-device",
     "allow-pairing-decision",
     "allow-add-engine",
+    "allow-authorize-engine",
     "allow-remove-engine",
     "allow-use-engine",
     "allow-read-settings",

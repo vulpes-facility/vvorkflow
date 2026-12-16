@@ -40,13 +40,14 @@ export function TitleBar({
   return (
     <header
       data-tauri-drag-region
-      className="flex h-titlebar shrink-0 items-center border-b border-hairline bg-chrome"
+      className="@container/titlebar flex h-titlebar shrink-0 items-center justify-between border-b border-hairline bg-chrome"
     >
       {menuBar && <div className="shrink-0 pl-1">{menuBar}</div>}
       <div
         data-tauri-drag-region
         className={cn(
           'flex min-w-0 flex-1 items-center gap-2 px-3 text-ui text-chrome-foreground',
+          menuBar && windowControls && '@max-md/titlebar:hidden',
           besideWindowButtons &&
             'pl-[calc(var(--vv-traffic-lights-w)-var(--vv-activitybar-w))]',
         )}
