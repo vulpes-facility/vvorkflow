@@ -124,19 +124,24 @@ The main webview requests an inventory and can request a read-only preview of a 
 The app MUST resolve the label against the current inventory and MUST NOT grant workspace access to the home folder.\
 Neither operation is available on the remote protocol.
 
-**Mail plugin** compares the detected user version with the bundled manifest for that agent.\
-The Codex version comes from the local plugin cache and can differ from the version loaded by a running agent.\
-Only a user action in a workspace starts the dedicated installer terminal.\
-The engine MUST limit the agent to `claude`, `codex` or `agy` and detect the executable again.\
+**Mail plugin** compares the registered version with the bundled manifest for each agent.\
+For Codex, check the registration before reading the version from the local cache.\
+The previous marketplace alone MUST appear as **Not installed**.\
+One **Install** button in a local workspace opens one terminal for the detected programs that need installation or an update.\
+The engine MUST accept only distinct names from `claude`, `codex` and `agy`, and detect the executables again.\
+The terminal MUST wait for the user to select one or more listed agents.\
+An empty selection cancels installation.\
+Process each selection in order and report failures separately.
+
 The installer MUST use the [public organization catalog](https://github.com/vulpes-facility/claude-plugins).\
 Check the repository, subdirectory, manifest, version and skill in a temporary profile first.\
-A missing entry, a conflicting catalog named `vulpes` or an older version MUST stop the switch before it changes the working installation.\
+A missing entry, a conflicting catalog named `vulpes` or an older version MUST stop installation before it changes the working installation.\
 Antigravity accepts the directory that passed the check.\
-For Claude Code and Codex, **Switch to vulpes** disables the previous plugin before installing the new one.\
+For Claude Code and Codex, the installer disables a previous registration before installing the new one.\
 Verify one enabled installation before removing the old plugin.\
 On failure, remove a partial new registration before restoring the previous installation.\
 Report an incomplete recovery in the terminal.\
-With both sources present the view MUST explain the conflict and disable the action.\
+With both sources present the view MUST explain the conflict and omit that agent from the choices.\
 It MUST NOT execute a custom command from Settings, use the project as a plugin source, approve hooks or downgrade a newer installation.\
 The app refreshes the inventory when that terminal ends.
 

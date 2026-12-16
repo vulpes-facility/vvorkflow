@@ -394,7 +394,7 @@ fn a_remote_terminal_cannot_select_the_local_mail_installer() {
     };
     let engine = &place.engine;
     assert!(engine.refuse_outside_projects(&request("zsh")).is_ok());
-    for name in ["claude", "codex", "agy"] {
+    for name in ["claude", "codex", "agy", "setup/claude,codex,agy"] {
         let req = request(&format!("vvorkflow/plugin/{name}"));
         assert_eq!(
             engine.refuse_outside_projects(&req).unwrap_err().code,

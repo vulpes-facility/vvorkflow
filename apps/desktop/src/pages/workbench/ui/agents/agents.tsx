@@ -62,6 +62,14 @@ export function Agents({
   const key = (program: Program) => engine + ':' + program.command
   const configured = (program: Program) =>
     settings.agentCommands?.[key(program)]
+  const targets = inventory.data?.plugins.flatMap(
+    ({ command, canInstall, conflict }) => {
+      const program = programs.data?.find((agent) => agent.command === command)
+      return canInstall && !conflict && program?.path && !configured(program)
+        ? [command]
+        : []
+    },
+  )
   async function save(program: Program, launch?: Launch) {
     const current = client.getQueryData<Settings>(['settings']) ?? settings
     const agentCommands = { ...current.agentCommands }
@@ -154,75 +162,67 @@ export function Agents({
       )}
       {home && inventory.data && (
         <>
-          <details className="border-t border-hairline px-3 py-2">
-            <summary className="min-h-7 cursor-pointer content-center font-medium focus-visible:outline-ring">
-              Mail plugin
-            </summary>
-            <div className="grid gap-3 pt-2">
-              {inventory.data.plugins.map(
-                ({ command, installed, bundled, action, marketplace }) => {
-                  const program = programs.data?.find(
-                    (p) => p.command === command,
-                  )
-                  const legacy = marketplace === 'vvorkflow'
-                  const verb = legacy
-                    ? 'Switch'
-                    : installed
-                      ? 'Update'
-                      : 'Install'
-                  const canRun = program?.path && !configured(program)
-                  return (
+          <div className="relative border-t border-hairline px-3 py-2">
+            <details>
+              <summary className="mr-20 min-h-7 cursor-pointer content-center font-medium focus-visible:outline-ring">
+                Mail plugin
+              </summary>
+              <dl className="grid gap-2 pt-3">
+                {inventory.data.plugins.map(
+                  ({ command, installed, bundled, canInstall, conflict }) => (
                     <div
                       key={command}
-                      className="flex flex-wrap items-center justify-between gap-2"
+                      className="flex flex-wrap items-baseline justify-between gap-x-2 gap-y-0.5"
                     >
-                      <div className="grid gap-0.5">
-                        <span>{names[command]}</span>
-                        <span className="text-xs text-muted-foreground">
-                          {marketplace === 'both'
+                      <dt>{names[command]}</dt>
+                      <dd className="text-right text-xs text-muted-foreground">
+                        <span>
+                          {conflict
                             ? 'Two installations found. Keep one in your agent.'
-                            : installed
-                              ? 'Detected ' + installed
-                              : 'Not detected'}
-                          {(legacy || marketplace === 'vulpes') && (
-                            <span className="block">
-                              {marketplace} marketplace
-                            </span>
-                          )}
-                          {marketplace !== 'both' && installed !== bundled && (
-                            <span className="block">Minimum {bundled}</span>
-                          )}
+                            : (installed ?? 'Not installed')}
                         </span>
-                      </div>
-                      {action && canRun && (
-                        <Button
-                          size="sm"
-                          variant="outline"
-                          disabled={!startMail}
-                          aria-label={
-                            verb +
-                            ' ' +
-                            names[command] +
-                            ' mail plugin' +
-                            (legacy ? ' to vulpes' : '') +
-                            ' in a new terminal'
-                          }
-                          onClick={() => startMail?.(action)}
-                        >
-                          {legacy ? 'Switch to vulpes' : verb}
-                        </Button>
-                      )}
+                        {canInstall && (
+                          <span className="block">Minimum {bundled}</span>
+                        )}
+                        {!conflict && !installed && !canInstall && (
+                          <span className="block">
+                            Check the plugin in your agent.
+                          </span>
+                        )}
+                      </dd>
                     </div>
-                  )
-                },
-              )}
-              <p className="text-xs text-muted-foreground">
-                {startMail
-                  ? 'Runs in a new terminal using the detected program. Review hooks before starting a new session.'
-                  : 'Open a workspace to install or update.'}
+                  ),
+                )}
+              </dl>
+              <p className="pt-3 text-xs text-muted-foreground">
+                {!startMail
+                  ? 'Open a workspace to install or update.'
+                  : targets?.length
+                    ? 'Choose agents in the terminal to install or update the shared skill and their mail hooks.'
+                    : 'No detected default command needs an installation or update.'}
               </p>
-            </div>
-          </details>
+            </details>
+            <Button
+              size="sm"
+              variant="outline"
+              className="absolute top-2 right-3"
+              aria-label="Install mail plugin in a new terminal"
+              disabled={
+                !startMail ||
+                !targets?.length ||
+                programs.isError ||
+                inventory.isError ||
+                programs.isFetching ||
+                inventory.isFetching
+              }
+              onClick={() => {
+                if (targets?.length)
+                  startMail?.('vvorkflow/plugin/setup/' + targets.join(','))
+              }}
+            >
+              Install
+            </Button>
+          </div>
           <UserInstructions files={inventory.data.files} read={home.read} />
         </>
       )}

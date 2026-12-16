@@ -34,9 +34,9 @@ use vvorkflow_protocol::{
 };
 
 pub use files::TEXT_LIMIT;
-pub use profiles::agents as detected_agents;
 #[cfg(windows)]
 pub use profiles::profiles as terminal_profiles;
+pub use profiles::{agents as detected_agents, plugin_setup_targets};
 
 use crate::session::Sessions;
 
@@ -516,7 +516,8 @@ impl Engine {
             })?,
             Some(name) if name.starts_with(profiles::PLUGIN_PREFIX) => {
                 let command = &name[profiles::PLUGIN_PREFIX.len()..];
-                if !matches!(command, "claude" | "codex" | "agy")
+                if (!profiles::AGENT_NAMES.contains(&command)
+                    && plugin_setup_targets(command).is_none())
                     || request
                         .workspace
                         .as_deref()
@@ -524,7 +525,7 @@ impl Engine {
                 {
                     return Err(error(
                         ErrorCode::InvalidArgument,
-                        "Choose a supported agent in a workspace.".into(),
+                        "Choose supported agents in a workspace.".into(),
                     ));
                 }
                 // Only the bundled installer can run here. A client cannot

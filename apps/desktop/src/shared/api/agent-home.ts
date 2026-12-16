@@ -8,8 +8,8 @@ const inventory = z.object({
       command: z.enum(['claude', 'codex', 'agy']),
       installed: z.string().nullable(),
       bundled: z.string(),
-      marketplace: z.enum(['vvorkflow', 'vulpes', 'both']).nullish(),
-      action: z.string().nullable(),
+      canInstall: z.boolean(),
+      conflict: z.boolean(),
     }),
   ),
 })

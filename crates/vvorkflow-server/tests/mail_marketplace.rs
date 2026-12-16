@@ -2,7 +2,54 @@
 //! real agent account. The engine runs its regular plugin terminal command.
 #![cfg(unix)]
 
-use std::{fs, os::unix::fs::PermissionsExt, process::Command};
+use std::{
+    fs,
+    io::Write,
+    os::unix::fs::PermissionsExt,
+    process::{Command, Stdio},
+};
+
+#[test]
+fn one_terminal_rejects_invalid_selections_and_reports_each_failed_agent() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path();
+    for name in ["claude", "codex", "agy"] {
+        let path = home.join(name);
+        fs::write(
+            &path,
+            format!("#!/bin/sh\necho {name} >> \"$HOME/log\"\nexit 1\n"),
+        )
+        .unwrap();
+        fs::set_permissions(path, fs::Permissions::from_mode(0o700)).unwrap();
+    }
+    let run = |input: &[u8]| {
+        let mut child = Command::new(env!("CARGO_BIN_EXE_vvorkflow-server"))
+            .args(["--mail-plugin", "setup/claude,codex"])
+            .env("HOME", home)
+            .env("CLAUDE_CONFIG_DIR", home.join(".claude"))
+            .env("CODEX_HOME", home.join(".codex"))
+            .env("PATH", home)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        child.stdin.take().unwrap().write_all(input).unwrap();
+        child.wait_with_output().unwrap()
+    };
+    let cancel = run(b"1 3\n0\n1 1\n\n");
+    assert!(cancel.status.success());
+    assert!(String::from_utf8_lossy(&cancel.stdout).contains("cancelled"));
+    assert!(!home.join("log").exists());
+
+    let all = run(b"all\n");
+    assert!(!all.status.success());
+    assert_eq!(
+        fs::read_to_string(home.join("log")).unwrap(),
+        "claude\ncodex\n"
+    );
+    assert!(String::from_utf8_lossy(&all.stderr).contains("claude, codex"));
+}
 
 const CONFIG: &str = r#"[plugins."vwiki@vulpes"]
 enabled = true

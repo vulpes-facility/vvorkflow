@@ -144,6 +144,7 @@ Project files shows the selected worktree path and each file path relative to it
 The picker changes only the worktree shown in this view.\
 Keep **User instructions** separate from **Project files** and label the preview as read-only.\
 Keep version details under **Mail plugin** until the user opens it.\
+Use one **Install** button beside **Mail plugin** and let the user select agents in the terminal.\
 Opening the view and refreshing paths MUST NOT start a terminal or change a plugin.
 
 ## Explorer

@@ -106,35 +106,40 @@ test('user instructions are read-only and separate from the project', async ({
   await expect(file).toBeVisible()
 })
 
-test('only a plugin action starts its dedicated installation terminal', async ({
+test('one installer terminal offers only eligible default agents', async ({
   page,
 }) => {
   const started = () => page.evaluate(() => window.startedProfiles ?? [])
-  const update = page.getByRole('button', {
-    name: 'Switch Codex mail plugin to vulpes in a new terminal',
+  const install = page.getByRole('button', {
+    name: 'Install mail plugin in a new terminal',
   })
-  await expect(update).toBeHidden()
+  await expect(install).toHaveText('Install')
   await page.getByText('Mail plugin', { exact: true }).click()
-  await expect(update).toHaveText('Switch to vulpes')
   await expect(page.getByText('Minimum 1.2.1')).toBeVisible()
-  await expect(page.getByText('vvorkflow marketplace')).toBeVisible()
+  await expect(page.getByText('Not installed', { exact: true })).toHaveCount(2)
   await expect(
-    page.getByRole('button', { name: /Update Antigravity/ }),
+    page.getByText(/Switch to vulpes|vvorkflow marketplace/),
   ).toHaveCount(0)
+  await expect(page.getByRole('button', { name: /mail plugin/i })).toHaveCount(
+    1,
+  )
   expect(await started()).toEqual([])
-  await update.click()
-  expect(await started()).toEqual(['vvorkflow/plugin/codex'])
-  await page
-    .getByRole('button', { name: /Install Claude Code mail plugin/ })
-    .click()
-  expect(await started()).toEqual([
-    'vvorkflow/plugin/codex',
-    'vvorkflow/plugin/claude',
-  ])
+  await install.click()
+  expect(await started()).toEqual(['vvorkflow/plugin/setup/claude,codex'])
   await page.getByRole('button', { name: 'Configure Codex' }).click()
   await page.getByLabel('Executable path or command').fill('/custom/codex')
   await page.getByRole('button', { name: 'Save', exact: true }).click()
-  await expect(update).toHaveCount(0)
+  await expect(page.getByText('/custom/codex')).toBeVisible()
+  await install.click()
+  expect(await started()).toEqual([
+    'vvorkflow/plugin/setup/claude,codex',
+    'vvorkflow/plugin/setup/claude',
+  ])
+  await page.getByRole('button', { name: 'Configure Claude Code' }).click()
+  await page.getByLabel('Executable path or command').fill('/custom/claude')
+  await page.getByRole('button', { name: 'Save', exact: true }).click()
+  await expect(install).toBeDisabled()
+  expect(await started()).toHaveLength(2)
 })
 
 test('limits show local resets and accept a Claude status event without launching an agent', async ({

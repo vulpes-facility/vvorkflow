@@ -37,6 +37,8 @@ Use a new workspace terminal to start a run on the updated engine.
   Each agent MUST load a single copy of the skill.\
   See [workspace mail](architecture/mail.md#workspace-mail) for registration and delivery.
 - Agents MUST show the detected and packaged versions and run an update only on request.\
+  Use one **Install** button and one terminal for the agents the user selects.\
+  Only the organization plugin counts as installed.\
   An update MUST protect the working installation when the new source is unavailable.\
   It MUST NOT approve hooks or activate two copies.
 - Validate upgrades from the previous marketplace on macOS and Windows.\
