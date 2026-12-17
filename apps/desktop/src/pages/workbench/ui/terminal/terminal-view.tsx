@@ -23,7 +23,7 @@ const otherKeys = routeKey(false)
 export function TerminalView({
   platform,
   ...props
-}: Omit<TerminalSurfaceProps, 'mac' | 'description' | 'handleKey'> & {
+}: Omit<TerminalSurfaceProps, 'mac' | 'webgl' | 'description' | 'handleKey'> & {
   platform: Platform
 }) {
   const mac = platform === 'macos'
@@ -31,6 +31,7 @@ export function TerminalView({
     <TerminalSurface
       {...props}
       mac={mac}
+      webgl={mac || platform === 'windows'}
       handleKey={mac ? macKeys : otherKeys}
       description={`The terminal takes the Tab and F6 keys. Press ${formatShortcut(EXPLORER_SHORTCUT, platform)} to move the focus to the Explorer.`}
     />

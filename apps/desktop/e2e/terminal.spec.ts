@@ -14,9 +14,20 @@ declare global {
 const terminalStory = (platform: 'macos' | 'linux') =>
   `/iframe.html?id=screens-workbench--terminal&viewMode=story&globals=a11y.manual:!true&args=platform:${platform}`
 
-async function openTerminal(page: Page, platform: 'macos' | 'linux') {
-  await page.goto(terminalStory(platform))
-  await page.locator('.xterm-rows').filter({ visible: true }).first().waitFor()
+async function openTerminal(
+  page: Page,
+  platform: 'macos' | 'linux',
+  reader = false,
+) {
+  const url = terminalStory(platform)
+  await page.goto(
+    reader ? url.replace('--terminal&', '--terminal-screen-reader&') : url,
+  )
+  await page
+    .locator('.xterm-screen')
+    .filter({ visible: true })
+    .first()
+    .waitFor()
   const input = page.getByRole('textbox', { name: 'Terminal input' })
   await input.focus()
   return input
@@ -102,7 +113,11 @@ test('F6 and Shift+F6 move the focus through the regions of the window', async (
   page,
 }) => {
   await page.goto(terminalStory('macos'))
-  await page.locator('.xterm-rows').filter({ visible: true }).first().waitFor()
+  await page
+    .locator('.xterm-screen')
+    .filter({ visible: true })
+    .first()
+    .waitFor()
   const activity = page.getByRole('tab', { name: 'Explorer', exact: true })
   await activity.focus()
 
@@ -132,7 +147,7 @@ test('F6 and Shift+F6 move the focus through the regions of the window', async (
 test('a terminal keeps its output while another tab is open', async ({
   page,
 }) => {
-  await openTerminal(page, 'macos')
+  await openTerminal(page, 'macos', true)
   const shell = page.locator('[data-terminal]').filter({ hasText: 'pnpm test' })
   await shell.evaluate((element) => element.setAttribute('data-probe', ''))
 
@@ -161,7 +176,7 @@ test('a terminal tab that stays hidden for 5 minutes drops its terminal, and get
   page,
 }) => {
   await page.clock.install()
-  await openTerminal(page, 'macos')
+  await openTerminal(page, 'macos', true)
   const shellTab = page.getByRole('tab', { name: /^zsh feat\/terminal-tabs/ })
   const agentTab = page.getByRole('tab', { name: /^codex feat\/explorer/ })
   const probe = page.locator('[data-terminal][data-probe]')
@@ -193,6 +208,17 @@ for (const [platform, modifier] of [
   test(`on ${platform}, ${modifier}+click opens a hyperlink of the program, and a click does not`, async ({
     page,
   }) => {
+    // This test clicks a DOM glyph. Exercise fallback when WebGL is unavailable.
+    await page.addInitScript(() => {
+      const original = HTMLCanvasElement.prototype.getContext
+      HTMLCanvasElement.prototype.getContext = function (
+        this: HTMLCanvasElement,
+        ...args: Parameters<typeof original>
+      ) {
+        if (args[0] === 'webgl2') return null
+        return original.apply(this, args)
+      } as typeof original
+    })
     await openTerminal(page, platform)
     const version = page
       .locator('.xterm-rows span')
@@ -215,7 +241,7 @@ test('the terminal draws the output before a size change of its session at the s
     '/iframe.html?id=screens-workbench--terminal-sizes&viewMode=story&globals=a11y.manual:!true',
   )
   const rows = page
-    .locator('.xterm-rows')
+    .locator('.xterm-accessibility-tree')
     .filter({ visible: true })
     .first()
     .locator(':scope > div')
@@ -236,13 +262,54 @@ test('the terminal draws the output before a size change of its session at the s
   expect(Math.abs(pixels.height - actual.height)).toBeLessThanOrEqual(1)
 })
 
+test('WebGL can return the live terminal to DOM rendering after context loss', async ({
+  page,
+}) => {
+  await page.goto(
+    '/iframe.html?id=screens-workbench--terminal-sizes&viewMode=story&globals=a11y.manual:!true&args=platform:windows',
+  )
+  await expect(
+    page.locator('.xterm-accessibility-tree > div').nth(1),
+  ).toContainText('A')
+  await page.evaluate(() => window.terminalOutput!('\r\n한글 ██████'))
+  await expect(page.locator('.xterm-accessibility-tree')).toContainText(
+    '한글 ██████',
+  )
+  const result = await page.evaluate(() => {
+    const canvas = document.querySelector<HTMLCanvasElement>(
+      '.xterm-screen canvas:not([class])',
+    )
+    const gl = canvas?.getContext('webgl2')
+    if (!gl)
+      return document.createElement('canvas').getContext('webgl2')
+        ? 'missing'
+        : 'unsupported'
+    const loss = gl.getExtension('WEBGL_lose_context')
+    if (!loss) return 'unsupported'
+    loss.loseContext()
+    return 'lost'
+  })
+  test.skip(
+    result === 'unsupported',
+    'WebGL context loss is unavailable on this runner',
+  )
+  expect(result).toBe('lost')
+  await expect(page.locator('.xterm-rows')).toContainText('한글 ██████', {
+    timeout: 10000,
+  })
+  await page.evaluate(() => window.terminalOutput!('\r\nafter context loss'))
+  await expect(page.locator('.xterm-rows')).toContainText('after context loss')
+})
+
 test('the terminal advertises SIXEL and draws split SIXEL and iTerm image output', async ({
   page,
 }) => {
   await page.goto(
     '/iframe.html?id=screens-workbench--terminal-sizes&viewMode=story&globals=a11y.manual:!true',
   )
-  await expect(page.locator('.xterm-rows > div').nth(1)).toContainText('A')
+  await expect(
+    page.locator('.xterm-accessibility-tree > div').nth(1),
+  ).toContainText('A')
   const send = (value: string) =>
     page.evaluate((data) => window.terminalOutput!(data), value)
   const layer = page.locator('canvas.xterm-image-layer')
@@ -271,7 +338,9 @@ test('the terminal advertises SIXEL and draws split SIXEL and iTerm image output
   await send(png.toString('base64') + '\x07')
   await expect.poll(async () => (await pixel(14, 32))[3]).toBeGreaterThan(0)
   await send('\r\ntext after images')
-  await expect(page.locator('.xterm-rows')).toContainText('text after images')
+  await expect(page.locator('.xterm-accessibility-tree')).toContainText(
+    'text after images',
+  )
 })
 
 test('the tab of a terminal closes when its shell ends', async ({ page }) => {
