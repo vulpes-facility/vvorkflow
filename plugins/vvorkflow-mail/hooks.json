@@ -3,7 +3,18 @@
     "SessionStart": [
       {
         "type": "command",
-        "command": "cli=$VVORKFLOW_CLI; if [ ! -x \"$cli\" ]; then file=\"${XDG_RUNTIME_DIR:-$HOME/.local/share}/vvorkflow/mail-cli\"; if [ -r \"$file\" ]; then IFS= read -r cli < \"$file\"; fi; fi; if [ -x \"$cli\" ]; then exec \"$cli\" agent hook agy; fi"
+        "command": "vv agent hook agy $PPID"
+      }
+    ],
+    "PreToolUse": [
+      {
+        "matcher": "^run_command$",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "vv agent hook agy"
+          }
+        ]
       }
     ]
   }

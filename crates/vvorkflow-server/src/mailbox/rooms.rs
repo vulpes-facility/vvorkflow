@@ -51,7 +51,7 @@ pub(super) fn check_message(key: &str, body: &str) -> Result<(), &'static str> {
 pub(super) struct Broadcast {
     room: String,
     digest: [u8; 32],
-    recipients: Vec<Uuid>,
+    recipients: Vec<(Uuid, Uuid)>,
 }
 
 impl Mail {
@@ -68,10 +68,11 @@ impl Mail {
                 ids.insert(id);
             }
         };
-        for (&id, member) in members {
-            add(id, &member.rooms);
+        for member in members.values() {
+            add(member.address, &member.rooms);
         }
-        self.peers.each_membership(add);
+        self.peers
+            .each_membership(|_, address, rooms| add(address, rooms));
         rooms
     }
 
@@ -215,7 +216,7 @@ impl Mail {
                 return Err("This key already names a direct message.");
             }
             let (_, mut ids) = self.room_members(members).remove(&room).unwrap();
-            ids.remove(&id);
+            ids.remove(&sender.address);
             if ids.is_empty() {
                 return Err("No other members in this room.");
             }
@@ -230,7 +231,10 @@ impl Mail {
             {
                 return Err("This run has reached its message limit.");
             }
-            let recipients: Vec<_> = ids.into_iter().collect();
+            let recipients = ids
+                .into_iter()
+                .map(|address| self.destination(members, address).map(|run| (address, run)))
+                .collect::<Result<Vec<_>, _>>()?;
             members.get_mut(&id).unwrap().broadcasts.insert(
                 key.clone(),
                 Broadcast {
@@ -245,10 +249,10 @@ impl Mail {
         // delivery path, including duplicate receipts and the lost-link retry.
         let deliveries = recipients
             .into_iter()
-            .map(|to| {
+            .map(|(address, to)| {
                 let child = format!("\0{to}{key}");
                 (
-                    to,
+                    address,
                     self.send(
                         members,
                         id,
