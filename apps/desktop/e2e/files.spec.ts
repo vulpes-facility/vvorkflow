@@ -122,6 +122,10 @@ test('a close with unsaved edits asks first, and keeps or drops them', async ({
   await page.keyboard.press('Meta+W')
   await dialog.getByRole('button', { name: 'Do not save' }).click()
   await expect(tab(page)).toHaveCount(0)
+  // The close dialog returns focus after the tab disappears.
+  await expect(
+    page.getByRole('tab', { name: 'Welcome', exact: true }),
+  ).toBeFocused()
   expect(await disk(page)).toMatch(/^# Job queue/)
 
   // Save writes them, then closes the tab.
@@ -298,6 +302,10 @@ test('the menu of a file tab opens its diff with the text of HEAD', async ({
   const row = page.getByRole('treeitem', { name: /^editor-area\.tsx/ })
   await row.focus()
   await page.keyboard.press('Enter')
+  // Let the new editor take focus before moving it back to the tab.
+  await expect(
+    page.getByRole('textbox', { name: /editor-area\.tsx$/ }),
+  ).toBeFocused()
   const fileTab = page.getByRole('tab', { name: /^editor-area\.tsx$/ })
   await fileTab.focus()
   await page.keyboard.press('Shift+F10')
@@ -465,7 +473,11 @@ test('Change language mode opens a searchable palette and Escape keeps the curre
   await command.press('Enter')
   const mode = page.getByRole('combobox', { name: 'Language mode' })
   await expect(mode).toBeFocused()
-  await mode.fill('no-such-language')
+  // Base UI can restore focus to the popup a frame after the command
+  // input disappears. The next keys must still go to the new combobox.
+  await page.getByRole('dialog').focus()
+  await page.keyboard.type('no-such-language')
+  await expect(mode).toHaveValue('no-such-language')
   await expect(page.getByText('No matching options.')).toBeVisible()
   await mode.press('Enter')
   await expect(mode).toBeFocused()
