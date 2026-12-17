@@ -27,6 +27,8 @@ export interface TerminalSink {
   output: (data: Uint8Array | string, done: () => void) => void
   /** The size of the session changed: the output after it is for this size. */
   resize: (columns: number, rows: number) => void
+  /** Input is paused until the user acknowledges the loss. */
+  inputError?: (message: string | undefined) => void
   /** The shell ended: the terminal keeps its text and takes no more input. */
   end: (code: number | null, signal: number | null) => void
 }
@@ -50,6 +52,8 @@ export interface TerminalSession {
    * in each character, as an old mouse report.
    */
   write?: (data: string, binary?: boolean) => void
+  /** Accept only new input. Never resend a failed write. */
+  resumeInput?: () => void
   /** Tells the process the new size of the terminal. */
   resize?: (columns: number, rows: number, pixels?: TerminalPixels) => void
 }
@@ -67,8 +71,13 @@ export interface SessionRequests {
 interface Entry {
   session: TerminalSession
   sinks: Set<TerminalSink>
-  /** The requests of the session, one after the other, in the order of the user. */
-  queue: Promise<void>
+  writes: Promise<void>
+  sizes: Promise<void>
+  nextWrite?: { data: string; binary: boolean; bytes: number }
+  nextSize?: { columns: number; rows: number; pixels?: TerminalPixels }
+  pendingBytes: number
+  generation: number
+  inputError?: string
   ending: boolean
   ended: boolean
 }
@@ -86,11 +95,12 @@ const engineRequests: SessionRequests = {
  * (docs/architecture.md, "Terminal sessions"): it routes the one stream of
  * the engine to the terminals of each session, and acknowledges each message
  * when all of them took it; a session attaches while a terminal shows it, and
- * detaches when none does; the input and the size of a session go one after
- * the other, in the order of the user; and the sessions attach again after
+ * detaches when none does. Each session sends input in order, independently
+ * of size changes. The sessions attach again after
  * the connection ends.
  */
 export class SessionHub {
+  private readonly encoder = new TextEncoder()
   private readonly entries = new Map<string, Entry>()
   private readonly requests: SessionRequests
   private readonly endListeners = new Set<(session: string) => void>()
@@ -117,7 +127,10 @@ export class SessionHub {
     const id = info.id
     const entry: Entry = {
       sinks: new Set(),
-      queue: Promise.resolve(),
+      writes: Promise.resolve(),
+      sizes: Promise.resolve(),
+      pendingBytes: 0,
+      generation: 0,
       ending: false,
       ended: false,
       session: {
@@ -126,22 +139,43 @@ export class SessionHub {
         folder: info.folder,
         subscribe: (sink) => {
           entry.sinks.add(sink)
+          if (entry.inputError) sink.inputError?.(entry.inputError)
           if (entry.sinks.size === 1 && !entry.ended) this.attach(entry)
           return () => {
             entry.sinks.delete(sink)
             if (entry.sinks.size === 0 && !entry.ending && !entry.ended)
-              this.enqueue(entry, () => this.requests.detach(id))
+              this.barrier(entry, () => this.requests.detach(id))
           }
         },
         write: (data, binary = false) => {
-          if (!entry.ended)
-            this.enqueue(entry, () => this.requests.write(id, data, binary))
+          if (!entry.ended && !entry.inputError && data)
+            this.write(entry, data, binary)
+        },
+        resumeInput: () => {
+          if (!entry.inputError || entry.ended) return
+          entry.inputError = undefined
+          for (const sink of entry.sinks) sink.inputError?.(undefined)
         },
         resize: (columns, rows, pixels) => {
-          if (!entry.ended)
-            this.enqueue(entry, () =>
-              this.requests.resize(id, columns, rows, pixels),
-            )
+          if (entry.ended) return
+          if (entry.nextSize) {
+            Object.assign(entry.nextSize, { columns, rows, pixels })
+            return
+          }
+          const size = { columns, rows, pixels }
+          entry.nextSize = size
+          entry.sizes = entry.sizes
+            .then(async () => {
+              if (entry.nextSize === size) entry.nextSize = undefined
+              if (!entry.ended)
+                await this.requests.resize(
+                  id,
+                  size.columns,
+                  size.rows,
+                  size.pixels,
+                )
+            })
+            .catch(() => {})
         },
       },
     }
@@ -194,8 +228,10 @@ export class SessionHub {
       case 'connection.closed':
         // The attachments of the connection are gone: attach again, and the
         // next request opens a new connection.
-        for (const entry of this.entries.values())
+        for (const entry of this.entries.values()) {
+          if (!entry.ended && entry.pendingBytes) this.pauseInput(entry)
           if (entry.sinks.size > 0 && !entry.ended) this.attach(entry)
+        }
         break
     }
     this.requests.acknowledge(size)
@@ -203,7 +239,7 @@ export class SessionHub {
 
   private attach(entry: Entry) {
     const id = entry.session.id
-    this.enqueue(entry, async () => {
+    this.barrier(entry, async () => {
       try {
         await this.requests.attach(id)
       } catch (error) {
@@ -220,16 +256,66 @@ export class SessionHub {
     // The engine may report an end before the list of a workspace arrives.
     if (entry) {
       entry.ended = true
+      entry.pendingBytes = 0
+      entry.inputError = undefined
       for (const sink of entry.sinks) sink.end(code, signal)
     }
     for (const listener of this.endListeners) listener(session)
   }
 
-  private enqueue(entry: Entry, request: () => Promise<unknown>) {
-    // A request that failed is not sent again.
-    entry.queue = entry.queue.then(request).then(
-      () => {},
-      () => {},
-    )
+  private write(entry: Entry, data: string, binary: boolean) {
+    const bytes = binary ? data.length : this.encoder.encode(data).length
+    entry.pendingBytes += bytes
+    // Bound unconfirmed input by the same limit as the engine's queue.
+    if (entry.pendingBytes > 1024 * 1024) {
+      this.pauseInput(entry)
+      return
+    }
+    const tail = entry.nextWrite
+    if (tail && tail.binary === binary) {
+      tail.data += data
+      tail.bytes += bytes
+      return
+    }
+    const batch = { data, binary, bytes }
+    entry.nextWrite = batch
+    const generation = entry.generation
+    entry.writes = entry.writes.then(async () => {
+      if (entry.nextWrite === batch) entry.nextWrite = undefined
+      if (entry.ended || generation !== entry.generation) return
+      try {
+        await this.requests.write(entry.session.id, batch.data, batch.binary)
+        if (!entry.ended && generation === entry.generation)
+          entry.pendingBytes -= batch.bytes
+      } catch {
+        if (!entry.ended && generation === entry.generation)
+          this.pauseInput(entry)
+      }
+    })
+  }
+
+  private pauseInput(entry: Entry) {
+    // Discard even a queued Enter. The previous write may have reached the
+    // PTY despite a lost reply. Do not echo input, which can be a password.
+    entry.generation++
+    entry.nextWrite = undefined
+    entry.inputError = `Input paused. The engine did not confirm ${entry.pendingBytes} ${entry.pendingBytes === 1 ? 'byte' : 'bytes'}. Check the command before you continue.`
+    entry.pendingBytes = 0
+    for (const sink of entry.sinks) sink.inputError?.(entry.inputError)
+  }
+
+  private barrier(entry: Entry, request: () => Promise<unknown>) {
+    // Attach and detach separate batches and wait for both streams. Neither
+    // a resize nor a write can cross one of these operations.
+    entry.nextWrite = undefined
+    entry.nextSize = undefined
+    const done = Promise.all([entry.writes, entry.sizes])
+      .then(request)
+      .then(
+        () => {},
+        () => {},
+      )
+    entry.writes = done
+    entry.sizes = done
   }
 }

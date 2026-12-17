@@ -129,6 +129,14 @@ export function CommandPalette({ source, onClose }: CommandPaletteProps) {
       <DialogContent
         showCloseButton={false}
         className="top-[12%] translate-y-0 gap-0 p-0 sm:max-w-lg"
+        onFocus={(event) => {
+          // Base UI can refocus the popup one frame after the previous
+          // combobox unmounts. The new combobox owns the keyboard.
+          if (event.target === event.currentTarget)
+            event.currentTarget
+              .querySelector<HTMLInputElement>('[role="combobox"]')
+              ?.focus()
+        }}
         finalFocus={() => {
           // As Base UI does for `true`, a focus that a command moved out of
           // the palette stays there.
