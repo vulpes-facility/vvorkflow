@@ -498,7 +498,8 @@ On both computers, open **Settings > Engine**.\
 Select the engine name in the status bar to go directly to this category.
 
 1. Turn on **Remote connections** on each computer.\
-   On first use, select the local IP address and port of that computer and select **Turn on**.\
+   Check the local IP address and port of that computer and select **Turn on**.\
+   The dialog shows the last saved address if there is one.\
    For Tailscale, select the address of this computer on your private network.\
    Select **Custom address…** to enter a different port.
 2. On either computer, select **Allow pairing**.\

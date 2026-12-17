@@ -717,6 +717,11 @@ test(
         ).catch(async (thrown: unknown) => {
           throw new Error(`${String(thrown)}: ${await describe(session)}`)
         })
+        const dialogAction = (label: string) =>
+          until(
+            () => session.findText('[role="dialog"][data-open] button', label),
+            label + ' shows in the dialog',
+          )
         const engineAction = (label: string) =>
           until(
             () =>
@@ -729,13 +734,18 @@ test(
         await (
           await session.wait('[aria-label="Peer connections"] [role="switch"]')
         ).click()
-        await session.run(`const options=document.querySelector('[aria-label="Engine connections"] select')
+        await session.wait('[role="dialog"][data-open]')
+        await session.run(`const options=document.querySelector('[role="dialog"] select')
           if(options){options.value='';options.dispatchEvent(new Event('change',{bubbles:true}))}
           return true`)
         await (
           await session.wait('input[placeholder="100.64.0.2:7879"]')
         ).type('127.0.0.1:' + (await freePort()))
-        await (await engineAction('Turn on')).click()
+        await (await dialogAction('Turn on')).click()
+        await until(
+          async () => !(await session.find('[role="dialog"]')),
+          'the address dialog closes',
+        )
         await (await engineAction('Advanced')).click()
         await (await engineAction('Local forward')).click()
         await (
@@ -756,7 +766,7 @@ test(
         await add.click()
         const use = await session.wait('[aria-label="Switch to Far box"]')
         await use.click()
-        await (await engineAction('Switch window')).click()
+        await (await dialogAction('Switch window')).click()
         await until(
           () => session.findText('[aria-label="Status"] button', 'Far box'),
           'the current window connects to the remote engine',

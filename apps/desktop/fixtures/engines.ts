@@ -1,6 +1,7 @@
-import { sampleAccess } from './access.js'
+import { sampleAccess, sampleFingerprint } from './access.js'
 // Sample engines of the connection manager for the stories and the screen
 // capture. It never goes into `src/`.
+import type { AccessState } from '../src/shared/api'
 import type {
   EngineList,
   EngineSource,
@@ -11,6 +12,8 @@ declare global {
   interface Window {
     /** The engine that the connection manager of the story picked. */
     pickedEngine?: string | null
+    /** A test can hold or refuse a change while the dialog is open. */
+    beforeEngineChange?: () => Promise<void>
   }
 }
 
@@ -28,15 +31,18 @@ export const sampleEngineList: EngineList = {
 export function sampleEngines(
   start = sampleEngineList,
   enabled: boolean | 'waiting' = true,
+  devices?: AccessState['devices'],
 ): EngineSource {
   const list = structuredClone(start)
   return {
     access: sampleAccess(
       enabled,
-      (target) => list.engines.push({ ...target, id: 'peer-f94a15c86d33884e' }),
+      (target) =>
+        list.engines.push({ ...target, id: 'peer-' + sampleFingerprint }),
       (id) => {
         list.engines = list.engines.filter((e) => e.id !== id)
       },
+      devices,
     ),
     certificate: () => Promise.resolve('sample-public-certificate'),
     list: () => Promise.resolve(structuredClone(list)),
@@ -67,23 +73,39 @@ export function sampleEngines(
       list.engines.push(engine)
       return Promise.resolve(engine)
     },
-    authorize: (id) => {
+    authorize: async (id) => {
+      await window.beforeEngineChange?.()
       list.unavailableCredentials = list.unavailableCredentials?.filter(
         (key) => key !== id,
       )
-      return Promise.resolve()
     },
-    remove: (id) => {
+    remove: async (id) => {
       if (list.current === id)
-        return Promise.reject(
-          new Error('The app uses this engine: pick another engine first.'),
-        )
+        throw new Error('The app uses this engine: pick another engine first.')
+      await window.beforeEngineChange?.()
       list.engines = list.engines.filter((engine) => engine.id !== id)
-      return Promise.resolve()
     },
-    pick: (id) => {
+    pick: async (id) => {
+      await window.beforeEngineChange?.()
+      list.current = id
       window.pickedEngine = id
-      return Promise.resolve()
     },
   }
+}
+
+/** Devices that cannot open a connection from this computer. */
+export function incomingDevices() {
+  return sampleEngines(sampleEngineList, true, [
+    {
+      id: sampleFingerprint,
+      name: 'Studio',
+      permissions: ['mail', 'files.read'],
+    },
+    {
+      id: '17ab394c75913cebb372718acfc610ef69ceee79c6c3103324acccefb119a4e9',
+      name: 'Phone',
+      clientOnly: true,
+      permissions: ['files.read', 'terminal'],
+    },
+  ])
 }
