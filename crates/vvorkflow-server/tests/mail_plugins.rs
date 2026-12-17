@@ -1400,8 +1400,20 @@ async fn mail_hooks_are_silent_outside_a_workspace_even_in_the_same_folder() {
     }
     for agent in ["claude", "codex", "agy"] {
         let event = json!({"hook_event_name":"SessionStart","session_id":native,"hookEventName":"SessionStart","conversationId":native,"cwd":t._base.path()});
-        let result = execute(outside(t.agents()), &["hook", agent], Some(event));
-        assert!(result.is_null());
+        // The hook exits before it reads its input. Writing to a pipe
+        // would race with that exit, so the input comes from a file.
+        let input = t._base.path().join(format!("{agent}-event.json"));
+        std::fs::write(&input, event.to_string()).unwrap();
+        let output = outside(t.agents())
+            .args(["hook", agent])
+            .stdin(std::fs::File::open(&input).unwrap())
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        assert!(
+            output.stdout.is_empty() && output.stderr.is_empty(),
+            "{output:?}"
+        );
     }
     let unregistered = agy_hook(
         &t,
