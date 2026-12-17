@@ -134,8 +134,6 @@ test('Windows respects bracketed paste, mouse reporting and the Shift override',
   page,
 }) => {
   const { pastes, right, sent } = await open(page)
-  await page.locator('.xterm-screen').click({ button: 'middle' })
-  expect(pastes).toEqual([])
   await right()
   await expect.poll(sent).toBe('one\rtwo')
   await page.evaluate(() =>
@@ -152,6 +150,15 @@ test('Windows respects bracketed paste, mouse reporting and the Shift override',
   await page.keyboard.up('Shift')
   await expect.poll(sent).toBe(before + '\x1b[200~one\rtwo\x1b[201~')
   expect(pastes).toEqual(['read', 'read'])
+})
+
+test('a Windows middle click does not paste', async ({ page }) => {
+  // Linux Chromium pastes PRIMARY even when the story uses Windows rules.
+  test.skip(process.platform !== 'win32', 'The host handles middle click.')
+  const { pastes, sent } = await open(page)
+  await page.locator('.xterm-screen').click({ button: 'middle' })
+  expect(pastes).toEqual([])
+  expect(await sent()).toBe('')
 })
 
 test('a Windows layout character reaches the program once', async ({

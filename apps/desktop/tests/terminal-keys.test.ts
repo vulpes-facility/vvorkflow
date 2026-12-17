@@ -69,6 +69,23 @@ describe('terminalKeyTarget', () => {
     }
   })
 
+  it('reserves Windows paste ahead of workbench shortcuts', () => {
+    for (const shiftKey of [true, false]) {
+      expect(
+        terminalKeyTarget(key('v', { ctrlKey: true, shiftKey }), 'windows'),
+      ).toBe('paste')
+    }
+    expect(
+      terminalKeyTarget(key('Insert', { shiftKey: true }), 'windows'),
+    ).toBe('paste')
+    expect(terminalKeyTarget(key('v', { altKey: true }), 'windows')).toBe(
+      'terminal',
+    )
+    expect(
+      terminalKeyTarget(key('v', { ctrlKey: true, altKey: true }), 'windows'),
+    ).toBe('terminal')
+  })
+
   it('keeps IME edits and layout characters out of shortcuts', () => {
     const paste = key('v', { ctrlKey: true, shiftKey: true })
     for (const platform of ['windows', 'macos', 'linux'] as const) {
