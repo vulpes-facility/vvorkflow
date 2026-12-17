@@ -181,12 +181,12 @@ for (const id of screens) {
         ).toHaveAttribute('aria-readonly', String(id.endsWith('--read-only')))
       }
       if (id.endsWith('--terminal'))
-        await page.locator('.xterm-rows').first().waitFor()
+        await page.locator('.xterm-screen').first().waitFor()
     }
-    // A terminal opens after its font loads, so wait for its rows.
+    // A terminal opens after its font loads, so wait for its screen.
     if (id.startsWith('screens-workbench--terminal')) {
       await page
-        .locator('.xterm-rows')
+        .locator('.xterm-screen')
         .locator('visible=true')
         .first()
         .waitFor()
