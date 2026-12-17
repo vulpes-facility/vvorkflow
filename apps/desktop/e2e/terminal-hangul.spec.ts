@@ -15,8 +15,10 @@ declare global {
 const story =
   '/iframe.html?id=screens-workbench--terminal&viewMode=story&globals=a11y.manual:!true&args=platform:macos'
 
-async function openTerminal(page: Page) {
-  await page.goto(story)
+async function openTerminal(page: Page, reader = false) {
+  await page.goto(
+    reader ? story.replace('--terminal&', '--terminal-screen-reader&') : story,
+  )
   await page
     .locator('.xterm-screen')
     .filter({ visible: true })
@@ -151,6 +153,20 @@ test.describe('WebKit', () => {
     await page.keyboard.press('Enter')
     await expect.poll(() => sent(page)).toBe('가나\r')
   })
+
+  for (const reader of [false, true]) {
+    for (const method of ['insertText', 'press'] as const) {
+      test(`a period after Hangul via ${method}, reader ${reader}`, async ({
+        page,
+      }) => {
+        await openTerminal(page, reader)
+        await page.keyboard.insertText('가')
+        await page.keyboard[method]('.')
+        await page.keyboard.press('Enter')
+        expect(await sent(page)).toBe('가.\r')
+      })
+    }
+  }
 
   test('a character after a syllable goes with it, once', async ({ page }) => {
     await openTerminal(page)

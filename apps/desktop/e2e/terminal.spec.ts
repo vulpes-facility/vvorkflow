@@ -364,3 +364,46 @@ test('the tab of a terminal closes when its shell ends', async ({ page }) => {
   await page.keyboard.press('Enter')
   await expect(tab).toHaveCount(0)
 })
+
+test('a refused write pauses the terminal until the user resumes input', async ({
+  page,
+}) => {
+  await page.goto(
+    '/iframe.html?id=screens-workbench--terminal-sizes&viewMode=story&globals=a11y.manual:!true',
+  )
+  const input = page.getByRole('textbox', { name: 'Terminal input' })
+  await input.focus()
+  const rows = page.locator('.xterm-accessibility-tree > div')
+  await expect(rows.nth(1)).toContainText('A')
+  // The PTY can split a cursor movement across two output frames.
+  await page.evaluate(() =>
+    window.terminalOutput!('\x1b[2J\x1b[1;1HSTART\x1b['),
+  )
+  let reject!: (e: Error) => void
+  const request = new Promise<void>((_, fail) => {
+    reject = fail
+  })
+  let calls = 0
+  await page.exposeFunction('beforeTerminalWrite', () =>
+    ++calls === 1 ? request : undefined,
+  )
+  await page.keyboard.type('run')
+  await page.keyboard.press('Enter')
+  await expect.poll(() => calls).toBe(1)
+  reject(new Error('offline'))
+  const alert = page.getByRole('alert').filter({ hasText: 'Input paused' })
+  await expect(alert).toContainText('4 bytes.')
+  await page.evaluate(() => window.terminalOutput!('5;1HEND'))
+  await expect(rows.first()).toContainText('START')
+  await expect(rows.nth(4)).toContainText('END')
+  await page.keyboard.press('Enter')
+  await page.keyboard.press('Tab')
+  const resume = page.getByRole('button', { name: 'Resume input' })
+  await expect(resume).toBeFocused()
+  expect(calls).toBe(1)
+  await page.keyboard.press('Enter')
+  await expect(input).toBeFocused()
+  await expect(alert).toHaveCount(0)
+  await page.keyboard.type('new')
+  await expect.poll(async () => (await inputOf(page)).join('')).toBe('new')
+})

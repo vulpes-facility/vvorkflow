@@ -60,6 +60,16 @@ function terminal() {
   }
 }
 
+function pendingRequest() {
+  let resolve!: () => void
+  let reject!: (reason: Error) => void
+  const promise = new Promise<undefined>((yes, no) => {
+    resolve = () => yes(undefined)
+    reject = no
+  })
+  return { promise, resolve, reject }
+}
+
 const flush = () => new Promise((resolve) => setTimeout(resolve, 0))
 
 describe('the session hub', () => {
@@ -76,18 +86,120 @@ describe('the session hub', () => {
     expect(sent).toEqual([`attach ${info.id}`, `detach ${info.id}`])
   })
 
-  it('sends the writes and the resizes of a session in the order of the user', async () => {
+  it('keeps writes in order and combines keys while a reply is slow', async () => {
     const { requests, sent } = recorder()
+    const first = pendingRequest()
+    const write = vi
+      .spyOn(requests, 'write')
+      .mockImplementationOnce(() => first.promise)
     const session = new SessionHub(requests).session(info)
-    session.write?.('ls\r')
-    session.resize?.(100, 30)
+    session.write?.('a')
+    await flush()
+    for (const key of '한글 도 도.') session.write?.(key)
     session.write?.('\x1b[M !!', true)
+    session.write?.('\r')
+    await flush()
+    expect(write).toHaveBeenCalledTimes(1)
+    first.resolve()
     await flush()
     expect(sent).toEqual([
-      `write ${info.id} "ls\\r" false`,
-      `resize ${info.id} 100x30`,
+      `write ${info.id} "한글 도 도." false`,
       `write ${info.id} "\\u001b[M !!" true`,
+      `write ${info.id} "\\r" false`,
     ])
+  })
+
+  it('does not wait for a resize to write and sends the latest size before detach', async () => {
+    const { requests, sent } = recorder()
+    const first = pendingRequest()
+    const resize = vi
+      .spyOn(requests, 'resize')
+      .mockImplementationOnce(() => first.promise)
+    const session = new SessionHub(requests).session(info)
+    const stop = session.subscribe(terminal().sink)
+    session.resize?.(90, 30)
+    await flush()
+    for (let columns = 91; columns <= 120; columns++)
+      session.resize?.(columns, 32)
+    session.write?.('ok')
+    stop()
+    await flush()
+    expect(resize).toHaveBeenCalledTimes(1)
+    expect(sent).toEqual([`attach ${info.id}`, `write ${info.id} "ok" false`])
+    first.resolve()
+    await flush()
+    expect(sent.slice(2)).toEqual([
+      `resize ${info.id} 120x32`,
+      `detach ${info.id}`,
+    ])
+  })
+
+  for (const disconnect of [false, true]) {
+    it(`discards pending input and requires acknowledgment after ${disconnect ? 'disconnect' : 'refusal'}`, async () => {
+      const { requests } = recorder()
+      const first = pendingRequest()
+      const write = vi
+        .spyOn(requests, 'write')
+        .mockImplementationOnce(() => first.promise)
+      const hub = new SessionHub(requests)
+      const session = hub.session(info)
+      const inputError = vi.fn()
+      session.subscribe({ ...terminal().sink, inputError })
+      session.write?.('한')
+      await flush()
+      session.write?.('secret')
+      session.write?.('\r')
+      if (disconnect)
+        hub.receive({
+          event: { event: 'connection.closed', params: {} },
+          size: 20,
+        })
+      first.reject(new Error('refused'))
+      await flush()
+      expect(inputError).toHaveBeenCalledTimes(1)
+      expect(inputError).toHaveBeenCalledWith(
+        expect.stringContaining('10 bytes.'),
+      )
+      expect(inputError.mock.calls[0][0]).not.toContain('secret')
+      session.write?.('x')
+      await flush()
+      expect(write).toHaveBeenCalledTimes(1)
+      const other = vi.fn()
+      session.subscribe({ ...terminal().sink, inputError: other })
+      expect(other).toHaveBeenCalledWith(
+        expect.stringContaining('Input paused'),
+      )
+      session.resumeInput?.()
+      expect(inputError).toHaveBeenLastCalledWith(undefined)
+      session.write?.('b')
+      await flush()
+      expect(write.mock.calls.map((args) => args[1])).toEqual(['한', 'b'])
+    })
+  }
+
+  it('bounds unconfirmed input by UTF-8 size and does not send a suffix after end', async () => {
+    const { requests } = recorder()
+    const hub = new SessionHub(requests)
+    const write = vi.spyOn(requests, 'write')
+    const session = hub.session(info)
+    const inputError = vi.fn()
+    session.subscribe({ ...terminal().sink, inputError })
+    await flush()
+    session.write?.('한'.repeat(350000))
+    expect(inputError).toHaveBeenCalledWith(
+      expect.stringContaining('1050000 bytes.'),
+    )
+    session.resumeInput?.()
+    session.write?.('x')
+    hub.receive({
+      event: {
+        event: 'session.ended',
+        params: { session: info.id, exitCode: 0, signal: null },
+      },
+      size: 10,
+    })
+    await flush()
+    expect(write).not.toHaveBeenCalled()
   })
 
   it('passes the grid pixel size to the engine even when the grid stays the same', async () => {
