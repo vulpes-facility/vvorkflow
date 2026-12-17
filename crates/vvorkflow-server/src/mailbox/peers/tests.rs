@@ -36,6 +36,7 @@ fn route(mail: &Mail, peer: Uuid) -> Link<'_> {
             runs: HashMap::from([(
                 peer,
                 Run {
+                    address: None,
                     rooms: rooms::Rooms::from([("test".into(), Default::default())]),
                     agent: Agent::Claude,
                     workspace: "other".into(),
@@ -112,6 +113,7 @@ fn direct_peers_cannot_relay_to_another_engine_or_a_revoked_link() {
     assert_eq!(runs.keys().copied().collect::<Vec<_>>(), [to]);
     let letter = Letter {
         muted: false,
+        sender_run: None,
         room: Some("test".into()),
         broadcast: false,
         from,
@@ -197,4 +199,50 @@ async fn large_room_rosters_arrive_as_one_update() {
             assert!(rooms.iter().all(|room| room.members.len() == 20));
         } => {}
     }
+}
+
+#[tokio::test]
+async fn ambiguous_addresses_and_replaced_runs_cannot_redirect_a_send() {
+    let mail = Mail::default();
+    let (_, access, _) = mail.join("first".into(), Agent::Codex);
+    let address = Uuid::new_v4();
+    let connect = |id| {
+        let link = route(&mail, id);
+        mail.peers
+            .routes()
+            .get_mut(&link.id)
+            .unwrap()
+            .runs
+            .get_mut(&id)
+            .unwrap()
+            .address = Some(address);
+        link
+    };
+    let old = Uuid::new_v4();
+    let mut original = connect(old);
+    let send = |key: &str| {
+        mail.call(
+            access,
+            Command::Send {
+                target: Target::Agent(address.to_string()),
+                key: key.into(),
+                body: "hello".into(),
+            },
+        )
+    };
+    let Ok(Answer::Forward(_)) = send("original") else {
+        panic!()
+    };
+    assert_eq!(original.outgoing.recv().await.unwrap().to, old);
+    let new = Uuid::new_v4();
+    let mut replacement = connect(new);
+    assert!(matches!(
+        send("other"),
+        Err("Multiple active runs for this agent.")
+    ));
+    drop(original);
+    assert!(send("original").is_err());
+    assert!(replacement.outgoing.try_recv().is_err());
+    assert!(matches!(send("new"), Ok(Answer::Forward(_))));
+    assert_eq!(replacement.outgoing.recv().await.unwrap().to, new);
 }

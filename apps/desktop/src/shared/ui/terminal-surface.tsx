@@ -1,6 +1,7 @@
 import { FitAddon } from '@xterm/addon-fit'
 import { ImageAddon } from '@xterm/addon-image'
 import { Unicode11Addon } from '@xterm/addon-unicode11'
+import { WebglAddon } from '@xterm/addon-webgl'
 import { Terminal, type ITheme } from '@xterm/xterm'
 import '@xterm/xterm/css/xterm.css'
 import { useEffect, useId, useRef } from 'react'
@@ -40,6 +41,7 @@ function terminalTheme(): ITheme {
 export interface TerminalSurfaceProps {
   session: TerminalSession
   mac?: boolean
+  webgl?: boolean
   readOnly?: boolean
   description: string
   handleKey?: (event: KeyboardEvent, terminal: Terminal) => boolean
@@ -57,12 +59,12 @@ export interface TerminalSurfaceProps {
 }
 
 /**
- * The terminal of a session: an xterm.js terminal with the DOM renderer, in
- * the colors of the design tokens.
+ * An xterm.js terminal in the colors of the design tokens.
  */
 export function TerminalSurface({
   session,
   mac = false,
+  webgl = false,
   readOnly = false,
   description,
   handleKey,
@@ -229,12 +231,37 @@ export function TerminalSurface({
     let fontReady = false
     let disposed = false
     let removeBridge: (() => void) | undefined
+    let webglEnabled = webgl
+    let renderer: WebglAddon | undefined
+    function restoreDomRenderer() {
+      renderer?.dispose()
+      renderer = undefined
+      if (
+        !disposed &&
+        element?.isConnected &&
+        element.clientWidth &&
+        element.clientHeight
+      )
+        fitHost()
+    }
+
     function openWhenReady() {
       if (disposed || opened || !fontReady || !element) return
       if (!element.isConnected || !element.clientWidth || !element.clientHeight)
         return
       opened = true
       terminal.open(element)
+      if (webglEnabled) {
+        // WebGL draws block and box characters to the cell edges. Disposing
+        // the add-on restores xterm's DOM renderer on the same live buffer.
+        try {
+          renderer = new WebglAddon()
+          renderer.onContextLoss(restoreDomRenderer)
+          terminal.loadAddon(renderer)
+        } catch {
+          restoreDomRenderer()
+        }
+      }
       terminal.textarea?.setAttribute('data-tab-focus', '')
       terminal.textarea?.setAttribute('aria-describedby', hint)
       removeBridge = bridgeHangulComposition(terminal)
@@ -244,6 +271,17 @@ export function TerminalSurface({
     const resize = new ResizeObserver(([entry]) => {
       const { width, height } = entry.contentRect
       if (!width || !height) return
+      // In a scaled webview Chromium can report a physical canvas smaller
+      // than xterm's drawing buffer, clipping whole rows of text.
+      const pixels = entry.devicePixelContentBoxSize?.[0]
+      if (
+        pixels &&
+        (Math.abs(pixels.inlineSize - width * window.devicePixelRatio) > 1 ||
+          Math.abs(pixels.blockSize - height * window.devicePixelRatio) > 1)
+      ) {
+        webglEnabled = false
+        if (renderer) return restoreDomRenderer()
+      }
       if (opened) fitHost()
       else openWhenReady()
     })
@@ -268,7 +306,7 @@ export function TerminalSurface({
       terminal.dispose()
       terminalRef.current = undefined
     }
-  }, [session, mac, hint, handleKey])
+  }, [session, mac, webgl, hint, handleKey])
 
   return (
     <div

@@ -118,8 +118,8 @@ impl Mail {
         if !members.values().any(|m| m.subscriptions.watches_agents()) {
             return;
         }
-        let mut visible: BTreeSet<_> = members.keys().copied().collect();
-        self.peers.each_membership(|id, _| {
+        let mut visible: BTreeSet<_> = members.values().map(|m| m.address).collect();
+        self.peers.each_membership(|_, id, _| {
             visible.insert(id);
         });
         let visible = Arc::new(visible);

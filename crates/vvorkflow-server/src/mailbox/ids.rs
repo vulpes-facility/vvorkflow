@@ -47,6 +47,30 @@ impl Member {
 }
 
 impl Mail {
+    // Resolve an address exactly once for a new send. Only the ephemeral
+    // run travels as the delivery target, including on a retry or reply.
+    pub(super) fn destination(
+        &self,
+        members: &HashMap<Uuid, Member>,
+        address: Uuid,
+    ) -> Result<Uuid, &'static str> {
+        let mut found = None;
+        let mut ambiguous = false;
+        let mut visit = |id, agent| {
+            if agent == address && found.replace(id).is_some_and(|other| other != id) {
+                ambiguous = true;
+            }
+        };
+        for (&id, member) in members {
+            visit(id, member.address);
+        }
+        self.peers.each_membership(|id, agent, _| visit(id, agent));
+        if ambiguous {
+            return Err("Multiple active runs for this agent.");
+        }
+        found.ok_or("No such peer at this destination.")
+    }
+
     pub(super) fn resolve_target(
         &self,
         members: &HashMap<Uuid, Member>,
@@ -71,11 +95,11 @@ impl Mail {
         match target {
             Target::Agent(input) => {
                 let mut ids = members
-                    .keys()
-                    .copied()
-                    .filter(|id| *id != sender)
+                    .iter()
+                    .filter(|(id, _)| **id != sender)
+                    .map(|(_, m)| m.address)
                     .collect::<Vec<_>>();
-                self.peers.each_membership(|id, _| ids.push(id));
+                self.peers.each_membership(|_, id, _| ids.push(id));
                 resolve(&input, ids).map(Target::Agent)
             }
             Target::Reply(input) => resolve(&input, member.pending_ids()).map(Target::Reply),

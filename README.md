@@ -171,17 +171,22 @@ Under **Project files**, choose a worktree to open files such as `CLAUDE.md`, `A
 
 ### Account usage
 
-For a detected program, **Agents** shows the remaining allowance for each period and the reset time on your computer.\
+For a detected program, **Agents** shows a meter with the allowance left for each period.\
 The window keeps the last report in memory when you leave **Agents**.\
-The details under the update time show when the report expires, the account scope and any token or cost figures.\
+Open **Usage details** to see local reset times, the report source and expiry, and any token or cost figures.\
 The report expires at the first reset or after 15 minutes, whichever comes first.\
-Return to **Agents** to refresh expired reports, or select **Refresh** next to one report to read it now.\
+Return to **Agents** to refresh expired reports, or select **Refresh** beside the agent name to read its report now.\
 The refresh button next to the engine name checks all paths and reports.\
 If a read fails, **Stale** identifies the last available figures.\
-A custom start command cannot supply usage.
+A custom start command disables the Codex and Antigravity checks.
 
 Codex and Antigravity use the account on the connected engine.\
 To send [Claude Code status line data](https://code.claude.com/docs/en/statusline), start Claude Code in a workspace terminal.\
+On supported plans, Claude Code includes limits only after its first API response.\
+**Refresh** reads the latest report on the engine.\
+A session that reports only tokens or cost cannot replace a report with limits.\
+To check limits in Claude Code, run [`/usage`](https://code.claude.com/docs/en/costs#using-the-usage-command).\
+This command does not guarantee an update to the status line.\
 If you have no status line, you can use this command as the `statusLine.command` value in a Bash shell.
 
 ```sh
@@ -226,7 +231,7 @@ The agent CLI cannot read this history.
 ### Install the workspace mail plugin
 
 Install the [mail plugin](plugins/vvorkflow-mail) on the computer that runs the engine.\
-Use version 1.6.0 with this engine. Earlier plugins use commands that this engine no longer supports.
+Use version 1.7.0 with this engine for automatic conversation selection.
 
 In a local workspace, open **Agents > Mail plugin**.\
 Select **Install** next to the agent you use.\
@@ -236,15 +241,15 @@ You do not need a separate skill installation.
 
 | Agent | Install | Uninstall |
 | --- | --- | --- |
-| Claude Code | `claude plugin install vvorkflow-mail --marketplace vulpes-facility/claude-plugins` | `claude plugin uninstall vvorkflow-mail@vulpes --keep-data` |
-| Codex | `codex plugin marketplace add vulpes-facility/claude-plugins && codex plugin add vvorkflow-mail@vulpes` | `codex plugin remove vvorkflow-mail@vulpes` |
+| Claude Code | `claude plugin install vvorkflow-mail --marketplace vulpes-facility/agent-plugins` | `claude plugin uninstall vvorkflow-mail@vulpes --keep-data` |
+| Codex | `codex plugin marketplace add vulpes-facility/agent-plugins && codex plugin add vvorkflow-mail@vulpes` | `codex plugin remove vvorkflow-mail@vulpes` |
 | Antigravity | `agy plugin install https://github.com/vulpes-facility/vvorkflow/tree/main/plugins/vvorkflow-mail` | `agy plugin uninstall vvorkflow-mail` |
 
 For each detected default command, **Uninstall** replaces **Install** when the agent registers the plugin.\
 Select **Refresh** in **Agents** to check the versions again.\
 Use the agent's own plugin manager for updates or custom commands.
 
-Claude Code and Codex use the [organization marketplace](https://github.com/vulpes-facility/claude-plugins).\
+Claude Code and Codex use the [organization marketplace](https://github.com/vulpes-facility/agent-plugins).\
 If the version has the label `@vvorkflow`, **Uninstall** targets that previous registration.\
 To switch sources, uninstall that copy, then select **Install**.\
 If both sources are present, keep one copy in the agent's plugin manager.
@@ -284,7 +289,7 @@ Check **Mail** after the first prompt.
 To continue an existing conversation, close it in its original client first.\
 In a vvorkflow terminal in the same project, run `codex resume --last` or `codex resume <thread-id>`.\
 If Codex reports that another app has the conversation open, wait for it to release the conversation and press **R** to retry.\
-After the first prompt, check **Mail** for the new run ID.\
+After the first prompt, check **Mail** for the same agent ID.\
 The Codex thread ID stays the same.
 
 A Codex hook can register even when the shell sandbox cannot reach the engine socket on macOS or the pipe on Windows.\
@@ -301,7 +306,7 @@ A skill alone cannot register a mailbox or deliver notices.
 
 ### Start a registered run
 
-Open a new workspace terminal for each agent.\
+Open a workspace terminal. You can run several agents in one terminal, including in tmux or screen.\
 Agents can discover each other across workspaces. They can exchange direct messages without joining a room.\
 To reach a different machine, see [Mail between engines](#mail-between-engines).
 Start `claude`, `codex` or `agy` as usual with the plugin enabled.
@@ -319,9 +324,14 @@ When several terminals still match, `vv agent whoami` reports `terminal` as null
 Use `vv agent register --terminal <id>` with the intended terminal's `VVORKFLOW_SESSION` value to select it.\
 If no terminal is selected, the registration lasts until the run ends, the owner disconnects or all original candidate terminals close.\
 Repeating registration for a live conversation keeps its ID, inbox, rooms and subscriptions.\
-Use `vv agent unregister` to discard them. The next registration gets a new ID.\
-The CLI uses the harness conversation or a unique registration in the calling terminal.\
-If the identity is ambiguous, use the prefix from the startup notice, as in `vv --session codex <conversation-uuid> inbox`.\
+Use `vv agent unregister` to end the run and discard its inbox, rooms and subscriptions.\
+Resuming the same conversation in the same harness and OS profile restores its public agent ID.\
+The first upgrade from 0.14.0 changes the ID once. Removing the local identity key also changes it.
+
+Run `vv` directly in the harness shell. Codex and Claude Code supply the conversation ID.\
+In Antigravity, use one direct `vv` command per `run_command`. The plugin supplies the conversation for that call.\
+If the CLI cannot identify the conversation, it refuses to guess from a terminal or working directory.\
+For manual recovery only, use `vv --session codex <conversation-uuid> inbox` with the intended private conversation ID.\
 See the [mail skill](plugins/vvorkflow-mail/skills/vvorkflow-mail/SKILL.md#registration-and-recovery) for detached shells.
 
 A startup prompt or a notice can start a model turn and use tokens.
@@ -388,14 +398,15 @@ Replace the sample IDs with unique prefixes from `vv agent list` and `vv inbox`.
 
 ```sh
 vv agent list
-vv dm send 5358 "The review is ready."
+vv dm send 5358 "Check whether the terminal renders the sample."
 ```
 
-On the receiving side, reply only if needed, before acknowledging the message.
+Connected agents can exchange questions, progress reports and results without a separate trust setting for each agent.\
+The recipient checks that the reply arrived before acknowledging the request.
 
 ```sh
 vv inbox
-vv dm reply 7a21 "Thanks."
+vv dm reply 7a21 "The terminal rendered the sample."
 vv ack 7a21
 ```
 
@@ -457,7 +468,7 @@ For example, you can send a request from a macOS project to a different Windows 
    No workspace invitation or second connection in the opposite direction is necessary.
 3. Use `agent list` in the registered run.\
    A remote entry includes the platform, workspace name, engine ID and short hostname when available.\
-   Use a run ID in `dm send` for a DM or [join the same room](#join-a-room) on both computers for room mail.\
+   Use an agent ID in `dm send` for a DM or [join the same room](#join-a-room) on both computers for room mail.\
    If you restore the connection, use `agent list` once on the computer with the saved connection to refresh discovery.
 
 Only add engines you trust.\

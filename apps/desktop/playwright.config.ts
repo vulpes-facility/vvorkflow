@@ -30,6 +30,8 @@ export default defineConfig({
       name: 'chromium',
       use: {
         ...devices['Desktop Chrome'],
+        // Match Chromium's physical drawing buffer to the emulated viewport.
+        launchOptions: { args: ['--force-device-scale-factor=2'] },
         viewport: { width: 1440, height: 900 },
         deviceScaleFactor: 2,
       },

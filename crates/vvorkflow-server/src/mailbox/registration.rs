@@ -111,31 +111,6 @@ impl Workspace {
     }
 }
 
-impl Mail {
-    // Only the local CLI uses this lookup. Never choose by cwd or by the most
-    // recently started agent. The subsequent command still needs the run key.
-    pub(super) fn identify(&self, processes: &[u32], key: Uuid) -> Result<Answer, &'static str> {
-        let members = self.members();
-        let mut matches = members.values().filter_map(|member| {
-            let origin = member.origin.as_ref()?;
-            let applies = origin
-                .sessions
-                .iter()
-                .any(|s| s.has_shell_in(processes) && s.admits_mailbox(key));
-            applies.then_some((member, origin))
-        });
-        let Some((member, origin)) = matches.next() else {
-            return Err("No agent identified in this terminal. Use vv help agent.");
-        };
-        if matches.next().is_some() || origin.terminal().is_none() {
-            return Err(
-                "Ambiguous agent. Use vv --session <claude|codex|agy> <conversation-uuid> <command>.",
-            );
-        }
-        Ok(Answer::Once(json!([member.agent, member.binding.1])))
-    }
-}
-
 impl Drop for Workspace {
     fn drop(&mut self) {
         for session in &self.sessions {
@@ -252,9 +227,15 @@ pub(super) async fn join<S: AsyncRead + AsyncWrite + Unpin>(
             .map(|m| m.workspace.clone());
     }
     let sessions = shared.engine.sessions().clone();
-    let workspace = tokio::task::spawn_blocking(move || resolve(&sessions, scope, client))
-        .await
-        .map_err(|_| "Could not resolve the workspace.")??;
+    let endpoint = shared.endpoint.clone();
+    let (workspace, address) = tokio::task::spawn_blocking(move || {
+        let workspace = resolve(&sessions, scope, client)?;
+        let address = identity::address(&endpoint, agent, native)
+            .map_err(|err| format!("Cannot load mail identity: {err}"))?;
+        Ok::<_, String>((workspace, address))
+    })
+    .await
+    .map_err(|_| "Could not resolve the workspace.")??;
     let monitor = monitor.filter(|key| {
         agent == Agent::Claude && workspace.sessions.iter().any(|s| s.admits_mailbox(*key))
     });
@@ -264,14 +245,14 @@ pub(super) async fn join<S: AsyncRead + AsyncWrite + Unpin>(
         workspace.key.clone(),
         agent,
         (key, native),
-        Some((&shared.endpoint, workspace)),
+        Some((&shared.endpoint, workspace, address)),
         monitor,
     )?;
     let Some(rx) = rx else {
-        write(ws, Response::Data(json!({"id":id,"existing":true}))).await;
+        write(ws, Response::Data(json!({"id":address,"existing":true}))).await;
         return Ok(());
     };
-    if write(ws, Response::Data(json!({"id":id}))).await {
+    if write(ws, Response::Data(json!({"id":address}))).await {
         let closed = async {
             loop {
                 end.notified().await;

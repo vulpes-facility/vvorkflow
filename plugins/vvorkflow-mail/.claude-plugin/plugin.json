@@ -1,6 +1,6 @@
 {
   "name": "vvorkflow-mail",
-  "version": "1.6.0",
+  "version": "1.7.0",
   "description": "Send and receive mail in a vvorkflow workspace terminal.",
   "hooks": {
     "SessionStart": [

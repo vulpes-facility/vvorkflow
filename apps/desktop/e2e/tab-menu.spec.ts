@@ -8,7 +8,11 @@ const terminalStory =
 
 test.beforeEach(async ({ page }) => {
   await page.goto(terminalStory)
-  await page.locator('.xterm-rows').filter({ visible: true }).first().waitFor()
+  await page
+    .locator('.xterm-screen')
+    .filter({ visible: true })
+    .first()
+    .waitFor()
 })
 
 const tab = (name: RegExp) => (page: import('@playwright/test').Page) =>

@@ -73,6 +73,10 @@ An external terminal MUST open in the selected folder, including a subfolder wit
 
 ### Inline images
 
+On macOS and Windows, the terminal loads the xterm.js WebGL add-on after it opens.\
+The add-on draws block and box characters to the edges of their cells.\
+If WebGL cannot start, the display scale is inconsistent or the context cannot recover, the existing terminal switches to the DOM renderer and fits the grid again.\
+The session and buffer MUST survive this switch.\
 An attached terminal uses the xterm.js image add-on to draw SIXEL and iTerm2 inline images in the output.\
 The add-on reports SIXEL support in the primary device attributes (DA1).\
 The shell profile does not change these capabilities.\

@@ -1,9 +1,17 @@
 import { Key, type Session, until } from './webdriver.ts'
 
-/** The text of the terminal in the active tab. */
+/**
+ * Read the active terminal. Native tests that require DOM text also exercise
+ * recovery from context loss on WebView2. The session and buffer must survive.
+ */
 export const screen = (session: Session) =>
   session.run<string>(
-    `return document.querySelector('.dv-active-group .xterm-rows')?.textContent ?? ''`,
+    `const terminal = document.querySelector('.dv-active-group .xterm-screen')
+     const rows = terminal?.querySelector('.xterm-rows')
+     if (rows) return rows.textContent
+     const gl = terminal?.querySelector('canvas:not([class])')?.getContext('webgl2')
+     if (gl && !gl.isContextLost()) gl.getExtension('WEBGL_lose_context')?.loseContext()
+     return ''`,
   )
 
 /** The title of the active tab. */
