@@ -10,9 +10,7 @@ use std::{
 };
 use uuid::Uuid;
 use vvorkflow_engine::Engine;
-#[cfg(unix)]
-use vvorkflow_protocol::CreateSession;
-use vvorkflow_protocol::{ReadMail, Request};
+use vvorkflow_protocol::{CreateSession, ReadMail, Request};
 use vvorkflow_server::EngineClient;
 use vvorkflow_server::{
     Credential, Device, DirectListener, Endpoint, Limits, Remote, Token, configure_connections,
@@ -1174,6 +1172,97 @@ async fn agents_in_two_terminals_in_the_same_directory_have_independent_lifetime
     t.peers(&c, 0).await;
     assert_eq!(agent(&c, &["whoami"]), survivor);
     assert_eq!(execute(t.agent(&c), &["inbox"], None)[0]["body"], "keep me");
+    client
+        .request(Request::KillSession(SessionRef { session: second }))
+        .await
+        .unwrap();
+}
+
+// Claude Code on Windows starts each hook in a new hidden console. Start the
+// SessionStart hook the same way from a PowerShell harness in the terminal.
+// With a depth of 1, a second PowerShell is the harness, and the shell did
+// not start it directly, like a shared daemon.
+#[cfg(windows)]
+const HIDDEN_HOOK: &str = r#"param([string]$Cli, [string]$Agent, [string]$Native, [int]$Depth)
+$ErrorActionPreference = 'Stop'
+$env:LOCALAPPDATA = (Get-Location).Path
+if ($Depth -gt 0) {
+    & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $PSCommandPath $Cli $Agent $Native ($Depth - 1)
+    exit $LASTEXITCODE
+}
+# The input writer of PowerShell 5.1 adds a byte order mark with a UTF-8
+# console. Give the hook its event from a file.
+$event = [Text.Encoding]::ASCII.GetBytes("{`"hook_event_name`":`"SessionStart`",`"session_id`":`"$Native`"}")
+[IO.File]::WriteAllBytes((Join-Path (Get-Location).Path "$Native.json"), $event)
+$start = [Diagnostics.ProcessStartInfo]::new($env:ComSpec, "/d /c `"`"$Cli`" agent hook $Agent <$Native.json`"")
+$start.UseShellExecute = $false
+$start.CreateNoWindow = $true
+$start.RedirectStandardOutput = $true
+$start.RedirectStandardError = $true
+$hook = [Diagnostics.Process]::Start($start)
+$errors = $hook.StandardError.ReadToEndAsync()
+$output = $hook.StandardOutput.ReadToEnd()
+$hook.WaitForExit()
+Set-Content -LiteralPath "$Native.tmp" -Value "$($hook.ExitCode) $output $($errors.Result)"
+Move-Item -LiteralPath "$Native.tmp" -Destination $Native -Force
+"#;
+
+#[cfg(windows)]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn hidden_console_hooks_find_only_the_terminal_of_a_claude_harness() {
+    use vvorkflow_protocol::SessionRef;
+
+    let t = Terminal::new("hidden", None).await;
+    let client = EngineClient::new(t.endpoint.clone(), || panic!("already running"));
+    // A second live terminal in the same folder makes the folder ambiguous.
+    let second = client
+        .request(Request::CreateSession(CreateSession {
+            columns: 80,
+            rows: 24,
+            worktree: None,
+            profile: None,
+            workspace: Some("hidden".into()),
+        }))
+        .await
+        .unwrap()["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let root = t.endpoint.folder().parent().unwrap();
+    std::fs::write(root.join("hidden.ps1"), HIDDEN_HOOK).unwrap();
+    let cli = env!("CARGO_BIN_EXE_vvorkflow-server");
+    let start = async |agent: &str, depth: u8| {
+        let native = Uuid::new_v4().to_string();
+        let line = format!(
+            "powershell.exe -NoProfile -ExecutionPolicy Bypass -File hidden.ps1 \"{cli}\" {agent} {native} {depth}\r"
+        );
+        t.shell.write(line.as_bytes()).unwrap();
+        let output = tokio::time::timeout(Duration::from_secs(30), async {
+            loop {
+                if let Ok(output) = std::fs::read_to_string(root.join(&native)) {
+                    break output;
+                }
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+        })
+        .await
+        .unwrap();
+        assert!(output.starts_with("0 "), "{output}");
+        native
+    };
+    let whoami = |key: &str, native: &str| {
+        let mut command = t.agents();
+        command.env(key, native);
+        execute(command, &["whoami"], None)["terminal"].clone()
+    };
+    let direct = start("claude", 0).await;
+    assert_eq!(whoami("CLAUDE_CODE_SESSION_ID", &direct), t.session);
+    // Only the shell's own child can identify the terminal.
+    let nested = start("claude", 1).await;
+    assert_eq!(whoami("CLAUDE_CODE_SESSION_ID", &nested), Value::Null);
+    // A Codex daemon that this shell started can serve the other terminal.
+    let codex = start("codex", 0).await;
+    assert_eq!(whoami("CODEX_THREAD_ID", &codex), Value::Null);
     client
         .request(Request::KillSession(SessionRef { session: second }))
         .await

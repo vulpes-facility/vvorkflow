@@ -33,13 +33,14 @@ pub(super) async fn call(
     binding: Option<(Agent, Uuid)>,
     command: Option<Command>,
 ) -> Result<Socket, String> {
-    let processes = if binding.is_none() {
-        terminal_processes()
-    } else {
-        Vec::new()
-    };
+    let explicit = binding.is_some();
     let (agent, native) = identity(binding)?;
     let key = registration::key(agent, native)?;
+    let processes = if explicit {
+        Vec::new()
+    } else {
+        terminal_processes(agent)
+    };
     request(
         &Endpoint::of_user()?,
         Request::Plugin {
@@ -56,29 +57,16 @@ pub(super) async fn call(
 // Capture the caller before the detached owner gets a separate console.
 // portable-pty starts each Unix shell as the leader of its own session.
 #[cfg(unix)]
-fn terminal_processes() -> Vec<u32> {
+fn terminal_processes(_agent: Agent) -> Vec<u32> {
     // SAFETY: getsid(0) reads the current process's session ID.
     let leader = unsafe { libc::getsid(0) };
     u32::try_from(leader).into_iter().collect()
 }
 
 #[cfg(windows)]
-fn terminal_processes() -> Vec<u32> {
-    use windows_sys::Win32::System::Console::GetConsoleProcessList;
-    let mut ids = vec![0; 32];
-    loop {
-        // SAFETY: the buffer holds exactly the supplied number of process IDs.
-        let count = unsafe { GetConsoleProcessList(ids.as_mut_ptr(), ids.len() as u32) } as usize;
-        if count <= ids.len() {
-            ids.truncate(count);
-            return ids;
-        }
-        if count > 1024 {
-            return vec![];
-        }
-        ids.resize(count, 0);
-    }
-}
+mod caller;
+#[cfg(windows)]
+use caller::terminal_processes;
 
 pub(super) fn register(
     binding: Option<(Agent, Uuid)>,
@@ -100,7 +88,7 @@ pub(super) fn register(
         },
         workspace: workspace.map(str::to_owned),
         terminal: terminal.map(str::to_owned),
-        processes: terminal_processes(),
+        processes: terminal_processes(agent),
     };
     // Only public routing data goes through argv, including on Windows.
     let encoded = URL_SAFE_NO_PAD.encode(serde_json::to_vec(&scope).map_err(error)?);
