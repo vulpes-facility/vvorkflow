@@ -1,5 +1,23 @@
 # Changelog
 
+## [0.15.0](https://github.com/vulpes-facility/vvorkflow/compare/v0.14.0...v0.15.0) (2026-12-17)
+
+
+### Features
+
+* **desktop:** improve agent mail, usage meters and terminal rendering ([#133](https://github.com/vulpes-facility/vvorkflow/issues/133)) ([f721197](https://github.com/vulpes-facility/vvorkflow/commit/f721197028a060b90b45aeb838b374db1d83ce70))
+* **desktop:** keep agent IDs stable across conversation resumes ([b60678c](https://github.com/vulpes-facility/vvorkflow/commit/b60678cdd5ac14bbb8652d6ffd7520c189c1272d))
+* **desktop:** render terminals with WebGL on macOS and Windows ([bac6219](https://github.com/vulpes-facility/vvorkflow/commit/bac62190a0a5443f1eb0fdf6d475f375f88c0d81))
+* **desktop:** show remaining agent usage with expandable meters ([6370098](https://github.com/vulpes-facility/vvorkflow/commit/63700982c7f47ce8ac68ca6d9121b8ee72897aad))
+* **desktop:** show room descriptions and members in mail ([0c83de5](https://github.com/vulpes-facility/vvorkflow/commit/0c83de584bd80f7d0cb636685e005f01cb6156c7))
+
+
+### Bug Fixes
+
+* **desktop:** let connected agents coordinate through workspace mail ([328e308](https://github.com/vulpes-facility/vvorkflow/commit/328e30865b393190e0a7ab09e9f83b9c289cc7fd))
+* **desktop:** retain Claude limits across incomplete status reports ([94a6245](https://github.com/vulpes-facility/vvorkflow/commit/94a6245f5cb68ac27ae5b6053aecae865d03000a))
+* **desktop:** use the renamed agent-plugins marketplace ([2f70c37](https://github.com/vulpes-facility/vvorkflow/commit/2f70c37cf440f19e51a35cd9a01cb9de8b01aa07))
+
 ## [0.14.0](https://github.com/vulpes-facility/vvorkflow/compare/v0.13.0...v0.14.0) (2026-12-16)
 
 
