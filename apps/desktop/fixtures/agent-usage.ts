@@ -8,7 +8,7 @@ declare global {
 }
 
 export function sampleUsage(): UsageSource {
-  let statusLine = false
+  let statusLine: 'waiting' | 'limits' | undefined
   return {
     async read(agent) {
       ;(window.usageReads ??= []).push(agent)
@@ -16,6 +16,14 @@ export function sampleUsage(): UsageSource {
       if (agent === 'claude') {
         if (!statusLine)
           return { agent, windows: [], updatedAt: null, stale: false }
+        if (statusLine === 'waiting')
+          return {
+            agent,
+            stale: false,
+            updatedAt: now,
+            windows: [],
+            details: { sessionInputTokens: 0 },
+          }
         return {
           agent,
           stale: false,
@@ -66,8 +74,11 @@ export function sampleUsage(): UsageSource {
       }
     },
     subscribe(notify) {
-      const receive = () => {
-        statusLine = true
+      const receive = (event: Event) => {
+        statusLine =
+          event instanceof CustomEvent && event.detail === 'waiting'
+            ? 'waiting'
+            : 'limits'
         notify('claude')
       }
       window.addEventListener('example-status-line', receive)

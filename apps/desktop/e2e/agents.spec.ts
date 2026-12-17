@@ -81,6 +81,12 @@ test('Start combines the executable with a single line of shell arguments only o
     exact: true,
   })
   expect(await commands()).toEqual([])
+  await page.evaluate(() =>
+    window.dispatchEvent(new Event('example-status-line')),
+  )
+  await expect(
+    page.getByRole('region', { name: 'Claude Code usage' }),
+  ).toContainText('76.5% left')
   await start.click()
   expect(await commands()).toEqual([
     '/usr/local/bin/claude --model sonnet --name "review team"',
@@ -189,6 +195,8 @@ test('agent sections open by default and restore each choice after reload', asyn
   const path = page.getByText('/Users/dev/.local/bin/codex')
   const details = claude.getByText(/usage claude/)
   await expect(path).toBeVisible()
+  await expect(details).toBeHidden()
+  await claude.getByRole('button', { name: 'Usage unavailable' }).click()
   await expect(details).toBeVisible()
   await expect(plugin).toBeVisible()
   await first.click()
@@ -297,11 +305,31 @@ test('limits show local resets and accept a Claude status event without launchin
   })
   await expect(codex).toContainText('62% left')
   await expect(codex).toContainText('88% left')
+  const short = codex.getByRole('meter', { name: '5h' })
+  await expect(short).toHaveAttribute('aria-valuenow', '62')
+  await expect(codex.getByRole('meter', { name: 'Weekly' })).toHaveAttribute(
+    'aria-valuetext',
+    '88% left',
+  )
+  await expect(codex.locator('time').first()).toBeHidden()
+  await expect(codex.getByText(/Lifetime tokens/)).toBeHidden()
+  await codex.getByRole('button', { name: 'Usage details' }).click()
   await expect(codex.locator('time')).toHaveCount(2)
   await expect(codex.locator('time').first()).toHaveAttribute('datetime', /Z$/)
   await expect(codex.getByText(/Lifetime tokens/)).toBeVisible()
   await expect(claude).toContainText('Usage unavailable')
-  await expect(claude.getByText(/usage claude/)).toBeVisible()
+  await expect(claude.getByRole('meter')).toHaveCount(0)
+  await claude.getByRole('button', { name: 'Usage unavailable' }).click()
+  await expect(claude.getByText(/vv usage claude/)).toBeVisible()
+  await page.evaluate(() =>
+    window.dispatchEvent(
+      new CustomEvent('example-status-line', { detail: 'waiting' }),
+    ),
+  )
+  await expect(claude).toContainText('Waiting for limits')
+  await expect(claude.getByRole('meter')).toHaveCount(0)
+  await expect(claude.getByText('/usage', { exact: true })).toBeVisible()
+  await expect(claude.getByText(/vv usage claude/)).toBeHidden()
   await page.evaluate(() =>
     window.dispatchEvent(new Event('example-status-line')),
   )
@@ -339,10 +367,23 @@ test('usage survives view changes, expires on demand and refreshes one agent at 
   expect(await reads()).toEqual(['claude', 'claude', 'codex'])
   await agents.click()
   await expect(claude).toContainText('76.5% left')
-  await expect(codex).toContainText('Updated')
+  await expect(codex).toContainText('Usage details')
   expect(await reads()).toEqual(['claude', 'claude', 'codex', 'codex'])
-  await codex.getByRole('button', { name: 'Refresh Codex usage' }).click()
+  const refresh = page.getByRole('button', { name: 'Refresh Codex usage' })
+  const start = page.getByRole('button', { name: 'Start Codex' })
+  await expect(refresh).toBeVisible()
+  await expect(start).toBeVisible()
+  expect((await refresh.boundingBox())?.y).toBe((await start.boundingBox())?.y)
+  await refresh.click()
   expect(await reads()).toEqual(['claude', 'claude', 'codex', 'codex', 'codex'])
+  const foldout = page.getByRole('button', { name: 'Codex', exact: true })
+  await foldout.click()
+  await expect(codex).toBeHidden()
+  await refresh.click()
+  await expect(codex).toBeHidden()
+  await foldout.click()
+  await expect(codex.getByRole('meter', { name: '5h' })).toBeVisible()
+  expect((await reads()).filter((agent) => agent === 'codex')).toHaveLength(4)
   expect(await page.evaluate(() => window.startedProfiles ?? [])).toEqual([])
 })
 
@@ -358,6 +399,10 @@ test('a stale Antigravity balance retains model groups and a real zero', async (
   await expect(quotas.getByText('Gemini Models')).toHaveCount(1)
   await expect(quotas.getByText('0% left', { exact: true })).toBeVisible()
   await expect(quotas).not.toContainText('Usage unavailable')
+  await expect(
+    quotas.getByRole('meter', { name: 'Claude and GPT models Weekly' }),
+  ).toHaveAttribute('aria-valuenow', '0')
+  await quotas.getByRole('button', { name: /Stale/ }).click()
   await expect(quotas.locator('time')).toHaveCount(2)
   await page
     .getByRole('button', { name: 'Uninstall mail plugin for Antigravity' })

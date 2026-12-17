@@ -171,17 +171,22 @@ Under **Project files**, choose a worktree to open files such as `CLAUDE.md`, `A
 
 ### Account usage
 
-For a detected program, **Agents** shows the remaining allowance for each period and the reset time on your computer.\
+For a detected program, **Agents** shows a meter with the allowance left for each period.\
 The window keeps the last report in memory when you leave **Agents**.\
-The details under the update time show when the report expires, the account scope and any token or cost figures.\
+Open **Usage details** to see local reset times, the report source and expiry, and any token or cost figures.\
 The report expires at the first reset or after 15 minutes, whichever comes first.\
-Return to **Agents** to refresh expired reports, or select **Refresh** next to one report to read it now.\
+Return to **Agents** to refresh expired reports, or select **Refresh** beside the agent name to read its report now.\
 The refresh button next to the engine name checks all paths and reports.\
 If a read fails, **Stale** identifies the last available figures.\
-A custom start command cannot supply usage.
+A custom start command disables the Codex and Antigravity checks.
 
 Codex and Antigravity use the account on the connected engine.\
 To send [Claude Code status line data](https://code.claude.com/docs/en/statusline), start Claude Code in a workspace terminal.\
+On supported plans, Claude Code includes limits only after its first API response.\
+**Refresh** reads the latest report on the engine.\
+A session that reports only tokens or cost cannot replace a report with limits.\
+To check limits in Claude Code, run [`/usage`](https://code.claude.com/docs/en/costs#using-the-usage-command).\
+This command does not guarantee an update to the status line.\
 If you have no status line, you can use this command as the `statusLine.command` value in a Bash shell.
 
 ```sh

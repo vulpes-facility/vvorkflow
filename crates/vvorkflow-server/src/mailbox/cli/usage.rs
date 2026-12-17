@@ -37,15 +37,28 @@ pub async fn status_line(args: Vec<OsString>) -> Result<(), String> {
         println!("{}", report.summary());
     }
     let _ = timeout(Duration::from_millis(750), async {
-        let mut ws = request(
-            &Endpoint::of_user()?,
-            Request::ClaudeUsage {
-                key: env_id("VVORKFLOW_MAILBOX_KEY")?,
-                session: std::env::var("VVORKFLOW_SESSION").map_err(error)?,
-                report,
-            },
-        )
-        .await?;
+        let key = env_id("VVORKFLOW_MAILBOX_KEY")?;
+        let session = std::env::var("VVORKFLOW_SESSION").map_err(error)?;
+        let endpoint = Endpoint::of_user()?;
+        let connect = || {
+            request(
+                &endpoint,
+                Request::ClaudeUsage {
+                    key,
+                    session: session.clone(),
+                    report: report.clone(),
+                },
+            )
+        };
+        // Retry a failed local connection once within the original deadline.
+        // Never retry an engine rejection or issue a provider request.
+        let mut ws = match connect().await {
+            Ok(ws) => ws,
+            Err(_) => {
+                tokio::time::sleep(Duration::from_millis(75)).await;
+                connect().await?
+            }
+        };
         read(&mut ws).await
     })
     .await;
