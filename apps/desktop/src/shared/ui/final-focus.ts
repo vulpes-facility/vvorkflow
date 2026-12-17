@@ -7,12 +7,13 @@ type FinalFocusFunction<Args extends unknown[]> = (
 const popups =
   '[data-slot="context-menu-content"], [data-slot="menubar-content"], [data-slot="dialog-content"]'
 
-/** The target of the last pointer press or key press of the user. */
-let lastInput: EventTarget | null = null
+/** The popup that received the last press, even after its children unmount. */
+let lastSlot: string | undefined
 
 if (typeof document !== 'undefined') {
   const record = (event: Event) => {
-    if (event.isTrusted) lastInput = event.target
+    if (event.isTrusted && event.target instanceof Element)
+      lastSlot = event.target.closest<HTMLElement>(popups)?.dataset.slot
   }
   document.addEventListener('pointerdown', record, true)
   document.addEventListener('keydown', record, true)
@@ -34,11 +35,8 @@ if (typeof document !== 'undefined') {
  * row in the place of a removed row, does not stop the focus of `finalFocus`.
  *
  * @param slot The `data-slot` of the popup.
- * @returns For a function, a function that gives `false`, so that Base UI
- *   moves no focus, while the focus is on an element other than the body,
- *   and that element is in an open popup of the UI kit, or the last press
- *   of the user was outside each popup of `slot`. Otherwise it gives what
- *   `finalFocus` gives. A boolean or a ref is unchanged.
+ * @returns A function that leaves focus with the user or the next popup.
+ *   A boolean or a ref is unchanged.
  */
 export function keepMovedFocus<Args extends unknown[], Other>(
   finalFocus: FinalFocusFunction<Args> | Other,
@@ -47,14 +45,15 @@ export function keepMovedFocus<Args extends unknown[], Other>(
   if (typeof finalFocus !== 'function') return finalFocus
   const target = finalFocus as FinalFocusFunction<Args>
   return (...args: Args) => {
+    // A menu and its dialog can unmount in the same frame. Both see the
+    // body until Base UI runs their focus jobs. Only the last popup owns it.
+    if (lastSlot && lastSlot !== slot) return false
     const active = document.activeElement
     if (
       active instanceof HTMLElement &&
       active !== document.body &&
       active.isConnected &&
-      (active.closest(popups)?.hasAttribute('data-open') ||
-        (lastInput instanceof Element &&
-          !lastInput.closest(`[data-slot="${slot}"]`)))
+      (active.closest(popups)?.hasAttribute('data-open') || lastSlot !== slot)
     )
       return false
     return target(...args)

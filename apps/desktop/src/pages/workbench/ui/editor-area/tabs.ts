@@ -34,7 +34,7 @@ export function openFile(
   if (open) {
     if (reveal) open.api.updateParameters({ reveal })
     open.api.setActive()
-    if (reveal || worktree === undefined) focusTab(open)
+    focusTab(open)
     return
   }
   focusTab(addFile(api, kind, worktree, path, reveal))

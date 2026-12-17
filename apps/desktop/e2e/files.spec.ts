@@ -41,6 +41,47 @@ const disk = (page: Page) =>
     worktree,
   )
 
+for (const action of ['click', 'dblclick', 'Enter'] as const) {
+  test(`Explorer ${action} focuses the editor of a new, active or background tab`, async ({
+    page,
+  }) => {
+    await page.goto(story)
+    const row = page.getByRole('treeitem', { name: /^scratch\.md/ })
+    const editor = page.getByRole('textbox', { name: 'scratch.md' })
+    const open = () => (action === 'Enter' ? row.press('Enter') : row[action]())
+
+    await open()
+    await expect(editor).toBeFocused()
+    await editor.press('End')
+    await page.keyboard.type(' draft')
+    for (let i = 0; i < 5; i++) await page.keyboard.press('Shift+ArrowLeft')
+
+    await open()
+    await expect(editor).toBeFocused()
+    await page.keyboard.type('plan')
+    await expect(editor).toContainText('# Job queue plan')
+
+    await page.getByRole('tab', { name: 'Welcome', exact: true }).click()
+    await expect(editor).toBeHidden()
+    await open()
+    await expect(editor).toBeFocused()
+    await expect(editor).toContainText('# Job queue plan')
+    await expect(tab(page)).toHaveCount(1)
+  })
+}
+
+test('a right click on an open file returns focus to its Explorer row', async ({
+  page,
+}) => {
+  const editor = await openScratch(page)
+  await expect(editor).toBeFocused()
+  const row = page.getByRole('treeitem', { name: /^scratch\.md/ })
+  await row.click({ button: 'right' })
+  await expect(page.getByRole('menu')).toBeVisible()
+  await page.keyboard.press('Escape')
+  await expect(row).toBeFocused()
+})
+
 test('a file opens from the Explorer, and mod+S saves its edits', async ({
   page,
 }) => {
