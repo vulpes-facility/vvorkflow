@@ -13,6 +13,14 @@ See the [README](../../README.md#install-the-workspace-mail-plugin) for installa
    It links the server executable on Unix and Windows, with a copy if the Windows hard link fails.
    A workspace terminal also gets the server path in `VVORKFLOW_CLI`.
    The engine also publishes the executable path in the user's `vvorkflow/mail-cli` file for hooks without that variable.
+   Claude Code and Antigravity skip hooks outside a workspace terminal.
+   The Claude Code monitor also skips those terminals, even when the host supplies a conversation ID.
+   Antigravity has one command for both shells. In `sh`, the part after `#` is a comment.
+   In `cmd.exe`, the part before `&` sets a temporary variable in the hook process.
+   Both shells run only the executable in `VVORKFLOW_CLI`.
+   Codex can use a shared daemon without the workspace variables.
+   The CLI skips detached hooks that identify another terminal through `TERM_PROGRAM` or `WT_SESSION`.
+   Other detached Codex hooks still need a matching live workspace.
    The CLI connects through `/mailbox/v1` on the same user's local endpoint on the engine host.
    A connection through the remote TCP listener cannot use it.
 2. The CLI captures its Unix session leader or Windows console processes before it starts the registration owner.

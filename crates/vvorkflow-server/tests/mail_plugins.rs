@@ -98,7 +98,12 @@ fn execute(mut command: Command, args: &[&str], input: Option<Value>) -> Value {
     });
     let result = rx
         .recv_timeout(Duration::from_secs(15))
-        .unwrap_or_else(|_| panic!("Timed out waiting for {} output", args[0]))
+        .unwrap_or_else(|_| {
+            panic!(
+                "Timed out waiting for {} output",
+                args.first().unwrap_or(&"hook")
+            )
+        })
         .unwrap();
     assert!(
         result.status.success(),
@@ -311,6 +316,8 @@ async fn codex_plugin_uses_the_host_hook_command_and_only_joins_workspace_termin
             .env_remove("VVORKFLOW_CLI")
             .env_remove("VVORKFLOW_SESSION")
             .env_remove("VVORKFLOW_MAILBOX_KEY")
+            .env_remove("TERM_PROGRAM")
+            .env_remove("WT_SESSION")
             .env_remove("VVORKFLOW_CODEX_TURN");
         if event == "PostToolUse" {
             // The daemon inherited a path that no longer exists after an update.
@@ -450,10 +457,11 @@ async fn hooks_and_cli_exchange_mail_and_release_registrations() {
         concat!(env!("CARGO_BIN_EXE_vvorkflow-server"), "\n"),
     )
     .unwrap();
+    // The session marks a workspace shell. Only the conversation ID
+    // can identify the monitor when the private key is unavailable.
     let by_conversation = process("sh")
         .env_remove("VVORKFLOW_CLI")
         .env_remove("VVORKFLOW_MAILBOX_KEY")
-        .env_remove("VVORKFLOW_SESSION")
         .env("CLAUDE_CODE_SESSION_ID", &claude)
         .args(["-c", command])
         .stdout(Stdio::piped())
@@ -1215,37 +1223,102 @@ async fn short_commands_share_one_inbox_and_return_reusable_keys() {
     assert_eq!(read(&["dm", "list"])["messages"][0]["id"], dm["id"]);
 }
 
-// Execute the commands actually installed by Antigravity. The CLI directory
-// is private to this fixture and does not depend on the developer's PATH.
-fn agy_hook(terminal: &Terminal, event: Value) -> Value {
+// Antigravity passes one command to sh or cmd.exe. Keep vv off PATH to
+// verify that the workspace supplies the executable.
+fn agy_command(terminal: &Terminal, start: bool) -> Command {
     let config: Value =
         serde_json::from_str(include_str!("../../../plugins/vvorkflow-mail/hooks.json")).unwrap();
     let hooks = &config["vvorkflow-mail"];
-    let handler = if event["hookEventName"] == "SessionStart" {
+    let handler = if start {
         &hooks["SessionStart"][0]
     } else {
         assert_eq!(hooks["PreToolUse"][0]["matcher"], "^run_command$");
         &hooks["PreToolUse"][0]["hooks"][0]
     };
-    let dir = terminal.endpoint.folder();
-    let binary = dir.join(format!("vv{}", std::env::consts::EXE_SUFFIX));
-    if !binary.exists() {
-        #[cfg(unix)]
-        std::os::unix::fs::symlink(env!("CARGO_BIN_EXE_vvorkflow-server"), binary).unwrap();
-        #[cfg(windows)]
-        std::fs::copy(env!("CARGO_BIN_EXE_vvorkflow-server"), binary).unwrap();
+    let line = handler["command"].as_str().unwrap();
+    #[cfg(unix)]
+    let mut command = terminal.command("/bin/sh");
+    #[cfg(unix)]
+    command.args(["-c", line]);
+    #[cfg(windows)]
+    let mut command = terminal.command("cmd.exe");
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        command
+            .args(["/D", "/S", "/C"])
+            .raw_arg(format!(r#""{line}""#));
+    }
+    command.env("PATH", terminal.endpoint.folder());
+    command
+}
+
+fn agy_hook(terminal: &Terminal, event: Value) -> Value {
+    let command = agy_command(terminal, event["hookEventName"] == "SessionStart");
+    execute(command, &[], Some(event))
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn mail_hooks_are_silent_outside_a_workspace_even_in_the_same_folder() {
+    let t = Terminal::new("same-folder", None).await;
+    let native = Uuid::new_v4();
+    std::fs::write(
+        t.endpoint.folder().join("mail-cli"),
+        concat!(env!("CARGO_BIN_EXE_vvorkflow-server"), "\n"),
+    )
+    .unwrap();
+    let outside = |mut c: Command| {
+        c.env_remove("VVORKFLOW_SESSION")
+            .env_remove("VVORKFLOW_MAILBOX_KEY")
+            .env_remove("VVORKFLOW_CLI")
+            .env("TERM_PROGRAM", "other")
+            .env("CLAUDE_CODE_SESSION_ID", native.to_string());
+        c
+    };
+    for start in [true, false] {
+        let output = outside(agy_command(&t, start)).output().unwrap();
+        assert!(output.status.success(), "{output:?}");
+        assert!(
+            output.stdout.is_empty() && output.stderr.is_empty(),
+            "{output:?}"
+        );
     }
     #[cfg(unix)]
-    let (program, args) = ("/bin/sh", &["-c"][..]);
-    #[cfg(windows)]
-    let (program, args) = ("cmd.exe", &["/D", "/C"][..]);
-    let mut command = terminal.command(program);
-    command.args(args).env("PATH", dir);
-    execute(
-        command,
-        &[handler["command"].as_str().unwrap()],
-        Some(event),
-    )
+    {
+        let plugin: Value = serde_json::from_str(include_str!(
+            "../../../plugins/vvorkflow-mail/.claude-plugin/plugin.json"
+        ))
+        .unwrap();
+        let monitors: Value = serde_json::from_str(include_str!(
+            "../../../plugins/vvorkflow-mail/monitors/monitors.json"
+        ))
+        .unwrap();
+        for line in [
+            &plugin["hooks"]["SessionStart"][0]["hooks"][0]["command"],
+            &plugin["hooks"]["SessionEnd"][0]["hooks"][0]["command"],
+            &monitors[0]["command"],
+        ] {
+            let output = outside(t.command("/bin/sh"))
+                .args(["-c", line.as_str().unwrap()])
+                .output()
+                .unwrap();
+            assert!(output.status.success(), "{output:?}");
+            assert!(
+                output.stdout.is_empty() && output.stderr.is_empty(),
+                "{output:?}"
+            );
+        }
+    }
+    for agent in ["claude", "codex", "agy"] {
+        let event = json!({"hook_event_name":"SessionStart","session_id":native,"hookEventName":"SessionStart","conversationId":native,"cwd":t._base.path()});
+        let result = execute(outside(t.agents()), &["hook", agent], Some(event));
+        assert!(result.is_null());
+    }
+    let unregistered = agy_hook(
+        &t,
+        json!({"hookEventName":"PreToolUse","conversationId":native,"toolCall":{"name":"run_command","args":{"CommandLine":"vv inbox"}}}),
+    );
+    assert!(unregistered.is_null());
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

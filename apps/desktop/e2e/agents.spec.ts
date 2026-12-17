@@ -415,3 +415,27 @@ test('a stale Antigravity balance retains model groups and a real zero', async (
     true,
   )
 })
+
+test('an incompatible plugin cannot launch an installer or block removal', async ({
+  page,
+}) => {
+  await page.goto(
+    '/iframe.html?id=screens-workbench--agents-incompatible&viewMode=story&globals=a11y.manual:!true',
+  )
+  await page.getByRole('tab', { name: 'Agents' }).click()
+  const install = page.getByRole('button', {
+    name: 'Install mail plugin for Antigravity',
+  })
+  await install.click()
+  await expect(
+    page.locator('[data-region="side-bar"]').getByRole('alert'),
+  ).toContainText('requires engine 0.15.0')
+  await expect(install).toBeEnabled()
+  expect(await page.evaluate(() => window.terminalInput ?? [])).toEqual([])
+  await page
+    .getByRole('button', { name: 'Uninstall mail plugin for Claude Code' })
+    .click()
+  expect(await page.evaluate(() => window.terminalInput)).toEqual([
+    'claude plugin uninstall vvorkflow-mail@vvorkflow --keep-data',
+  ])
+})

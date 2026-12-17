@@ -15,6 +15,8 @@ const inventory = z.object({
 })
 
 export const agentHome = {
+  checkInstall: (command: string) =>
+    invoke<void>('check_mail_plugin', { command }),
   list: async () => inventory.parse(await invoke('agent_home')),
   read: async (label: string) =>
     z.string().parse(await invoke('read_agent_instruction', { label })),

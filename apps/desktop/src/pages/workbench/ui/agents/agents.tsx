@@ -2,6 +2,7 @@ import { useState } from 'react'
 import {
   skipToken,
   useIsFetching,
+  useMutation,
   useQuery,
   useQueryClient,
 } from '@tanstack/react-query'
@@ -83,6 +84,11 @@ export function Agents({
   const [checks, setChecks] = useState<
     Record<string, { installed: boolean; until: number }>
   >({})
+  const compatibility = useMutation({
+    mutationFn: (command: string) => home!.checkInstall(command),
+    retry: false,
+    networkMode: 'always',
+  })
   const inventory = useQuery({
     queryKey: ['agent-home', engine],
     queryFn: () => home!.list(),
@@ -179,6 +185,15 @@ export function Agents({
                 )
                 const action = installed ? 'Uninstall' : 'Install'
                 const line = pluginCommand(plugin)
+                const selected = compatibility.variables === command
+                const checking = selected && compatibility.isPending
+                const run = () => {
+                  startTerminal?.({ command: line })
+                  setChecks((previous) => ({
+                    ...previous,
+                    [command]: { installed, until: Date.now() + 30_000 },
+                  }))
+                }
                 return (
                   <li
                     key={command}
@@ -201,6 +216,7 @@ export function Agents({
                       aria-label={action + ' mail plugin for ' + names[command]}
                       title={line}
                       disabled={
+                        (!installed && compatibility.isPending) ||
                         !startTerminal ||
                         !program?.path ||
                         !!configured(program) ||
@@ -211,15 +227,20 @@ export function Agents({
                         inventory.isFetching
                       }
                       onClick={() => {
-                        startTerminal?.({ command: line })
-                        setChecks((previous) => ({
-                          ...previous,
-                          [command]: { installed, until: Date.now() + 30_000 },
-                        }))
+                        if (installed) run()
+                        else compatibility.mutate(command, { onSuccess: run })
                       }}
                     >
-                      {action}
+                      {checking ? 'Checking…' : action}
                     </Button>
+                    {!installed && selected && compatibility.isError && (
+                      <span
+                        role="alert"
+                        className="basis-full text-xs wrap-anywhere text-destructive"
+                      >
+                        {String(compatibility.error)}
+                      </span>
+                    )}
                   </li>
                 )
               })}

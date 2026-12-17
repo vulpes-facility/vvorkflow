@@ -231,7 +231,9 @@ The agent CLI cannot read this history.
 ### Install the workspace mail plugin
 
 Install the [mail plugin](plugins/vvorkflow-mail) on the computer that runs the engine.\
-Use version 1.7.0 with this engine for automatic conversation selection.
+Version 1.7.1 requires engine 0.14.0 or later for Claude Code and Codex, and 0.15.0 or later for Antigravity.
+The **Install** button checks the [minimum engine versions](plugins/vvorkflow-mail/compatibility.json) on GitHub before it opens a terminal.
+If this check fails, you can retry or uninstall an existing plugin.
 
 In a local workspace, open **Agents > Mail plugin**.\
 Select **Install** next to the agent you use.\
