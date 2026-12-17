@@ -136,13 +136,15 @@ export function TerminalSurface({
     terminal.loadAddon(fit)
     terminal.loadAddon(new Unicode11Addon())
     terminal.unicode.activeVersion = '11'
-    // Bound the SIXEL and iTerm image data separately for each open surface.
+    // Bound the three image protocols separately for each open surface.
     terminal.loadAddon(
       new ImageAddon({
         storageLimit: 32,
         pixelLimit: 8_000_000,
         sixelSizeLimit: 8 * 1024 * 1024,
         iipSizeLimit: 8 * 1024 * 1024,
+        kittySupport: true,
+        kittySizeLimit: 8 * 1024 * 1024,
       }),
     )
 
@@ -164,11 +166,23 @@ export function TerminalSurface({
       if (!ended && !blocked.current) session.write?.(data, true)
     })
     const title = terminal.onTitleChange((text) => titleChange.current?.(text))
-    // The output before a size change is for the size before it. The
-    // terminal changes its size only at the change of the session, after
-    // that output, so that its screen stays the screen of the engine.
-    function takeSize(columns: number, rows: number) {
-      terminal.write('', () => terminal.resize(columns, rows))
+    // resize() flushes queued writes, except when an image is still decoding.
+    // Drain the old grid first and keep later bytes out of that flush.
+    let disposed = false
+    let resized = Promise.resolve()
+    function output(data: string | Uint8Array, done?: () => void) {
+      void resized.then(() => {
+        if (!disposed) terminal.write(data, done)
+      })
+    }
+    function takeSize(columns: number, rows: number, reset = false) {
+      resized = new Promise<void>((resolve) => {
+        output('', () => {
+          terminal.resize(columns, rows)
+          if (reset) terminal.reset()
+          resolve()
+        })
+      })
     }
     let asked: string | undefined
     function fitHost() {
@@ -199,18 +213,15 @@ export function TerminalSurface({
     let opened = false
     const unsubscribe = session.subscribe({
       screen(columns, rows, bytes, done) {
-        terminal.write('', () => {
-          terminal.resize(columns, rows)
-          terminal.reset()
-        })
-        terminal.write(bytes, () => {
+        takeSize(columns, rows, true)
+        output(bytes, () => {
           done()
           // The session takes the size of this terminal.
           asked = undefined
           if (opened) fitHost()
         })
       },
-      output: (data, done) => terminal.write(data, done),
+      output,
       resize: takeSize,
       end(code, signal) {
         ended = true
@@ -221,7 +232,7 @@ export function TerminalSurface({
             : code !== null
               ? `code ${code}`
               : 'no code'
-        terminal.write(`\r\n\x1b[2m[The shell ended with ${how}.]\x1b[22m\r\n`)
+        output(`\r\n\x1b[2m[The shell ended with ${how}.]\x1b[22m\r\n`)
         shellEnd.current?.()
       },
     })
@@ -229,7 +240,6 @@ export function TerminalSurface({
     // Open only with the real font and a visible host: the font sets the
     // width of the cells, and a hidden host has no size to fit.
     let fontReady = false
-    let disposed = false
     let removeBridge: (() => void) | undefined
     let webglEnabled = webgl
     let renderer: WebglAddon | undefined

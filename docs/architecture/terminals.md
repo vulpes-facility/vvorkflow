@@ -77,8 +77,12 @@ On macOS and Windows, the terminal loads the xterm.js WebGL add-on after it open
 The add-on draws block and box characters to the edges of their cells.\
 If WebGL cannot start, the display scale is inconsistent or the context cannot recover, the existing terminal switches to the DOM renderer and fits the grid again.\
 The session and buffer MUST survive this switch.\
-An attached terminal uses the xterm.js image add-on to draw SIXEL and iTerm2 inline images in the output.\
-The add-on reports SIXEL support in the primary device attributes (DA1).\
+An attached terminal uses the xterm.js image add-on to draw SIXEL, iTerm2 and Kitty inline images.\
+The add-on reports SIXEL support in the primary device attributes (DA1) and answers Kitty graphics queries.\
+Kitty programs MUST send the bytes directly (`t=d`).
+The terminal does not read image paths or shared memory from terminal output.\
+The client waits for pending image decoding before it resizes the grid.
+It queues the output for the new grid until the resize completes.\
 The shell profile does not change these capabilities.\
 The engine omits images from the screen it sends to a client.\
 After a client gets a new screen, the program MUST send the image again to show it.
@@ -195,6 +199,7 @@ An existing shell keeps its host until the session ends.
    `force` stays in the protocol for the engines and the apps of protocol 4 and earlier.
 
 Status: the sessions of the engine are done (M4), in `crates/vvorkflow-engine/src/session.rs`, with the methods, the frames, the events, and `shutdown` with `force`.\
-The screen state is done, in `crates/vvorkflow-engine/src/terminal/`: the engine reads the output as xterm.js 6.0.0 reads it, with the options of the web UI, and also wraps the long lines again as xterm.js does at a change of the size.\
+The engine in `crates/vvorkflow-engine/src/terminal/` follows the screen model of xterm.js 6.0.0.
+The desktop tests compare the restored screen with the pinned xterm.js version, including the way it wraps long lines after a resize.\
 The terminal tabs show the real sessions: New terminal on the Welcome tab (`mod+Shift+T`) starts a session in the first open worktree, a tab that stays hidden for 5 minutes drops its terminal, and the close of a terminal tab ends the session, after a question.\
 The primary uses the sessions of an earlier engine and stops it only when it has no session ([Engine versions](engine.md#engine-versions)).

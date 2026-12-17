@@ -128,7 +128,7 @@ interface Core {
     isCursorHidden: boolean
     decPrivateModes: { cursorStyle?: string; cursorBlink?: boolean }
   }
-  coreMouseService: { activeEncoding: string }
+  mouseStateService: { activeEncoding: string }
   _inputHandler: {
     _curAttrData: {
       fg: number
@@ -206,7 +206,7 @@ function state(terminal: Terminal): unknown {
     hidden: internals.coreService.isCursorHidden,
     shape: internals.coreService.decPrivateModes.cursorStyle,
     shapeBlink: internals.coreService.decPrivateModes.cursorBlink,
-    encoding: internals.coreMouseService.activeEncoding,
+    encoding: internals.mouseStateService.activeEncoding,
     blink: terminal.options.cursorBlink,
     convertEol: terminal.options.convertEol,
     attributes: [attributes.fg, attributes.bg, attributes.extended.ext],

@@ -301,7 +301,7 @@ test('WebGL can return the live terminal to DOM rendering after context loss', a
   await expect(page.locator('.xterm-rows')).toContainText('after context loss')
 })
 
-test('the terminal advertises SIXEL and draws split SIXEL and iTerm image output', async ({
+test('the terminal draws split SIXEL, Kitty and iTerm2 images and answers capability queries', async ({
   page,
 }) => {
   await page.goto(
@@ -312,7 +312,7 @@ test('the terminal advertises SIXEL and draws split SIXEL and iTerm image output
   ).toContainText('A')
   const send = (value: string) =>
     page.evaluate((data) => window.terminalOutput!(data), value)
-  const layer = page.locator('canvas.xterm-image-layer')
+  const layer = page.locator('canvas.xterm-image-layer-top')
   const pixel = (x: number, y: number) =>
     layer.evaluateAll(
       ([canvas], [x, y]) =>
@@ -334,8 +334,21 @@ test('the terminal advertises SIXEL and draws split SIXEL and iTerm image output
   await expect.poll(() => pixel(4, 4)).not.toEqual([255, 0, 0, 255])
 
   const png = await (await page.request.get('/media/transparent.png')).body()
+  await send('\x1b_Gi=31,s=1,v=1,a=q,t=d,f=24;AAAA\x1b\\')
+  await expect.poll(() => inputOf(page)).toContain('\x1b_Gi=31;OK\x1b\\')
+
+  // Codex transmits a PNG directly and deletes its placement by image ID.
+  const payload = png.toString('base64')
+  await send('\x1b[?1049h\x1b[H\x1b_Ga=T,t=d,f=100,i=49408,q=2,C=1,m=1;')
+  await send(payload.slice(0, 1024) + '\x1b\\\x1b_Gm=0;')
+  await send(payload.slice(1024) + '\x1b\\')
+  await expect.poll(async () => (await pixel(14, 32))[3]).toBeGreaterThan(0)
+  await send('\x1b_Ga=d,d=I,i=49408,q=2;\x1b\\')
+  await expect.poll(async () => (await pixel(14, 32))[3] ?? 0).toBe(0)
+  await send('\x1b[?1049l')
+
   await send('\x1b[H\x1b]1337;File=inline=1;size=' + png.length + ':')
-  await send(png.toString('base64') + '\x07')
+  await send(payload + '\x07')
   await expect.poll(async () => (await pixel(14, 32))[3]).toBeGreaterThan(0)
   await send('\r\ntext after images')
   await expect(page.locator('.xterm-accessibility-tree')).toContainText(
