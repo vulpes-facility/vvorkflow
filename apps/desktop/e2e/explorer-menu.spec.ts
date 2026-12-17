@@ -147,6 +147,15 @@ test('the menu of a worktree makes a folder, and a name that is there stays in t
   page,
 }) => {
   await page.goto(story('explorer'))
+  // Let the menu and its dialog finish closing in the same frame.
+  await page.addStyleTag({
+    content: `
+      [data-slot="context-menu-content"][data-closed],
+      [data-slot="dialog-content"][data-closed] {
+        animation-duration: 30s !important;
+      }
+    `,
+  })
   const menu = await menuOf(page, /^feat\/terminal-tabs/)
   // A worktree itself is not renamed or deleted.
   await expect(menu.getByRole('menuitem')).toHaveText([
@@ -163,6 +172,15 @@ test('the menu of a worktree makes a folder, and a name that is there stays in t
   await expect(dialog.getByRole('button', { name: 'Name error' })).toBeVisible()
   await dialog.getByRole('textbox', { name: 'Name' }).fill('docs')
   await page.keyboard.press('Enter')
+  const closing = page.locator(
+    '[data-slot="dialog-content"][data-closed], [data-slot="context-menu-content"][data-closed]',
+  )
+  await expect(closing).toHaveCount(2)
+  await closing.evaluateAll((elements) => {
+    for (const element of elements.reverse())
+      for (const animation of element.getAnimations()) animation.finish()
+  })
+  await expect(closing).toHaveCount(0)
   await expect(dialog).toBeHidden()
   await expect(row(page, /^docs/)).toBeFocused()
 })
