@@ -57,14 +57,10 @@ pub(super) async fn call(
     .await
 }
 
-// Capture the caller before the detached owner gets a separate console.
-// portable-pty starts each Unix shell as the leader of its own session.
 #[cfg(unix)]
-fn terminal_processes(_agent: Agent) -> Vec<u32> {
-    // SAFETY: getsid(0) reads the current process's session ID.
-    let leader = unsafe { libc::getsid(0) };
-    u32::try_from(leader).into_iter().collect()
-}
+mod unix;
+#[cfg(unix)]
+use unix::terminal_processes;
 
 #[cfg(windows)]
 mod caller;

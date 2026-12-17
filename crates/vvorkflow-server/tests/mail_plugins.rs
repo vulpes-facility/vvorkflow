@@ -1214,9 +1214,61 @@ Set-Content -LiteralPath "$Out.tmp" -Value "$($hook.ExitCode) $output $($errors.
 Move-Item -LiteralPath "$Out.tmp" -Destination $Out -Force
 "#;
 
-#[cfg(windows)]
+// Run in the PTY as the harness. Hooks lead a new session. In a tool
+// invocation, the shell leads the new session and the CLI is its child.
+#[cfg(unix)]
+#[test]
+fn detached_hook_fixture() {
+    use std::io::Seek;
+    use std::os::unix::process::CommandExt;
+
+    let Ok(args) = std::env::var("VVORKFLOW_TEST_HOOK") else {
+        return;
+    };
+    let [agent, native, event, out]: [&str; 4] =
+        args.split(',').collect::<Vec<_>>().try_into().unwrap();
+    let cli = env!("CARGO_BIN_EXE_vvorkflow-server");
+    let mut child = if event == "whoami" {
+        let mut shell = Command::new("/bin/sh");
+        shell.env("CLAUDE_CODE_SESSION_ID", native).args([
+            "-c",
+            r#""$0" agent whoami; exit $?"#,
+            cli,
+        ]);
+        shell
+    } else {
+        let input = json!({"hook_event_name":event,"session_id":native});
+        let mut file = tempfile::tempfile().unwrap();
+        write!(file, "{input}").unwrap();
+        file.rewind().unwrap();
+        let mut hook = Command::new(cli);
+        hook.args(["agent", "hook", agent]).stdin(file);
+        hook
+    };
+    child
+        .env_remove("CODEX_THREAD_ID")
+        .env("XDG_RUNTIME_DIR", std::env::current_dir().unwrap());
+    // SAFETY: setsid is async-signal-safe. The child has not yet called exec.
+    unsafe {
+        child.pre_exec(|| {
+            if libc::setsid() < 0 {
+                return Err(std::io::Error::last_os_error());
+            }
+            Ok(())
+        });
+    }
+    let result = child.output().unwrap();
+    let code = result.status.code().unwrap();
+    let stdout = String::from_utf8(result.stdout).unwrap();
+    let stderr = String::from_utf8(result.stderr).unwrap();
+    let tmp = format!("{out}.tmp");
+    std::fs::write(&tmp, format!("{code} {stdout} {stderr}")).unwrap();
+    std::fs::rename(tmp, out).unwrap();
+}
+
+#[cfg(any(windows, target_os = "macos", target_os = "linux"))]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn hidden_console_hooks_find_only_the_terminal_of_a_claude_harness() {
+async fn detached_hooks_find_only_the_terminal_of_a_claude_harness() {
     use base64::{Engine as _, engine::general_purpose::STANDARD};
     use vvorkflow_protocol::{SessionRef, WriteSession};
 
@@ -1238,8 +1290,16 @@ async fn hidden_console_hooks_find_only_the_terminal_of_a_claude_harness() {
         .to_owned();
     let a = t.session.clone();
     let root = t.endpoint.folder().parent().unwrap();
+    #[cfg(windows)]
     std::fs::write(root.join("hidden.ps1"), HIDDEN_HOOK).unwrap();
+    #[cfg(windows)]
     let cli = env!("CARGO_BIN_EXE_vvorkflow-server");
+    #[cfg(unix)]
+    let fixture = std::env::current_exe()
+        .unwrap()
+        .display()
+        .to_string()
+        .replace('\'', "'\\''");
     let wait = async |name: &str| {
         tokio::time::timeout(Duration::from_secs(30), async {
             loop {
@@ -1261,6 +1321,7 @@ async fn hidden_console_hooks_find_only_the_terminal_of_a_claude_harness() {
             .await
             .unwrap();
     };
+    #[cfg(windows)]
     // ConPTY can consume the first input of the new shell. Repeat a marker
     // until the shell runs it.
     tokio::time::timeout(Duration::from_secs(30), async {
@@ -1274,13 +1335,18 @@ async fn hidden_console_hooks_find_only_the_terminal_of_a_claude_harness() {
     // Returns the exit code of the hook or command and its output.
     let run = async |session: &str, agent: &str, native: &str, depth: u8, event: &str| {
         let out = Uuid::new_v4().to_string();
-        write(
-            session,
+        #[cfg(windows)]
+        let line = format!(
+            "powershell.exe -NoProfile -ExecutionPolicy Bypass -File hidden.ps1 \"{cli}\" {agent} {native} {depth} {event} {out}\r"
+        );
+        #[cfg(unix)]
+        let line = {
+            assert_eq!(depth, 0);
             format!(
-                "powershell.exe -NoProfile -ExecutionPolicy Bypass -File hidden.ps1 \"{cli}\" {agent} {native} {depth} {event} {out}\r"
-            ),
-        )
-        .await;
+                "env VVORKFLOW_TEST_HOOK={agent},{native},{event},{out} '{fixture}' --exact detached_hook_fixture\r"
+            )
+        };
+        write(session, line).await;
         let output = wait(&out).await;
         let (code, text) = output.split_once(' ').unwrap();
         (code.parse::<i32>().unwrap(), text.to_owned())
@@ -1338,9 +1404,12 @@ async fn hidden_console_hooks_find_only_the_terminal_of_a_claude_harness() {
     let mut gone = t.agents();
     gone.env(claude, &x);
     assert!(!gone.arg("whoami").output().unwrap().status.success());
-    // Only the shell's own child can identify the terminal.
-    let nested = start(&a, "claude", 1).await;
-    assert_eq!(whoami(claude, &nested)["terminal"], Value::Null);
+    #[cfg(windows)]
+    {
+        // Only the shell's own child can identify the terminal.
+        let nested = start(&a, "claude", 1).await;
+        assert_eq!(whoami(claude, &nested)["terminal"], Value::Null);
+    }
     // A Codex daemon that this shell started can serve the other terminal.
     let codex = start(&a, "codex", 0).await;
     assert_eq!(whoami("CODEX_THREAD_ID", &codex)["terminal"], Value::Null);
