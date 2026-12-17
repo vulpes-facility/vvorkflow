@@ -184,6 +184,46 @@ async function openFile(session: Session, name: string) {
   )
 }
 
+// Run before any other test starts this version's engine. It stays alive
+// after the app closes, and the earlier version cannot take over from it.
+test(
+  'the session of the app of the last release stays after an update',
+  { skip: !app || !earlierApp, timeout },
+  async () => {
+    const folder = project('update')
+    let session = await Session.start(
+      driver,
+      earlierApp!,
+      [folder],
+      environment(),
+    )
+    try {
+      // A new terminal starts in the first open folder, once it is open.
+      await opened(session, 'update')
+      await runInNewTerminal(session, printLine('-old'), '42-old')
+    } finally {
+      await session.close()
+    }
+
+    session = await Session.start(driver, app!, [folder], environment())
+    try {
+      const terminal = await until(
+        () => session.findText('[role="tab"]', 'update'),
+        'the terminal of the last release has a tab',
+      ).catch(async (thrown: unknown) => {
+        throw new Error(`${String(thrown)}: ${await describe(session)}`)
+      })
+      await terminal.click()
+      await until(
+        async () => (await screen(session)).includes('42-old'),
+        'its screen comes back',
+      )
+    } finally {
+      await session.close()
+    }
+  },
+)
+
 test(
   'Windows shows native paths and installed shells in Terminal settings',
   { skip: !app || process.platform !== 'win32', timeout },
@@ -417,44 +457,6 @@ test(
       assert.equal(played.error, null, JSON.stringify(played))
       assert.ok(played.duration > 0)
       assert.ok(played.time > played.duration * 0.7)
-    } finally {
-      await session.close()
-    }
-  },
-)
-
-test(
-  'the session of the app of the last release stays after an update',
-  { skip: !app || !earlierApp, timeout },
-  async () => {
-    const folder = project('update')
-    let session = await Session.start(
-      driver,
-      earlierApp!,
-      [folder],
-      environment(),
-    )
-    try {
-      // A new terminal starts in the first open folder, once it is open.
-      await opened(session, 'update')
-      await runInNewTerminal(session, printLine('-old'), '42-old')
-    } finally {
-      await session.close()
-    }
-
-    session = await Session.start(driver, app!, [folder], environment())
-    try {
-      const terminal = await until(
-        () => session.findText('[role="tab"]', 'update'),
-        'the terminal of the last release has a tab',
-      ).catch(async (thrown: unknown) => {
-        throw new Error(`${String(thrown)}: ${await describe(session)}`)
-      })
-      await terminal.click()
-      await until(
-        async () => (await screen(session)).includes('42-old'),
-        'its screen comes back',
-      )
     } finally {
       await session.close()
     }
