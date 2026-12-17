@@ -2,7 +2,7 @@ import { expect, it } from 'vitest'
 import {
   argumentLine,
   harnessCommand,
-} from '../src/pages/workbench/model/harnesses.ts'
+} from '../src/pages/workbench/model/harness-command.ts'
 
 it('uses the shell of the engine and leaves the argument line intact', () => {
   const win = String.raw`C:\Agent Tools\codex.exe`

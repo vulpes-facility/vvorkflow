@@ -267,7 +267,7 @@ test(
 )
 
 test(
-  'Windows passes SIXEL and inline PNG output through ConPTY to WebView2',
+  'Windows passes SIXEL, iTerm2 and Kitty output through ConPTY to WebView2',
   { skip: !app || process.platform !== 'win32', timeout },
   async () => {
     const folder = project('terminal-images')
@@ -281,7 +281,9 @@ test(
       '\x1b[2J\x1b[H\x1bPq"1;1;24;12#1;2;100;0;0#1!24~-!24~\x1b\\' +
         `\x1b[4;1H\x1b]1337;File=inline=1;size=${png.length}:` +
         png.toString('base64') +
-        '\x07\x1b[10;1Himages-complete\r\n',
+        '\x07\x1b[9;1H\x1b_Ga=T,t=d,f=100,i=49408,q=2,C=1;' +
+        png.toString('base64') +
+        '\x1b\\\x1b[14;1Himages-complete\r\n',
     )
     const session = await Session.start(driver, app!, [folder], environment())
     try {
@@ -293,21 +295,30 @@ test(
           'images-complete',
         )
         const pixels = () =>
-          session.run<{ sixel: string; pngAlpha: number } | null>(`
+          session.run<{
+            sixel: string
+            pngAlpha: number
+            kittyAlpha: number
+          } | null>(`
             const term = document.querySelector('.dv-active-group .xterm-screen')
-            const canvas = term?.querySelector('canvas.xterm-image-layer')
+            const canvas = term?.querySelector('canvas.xterm-image-layer-top')
             if (!canvas) return null
             const ctx = canvas.getContext('2d')
             const cell = canvas.height / term.querySelector('.xterm-rows').childElementCount
             return {
               sixel: ctx.getImageData(4, 4, 1, 1).data.join(','),
-              pngAlpha: ctx.getImageData(14, 3 * cell + 32, 1, 1).data[3]
+              pngAlpha: ctx.getImageData(14, 3 * cell + 32, 1, 1).data[3],
+              kittyAlpha: ctx.getImageData(14, 8 * cell + 32, 1, 1).data[3]
             }
           `)
         await until(async () => {
           const sample = await pixels()
-          return sample?.sixel === '255,0,0,255' && sample.pngAlpha > 0
-        }, 'SIXEL and PNG pixels').catch(async (error: unknown) => {
+          return (
+            sample?.sixel === '255,0,0,255' &&
+            sample.pngAlpha > 0 &&
+            sample.kittyAlpha > 0
+          )
+        }, 'SIXEL, iTerm2 and Kitty pixels').catch(async (error: unknown) => {
           throw new Error(`${String(error)}: ${JSON.stringify(await pixels())}`)
         })
       } finally {

@@ -123,7 +123,7 @@ test('agent files use the active worktree and reuse an edited file tab', async (
   await expect(editor).toContainText('my draft')
 })
 
-test('Codex uses the standard workspace terminal without an implicit flag or launch profile', async ({
+test('Start gives Codex the Kitty hint without a daemon flag or custom profile', async ({
   page,
 }) => {
   const start = page.getByRole('button', { name: 'Start Codex', exact: true })
@@ -132,12 +132,14 @@ test('Codex uses the standard workspace terminal without an implicit flag or lau
   await page.getByRole('button', { name: 'Refresh agent paths' }).click()
   expect(await commands()).toEqual([])
   await start.click()
-  expect(await commands()).toEqual(['/Users/dev/.local/bin/codex'])
+  expect(await commands()).toEqual([
+    'env KITTY_WINDOW_ID=0 /Users/dev/.local/bin/codex',
+  ])
   await configureCodex(page)
   await start.click()
   expect(await commands()).toEqual([
-    '/Users/dev/.local/bin/codex',
-    '/custom/codex',
+    'env KITTY_WINDOW_ID=0 /Users/dev/.local/bin/codex',
+    'env KITTY_WINDOW_ID=0 /custom/codex',
   ])
   expect(await page.evaluate(() => window.startedProfiles ?? [])).toEqual([])
 })

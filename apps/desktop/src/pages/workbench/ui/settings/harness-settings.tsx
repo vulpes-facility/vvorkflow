@@ -1,6 +1,6 @@
 import { useId, useState } from 'react'
 import { Button, Input } from '@/shared/ui'
-import { argumentLine, harnessCommand } from '../../model/harnesses'
+import { argumentLine, harnessCommand } from '../../model/harness-command'
 import type { Settings } from '../../model/settings'
 
 type Launch = NonNullable<Settings['agentCommands']>[string]
