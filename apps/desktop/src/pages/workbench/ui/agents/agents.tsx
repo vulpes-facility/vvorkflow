@@ -7,7 +7,7 @@ import {
   useQueryClient,
 } from '@tanstack/react-query'
 import { Play, RefreshCw, Settings2 } from 'lucide-react'
-import { Button, IconButton } from '@/shared/ui'
+import { Button, ErrorMark, IconButton } from '@/shared/ui'
 import {
   harnessCommand,
   harnessKey,
@@ -103,6 +103,12 @@ export function Agents({
         ? 2000
         : false,
   })
+  const incompatible =
+    compatibility.isError &&
+    inventory.data?.plugins.find(
+      (plugin) =>
+        plugin.command === compatibility.variables && !plugin.installed,
+    )
   const configured = (program: Program) =>
     settings.agentCommands?.[harnessKey(engine, program.command)]
   return (
@@ -175,6 +181,18 @@ export function Agents({
           <AgentDetails
             section="mail-plugin"
             label={<span className="font-medium">Mail plugin</span>}
+            afterLabel={
+              incompatible && (
+                <ErrorMark
+                  label={names[incompatible.command] + ' mail plugin warning'}
+                  message={
+                    compatibility.error instanceof Error
+                      ? compatibility.error.message
+                      : String(compatibility.error)
+                  }
+                />
+              )
+            }
             className="border-t border-hairline px-3 py-2"
           >
             <ul className="grid gap-2 pt-2 pl-4">
@@ -233,14 +251,6 @@ export function Agents({
                     >
                       {checking ? 'Checking…' : action}
                     </Button>
-                    {!installed && selected && compatibility.isError && (
-                      <span
-                        role="alert"
-                        className="basis-full text-xs wrap-anywhere text-destructive"
-                      >
-                        {String(compatibility.error)}
-                      </span>
-                    )}
                   </li>
                 )
               })}

@@ -1,5 +1,6 @@
 import { expect, test, type Page } from '@playwright/test'
 import AxeBuilder from '@axe-core/playwright'
+import { tabToControl } from './keyboard.js'
 
 declare global {
   interface Window {
@@ -426,10 +427,32 @@ test('an incompatible plugin cannot launch an installer or block removal', async
   const install = page.getByRole('button', {
     name: 'Install mail plugin for Antigravity',
   })
+  const header = page.getByRole('button', { name: 'Mail plugin', exact: true })
+  const warning = page.getByRole('button', {
+    name: 'Antigravity mail plugin warning',
+  })
+  const message =
+    'Mail plugin 1.7.1 requires engine 0.15.0 or later. Update vvorkflow (current engine 0.14.0).'
+  const tooltip = page.locator('[data-slot="tooltip-content"]')
+  await expect(warning).toHaveCount(0)
   await install.click()
+  await expect(warning).toBeVisible()
+  await expect(tooltip).toBeHidden()
   await expect(
     page.locator('[data-region="side-bar"]').getByRole('alert'),
-  ).toContainText('requires engine 0.15.0')
+  ).toHaveText(message)
+  await expect(install.locator('..')).not.toContainText(message)
+  await warning.hover()
+  await expect(tooltip).toHaveText(message)
+  await header.click()
+  await expect(install).toBeHidden()
+  await header.focus()
+  await tabToControl(page)
+  await expect(warning).toBeFocused()
+  await expect(tooltip).toHaveText(message)
+  await page.keyboard.press('Escape')
+  await expect(tooltip).toBeHidden()
+  await header.click()
   await expect(install).toBeEnabled()
   expect(await page.evaluate(() => window.terminalInput ?? [])).toEqual([])
   await page
