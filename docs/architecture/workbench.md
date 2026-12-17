@@ -130,7 +130,10 @@ The tab has no worktree and MUST stay out of saved workspace state.\
 The app MUST resolve the label against the current inventory and MUST NOT grant workspace access to the home folder.\
 Neither operation is available on the remote protocol.
 
-Each agent, its usage details and **Mail plugin** start expanded.\
+Each agent and **Mail plugin** start expanded.\
+A meter shows the percentage left for each period.\
+The refresh button sits beside the start button and spins during the request unless the user prefers reduced motion.\
+Usage details start collapsed and show reset times, the report source, token counts, cost and setup instructions when available.\
 The app keeps only their open or closed state in local webview storage.
 
 **Mail plugin** shows each agent's registration and version.\

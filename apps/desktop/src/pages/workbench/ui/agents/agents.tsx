@@ -1,5 +1,10 @@
 import { useState } from 'react'
-import { useIsFetching, useQuery, useQueryClient } from '@tanstack/react-query'
+import {
+  skipToken,
+  useIsFetching,
+  useQuery,
+  useQueryClient,
+} from '@tanstack/react-query'
 import { Play, RefreshCw, Settings2 } from 'lucide-react'
 import { Button, IconButton } from '@/shared/ui'
 import {
@@ -7,9 +12,14 @@ import {
   harnessKey,
   harnessNames as names,
 } from '../../model/harnesses'
-import { usageAgent, type UsageSource } from '../../model/agent-usage'
+import {
+  usageAgent,
+  usageFreshFor,
+  type UsageSource,
+} from '../../model/agent-usage'
 import { AgentAllowance } from './agent-allowance'
 import { AgentDetails } from './agent-details'
+import { useAgentSections } from '../../model/agent-sections'
 import type { WorkbenchPageProps } from '../page-props'
 import { UserInstructions } from './user-instructions'
 import type { agentHome, listAgents } from '@/shared/api'
@@ -100,6 +110,7 @@ export function Agents({
         />
         <IconButton
           icon={RefreshCw}
+          className="motion-safe:disabled:[&_svg]:animate-spin"
           label="Refresh agent paths and usage"
           disabled={
             programs.isFetching || inventory.isFetching || readingUsage > 0
@@ -127,47 +138,21 @@ export function Agents({
         const line =
           path && shell && harnessCommand(path, launch?.args ?? '', shell)
         return (
-          <AgentDetails
+          <AgentRow
             key={program.command}
-            section={program.command}
-            label={<span className="font-medium">{label}</span>}
-            className="border-t border-hairline px-3 py-2"
-            actions={
-              line &&
-              startTerminal && (
-                <IconButton
-                  label={'Start ' + label}
-                  icon={Play}
-                  onClick={() =>
-                    startTerminal({ command: line, inWorkspace: true })
-                  }
-                />
-              )
+            agent={program.command}
+            label={label}
+            engine={engine}
+            name={name}
+            path={path}
+            custom={!!launch}
+            usage={program.path && !launch ? usage : undefined}
+            onStart={
+              line && startTerminal
+                ? () => startTerminal({ command: line, inWorkspace: true })
+                : undefined
             }
-          >
-            <div className="grid min-w-0 gap-1 pl-4">
-              <span className="text-xs wrap-anywhere text-muted-foreground select-text">
-                {path || 'Not found'}
-              </span>
-              {usage &&
-                !launch &&
-                program.path &&
-                usageAgent(program.command) && (
-                  <AgentAllowance
-                    source={usage}
-                    engine={engine}
-                    name={name}
-                    agent={program.command}
-                    label={label}
-                  />
-                )}
-              {launch && (
-                <span className="text-xs text-muted-foreground">
-                  Custom command
-                </span>
-              )}
-            </div>
-          </AgentDetails>
+          />
         )
       })}
       {home && inventory.error && (
@@ -248,5 +233,84 @@ export function Agents({
         </>
       )}
     </div>
+  )
+}
+
+function AgentRow({
+  agent,
+  label,
+  engine,
+  name,
+  path,
+  custom,
+  usage,
+  onStart,
+}: Pick<Props, 'engine' | 'name' | 'usage'> & {
+  agent: string
+  label: string
+  path?: string | null
+  custom: boolean
+  onStart?: () => void
+}) {
+  const open = useAgentSections((state) => state[agent] ?? true)
+  const read =
+    usage && usageAgent(agent)
+      ? async () => {
+          const report = await usage.read(agent)
+          if (report.agent !== agent) throw new Error('Unexpected provider')
+          return report
+        }
+      : skipToken
+  const query = useQuery({
+    queryKey: ['agent-usage', engine, agent],
+    queryFn: read,
+    enabled: open && read !== skipToken,
+    staleTime: ({ state }) => usageFreshFor(state.data, state.dataUpdatedAt),
+    gcTime: Infinity,
+    retry: false,
+  })
+  return (
+    <AgentDetails
+      section={agent}
+      label={<span className="font-medium">{label}</span>}
+      className="border-t border-hairline px-3 py-2"
+      actions={
+        <>
+          {read !== skipToken && (
+            <IconButton
+              icon={RefreshCw}
+              label={'Refresh ' + label + ' usage'}
+              className="motion-safe:disabled:[&_svg]:animate-spin"
+              disabled={query.isFetching}
+              onClick={() => void query.refetch({ cancelRefetch: false })}
+            />
+          )}
+          {onStart && (
+            <IconButton
+              label={'Start ' + label}
+              icon={Play}
+              onClick={onStart}
+            />
+          )}
+        </>
+      }
+    >
+      <div className="grid min-w-0 gap-1 pl-4">
+        <span className="text-xs wrap-anywhere text-muted-foreground select-text">
+          {path || 'Not found'}
+        </span>
+        {read !== skipToken && (
+          <AgentAllowance
+            query={query}
+            name={name}
+            agent={agent}
+            label={label}
+          />
+        )}
+        {custom && (
+          <span className="text-xs text-muted-foreground">Custom command</span>
+        )}
+      </div>
+    </AgentDetails>
   )
 }
