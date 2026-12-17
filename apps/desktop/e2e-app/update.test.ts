@@ -100,10 +100,10 @@ test(
     const project = join(root, 'update')
     mkdirSync(project)
     const earlierEngine = hashOf(engine)
-    let session = await Session.start(driver, program, [project], {
-      ...process.env,
-      VVORKFLOW_ROOT: root,
-    })
+    // The installer relaunches the app outside the test process. Keep both
+    // engines on the runner's default profile and open the temporary folder
+    // by path. A process-only VVORKFLOW_ROOT would isolate the first engine.
+    let session = await Session.start(driver, program, [project])
     try {
       await until(
         () => session.findText('[role="treeitem"]', 'update'),
