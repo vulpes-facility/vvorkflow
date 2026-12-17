@@ -167,7 +167,22 @@ test(
       const tab = await until(
         () => session.findText('[role="tab"]', title),
         'the earlier terminal tab comes back',
-      )
+      ).catch(async (cause: unknown) => {
+        const view = await session.run(`return {
+          title: document.title,
+          tabs: [...document.querySelectorAll('[role="tab"]')].map(tab => tab.textContent),
+          inputs: document.querySelectorAll('.xterm-screen').length,
+          text: document.body.innerText.slice(0, 600)
+        }`)
+        const port = process.env.VVORKFLOW_WEBVIEW2_PORT
+        const pages = (await (
+          await fetch(`http://127.0.0.1:${port}/json/list`)
+        ).json()) as { title: string }[]
+        throw new Error(
+          `Expected tab ${JSON.stringify(title)}, got ${JSON.stringify(view)} in ${JSON.stringify(pages.map((page) => page.title))}`,
+          { cause },
+        )
+      })
       await tab.click()
       const restored = await terminalId(session, 'after')
       if (id !== restored)
