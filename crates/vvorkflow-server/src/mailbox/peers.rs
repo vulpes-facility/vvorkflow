@@ -78,6 +78,9 @@ pub async fn configure_connections(
 
 #[derive(Serialize, Deserialize)]
 struct Run {
+    // Older peers use the run itself as the public address.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    address: Option<Uuid>,
     #[serde(default, skip_serializing_if = "rooms::Rooms::is_empty")]
     rooms: rooms::Rooms,
     agent: Agent,
@@ -140,7 +143,7 @@ struct Route {
 impl Route {
     fn describe(&self, id: Uuid, run: &Run) -> MailRun {
         MailRun {
-            id: id.to_string(),
+            id: run.address.unwrap_or(id).to_string(),
             agent: run.agent,
             workspace: None,
             remote: Some(vvorkflow_protocol::MailPeer {
@@ -278,10 +281,10 @@ impl Peers {
         .await;
     }
 
-    pub(super) fn each_membership(&self, mut visit: impl FnMut(Uuid, &rooms::Rooms)) {
+    pub(super) fn each_membership(&self, mut visit: impl FnMut(Uuid, Uuid, &rooms::Rooms)) {
         for route in self.routes().values() {
             for (&id, run) in &route.runs {
-                visit(id, &run.rooms);
+                visit(id, run.address.unwrap_or(id), &run.rooms);
             }
         }
     }
@@ -493,6 +496,7 @@ impl Mail {
                 (
                     id,
                     Run {
+                        address: Some(member.address),
                         agent: member.agent,
                         rooms: member.rooms.clone(),
                         workspace,
@@ -712,7 +716,11 @@ impl<'a> Link<'a> {
         {
             return Ok(Delivery::Gone);
         }
-        if recipient.unconfirmed.len() >= MAX_SENT || recipient.enqueue(letter.clone()).is_err() {
+        if recipient.unconfirmed.len() >= MAX_SENT
+            || recipient
+                .enqueue(letter.clone(), sender.address.unwrap_or(letter.from))
+                .is_err()
+        {
             return Ok(Delivery::Full);
         }
         recipient.unconfirmed.insert(stamp);
@@ -720,7 +728,7 @@ impl<'a> Link<'a> {
             &recipient.workspace,
             None,
             route.describe(letter.from, sender),
-            activity::local(to, recipient),
+            activity::local(recipient),
             &letter,
         );
         Ok(Delivery::Accepted)
@@ -744,7 +752,7 @@ impl<'a> Link<'a> {
                 self.mail.activity.record(
                     &sender.workspace,
                     None,
-                    activity::local(out.letter.from, sender),
+                    activity::local(sender),
                     out.recipient,
                     &out.letter,
                 );

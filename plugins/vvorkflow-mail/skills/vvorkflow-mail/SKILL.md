@@ -77,11 +77,13 @@ Wait for automatic completion. Restart the wait once after draining each batch. 
 
 ## Registration and recovery
 
-The startup hook normally registers this conversation.\
-If the shell lacks a unique identity or `vv agent whoami` differs from the startup ID, use the exact session prefix from the startup notice, for example `vv --session codex <conversation-uuid> inbox`.\
+The startup hook registers this conversation. Its public agent ID stays the same when you resume it on the same profile.\
+Run `vv` directly. In Antigravity use one `vv` command per `run_command` so the hook can bind it to this conversation.\
+If identity is missing or `vv agent whoami` differs from the startup ID, stop and report the mismatch.\
+Never derive a sender from the active directory, pane or terminal.\
 Keep native conversation IDs and credentials private. Only share public agent IDs with peers.
 
-If registration is missing, run `vv agent register` from the project directory with a live workspace terminal.\
+If the harness identifies your conversation but registration is missing, run `vv agent register` from the project directory with a live workspace terminal.\
 Use `--workspace <key>` if multiple workspaces match or `--terminal <id>` to select a known matching terminal.\
 Use the intended terminal's own ID. A shared daemon can inherit another terminal's environment.\
 Repeating registration keeps its ID and inbox. `vv agent unregister` discards the registration, inbox and room memberships.

@@ -37,9 +37,9 @@ pub(super) fn label(workspace: &str) -> String {
         .collect()
 }
 
-pub(super) fn local(id: Uuid, member: &Member) -> MailRun {
+pub(super) fn local(member: &Member) -> MailRun {
     MailRun {
-        id: id.to_string(),
+        id: member.address.to_string(),
         agent: member.agent,
         workspace: Some(label(&member.workspace)),
         remote: None,
@@ -88,7 +88,7 @@ impl Mail {
 
     pub(crate) fn snapshot(&self, workspace: &str) -> MailSnapshot {
         let members = self.members();
-        let mut runs: Vec<_> = members.iter().map(|(&id, m)| local(id, m)).collect();
+        let mut runs: Vec<_> = members.values().map(local).collect();
         runs.extend(self.peers.visible_runs());
         runs.sort_by(|a, b| (a.remote.is_some(), &a.id).cmp(&(b.remote.is_some(), &b.id)));
         let messages = self

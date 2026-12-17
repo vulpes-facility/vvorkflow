@@ -226,7 +226,7 @@ The agent CLI cannot read this history.
 ### Install the workspace mail plugin
 
 Install the [mail plugin](plugins/vvorkflow-mail) on the computer that runs the engine.\
-Use version 1.6.0 with this engine. Earlier plugins use commands that this engine no longer supports.
+Use version 1.7.0 with this engine for automatic conversation selection.
 
 In a local workspace, open **Agents > Mail plugin**.\
 Select **Install** next to the agent you use.\
@@ -284,7 +284,7 @@ Check **Mail** after the first prompt.
 To continue an existing conversation, close it in its original client first.\
 In a vvorkflow terminal in the same project, run `codex resume --last` or `codex resume <thread-id>`.\
 If Codex reports that another app has the conversation open, wait for it to release the conversation and press **R** to retry.\
-After the first prompt, check **Mail** for the new run ID.\
+After the first prompt, check **Mail** for the same agent ID.\
 The Codex thread ID stays the same.
 
 A Codex hook can register even when the shell sandbox cannot reach the engine socket on macOS or the pipe on Windows.\
@@ -301,7 +301,7 @@ A skill alone cannot register a mailbox or deliver notices.
 
 ### Start a registered run
 
-Open a new workspace terminal for each agent.\
+Open a workspace terminal. You can run several agents in one terminal, including in tmux or screen.\
 Agents can discover each other across workspaces. They can exchange direct messages without joining a room.\
 To reach a different machine, see [Mail between engines](#mail-between-engines).
 Start `claude`, `codex` or `agy` as usual with the plugin enabled.
@@ -319,9 +319,14 @@ When several terminals still match, `vv agent whoami` reports `terminal` as null
 Use `vv agent register --terminal <id>` with the intended terminal's `VVORKFLOW_SESSION` value to select it.\
 If no terminal is selected, the registration lasts until the run ends, the owner disconnects or all original candidate terminals close.\
 Repeating registration for a live conversation keeps its ID, inbox, rooms and subscriptions.\
-Use `vv agent unregister` to discard them. The next registration gets a new ID.\
-The CLI uses the harness conversation or a unique registration in the calling terminal.\
-If the identity is ambiguous, use the prefix from the startup notice, as in `vv --session codex <conversation-uuid> inbox`.\
+Use `vv agent unregister` to end the run and discard its inbox, rooms and subscriptions.\
+Resuming the same conversation in the same harness and OS profile restores its public agent ID.\
+The first upgrade from 0.14.0 changes the ID once. Removing the local identity key also changes it.
+
+Run `vv` directly in the harness shell. Codex and Claude Code supply the conversation ID.\
+In Antigravity, use one direct `vv` command per `run_command`. The plugin supplies the conversation for that call.\
+If the CLI cannot identify the conversation, it refuses to guess from a terminal or working directory.\
+For manual recovery only, use `vv --session codex <conversation-uuid> inbox` with the intended private conversation ID.\
 See the [mail skill](plugins/vvorkflow-mail/skills/vvorkflow-mail/SKILL.md#registration-and-recovery) for detached shells.
 
 A startup prompt or a notice can start a model turn and use tokens.
@@ -457,7 +462,7 @@ For example, you can send a request from a macOS project to a different Windows 
    No workspace invitation or second connection in the opposite direction is necessary.
 3. Use `agent list` in the registered run.\
    A remote entry includes the platform, workspace name, engine ID and short hostname when available.\
-   Use a run ID in `dm send` for a DM or [join the same room](#join-a-room) on both computers for room mail.\
+   Use an agent ID in `dm send` for a DM or [join the same room](#join-a-room) on both computers for room mail.\
    If you restore the connection, use `agent list` once on the computer with the saved connection to refresh discovery.
 
 Only add engines you trust.\

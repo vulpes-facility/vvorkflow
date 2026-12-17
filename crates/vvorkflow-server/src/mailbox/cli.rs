@@ -45,8 +45,7 @@ const IDS: &str =
     "Use a full UUID or a unique prefix of at least four hex digits for agents and messages.";
 const RETRY: &str =
     "Each send or reply returns a key. Retry the same target and text with --key <key>.";
-const SESSION: &str =
-    "If identity is ambiguous, use vv --session <claude|codex|agy> <conversation-uuid> <command>.";
+const SESSION: &str = "Missing or ambiguous conversation. Use vv --session <claude|codex|agy> <conversation-uuid> <command>.";
 
 fn help(path: &[&str]) -> Result<(), String> {
     let (commands, notes) = match path.first().copied() {
@@ -257,7 +256,8 @@ pub async fn cli(group: &str, args: Vec<OsString>) -> Result<(), String> {
         ["--help" | "-h" | "help"] => return help(&[group]),
         [name, "--help" | "-h"] | ["help", name] if group != "ack" => return help(&[group, name]),
         _ if group != "agent" => {}
-        ["hook", name] => return hooks::hook(name).await,
+        ["hook", name] => return hooks::hook(name, None).await,
+        ["hook", "agy", parent] => return hooks::hook("agy", Some(parent)).await,
         ["owner", name, id, parent, scope] => {
             if let Err(e) = hooks::own(name, id, parent, scope).await {
                 let _ = writeln!(std::io::stdout(), "error: {e}");
@@ -274,7 +274,7 @@ pub async fn cli(group: &str, args: Vec<OsString>) -> Result<(), String> {
             ["register", "--terminal", id] => (None, Some(*id)),
             _ => return Err(AGENT_HELP.into()),
         };
-        let id = hooks::register(binding, None, workspace, terminal, false)?;
+        let id = hooks::register(binding, None, workspace, terminal, 0)?;
         println!("{}", json!({"id":id}));
         return Ok(());
     }

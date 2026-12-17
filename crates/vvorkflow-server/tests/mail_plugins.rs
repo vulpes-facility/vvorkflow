@@ -462,21 +462,15 @@ async fn hooks_and_cli_exchange_mail_and_release_registrations() {
     let start = hook("claude", &claude, "SessionStart");
     assert_eq!(start, hook("claude", &claude, "SessionStart"));
     hook("codex", &codex, "SessionStart");
-    let agy_start = execute(
-        process("sh"),
-        &[
-            "-c",
-            plugin("hooks.json")["vvorkflow-mail"]["SessionStart"][0]["command"]
-                .as_str()
-                .unwrap(),
-        ],
-        Some(json!({"hookEventName":"SessionStart","conversationId":agy})),
+    let agy_start = agy_hook(
+        &terminal,
+        json!({"hookEventName":"SessionStart","conversationId":agy}),
     );
     assert!(
         agy_start["injectSteps"][0]["systemMessage"]["systemMessage"]
             .as_str()
             .unwrap()
-            .contains(&agy)
+            .contains("one direct vv command")
     );
     let as_agent = |key: &str, id: &str| {
         let mut c = cli();
@@ -980,7 +974,7 @@ async fn register_without_terminal_variables_is_private_idempotent_and_revocable
             .status
             .success()
     );
-    assert_ne!(agent(&["register"]), first);
+    assert_eq!(agent(&["register"]), first);
     assert_ne!(std::fs::read(&file).unwrap(), original);
     assert_eq!(
         execute(cli("room", &native), &["list"], None)["joined"],
@@ -1123,7 +1117,7 @@ async fn agents_in_two_terminals_in_the_same_directory_have_independent_lifetime
     assert!(
         std::fs::read_to_string(root.join("ambiguous"))
             .unwrap()
-            .contains("Ambiguous")
+            .contains("ambiguous")
     );
     assert!(
         std::fs::read_to_string(root.join("stale"))
@@ -1214,4 +1208,148 @@ async fn short_commands_share_one_inbox_and_return_reusable_keys() {
     }
     assert_eq!(read(&["inbox"]), json!([]));
     assert_eq!(read(&["dm", "list"])["messages"][0]["id"], dm["id"]);
+}
+
+// Execute the commands actually installed by Antigravity. The CLI directory
+// is private to this fixture and does not depend on the developer's PATH.
+fn agy_hook(terminal: &Terminal, event: Value) -> Value {
+    let config: Value =
+        serde_json::from_str(include_str!("../../../plugins/vvorkflow-mail/hooks.json")).unwrap();
+    let hooks = &config["vvorkflow-mail"];
+    let handler = if event["hookEventName"] == "SessionStart" {
+        &hooks["SessionStart"][0]
+    } else {
+        assert_eq!(hooks["PreToolUse"][0]["matcher"], "^run_command$");
+        &hooks["PreToolUse"][0]["hooks"][0]
+    };
+    let dir = terminal.endpoint.folder();
+    let binary = dir.join(format!("vv{}", std::env::consts::EXE_SUFFIX));
+    if !binary.exists() {
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(env!("CARGO_BIN_EXE_vvorkflow-server"), binary).unwrap();
+        #[cfg(windows)]
+        std::fs::copy(env!("CARGO_BIN_EXE_vvorkflow-server"), binary).unwrap();
+    }
+    #[cfg(unix)]
+    let (program, args) = ("/bin/sh", &["-c"][..]);
+    #[cfg(windows)]
+    let (program, args) = ("cmd.exe", &["/D", "/C"][..]);
+    let mut command = terminal.command(program);
+    command.args(args).env("PATH", dir);
+    execute(
+        command,
+        &[handler["command"].as_str().unwrap()],
+        Some(event),
+    )
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn antigravity_qualifies_only_its_own_vv_commands() {
+    let t = Terminal::new("agy-tools", None).await;
+    let native = Uuid::new_v4();
+    let other = Uuid::new_v4();
+    let start = agy_hook(
+        &t,
+        json!({"hookEventName":"SessionStart","conversationId":native}),
+    );
+    assert!(!start.to_string().contains(&native.to_string()));
+    let rewrite = |line: &str| {
+        agy_hook(
+            &t,
+            json!({"hookEventName":"PreToolUse","conversationId":native,"rootConversationId":native,"toolCall":{"name":"run_command","args":{"CommandLine":line}}}),
+        )
+    };
+    for line in [
+        "echo vv inbox",
+        "vversion help",
+        "git status",
+        "vv help",
+        "vvx inbox",
+    ] {
+        assert!(rewrite(line).is_null());
+    }
+    let line = "  vv dm send 0123 '안녕하세요, world'";
+    assert_eq!(
+        rewrite(line),
+        json!({"overwrite":{"CommandLine":format!("  vv --session agy {native} dm send 0123 '안녕하세요, world'")}})
+    );
+    assert_eq!(
+        rewrite(&format!("vv --session agy {other} inbox"))["decision"],
+        "deny"
+    );
+    assert!(rewrite(&format!("vv --session agy {native} inbox")).is_null());
+    let result = rewrite("vv agent whoami");
+    let args: Vec<_> = result["overwrite"]["CommandLine"]
+        .as_str()
+        .unwrap()
+        .split_whitespace()
+        .skip(1)
+        .collect();
+    let mut cli = t.cli();
+    cli.env("CODEX_THREAD_ID", other.to_string());
+    let me = execute(cli, &args, None);
+    assert_eq!(me["agent"], "agy");
+    assert!(start.to_string().contains(me["id"].as_str().unwrap()));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn commands_need_a_single_valid_harness_identity() {
+    let t = Terminal::new("identity", None).await;
+    let native = Uuid::new_v4().to_string();
+    t.hook(&native, "SessionStart");
+    let valid = t.list("CLAUDE_CODE_SESSION_ID", &native);
+    assert!(valid["self"].is_string());
+    for second in [None, Some("not-an-id"), Some(native.as_str())] {
+        let mut cli = t.cli();
+        if let Some(value) = second {
+            cli.env("CLAUDE_CODE_SESSION_ID", &native)
+                .env("CODEX_THREAD_ID", value);
+        }
+        let result = cli.args(["agent", "whoami"]).output().unwrap();
+        assert!(!result.status.success());
+        assert!(result.stdout.is_empty());
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn resumed_agent_keeps_its_address_but_not_its_mailbox() {
+    let t = Terminal::new("resume", None).await;
+    let a = Uuid::new_v4().to_string();
+    let b = Uuid::new_v4().to_string();
+    let alice = |args: &[&str]| execute(t.agent(&a), args, None);
+    let bob = |args: &[&str]| execute(t.agent(&b), args, None);
+    let sender = alice(&["agent", "register"]);
+    let first = bob(&["agent", "register"]);
+    let to = first["id"].as_str().unwrap();
+    let from = sender["id"].as_str().unwrap();
+    alice(&["room", "join", "project-test"]);
+    bob(&["room", "join", "project-test"]);
+    let old = bob(&["dm", "send", from, "before"]);
+    let before = alice(&["dm", "send", to, "delivery", "--key", "sent"]);
+    let group = alice(&["room", "send", "project-test", "group", "--key", "group"]);
+    assert_eq!(group["deliveries"][0]["to"], to);
+    assert_eq!(bob(&["inbox"])[0]["from"], from);
+    bob(&["agent", "unregister"]);
+    assert_eq!(bob(&["agent", "register"]), first);
+    assert_eq!(bob(&["room", "list"])["joined"], json!([]));
+    assert_eq!(bob(&["dm", "list"])["messages"], json!([]));
+    bob(&["room", "join", "project-test"]);
+    let retry = alice(&["dm", "send", to, "delivery", "--key", "sent"]);
+    assert_eq!(retry["id"], before["id"]);
+    assert_eq!(retry["duplicate"], true);
+    assert_eq!(
+        alice(&["room", "send", "project-test", "group", "--key", "group"])["deliveries"][0]["receipt"]
+            ["duplicate"],
+        true
+    );
+    let late = t
+        .agent(&a)
+        .args(["dm", "reply", old["id"].as_str().unwrap(), "late"])
+        .output()
+        .unwrap();
+    assert!(!late.status.success());
+    assert_eq!(bob(&["inbox"]), json!([]));
+    let new = alice(&["dm", "send", to, "after"]);
+    assert_eq!(bob(&["inbox"])[0]["id"], new["id"]);
+    assert_eq!(alice(&["agent", "list"])["peers"][0]["id"], to);
 }

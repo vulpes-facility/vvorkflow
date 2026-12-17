@@ -674,10 +674,12 @@ impl Machine {
                 .trim(),
             env!("CARGO_BIN_EXE_vvorkflow-server")
         );
-        let event =
-            serde_json::json!({"hook_event_name":"SessionStart","session_id":uuid::Uuid::new_v4()});
+        let native = uuid::Uuid::new_v4();
+        let event = serde_json::json!({"hook_event_name":"SessionStart","session_id":native});
+        // A bare terminal must not impersonate even its only agent. Claude
+        // supplies the same session ID to the hook and the tool process.
         let script = format!(
-            "printf '%s' '{event}' | vv agent hook claude && vv agent whoami > me.tmp && mv me.tmp me.json\r"
+            "printf '%s' '{event}' | vv agent hook claude && ! vv agent whoami && CLAUDE_CODE_SESSION_ID={native} vv agent whoami > me.tmp && mv me.tmp me.json\r"
         );
         client
             .request(Request::WriteSession(WriteSession {
