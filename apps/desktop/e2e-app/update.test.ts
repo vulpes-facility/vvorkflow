@@ -168,18 +168,16 @@ test(
         () => session.findText('[role="tab"]', title),
         'the earlier terminal tab comes back',
       ).catch(async (cause: unknown) => {
-        const view = await session.run(`return {
-          title: document.title,
-          tabs: [...document.querySelectorAll('[role="tab"]')].map(tab => tab.textContent),
-          inputs: document.querySelectorAll('.xterm-screen').length,
-          text: document.body.innerText.slice(0, 600)
-        }`)
-        const port = process.env.VVORKFLOW_WEBVIEW2_PORT
-        const pages = (await (
-          await fetch(`http://127.0.0.1:${port}/json/list`)
-        ).json()) as { title: string }[]
+        const tabs = await session.run<string[]>(
+          `return [...document.querySelectorAll('[role="tab"]')].map(tab => tab.textContent).filter(Boolean)`,
+        )
+        const profiles = readdirSync(
+          join(process.env.LOCALAPPDATA!, 'vvorkflow'),
+        ).filter(
+          (name) => name.startsWith('primary-') && name.endsWith('.lock'),
+        )
         throw new Error(
-          `Expected tab ${JSON.stringify(title)}, got ${JSON.stringify(view)} in ${JSON.stringify(pages.map((page) => page.title))}`,
+          `Expected tab ${JSON.stringify(title)}, got ${JSON.stringify(tabs)}. Profiles: ${profiles.length}.`,
           { cause },
         )
       })
