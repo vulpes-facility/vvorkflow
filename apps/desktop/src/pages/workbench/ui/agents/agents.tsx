@@ -24,11 +24,11 @@ function pluginCommand({ command, installed, legacy }: Plugin) {
     case 'claude':
       return installed
         ? 'claude plugin uninstall ' + id + ' --keep-data'
-        : 'claude plugin install vvorkflow-mail --marketplace vulpes-facility/claude-plugins'
+        : 'claude plugin install vvorkflow-mail --marketplace vulpes-facility/agent-plugins'
     case 'codex':
       return installed
         ? 'codex plugin remove ' + id
-        : 'codex plugin marketplace add vulpes-facility/claude-plugins && codex plugin add vvorkflow-mail@vulpes'
+        : 'codex plugin marketplace add vulpes-facility/agent-plugins && codex plugin add vvorkflow-mail@vulpes'
     case 'agy':
       return installed
         ? 'agy plugin uninstall vvorkflow-mail'

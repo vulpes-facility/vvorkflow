@@ -239,7 +239,7 @@ test('one action per agent sends only its native command to a new terminal', asy
   await install.click()
   await uninstall.click()
   expect(await commands()).toEqual([
-    'claude plugin install vvorkflow-mail --marketplace vulpes-facility/claude-plugins',
+    'claude plugin install vvorkflow-mail --marketplace vulpes-facility/agent-plugins',
     'codex plugin remove vvorkflow-mail@vulpes',
   ])
   expect(await page.evaluate(() => window.startedProfiles ?? [])).toEqual([])
@@ -271,7 +271,7 @@ test('legacy uninstall and new installs stay with their respective agents', asyn
     .click()
   expect(await page.evaluate(() => window.terminalInput)).toEqual([
     'claude plugin uninstall vvorkflow-mail@vvorkflow --keep-data',
-    'codex plugin marketplace add vulpes-facility/claude-plugins && codex plugin add vvorkflow-mail@vulpes',
+    'codex plugin marketplace add vulpes-facility/agent-plugins && codex plugin add vvorkflow-mail@vulpes',
     'agy plugin install https://github.com/vulpes-facility/vvorkflow/tree/main/plugins/vvorkflow-mail',
   ])
   // The CLI changed its registration while the shell remained open.

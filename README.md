@@ -236,15 +236,15 @@ You do not need a separate skill installation.
 
 | Agent | Install | Uninstall |
 | --- | --- | --- |
-| Claude Code | `claude plugin install vvorkflow-mail --marketplace vulpes-facility/claude-plugins` | `claude plugin uninstall vvorkflow-mail@vulpes --keep-data` |
-| Codex | `codex plugin marketplace add vulpes-facility/claude-plugins && codex plugin add vvorkflow-mail@vulpes` | `codex plugin remove vvorkflow-mail@vulpes` |
+| Claude Code | `claude plugin install vvorkflow-mail --marketplace vulpes-facility/agent-plugins` | `claude plugin uninstall vvorkflow-mail@vulpes --keep-data` |
+| Codex | `codex plugin marketplace add vulpes-facility/agent-plugins && codex plugin add vvorkflow-mail@vulpes` | `codex plugin remove vvorkflow-mail@vulpes` |
 | Antigravity | `agy plugin install https://github.com/vulpes-facility/vvorkflow/tree/main/plugins/vvorkflow-mail` | `agy plugin uninstall vvorkflow-mail` |
 
 For each detected default command, **Uninstall** replaces **Install** when the agent registers the plugin.\
 Select **Refresh** in **Agents** to check the versions again.\
 Use the agent's own plugin manager for updates or custom commands.
 
-Claude Code and Codex use the [organization marketplace](https://github.com/vulpes-facility/claude-plugins).\
+Claude Code and Codex use the [organization marketplace](https://github.com/vulpes-facility/agent-plugins).\
 If the version has the label `@vvorkflow`, **Uninstall** targets that previous registration.\
 To switch sources, uninstall that copy, then select **Install**.\
 If both sources are present, keep one copy in the agent's plugin manager.
