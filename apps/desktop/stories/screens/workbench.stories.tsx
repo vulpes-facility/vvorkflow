@@ -389,6 +389,7 @@ export const Agents: Story = {
     })),
     workspace: { key: '/code/vvorkflow', save: fn() },
     agentHome: {
+      checkInstall: async () => {},
       list: async () => ({
         files: ['~/.claude/CLAUDE.md', '~/.codex/AGENTS.md'],
         plugins: [
@@ -451,6 +452,7 @@ export const AgentsPlugins: Story = {
   args: {
     ...AgentsUsage.args,
     agentHome: {
+      checkInstall: async () => {},
       list: async () => ({
         files: [],
         plugins: [
@@ -480,6 +482,18 @@ export const AgentsPlugins: Story = {
         ],
       }),
       read: async () => '',
+    },
+  },
+}
+export const AgentsIncompatible: Story = {
+  ...AgentsPlugins,
+  args: {
+    ...AgentsPlugins.args,
+    agentHome: {
+      ...AgentsPlugins.args!.agentHome!,
+      checkInstall: async () => {
+        throw new Error('Mail plugin requires engine 0.15.0 or later.')
+      },
     },
   },
 }

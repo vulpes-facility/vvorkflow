@@ -606,6 +606,7 @@ pub fn run() {
             list_engines,
             device_certificate,
             agent_home::agent_home,
+            agent_home::check_mail_plugin,
             agent_home::read_agent_instruction,
             access::local_access,
             access::pair_device,
