@@ -126,8 +126,10 @@ test.describe('WebKit', () => {
       ['key', 'ㅛ'],
       ['replace', '요'],
     ])
-    // The last syllable is still in the composition view, at the cursor.
-    await expect(page.locator('.composition-view.active')).toHaveText('요')
+    // xterm wraps the syllable in left-to-right marks only in the composition view.
+    await expect(page.locator('.composition-view.active')).toHaveText(
+      '\u200e요\u200e',
+    )
     expect(await sent(page)).toBe('안녕하세')
     await page.keyboard.press('Enter')
     await expect.poll(() => sent(page)).toBe('안녕하세요\r')
@@ -140,7 +142,9 @@ test.describe('WebKit', () => {
     // The text input of the browser: a trusted `beforeinput` and `input`, as
     // the IME gives for a new syllable.
     await page.keyboard.insertText('가')
-    await expect(page.locator('.composition-view.active')).toHaveText('가')
+    await expect(page.locator('.composition-view.active')).toHaveText(
+      '\u200e가\u200e',
+    )
     expect(await sent(page)).toBe('')
     await page.keyboard.insertText('나')
     await expect.poll(() => sent(page)).toBe('가')
