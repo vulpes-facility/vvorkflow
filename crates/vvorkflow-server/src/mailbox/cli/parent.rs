@@ -1,5 +1,5 @@
 //! Antigravity has a SessionStart hook but no SessionEnd event. Its hook
-//! uses exec so its parent is the agent, not an intermediate shell.
+//! passes the PID of the harness from the shell that runs SessionStart.
 #[cfg(target_os = "linux")]
 fn register(pid: i32) -> std::io::Result<std::os::fd::OwnedFd> {
     use std::os::fd::FromRawFd;

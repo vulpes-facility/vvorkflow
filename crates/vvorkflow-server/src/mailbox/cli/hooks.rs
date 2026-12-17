@@ -17,10 +17,15 @@ pub(super) fn identity(binding: Option<(Agent, Uuid)>) -> Result<(Agent, Uuid), 
     if let Some(binding) = binding {
         return Ok(binding);
     }
-    match (env_id("CLAUDE_CODE_SESSION_ID"), env_id("CODEX_THREAD_ID")) {
-        (Ok(id), Err(_)) => Ok((Agent::Claude, id)),
-        (Err(_), Ok(id)) => Ok((Agent::Codex, id)),
-        _ => Err("Use vv --session <claude|codex|agy> <conversation-uuid> <command>.".into()),
+    // A malformed selector is not absent. Never let one inherited value win
+    // just because the other harness supplied an unusable ID.
+    match (
+        std::env::var_os("CLAUDE_CODE_SESSION_ID"),
+        std::env::var_os("CODEX_THREAD_ID"),
+    ) {
+        (Some(_), None) => Ok((Agent::Claude, env_id("CLAUDE_CODE_SESSION_ID")?)),
+        (None, Some(_)) => Ok((Agent::Codex, env_id("CODEX_THREAD_ID")?)),
+        _ => Err(SESSION.into()),
     }
 }
 
@@ -33,26 +38,7 @@ pub(super) async fn call(
     } else {
         Vec::new()
     };
-    let (agent, native) = if binding.is_none()
-        && std::env::var_os("CODEX_THREAD_ID").is_none()
-        && std::env::var_os("CLAUDE_CODE_SESSION_ID").is_none()
-    {
-        let key = env_id("VVORKFLOW_MAILBOX_KEY").map_err(|_| SESSION)?;
-        let mut ws = request(
-            &Endpoint::of_user()?,
-            Request::Identify {
-                processes: processes.clone(),
-                key,
-            },
-        )
-        .await?;
-        let Response::Data(value) = read(&mut ws).await? else {
-            return Err(SESSION.into());
-        };
-        serde_json::from_value(value).map_err(error)?
-    } else {
-        identity(binding)?
-    };
+    let (agent, native) = identity(binding)?;
     let key = registration::key(agent, native)?;
     request(
         &Endpoint::of_user()?,
@@ -99,7 +85,7 @@ pub(super) fn register(
     cwd: Option<&str>,
     workspace: Option<&str>,
     terminal: Option<&str>,
-    hook: bool,
+    parent: u32,
 ) -> Result<Uuid, String> {
     let (agent, native) = identity(binding)?;
     let name = match agent {
@@ -118,7 +104,7 @@ pub(super) fn register(
     };
     // Only public routing data goes through argv, including on Windows.
     let encoded = URL_SAFE_NO_PAD.encode(serde_json::to_vec(&scope).map_err(error)?);
-    start(name, native, &encoded, hook)
+    start(name, native, &encoded, parent)
 }
 
 fn failure(line: &str) -> String {
@@ -134,14 +120,9 @@ mod windows;
 use windows::start;
 
 #[cfg(not(windows))]
-fn start(name: &str, native: Uuid, scope: &str, hook: bool) -> Result<Uuid, String> {
+fn start(name: &str, native: Uuid, scope: &str, parent: u32) -> Result<Uuid, String> {
     use std::process::Stdio;
 
-    #[cfg(unix)]
-    // SAFETY: getppid has no arguments or memory preconditions.
-    let parent = if hook { unsafe { libc::getppid() } } else { 0 };
-    #[cfg(not(unix))]
-    let parent = 0;
     let mut process = std::process::Command::new(std::env::current_exe().map_err(error)?);
     process
         .args([
@@ -294,7 +275,43 @@ fn event_json(reader: impl Read) -> Result<Option<Value>, String> {
     value.map(Some).map_err(error)
 }
 
-pub(super) async fn hook(name: &str) -> Result<(), String> {
+// Antigravity supplies the conversation on the hook, not necessarily in
+// the shell. Only qualify a direct vv invocation. Leave argument quoting,
+// approval decisions and unrelated shell commands to the host.
+fn agy_command(input: &Value, native: Uuid) -> Option<Value> {
+    let tool = &input["toolCall"];
+    if tool["name"] != "run_command" {
+        return None;
+    }
+    let line = tool["args"]["CommandLine"].as_str()?;
+    let command = line.trim_start();
+    let end = command.find([' ', '\t'])?;
+    let (program, args) = command.split_at(end);
+    if !matches!(program, "vv" | "vv.exe") {
+        return None;
+    }
+    let mut words = args.split_ascii_whitespace();
+    match words.next()? {
+        "--session" => {
+            if words.next() == Some("agy")
+                && words.next().and_then(|s| Uuid::parse_str(s).ok()) == Some(native)
+            {
+                return None;
+            }
+            return Some(
+                json!({"decision":"deny","reason":"Use vv directly in the current Antigravity conversation."}),
+            );
+        }
+        "agent" | "room" | "dm" | "inbox" | "ack" | "event" => {}
+        _ => return None,
+    }
+    let leading = &line[..line.len() - command.len()];
+    Some(
+        json!({"overwrite":{"CommandLine":format!("{leading}{program} --session agy {native}{args}")}}),
+    )
+}
+
+pub(super) async fn hook(name: &str, parent: Option<&str>) -> Result<(), String> {
     let agent = agent(name)?;
     let Some(input) = event_json(std::io::stdin().lock())? else {
         return Ok(());
@@ -314,17 +331,29 @@ pub(super) async fn hook(name: &str) -> Result<(), String> {
         .ok_or("No conversation ID.")?
         .parse::<Uuid>()
         .map_err(error)?;
+    if agent == Agent::Agy && event == "PreToolUse" {
+        if let Some(output) = agy_command(&input, native) {
+            println!("{output}");
+        }
+        return Ok(());
+    }
     if event.as_str() != Some("SessionStart") && registration::key(agent, native).is_err() {
         return Ok(());
     }
     match event.as_str() {
         Some("SessionStart") => {
+            // In sh the parent of the hook shell is the harness even if
+            // the shell forks instead of replacing itself. cmd.exe passes
+            // the literal $PPID, and the Windows owner watches the terminal.
+            let parent = parent
+                .and_then(|value| value.parse::<u32>().ok())
+                .unwrap_or(0);
             let id = match register(
                 Some((agent, native)),
                 input["cwd"].as_str(),
                 None,
                 None,
-                true,
+                parent,
             ) {
                 Ok(id) => id,
                 Err(reason)
@@ -337,7 +366,7 @@ pub(super) async fn hook(name: &str) -> Result<(), String> {
             };
             if agent == Agent::Agy {
                 let notice = format!(
-                    "Workspace mail ID {id}. {WAIT} If identity is ambiguous, prefix commands with vv --session agy {native}."
+                    "Workspace mail ID {id}. {WAIT} Use one direct vv command per run_command."
                 );
                 println!(
                     "{}",
@@ -345,7 +374,7 @@ pub(super) async fn hook(name: &str) -> Result<(), String> {
                 );
             } else {
                 let notice = format!(
-                    "Workspace mail ID {id}. Use the vvorkflow-mail skill and CLI for mail. If the shell lacks a unique identity, use vv --session {name} {native} before the command group. Do not poll. Reply only as authorized by the user, including ongoing coordination."
+                    "Workspace mail ID {id}. Use the vvorkflow-mail skill and CLI for mail. Do not poll. Send replies before vv ack."
                 );
                 println!(
                     "{}",

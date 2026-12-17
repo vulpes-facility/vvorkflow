@@ -100,9 +100,13 @@ impl Usage {
         };
         self.claude.send_if_modified(|last| {
             if last.as_ref().is_some_and(|prev| {
-                prev.windows == snapshot.windows
-                    && prev.details == snapshot.details
-                    && now().saturating_sub(prev.updated_at.unwrap_or_default()) < 60
+                // A new session can report its cost before it has limits. Keep
+                // the last complete report, including its original timestamp.
+                // Never combine balances and costs from different sessions.
+                (!prev.windows.is_empty() && snapshot.windows.is_empty())
+                    || (prev.windows == snapshot.windows
+                        && prev.details == snapshot.details
+                        && now().saturating_sub(prev.updated_at.unwrap_or_default()) < 60)
             }) {
                 return false;
             }

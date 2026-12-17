@@ -5638,6 +5638,7 @@ dependencies = [
  "libc",
  "notify",
  "rcgen",
+ "ring",
  "semver",
  "serde",
  "serde_json",

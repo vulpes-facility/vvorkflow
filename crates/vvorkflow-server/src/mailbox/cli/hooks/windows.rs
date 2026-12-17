@@ -14,7 +14,7 @@ use windows_sys::Win32::System::Threading::{
     STARTF_USESTDHANDLES, STARTUPINFOEXW, TerminateProcess, UpdateProcThreadAttribute,
 };
 
-pub(super) fn start(name: &str, native: Uuid, scope: &str, _hook: bool) -> Result<Uuid, String> {
+pub(super) fn start(name: &str, native: Uuid, scope: &str, _parent: u32) -> Result<Uuid, String> {
     let (reply, owner) = spawn(name, native, scope).map_err(error)?;
     let mut line = String::new();
     if BufReader::new(reply)

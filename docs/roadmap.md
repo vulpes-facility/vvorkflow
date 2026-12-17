@@ -45,7 +45,7 @@ Use a new workspace terminal to start a run on the updated engine.
   Verify that a changed skill invalidates the build cache and requires a version change for each agent.\
   Check registration, notices during long tasks, acknowledgment and cleanup for each supported host.
 
-The [public catalog](https://github.com/vulpes-facility/claude-plugins/blob/main/.claude-plugin/marketplace.json) points to the plugin on `main`.\
+The [public catalog](https://github.com/vulpes-facility/agent-plugins/blob/main/.claude-plugin/marketplace.json) points to the plugin on `main`.\
 Tests in separate macOS and Windows profiles covered a new installation and an upgrade for all three agents.\
 Each profile had one active copy after the upgrade.\
 On both systems, updating the Codex mail plugin left the other installed plugin and its files unchanged.

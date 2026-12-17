@@ -17,7 +17,11 @@ const story =
 
 async function openTerminal(page: Page) {
   await page.goto(story)
-  await page.locator('.xterm-rows').filter({ visible: true }).first().waitFor()
+  await page
+    .locator('.xterm-screen')
+    .filter({ visible: true })
+    .first()
+    .waitFor()
   const input = page.getByRole('textbox', { name: 'Terminal input' })
   await input.focus()
   return input

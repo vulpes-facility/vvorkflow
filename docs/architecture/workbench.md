@@ -101,7 +101,10 @@ The user can refresh one report or all paths and reports at any time.
 - Antigravity uses [`agy usage --json`](https://antigravity.google/docs/cli/commands/usage/).\
   The adapter MUST ignore the token counts of the usage command.
 - The optional [Claude Code adapter](../../README.md#account-usage) sends only numerical status fields from an authenticated workspace terminal on this engine.\
-  The most recent report supplies the session totals.\
+  This adapter also works with a custom start command because the engine only reads the report.\
+  The most recent report with limits supplies the balance and session totals.\
+  Until the first such report, the view can show the latest session totals alone.\
+  Later reports without limits MUST NOT erase a balance or change its timestamp.\
   An `agent.usageChanged` event refreshes the cached Claude report even when the user has closed the view.\
   The stream carries only the agent name.
 
@@ -130,7 +133,10 @@ The tab has no worktree and MUST stay out of saved workspace state.\
 The app MUST resolve the label against the current inventory and MUST NOT grant workspace access to the home folder.\
 Neither operation is available on the remote protocol.
 
-Each agent, its usage details and **Mail plugin** start expanded.\
+Each agent and **Mail plugin** start expanded.\
+A meter shows the percentage left for each period.\
+The refresh button sits beside the start button and spins during the request unless the user prefers reduced motion.\
+Usage details start collapsed and show reset times, the report source, token counts, cost and setup instructions when available.\
 The app keeps only their open or closed state in local webview storage.
 
 **Mail plugin** shows each agent's registration and version.\
@@ -151,7 +157,10 @@ Closing the terminal or refreshing **Agents** also updates the inventory.
 
 1. **Mail** in the activity bar and **Show Mail** in the command palette open a read-only view.\
    The view shows runs in all local workspaces and the runs advertised by direct peers.\
-   Selecting a room filters the roster and message list without changing membership.\
+   The **Rooms** section stays visible when there are no rooms.\
+   Each row shows the room ID and a one-line description with an ellipsis if it overflows.\
+   Expanding a room shows the full description and its members, and filters the messages without changing membership.\
+   Collapsing the room restores the full roster and message list.\
    Selecting a run filters the messages by its public ID.\
    The view MUST show message bodies as plain text and MUST NOT acknowledge messages.
 2. The workbench uses `mail.read` with the workspace key on the app connection.\

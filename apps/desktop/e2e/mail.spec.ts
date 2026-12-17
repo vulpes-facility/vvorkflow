@@ -87,6 +87,41 @@ test('Mail updates the roster and shows new mail as plain text', async ({
   await expect(messages.getByText(/All 18 checks/)).toBeVisible()
 })
 
+test('Rooms keeps a two-line preview and expands the description with members', async ({
+  page,
+}) => {
+  const rooms = page.getByRole('region', { name: 'Rooms' })
+  const win = rooms.getByRole('button', { name: /win-tests/ })
+  const description = win.getByText(/Windows installer checks/)
+  await expect(description).toBeVisible()
+  await expect(description).toHaveCSS('text-overflow', 'ellipsis')
+  expect(
+    await description.evaluate((el) => el.scrollWidth > el.clientWidth),
+  ).toBe(true)
+  await expect(rooms.getByText('No description')).toBeVisible()
+  await win.press('Enter')
+  await expect(win).toHaveAttribute('aria-expanded', 'true')
+  await expect(description).toHaveText(/before and after the update\.$/)
+  expect(
+    await description.evaluate(
+      (el) =>
+        el.scrollWidth <= el.clientWidth &&
+        el.clientHeight > parseFloat(getComputedStyle(el).lineHeight),
+    ),
+  ).toBe(true)
+  const members = rooms.getByRole('region', { name: 'Registered agents' })
+  await expect(members.getByRole('button')).toHaveCount(2)
+  await expect(members.getByText('Studio-PC / desktop-tests')).toBeVisible()
+  await expect(members.getByText('MacBook-Pro / vvorkflow')).toBeVisible()
+  await expect(members.getByText('Claude Code')).toHaveCount(0)
+  await win.press('Space')
+  await expect(win).toHaveAttribute('aria-expanded', 'false')
+  await expect(members).toHaveCount(0)
+  await expect(
+    page.getByRole('region', { name: 'Registered agents' }).getByRole('button'),
+  ).toHaveCount(3)
+})
+
 test('Mail filters the roster and deliveries by room without joining', async ({
   page,
 }) => {
@@ -107,4 +142,8 @@ test('Mail filters the roster and deliveries by room without joining', async ({
   await expect(messages.getByText('Broadcast')).toBeVisible()
   await page.evaluate(() => window.dispatchEvent(new Event('sample-mail')))
   await expect(messages.getByRole('listitem')).toHaveCount(4)
+  await expect(rooms.getByRole('heading', { name: 'Rooms 0' })).toBeVisible()
+  await expect(rooms.getByText('No rooms')).toBeVisible()
+  await expect(rooms.getByRole('button')).toHaveCount(0)
+  await expect(agents).toHaveCount(2)
 })

@@ -29,12 +29,13 @@ export function sampleMail(): MailSource {
     rooms: [
       {
         id: 'win-tests',
-        description: 'Windows installer checks',
+        description:
+          'Windows installer checks with an active terminal before and after the update.',
         members: [codex.id, windows.id],
       },
       {
         id: 'release',
-        description: 'Release review',
+        description: '',
         members: [codex.id, claude.id],
       },
     ],

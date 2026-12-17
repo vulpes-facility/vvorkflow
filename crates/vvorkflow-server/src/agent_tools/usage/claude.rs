@@ -3,7 +3,7 @@
 use super::*;
 use serde::{Deserialize, Serialize};
 
-#[derive(Debug, Default, Deserialize, Serialize)]
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
 #[serde(default)]
 pub(crate) struct ClaudeReport {
     rate_limits: Option<Limits>,
@@ -11,7 +11,7 @@ pub(crate) struct ClaudeReport {
     cost: Option<Cost>,
 }
 
-#[derive(Debug, Default, Deserialize, Serialize)]
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
 #[serde(default)]
 struct Limits {
     five_hour: Option<Limit>,
@@ -19,19 +19,19 @@ struct Limits {
     spend_limit: Option<Limit>,
 }
 
-#[derive(Debug, Deserialize, Serialize)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
 struct Limit {
     used_percentage: Option<f64>,
     resets_at: Option<u64>,
 }
 
-#[derive(Debug, Deserialize, Serialize)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
 struct Context {
     total_input_tokens: Option<u64>,
     total_output_tokens: Option<u64>,
 }
 
-#[derive(Debug, Deserialize, Serialize)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
 struct Cost {
     total_cost_usd: Option<f64>,
 }
@@ -122,6 +122,39 @@ mod tests {
             result.details.unwrap().session_cost_micros_usd,
             Some(42_100)
         );
+    }
+
+    #[tokio::test]
+    async fn a_new_session_without_limits_does_not_reset_another_sessions_balance() {
+        let usage = Usage::default();
+        let partial = || {
+            serde_json::from_value::<ClaudeReport>(json!({
+                "cost":{"total_cost_usd":0},
+                "context_window":{"total_input_tokens":0}
+            }))
+            .unwrap()
+        };
+        let full = |used| {
+            serde_json::from_value::<ClaudeReport>(json!({
+                "rate_limits":{"five_hour":{"used_percentage":used}},
+                "cost":{"total_cost_usd":1}
+            }))
+            .unwrap()
+        };
+        usage.report(partial());
+        assert!(usage.read(Agent::Claude).await.windows.is_empty());
+        usage.report(full(75));
+        usage
+            .claude
+            .send_modify(|last| last.as_mut().unwrap().updated_at = Some(123));
+        let rx = usage.updates();
+        let before = usage.read(Agent::Claude).await;
+        usage.report(partial());
+        assert!(!rx.has_changed().unwrap());
+        assert_eq!(usage.read(Agent::Claude).await, before);
+        usage.report(full(100));
+        assert!(rx.has_changed().unwrap());
+        assert_eq!(usage.read(Agent::Claude).await.windows[0].remaining_bps, 0);
     }
 
     #[test]

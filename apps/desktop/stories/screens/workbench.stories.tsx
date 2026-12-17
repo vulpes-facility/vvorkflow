@@ -622,6 +622,7 @@ export const Terminal: Story = {
 
 /** A terminal on a session that changes its size late, as the engine does. */
 export const TerminalSizes: Story = {
+  render: TerminalScreenReader.render,
   args: { repositories, expandedPaths, terminals: [lateSizeTerminal] },
 }
 

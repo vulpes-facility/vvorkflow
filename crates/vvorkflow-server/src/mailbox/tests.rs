@@ -898,8 +898,10 @@ fn ambiguous_prefixes_cannot_send_reply_or_remove_pending_items() {
     let two = Uuid::parse_str("abcd2000-0000-4000-8000-000000000002").unwrap();
     {
         let mut members = mail.members();
-        let left = members.remove(&a).unwrap();
-        let right = members.remove(&b).unwrap();
+        let mut left = members.remove(&a).unwrap();
+        left.address = one;
+        let mut right = members.remove(&b).unwrap();
+        right.address = two;
         members.insert(one, left);
         members.insert(two, right);
     }

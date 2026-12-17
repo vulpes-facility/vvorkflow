@@ -1,14 +1,7 @@
-import { useQuery } from '@tanstack/react-query'
-import { RefreshCw, RotateCcw } from 'lucide-react'
-import { IconButton } from '@/shared/ui'
+import { Meter } from '@base-ui/react/meter'
+import type { UseQueryResult } from '@tanstack/react-query'
 import { AgentDetails } from './agent-details'
-import {
-  staleAt,
-  usageFreshFor,
-  type AgentUsage,
-  type UsageAgent,
-  type UsageSource,
-} from '../../model/agent-usage'
+import { staleAt, type AgentUsage } from '../../model/agent-usage'
 
 const percent = new Intl.NumberFormat(undefined, {
   style: 'percent',
@@ -28,27 +21,16 @@ const date = new Intl.DateTimeFormat(undefined, {
 const clock = new Intl.DateTimeFormat(undefined, { timeStyle: 'short' })
 
 interface Props {
-  source: UsageSource
-  engine: string
+  query: UseQueryResult<AgentUsage>
   name: string
-  agent: UsageAgent
+  agent: string
   label: string
 }
 
-export function AgentAllowance({ source, engine, name, agent, label }: Props) {
-  const query = useQuery({
-    queryKey: ['agent-usage', engine, agent],
-    queryFn: async () => {
-      const report = await source.read(agent)
-      if (report.agent !== agent) throw new Error('Unexpected provider')
-      return report
-    },
-    staleTime: ({ state }) => usageFreshFor(state.data, state.dataUpdatedAt),
-    // At most three reports for the engine in this window. Keep them off disk.
-    gcTime: Infinity,
-    retry: false,
-  })
+export function AgentAllowance({ query, name, agent, label }: Props) {
   const report = query.data
+  const waiting =
+    agent === 'claude' && !!report?.updatedAt && !report.windows.length
   const expires = report && staleAt(report)
   const stale = query.isError || query.isStale
   return (
@@ -61,65 +43,74 @@ export function AgentAllowance({ source, engine, name, agent, label }: Props) {
         <span className="text-muted-foreground">Checking usage…</span>
       ) : (
         <>
-          {report?.windows.map((window, index) => (
-            <div key={index} className="grid gap-0.5">
-              {window.group &&
-                window.group !== report.windows[index - 1]?.group && (
-                  <span className="mt-1 font-medium wrap-anywhere">
-                    {window.group}
-                  </span>
-                )}
-              <div className="flex flex-wrap items-center justify-between gap-x-2">
-                <span className="flex flex-wrap gap-x-1.5">
-                  <span className="text-muted-foreground">{window.period}</span>
-                  <span className="font-medium">
-                    {percent.format(window.remainingBps / 10_000)} left
-                  </span>
-                </span>
-                {window.resetsAt && (
-                  <time
-                    className="inline-flex items-center gap-1 text-muted-foreground"
-                    dateTime={new Date(window.resetsAt * 1000).toISOString()}
-                    title={
-                      'Local reset time ' + date.format(window.resetsAt * 1000)
-                    }
-                  >
-                    <RotateCcw aria-hidden className="size-3" />
-                    <span className="sr-only">Resets </span>
-                    {date.format(window.resetsAt * 1000)}
-                  </time>
-                )}
-              </div>
+          {!!report?.windows.length && (
+            <div className="grid min-w-0 grid-cols-[fit-content(30%)_minmax(0,1fr)_auto] items-center gap-x-2 gap-y-1">
+              {report.windows.map(({ group, period, remainingBps }, index) => {
+                const remaining =
+                  percent.format(remainingBps / 10_000) + ' left'
+                return (
+                  <div key={index} className="contents">
+                    {group && group !== report.windows[index - 1]?.group && (
+                      <span className="col-span-full mt-1 font-medium wrap-anywhere">
+                        {group}
+                      </span>
+                    )}
+                    <span className="wrap-anywhere text-muted-foreground">
+                      {period}
+                    </span>
+                    <Meter.Root
+                      value={remainingBps / 100}
+                      aria-label={[group, period].filter(Boolean).join(' ')}
+                      aria-valuetext={remaining}
+                    >
+                      <Meter.Track className="h-1.5 overflow-hidden rounded-full bg-border">
+                        <Meter.Indicator className="rounded-full bg-chart-1" />
+                      </Meter.Track>
+                    </Meter.Root>
+                    <span className="text-right font-medium">{remaining}</span>
+                  </div>
+                )
+              })}
             </div>
-          ))}
+          )}
           <AgentDetails
-            section={agent + '-usage'}
+            section={agent + '-usage-details'}
+            defaultOpen={false}
             className="text-muted-foreground"
             label={
-              query.isFetching ? (
-                'Refreshing…'
-              ) : stale && report?.updatedAt ? (
+              stale && report?.updatedAt ? (
                 <span className="font-medium text-foreground">
                   Stale as of {clock.format(report.updatedAt * 1000)}
                 </span>
+              ) : waiting ? (
+                'Waiting for limits'
               ) : !report?.windows.length ? (
                 'Usage unavailable'
-              ) : report.updatedAt ? (
-                'Updated ' + clock.format(report.updatedAt * 1000)
               ) : (
                 'Usage details'
               )
             }
-            actions={
-              <IconButton
-                icon={RefreshCw}
-                label={'Refresh ' + label + ' usage'}
-                disabled={query.isFetching}
-                onClick={() => void query.refetch({ cancelRefetch: false })}
-              />
-            }
           >
             <div className="grid gap-1 pb-1 wrap-anywhere">
+              {report?.windows.map(({ group, period, resetsAt }, index) =>
+                resetsAt ? (
+                  <div
+                    key={index}
+                    className="flex flex-wrap justify-between gap-x-2"
+                  >
+                    <span>
+                      {group && group + ' · '}
+                      {period} resets
+                    </span>
+                    <time
+                      className="text-foreground"
+                      dateTime={new Date(resetsAt * 1000).toISOString()}
+                    >
+                      {date.format(resetsAt * 1000)}
+                    </time>
+                  </div>
+                ) : null,
+              )}
               <span>
                 {agent === 'claude'
                   ? 'Last reporting Claude Code session'
@@ -136,7 +127,13 @@ export function AgentAllowance({ source, engine, name, agent, label }: Props) {
               )}
               {report?.details && <UsageDetails details={report.details} />}
               {!report?.windows.length &&
-                (agent === 'claude' ? (
+                (waiting ? (
+                  <span>
+                    Claude Code is connected. Limits depend on your plan and the
+                    first API response. Use <code>/usage</code> in Claude Code
+                    to check your plan directly.
+                  </span>
+                ) : agent === 'claude' ? (
                   <ClaudeSetup />
                 ) : (
                   <span>
@@ -183,12 +180,10 @@ function ClaudeSetup() {
   return (
     <>
       <span>
-        Claude Code reports limits through its status line. In a workspace
-        terminal, use this command in your status line setup.
+        Claude Code reports limits after the first API response. Add this
+        command to your workspace status line setup.
       </span>
-      <code className="text-foreground select-text">
-        "$VVORKFLOW_CLI" usage claude
-      </code>
+      <code className="text-foreground select-text">vv usage claude</code>
       <span>
         For an existing script, pipe the status input through this command with{' '}
         <code>--passthrough</code> first. Your settings stay unchanged.

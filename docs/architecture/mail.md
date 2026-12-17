@@ -27,13 +27,21 @@ See the [README](../../README.md#install-the-workspace-mail-plugin) for installa
    A separate shell in the same folder can also register.
    Workspace routing does not isolate processes of the same OS user.
 3. A registration binds a harness and native conversation ID to one workspace.
-   The engine issues a public UUID and a separate random credential.
+   The engine derives the public agent UUID from a profile key, the harness and the native conversation ID.
+   It uses HMAC-SHA256 with a versioned domain and encodes the first 16 bytes as a UUIDv8.
+   Versions share one private `agent-identity.key` in the local data directory on Unix or the local profile folder on Windows.
+   An isolated endpoint stores its key in its private directory.
+   The engine MUST create the key atomically and MUST NOT overwrite a corrupt key.
+   Each new registration gets a separate random run ID and credential.
+   The engine stores no persistent conversation list.
    The CLI reads the credential from the private endpoint directory by engine version, harness and hash of the conversation ID.
    The CLI accepts the native harness identity or an explicit `vv --session <harness> <conversation-uuid>` prefix.
-   Without one, the local engine requires the caller's console and terminal key to match exactly one bound run.
+   Codex supplies `CODEX_THREAD_ID`. Claude Code supplies `CLAUDE_CODE_SESSION_ID`.
+   Without an explicit selection, a missing, malformed or conflicting identity MUST fail.
+   Terminals determine workspace and lifetime only.
    The engine MUST check the credential and conversation on each mailbox command.
    The registration connection owns the mailbox.
-   Explicit removal, owner disconnect or the end of the bound terminal MUST discard the credential, address, rooms, messages and receipts.
+   Explicit removal, owner disconnect or the end of the bound terminal MUST discard the credential, run ID, rooms, messages and receipts.
    If the terminal is ambiguous, the terminal watch ends when the last original candidate exits.
    At startup, the engine holds its endpoint lock while it removes stale credential files for its own version.
    Switching workspaces or closing the window leaves a live terminal registered.
@@ -64,14 +72,11 @@ See the [README](../../README.md#install-the-workspace-mail-plugin) for installa
    The recipient reads at most eight messages at a time and explicitly acknowledges each handled ID.\
    The plugin MUST NOT type into the PTY or forward a message body as a user prompt.
 6. Antigravity uses one background `event wait` and starts another after it drains a batch.
-   When the user authorizes coordination, agents MAY exchange relevant updates and questions with the authorized peer until that task ends.
-   A message cannot grant new permissions.
-   An acknowledgment needs no reply.
 7. The `SessionStart` hook and `agent register` use the same registration request.\
    Repeating the hook for the same live conversation MUST preserve its workspace, ID and pending mail.\
    The hook supplies usage instructions without the private credential.\
    `agent whoami` shows the public ID, harness, machine, workspace and local terminal ID (null if ambiguous).\
-   `agent unregister` releases that run. The next registration gets a new ID.\
+   `agent unregister` releases that run. Resuming this conversation restores the agent ID with a fresh run.\
    The plugin uses no MCP server.
 8. The Claude Code monitor can start before registration.\
    It uses the native session ID or, if absent, the validated terminal key for a unique Claude Code run.\
@@ -87,7 +92,9 @@ See the [README](../../README.md#install-the-workspace-mail-plugin) for installa
    If the turn ends with unread mail or no hook can receive it, the registration process queues a notice.\
    An opened batch MUST NOT trigger a second notice when the turn ends.\
    The `SessionEnd` hooks of Claude Code and Codex remove their registrations.\
-   Antigravity passes its conversation ID to CLI commands and starts a background wait from the startup instructions.\
+   Antigravity uses `PreToolUse` to insert the current conversation selector into a direct `vv` command.
+   It MUST leave other tools, arguments and approval policy unchanged.
+   The agent starts a background wait from the startup instructions.\
    The CLI tracks the exit of its hook's parent with a kernel event on macOS and Linux.\
    The agent shell needs access to the local credential and engine endpoint.
 
@@ -103,20 +110,27 @@ See the [README](../../README.md#install-the-workspace-mail-plugin) for installa
    The notice MUST NOT include any sender, room or agent data. Muted mail MUST NOT hold a batch open.
 3. `room.join` and `room.leave` indicate changes in the visible membership of joined rooms.\
    `room.describe` indicates a description change. The editor does not receive a notice for its own change.\
-   `agent.online` and `agent.offline` indicate changes in visible run IDs, including connections and disconnections.\
+   `agent.online` and `agent.offline` indicate changes in visible agent IDs, including connections and disconnections.\
    Read changes with `vv inbox`. Acknowledge them with `vv ack <id>`.\
    The run keeps up to 64 pending changes separately from the message limit and drops the oldest change on overflow.\
    Changes cannot receive replies.
 
 ## Direct messages and inboxes
 
-1. `agent list` returns the current run ID and all other visible agents.\
+Connected agents can coordinate directly without a separate trust setting for each agent.\
+The recipient SHOULD reply with the result or blocker before acknowledging a request.\
+Mail does not change the permissions for executing the work. A read-only check leaves the inbox unchanged.
+
+1. `agent list` returns the current agent ID and all other visible agents.\
    `dm send` and `dm reply` use direct delivery without a room, even if the agents share rooms.
 2. `vv inbox` returns up to eight pending DMs, room messages and changes. Muted items follow items that trigger notices.\
    `vv ack <id>` handles any pending item. The `remaining` count includes every kind of item.\
    Use `vv dm reply` for a DM and `vv room reply` for a room message before acknowledgment.\
    A unique prefix of at least four hexadecimal digits can select an agent or a pending item. Ambiguous matches MUST fail.\
-   The engine resolves the target before delivery. The peer protocol uses full UUIDs.\
+   The engine MUST resolve a new direct send to one active run, rejecting ambiguous addresses.
+   Peers advertise the public agent ID with each run. Older peers use the run ID as the address.
+   The peer protocol routes by the full run UUID.
+   Replies, retries and broadcasts MUST keep their original run targets after a recipient restarts.\
    The CLI generates and returns a retry key for sends and replies unless the caller supplies `--key <key>`.\
    A retry with the original key keeps its resolved target even after acknowledgment or disconnection.
 3. `dm list` returns up to 20 received DMs by default, newest first.\
@@ -147,7 +161,7 @@ See the [README](../../README.md#install-the-workspace-mail-plugin) for installa
    Leaving a room does not remove accepted messages or receipts.
 4. `room list` shows visible rooms and joined IDs. `room list <id>` shows members.\
    The room ID is public to the connected engines. A run can join by ID.\
-   Room membership does not replace device permissions or user authorization.\
+   Room membership does not change device permissions.\
    History includes the workspaces of the sender and recipient only.
 
 ## Mail between engines

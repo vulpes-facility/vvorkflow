@@ -4,6 +4,7 @@
 mod activity;
 mod cli;
 mod codex;
+mod identity;
 mod ids;
 pub(crate) mod peers;
 mod registration;
@@ -58,10 +59,6 @@ enum Request {
         event: codex::Event,
     },
     Monitor(ClaudeMonitor),
-    Identify {
-        processes: Vec<u32>,
-        key: Uuid,
-    },
     Plugin {
         processes: Vec<u32>,
         agent: Agent,
@@ -139,6 +136,10 @@ struct Letter {
     // Only the receiving run decides whether to announce this delivery.
     #[serde(skip)]
     muted: bool,
+    // On the wire from is the run. In a local inbox from is the stable
+    // address, with the original run retained only for replies.
+    #[serde(skip)]
+    sender_run: Option<Uuid>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     room: Option<String>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -191,6 +192,7 @@ impl Signal {
 }
 
 struct Member {
+    address: Uuid,
     rooms: rooms::Rooms,
     subscriptions: subscriptions::Subscriptions,
     changes: VecDeque<subscriptions::Change>,
@@ -260,10 +262,12 @@ impl Member {
         Ok(json!({"messages":page, "next_cursor":next}))
     }
 
-    fn enqueue(&mut self, mut letter: Letter) -> Result<(), &'static str> {
+    fn enqueue(&mut self, mut letter: Letter, address: Uuid) -> Result<(), &'static str> {
         if self.pending.len() >= MAX_PENDING {
             return Err("The inbox is full.");
         }
+        letter.sender_run = Some(letter.from);
+        letter.from = address;
         if letter.room.is_none() {
             if self.history.len() == MAX_HISTORY {
                 self.history.pop_back();
@@ -313,7 +317,7 @@ impl Mail {
         workspace: String,
         agent: Agent,
         binding: (Uuid, Uuid),
-        local: Option<(&crate::Endpoint, registration::Workspace)>,
+        local: Option<(&crate::Endpoint, registration::Workspace, Uuid)>,
         monitor_key: Option<Uuid>,
     ) -> Result<(Uuid, Option<watch::Receiver<Signal>>), &'static str> {
         let mut members = self.members();
@@ -324,17 +328,18 @@ impl Mail {
             if member.workspace != workspace {
                 return Err("This conversation is already registered in another workspace.");
             }
-            if let (Some(origin), Some((_, target))) = (&mut member.origin, &local) {
+            if let (Some(origin), Some((_, target, _))) = (&mut member.origin, &local) {
                 origin.narrow(target)?;
             }
             return Ok((id, None));
         }
         let credential = local
             .as_ref()
-            .map(|(ep, _)| registration::issue(ep, agent, binding.1, binding.0))
+            .map(|(ep, _, _)| registration::issue(ep, agent, binding.1, binding.0))
             .transpose()
             .map_err(|_| "Cannot keep the local mail credential.")?;
         let id = Uuid::new_v4();
+        let address = local.as_ref().map_or(id, |(_, _, address)| *address);
         let thread = (agent == Agent::Codex).then_some(binding.1);
         let (signal, rx) = watch::channel(Signal {
             thread,
@@ -343,6 +348,7 @@ impl Mail {
         members.insert(
             id,
             Member {
+                address,
                 rooms: Default::default(),
                 subscriptions: Default::default(),
                 changes: VecDeque::new(),
@@ -351,7 +357,7 @@ impl Mail {
                 workspace,
                 binding,
                 _credential: credential,
-                origin: local.map(|(_, origin)| origin),
+                origin: local.map(|(_, origin, _)| origin),
                 monitor_key,
                 pending: VecDeque::new(),
                 history: VecDeque::new(),
@@ -432,15 +438,16 @@ impl Mail {
             self.unregister(&mut members, id);
             return Ok(Answer::Once(Value::Null));
         };
+        let address = member.address;
         let value = match command {
             Command::Whoami => {
-                json!({"id":id,"agent":agent,"workspace":activity::label(&member.workspace),
+                json!({"id":address,"agent":agent,"workspace":activity::label(&member.workspace),
                     "machine":self.peers.machine, "terminal":member.origin.as_ref().and_then(|o| o.terminal())})
             }
             Command::History { cursor, limit } => member.history(cursor, limit)?,
             Command::Rooms(None) => {
                 let joined = member.rooms.keys().collect::<Vec<_>>();
-                json!({"self":id,"joined":joined,"rooms":self.directory(&members)})
+                json!({"self":address,"joined":joined,"rooms":self.directory(&members)})
             }
             Command::List | Command::Rooms(Some(_)) => {
                 let room = if let Command::Rooms(Some(name)) = command {
@@ -457,17 +464,17 @@ impl Mail {
                 let mut peers: Vec<_> = members
                     .iter()
                     .filter(|(other, _)| room.is_some() || **other != id)
-                    .map(|(id, m)| {
-                        json!({"id":id,"agent":m.agent,
+                    .map(|(_, m)| {
+                        json!({"id":m.address,"agent":m.agent,
                         "workspace":activity::label(&m.workspace),"machine":self.peers.machine})
                     })
                     .collect();
                 self.peers.list(&mut peers);
                 if let Some(room) = room {
                     peers.retain(|peer| room.members.iter().any(|run| peer["id"] == *run));
-                    json!({"self":id,"room":room.id,"description":room.description,"members":peers})
+                    json!({"self":address,"room":room.id,"description":room.description,"members":peers})
                 } else {
-                    json!({"self":id,"peers":peers})
+                    json!({"self":address,"peers":peers})
                 }
             }
             Command::Join { room, description } => {
@@ -586,7 +593,10 @@ impl Mail {
                 return Err("This run has reached its message limit.");
             }
             let (to, room) = match target {
-                Target::Agent(to) => (to, broadcast.map(str::to_owned)),
+                Target::Agent(to) => match broadcast {
+                    Some(name) => (to, Some(name.to_owned())),
+                    None => (self.destination(members, to)?, None),
+                },
                 Target::Reply(parent) | Target::RoomReply(parent) => {
                     let original = member
                         .pending
@@ -596,7 +606,10 @@ impl Mail {
                     if original.room.is_some() != matches!(target, Target::RoomReply(_)) {
                         return Err("Use the reply command for the original inbox.");
                     }
-                    (original.from, original.room.clone())
+                    (
+                        original.sender_run.ok_or("Unknown sender run.")?,
+                        original.room.clone(),
+                    )
                 }
             };
             (Uuid::new_v4(), to, None, room)
@@ -615,6 +628,7 @@ impl Mail {
         }
         let letter = Letter {
             muted: false,
+            sender_run: None,
             room: room.clone(),
             broadcast: broadcast.is_some(),
             id: message,
@@ -629,7 +643,8 @@ impl Mail {
             digest,
             pending: None,
         };
-        let sender = activity::local(id, member);
+        let address = member.address;
+        let sender = activity::local(member);
         let workspace = member.workspace.clone();
         if !members.contains_key(&to) {
             let (link, rx) = self.peers.forward(to, &key, letter, previous)?;
@@ -641,12 +656,12 @@ impl Mail {
             .get_mut(&to)
             .filter(|_| previous.is_none() && id != to)
             .ok_or("No such peer or cannot send to yourself.")?;
-        recipient.enqueue(letter.clone())?;
+        recipient.enqueue(letter.clone(), address)?;
         self.activity.record(
             &workspace,
             Some(&recipient.workspace),
             sender,
-            activity::local(to, recipient),
+            activity::local(recipient),
             &letter,
         );
         members.get_mut(&id).unwrap().sent.insert(key, receipt);
@@ -792,7 +807,6 @@ pub(crate) async fn serve<S: AsyncRead + AsyncWrite + Unpin>(
             turn,
             event,
         } => Ok(shared.mail.codex(key, native, turn, event)),
-        Request::Identify { processes, key } => shared.mail.identify(&processes, key),
         Request::Monitor(monitor) => tokio::select! {
             _=ws.next()=>return,
             result=timeout(Duration::from_secs(30),shared.mail.monitor(monitor))=>result.unwrap_or(Err("Claude Code did not register.")),
