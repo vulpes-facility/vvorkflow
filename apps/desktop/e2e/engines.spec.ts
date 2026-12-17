@@ -6,8 +6,6 @@ import { expect, test, type Page } from '@playwright/test'
 declare global {
   interface Window {
     pickedEngine?: string | null
-    beforeEngineChange?: () => Promise<void>
-    refuseChange?: () => void
   }
 }
 
@@ -342,6 +340,9 @@ test('turning off remote connections hides both directions and keeps the saved d
 
 for (const [trigger, action] of [
   ['Switch to Build box', 'Switch window'],
+  ['Remove Build box', 'Remove engine'],
+  ['Remove 100.64.0.8', 'Forget device'],
+  ['Remote connections', 'Turn on'],
   ['Edit address', 'Save address'],
   ['Manage permissions', 'Save permissions'],
 ]) {
@@ -349,22 +350,38 @@ for (const [trigger, action] of [
     page,
   }) => {
     const { connections } = await openEngines(page)
-    if (trigger === 'Manage permissions') {
+    if (action === 'Save permissions' || action === 'Forget device') {
       await connections.getByRole('button', { name: 'Allow pairing' }).click()
       await connections.getByRole('button', { name: 'Codes match' }).click()
     }
-    const opener = connections.getByRole('button', { name: trigger })
+    const opener = connections.getByRole(
+      action === 'Turn on' ? 'switch' : 'button',
+      { name: trigger },
+    )
+    if (action === 'Turn on') {
+      await opener.click()
+      await expect(opener).not.toBeChecked()
+    }
+    const removed =
+      action === 'Remove engine' || action === 'Forget device'
+        ? page
+            .getByRole('listitem', { includeHidden: true })
+            .filter({ hasText: trigger.slice('Remove '.length) })
+        : undefined
     await opener.click()
     const dialog = page.getByRole('dialog')
     if (trigger === 'Edit address')
       await dialog.getByRole('combobox').selectOption('192.168.1.2:7879')
     if (trigger === 'Manage permissions')
       await dialog.getByLabel('Read files').check()
-    await page.evaluate(() => {
-      window.beforeEngineChange = () =>
-        new Promise<void>((_, reject) => {
-          window.refuseChange = () => reject(new Error('Connection refused.'))
-        })
+    let refuse!: () => void
+    const request = new Promise<void>((_, reject) => {
+      refuse = () => reject(new Error('Connection refused.'))
+    })
+    let calls = 0
+    await page.exposeFunction('beforeEngineChange', () => {
+      calls++
+      if (calls === 1) return request
     })
     const submit = dialog.getByRole('button', { name: action })
     await submit.click()
@@ -372,18 +389,24 @@ for (const [trigger, action] of [
     await expect(dialog.getByRole('button', { name: 'Cancel' })).toBeDisabled()
     await expect(submit).toBeDisabled()
     await expect(submit).toBeFocused()
+    await page.keyboard.press('Enter')
     await page.keyboard.press('Escape')
     await page.mouse.click(5, 5)
     await expect(dialog).toBeVisible()
-    await page.evaluate(() => {
-      window.refuseChange?.()
-      delete window.beforeEngineChange
-    })
+    expect(calls).toBe(1)
+    refuse()
     await expect(dialog.getByRole('alert')).toHaveText('Connection refused.')
     await expect(submit).toBeEnabled()
     expect(await page.evaluate(() => window.pickedEngine)).toBeUndefined()
+    if (removed) await expect(removed).toBeAttached()
     await submit.click()
     await expect(dialog).toHaveCount(0)
+    expect(calls).toBe(2)
+    if (removed) await expect(removed).toHaveCount(0)
+    if (action === 'Turn on') {
+      await expect(opener).toBeFocused()
+      await expect(opener).toBeChecked()
+    }
     if (trigger === 'Edit address') {
       await expect(opener).toBeFocused()
       await expect(connections.getByLabel('Connection address')).toHaveValue(
@@ -426,4 +449,71 @@ test('incoming devices need a grant and a phone needs Read files', async ({
     await dialog.getByRole('button', { name: 'Cancel' }).click()
     await expect(manage).toBeFocused()
   }
+})
+
+for (const [failed, trigger, action] of [
+  ['Remote connections', 'Edit address', 'Save address'],
+  ['Retry access to Build box', 'Remove Build box', 'Remove engine'],
+]) {
+  test(`${trigger} keeps the list and the previous error in place until success`, async ({
+    page,
+  }) => {
+    const { connections } = await openEngines(
+      page,
+      story.replace('--engines', '--engines-locked'),
+    )
+    let refuse = true
+    await page.exposeFunction('beforeEngineChange', () => {
+      if (refuse) throw new Error('Connection refused.')
+    })
+    await connections
+      .getByRole(failed === 'Remote connections' ? 'switch' : 'button', {
+        name: failed,
+      })
+      .click()
+    const error = page.getByText(/Connection refused/)
+    await expect(error).toBeVisible()
+    const list = page.locator('ul[aria-label="Engines"]')
+    const before = await list.boundingBox()
+    const open = connections.getByRole('button', { name: trigger })
+    await open.click()
+    const dialog = page.getByRole('dialog')
+    await expect(dialog).toBeVisible()
+    await expect(error).toBeVisible()
+    expect(await list.boundingBox()).toEqual(before)
+    await page.keyboard.press('Escape')
+    await expect(open).toBeFocused()
+    await expect(error).toBeVisible()
+    expect(await list.boundingBox()).toEqual(before)
+    refuse = false
+    await open.click()
+    await dialog.getByRole('button', { name: action }).click()
+    await expect(dialog).toHaveCount(0)
+    await expect(error).toHaveCount(0)
+  })
+}
+
+test('editing an address cannot turn connections back on after another window turns them off', async ({
+  page,
+}) => {
+  const { connections } = await openEngines(page)
+  await connections.getByRole('button', { name: 'Edit address' }).click()
+  const dialog = page.getByRole('dialog')
+  await dialog.getByRole('combobox').selectOption('192.168.1.2:7879')
+  await page.evaluate(() =>
+    window.dispatchEvent(new Event('sample-connections-off')),
+  )
+  await expect(dialog.getByRole('alert')).toContainText(
+    'Remote connections changed',
+  )
+  await expect(
+    dialog.getByRole('button', { name: 'Save address' }),
+  ).toBeDisabled()
+  await expect(dialog.getByRole('button', { name: 'Turn on' })).toHaveCount(0)
+  await page.keyboard.press('Escape')
+  const toggle = connections.getByRole('switch', { name: 'Remote connections' })
+  await expect(toggle).toBeFocused()
+  await expect(toggle).not.toBeChecked()
+  await toggle.press('Space')
+  await expect(dialog.getByRole('combobox')).toHaveValue('100.64.0.2:7879')
 })

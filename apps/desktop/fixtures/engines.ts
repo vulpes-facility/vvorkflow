@@ -73,19 +73,17 @@ export function sampleEngines(
       list.engines.push(engine)
       return Promise.resolve(engine)
     },
-    authorize: (id) => {
+    authorize: async (id) => {
+      await window.beforeEngineChange?.()
       list.unavailableCredentials = list.unavailableCredentials?.filter(
         (key) => key !== id,
       )
-      return Promise.resolve()
     },
-    remove: (id) => {
+    remove: async (id) => {
       if (list.current === id)
-        return Promise.reject(
-          new Error('The app uses this engine: pick another engine first.'),
-        )
+        throw new Error('The app uses this engine: pick another engine first.')
+      await window.beforeEngineChange?.()
       list.engines = list.engines.filter((engine) => engine.id !== id)
-      return Promise.resolve()
     },
     pick: async (id) => {
       await window.beforeEngineChange?.()

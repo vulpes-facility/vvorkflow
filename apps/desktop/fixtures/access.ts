@@ -41,6 +41,15 @@ export function sampleAccess(
       }
     | undefined
   return {
+    subscribe: (changed) => {
+      const turnOff = () => {
+        data.enabled = false
+        data.address = null
+        changed()
+      }
+      window.addEventListener('sample-connections-off', turnOff)
+      return () => window.removeEventListener('sample-connections-off', turnOff)
+    },
     change: async (action) => {
       if (action.action !== 'read') await window.beforeEngineChange?.()
       if (action.action === 'bind') {

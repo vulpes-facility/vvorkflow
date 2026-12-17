@@ -50,7 +50,7 @@ export function EngineSettings({
   const guard = useContext(CloseGuardContext)
   const [method, setMethod] = useState<Method>()
   const [advanced, setAdvanced] = useState(!access)
-  const [problem, setProblem] = useState<string>()
+  const [problem, setProblem] = useState<{ id: string; message: string }>()
   const [busy, setBusy] = useState(false)
   const trigger = useRef<{ button: HTMLElement; index: number }>(null)
   const engineList = useRef<HTMLUListElement>(null)
@@ -73,21 +73,25 @@ export function EngineSettings({
   async function pick(id: string | null) {
     if (!(await guard.confirmAll())) return
     await source.pick(id)
+    clearProblem(id)
     await refresh()
+  }
+  function clearProblem(id: string | null) {
+    setProblem((previous) => (previous?.id === id ? undefined : previous))
   }
   async function retry(id: string, selected: boolean) {
     if (blocked) return
-    setProblem(undefined)
     setNotice(undefined)
     setBusy(true)
     try {
       if (selected) await pick(id)
       else {
         await source.authorize(id)
+        clearProblem(id)
         await refresh()
       }
     } catch (error) {
-      setProblem(message(error))
+      setProblem({ id, message: message(error) })
     } finally {
       setBusy(false)
     }
@@ -105,14 +109,15 @@ export function EngineSettings({
   async function apply() {
     if (!confirm) return
     const { action, id } = confirm
-    setNotice(undefined)
     if (action === 'use') await pick(id)
     else if (id !== null) {
       if (action === 'forget' && access)
         await access.change({ action: 'forget', id: id.slice(5) })
       else await source.remove(id)
+      clearProblem(id)
       await refresh()
     }
+    setNotice(undefined)
   }
   const localState = local.isError ? undefined : local.data
   const ready = !access || !!(localState?.address && localState.peers)
@@ -157,7 +162,6 @@ export function EngineSettings({
   ]
   const status = localState?.mail
   function start(method: Method) {
-    setProblem(undefined)
     setNotice(undefined)
     setMethod(method)
   }
@@ -245,8 +249,10 @@ export function EngineSettings({
                   button: HTMLElement,
                   action: 'use' | 'forget' | 'remove',
                 ) {
+                  // In WebKit a click can focus the row. Escape can arrive
+                  // before the dialog moves focus to Cancel.
+                  button.focus({ preventScroll: true })
                   trigger.current = { button, index }
-                  setProblem(undefined)
                   setConfirm({
                     open: true,
                     action,
@@ -370,7 +376,7 @@ export function EngineSettings({
           )}
           {problem && (
             <p role="alert" className="text-xs wrap-anywhere text-destructive">
-              {problem}
+              {problem.message}
             </p>
           )}
           {notice && (

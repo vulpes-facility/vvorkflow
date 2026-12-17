@@ -27,28 +27,37 @@ export function AccessSettings({
   const cache = useQueryClient()
   const switchId = useId()
   const [pairing, setPairing] = useState(false)
-  const [draft, setDraft] = useState<string>()
-  const [custom, setCustom] = useState(false)
+  const [draft, setDraft] = useState<{
+    editing: boolean
+    custom: boolean
+    value: string
+  }>()
   const [saving, setSaving] = useState(false)
   const [problem, setProblem] = useState<string>()
   const address = data.address
   const enabled = data.enabled ?? !!address
+  // A change in another window must not turn Save address into Turn on.
+  const editing = draft?.editing ?? enabled
+  const changed = editing !== enabled
   const trigger = useRef<HTMLElement>(null)
   const busy = saving || pairing || disabled || !data.managed || !data.peers
   const chooseAddress = (button: HTMLElement | null) => {
+    button?.focus({ preventScroll: true })
     trigger.current = button
     const initial = address ?? data.preferredAddress ?? data.addresses[0] ?? ''
-    setCustom(!data.addresses.includes(initial))
-    setDraft(initial)
-    setProblem(undefined)
+    setDraft({
+      editing: enabled,
+      custom: !data.addresses.includes(initial),
+      value: initial,
+    })
   }
   async function bind(address: string | null) {
     const saved = await access.change({ action: 'bind', address })
+    setProblem(undefined)
     cache.setQueryData<AccessState>(key, saved)
     void cache.invalidateQueries({ queryKey: ['engines'] })
   }
   async function turnOff() {
-    setProblem(undefined)
     setSaving(true)
     onBusy(true)
     try {
@@ -90,26 +99,30 @@ export function AccessSettings({
       <EngineDialog
         open={draft !== undefined}
         title={
-          enabled
+          editing
             ? 'Edit the address of this device'
             : 'Turn on remote connections on this device'
         }
-        action={enabled ? 'Save address' : 'Turn on'}
-        disabled={busy || !draft?.trim()}
-        onSubmit={() => bind((draft ?? '').trim())}
+        action={editing ? 'Save address' : 'Turn on'}
+        disabled={busy || changed || !draft?.value.trim()}
+        onSubmit={() => bind((draft?.value ?? '').trim())}
         onClose={() => setDraft(undefined)}
-        finalFocus={() => trigger.current}
+        finalFocus={() =>
+          trigger.current?.isConnected
+            ? trigger.current
+            : document.getElementById(switchId)
+        }
       >
         {data.addresses.length > 0 && (
           <label className="grid min-w-0 gap-1 text-xs">
             Local IP address and port
             <select
               className="h-8 w-full min-w-0 rounded-md border border-input bg-popover px-2 text-ui text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
-              value={custom ? '' : (draft ?? '')}
+              value={draft?.custom ? '' : (draft?.value ?? '')}
               disabled={busy}
               onChange={(event) => {
-                setCustom(!event.target.value)
-                setDraft(event.target.value)
+                const value = event.target.value
+                setDraft({ editing, custom: !value, value })
               }}
             >
               {data.addresses.map((item) => (
@@ -121,14 +134,14 @@ export function AccessSettings({
             </select>
           </label>
         )}
-        {custom && (
+        {draft?.custom && (
           <label className="grid min-w-0 gap-1 text-xs">
             Custom IP address and port
             <Input
               spellCheck={false}
-              value={draft ?? ''}
+              value={draft.value}
               placeholder="100.64.0.2:7879"
-              onChange={(e) => setDraft(e.target.value)}
+              onChange={(e) => setDraft({ ...draft, value: e.target.value })}
               disabled={busy}
             />
           </label>
@@ -137,6 +150,12 @@ export function AccessSettings({
           Choose a private network such as Tailscale. The engine stays on while
           remote connections are enabled.
         </DialogDescription>
+        {changed && (
+          <p role="alert" className="text-xs text-destructive">
+            Remote connections changed in another window. Cancel and open the
+            dialog again.
+          </p>
+        )}
       </EngineDialog>
       {enabled && data.peers && (
         <div className="grid min-w-0 gap-2">
@@ -244,7 +263,10 @@ export function PeerPermissions({
         variant="ghost"
         aria-haspopup="dialog"
         disabled={disabled}
-        onClick={() => setDraft(device.permissions)}
+        onClick={(event) => {
+          event.currentTarget.focus({ preventScroll: true })
+          setDraft(device.permissions)
+        }}
       >
         Manage permissions
       </Button>
