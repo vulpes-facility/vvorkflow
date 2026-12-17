@@ -29,6 +29,8 @@ interface Props {
 
 export function AgentAllowance({ query, name, agent, label }: Props) {
   const report = query.data
+  const waiting =
+    agent === 'claude' && !!report?.updatedAt && !report.windows.length
   const expires = report && staleAt(report)
   const stale = query.isError || query.isStale
   return (
@@ -80,6 +82,8 @@ export function AgentAllowance({ query, name, agent, label }: Props) {
                 <span className="font-medium text-foreground">
                   Stale as of {clock.format(report.updatedAt * 1000)}
                 </span>
+              ) : waiting ? (
+                'Waiting for limits'
               ) : !report?.windows.length ? (
                 'Usage unavailable'
               ) : (
@@ -123,7 +127,13 @@ export function AgentAllowance({ query, name, agent, label }: Props) {
               )}
               {report?.details && <UsageDetails details={report.details} />}
               {!report?.windows.length &&
-                (agent === 'claude' ? (
+                (waiting ? (
+                  <span>
+                    Claude Code is connected. Limits depend on your plan and the
+                    first API response. Use <code>/usage</code> in Claude Code
+                    to check your plan directly.
+                  </span>
+                ) : agent === 'claude' ? (
                   <ClaudeSetup />
                 ) : (
                   <span>

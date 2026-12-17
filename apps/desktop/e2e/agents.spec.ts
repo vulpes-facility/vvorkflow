@@ -81,6 +81,12 @@ test('Start combines the executable with a single line of shell arguments only o
     exact: true,
   })
   expect(await commands()).toEqual([])
+  await page.evaluate(() =>
+    window.dispatchEvent(new Event('example-status-line')),
+  )
+  await expect(
+    page.getByRole('region', { name: 'Claude Code usage' }),
+  ).toContainText('76.5% left')
   await start.click()
   expect(await commands()).toEqual([
     '/usr/local/bin/claude --model sonnet --name "review team"',
@@ -315,6 +321,15 @@ test('limits show local resets and accept a Claude status event without launchin
   await expect(claude.getByRole('meter')).toHaveCount(0)
   await claude.getByRole('button', { name: 'Usage unavailable' }).click()
   await expect(claude.getByText(/vv usage claude/)).toBeVisible()
+  await page.evaluate(() =>
+    window.dispatchEvent(
+      new CustomEvent('example-status-line', { detail: 'waiting' }),
+    ),
+  )
+  await expect(claude).toContainText('Waiting for limits')
+  await expect(claude.getByRole('meter')).toHaveCount(0)
+  await expect(claude.getByText('/usage', { exact: true })).toBeVisible()
+  await expect(claude.getByText(/vv usage claude/)).toBeHidden()
   await page.evaluate(() =>
     window.dispatchEvent(new Event('example-status-line')),
   )

@@ -101,7 +101,10 @@ The user can refresh one report or all paths and reports at any time.
 - Antigravity uses [`agy usage --json`](https://antigravity.google/docs/cli/commands/usage/).\
   The adapter MUST ignore the token counts of the usage command.
 - The optional [Claude Code adapter](../../README.md#account-usage) sends only numerical status fields from an authenticated workspace terminal on this engine.\
-  The most recent report supplies the session totals.\
+  This adapter also works with a custom start command because the engine only reads the report.\
+  The most recent report with limits supplies the balance and session totals.\
+  Until the first such report, the view can show the latest session totals alone.\
+  Later reports without limits MUST NOT erase a balance or change its timestamp.\
   An `agent.usageChanged` event refreshes the cached Claude report even when the user has closed the view.\
   The stream carries only the agent name.
 

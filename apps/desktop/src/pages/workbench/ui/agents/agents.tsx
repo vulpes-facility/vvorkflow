@@ -146,7 +146,11 @@ export function Agents({
             name={name}
             path={path}
             custom={!!launch}
-            usage={program.path && !launch ? usage : undefined}
+            usage={
+              path && (!launch || program.command === 'claude')
+                ? usage
+                : undefined
+            }
             onStart={
               line && startTerminal
                 ? () => startTerminal({ command: line, inWorkspace: true })
