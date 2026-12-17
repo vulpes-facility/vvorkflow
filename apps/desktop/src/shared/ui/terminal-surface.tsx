@@ -44,7 +44,7 @@ export interface TerminalSurfaceProps {
   webgl?: boolean
   readOnly?: boolean
   description: string
-  handleKey?: (event: KeyboardEvent, terminal: Terminal) => boolean
+  bindInput?: (terminal: Terminal, signal: AbortSignal) => void
   /** Gets each title that the program sets. */
   onTitleChange?: (title: string) => void
   /** Gets the end of the shell, after the terminal shows it. */
@@ -67,7 +67,7 @@ export function TerminalSurface({
   webgl = false,
   readOnly = false,
   description,
-  handleKey,
+  bindInput,
   onTitleChange,
   onEnd,
   screenReaderMode = false,
@@ -148,10 +148,7 @@ export function TerminalSurface({
       }),
     )
 
-    if (handleKey)
-      terminal.attachCustomKeyEventHandler((event) =>
-        handleKey(event, terminal),
-      )
+    const bindings = new AbortController()
     // The scheme changes the class of the root, so follow it.
     const scheme = new MutationObserver(() => {
       terminal.options.theme = terminalTheme()
@@ -275,6 +272,7 @@ export function TerminalSurface({
       terminal.textarea?.setAttribute('data-tab-focus', '')
       terminal.textarea?.setAttribute('aria-describedby', hint)
       removeBridge = bridgeHangulComposition(terminal)
+      bindInput?.(terminal, bindings.signal)
       fitHost()
     }
     // A hidden tab has no size; a fit would squeeze the grid to 2 columns.
@@ -307,6 +305,7 @@ export function TerminalSurface({
     return () => {
       disposed = true
       removeBridge?.()
+      bindings.abort()
       unsubscribe()
       scheme.disconnect()
       resize.disconnect()
@@ -316,7 +315,7 @@ export function TerminalSurface({
       terminal.dispose()
       terminalRef.current = undefined
     }
-  }, [session, mac, webgl, hint, handleKey])
+  }, [session, mac, webgl, hint, bindInput])
 
   return (
     <div

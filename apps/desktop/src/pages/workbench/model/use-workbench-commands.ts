@@ -53,7 +53,7 @@ export function useWorkbenchCommands(
     const mac = platform === 'macos'
     if (
       target?.closest('.xterm') &&
-      terminalKeyTarget(event, mac) !== 'workbench'
+      terminalKeyTarget(event, platform) !== 'workbench'
     )
       return
     const key = chord(event, platform)

@@ -227,8 +227,18 @@ An agent runs its real TUI in it (value 3).
 3. The program takes each key that the terminal emulators of the system give to a program, also Tab, Escape, and the function keys, such as F6.\
    `terminalKeyTarget` decides the exceptions, which are the keys that those terminal emulators keep for themselves:
    - On macOS, the Command shortcuts go to the workbench, as in iTerm2 and Terminal.app.
-   - On Windows and Linux, the Ctrl+Shift letters go to the workbench, as in Windows Terminal and GNOME Terminal, and Ctrl+Shift+C copies the selection.
-     The other Ctrl shortcuts, such as Ctrl+W, go to the program.
+   - On Windows, use the copy and paste keys of Windows Terminal 1.25 before workbench shortcuts.\
+     A drag selects text without copying it. Ctrl+Shift+A selects all text. Escape clears a selection.\
+     Ctrl+C, Ctrl+Shift+C, Ctrl+Insert and Enter copy selected text and clear the selection.\
+     Without a selection, Ctrl+C interrupts the program and Enter goes to the program.\
+     Ctrl+V, Ctrl+Shift+V and Shift+Insert let the WebView paste once through xterm.js.\
+     A right click copies a selection or pastes when there is no selection. A middle click does not paste.\
+     If the program requests mouse events, give it the mouse unless the user holds Shift.\
+     Only registered Ctrl+Shift letter shortcuts run workbench commands. Send other Ctrl+Shift letters to the program.\
+     An IME keeps its keys during composition. A character from AltGr stays a character.\
+     Use the same rules for all programs and clipboard formats. Remote programs have no access to the local clipboard through this feature.
+   - On Linux, Ctrl+Shift letters go to the workbench and Ctrl+Shift+C copies the selection.
+     Other Ctrl shortcuts, such as Ctrl+W, go to the program.
    - The shortcut of the Explorer (`mod+Shift+E`) is one of those keys, and it moves the focus out of the terminal (SC 2.1.2).
 4. The Explorer tooltip and the **Show Explorer** command in the palette show the shortcut.\
    The accessible description of the terminal input explains how to move focus to the Explorer.\

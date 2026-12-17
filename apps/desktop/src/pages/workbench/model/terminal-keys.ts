@@ -1,35 +1,51 @@
-/** Who takes a key that the user presses in a terminal. */
-export type TerminalKeyTarget = 'terminal' | 'workbench' | 'copy'
+import type { Platform } from '@/shared/lib'
 
-/** The parts of a keyboard event that decide its target. */
-interface KeyPress {
-  key: string
-  ctrlKey: boolean
-  metaKey: boolean
-  shiftKey: boolean
-  altKey: boolean
-}
+type KeyPress = Pick<
+  KeyboardEvent,
+  'key' | 'ctrlKey' | 'metaKey' | 'shiftKey' | 'altKey'
+> &
+  Partial<
+    Pick<KeyboardEvent, 'code' | 'isComposing' | 'keyCode' | 'getModifierState'>
+  >
 
 /**
- * Decides who takes a key that the user presses in a terminal. The program
- * gets each key that the terminal emulators of the system give to a program,
- * also Tab, Escape, and the function keys. On macOS the Command keys go to
- * the workbench, because a terminal program never gets them, as in iTerm2
- * and Terminal.app. A TUI needs the Ctrl keys, such as Ctrl+W, so on Windows
- * and Linux only the Ctrl+Shift letters go to the workbench, as in Windows
- * Terminal and GNOME Terminal, and Ctrl+Shift+C copies the selection. The
- * keyboard leaves the terminal with the shortcut of the Explorer, which is
- * one of those keys (WCAG 2.2 SC 2.1.2).
+ * The window sees keydown before xterm. Only a matching workbench command
+ * can consume a workbench candidate. The rest reach the terminal.
  */
-export function terminalKeyTarget(
-  event: KeyPress,
-  mac: boolean,
-): TerminalKeyTarget {
-  if (mac) return event.metaKey ? 'workbench' : 'terminal'
-  // Only the letters: a program needs Ctrl+Shift with a symbol, such as
-  // Ctrl+Shift+- for undo in readline.
-  const letter = /^[a-z]$/i.test(event.key)
-  if (event.ctrlKey && event.shiftKey && !event.altKey && letter)
-    return event.key.toLowerCase() === 'c' ? 'copy' : 'workbench'
+export function terminalKeyTarget(event: KeyPress, platform: Platform) {
+  if (event.isComposing || event.keyCode === 229) return 'ime'
+  if (platform === 'macos') return event.metaKey ? 'workbench' : 'terminal'
+  if (event.metaKey || event.altKey) return 'terminal'
+  const { ctrlKey, shiftKey } = event
+  const key = event.key.toLowerCase()
+  if (platform === 'windows') {
+    if (ctrlKey && key === 'v') return 'paste'
+    if (ctrlKey && key === 'c') return 'copy'
+    if (ctrlKey && shiftKey && key === 'a') return 'selectAll'
+    if (key === 'insert' && ctrlKey !== shiftKey)
+      return ctrlKey ? 'copy' : 'paste'
+    if (!ctrlKey && !shiftKey) {
+      if (key === 'enter') return 'copy'
+      if (key === 'escape') return 'clear'
+    }
+  }
+  if (ctrlKey && shiftKey && /^[a-z]$/.test(key))
+    return key === 'c' ? 'copy' : 'workbench'
   return 'terminal'
+}
+
+/** xterm leaves Ctrl+Shift letters to the host and treats Ctrl+Alt on
+ * Windows as AltGr. Keep layout characters and dead keys in the browser. */
+export function controlLetter(event: KeyPress) {
+  if (
+    !event.ctrlKey ||
+    event.metaKey ||
+    event.altKey === event.shiftKey ||
+    event.getModifierState?.('AltGraph') ||
+    !/^[a-z]$/i.test(event.key) ||
+    (event.altKey && event.code !== 'Key' + event.key.toUpperCase())
+  )
+    return
+  const code = event.key.toUpperCase().charCodeAt(0) - 64
+  return (event.altKey ? '\x1b' : '') + String.fromCharCode(code)
 }
