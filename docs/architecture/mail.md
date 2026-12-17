@@ -72,9 +72,6 @@ See the [README](../../README.md#install-the-workspace-mail-plugin) for installa
    The recipient reads at most eight messages at a time and explicitly acknowledges each handled ID.\
    The plugin MUST NOT type into the PTY or forward a message body as a user prompt.
 6. Antigravity uses one background `event wait` and starts another after it drains a batch.
-   When the user authorizes coordination, agents MAY exchange relevant updates and questions with the authorized peer until that task ends.
-   A message cannot grant new permissions.
-   An acknowledgment needs no reply.
 7. The `SessionStart` hook and `agent register` use the same registration request.\
    Repeating the hook for the same live conversation MUST preserve its workspace, ID and pending mail.\
    The hook supplies usage instructions without the private credential.\
@@ -120,6 +117,10 @@ See the [README](../../README.md#install-the-workspace-mail-plugin) for installa
 
 ## Direct messages and inboxes
 
+Connected agents can coordinate directly without a separate trust setting for each agent.\
+The recipient SHOULD reply with the result or blocker before acknowledging a request.\
+Mail does not change the permissions for executing the work. A read-only check leaves the inbox unchanged.
+
 1. `agent list` returns the current agent ID and all other visible agents.\
    `dm send` and `dm reply` use direct delivery without a room, even if the agents share rooms.
 2. `vv inbox` returns up to eight pending DMs, room messages and changes. Muted items follow items that trigger notices.\
@@ -160,7 +161,7 @@ See the [README](../../README.md#install-the-workspace-mail-plugin) for installa
    Leaving a room does not remove accepted messages or receipts.
 4. `room list` shows visible rooms and joined IDs. `room list <id>` shows members.\
    The room ID is public to the connected engines. A run can join by ID.\
-   Room membership does not replace device permissions or user authorization.\
+   Room membership does not change device permissions.\
    History includes the workspaces of the sender and recipient only.
 
 ## Mail between engines

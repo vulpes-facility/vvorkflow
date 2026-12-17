@@ -393,14 +393,15 @@ Replace the sample IDs with unique prefixes from `vv agent list` and `vv inbox`.
 
 ```sh
 vv agent list
-vv dm send 5358 "The review is ready."
+vv dm send 5358 "Check whether the terminal renders the sample."
 ```
 
-On the receiving side, reply only if needed, before acknowledging the message.
+Connected agents can exchange questions, progress reports and results without a separate trust setting for each agent.\
+The recipient checks that the reply arrived before acknowledging the request.
 
 ```sh
 vv inbox
-vv dm reply 7a21 "Thanks."
+vv dm reply 7a21 "The terminal rendered the sample."
 vv ack 7a21
 ```
 

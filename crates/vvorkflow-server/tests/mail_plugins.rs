@@ -345,6 +345,11 @@ async fn codex_plugin_uses_the_host_hook_command_and_only_joins_workspace_termin
         registered["hookSpecificOutput"]["hookEventName"],
         "SessionStart"
     );
+    let notice = registered["hookSpecificOutput"]["additionalContext"]
+        .as_str()
+        .unwrap();
+    assert!(notice.contains("vvorkflow-mail"));
+    assert!(notice.contains("before vv ack"));
     assert_eq!(registered, hook("SessionStart", true));
     let sender = Uuid::new_v4().to_string();
     terminal.hook(&sender, "SessionStart");
@@ -1252,6 +1257,7 @@ async fn antigravity_qualifies_only_its_own_vv_commands() {
         &t,
         json!({"hookEventName":"SessionStart","conversationId":native}),
     );
+    assert!(start.to_string().contains("before vv ack"));
     assert!(!start.to_string().contains(&native.to_string()));
     let rewrite = |line: &str| {
         agy_hook(
