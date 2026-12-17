@@ -1,4 +1,8 @@
-import type { TerminalSession, TerminalSink } from '../src/shared/api'
+import {
+  SessionHub,
+  type TerminalSession,
+  type TerminalSink,
+} from '../src/shared/api'
 
 declare global {
   interface Window {
@@ -8,6 +12,7 @@ declare global {
     openedFolders?: string[]
     /** Each size that a terminal asked its session for, for the tests. */
     sizeRequests?: [number, number, { width: number; height: number }?][]
+    beforeTerminalWrite?: () => Promise<void>
     terminalOutput?: (data: string) => Promise<void>
   }
 }
@@ -123,20 +128,34 @@ const shellLines = [
  */
 export const lateSizeTerminal: TerminalSession = (() => {
   let sink: TerminalSink | undefined
-  return {
-    id: 'late-size',
+  const session = new SessionHub({
+    attach: async () => {},
+    detach: async () => {},
+    acknowledge: () => {},
+    resize: async () => {},
+    write: async (_, data) => {
+      await window.beforeTerminalWrite?.()
+      ;(window.terminalInput ??= []).push(data)
+    },
+  }).session({
+    id: '0000000000000001',
     title: 'zsh late size',
+    folder: '/code',
+    columns: 80,
+    rows: 24,
+  })
+  return {
+    ...session,
     subscribe(next) {
+      const stop = session.subscribe(next)
       sink = next
       window.terminalOutput = (data) =>
         new Promise((done) => next.output(new TextEncoder().encode(data), done))
       return () => {
+        stop()
         sink = undefined
         delete window.terminalOutput
       }
-    },
-    write(data) {
-      ;(window.terminalInput ??= []).push(data)
     },
     resize(columns, rows, pixels) {
       ;(window.sizeRequests ??= []).push([columns, rows, pixels])

@@ -1,4 +1,5 @@
 import type { Terminal } from '@xterm/xterm'
+import { flushComposition } from './terminal-composition'
 
 /** A Hangul syllable or jamo, which the Korean IME edits in place. */
 const HANGUL = /^[ᄀ-ᇿ㄰-㆏가-힣]+$/
@@ -20,8 +21,8 @@ const HANGUL = /^[ᄀ-ᇿ㄰-㆏가-힣]+$/
  * terminal loses the focus. It does nothing while the browser fires
  * composition events of its own.
  *
- * Only WebKit gets the bridge. In Chromium, the Korean IME fires composition
- * events, and a Hangul `insertText` outside a composition, such as from the
+ * Only WebKit needs simulated composition events. In Chromium, the Korean IME
+ * fires composition events, and a Hangul `insertText` outside a composition, such as from the
  * emoji panel, is complete text that xterm.js sends at once. A composition
  * that starts there in `beforeinput` also leaves the caret before the text.
  *
@@ -31,7 +32,9 @@ export function bridgeHangulComposition(terminal: Terminal): () => void {
   const host = terminal.element
   const textarea = terminal.textarea
   const view = host?.querySelector('.composition-view')
-  if (!host || !textarea || !view || !isWebKit()) return () => {}
+  const webkit = isWebKit()
+  const removeFlush = flushComposition(terminal, webkit)
+  if (!host || !textarea || !view || !webkit) return removeFlush ?? (() => {})
 
   // A composition that the bridge started. xterm.js ends it on a key, and
   // then its composition view is no longer active.
@@ -62,11 +65,10 @@ export function bridgeHangulComposition(terminal: Terminal): () => void {
       started = true
       text = ''
     } else if (composing()) {
-      // xterm.js sends the text from the start of the composition to the
-      // end of the textarea, with this character.
+      // Only the fallback timer includes the following character.
       fire('compositionend', text)
       started = false
-      sentWithComposition = true
+      sentWithComposition = !removeFlush
     }
   }
 
@@ -102,7 +104,7 @@ export function bridgeHangulComposition(terminal: Terminal): () => void {
     const syllable = text
     fire('compositionend', syllable)
     started = false
-    if (syllable) terminal.input(syllable)
+    if (!removeFlush && syllable) terminal.input(syllable)
   }
 
   function nativeComposition(event: CompositionEvent) {
@@ -121,6 +123,7 @@ export function bridgeHangulComposition(terminal: Terminal): () => void {
   for (const [type, listener] of listeners)
     host.addEventListener(type, listener as EventListener, true)
   return () => {
+    removeFlush?.()
     for (const [type, listener] of listeners)
       host.removeEventListener(type, listener as EventListener, true)
   }

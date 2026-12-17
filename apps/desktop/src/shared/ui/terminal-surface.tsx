@@ -4,9 +4,10 @@ import { Unicode11Addon } from '@xterm/addon-unicode11'
 import { WebglAddon } from '@xterm/addon-webgl'
 import { Terminal, type ITheme } from '@xterm/xterm'
 import '@xterm/xterm/css/xterm.css'
-import { useEffect, useId, useRef } from 'react'
+import { useEffect, useId, useRef, useState } from 'react'
 import type { TerminalSession } from '@/shared/api'
 import { readColorToken, readPixelToken, readToken } from '@/shared/lib'
+import { Button } from './button'
 import { bridgeHangulComposition } from './hangul-composition'
 
 /** The theme of the terminal, from the color tokens of the current scheme. */
@@ -73,6 +74,7 @@ export function TerminalSurface({
   screenReaderMode = false,
   onOpenLink,
 }: TerminalSurfaceProps) {
+  const [problem, setProblem] = useState<string>()
   const host = useRef<HTMLDivElement>(null)
   // The terminal stays when the mode changes: only its option changes.
   const terminalRef = useRef<Terminal | undefined>(undefined)
@@ -82,11 +84,14 @@ export function TerminalSurface({
     if (terminalRef.current)
       terminalRef.current.options.screenReaderMode = screenReaderMode
   }, [screenReaderMode])
+  const endedRef = useRef(false)
   const blocked = useRef(readOnly)
   useEffect(() => {
-    blocked.current = readOnly
-    if (terminalRef.current) terminalRef.current.options.disableStdin = readOnly
-  }, [readOnly])
+    blocked.current = readOnly || !!problem
+    if (terminalRef.current)
+      terminalRef.current.options.disableStdin =
+        endedRef.current || blocked.current
+  }, [readOnly, problem])
   const hint = useId()
   // The terminal stays when the parent gives another function.
   const titleChange = useRef(onTitleChange)
@@ -158,12 +163,12 @@ export function TerminalSurface({
     })
     scheme.observe(document.documentElement, { attributeFilter: ['class'] })
 
-    let ended = false
+    endedRef.current = false
     const input = terminal.onData((data) => {
-      if (!ended && !blocked.current) session.write?.(data)
+      if (data && !endedRef.current && !blocked.current) session.write?.(data)
     })
     const binary = terminal.onBinary((data) => {
-      if (!ended && !blocked.current) session.write?.(data, true)
+      if (!endedRef.current && !blocked.current) session.write?.(data, true)
     })
     const title = terminal.onTitleChange((text) => titleChange.current?.(text))
     // resize() flushes queued writes, except when an image is still decoding.
@@ -188,7 +193,7 @@ export function TerminalSurface({
     function fitHost() {
       const size = fit.proposeDimensions()
       if (!size || Number.isNaN(size.cols) || Number.isNaN(size.rows)) return
-      if (ended || !session.resize) {
+      if (endedRef.current || !session.resize) {
         if (size.cols !== terminal.cols || size.rows !== terminal.rows)
           terminal.resize(size.cols, size.rows)
         return
@@ -212,6 +217,10 @@ export function TerminalSurface({
     // keeps the output, within the scrollback limit.
     let opened = false
     const unsubscribe = session.subscribe({
+      inputError(message) {
+        setProblem(message)
+        if (message) output(`\r\n\x1b[2m[${message}]\x1b[22m\r\n`)
+      },
       screen(columns, rows, bytes, done) {
         takeSize(columns, rows, true)
         output(bytes, () => {
@@ -224,7 +233,8 @@ export function TerminalSurface({
       output,
       resize: takeSize,
       end(code, signal) {
-        ended = true
+        endedRef.current = true
+        setProblem(undefined)
         terminal.options.disableStdin = true
         const how =
           signal !== null
@@ -255,12 +265,18 @@ export function TerminalSurface({
         fitHost()
     }
 
+    function tabWhilePaused(event: KeyboardEvent) {
+      if (blocked.current && event.key === 'Tab') event.stopPropagation()
+    }
+
     function openWhenReady() {
       if (disposed || opened || !fontReady || !element) return
       if (!element.isConnected || !element.clientWidth || !element.clientHeight)
         return
       opened = true
       terminal.open(element)
+      // A paused terminal must let Tab reach the resume button.
+      element.addEventListener('keydown', tabWhilePaused, true)
       if (webglEnabled) {
         // WebGL draws block and box characters to the cell edges. Disposing
         // the add-on restores xterm's DOM renderer on the same live buffer.
@@ -306,6 +322,7 @@ export function TerminalSurface({
 
     return () => {
       disposed = true
+      element.removeEventListener('keydown', tabWhilePaused, true)
       removeBridge?.()
       unsubscribe()
       scheme.disconnect()
@@ -321,9 +338,26 @@ export function TerminalSurface({
   return (
     <div
       data-terminal
-      className="h-full min-h-0 bg-terminal py-1 pl-3 font-mono"
+      className="relative h-full min-h-0 bg-terminal py-1 pl-3 font-mono"
     >
       <div ref={host} className="h-full" />
+      {problem && (
+        <div className="absolute inset-x-0 bottom-0 z-10 flex flex-wrap items-center gap-2 bg-chrome p-2 font-sans text-ui text-foreground">
+          <span role="alert" className="min-w-0 flex-1">
+            {problem}
+          </span>
+          <Button
+            className="min-h-12"
+            disabled={readOnly}
+            onClick={() => {
+              session.resumeInput?.()
+              terminalRef.current?.focus()
+            }}
+          >
+            Resume input
+          </Button>
+        </div>
+      )}
       <p id={hint} hidden>
         {description}
       </p>

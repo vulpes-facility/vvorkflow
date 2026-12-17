@@ -164,8 +164,14 @@ An existing shell keeps its host until the session ends.
    So the web UI asks for the size of the tab with `session.resize`, and its terminal keeps the size of the session until the event.\
    Known limit: the engine and the terminal each wrap the long lines of the scrollback again by their own rules, so these lines can differ until the next screen frame.
 7. The engine does `session.attach`, `session.detach`, `session.write`, and `session.resize` when it reads them, in the order of the connection, and they never wait for the pseudo-terminal.\
-   The web UI and the app core send the writes and the resizes of one session one after the other, so that their order is the order of the user.\
-   They do not send a write again that got no answer.
+   The web UI sends the input of each session in order.\
+   While it waits for a reply, it combines consecutive writes with the same encoding.\
+   It sends size changes independently and keeps only the last size that it did not send.\
+   Attach and detach wait for both queues. Neither queue can pass an attach or detach.\
+   The web UI keeps at most 1 MiB of input without confirmation per session.\
+   If a write fails, the connection closes with input pending, or the limit is exceeded, pause input and discard pending writes.\
+   Show the number of bytes without confirmation. Never show the input or send it again.\
+   **Resume input** accepts new input only.
 8. The session ends when its shell ends.\
    The engine then reads the output that is left, for at most 1 second, and sends it.\
    After it, each attached client gets the event `session.ended` once, with the exit code (a number from 0 to 4,294,967,295, or none) and the signal that ended the shell (a number, or none; always none on Windows), and no frame of that session after it.\

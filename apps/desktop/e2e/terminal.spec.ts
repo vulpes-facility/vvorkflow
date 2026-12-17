@@ -364,3 +364,37 @@ test('the tab of a terminal closes when its shell ends', async ({ page }) => {
   await page.keyboard.press('Enter')
   await expect(tab).toHaveCount(0)
 })
+
+test('a refused write pauses the terminal until the user resumes input', async ({
+  page,
+}) => {
+  await page.goto(
+    '/iframe.html?id=screens-workbench--terminal-sizes&viewMode=story&globals=a11y.manual:!true',
+  )
+  const input = page.getByRole('textbox', { name: 'Terminal input' })
+  await input.focus()
+  let reject!: (e: Error) => void
+  const request = new Promise<void>((_, fail) => {
+    reject = fail
+  })
+  let calls = 0
+  await page.exposeFunction('beforeTerminalWrite', () =>
+    ++calls === 1 ? request : undefined,
+  )
+  await page.keyboard.type('run')
+  await page.keyboard.press('Enter')
+  await expect.poll(() => calls).toBe(1)
+  reject(new Error('offline'))
+  const alert = page.getByRole('alert').filter({ hasText: 'Input paused' })
+  await expect(alert).toContainText('4 bytes.')
+  await page.keyboard.press('Enter')
+  await page.keyboard.press('Tab')
+  const resume = page.getByRole('button', { name: 'Resume input' })
+  await expect(resume).toBeFocused()
+  expect(calls).toBe(1)
+  await page.keyboard.press('Enter')
+  await expect(input).toBeFocused()
+  await expect(alert).toHaveCount(0)
+  await page.keyboard.type('new')
+  await expect.poll(async () => (await inputOf(page)).join('')).toBe('new')
+})
