@@ -147,7 +147,8 @@ If both marketplaces have a registration, the user MUST resolve the conflict in 
 Each row has one **Install** or **Uninstall** button.\
 Only a detected default command in a local workspace can run the [agent's plugin command](../../README.md#install-the-workspace-mail-plugin).\
 Before installation, the desktop MUST check the local engine against the selected agent's minimum in the [published plugin requirements](../../plugins/vvorkflow-mail/compatibility.json) on `main`.
-If the engine is too old or the check fails, show the reason and leave the terminal closed.
+If the engine is too old or the check fails, show a warning icon next to **Mail plugin** and leave the terminal closed.
+Show the reason on hover and keyboard focus, even when the section is collapsed.
 Uninstall MUST remain available without this check.
 The button opens a new terminal at the projects root and sends the fixed command and Enter once.\
 The terminal uses the system shell and stays open for prompts and output.\

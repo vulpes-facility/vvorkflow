@@ -492,7 +492,9 @@ export const AgentsIncompatible: Story = {
     agentHome: {
       ...AgentsPlugins.args!.agentHome!,
       checkInstall: async () => {
-        throw new Error('Mail plugin requires engine 0.15.0 or later.')
+        throw new Error(
+          'Mail plugin 1.7.1 requires engine 0.15.0 or later. Update vvorkflow (current engine 0.14.0).',
+        )
       },
     },
   },
