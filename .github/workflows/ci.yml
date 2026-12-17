@@ -174,8 +174,10 @@ jobs:
       - name: Install tauri-driver
         run: cargo install tauri-driver --locked
 
-      - name: Build the app
-        run: pnpm --filter @vvorkflow/desktop tauri build --debug --no-bundle
+      # The previous app comes from a release package. Debug engines have
+      # a separate desktop profile and cannot take over its sessions.
+      - name: Build the app in the release profile
+        run: pnpm --filter @vvorkflow/desktop tauri build --no-bundle
 
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
@@ -189,7 +191,7 @@ jobs:
 
       - name: Run the tests of the real app
         env:
-          VVORKFLOW_APP: ${{ github.workspace }}/target/debug/vvorkflow-desktop
+          VVORKFLOW_APP: ${{ github.workspace }}/target/release/vvorkflow-desktop
           VVORKFLOW_LONG_VIDEO: ${{ runner.temp }}/long.webm
           # docs/conventions/tooling.md, rule 15: a machine with no display.
           WEBKIT_DISABLE_DMABUF_RENDERER: "1"

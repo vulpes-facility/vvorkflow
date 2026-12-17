@@ -100,10 +100,10 @@ test(
     const project = join(root, 'update')
     mkdirSync(project)
     const earlierEngine = hashOf(engine)
-    let session = await Session.start(driver, program, [project], {
-      ...process.env,
-      VVORKFLOW_ROOT: root,
-    })
+    // The installer relaunches the app outside the test process. Keep both
+    // engines on the runner's default profile and open the temporary folder
+    // by path. A process-only VVORKFLOW_ROOT would isolate the first engine.
+    let session = await Session.start(driver, program, [project])
     try {
       await until(
         () => session.findText('[role="treeitem"]', 'update'),
@@ -167,7 +167,20 @@ test(
       const tab = await until(
         () => session.findText('[role="tab"]', title),
         'the earlier terminal tab comes back',
-      )
+      ).catch(async (cause: unknown) => {
+        const tabs = await session.run<string[]>(
+          `return [...document.querySelectorAll('[role="tab"]')].map(tab => tab.textContent).filter(Boolean)`,
+        )
+        const profiles = readdirSync(
+          join(process.env.LOCALAPPDATA!, 'vvorkflow'),
+        ).filter(
+          (name) => name.startsWith('primary-') && name.endsWith('.lock'),
+        )
+        throw new Error(
+          `Expected tab ${JSON.stringify(title)}, got ${JSON.stringify(tabs)}. Profiles: ${profiles.length}.`,
+          { cause },
+        )
+      })
       await tab.click()
       const restored = await terminalId(session, 'after')
       if (id !== restored)
