@@ -1,6 +1,14 @@
 import { useEffect, useState } from 'react'
 import { Collapsible } from '@base-ui/react/collapsible'
-import { ArrowRight, Bot, Globe, Hash, Inbox, X } from 'lucide-react'
+import {
+  ArrowRight,
+  Bot,
+  ChevronRight,
+  Globe,
+  Hash,
+  Inbox,
+  X,
+} from 'lucide-react'
 import {
   Button,
   IconButton,
@@ -114,7 +122,8 @@ export function MailView({
     )
   const placeOf = (run: MailRun) =>
     location(run, snapshot.machine || engineName, workspace)
-  const room = snapshot.rooms?.find((item) => item.id === roomId)
+  const rooms = snapshot.rooms ?? []
+  const room = rooms.find((item) => item.id === roomId)
   const runs = room
     ? snapshot.runs.filter((run) => room.members.includes(run.id))
     : snapshot.runs
@@ -123,87 +132,106 @@ export function MailView({
       (!room || room.id === id) &&
       (!filter || from.id === filter.id || to.id === filter.id),
   )
+  const roster = (
+    <section aria-label="Registered agents" className="pb-2">
+      <h3 className="flex min-h-8 items-center justify-between gap-2 px-3 font-medium">
+        {room ? 'Members' : 'Agents'}{' '}
+        <span className="text-xs text-muted-foreground">{runs.length}</span>
+      </h3>
+      {runs.length === 0 && (
+        <p className="px-3 text-muted-foreground">No agents registered</p>
+      )}
+      {runs.map((run) => {
+        const active = filter?.id === run.id
+        const Icon = run.remote ? Globe : Bot
+        const place = placeOf(run)
+        return (
+          <Tooltip key={run.id}>
+            <TooltipTrigger
+              render={<button type="button" />}
+              aria-pressed={active}
+              onClick={() => select(active ? undefined : run)}
+              className="grid w-full grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-x-2 px-3 py-1 text-left hover:bg-accent focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring aria-pressed:bg-accent aria-pressed:font-medium aria-pressed:text-accent-foreground"
+            >
+              <Icon
+                aria-hidden
+                className="row-span-2 size-icon text-muted-foreground"
+              />
+              <span className="truncate">{names[run.agent]}</span>
+              <span className="font-mono text-xs text-muted-foreground">
+                {run.id.slice(0, 4)}
+              </span>
+              <span className="col-span-2 truncate text-xs text-muted-foreground">
+                {place}
+              </span>
+            </TooltipTrigger>
+            <TooltipContent
+              role="tooltip"
+              side="right"
+              className="grid gap-1 wrap-anywhere"
+            >
+              <span className="font-mono">{run.id}</span>
+              <span>{place}</span>
+            </TooltipContent>
+          </Tooltip>
+        )
+      })}
+    </section>
+  )
   return (
     <div className="min-w-0 text-ui">
-      {!!snapshot.rooms?.length && (
-        <section aria-label="Rooms" className="border-b border-hairline pb-2">
-          <h3 className="flex min-h-8 items-center px-3 font-medium">Rooms</h3>
-          {snapshot.rooms.map(({ id, description, members }) => (
-            <button
+      <section aria-label="Rooms" className="border-b border-hairline pb-2">
+        <h3 className="flex min-h-8 items-center justify-between gap-2 px-3 font-medium">
+          Rooms{' '}
+          <span className="text-xs text-muted-foreground">{rooms.length}</span>
+        </h3>
+        {rooms.length === 0 && (
+          <p className="px-3 text-muted-foreground">No rooms</p>
+        )}
+        {rooms.map(({ id, description, members }) => {
+          const open = room?.id === id
+          return (
+            <Collapsible.Root
               key={id}
-              type="button"
-              aria-pressed={room?.id === id}
-              title={description || id}
-              onClick={() => {
-                chooseRoom(room?.id === id ? undefined : id)
+              open={open}
+              onOpenChange={(expanded) => {
+                chooseRoom(expanded ? id : undefined)
                 select(undefined)
               }}
-              className="flex min-h-7 w-full items-center gap-2 px-3 text-left hover:bg-hover focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring aria-pressed:bg-accent aria-pressed:font-medium"
             >
-              <Hash
-                aria-hidden
-                className="size-icon shrink-0 text-muted-foreground"
-              />
-              <span className="min-w-0 flex-1">
-                <span className="block truncate">{id}</span>
-                {room?.id === id && description && (
-                  <span className="block pb-1 text-xs font-normal wrap-anywhere text-muted-foreground">
-                    {description}
+              <Collapsible.Trigger className="group grid w-full grid-cols-[auto_minmax(0,1fr)_auto_auto] items-center gap-x-2 px-3 py-1 text-left hover:bg-hover focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring aria-expanded:bg-accent aria-expanded:text-accent-foreground">
+                <Hash aria-hidden className="size-icon text-muted-foreground" />
+                <span className="min-w-0">
+                  <span className="block truncate group-aria-expanded:font-medium">
+                    {id}
                   </span>
-                )}
-              </span>
-              <span className="text-xs text-muted-foreground">
-                {members.length}
-                <span className="sr-only"> members</span>
-              </span>
-            </button>
-          ))}
-        </section>
-      )}
-      <section aria-label="Registered agents" className="pb-2">
-        <h3 className="flex min-h-8 items-center justify-between gap-2 px-3 font-medium">
-          Agents{' '}
-          <span className="text-xs text-muted-foreground">{runs.length}</span>
-        </h3>
-        {runs.length === 0 && (
-          <p className="px-3 text-muted-foreground">No agents registered</p>
-        )}
-        {runs.map((run) => {
-          const active = filter?.id === run.id
-          const Icon = run.remote ? Globe : Bot
-          const place = placeOf(run)
-          return (
-            <Tooltip key={run.id}>
-              <TooltipTrigger
-                render={<button type="button" />}
-                aria-pressed={active}
-                onClick={() => select(active ? undefined : run)}
-                className="grid w-full grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-x-2 px-3 py-1 text-left hover:bg-accent focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring aria-pressed:bg-accent aria-pressed:font-medium aria-pressed:text-accent-foreground"
-              >
-                <Icon
+                  <span
+                    className={
+                      open
+                        ? 'block text-xs wrap-anywhere whitespace-pre-wrap text-muted-foreground'
+                        : 'block truncate text-xs text-muted-foreground'
+                    }
+                  >
+                    {description || 'No description'}
+                  </span>
+                </span>
+                <span className="text-xs text-muted-foreground">
+                  {members.length}
+                  <span className="sr-only"> members</span>
+                </span>
+                <ChevronRight
                   aria-hidden
-                  className="row-span-2 size-icon text-muted-foreground"
+                  className="size-icon-sm text-muted-foreground group-aria-expanded:rotate-90"
                 />
-                <span className="truncate">{names[run.agent]}</span>
-                <span className="font-mono text-xs text-muted-foreground">
-                  {run.id.slice(0, 4)}
-                </span>
-                <span className="col-span-2 truncate text-xs text-muted-foreground">
-                  {place}
-                </span>
-              </TooltipTrigger>
-              <TooltipContent
-                role="tooltip"
-                side="right"
-                className="grid gap-1 wrap-anywhere"
-              >
-                <span className="font-mono">{run.id}</span>
-                <span>{place}</span>
-              </TooltipContent>
-            </Tooltip>
+              </Collapsible.Trigger>
+              <Collapsible.Panel className="ml-3 border-l border-hairline">
+                {open && roster}
+              </Collapsible.Panel>
+            </Collapsible.Root>
           )
         })}
       </section>
+      {!room && roster}
       <section aria-label="Messages" className="border-t border-hairline">
         <h3 className="flex min-h-8 items-center justify-between gap-2 px-3 font-medium">
           Messages{' '}

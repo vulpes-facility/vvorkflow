@@ -151,7 +151,10 @@ Closing the terminal or refreshing **Agents** also updates the inventory.
 
 1. **Mail** in the activity bar and **Show Mail** in the command palette open a read-only view.\
    The view shows runs in all local workspaces and the runs advertised by direct peers.\
-   Selecting a room filters the roster and message list without changing membership.\
+   The **Rooms** section stays visible when there are no rooms.\
+   Each row shows the room ID and a one-line description with an ellipsis if it overflows.\
+   Expanding a room shows the full description and its members, and filters the messages without changing membership.\
+   Collapsing the room restores the full roster and message list.\
    Selecting a run filters the messages by its public ID.\
    The view MUST show message bodies as plain text and MUST NOT acknowledge messages.
 2. The workbench uses `mail.read` with the workspace key on the app connection.\
