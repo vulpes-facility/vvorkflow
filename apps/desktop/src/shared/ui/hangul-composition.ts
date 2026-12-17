@@ -26,15 +26,18 @@ const HANGUL = /^[ᄀ-ᇿ㄰-㆏가-힣]+$/
  * emoji panel, is complete text that xterm.js sends at once. A composition
  * that starts there in `beforeinput` also leaves the caret before the text.
  *
- * Call it after `terminal.open`. It returns the function that removes it.
+ * Call it after `terminal.open`. Return a function to commit before a clipboard read.
  */
-export function bridgeHangulComposition(terminal: Terminal): () => void {
+export function bridgeHangulComposition(
+  terminal: Terminal,
+  signal: AbortSignal,
+): () => void {
   const host = terminal.element
   const textarea = terminal.textarea
   const view = host?.querySelector('.composition-view')
   const webkit = isWebKit()
-  const removeFlush = flushComposition(terminal, webkit)
-  if (!host || !textarea || !view || !webkit) return removeFlush ?? (() => {})
+  const commit = flushComposition(terminal, webkit, signal)
+  if (!host || !textarea || !view || !webkit) return commit ?? (() => {})
 
   // A composition that the bridge started. xterm.js ends it on a key, and
   // then its composition view is no longer active.
@@ -99,7 +102,7 @@ export function bridgeHangulComposition(terminal: Terminal): () => void {
     const syllable = text
     fire('compositionend', syllable)
     started = false
-    if (!removeFlush && syllable) terminal.input(syllable)
+    if (!commit && syllable) terminal.input(syllable)
   }
 
   function nativeComposition(event: CompositionEvent) {
@@ -116,12 +119,11 @@ export function bridgeHangulComposition(terminal: Terminal): () => void {
     ['compositionend', nativeComposition],
   ] as const
   for (const [type, listener] of listeners)
-    host.addEventListener(type, listener as EventListener, true)
-  return () => {
-    removeFlush?.()
-    for (const [type, listener] of listeners)
-      host.removeEventListener(type, listener as EventListener, true)
-  }
+    host.addEventListener(type, listener as EventListener, {
+      capture: true,
+      signal,
+    })
+  return commit ?? (() => {})
 }
 
 /** Whether the page runs in WebKit: Safari, WKWebView, or WebKitGTK. */

@@ -252,6 +252,8 @@ An agent runs its real TUI in it (value 3).
    The Korean IME of WebKit fires no composition events: it inserts each syllable and edits it in place.\
    `bridgeHangulComposition` gives xterm.js the composition events of those edits.\
    In Chromium and for these WebKit edits, send the completed text before the next key or a loss of focus.\
+   On a paste, send the current syllable once before the clipboard text.\
+   If a new composition starts during a clipboard read, keep the edit until it ends. Send it after the paste.\
    In WebKit, a direct edit after a syllable can have no preceding key event. Send that edit with the syllable, also in screen reader mode.\
    If the engine does not confirm a write, show an alert outside the output stream and pause input until the user selects **Resume input**.\
    Tab MUST reach this button while input is paused.

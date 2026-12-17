@@ -1,9 +1,5 @@
 import type { Terminal } from '@xterm/xterm'
 
-export function composing(terminal: Terminal) {
-  return !!terminal.element?.querySelector('.composition-view.active')
-}
-
 export type Send = (data: string, binary: boolean) => void
 
 // A clipboard read starts during the user gesture. Only its delivery waits
@@ -12,6 +8,7 @@ export function orderedPaste(
   terminal: Terminal,
   signal: AbortSignal,
   send: Send,
+  commit: () => void,
 ) {
   type Read = { text?: string; bytes: number }
   type Input = { data: string; binary: boolean; bytes: number }
@@ -36,13 +33,17 @@ export function orderedPaste(
     return false
   }
 
+  const composing = () =>
+    terminal.element?.querySelector('.composition-view.active')
   function drain() {
     if (
       document.activeElement !== terminal.textarea ||
-      terminal.options.disableStdin ||
-      composing(terminal)
+      terminal.options.disableStdin
     )
       return cancel()
+    // A later edit owns the textarea until it ends. terminal.paste
+    // would clear it, so wait for xterm's next onData (even a cancel).
+    if (composing()) return
     let count = 0
     for (const item of queue) {
       if ('data' in item) send(item.data, item.binary)
@@ -72,17 +73,20 @@ export function orderedPaste(
       last.data += data
       last.bytes += bytes
     } else queue.push({ data, binary, bytes })
+    const first = queue[0]
+    if ('text' in first && first.text !== undefined) queueMicrotask(drain)
   }
 
   function paste(read: () => Promise<string>) {
-    if (terminal.options.disableStdin || composing(terminal)) return
+    if (terminal.options.disableStdin) return
     terminal.focus()
+    commit()
     const item: Read = { bytes: 0 }
     queue.push(item)
     void read()
       .then((text) => {
         if (!queue.includes(item)) return
-        if (item !== queue[0]) {
+        if (item !== queue[0] || composing()) {
           item.bytes = encoder.encode(text).length
           if (!reserve(item.bytes)) return
         }

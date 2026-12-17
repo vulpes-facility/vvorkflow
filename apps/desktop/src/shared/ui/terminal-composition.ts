@@ -21,6 +21,7 @@ interface CompositionHelper {
 export function flushComposition(
   terminal: Terminal,
   webkit: boolean,
+  signal: AbortSignal,
 ): (() => void) | undefined {
   const { textarea } = terminal
   const helper = (
@@ -38,19 +39,19 @@ export function flushComposition(
   )
     return undefined
 
-  let active = false
+  let managed = false
   const start = (event: CompositionEvent) => {
     // In WebKit take only edits from the Hangul bridge. Other IMEs there
     // have different ordering between compositionend and the DOM edit.
-    active = !webkit || !event.isTrusted
-    if (!active) return
+    managed = !webkit || !event.isTrusted
+    if (!managed) return
     // A Process key (229) can precede compositionstart. Its fallback timer
     // must not emit the same change after the whole composition has ended.
     window.clearTimeout(helper._textareaChangeTimer)
     helper._textareaChangeTimer = undefined
   }
   const sync = () => {
-    if (!active || !helper.isComposing) return
+    if (!managed || !helper.isComposing) return
     const range = helper._compositionPosition
     const suffix = helper._compositionSuffix
     const end = textarea.value.endsWith(suffix)
@@ -58,26 +59,30 @@ export function flushComposition(
       : textarea.selectionEnd
     range.end = Math.max(range.start, end)
   }
-  const finish = (event: Event) => {
-    // A key or blur can already have sent this composition. In that case
-    // compositionend must not schedule a second send.
-    if (!active) return
-    if (event.type === 'compositionend') {
-      event.stopImmediatePropagation()
-    }
+  const finish = (event?: Event) => {
+    if (!managed) return
     sync()
-    active = false
+    // Still consume a late compositionend after a paste or blur. A
+    // second xterm send could then include the next edit.
+    if (event?.type === 'compositionend') {
+      event.stopImmediatePropagation()
+      managed = false
+    }
     if (!helper.isComposing) return
+    if (event?.type === 'paste') event.preventDefault()
     const range = helper._compositionPosition
     if (event instanceof CompositionEvent && event.data === '')
       range.end = range.start
     helper._finalizeComposition(false)
+    // A pointer paste starts an asynchronous read. Release the browser's
+    // composition range now so the next edit can start during that read.
+    if (!event) textarea.value = ''
   }
-  const controller = new AbortController()
-  const options = { capture: true, signal: controller.signal }
+  const options = { capture: true, signal }
   textarea.addEventListener('compositionstart', start, options)
   textarea.addEventListener('compositionend', finish, options)
   textarea.addEventListener('blur', finish, options)
   terminal.element?.addEventListener('keydown', sync, options)
-  return () => controller.abort()
+  terminal.element?.addEventListener('paste', finish, options)
+  return () => finish()
 }

@@ -51,6 +51,7 @@ export interface TerminalSurfaceProps {
     terminal: Terminal,
     signal: AbortSignal,
     send: SendInput,
+    commitComposition: () => void,
   ) => SendInput
   /** Gets each title that the program sets. */
   onTitleChange?: (title: string) => void
@@ -252,7 +253,6 @@ export function TerminalSurface({
     // Open only with the real font and a visible host: the font sets the
     // width of the cells, and a hidden host has no size to fit.
     let fontReady = false
-    let removeBridge: (() => void) | undefined
     let webglEnabled = webgl
     let renderer: WebglAddon | undefined
     function restoreDomRenderer() {
@@ -292,8 +292,8 @@ export function TerminalSurface({
       }
       terminal.textarea?.setAttribute('data-tab-focus', '')
       terminal.textarea?.setAttribute('aria-describedby', hint)
-      removeBridge = bridgeHangulComposition(terminal)
-      write = bindInput?.(terminal, bindings.signal, send) ?? send
+      const commit = bridgeHangulComposition(terminal, bindings.signal)
+      write = bindInput?.(terminal, bindings.signal, send, commit) ?? send
       fitHost()
     }
     // A hidden tab has no size; a fit would squeeze the grid to 2 columns.
@@ -326,7 +326,6 @@ export function TerminalSurface({
     return () => {
       disposed = true
       element.removeEventListener('keydown', tabWhilePaused, true)
-      removeBridge?.()
       bindings.abort()
       unsubscribe()
       scheme.disconnect()

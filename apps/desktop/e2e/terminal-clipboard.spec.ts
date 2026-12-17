@@ -183,7 +183,7 @@ test('a Windows layout character reaches the program once', async ({
 })
 
 test('a composing IME keeps control of its input', async ({ page }) => {
-  const { copies, pastes, input, right, sent } = await open(page)
+  const { copies, pastes, input, sent } = await open(page)
   const client = await page.context().newCDPSession(page)
   await client.send('Input.imeSetComposition', {
     text: '한',
@@ -192,9 +192,6 @@ test('a composing IME keeps control of its input', async ({ page }) => {
   })
   await page.keyboard.press('Control+Shift+e')
   await page.keyboard.press('Control+Shift+j')
-  await page.keyboard.press('Control+v')
-  await page.keyboard.press('Shift+Insert')
-  await right()
   await expect(input).toBeFocused()
   await expect(page.locator('.composition-view.active')).toContainText('한')
   await client.send('Input.insertText', { text: '한' })
@@ -205,7 +202,7 @@ test('a composing IME keeps control of its input', async ({ page }) => {
   expect(pastes).toEqual([])
 })
 
-async function delayedPaste(page: Page) {
+async function delayedPaste(page: Page, syllable?: string) {
   const fixture = await open(page)
   await page.evaluate(() => {
     navigator.clipboard.readText = () =>
@@ -214,6 +211,15 @@ async function delayedPaste(page: Page) {
         window.denyRead = reject
       })
   })
+  if (syllable) {
+    const client = await page.context().newCDPSession(page)
+    await client.send('Input.imeSetComposition', {
+      text: syllable,
+      selectionStart: syllable.length,
+      selectionEnd: syllable.length,
+    })
+    await client.detach()
+  }
   await fixture.right()
   return fixture
 }
@@ -225,6 +231,41 @@ test('a pending paste stays ahead of typing and Enter', async ({ page }) => {
   expect(await sent()).toBe('')
   await page.evaluate(() => window.finishRead('PASTE'))
   await expect.poll(sent).toBe('PASTEafter\r')
+})
+
+test('a pending paste leaves a later IME edit intact', async ({ page }) => {
+  const { sent } = await delayedPaste(page, '글')
+  const client = await page.context().newCDPSession(page)
+  await expect.poll(sent).toBe('글')
+  await client.send('Input.imeSetComposition', {
+    text: 'ㅎ',
+    selectionStart: 1,
+    selectionEnd: 1,
+  })
+  await page.evaluate(() => window.finishRead('first'))
+  await expect(page.locator('.composition-view.active')).toContainText('ㅎ')
+  await client.send('Input.insertText', { text: '한' })
+  await page.keyboard.press('Enter')
+  await expect.poll(sent).toBe('글first한\r')
+})
+
+test('canceling a later IME edit releases a waiting paste', async ({
+  page,
+}) => {
+  const { sent } = await delayedPaste(page)
+  const client = await page.context().newCDPSession(page)
+  await client.send('Input.imeSetComposition', {
+    text: 'ㅎ',
+    selectionStart: 1,
+    selectionEnd: 1,
+  })
+  await page.evaluate(() => window.finishRead('first'))
+  await client.send('Input.imeSetComposition', {
+    text: '',
+    selectionStart: 0,
+    selectionEnd: 0,
+  })
+  await expect.poll(sent).toBe('first')
 })
 
 test('a failed clipboard read drops a queued Enter', async ({ page }) => {
