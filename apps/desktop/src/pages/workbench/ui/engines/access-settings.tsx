@@ -1,10 +1,10 @@
 import { useQueryClient } from '@tanstack/react-query'
 import { useId, useRef, useState } from 'react'
 import { SettingsSwitch } from '../settings/settings-switch'
-import type { AccessState, DeviceAccess, Permission } from '@/shared/api'
+import type { AccessState, DeviceAccess } from '@/shared/api'
 import { Button, DialogDescription, Input } from '@/shared/ui'
 import { EngineDialog } from './engine-dialog'
-import { Grants, Pairing } from './pairing'
+import { Pairing } from './pairing'
 
 const key = ['local-access']
 
@@ -228,70 +228,6 @@ export function AccessSettings({
           Keep connections off
         </Button>
       )}
-    </div>
-  )
-}
-
-export function PeerPermissions({
-  access,
-  device,
-  name,
-  disabled,
-}: {
-  access: DeviceAccess
-  device: AccessState['devices'][number]
-  name: string
-  disabled: boolean
-}) {
-  const [draft, setDraft] = useState<Permission[]>()
-  const grants = draft ?? device.permissions
-  const trigger = useRef<HTMLButtonElement>(null)
-  const cache = useQueryClient()
-  async function save() {
-    const next = await access.change({
-      action: 'update',
-      id: device.id,
-      permissions: grants,
-    })
-    cache.setQueryData(key, next)
-  }
-  return (
-    <div>
-      <Button
-        ref={trigger}
-        size="sm"
-        variant="ghost"
-        aria-haspopup="dialog"
-        disabled={disabled}
-        onClick={(event) => {
-          event.currentTarget.focus({ preventScroll: true })
-          setDraft(device.permissions)
-        }}
-      >
-        Manage permissions
-      </Button>
-      <EngineDialog
-        open={draft !== undefined}
-        title={`Manage permissions for ${name}`}
-        action="Save permissions"
-        disabled={
-          device.clientOnly
-            ? !grants.includes('files.read')
-            : !device.address && !grants.length
-        }
-        onSubmit={save}
-        onClose={() => setDraft(undefined)}
-        finalFocus={() => trigger.current}
-      >
-        <Grants
-          clientOnly={device.clientOnly}
-          value={grants}
-          change={setDraft}
-        />
-        <DialogDescription className="text-xs wrap-anywhere select-text">
-          SHA-256 <span className="block font-mono">{device.id}</span>
-        </DialogDescription>
-      </EngineDialog>
     </div>
   )
 }

@@ -10,12 +10,35 @@ import {
 import { useContext, useRef, useState } from 'react'
 import { Button, DialogDescription, IconButton } from '@/shared/ui'
 import { CloseGuardContext } from '../../model/close-guard'
-import { AccessSettings, PeerPermissions } from './access-settings'
+import { AccessSettings } from './access-settings'
 import { EngineDialog } from './engine-dialog'
-import { PermissionNames } from './pairing'
+import { Grants, PermissionNames } from './pairing'
 import { AddEngine, type Method } from './add-engine'
 import type { EngineSource } from '../../model/engines'
-import type { AccessState } from '@/shared/api'
+import type { AccessState, Permission } from '@/shared/api'
+
+const questions = {
+  use: {
+    title: 'Switch to',
+    action: 'Switch window',
+    description:
+      'Only this window will switch engines. Other windows stay connected.',
+  },
+  remove: {
+    title: 'Remove',
+    action: 'Remove engine',
+    description:
+      'This deletes the saved connection and its credential from this computer.',
+  },
+  forget: {
+    title: 'Forget',
+    action: 'Forget device',
+    description:
+      'This revokes access to this computer. To reconnect, pair the device again.',
+  },
+}
+
+type EngineAction = keyof typeof questions | 'permissions'
 
 function message(error: unknown) {
   return error instanceof Error ? error.message : String(error)
@@ -58,7 +81,8 @@ export function EngineSettings({
   const [receiving, setReceiving] = useState(false)
   const [confirm, setConfirm] = useState<{
     open: boolean
-    action: 'use' | 'remove' | 'forget'
+    action: EngineAction
+    grants?: Permission[]
     id: string | null
     name: string
   }>()
@@ -70,8 +94,10 @@ export function EngineSettings({
       access && cache.invalidateQueries({ queryKey: ['local-access'] }),
     ])
   }
-  async function pick(id: string | null) {
+  async function pick(id: string | null, button?: HTMLElement) {
     if (!(await guard.confirmAll())) return
+    // The user can take time to answer a second question about unsaved edits.
+    if (button && (!button.isConnected || button.matches(':disabled'))) return
     await source.pick(id)
     clearProblem(id)
     await refresh()
@@ -100,20 +126,31 @@ export function EngineSettings({
   // this position, or leaves the previous row at the end of the list.
   function restoreFocus() {
     const target = trigger.current
-    if (target?.button.isConnected) return target.button
+    if (target?.button.isConnected && !target.button.matches(':disabled'))
+      return target.button
     const rows = engineList.current?.children
     const row = rows && target && rows[Math.min(target.index, rows.length - 1)]
     if (!(row instanceof HTMLElement)) return refreshButton.current
     return row.querySelector<HTMLButtonElement>('button:enabled') ?? row
   }
   async function apply() {
-    if (!confirm) return
-    const { action, id } = confirm
-    if (action === 'use') await pick(id)
-    else if (id !== null) {
-      if (action === 'forget' && access)
-        await access.change({ action: 'forget', id: id.slice(5) })
-      else await source.remove(id)
+    if (!confirm?.open || !available) return
+    const { action, id, grants } = confirm
+    if (action === 'use') await pick(id, trigger.current?.button)
+    else if (action === 'permissions') {
+      if (!access || !device || !grants) return
+      const next = await access.change({
+        action: 'update',
+        id: device.id,
+        permissions: grants,
+      })
+      cache.setQueryData(['local-access'], next)
+      return
+    } else if (id !== null) {
+      if (action === 'forget') {
+        if (!access || !device) return
+        await access.change({ action: 'forget', id: device.id })
+      } else await source.remove(id)
       clearProblem(id)
       await refresh()
     }
@@ -159,7 +196,31 @@ export function EngineSettings({
             address: device.address ? 'wss://' + device.address : '',
           }))
       : []),
-  ]
+  ].map((engine) => {
+    const device = devices.find((d) => engine.id === 'peer-' + d.id)
+    const selected = engine.id === current
+    return {
+      ...engine,
+      device,
+      selected,
+      use:
+        !selected &&
+        (!device || !!device.address) &&
+        (ready || engine.id === null),
+      forget: !selected && !!device && !!access,
+      remove: !selected && engine.id !== null && !device,
+      permissions: !!device && !!access && localState?.managed,
+    }
+  })
+  // A refresh can take away the row or change which actions it offers.
+  const target = confirm && rows.find((row) => row.id === confirm.id)
+  const device = target?.device
+  const available = !!(confirm && target?.[confirm.action] && !blocked)
+  if (confirm?.open && !available) setConfirm({ ...confirm, open: false })
+  const question =
+    confirm && confirm.action !== 'permissions'
+      ? questions[confirm.action]
+      : undefined
   const status = localState?.mail
   function start(method: Method) {
     setNotice(undefined)
@@ -236,19 +297,15 @@ export function EngineSettings({
             >
               {rows.map((engine, index) => {
                 const Icon = engine.id === null ? Laptop : Server
-                const selected = engine.id === current
+                const { selected, device } = engine
                 const unavailable =
                   engine.id !== null &&
                   list.data?.unavailableCredentials?.includes(engine.id)
                 const localVersion =
                   engine.id === null ? localState?.version : undefined
                 const release = (selected ? version : undefined) ?? localVersion
-                const device = devices.find((d) => engine.id === 'peer-' + d.id)
                 const incomingOnly = !!device && !device.address
-                function ask(
-                  button: HTMLElement,
-                  action: 'use' | 'forget' | 'remove',
-                ) {
+                function ask(button: HTMLElement, action: EngineAction) {
                   // In WebKit a click can focus the row. Escape can arrive
                   // before the dialog moves focus to Cancel.
                   button.focus({ preventScroll: true })
@@ -256,6 +313,10 @@ export function EngineSettings({
                   setConfirm({
                     open: true,
                     action,
+                    grants:
+                      action === 'permissions'
+                        ? device?.permissions
+                        : undefined,
                     id: engine.id,
                     name: engine.name,
                   })
@@ -328,9 +389,7 @@ export function EngineSettings({
                               size="sm"
                               variant="outline"
                               aria-label={`Switch to ${engine.name}`}
-                              disabled={
-                                blocked || (!ready && engine.id !== null)
-                              }
+                              disabled={blocked || !engine.use}
                               aria-haspopup="dialog"
                               onClick={(event) =>
                                 ask(event.currentTarget, 'use')
@@ -339,7 +398,7 @@ export function EngineSettings({
                               Switch
                             </Button>
                           )}
-                          {engine.id !== null && (
+                          {(engine.remove || engine.forget) && (
                             <IconButton
                               icon={Trash2}
                               label={`Remove ${engine.name}`}
@@ -348,7 +407,7 @@ export function EngineSettings({
                               onClick={(event) =>
                                 ask(
                                   event.currentTarget,
-                                  device ? 'forget' : 'remove',
+                                  engine.forget ? 'forget' : 'remove',
                                 )
                               }
                             />
@@ -356,13 +415,20 @@ export function EngineSettings({
                         </div>
                       )}
                     </div>
-                    {device && access && localState?.managed && (
-                      <PeerPermissions
-                        access={access}
-                        device={device}
-                        name={engine.name}
-                        disabled={blocked}
-                      />
+                    {engine.permissions && (
+                      <div>
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          aria-haspopup="dialog"
+                          disabled={blocked}
+                          onClick={(event) =>
+                            ask(event.currentTarget, 'permissions')
+                          }
+                        >
+                          Manage permissions
+                        </Button>
+                      </div>
                     )}
                   </li>
                 )
@@ -427,32 +493,42 @@ export function EngineSettings({
       {confirm && (
         <EngineDialog
           open={confirm.open}
+          disabled={
+            confirm.grants &&
+            (device?.clientOnly
+              ? !confirm.grants.includes('files.read')
+              : !device?.address && !confirm.grants.length)
+          }
           title={
-            confirm.action === 'use'
-              ? `Switch to ${confirm.name}?`
-              : confirm.action === 'forget'
-                ? `Forget ${confirm.name}?`
-                : `Remove ${confirm.name}?`
+            question
+              ? `${question.title} ${confirm.name}?`
+              : `Manage permissions for ${confirm.name}`
           }
-          action={
-            confirm.action === 'use'
-              ? 'Switch window'
-              : confirm.action === 'forget'
-                ? 'Forget device'
-                : 'Remove engine'
+          action={question?.action ?? 'Save permissions'}
+          destructive={
+            confirm.action === 'forget' || confirm.action === 'remove'
           }
-          destructive={confirm.action !== 'use'}
           onSubmit={apply}
           onClose={() => setConfirm({ ...confirm, open: false })}
           finalFocus={restoreFocus}
         >
-          <DialogDescription>
-            {confirm.action === 'use'
-              ? 'Only this window will switch engines. Other windows stay connected.'
-              : confirm.action === 'forget'
-                ? 'This revokes access to this computer. To reconnect, pair the device again.'
-                : 'This deletes the saved connection and its credential from this computer.'}
-          </DialogDescription>
+          {question ? (
+            <DialogDescription>{question.description}</DialogDescription>
+          ) : (
+            confirm.grants &&
+            device && (
+              <>
+                <Grants
+                  clientOnly={device.clientOnly}
+                  value={confirm.grants}
+                  change={(grants) => setConfirm({ ...confirm, grants })}
+                />
+                <DialogDescription className="text-xs wrap-anywhere select-text">
+                  SHA-256 <span className="block font-mono">{device.id}</span>
+                </DialogDescription>
+              </>
+            )
+          )}
         </EngineDialog>
       )}
     </div>

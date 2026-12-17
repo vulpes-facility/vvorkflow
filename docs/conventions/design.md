@@ -104,6 +104,8 @@ The shell follows value 5 of the [core values](../core-values.md).
    Before the action starts, Escape MUST close the dialog and discard changes.\
    When the dialog closes, focus MUST return to the control that opened it.\
    If the action removes a row, move focus to the next row or, for the last row, to the previous row.\
+   If a refresh removes a device or its action before confirmation, close the dialog and move focus to the nearest available row.\
+   If another window changes the remote connections switch during an address edit, keep the draft, disable submission and explain the change.\
    While the engine applies a change, the dialog MUST show progress and stay open.\
    If the change fails, the dialog MUST show the error and keep the input.\
    Each time a dialog opens, it MUST discard input that the user did not save.\

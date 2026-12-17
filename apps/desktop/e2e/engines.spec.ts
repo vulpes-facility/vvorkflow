@@ -517,3 +517,48 @@ test('editing an address cannot turn connections back on after another window tu
   await toggle.press('Space')
   await expect(dialog.getByRole('combobox')).toHaveValue('100.64.0.2:7879')
 })
+
+for (const trigger of [
+  'Switch to Build box',
+  'Remove Build box',
+  'Remove Studio',
+  'Manage permissions',
+]) {
+  test(`${trigger} closes when another window removes the target`, async ({
+    page,
+  }) => {
+    const { connections } = await openEngines(
+      page,
+      story.replace('--engines', '--engines-permissions'),
+    )
+    let calls = 0
+    await page.exposeFunction('beforeEngineChange', () => {
+      calls++
+    })
+    await connections.getByRole('button', { name: trigger }).first().click()
+    const dialog = page.getByRole('dialog')
+    await expect(dialog).toBeVisible()
+    await page.evaluate(() => {
+      const form = document.querySelector<HTMLFormElement>(
+        '[role="dialog"] form',
+      )!
+      const observer = new MutationObserver(() => {
+        if (
+          document.querySelectorAll('ul[aria-label="Engines"] > li').length !==
+          1
+        )
+          return
+        observer.disconnect()
+        // Enter can arrive before the closing animation ends.
+        if (form.isConnected) form.requestSubmit()
+      })
+      observer.observe(document.body, { childList: true, subtree: true })
+      window.dispatchEvent(new Event('sample-connections-off'))
+    })
+    await expect(connections.getByRole('listitem')).toHaveCount(1)
+    await expect(dialog).toHaveCount(0)
+    await expect(connections.getByRole('listitem')).toBeFocused()
+    expect(calls).toBe(0)
+    expect(await page.evaluate(() => window.pickedEngine)).toBeUndefined()
+  })
+}

@@ -36,8 +36,9 @@ export function EngineDialog({
     setError(undefined)
     onClose()
   }
+  if (!open && error !== undefined) setError(undefined)
   async function apply() {
-    if (pending || disabled) return
+    if (!open || pending || disabled) return
     submit.current?.focus()
     setPending(true)
     setError(undefined)
@@ -52,7 +53,7 @@ export function EngineDialog({
   }
   return (
     <Dialog
-      open={open}
+      open={open || pending}
       onOpenChange={(next, event) => {
         if (pending) event.cancel()
         else if (!next) close()
