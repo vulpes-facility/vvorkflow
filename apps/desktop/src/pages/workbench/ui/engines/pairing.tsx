@@ -49,7 +49,7 @@ export function Grants({
             >
               <input
                 type="checkbox"
-                className="size-6 shrink-0 accent-primary"
+                className="size-6 shrink-0 accent-primary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
                 checked={value.includes(permission)}
                 onChange={(e) =>
                   change(
