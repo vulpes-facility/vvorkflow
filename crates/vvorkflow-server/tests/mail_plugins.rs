@@ -1178,23 +1178,30 @@ async fn agents_in_two_terminals_in_the_same_directory_have_independent_lifetime
         .unwrap();
 }
 
-// Claude Code on Windows starts each hook in a new hidden console. Start the
-// SessionStart hook the same way from a PowerShell harness in the terminal.
+// Claude Code on Windows starts each hook and tool shell in a new hidden
+// console. Start them the same way from a PowerShell harness in a terminal.
 // With a depth of 1, a second PowerShell is the harness, and the shell did
-// not start it directly, like a shared daemon.
+// not start it directly, like a shared daemon. The event `whoami` runs
+// `agent whoami` with the native identity, as a tool shell of the harness.
 #[cfg(windows)]
-const HIDDEN_HOOK: &str = r#"param([string]$Cli, [string]$Agent, [string]$Native, [int]$Depth)
+const HIDDEN_HOOK: &str = r#"param([string]$Cli, [string]$Agent, [string]$Native, [int]$Depth, [string]$Event, [string]$Out)
 $ErrorActionPreference = 'Stop'
 $env:LOCALAPPDATA = (Get-Location).Path
 if ($Depth -gt 0) {
-    & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $PSCommandPath $Cli $Agent $Native ($Depth - 1)
+    & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $PSCommandPath $Cli $Agent $Native ($Depth - 1) $Event $Out
     exit $LASTEXITCODE
 }
-# The input writer of PowerShell 5.1 adds a byte order mark with a UTF-8
-# console. Give the hook its event from a file.
-$event = [Text.Encoding]::ASCII.GetBytes("{`"hook_event_name`":`"SessionStart`",`"session_id`":`"$Native`"}")
-[IO.File]::WriteAllBytes((Join-Path (Get-Location).Path "$Native.json"), $event)
-$start = [Diagnostics.ProcessStartInfo]::new($env:ComSpec, "/d /c `"`"$Cli`" agent hook $Agent <$Native.json`"")
+if ($Event -eq 'whoami') {
+    $env:CLAUDE_CODE_SESSION_ID = $Native
+    $command = 'agent whoami'
+} else {
+    # The input writer of PowerShell 5.1 adds a byte order mark with a UTF-8
+    # console. Give the hook its event from a file.
+    $bytes = [Text.Encoding]::ASCII.GetBytes("{`"hook_event_name`":`"$Event`",`"session_id`":`"$Native`"}")
+    [IO.File]::WriteAllBytes((Join-Path (Get-Location).Path "$Out.json"), $bytes)
+    $command = "agent hook $Agent <$Out.json"
+}
+$start = [Diagnostics.ProcessStartInfo]::new($env:ComSpec, "/d /c `"`"$Cli`" $command`"")
 $start.UseShellExecute = $false
 $start.CreateNoWindow = $true
 $start.RedirectStandardOutput = $true
@@ -1203,19 +1210,20 @@ $hook = [Diagnostics.Process]::Start($start)
 $errors = $hook.StandardError.ReadToEndAsync()
 $output = $hook.StandardOutput.ReadToEnd()
 $hook.WaitForExit()
-Set-Content -LiteralPath "$Native.tmp" -Value "$($hook.ExitCode) $output $($errors.Result)"
-Move-Item -LiteralPath "$Native.tmp" -Destination $Native -Force
+Set-Content -LiteralPath "$Out.tmp" -Value "$($hook.ExitCode) $output $($errors.Result)"
+Move-Item -LiteralPath "$Out.tmp" -Destination $Out -Force
 "#;
 
 #[cfg(windows)]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn hidden_console_hooks_find_only_the_terminal_of_a_claude_harness() {
-    use vvorkflow_protocol::SessionRef;
+    use base64::{Engine as _, engine::general_purpose::STANDARD};
+    use vvorkflow_protocol::{SessionRef, WriteSession};
 
     let t = Terminal::new("hidden", None).await;
     let client = EngineClient::new(t.endpoint.clone(), || panic!("already running"));
     // A second live terminal in the same folder makes the folder ambiguous.
-    let second = client
+    let b = client
         .request(Request::CreateSession(CreateSession {
             columns: 80,
             rows: 24,
@@ -1228,43 +1236,116 @@ async fn hidden_console_hooks_find_only_the_terminal_of_a_claude_harness() {
         .as_str()
         .unwrap()
         .to_owned();
+    let a = t.session.clone();
     let root = t.endpoint.folder().parent().unwrap();
     std::fs::write(root.join("hidden.ps1"), HIDDEN_HOOK).unwrap();
     let cli = env!("CARGO_BIN_EXE_vvorkflow-server");
-    let start = async |agent: &str, depth: u8| {
-        let native = Uuid::new_v4().to_string();
-        let line = format!(
-            "powershell.exe -NoProfile -ExecutionPolicy Bypass -File hidden.ps1 \"{cli}\" {agent} {native} {depth}\r"
-        );
-        t.shell.write(line.as_bytes()).unwrap();
-        let output = tokio::time::timeout(Duration::from_secs(30), async {
+    let wait = async |name: &str| {
+        tokio::time::timeout(Duration::from_secs(30), async {
             loop {
-                if let Ok(output) = std::fs::read_to_string(root.join(&native)) {
+                if let Ok(output) = std::fs::read_to_string(root.join(name)) {
                     break output;
                 }
                 tokio::time::sleep(Duration::from_millis(50)).await;
             }
         })
         .await
-        .unwrap();
-        assert!(output.starts_with("0 "), "{output}");
+        .unwrap()
+    };
+    let write = async |session: &str, line: String| {
+        client
+            .request(Request::WriteSession(WriteSession {
+                session: session.to_owned(),
+                data: STANDARD.encode(line),
+            }))
+            .await
+            .unwrap();
+    };
+    // ConPTY can consume the first input of the new shell. Repeat a marker
+    // until the shell runs it.
+    tokio::time::timeout(Duration::from_secs(30), async {
+        while !root.join("b-ready").exists() {
+            write(&b, "echo ready> b-ready\r".into()).await;
+            tokio::time::sleep(Duration::from_millis(500)).await;
+        }
+    })
+    .await
+    .unwrap();
+    // Returns the exit code of the hook or command and its output.
+    let run = async |session: &str, agent: &str, native: &str, depth: u8, event: &str| {
+        let out = Uuid::new_v4().to_string();
+        write(
+            session,
+            format!(
+                "powershell.exe -NoProfile -ExecutionPolicy Bypass -File hidden.ps1 \"{cli}\" {agent} {native} {depth} {event} {out}\r"
+            ),
+        )
+        .await;
+        let output = wait(&out).await;
+        let (code, text) = output.split_once(' ').unwrap();
+        (code.parse::<i32>().unwrap(), text.to_owned())
+    };
+    let start = async |session: &str, agent: &str, depth: u8| {
+        let native = Uuid::new_v4().to_string();
+        let (code, text) = run(session, agent, &native, depth, "SessionStart").await;
+        assert_eq!(code, 0, "{text}");
         native
     };
     let whoami = |key: &str, native: &str| {
         let mut command = t.agents();
         command.env(key, native);
-        execute(command, &["whoami"], None)["terminal"].clone()
+        execute(command, &["whoami"], None)
     };
-    let direct = start("claude", 0).await;
-    assert_eq!(whoami("CLAUDE_CODE_SESSION_ID", &direct), t.session);
+    let claude = "CLAUDE_CODE_SESSION_ID";
+    // Each terminal finds its own harness, not the first terminal.
+    let x = start(&a, "claude", 0).await;
+    assert_eq!(whoami(claude, &x)["terminal"], a);
+    let y = start(&b, "claude", 0).await;
+    assert_eq!(whoami(claude, &y)["terminal"], b);
+    // A tool shell can use the identity of its own terminal only.
+    let (code, text) = run(&a, "claude", &x, 0, "whoami").await;
+    assert_eq!(code, 0, "{text}");
+    assert!(text.contains(&a), "{text}");
+    let (code, text) = run(&b, "claude", &x, 0, "whoami").await;
+    assert_ne!(code, 0, "{text}");
+    assert!(text.contains("another terminal"), "{text}");
+    // The same conversation from the other terminal can neither take nor
+    // end the registration, its rooms or its mail.
+    let id = whoami(claude, &x)["id"].clone();
+    t.room(claude, &x, &["join", "hidden-room"]);
+    execute(
+        t.agent(&y),
+        &["dm", "send", id.as_str().unwrap(), "keep me"],
+        None,
+    );
+    let (code, text) = run(&b, "claude", &x, 0, "SessionStart").await;
+    assert_ne!(code, 0, "{text}");
+    let (code, text) = run(&b, "claude", &x, 0, "SessionEnd").await;
+    assert_eq!(code, 0, "{text}");
+    let me = whoami(claude, &x);
+    assert_eq!(
+        (&me["id"], &me["terminal"]),
+        (&id, &Value::String(a.clone()))
+    );
+    assert_eq!(
+        t.room(claude, &x, &["list"])["joined"],
+        json!(["hidden-room"])
+    );
+    assert_eq!(execute(t.agent(&x), &["inbox"], None)[0]["body"], "keep me");
+    // The end in its own terminal releases it.
+    let (code, text) = run(&a, "claude", &x, 0, "SessionEnd").await;
+    assert_eq!(code, 0, "{text}");
+    let mut gone = t.agents();
+    gone.env(claude, &x);
+    assert!(!gone.arg("whoami").output().unwrap().status.success());
     // Only the shell's own child can identify the terminal.
-    let nested = start("claude", 1).await;
-    assert_eq!(whoami("CLAUDE_CODE_SESSION_ID", &nested), Value::Null);
+    let nested = start(&a, "claude", 1).await;
+    assert_eq!(whoami(claude, &nested)["terminal"], Value::Null);
     // A Codex daemon that this shell started can serve the other terminal.
-    let codex = start("codex", 0).await;
-    assert_eq!(whoami("CODEX_THREAD_ID", &codex), Value::Null);
+    let codex = start(&a, "codex", 0).await;
+    assert_eq!(whoami("CODEX_THREAD_ID", &codex)["terminal"], Value::Null);
     client
-        .request(Request::KillSession(SessionRef { session: second }))
+        .request(Request::KillSession(SessionRef { session: b }))
         .await
         .unwrap();
 }

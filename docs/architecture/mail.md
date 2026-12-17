@@ -106,6 +106,8 @@ See the [README](../../README.md#install-the-workspace-mail-plugin) for installa
    If the turn ends with unread mail or no hook can receive it, the registration process queues a notice.\
    An opened batch MUST NOT trigger a second notice when the turn ends.\
    The `SessionEnd` hooks of Claude Code and Codex remove their registrations.\
+   Like a command without `--session`, the hook sends its captured processes.\
+   A `SessionEnd` hook from a terminal that the conversation does not use MUST leave the registration, because the start of the conversation in that terminal failed.\
    Antigravity uses `PreToolUse` to insert the current conversation selector into a direct `vv` command.
    It MUST leave other tools, arguments and approval policy unchanged.
    The agent starts a background wait from the startup instructions.\

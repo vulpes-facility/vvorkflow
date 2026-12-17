@@ -29,17 +29,20 @@ pub(super) fn identity(binding: Option<(Agent, Uuid)>) -> Result<(Agent, Uuid), 
     }
 }
 
+/// With `caller`, the engine checks that the processes of this call belong
+/// to a terminal of the conversation. A hook and a command without an
+/// explicit `--session` set it.
 pub(super) async fn call(
     binding: Option<(Agent, Uuid)>,
     command: Option<Command>,
+    caller: bool,
 ) -> Result<Socket, String> {
-    let explicit = binding.is_some();
     let (agent, native) = identity(binding)?;
     let key = registration::key(agent, native)?;
-    let processes = if explicit {
-        Vec::new()
-    } else {
+    let processes = if caller {
         terminal_processes(agent)
+    } else {
+        Vec::new()
     };
     request(
         &Endpoint::of_user()?,
@@ -392,8 +395,15 @@ pub(super) async fn hook(name: &str, parent: Option<&str>) -> Result<(), String>
             codex_turn(native, event, &input).await?;
         }
         Some("SessionEnd") => {
-            let mut ws = call(Some((agent, native)), None).await?;
-            read(&mut ws).await?;
+            // The same conversation can start in a second terminal, which
+            // refuses it. Its end there leaves the original registration.
+            let mut ws = call(Some((agent, native)), None, true).await?;
+            match read(&mut ws).await {
+                Err(reason) if reason == registration::OTHER_TERMINAL => {}
+                result => {
+                    result?;
+                }
+            }
         }
         _ => return Err("Unsupported mailbox hook.".into()),
     }

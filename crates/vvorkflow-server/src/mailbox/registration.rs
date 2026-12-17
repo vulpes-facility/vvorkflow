@@ -134,6 +134,9 @@ pub(super) fn calling_terminal(
 }
 
 pub(super) const MISSING: &str = "Open a vvorkflow workspace terminal in this folder first.";
+/// A caller in a terminal that the bound conversation does not use.
+pub(super) const OTHER_TERMINAL: &str =
+    "The inferred conversation belongs to another terminal. Check vv help agent.";
 fn resolve(sessions: &Sessions, scope: Scope, client: u64) -> Result<Workspace, String> {
     if !scope.cwd.is_absolute() {
         return Err(MISSING.into());

@@ -279,7 +279,8 @@ pub async fn cli(group: &str, args: Vec<OsString>) -> Result<(), String> {
         return Ok(());
     }
     if group == "agent" && args == ["unregister"] {
-        let mut ws = hooks::call(binding, None).await?;
+        let caller = binding.is_none();
+        let mut ws = hooks::call(binding, None, caller).await?;
         read(&mut ws).await?;
         println!("{}", json!({"unregistered":true}));
         return Ok(());
@@ -310,7 +311,8 @@ pub async fn cli(group: &str, args: Vec<OsString>) -> Result<(), String> {
         };
         request(&Endpoint::of_user()?, Request::Monitor(monitor)).await?
     } else {
-        hooks::call(binding, Some(command)).await?
+        let caller = binding.is_none();
+        hooks::call(binding, Some(command), caller).await?
     };
     loop {
         let reply = read(&mut ws).await.map_err(|e| match &retry {

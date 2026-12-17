@@ -430,9 +430,7 @@ impl Mail {
         if let (Some(terminal), Some(origin)) = (caller, &member.origin)
             && !origin.includes(terminal)
         {
-            return Err(
-                "The inferred conversation belongs to another terminal. Check vv help agent.",
-            );
+            return Err(registration::OTHER_TERMINAL);
         }
         let Some(command) = command else {
             self.unregister(&mut members, id);
