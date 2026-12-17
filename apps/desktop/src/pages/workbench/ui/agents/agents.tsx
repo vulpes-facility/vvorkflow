@@ -8,11 +8,8 @@ import {
 } from '@tanstack/react-query'
 import { Play, RefreshCw, Settings2 } from 'lucide-react'
 import { Button, ErrorMark, IconButton } from '@/shared/ui'
-import {
-  harnessCommand,
-  harnessKey,
-  harnessNames as names,
-} from '../../model/harnesses'
+import { harnessCommand } from '../../model/harness-command'
+import { harnessKey, harnessNames as names } from '../../model/harnesses'
 import {
   usageAgent,
   usageFreshFor,
@@ -148,7 +145,9 @@ export function Agents({
         const path =
           launch?.program || program.path || (launch && program.command)
         const line =
-          path && shell && harnessCommand(path, launch?.args ?? '', shell)
+          path &&
+          shell &&
+          harnessCommand(path, launch?.args ?? '', shell, program.command)
         return (
           <AgentRow
             key={program.command}

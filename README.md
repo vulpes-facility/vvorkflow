@@ -41,7 +41,7 @@ To open only the web UI in a browser, run `pnpm --filter @vvorkflow/desktop dev:
 
 ## View images in a terminal
 
-The built-in terminal can display SIXEL and iTerm2 inline images.\
+The built-in terminal can display Kitty graphics sent directly (`t=d`), SIXEL and iTerm2 inline images.\
 The program that runs in the terminal selects the image format.\
 To see an image at its original size, open the file in the Explorer.
 
@@ -50,20 +50,15 @@ If you move the Windows engine to another computer, keep `conpty.dll`, `OpenCons
 The console host that comes with Windows can discard SIXEL data.\
 When a program offers iTerm2 inline PNG output, you can also use it in PowerShell and cmd.
 
-[Codex CLI 0.177.4](https://github.com/openai/codex/blob/rust-v0.177.4/codex-rs/terminal-detection/src/lib.rs#L308-L317) checks `TERM_PROGRAM` before `TERM`.\
-Its [SIXEL previews](https://github.com/openai/codex/blob/rust-v0.177.4/codex-rs/tui/src/sidebar_image.rs#L118-L126) need the terminal size in pixels and are at most 160 × 80 pixels.\
-Sessions on the 0.13.0 release engine report zero pixels.\
-After you update the app and the engine, open a new terminal on macOS or Linux and run this command.
+For Codex image previews, select **Agents → Codex → Start**.\
+The app sets `KITTY_WINDOW_ID=0` for this launch because [Codex CLI 0.178.0](https://github.com/openai/codex/blob/rust-v0.178.0/codex-rs/tui/src/terminal_capabilities/images.rs#L102-L125) uses this hint to send Kitty graphics.\
+The shell keeps its original `TERM` and `TERM_PROGRAM` values.
+
+If you start Codex yourself in a macOS or Linux shell, you can use the same hint for one command.
 
 ```sh
-env -u TERM_PROGRAM TERM=xterm-sixel codex
+env KITTY_WINDOW_ID=0 codex
 ```
-
-This change applies to Codex and its child processes.\
-Keep the default `TERM` for the shell because some systems have no `xterm-sixel` terminfo entry.
-
-On native Windows, [Codex CLI 0.178.0-alpha.5](https://github.com/openai/codex/blob/rust-v0.178.0-alpha.5/codex-rs/tui/src/tui/image_cells.rs) cannot get the cell size in pixels from [its console library](https://github.com/openai-oss-forks/crossterm/blob/dba8a0c326f197ff20ad2653cbecd736eb8374d0/src/terminal/sys/windows.rs#L64-L69).\
-This prevents its SIXEL preview even when the terminal can display images from other programs.
 
 ## Android preview
 

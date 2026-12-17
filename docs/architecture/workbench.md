@@ -118,6 +118,9 @@ The shell interprets the argument line.\
 Project files and workspace settings cannot supply that line or select the shell for this action.
 
 Codex uses the same **Start** action as the other harnesses.\
+Until Codex detects vvorkflow directly, **Start** supplies `KITTY_WINDOW_ID=0` to the Codex process and its children for [inline images](terminals.md#inline-images).\
+The shell MUST keep its previous environment after Codex exits.
+Commands that the user types and plugin management commands do not get this hint.\
 The app MUST NOT override the Codex daemon settings.\
 The [mail plugin](mail.md) can register after the first prompt.\
 The engine uses the calling console when available and the conversation's working directory for detached hooks.
