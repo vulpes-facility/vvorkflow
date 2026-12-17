@@ -10,9 +10,7 @@ use std::{
 };
 use uuid::Uuid;
 use vvorkflow_engine::Engine;
-#[cfg(unix)]
-use vvorkflow_protocol::CreateSession;
-use vvorkflow_protocol::{ReadMail, Request};
+use vvorkflow_protocol::{CreateSession, ReadMail, Request};
 use vvorkflow_server::EngineClient;
 use vvorkflow_server::{
     Credential, Device, DirectListener, Endpoint, Limits, Remote, Token, configure_connections,
@@ -1180,6 +1178,247 @@ async fn agents_in_two_terminals_in_the_same_directory_have_independent_lifetime
         .unwrap();
 }
 
+// Claude Code on Windows starts each hook and tool shell in a new hidden
+// console. Start them the same way from a PowerShell harness in a terminal.
+// With a depth of 1, a second PowerShell is the harness, and the shell did
+// not start it directly, like a shared daemon. The event `whoami` runs
+// `agent whoami` with the native identity, as a tool shell of the harness.
+#[cfg(windows)]
+const HIDDEN_HOOK: &str = r#"param([string]$Cli, [string]$Agent, [string]$Native, [int]$Depth, [string]$Event, [string]$Out)
+$ErrorActionPreference = 'Stop'
+$env:LOCALAPPDATA = (Get-Location).Path
+if ($Depth -gt 0) {
+    & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $PSCommandPath $Cli $Agent $Native ($Depth - 1) $Event $Out
+    exit $LASTEXITCODE
+}
+if ($Event -eq 'whoami') {
+    $env:CLAUDE_CODE_SESSION_ID = $Native
+    $command = 'agent whoami'
+} else {
+    # The input writer of PowerShell 5.1 adds a byte order mark with a UTF-8
+    # console. Give the hook its event from a file.
+    $bytes = [Text.Encoding]::ASCII.GetBytes("{`"hook_event_name`":`"$Event`",`"session_id`":`"$Native`"}")
+    [IO.File]::WriteAllBytes((Join-Path (Get-Location).Path "$Out.json"), $bytes)
+    $command = "agent hook $Agent <$Out.json"
+}
+$start = [Diagnostics.ProcessStartInfo]::new($env:ComSpec, "/d /c `"`"$Cli`" $command`"")
+$start.UseShellExecute = $false
+$start.CreateNoWindow = $true
+$start.RedirectStandardOutput = $true
+$start.RedirectStandardError = $true
+$hook = [Diagnostics.Process]::Start($start)
+$errors = $hook.StandardError.ReadToEndAsync()
+$output = $hook.StandardOutput.ReadToEnd()
+$hook.WaitForExit()
+Set-Content -LiteralPath "$Out.tmp" -Value "$($hook.ExitCode) $output $($errors.Result)"
+Move-Item -LiteralPath "$Out.tmp" -Destination $Out -Force
+"#;
+
+// Run in the PTY as the harness. Hooks lead a new session. In a tool
+// invocation, the shell leads the new session and the CLI is its child.
+#[cfg(unix)]
+#[test]
+fn detached_hook_fixture() {
+    use std::io::Seek;
+    use std::os::unix::process::CommandExt;
+
+    let Ok(args) = std::env::var("VVORKFLOW_TEST_HOOK") else {
+        return;
+    };
+    let [agent, native, event, out]: [&str; 4] =
+        args.split(',').collect::<Vec<_>>().try_into().unwrap();
+    let cli = env!("CARGO_BIN_EXE_vvorkflow-server");
+    let mut child = if event == "whoami" {
+        let mut shell = Command::new("/bin/sh");
+        shell.env("CLAUDE_CODE_SESSION_ID", native).args([
+            "-c",
+            r#""$0" agent whoami; exit $?"#,
+            cli,
+        ]);
+        shell
+    } else {
+        let input = json!({"hook_event_name":event,"session_id":native});
+        let mut file = tempfile::tempfile().unwrap();
+        write!(file, "{input}").unwrap();
+        file.rewind().unwrap();
+        let mut hook = Command::new(cli);
+        hook.args(["agent", "hook", agent]).stdin(file);
+        hook
+    };
+    child
+        .env_remove("CODEX_THREAD_ID")
+        .env("XDG_RUNTIME_DIR", std::env::current_dir().unwrap());
+    // SAFETY: setsid is async-signal-safe. The child has not yet called exec.
+    unsafe {
+        child.pre_exec(|| {
+            if libc::setsid() < 0 {
+                return Err(std::io::Error::last_os_error());
+            }
+            Ok(())
+        });
+    }
+    let result = child.output().unwrap();
+    let code = result.status.code().unwrap();
+    let stdout = String::from_utf8(result.stdout).unwrap();
+    let stderr = String::from_utf8(result.stderr).unwrap();
+    let tmp = format!("{out}.tmp");
+    std::fs::write(&tmp, format!("{code} {stdout} {stderr}")).unwrap();
+    std::fs::rename(tmp, out).unwrap();
+}
+
+#[cfg(any(windows, target_os = "macos", target_os = "linux"))]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn detached_hooks_find_only_the_terminal_of_a_claude_harness() {
+    use base64::{Engine as _, engine::general_purpose::STANDARD};
+    use vvorkflow_protocol::{SessionRef, WriteSession};
+
+    let t = Terminal::new("hidden", None).await;
+    let client = EngineClient::new(t.endpoint.clone(), || panic!("already running"));
+    // A second live terminal in the same folder makes the folder ambiguous.
+    let b = client
+        .request(Request::CreateSession(CreateSession {
+            columns: 80,
+            rows: 24,
+            worktree: None,
+            profile: None,
+            workspace: Some("hidden".into()),
+        }))
+        .await
+        .unwrap()["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let a = t.session.clone();
+    let root = t.endpoint.folder().parent().unwrap();
+    #[cfg(windows)]
+    std::fs::write(root.join("hidden.ps1"), HIDDEN_HOOK).unwrap();
+    #[cfg(windows)]
+    let cli = env!("CARGO_BIN_EXE_vvorkflow-server");
+    #[cfg(unix)]
+    let fixture = std::env::current_exe()
+        .unwrap()
+        .display()
+        .to_string()
+        .replace('\'', "'\\''");
+    let wait = async |name: &str| {
+        tokio::time::timeout(Duration::from_secs(30), async {
+            loop {
+                if let Ok(output) = std::fs::read_to_string(root.join(name)) {
+                    break output;
+                }
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+        })
+        .await
+        .unwrap()
+    };
+    let write = async |session: &str, line: String| {
+        client
+            .request(Request::WriteSession(WriteSession {
+                session: session.to_owned(),
+                data: STANDARD.encode(line),
+            }))
+            .await
+            .unwrap();
+    };
+    #[cfg(windows)]
+    // ConPTY can consume the first input of the new shell. Repeat a marker
+    // until the shell runs it.
+    tokio::time::timeout(Duration::from_secs(30), async {
+        while !root.join("b-ready").exists() {
+            write(&b, "echo ready> b-ready\r".into()).await;
+            tokio::time::sleep(Duration::from_millis(500)).await;
+        }
+    })
+    .await
+    .unwrap();
+    // Returns the exit code of the hook or command and its output.
+    let run = async |session: &str, agent: &str, native: &str, depth: u8, event: &str| {
+        let out = Uuid::new_v4().to_string();
+        #[cfg(windows)]
+        let line = format!(
+            "powershell.exe -NoProfile -ExecutionPolicy Bypass -File hidden.ps1 \"{cli}\" {agent} {native} {depth} {event} {out}\r"
+        );
+        #[cfg(unix)]
+        let line = {
+            assert_eq!(depth, 0);
+            format!(
+                "env VVORKFLOW_TEST_HOOK={agent},{native},{event},{out} '{fixture}' --exact detached_hook_fixture\r"
+            )
+        };
+        write(session, line).await;
+        let output = wait(&out).await;
+        let (code, text) = output.split_once(' ').unwrap();
+        (code.parse::<i32>().unwrap(), text.to_owned())
+    };
+    let start = async |session: &str, agent: &str, depth: u8| {
+        let native = Uuid::new_v4().to_string();
+        let (code, text) = run(session, agent, &native, depth, "SessionStart").await;
+        assert_eq!(code, 0, "{text}");
+        native
+    };
+    let whoami = |key: &str, native: &str| {
+        let mut command = t.agents();
+        command.env(key, native);
+        execute(command, &["whoami"], None)
+    };
+    let claude = "CLAUDE_CODE_SESSION_ID";
+    // Each terminal finds its own harness, not the first terminal.
+    let x = start(&a, "claude", 0).await;
+    assert_eq!(whoami(claude, &x)["terminal"], a);
+    let y = start(&b, "claude", 0).await;
+    assert_eq!(whoami(claude, &y)["terminal"], b);
+    // A tool shell can use the identity of its own terminal only.
+    let (code, text) = run(&a, "claude", &x, 0, "whoami").await;
+    assert_eq!(code, 0, "{text}");
+    assert!(text.contains(&a), "{text}");
+    let (code, text) = run(&b, "claude", &x, 0, "whoami").await;
+    assert_ne!(code, 0, "{text}");
+    assert!(text.contains("another terminal"), "{text}");
+    // The same conversation from the other terminal can neither take nor
+    // end the registration, its rooms or its mail.
+    let id = whoami(claude, &x)["id"].clone();
+    t.room(claude, &x, &["join", "hidden-room"]);
+    execute(
+        t.agent(&y),
+        &["dm", "send", id.as_str().unwrap(), "keep me"],
+        None,
+    );
+    let (code, text) = run(&b, "claude", &x, 0, "SessionStart").await;
+    assert_ne!(code, 0, "{text}");
+    let (code, text) = run(&b, "claude", &x, 0, "SessionEnd").await;
+    assert_eq!(code, 0, "{text}");
+    let me = whoami(claude, &x);
+    assert_eq!(
+        (&me["id"], &me["terminal"]),
+        (&id, &Value::String(a.clone()))
+    );
+    assert_eq!(
+        t.room(claude, &x, &["list"])["joined"],
+        json!(["hidden-room"])
+    );
+    assert_eq!(execute(t.agent(&x), &["inbox"], None)[0]["body"], "keep me");
+    // The end in its own terminal releases it.
+    let (code, text) = run(&a, "claude", &x, 0, "SessionEnd").await;
+    assert_eq!(code, 0, "{text}");
+    let mut gone = t.agents();
+    gone.env(claude, &x);
+    assert!(!gone.arg("whoami").output().unwrap().status.success());
+    #[cfg(windows)]
+    {
+        // Only the shell's own child can identify the terminal.
+        let nested = start(&a, "claude", 1).await;
+        assert_eq!(whoami(claude, &nested)["terminal"], Value::Null);
+    }
+    // A Codex daemon that this shell started can serve the other terminal.
+    let codex = start(&a, "codex", 0).await;
+    assert_eq!(whoami("CODEX_THREAD_ID", &codex)["terminal"], Value::Null);
+    client
+        .request(Request::KillSession(SessionRef { session: b }))
+        .await
+        .unwrap();
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn short_commands_share_one_inbox_and_return_reusable_keys() {
     let terminal = Terminal::new("short", None).await;
@@ -1311,8 +1550,20 @@ async fn mail_hooks_are_silent_outside_a_workspace_even_in_the_same_folder() {
     }
     for agent in ["claude", "codex", "agy"] {
         let event = json!({"hook_event_name":"SessionStart","session_id":native,"hookEventName":"SessionStart","conversationId":native,"cwd":t._base.path()});
-        let result = execute(outside(t.agents()), &["hook", agent], Some(event));
-        assert!(result.is_null());
+        // The hook exits before it reads its input. Writing to a pipe
+        // would race with that exit, so the input comes from a file.
+        let input = t._base.path().join(format!("{agent}-event.json"));
+        std::fs::write(&input, event.to_string()).unwrap();
+        let output = outside(t.agents())
+            .args(["hook", agent])
+            .stdin(std::fs::File::open(&input).unwrap())
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        assert!(
+            output.stdout.is_empty() && output.stderr.is_empty(),
+            "{output:?}"
+        );
     }
     let unregistered = agy_hook(
         &t,

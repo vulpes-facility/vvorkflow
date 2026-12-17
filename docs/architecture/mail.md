@@ -23,16 +23,25 @@ See the [README](../../README.md#install-the-workspace-mail-plugin) for installa
    Other detached Codex hooks still need a matching live workspace.
    The CLI connects through `/mailbox/v1` on the same user's local endpoint on the engine host.
    A connection through the remote TCP listener cannot use it.
-2. The CLI captures its Unix session leader or Windows console processes before it starts the registration owner.
-   The engine matches that information to a live terminal's shell process.
-   Several agents can share a terminal, and terminals in the same folder have independent lifetimes.
-   When a detached hook has no matching console, the engine matches the canonical working directory to the deepest enclosing start folder of a live workspace terminal.
-   The caller MAY select a matching live terminal with `agent register --terminal <id>`.
-   A later registration can narrow the candidates to one terminal. It MUST NOT transfer a bound conversation to a different terminal.
-   If multiple workspaces match, the caller MUST select one with `agent register --workspace <key>`.
-   The selected workspace MUST have a matching live terminal.
-   The engine MUST NOT use an inherited terminal ID or key to choose the workspace.
-   A separate shell in the same folder can also register.
+2. The CLI captures its Unix session leader or Windows console processes before it starts the registration owner.\
+   On macOS and Linux, Claude Code starts a new session for each hook and tool shell.\
+   For Claude Code on these systems, the CLI also reads the session ID of the parent of its session leader.\
+   It MUST ignore that ID if the parent changes during the check or the CLI cannot identify the parent.\
+   Claude Code on Windows starts each hook and tool shell in a new hidden console, which does not contain the terminal shell.\
+   For a Claude Code run on Windows, the CLI also captures the first ancestor outside its console and the parent of that ancestor.\
+   It MUST stop at an exited or unreadable parent and at a parent that started after its child, because Windows can reuse the ID of an exited process.\
+   It MUST NOT capture ancestors if it cannot read its console processes.\
+   Other harnesses use only their Unix session or Windows console, because a shared Codex daemon can be the child of the shell of a different terminal.\
+   The engine matches that information to a live terminal's shell process.\
+   If it matches more than one shell, the engine refuses the request.\
+   Several agents can share a terminal, and terminals in the same folder have independent lifetimes.\
+   When no captured process matches a shell, the engine matches the canonical working directory to the deepest enclosing start folder of a live workspace terminal.\
+   The caller MAY select a matching live terminal with `agent register --terminal <id>`.\
+   A later registration can narrow the candidates to one terminal. It MUST NOT transfer a bound conversation to a different terminal.\
+   If multiple workspaces match, the caller MUST select one with `agent register --workspace <key>`.\
+   The selected workspace MUST have a matching live terminal.\
+   The engine MUST NOT use an inherited terminal ID or key to choose the workspace.\
+   A separate shell in the same folder can also register.\
    Workspace routing does not isolate processes of the same OS user.
 3. A registration binds a harness and native conversation ID to one workspace.
    The engine derives the public agent UUID from a profile key, the harness and the native conversation ID.
@@ -100,6 +109,9 @@ See the [README](../../README.md#install-the-workspace-mail-plugin) for installa
    If the turn ends with unread mail or no hook can receive it, the registration process queues a notice.\
    An opened batch MUST NOT trigger a second notice when the turn ends.\
    The `SessionEnd` hooks of Claude Code and Codex remove their registrations.\
+   Like a command without `--session`, the hook sends its captured processes.\
+   If the engine identifies a different terminal, `SessionEnd` MUST leave the registration in place.\
+   If the engine cannot identify the caller's terminal, the hook still removes the registration.\
    Antigravity uses `PreToolUse` to insert the current conversation selector into a direct `vv` command.
    It MUST leave other tools, arguments and approval policy unchanged.
    The agent starts a background wait from the startup instructions.\
