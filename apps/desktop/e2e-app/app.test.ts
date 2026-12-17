@@ -1,8 +1,8 @@
 // The real app through `tauri-driver`, with the real engine
 // (docs/conventions/tooling.md): what the screen stories cannot show. CI
-// builds the app with `tauri build --debug --no-bundle`, and runs this file
-// on Linux under Xvfb with WebKitWebDriver through `tauri-driver`, and on
-// Windows with the WebDriver of Edge for WebView2, whose path is in
+// uses a release build on Linux for the update from a packaged app and
+// a debug build on Windows. Linux uses Xvfb with WebKitWebDriver through
+// `tauri-driver`. Windows uses the WebDriver of Edge for WebView2, whose path is in
 // `VVORKFLOW_NATIVE_DRIVER`. Without `VVORKFLOW_APP`, the tests do nothing.
 import assert from 'node:assert/strict'
 import { spawn, spawnSync, type ChildProcess } from 'node:child_process'
@@ -24,7 +24,7 @@ import { after, before, test } from 'node:test'
 import { activeTitle, screen, typeInTerminal } from './terminal.ts'
 import { Key, listens, Session, until } from './webdriver.ts'
 
-/** The app of this commit, as `tauri build --debug --no-bundle` makes it. */
+/** The app of this commit, built without a bundle. */
 const app = process.env.VVORKFLOW_APP
 /** The app of the last release, with its engine next to it. */
 const earlierApp = process.env.VVORKFLOW_EARLIER_APP
