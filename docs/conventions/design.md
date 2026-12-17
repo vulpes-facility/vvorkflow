@@ -100,9 +100,17 @@ The shell follows value 5 of the [core values](../core-values.md).
    Otherwise the focus goes back to the element that had it before the menu opened.\
    A press that opens a menu on a part that cannot take the focus, such as the side bar header, keeps the focus where it is.
 6. A question to the user, such as the name of a new project, is a modal dialog over a scrim (`--scrim`).\
-   The dialog keeps the focus and its keys: the shortcuts of the window do nothing while the focus is in a dialog (`isDialogKey`).\
-   Escape closes it, and the focus goes back to the control that opened it.\
-   A dialog starts empty each time it opens.\
+   The dialog keeps the focus and blocks window shortcuts (`hasModal`).\
+   Before the action starts, Escape MUST close the dialog and discard changes.\
+   When the dialog closes, focus MUST return to the control that opened it.\
+   If the action removes a row, move focus to the next row or, for the last row, to the previous row.\
+   If a refresh removes a device or its action before confirmation, close the dialog and move focus to the nearest available row.\
+   If another window changes the remote connections switch during an address edit, keep the draft, disable submission and explain the change.\
+   While the engine applies a change, the dialog MUST show progress and stay open.\
+   If the change fails, the dialog MUST show the error and keep the input.\
+   Each time a dialog opens, it MUST discard input that the user did not save.\
+   An edit dialog MUST show the current values.\
+   A dialog for a new name MUST start empty.\
    A control that opens a list for a single choice SHOULD use the command palette (`ChoiceButton`).\
    The palette MUST mark the current value separately from the option under the keyboard cursor.\
    Filtering and moving through options MUST NOT change the value.\

@@ -5,10 +5,14 @@ import type {
   Permission,
 } from '../src/shared/api'
 
+export const sampleFingerprint =
+  'f94a15c86d33884e99c0535b75d7fb24574d79844256af7ef19b8f02e4c312ae'
+
 export function sampleAccess(
   enabled: boolean | 'waiting',
   add: (target: PairTarget) => void,
   remove: (id: string) => void,
+  devices: AccessState['devices'] = [],
 ): DeviceAccess {
   const data: AccessState = {
     managed: true,
@@ -27,7 +31,7 @@ export function sampleAccess(
       enabled === 'waiting'
         ? 'Another process is using 100.64.0.2:7879.'
         : null,
-    devices: [],
+    devices,
   }
   let active:
     | {
@@ -37,7 +41,17 @@ export function sampleAccess(
       }
     | undefined
   return {
+    subscribe: (changed) => {
+      const turnOff = () => {
+        data.enabled = false
+        data.address = null
+        changed()
+      }
+      window.addEventListener('sample-connections-off', turnOff)
+      return () => window.removeEventListener('sample-connections-off', turnOff)
+    },
     change: async (action) => {
+      if (action.action !== 'read') await window.beforeEngineChange?.()
       if (action.action === 'bind') {
         data.enabled = !!action.address
         data.retrying = false
@@ -72,7 +86,7 @@ export function sampleAccess(
             add(peer)
             data.devices = [
               {
-                id: 'f94a15c86d33884e',
+                id: sampleFingerprint,
                 name: peer.name,
                 address: peer.address.replace('wss://', ''),
                 permissions,
