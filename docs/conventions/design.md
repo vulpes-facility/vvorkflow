@@ -233,6 +233,8 @@ An agent runs its real TUI in it (value 3).
      Without a selection, Ctrl+C interrupts the program and Enter goes to the program.\
      Ctrl+V, Ctrl+Shift+V and Shift+Insert let the WebView paste once through xterm.js.\
      A right click copies a selection or pastes when there is no selection. A middle click does not paste.\
+     Send clipboard reads and subsequent input in user order. Keep at most 1 MiB of data behind a pending read.\
+     If a read fails, the terminal loses focus or the limit is exceeded, discard pending reads and input, including Enter.\
      If the program requests mouse events, give it the mouse unless the user holds Shift.\
      Only registered Ctrl+Shift letter shortcuts run workbench commands. Send other Ctrl+Shift letters to the program.\
      An IME keeps its keys during composition. A character from AltGr stays a character.\

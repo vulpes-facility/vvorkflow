@@ -1,6 +1,7 @@
 import type { Terminal } from '@xterm/xterm'
 import type { Platform } from '@/shared/lib'
 import { controlLetter, terminalKeyTarget } from '../../model/terminal-keys'
+import { composing, orderedPaste, type Send } from './ordered-paste'
 
 function copy(terminal: Terminal, clear: boolean, singleLine = false) {
   const text = terminal.getSelection()
@@ -13,27 +14,8 @@ function copy(terminal: Terminal, clear: boolean, singleLine = false) {
     .catch(() => {})
 }
 
-function paste(terminal: Terminal, signal: AbortSignal) {
-  terminal.focus()
-  void navigator.clipboard
-    ?.readText()
-    .then((text) => {
-      if (
-        !signal.aborted &&
-        document.activeElement === terminal.textarea &&
-        !terminal.options.disableStdin &&
-        !composing(terminal)
-      )
-        terminal.paste(text)
-    })
-    .catch(() => {})
-}
-
-function composing(terminal: Terminal) {
-  return !!terminal.element?.querySelector('.composition-view.active')
-}
-
-function windowsClipboard(terminal: Terminal, signal: AbortSignal) {
+function windowsClipboard(terminal: Terminal, signal: AbortSignal, send: Send) {
+  const { paste, write } = orderedPaste(terminal, signal, send)
   const host = terminal.element!
   const options = { capture: true, signal }
   // Even when a key belongs to the IME, Chromium can dispatch paste.
@@ -65,15 +47,15 @@ function windowsClipboard(terminal: Terminal, signal: AbortSignal) {
       event.stopPropagation()
       if (composing(terminal)) return
       if (terminal.hasSelection()) copy(terminal, true, event.shiftKey)
-      else paste(terminal, signal)
+      else if (navigator.clipboard) paste(() => navigator.clipboard.readText())
     },
     options,
   )
+  return write
 }
 
 function bind(platform: Platform) {
-  return (terminal: Terminal, signal: AbortSignal) => {
-    if (platform === 'windows') windowsClipboard(terminal, signal)
+  return (terminal: Terminal, signal: AbortSignal, send: Send) => {
     terminal.attachCustomKeyEventHandler((event) => {
       if (event.type !== 'keydown') return true
       const target = terminalKeyTarget(event, platform)
@@ -122,6 +104,9 @@ function bind(platform: Platform) {
       }
       return true
     })
+    return platform === 'windows'
+      ? windowsClipboard(terminal, signal, send)
+      : send
   }
 }
 

@@ -3,6 +3,8 @@ import { expect, test, type Page } from '@playwright/test'
 declare global {
   interface Window {
     finishRead: (text: string) => void
+    firstRead: (text: string) => void
+    denyRead: () => void
     recordCopy: (text: string) => Promise<void>
     recordPaste: (source: string) => Promise<void>
   }
@@ -113,11 +115,17 @@ test('Windows clipboard shortcuts precede commands and keep unbound control keys
   const { pastes, input, sent } = await open(page)
   for (const key of ['Control+v', 'Control+Shift+v', 'Shift+Insert'])
     await page.keyboard.press(key)
-  await expect.poll(() => pastes).toEqual(['native', 'native', 'native'])
+  // Native shortcuts depend on the host even for a Windows story.
+  if (process.platform === 'win32')
+    await expect.poll(() => pastes).toEqual(['native', 'native', 'native'])
+  await expect(input).toBeFocused()
+  expect(await sent()).toBe('')
   await page.keyboard.press('Control+Shift+j')
-  await page.keyboard.press('Alt+v')
+  if (process.platform === 'win32') await page.keyboard.press('Alt+v')
   await page.keyboard.press('Control+Alt+v')
-  await expect.poll(sent).toBe('\n\x1bv\x1b\x16')
+  await expect
+    .poll(sent)
+    .toBe(process.platform === 'win32' ? '\n\x1bv\x1b\x16' : '\n\x1b\x16')
   await page.keyboard.press('Control+Shift+e')
   await expect(input).not.toBeFocused()
 })
@@ -146,10 +154,11 @@ test('Windows respects bracketed paste, mouse reporting and the Shift override',
   expect(pastes).toEqual(['read', 'read'])
 })
 
-test('a layout character and a composing IME keep control of their input', async ({
+test('a Windows layout character reaches the program once', async ({
   page,
 }) => {
-  const { copies, pastes, input, right, sent } = await open(page)
+  test.skip(process.platform !== 'win32', 'Chromium uses the host layout.')
+  const { sent } = await open(page)
   const client = await page.context().newCDPSession(page)
   const layoutKey = {
     modifiers: 3,
@@ -164,6 +173,11 @@ test('a layout character and a composing IME keep control of their input', async
   })
   await client.send('Input.dispatchKeyEvent', { ...layoutKey, type: 'keyUp' })
   await expect.poll(sent).toBe('@')
+})
+
+test('a composing IME keeps control of its input', async ({ page }) => {
+  const { copies, pastes, input, right, sent } = await open(page)
+  const client = await page.context().newCDPSession(page)
   await client.send('Input.imeSetComposition', {
     text: '한',
     selectionStart: 1,
@@ -177,26 +191,81 @@ test('a layout character and a composing IME keep control of their input', async
   await expect(input).toBeFocused()
   await expect(page.locator('.composition-view.active')).toContainText('한')
   await client.send('Input.insertText', { text: '한' })
-  await expect.poll(sent).toBe('@한')
+  await expect.poll(sent).toBe('한')
   await page.keyboard.press('Enter')
-  await expect.poll(sent).toBe('@한\r')
+  await expect.poll(sent).toBe('한\r')
   expect(copies).toEqual([])
   expect(pastes).toEqual([])
 })
 
-test('a pending clipboard read cannot paste into a background terminal', async ({
-  page,
-}) => {
-  const { input, right, sent } = await open(page)
+async function delayedPaste(page: Page) {
+  const fixture = await open(page)
   await page.evaluate(() => {
     navigator.clipboard.readText = () =>
-      new Promise<string>((resolve) => {
+      new Promise<string>((resolve, reject) => {
         window.finishRead = resolve
+        window.denyRead = reject
       })
   })
-  await right()
+  await fixture.right()
+  return fixture
+}
+
+test('a pending paste stays ahead of typing and Enter', async ({ page }) => {
+  const { sent } = await delayedPaste(page)
+  await page.keyboard.type('after')
+  await page.keyboard.press('Enter')
+  expect(await sent()).toBe('')
+  await page.evaluate(() => window.finishRead('PASTE'))
+  await expect.poll(sent).toBe('PASTEafter\r')
+})
+
+test('a failed clipboard read drops a queued Enter', async ({ page }) => {
+  const { sent } = await delayedPaste(page)
+  await page.keyboard.press('Enter')
+  await page.evaluate(() => window.denyRead())
+  await page.keyboard.type('new')
+  expect(await sent()).toBe('new')
+})
+
+test('a pending clipboard read cannot resume after focus leaves and returns', async ({
+  page,
+}) => {
+  const { input, sent } = await delayedPaste(page)
   await page.getByRole('tab', { name: 'Search', exact: true }).click()
   await expect(input).not.toBeFocused()
+  await input.focus()
   await page.evaluate(() => window.finishRead('late'))
   expect(await sent()).toBe('')
+})
+
+test('two clipboard reads resolve in reverse but paste in click order', async ({
+  page,
+}) => {
+  const { right, sent } = await delayedPaste(page)
+  await page.evaluate(() => {
+    window.firstRead = window.finishRead
+  })
+  await page.keyboard.type('-')
+  await right()
+  await page.keyboard.press('Enter')
+  await page.evaluate(() => window.finishRead('second'))
+  expect(await sent()).toBe('')
+  await page.evaluate(() => window.firstRead('first'))
+  await expect.poll(sent).toBe('first-second\r')
+})
+
+test('a clipboard result over the waiting byte budget discards a queued Enter', async ({
+  page,
+}) => {
+  const { right, sent } = await delayedPaste(page)
+  await page.evaluate(() => {
+    window.firstRead = window.finishRead
+  })
+  await right()
+  await page.keyboard.press('Enter')
+  await page.evaluate(() => window.finishRead('한'.repeat(349526)))
+  await page.evaluate(() => window.firstRead('old'))
+  await page.keyboard.type('new')
+  expect(await sent()).toBe('new')
 })
