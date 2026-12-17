@@ -27,6 +27,7 @@ export default defineConfig(({ mode }) => ({
   // Keep the Rust errors of `tauri dev` on the screen.
   clearScreen: false,
   server: {
+    host: 'localhost',
     port: 5173,
     strictPort: true,
     watch: { ignored: ['**/src-tauri/**'] },
