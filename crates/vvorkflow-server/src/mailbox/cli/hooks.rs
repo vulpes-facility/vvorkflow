@@ -313,6 +313,18 @@ fn agy_command(input: &Value, native: Uuid) -> Option<Value> {
 
 pub(super) async fn hook(name: &str, parent: Option<&str>) -> Result<(), String> {
     let agent = agent(name)?;
+    // A shared Codex daemon can run hooks without the workspace environment.
+    // Preserve that path unless the host identifies another terminal.
+    let present = |name| std::env::var_os(name).is_some_and(|value| !value.is_empty());
+    let workspace = present("VVORKFLOW_SESSION") || present("VVORKFLOW_MAILBOX_KEY");
+    if !workspace
+        && (agent != Agent::Codex
+            || std::env::var("TERM_PROGRAM")
+                .is_ok_and(|name| !name.is_empty() && name != "vvorkflow")
+            || present("WT_SESSION"))
+    {
+        return Ok(());
+    }
     let Some(input) = event_json(std::io::stdin().lock())? else {
         return Ok(());
     };
@@ -328,23 +340,27 @@ pub(super) async fn hook(name: &str, parent: Option<&str>) -> Result<(), String>
     };
     let native = id
         .as_str()
-        .ok_or("No conversation ID.")?
-        .parse::<Uuid>()
-        .map_err(error)?;
+        .ok_or("No conversation ID.".to_owned())
+        .and_then(|value| value.parse::<Uuid>().map_err(error));
+    let native = match native {
+        Ok(id) => id,
+        Err(_) if !workspace => return Ok(()),
+        Err(reason) => return Err(reason),
+    };
+    if event.as_str() != Some("SessionStart") && registration::key(agent, native).is_err() {
+        return Ok(());
+    }
     if agent == Agent::Agy && event == "PreToolUse" {
         if let Some(output) = agy_command(&input, native) {
             println!("{output}");
         }
         return Ok(());
     }
-    if event.as_str() != Some("SessionStart") && registration::key(agent, native).is_err() {
-        return Ok(());
-    }
     match event.as_str() {
         Some("SessionStart") => {
             // In sh the parent of the hook shell is the harness even if
-            // the shell forks instead of replacing itself. cmd.exe passes
-            // the literal $PPID, and the Windows owner watches the terminal.
+            // the shell forks instead of replacing itself. The Windows
+            // owner watches the terminal without a parent PID.
             let parent = parent
                 .and_then(|value| value.parse::<u32>().ok())
                 .unwrap_or(0);
