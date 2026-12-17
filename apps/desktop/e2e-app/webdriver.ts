@@ -174,13 +174,23 @@ export class Session {
     port: string,
     app?: ChildProcess,
   ): Promise<Session> {
-    await until(async () => {
-      const response = await fetch(`http://127.0.0.1:${port}/json/version`, {
-        signal: AbortSignal.timeout(2000),
-      })
-      await response.body?.cancel()
-      return response.ok
-    }, 'WebView2 listens for the driver')
+    // Give a cold WebView2 the same budget as one WebDriver command.
+    // Stop waiting if the process we started has already exited.
+    const url = `http://127.0.0.1:${port}/json/version`
+    const state = await until(
+      async () => {
+        if (app && (app.exitCode !== null || app.signalCode)) return 'exited'
+        const response = await fetch(url, { signal: AbortSignal.timeout(2000) })
+        await response.body?.cancel()
+        return response.ok && 'ready'
+      },
+      `WebView2 listens for the driver at ${url}`,
+      60_000,
+    )
+    if (state === 'exited')
+      throw new Error(
+        `App exited before WebView2 was ready (${app?.signalCode ?? app?.exitCode}).`,
+      )
     const started = await command<{ sessionId: string }>(
       `${driver}/session`,
       'POST',

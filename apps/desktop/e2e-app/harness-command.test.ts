@@ -31,7 +31,8 @@ for (const shell of shells) {
       env: { ...process.env, KITTY_WINDOW_ID: 'parent' },
       windowsVerbatimArguments: cmd,
       encoding: 'utf8',
-      timeout: 15000,
+      // Cold starts of Windows PowerShell can take longer than 15 s on CI.
+      timeout: process.platform === 'win32' ? 60_000 : 15_000,
     })
     assert.equal(result.status, 0, result.error?.message ?? result.stderr)
     assert.deepEqual(result.stdout.trim().split(/\r?\n/), ['0', 'parent'])
