@@ -74,6 +74,15 @@ const screens = [
   'screens-workbench--search-light',
   'screens-workbench--engines',
   'screens-workbench--engines-light',
+  'screens-workbench--engines-remove',
+  'screens-workbench--engines-remove-light',
+  'screens-workbench--engines-remove-reflow-320',
+  'screens-workbench--engines-permissions',
+  'screens-workbench--engines-permissions-light',
+  'screens-workbench--engines-permissions-reflow-320',
+  'screens-workbench--engines-address',
+  'screens-workbench--engines-address-light',
+  'screens-workbench--engines-address-reflow-320',
   'screens-workbench--engines-locked',
   'screens-workbench--engines-waiting',
   'screens-workbench--engines-pair',
@@ -136,6 +145,12 @@ const viewports: Record<string, { width: number; height: number }> = {
     height: 640,
   },
   'screens-workbench--settings-hotkeys-reflow-320': { width: 320, height: 640 },
+  'screens-workbench--engines-remove-reflow-320': { width: 320, height: 560 },
+  'screens-workbench--engines-permissions-reflow-320': {
+    width: 320,
+    height: 560,
+  },
+  'screens-workbench--engines-address-reflow-320': { width: 320, height: 560 },
   'screens-workbench--engines-receive-reflow-320': { width: 320, height: 640 },
   'screens-workbench--engines-error-reflow-320': { width: 320, height: 640 },
   'screens-workbench--new-project-error-reflow-320': {
@@ -364,6 +379,27 @@ for (const id of screens) {
         await page
           .getByRole('listitem')
           .filter({ hasText: 'Build box' })
+          .waitFor()
+      }
+      if (id.includes('engines-remove')) {
+        await page.getByRole('button', { name: 'Remove Build box' }).click()
+        await page.getByRole('dialog', { name: 'Remove Build box?' }).waitFor()
+      }
+      if (id.includes('engines-address')) {
+        await page.getByRole('button', { name: 'Edit address' }).click()
+        const dialog = page.getByRole('dialog')
+        await dialog.getByRole('combobox').selectOption('')
+        await dialog.getByRole('textbox').fill('100.64.0.7:7890')
+      }
+      if (id.includes('engines-permissions')) {
+        await page
+          .getByRole('listitem')
+          .filter({ hasText: 'Studio' })
+          .getByRole('button', { name: 'Manage permissions' })
+          .click()
+        await page
+          .getByRole('dialog')
+          .getByText(/SHA-256/)
           .waitFor()
       }
       if (id.endsWith('-pair')) {

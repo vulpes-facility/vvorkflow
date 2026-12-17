@@ -1,8 +1,9 @@
 import { useQueryClient } from '@tanstack/react-query'
-import { useId, useState } from 'react'
+import { useId, useRef, useState } from 'react'
 import { SettingsSwitch } from '../settings/settings-switch'
 import type { AccessState, DeviceAccess, Permission } from '@/shared/api'
-import { Button, Input } from '@/shared/ui'
+import { Button, DialogDescription, Input } from '@/shared/ui'
+import { EngineDialog } from './engine-dialog'
 import { Grants, Pairing } from './pairing'
 
 const key = ['local-access']
@@ -32,23 +33,26 @@ export function AccessSettings({
   const [problem, setProblem] = useState<string>()
   const address = data.address
   const enabled = data.enabled ?? !!address
-  const editing = draft !== undefined
+  const trigger = useRef<HTMLElement>(null)
   const busy = saving || pairing || disabled || !data.managed || !data.peers
-  const chooseAddress = () => {
+  const chooseAddress = (button: HTMLElement | null) => {
+    trigger.current = button
     const initial = address ?? data.preferredAddress ?? data.addresses[0] ?? ''
     setCustom(!data.addresses.includes(initial))
     setDraft(initial)
     setProblem(undefined)
   }
-  async function bind(next: string | null) {
+  async function bind(address: string | null) {
+    const saved = await access.change({ action: 'bind', address })
+    cache.setQueryData<AccessState>(key, saved)
+    void cache.invalidateQueries({ queryKey: ['engines'] })
+  }
+  async function turnOff() {
     setProblem(undefined)
     setSaving(true)
     onBusy(true)
     try {
-      const saved = await access.change({ action: 'bind', address: next })
-      cache.setQueryData<AccessState>(key, saved)
-      void cache.invalidateQueries({ queryKey: ['engines'] })
-      setDraft(undefined)
+      await bind(null)
     } catch (reason) {
       setProblem(String(reason))
     } finally {
@@ -65,15 +69,10 @@ export function AccessSettings({
             <SettingsSwitch
               id={switchId}
               checked={enabled}
-              disabled={busy || editing}
-              onCheckedChange={() => {
-                if (enabled) void bind(null)
-                else if (
-                  data.preferredAddress &&
-                  data.addresses.includes(data.preferredAddress)
-                )
-                  void bind(data.preferredAddress)
-                else chooseAddress()
+              disabled={busy}
+              onCheckedChange={(checked) => {
+                if (checked) chooseAddress(document.getElementById(switchId))
+                else void turnOff()
               }}
             />
           </div>
@@ -88,135 +87,124 @@ export function AccessSettings({
           </p>
         </div>
       )}
-      {editing ? (
+      <EngineDialog
+        open={draft !== undefined}
+        title={
+          enabled
+            ? 'Edit the address of this device'
+            : 'Turn on remote connections on this device'
+        }
+        action={enabled ? 'Save address' : 'Turn on'}
+        disabled={busy || !draft?.trim()}
+        onSubmit={() => bind((draft ?? '').trim())}
+        onClose={() => setDraft(undefined)}
+        finalFocus={() => trigger.current}
+      >
+        {data.addresses.length > 0 && (
+          <label className="grid min-w-0 gap-1 text-xs">
+            Local IP address and port
+            <select
+              className="h-8 w-full min-w-0 rounded-md border border-input bg-popover px-2 text-ui text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+              value={custom ? '' : (draft ?? '')}
+              disabled={busy}
+              onChange={(event) => {
+                setCustom(!event.target.value)
+                setDraft(event.target.value)
+              }}
+            >
+              {data.addresses.map((item) => (
+                <option key={item} value={item}>
+                  {item}
+                </option>
+              ))}
+              <option value="">Custom address…</option>
+            </select>
+          </label>
+        )}
+        {custom && (
+          <label className="grid min-w-0 gap-1 text-xs">
+            Custom IP address and port
+            <Input
+              spellCheck={false}
+              value={draft ?? ''}
+              placeholder="100.64.0.2:7879"
+              onChange={(e) => setDraft(e.target.value)}
+              disabled={busy}
+            />
+          </label>
+        )}
+        <DialogDescription className="text-xs">
+          Choose a private network such as Tailscale. The engine stays on while
+          remote connections are enabled.
+        </DialogDescription>
+      </EngineDialog>
+      {enabled && data.peers && (
         <div className="grid min-w-0 gap-2">
-          {data.addresses.length > 0 && (
-            <label className="grid min-w-0 gap-1 text-xs">
-              Local IP address and port
-              <select
-                className="h-8 w-full min-w-0 rounded-md border border-input bg-popover px-2 text-ui text-foreground focus-visible:outline-ring"
-                value={custom ? '' : draft}
-                disabled={busy}
-                onChange={(event) => {
-                  setCustom(!event.target.value)
-                  setDraft(event.target.value)
-                }}
-              >
-                {data.addresses.map((item) => (
-                  <option key={item} value={item}>
-                    {item}
-                  </option>
-                ))}
-                <option value="">Custom address…</option>
-              </select>
-            </label>
+          {data.retrying && (
+            <p
+              role="status"
+              className="text-xs wrap-anywhere text-muted-foreground"
+            >
+              {data.problem} Retrying automatically.
+            </p>
           )}
-          {custom && (
-            <label className="grid min-w-0 gap-1 text-xs">
-              Custom IP address and port
+          {address && (
+            <label className="grid min-w-0 gap-1 text-xs text-muted-foreground">
+              This device
               <Input
-                spellCheck={false}
-                value={draft}
-                placeholder="100.64.0.2:7879"
-                onChange={(e) => setDraft(e.target.value)}
-                disabled={busy}
+                aria-label="Connection address"
+                readOnly
+                value={'wss://' + address}
+                onFocus={(event) => event.currentTarget.select()}
+                onClick={(event) => event.currentTarget.select()}
               />
             </label>
           )}
-          <p className="text-xs text-muted-foreground">
-            Choose a private network such as Tailscale. The engine stays on
-            while remote connections are enabled.
-          </p>
-          <div className="flex flex-wrap justify-end gap-2">
-            <Button
-              size="sm"
-              variant="ghost"
-              disabled={saving}
-              onClick={() => {
-                setProblem(undefined)
-                setDraft(undefined)
-              }}
-            >
-              Cancel
-            </Button>
-            <Button
-              size="sm"
-              disabled={busy || !draft.trim()}
-              onClick={() => void bind(draft.trim())}
-            >
-              {enabled ? 'Save address' : 'Turn on'}
-            </Button>
-          </div>
-        </div>
-      ) : (
-        enabled &&
-        data.peers && (
-          <div className="grid min-w-0 gap-2">
-            {data.retrying && (
-              <p
-                role="status"
-                className="text-xs wrap-anywhere text-muted-foreground"
-              >
-                {data.problem} Retrying automatically.
-              </p>
-            )}
-            {address && (
-              <label className="grid min-w-0 gap-1 text-xs text-muted-foreground">
-                This device
-                <Input
-                  aria-label="Connection address"
-                  readOnly
-                  value={'wss://' + address}
-                  onFocus={(event) => event.currentTarget.select()}
-                  onClick={(event) => event.currentTarget.select()}
+          {data.managed && (
+            <div className="flex min-w-0 flex-wrap items-center gap-2">
+              {address && !pairing && (
+                <Button size="sm" disabled={busy} onClick={onConnect}>
+                  Pair a device
+                </Button>
+              )}
+              {address && (
+                <Pairing
+                  key={address}
+                  access={access}
+                  target={null}
+                  disabled={busy}
+                  onBusy={(value) => {
+                    setPairing(value)
+                    onPairing(value)
+                  }}
                 />
-              </label>
-            )}
-            {data.managed && (
-              <div className="flex min-w-0 flex-wrap items-center gap-2">
-                {address && !pairing && (
-                  <Button size="sm" disabled={busy} onClick={onConnect}>
-                    Pair a device
-                  </Button>
-                )}
-                {address && (
-                  <Pairing
-                    key={address}
-                    access={access}
-                    target={null}
-                    disabled={busy}
-                    onBusy={(value) => {
-                      setPairing(value)
-                      onPairing(value)
-                    }}
-                  />
-                )}
-                {!pairing && (
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    disabled={busy}
-                    onClick={chooseAddress}
-                  >
-                    Edit address
-                  </Button>
-                )}
-              </div>
-            )}
-          </div>
-        )
+              )}
+              {!pairing && (
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  disabled={busy}
+                  aria-haspopup="dialog"
+                  onClick={(event) => chooseAddress(event.currentTarget)}
+                >
+                  Edit address
+                </Button>
+              )}
+            </div>
+          )}
+        </div>
       )}
       {(problem || (!data.retrying && data.problem)) && (
         <p role="alert" className="text-xs wrap-anywhere text-destructive">
           {problem ?? data.problem}
         </p>
       )}
-      {!enabled && data.problem && !address && !editing && data.managed && (
+      {!enabled && data.problem && !address && data.managed && (
         <Button
           size="sm"
           variant="outline"
           disabled={busy}
-          onClick={() => void bind(null)}
+          onClick={() => void turnOff()}
         >
           Keep connections off
         </Button>
@@ -228,70 +216,60 @@ export function AccessSettings({
 export function PeerPermissions({
   access,
   device,
-  onClose,
-  onBusy,
+  name,
+  disabled,
 }: {
   access: DeviceAccess
   device: AccessState['devices'][number]
-  onClose: () => void
-  onBusy: (busy: boolean) => void
+  name: string
+  disabled: boolean
 }) {
-  const [grants, setGrants] = useState<Permission[]>(device.permissions)
-  const [saving, setSaving] = useState(false)
-  const [error, setError] = useState<string>()
+  const [draft, setDraft] = useState<Permission[]>()
+  const grants = draft ?? device.permissions
+  const trigger = useRef<HTMLButtonElement>(null)
   const cache = useQueryClient()
   async function save() {
-    setSaving(true)
-    onBusy(true)
-    setError(undefined)
-    try {
-      const next = await access.change({
-        action: 'update',
-        id: device.id,
-        permissions: grants,
-      })
-      cache.setQueryData(key, next)
-      onClose()
-    } catch (reason) {
-      setError(String(reason))
-    } finally {
-      setSaving(false)
-      onBusy(false)
-    }
+    const next = await access.change({
+      action: 'update',
+      id: device.id,
+      permissions: grants,
+    })
+    cache.setQueryData(key, next)
   }
   return (
-    <div className="grid min-w-0 gap-2 rounded-md bg-secondary p-3">
-      <Grants
-        clientOnly={device.clientOnly}
-        value={grants}
-        change={setGrants}
-        disabled={saving}
-      />
-      <span className="text-xs wrap-anywhere text-muted-foreground">
-        SHA-256 {device.id}
-      </span>
-      {error && (
-        <p role="alert" className="text-xs wrap-anywhere text-destructive">
-          {error}
-        </p>
-      )}
-      <div className="flex flex-wrap justify-end gap-2">
-        <Button size="sm" variant="ghost" disabled={saving} onClick={onClose}>
-          Cancel
-        </Button>
-        <Button
-          size="sm"
-          disabled={
-            saving ||
-            (device.clientOnly
-              ? !grants.includes('files.read')
-              : !device.address && !grants.length)
-          }
-          onClick={() => void save()}
-        >
-          Save permissions
-        </Button>
-      </div>
+    <div>
+      <Button
+        ref={trigger}
+        size="sm"
+        variant="ghost"
+        aria-haspopup="dialog"
+        disabled={disabled}
+        onClick={() => setDraft(device.permissions)}
+      >
+        Manage permissions
+      </Button>
+      <EngineDialog
+        open={draft !== undefined}
+        title={`Manage permissions for ${name}`}
+        action="Save permissions"
+        disabled={
+          device.clientOnly
+            ? !grants.includes('files.read')
+            : !device.address && !grants.length
+        }
+        onSubmit={save}
+        onClose={() => setDraft(undefined)}
+        finalFocus={() => trigger.current}
+      >
+        <Grants
+          clientOnly={device.clientOnly}
+          value={grants}
+          change={setDraft}
+        />
+        <DialogDescription className="text-xs wrap-anywhere select-text">
+          SHA-256 <span className="block font-mono">{device.id}</span>
+        </DialogDescription>
+      </EngineDialog>
     </div>
   )
 }

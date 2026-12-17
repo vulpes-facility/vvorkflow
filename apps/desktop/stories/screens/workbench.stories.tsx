@@ -9,7 +9,11 @@ import {
   sampleSource,
 } from '../../fixtures/repositories'
 import { fileRepositories, sampleFiles } from '../../fixtures/files'
-import { sampleEngines, sampleEngineList } from '../../fixtures/engines'
+import {
+  incomingDevices,
+  sampleEngines,
+  sampleEngineList,
+} from '../../fixtures/engines'
 import { sampleUsage } from '../../fixtures/agent-usage'
 import { sampleMail } from '../../fixtures/mail'
 import { sampleGit } from '../../fixtures/git'
@@ -216,6 +220,25 @@ export const EnginesLight: Story = {
   render: Engines.render,
   globals: { colorScheme: 'light' },
 }
+
+/** The screen tests open each dialog from Engine settings. */
+export const EnginesRemove: Story = { ...Engines }
+export const EnginesRemoveLight: Story = { ...EnginesLight }
+export const EnginesRemoveReflow320: Story = { ...Engines }
+
+export const EnginesPermissions: Story = {
+  ...Engines,
+  args: { engines: incomingDevices() },
+}
+export const EnginesPermissionsLight: Story = {
+  ...EnginesPermissions,
+  globals: { colorScheme: 'light' },
+}
+export const EnginesPermissionsReflow320: Story = { ...EnginesPermissions }
+
+export const EnginesAddress: Story = { ...Engines }
+export const EnginesAddressLight: Story = { ...EnginesLight }
+export const EnginesAddressReflow320: Story = { ...Engines }
 
 /** A background connection that needs permission to read its credential. */
 export const EnginesLocked: Story = {
