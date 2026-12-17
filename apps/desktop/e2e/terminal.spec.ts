@@ -373,6 +373,12 @@ test('a refused write pauses the terminal until the user resumes input', async (
   )
   const input = page.getByRole('textbox', { name: 'Terminal input' })
   await input.focus()
+  const rows = page.locator('.xterm-accessibility-tree > div')
+  await expect(rows.nth(1)).toContainText('A')
+  // The PTY can split a cursor movement across two output frames.
+  await page.evaluate(() =>
+    window.terminalOutput!('\x1b[2J\x1b[1;1HSTART\x1b['),
+  )
   let reject!: (e: Error) => void
   const request = new Promise<void>((_, fail) => {
     reject = fail
@@ -387,6 +393,9 @@ test('a refused write pauses the terminal until the user resumes input', async (
   reject(new Error('offline'))
   const alert = page.getByRole('alert').filter({ hasText: 'Input paused' })
   await expect(alert).toContainText('4 bytes.')
+  await page.evaluate(() => window.terminalOutput!('5;1HEND'))
+  await expect(rows.first()).toContainText('START')
+  await expect(rows.nth(4)).toContainText('END')
   await page.keyboard.press('Enter')
   await page.keyboard.press('Tab')
   const resume = page.getByRole('button', { name: 'Resume input' })

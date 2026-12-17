@@ -30,7 +30,9 @@ export function flushComposition(
   )._core?._compositionHelper
   if (
     !textarea ||
-    !helper?._compositionPosition ||
+    typeof helper?.isComposing !== 'boolean' ||
+    typeof helper._compositionPosition?.start !== 'number' ||
+    typeof helper._compositionPosition.end !== 'number' ||
     typeof helper._compositionSuffix !== 'string' ||
     typeof helper._finalizeComposition !== 'function'
   )

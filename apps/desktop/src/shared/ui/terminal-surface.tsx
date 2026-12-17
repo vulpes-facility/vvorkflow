@@ -217,10 +217,8 @@ export function TerminalSurface({
     // keeps the output, within the scrollback limit.
     let opened = false
     const unsubscribe = session.subscribe({
-      inputError(message) {
-        setProblem(message)
-        if (message) output(`\r\n\x1b[2m[${message}]\x1b[22m\r\n`)
-      },
+      // An alert in the PTY stream can split an escape sequence.
+      inputError: setProblem,
       screen(columns, rows, bytes, done) {
         takeSize(columns, rows, true)
         output(bytes, () => {
