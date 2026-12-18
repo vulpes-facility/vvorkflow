@@ -27,12 +27,8 @@ function bindMouse(
   host.addEventListener(
     'contextmenu',
     (event) => {
-      if (event.button !== 2) return
-      if (
-        platform !== 'windows' &&
-        (event.shiftKey || terminal.modes.mouseTrackingMode === 'none')
-      )
-        return
+      // Keyboard requests can have no mouse button. Leave the press
+      // and release events to xterm and the clipboard handlers below.
       event.preventDefault()
       event.stopPropagation()
     },
