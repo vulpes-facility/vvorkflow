@@ -18,11 +18,10 @@ type Result<T> = std::result::Result<T, Error>;
 
 // Even initializing an app server can upgrade a Git marketplace and
 // delete a cached plugin that a running session still needs for hooks.
-// Use a process-local config override for both helpers. Older CLIs
-// can ignore an unknown config key but reject an unknown --disable flag.
+// Disable plugins only for the usage and queue helpers.
 pub(crate) fn command(program: &Path, subcommand: &str) -> Command {
     let mut command = super::background(program);
-    command.args(["-c", "features.plugins=false", subcommand]);
+    command.args(["--disable", "plugins", subcommand]);
     command
 }
 
@@ -34,7 +33,11 @@ pub(crate) struct Server {
 
 impl Server {
     pub(crate) async fn open(program: &Path, experimental: bool) -> Result<Self> {
-        let mut child = command(program, "app-server")
+        Self::start(command(program, "app-server"), experimental).await
+    }
+
+    pub(super) async fn start(mut command: Command, experimental: bool) -> Result<Self> {
+        let mut child = command
             .args(["--listen", "stdio://"])
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -110,15 +113,66 @@ mod tests {
     use super::*;
 
     #[test]
-    fn background_codex_commands_disable_plugins_for_this_process_only() {
+    fn usage_and_queue_arguments_disable_plugins() {
         for subcommand in ["app-server", "queue"] {
             let child = command(Path::new("codex"), subcommand);
             assert!(
                 child
                     .as_std()
                     .get_args()
-                    .eq(["-c", "features.plugins=false", subcommand])
+                    .eq(["--disable", "plugins", subcommand])
             );
+        }
+    }
+
+    #[tokio::test]
+    #[ignore = "requires Codex CLI on PATH"]
+    async fn installed_codex_skips_plugin_hooks_only_in_background_helpers() {
+        use std::fs;
+        let home = tempfile::tempdir().unwrap();
+        let folder = home
+            .path()
+            .join("plugins/cache/local/sample/1.0.0/.codex-plugin");
+        fs::create_dir_all(&folder).unwrap();
+        let manifest = folder.join("plugin.json");
+        let bytes = json!({"name":"sample","version":"1.0.0","description":"Fixture",
+            "hooks":{"hooks":{"SessionStart":[{"hooks":[{"type":"command","command":"echo fixture"}]}]}}}).to_string();
+        fs::write(&manifest, &bytes).unwrap();
+        let path = home.path().join("config.toml");
+        let config = "[plugins.\"sample@local\"]\nenabled = true\n";
+        fs::write(&path, config).unwrap();
+        let program = Path::new("codex");
+        for guarded in [false, true, false] {
+            let mut cmd = if guarded {
+                command(program, "app-server")
+            } else {
+                let mut cmd = super::super::background(program);
+                cmd.arg("app-server");
+                cmd
+            };
+            cmd.current_dir(home.path())
+                .env("CODEX_HOME", home.path())
+                .env("HOME", home.path());
+            let mut server = timeout(Duration::from_secs(10), Server::start(cmd, true))
+                .await
+                .unwrap()
+                .unwrap();
+            let result = timeout(
+                Duration::from_secs(10),
+                server.request("hooks/list", json!({"cwds":[home.path()]})),
+            )
+            .await
+            .unwrap()
+            .unwrap();
+            server.close().await;
+            let loaded = result["data"][0]["hooks"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|hook| hook["pluginId"] == "sample@local");
+            assert_eq!(loaded, !guarded);
+            assert_eq!(fs::read_to_string(&path).unwrap(), config);
+            assert_eq!(fs::read_to_string(&manifest).unwrap(), bytes);
         }
     }
 }
