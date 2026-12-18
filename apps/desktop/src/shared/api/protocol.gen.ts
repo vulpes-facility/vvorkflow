@@ -287,6 +287,16 @@ export const protocol = z.object({
           .describe('Files of a watched worktree changed.'),
         z
           .object({
+            event: z.literal('workspace.changed'),
+            params: z
+              .record(z.string(), z.any())
+              .describe('The answer of a request that has no value.'),
+          })
+          .describe(
+            'Read the watched workspace again. No file content on the stream.',
+          ),
+        z
+          .object({
             event: z.literal('mail.changed'),
             params: z.record(z.string(), z.any()),
           })
@@ -629,6 +639,23 @@ export const protocol = z.object({
         .describe(
           'The absolute path of a workspace file, whose name ends with\n`.vvorkflow-workspace`, or of a folder, which is a workspace of one\nproject.',
         ),
+      watch: z
+        .union([
+          z
+            .boolean()
+            .describe(
+              'Watch the definition only. A folder stops the previous watch.',
+            ),
+          z
+            .null()
+            .describe(
+              'Watch the definition only. A folder stops the previous watch.',
+            ),
+        ])
+        .describe(
+          'Watch the definition only. A folder stops the previous watch.',
+        )
+        .optional(),
     })
     .describe('Opens a workspace (`docs/architecture.md`, "Workspaces").'),
   patch: z.object({ patch: z.string(), revision: z.string() }),
@@ -1615,6 +1642,23 @@ export const protocol = z.object({
                   .describe(
                     'The absolute path of a workspace file, whose name ends with\n`.vvorkflow-workspace`, or of a folder, which is a workspace of one\nproject.',
                   ),
+                watch: z
+                  .union([
+                    z
+                      .boolean()
+                      .describe(
+                        'Watch the definition only. A folder stops the previous watch.',
+                      ),
+                    z
+                      .null()
+                      .describe(
+                        'Watch the definition only. A folder stops the previous watch.',
+                      ),
+                  ])
+                  .describe(
+                    'Watch the definition only. A folder stops the previous watch.',
+                  )
+                  .optional(),
               })
               .describe(
                 'Opens a workspace (`docs/architecture.md`, "Workspaces").',
@@ -1628,6 +1672,23 @@ export const protocol = z.object({
             method: z.literal('workspace.write'),
             params: z
               .object({
+                expectedVersion: z
+                  .union([
+                    z
+                      .string()
+                      .describe(
+                        'Last version read, or an empty string to create. Earlier clients omit it.',
+                      ),
+                    z
+                      .null()
+                      .describe(
+                        'Last version read, or an empty string to create. Earlier clients omit it.',
+                      ),
+                  ])
+                  .describe(
+                    'Last version read, or an empty string to create. Earlier clients omit it.',
+                  )
+                  .optional(),
                 path: z
                   .string()
                   .describe(
@@ -2044,6 +2105,23 @@ export const protocol = z.object({
         .any()
         .describe('The state of its tabs that the web UI kept, or none.')
         .optional(),
+      version: z
+        .union([
+          z
+            .string()
+            .describe(
+              'SHA-256 of the file bytes. Null for folders or a filtered list.',
+            ),
+          z
+            .null()
+            .describe(
+              'SHA-256 of the file bytes. Null for folders or a filtered list.',
+            ),
+        ])
+        .describe(
+          'SHA-256 of the file bytes. Null for folders or a filtered list.',
+        )
+        .optional(),
     })
     .describe('A workspace that the engine opened.'),
   workspace_settings: z
@@ -2120,6 +2198,23 @@ export const protocol = z.object({
     .describe('Input for the program of a session.'),
   write_workspace: z
     .object({
+      expectedVersion: z
+        .union([
+          z
+            .string()
+            .describe(
+              'Last version read, or an empty string to create. Earlier clients omit it.',
+            ),
+          z
+            .null()
+            .describe(
+              'Last version read, or an empty string to create. Earlier clients omit it.',
+            ),
+        ])
+        .describe(
+          'Last version read, or an empty string to create. Earlier clients omit it.',
+        )
+        .optional(),
       path: z
         .string()
         .describe(

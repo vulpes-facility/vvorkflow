@@ -14,6 +14,7 @@ export function routeStream(
   taken: (bytes: number) => void = acknowledge,
   mailChanged?: () => void,
   usageChanged?: (agent: Parameters<typeof readAgentUsage>[0]) => void,
+  workspaceChanged?: () => void,
 ): (message: StreamMessage) => void {
   return (message) => {
     if ('event' in message) {
@@ -34,7 +35,13 @@ export function routeStream(
         taken(message.size)
         return
       }
+      if (event.event === 'workspace.changed') {
+        workspaceChanged?.()
+        taken(message.size)
+        return
+      }
       if (event.event === 'connection.closed') {
+        workspaceChanged?.()
         mailChanged?.()
         watch.closed()
       }

@@ -90,6 +90,7 @@ export function Workbench({ platform, windowControls }: WorkbenchProps) {
     <WorkbenchPage
       platform={platform}
       journal={journal}
+      syncProblem={workspaces.syncProblem}
       terminalProblem={problem}
       windowControls={windowControls}
       projects={projects}

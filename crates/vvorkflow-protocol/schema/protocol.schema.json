@@ -466,6 +466,24 @@
           ]
         },
         {
+          "description": "Read the watched workspace again. No file content on the stream.",
+          "type": "object",
+          "properties": {
+            "event": {
+              "type": "string",
+              "const": "workspace.changed"
+            },
+            "params": {
+              "description": "The answer of a request that has no value.",
+              "type": "object"
+            }
+          },
+          "required": [
+            "event",
+            "params"
+          ]
+        },
+        {
           "description": "Invalidate the last mail snapshot. No private data on the stream.",
           "type": "object",
           "properties": {
@@ -1200,6 +1218,13 @@
         "path": {
           "description": "The absolute path of a workspace file, whose name ends with\n`.vvorkflow-workspace`, or of a folder, which is a workspace of one\nproject.",
           "type": "string"
+        },
+        "watch": {
+          "description": "Watch the definition only. A folder stops the previous watch.",
+          "type": [
+            "boolean",
+            "null"
+          ]
         }
       },
       "required": [
@@ -2902,6 +2927,13 @@
                 "path": {
                   "description": "The absolute path of a workspace file, whose name ends with\n`.vvorkflow-workspace`, or of a folder, which is a workspace of one\nproject.",
                   "type": "string"
+                },
+                "watch": {
+                  "description": "Watch the definition only. A folder stops the previous watch.",
+                  "type": [
+                    "boolean",
+                    "null"
+                  ]
                 }
               },
               "required": [
@@ -2926,6 +2958,13 @@
               "description": "Writes a workspace file.",
               "type": "object",
               "properties": {
+                "expectedVersion": {
+                  "description": "Last version read, or an empty string to create. Earlier clients omit it.",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
                 "path": {
                   "description": "The absolute path of the file, whose name ends with\n`.vvorkflow-workspace`.",
                   "type": "string"
@@ -3461,6 +3500,13 @@
         },
         "state": {
           "description": "The state of its tabs that the web UI kept, or none."
+        },
+        "version": {
+          "description": "SHA-256 of the file bytes. Null for folders or a filtered list.",
+          "type": [
+            "string",
+            "null"
+          ]
         }
       },
       "required": [
@@ -3546,6 +3592,13 @@
       "description": "Writes a workspace file.",
       "type": "object",
       "properties": {
+        "expectedVersion": {
+          "description": "Last version read, or an empty string to create. Earlier clients omit it.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "path": {
           "description": "The absolute path of the file, whose name ends with\n`.vvorkflow-workspace`.",
           "type": "string"

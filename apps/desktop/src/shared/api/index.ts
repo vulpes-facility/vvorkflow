@@ -1,4 +1,11 @@
 export {
+  WorkspaceWatch,
+  removalMessage,
+  sameDefinition,
+  workspaceFailure,
+  legacyWorkspaceMessage,
+} from './workspace-watch'
+export {
   currentWindowControls,
   isTauri,
   readTerminalSelection,
@@ -32,6 +39,7 @@ export {
   openWorkspace,
   saveWorkspaceState,
   writeWorkspace,
+  watchWorkspace,
   listSessions,
   mediaUrl,
   openFolder,

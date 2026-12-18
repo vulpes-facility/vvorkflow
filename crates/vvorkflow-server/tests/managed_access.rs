@@ -850,6 +850,134 @@ async fn a_workspace_client_has_no_return_route_and_needs_explicit_pc_access() {
     .unwrap()
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn workspace_watches_share_definitions_and_keep_access_checks() {
+    use vvorkflow_protocol::{OpenWorkspace, WorkspaceSettings, WriteWorkspace};
+    timeout(Duration::from_secs(30), async {
+        let host = Machine::start().await;
+        let guest = Machine::start().await;
+        exchange(&host, &guest, true).await;
+        let root = host._home.path().join("projects").canonicalize().unwrap();
+        let file = root.join("shared.vvorkflow-workspace");
+        let path = file.to_str().unwrap().to_owned();
+        let one = root.join("one");
+        let two = root.join("two");
+        std::fs::create_dir(&one).unwrap();
+        std::fs::create_dir(&two).unwrap();
+        std::fs::write(&file, r#"{"projects":[{"path":"one"}]}"#).unwrap();
+        let local = EngineClient::new(host.ep.clone(), || panic!("engine stopped"));
+        let open = |watch| {
+            Request::OpenWorkspace(OpenWorkspace {
+                path: path.clone(),
+                watch,
+            })
+        };
+        let save = |expected_version| {
+            Request::WriteWorkspace(WriteWorkspace {
+                path: path.clone(),
+                expected_version,
+                projects: vec![two.to_string_lossy().into_owned()],
+                settings: WorkspaceSettings {
+                    terminal_profile: Some("sh".to_owned()),
+                },
+            })
+        };
+        let reader = guest.to(&host);
+        let first = reader.request(open(Some(true))).await.unwrap();
+        let original = first["version"].as_str().unwrap().to_owned();
+        assert_eq!(
+            reader
+                .request(save(Some(original.clone())))
+                .await
+                .unwrap_err()
+                .code,
+            ErrorCode::PermissionDenied
+        );
+        let outside = host._home.path().join("private.vvorkflow-workspace");
+        std::fs::write(&outside, "{}").unwrap();
+        assert_eq!(
+            reader
+                .request(Request::OpenWorkspace(OpenWorkspace {
+                    path: outside.to_string_lossy().into_owned(),
+                    watch: Some(true),
+                }))
+                .await
+                .unwrap_err()
+                .code,
+            ErrorCode::PermissionDenied
+        );
+        host.update(
+            &guest,
+            Permissions([Permission::Read, Permission::Write].into()),
+        )
+        .await;
+        let remote = guest.to(&host);
+        let subscribe = |client: &EngineClient| {
+            let (send, stream) = tokio::sync::mpsc::unbounded_channel();
+            client.stream(move |bytes| {
+                let event: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+                if event["event"] == "workspace.changed" {
+                    let _ = send.send(bytes.len());
+                }
+            });
+            stream
+        };
+        let mut a = subscribe(&local);
+        let mut b = subscribe(&remote);
+        // The legacy save on this connection must use the last explicit open.
+        local.request(open(None)).await.unwrap();
+        for client in [&local, &remote] {
+            let view = client.request(open(Some(true))).await.unwrap();
+            assert_eq!(view, first);
+            assert!(view["state"].is_null());
+        }
+        remote.request(save(Some(original.clone()))).await.unwrap();
+        local.ack(a.recv().await.unwrap());
+        remote.ack(b.recv().await.unwrap());
+        assert_eq!(
+            local.request(save(None)).await.unwrap_err().code,
+            ErrorCode::Conflict
+        );
+        assert_eq!(
+            remote.request(save(Some(original))).await.unwrap_err().code,
+            ErrorCode::Conflict
+        );
+        let latest = local.request(open(Some(true))).await.unwrap();
+        assert_eq!(latest["projects"], serde_json::json!([two]));
+        assert_eq!(latest["settings"]["terminalProfile"], "sh");
+        assert_eq!(remote.request(open(Some(true))).await.unwrap(), latest);
+        std::fs::write(&file, "{").unwrap();
+        remote.ack(b.recv().await.unwrap());
+        assert_eq!(
+            remote.request(open(Some(true))).await.unwrap_err().code,
+            ErrorCode::InvalidArgument
+        );
+        let replacement = root.join("replacement");
+        std::fs::write(&replacement, "{}").unwrap();
+        std::fs::rename(&replacement, &file).unwrap();
+        remote.ack(b.recv().await.unwrap());
+        assert_eq!(
+            remote.request(open(Some(true))).await.unwrap()["projects"],
+            serde_json::json!([])
+        );
+        std::fs::remove_file(&file).unwrap();
+        std::os::unix::fs::symlink(&outside, &file).unwrap();
+        assert_eq!(
+            remote.request(open(Some(true))).await.unwrap_err().code,
+            ErrorCode::PermissionDenied
+        );
+        assert!(
+            remote
+                .request(save(Some(latest["version"].as_str().unwrap().to_owned())))
+                .await
+                .is_err()
+        );
+        assert_eq!(std::fs::read_to_string(&outside).unwrap(), "{}");
+    })
+    .await
+    .expect("Both clients receive workspace changes");
+}
+
 /// A disposable loopback PC for the Android WebView test. This test is driven
 /// by e2e-app/android.test.ts. It never uses the desktop owner's live engine.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -888,6 +1016,7 @@ async fn android_pc_fixture() {
     // keys that the desktop receives instead of the caller's spelling.
     let workspace = local
         .request(Request::OpenWorkspace(vvorkflow_protocol::OpenWorkspace {
+            watch: None,
             path: path(&project),
         }))
         .await
@@ -925,6 +1054,7 @@ async fn android_pc_fixture() {
     local
         .request(Request::WriteWorkspace(
             vvorkflow_protocol::WriteWorkspace {
+                expected_version: None,
                 path: path(&root.join("group.vvorkflow-workspace")),
                 projects: vec![path(&project), path(&private), path(&root.join("another"))],
                 settings: Default::default(),
@@ -934,6 +1064,7 @@ async fn android_pc_fixture() {
         .unwrap();
     local
         .request(Request::OpenWorkspace(vvorkflow_protocol::OpenWorkspace {
+            watch: None,
             path: path(&private),
         }))
         .await

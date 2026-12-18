@@ -623,6 +623,9 @@ pub struct SessionInfo {
 #[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct OpenWorkspace {
+    /// Watch the definition only. A folder stops the previous watch.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub watch: Option<bool>,
     /// The absolute path of a workspace file, whose name ends with
     /// `.vvorkflow-workspace`, or of a folder, which is a workspace of one
     /// project.
@@ -633,6 +636,9 @@ pub struct OpenWorkspace {
 #[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct WriteWorkspace {
+    /// Last version read, or an empty string to create. Earlier clients omit it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expected_version: Option<String>,
     /// The absolute path of the file, whose name ends with
     /// `.vvorkflow-workspace`.
     pub path: String,
@@ -656,6 +662,8 @@ pub struct WorkspaceSettings {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct Workspace {
+    /// SHA-256 of the file bytes. Null for folders or a filtered list.
+    pub version: Option<String>,
     /// The canonical path of the workspace file, or of the folder of its one
     /// project: the key of its state and of its sessions.
     pub key: String,
@@ -712,6 +720,9 @@ pub enum Event {
     /// Files of a watched worktree changed.
     #[serde(rename = "worktree.changed")]
     WorktreeChanged(WorktreeChanged),
+    /// Read the watched workspace again. No file content on the stream.
+    #[serde(rename = "workspace.changed")]
+    WorkspaceChanged(Done),
     /// Invalidate the last mail snapshot. No private data on the stream.
     #[serde(rename = "mail.changed")]
     MailChanged(MailChanged),

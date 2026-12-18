@@ -78,6 +78,31 @@ open another one ──► its tabs take the place of the last tabs; the termina
    A remote client opens and writes only the workspace files in the projects root, and opens only the projects in it ([Remote engine](peers.md#remote-engine), rule 5).
 9. When a project of a workspace is gone, the workspace opens with its other projects, and the app shows the error for that project.
 
+### Workspace file changes
+
+1. Each window SHOULD subscribe after it opens a workspace file and after it reconnects.\
+   A protocol 12 engine that supports this feature includes `version` in the result of `workspace.open`.\
+   The value is the SHA-256 hash of the file bytes, or null for a folder or a list filtered by remote access.\
+   If the field is absent, the app MUST keep the previous open and save behavior and tell the user to reopen the file to see changes.
+2. `workspace.open` with `watch: true` replaces the file watch of this connection before it reads the definition.\
+   A folder stops the previous watch.\
+   This read MUST NOT restore tabs or change recent workspaces.\
+   The engine watches the parent folder for edits, removal and replacement.\
+   It sends one `workspace.changed` event until the next read, only to a subscribed client.\
+   The app reads again on this event.\
+   If the read fails, the app MUST show the error and keep the last valid list and settings until the file is valid again.
+3. Each window MUST apply the new projects and settings without changing its layout, drafts or terminal sessions.\
+   If another client or an external editor removes a project, the app MUST identify the removed project and keep open files and terminals available.
+4. A client sends the last `version` as `expectedVersion` on `workspace.write`, or an empty string to create a file.\
+   For a client that omits this field, the engine uses the version of the same file last opened or saved on that connection.\
+   Under the write lock, the engine checks the version before it replaces the file.\
+   A stale version MUST give `conflict`.\
+   The app retries independent additions, removals and settings changes on the latest definition.\
+   If two users change the same setting to different values, the app shows both choices and lets the user retry or dismiss the change.
+5. A remote watch requires `files.read` and a save requires `files.write`.\
+   The engine MUST check the projects root on each read and write.\
+   A remote client MUST NOT replace a workspace file with a filtered project list.
+
 ### Tabs
 
 1. The Welcome tab and the Settings tab belong to no workspace: they stay when the current workspace changes.

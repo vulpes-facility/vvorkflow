@@ -7,9 +7,17 @@ import {
   Unplug,
 } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
-import { hello, listProjects, listRecentWorkspaces } from '@/shared/api'
+import {
+  legacyWorkspaceMessage,
+  removalMessage,
+  sameDefinition,
+  workspaceFailure,
+  hello,
+  listProjects,
+  listRecentWorkspaces,
+} from '@/shared/api'
 import { disconnect, resume, type Connection } from '../api/computers'
-import { openProjects, type Opened } from '../api/workspace'
+import { loadProjects, openProjects, type Opened } from '../api/workspace'
 import { useSystemBack } from '../model/back'
 import { Computers } from './computers'
 import { Failure, IconAction, Note, Row, Section, TopBar } from './controls'
@@ -42,6 +50,37 @@ function Connected({
   const [access, setAccess] = useState(connection.welcome.permissions)
   const [lost, setLost] = useState<unknown>()
   const [recovering, setRecovering] = useState(false)
+  const [problem, setProblem] = useState<unknown>()
+  const [notice, setNotice] = useState<string>()
+  const legacy =
+    !!opened?.workspace.file && opened.workspace.version === undefined
+  useEffect(() => {
+    if (!opened || legacy || recovering || lost != null) return
+    let revision = 0
+    const stop = connection.workspaceWatch.subscribe({
+      key: opened.workspace.key,
+      update(next) {
+        const request = ++revision
+        setProblem(undefined)
+        if (sameDefinition(opened.workspace, next)) return
+        void loadProjects(next, opened.drafts).then((result) => {
+          if (request !== revision) return
+          const message = removalMessage(opened.workspace, next)
+          if (message) setNotice(message)
+          setOpened(result)
+        })
+      },
+      failed(error) {
+        ++revision
+        setProblem(workspaceFailure(opened.workspace.key, error))
+      },
+    })
+    return () => {
+      ++revision
+      stop()
+    }
+  }, [connection, opened, legacy, lost, recovering])
+
   const inFlight = useRef(false)
   useEffect(() => {
     let active = true
@@ -88,6 +127,11 @@ function Connected({
           />
         )
       )}
+      {legacy && <Note>{legacyWorkspaceMessage}</Note>}
+      {notice && <Note>{notice}</Note>}
+      {problem != null && (
+        <Failure error={problem} retry={connection.workspaceWatch.changed} />
+      )}
       {opened ? (
         <Workspace
           opened={opened}
@@ -95,7 +139,11 @@ function Connected({
           canRun={!!access?.includes('terminal')}
           connection={connection}
           offline={lost != null || recovering}
-          leave={() => setOpened(undefined)}
+          leave={() => {
+            setOpened(undefined)
+            setNotice(undefined)
+            setProblem(undefined)
+          }}
         />
       ) : (
         <Projects connection={connection} open={setOpened} leave={leave} />

@@ -1,7 +1,7 @@
 import { gotoLine } from '@codemirror/search'
 import { EditorView } from '@codemirror/view'
 import { Navigation } from '../model/navigation'
-import { worktreeName } from '../model/display-path'
+import { displayPath, worktreeName } from '../model/display-path'
 import type {
   DockviewApi,
   DockviewReadyEvent,
@@ -810,7 +810,7 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
                 key={project}
                 className="flex min-h-6 items-center gap-1 px-3 text-ui text-muted-foreground"
               >
-                <span className="min-w-0 truncate" title={project}>
+                <span className="min-w-0 truncate" title={displayPath(project)}>
                   {name}
                 </span>
                 <ErrorMark label={`${name} did not open`} message={message} />
@@ -1195,6 +1195,34 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
                           inert={drawer}
                           className="flex min-h-0 flex-1 flex-col"
                         >
+                          {props.syncProblem && (
+                            <div
+                              role="alert"
+                              className="flex items-center gap-2 px-3 py-1 text-xs"
+                            >
+                              <span className="min-w-0 wrap-anywhere">
+                                {props.syncProblem.message}
+                              </span>
+                              {props.syncProblem.retry && (
+                                <Button
+                                  size="xs"
+                                  variant="outline"
+                                  onClick={props.syncProblem.retry}
+                                >
+                                  Retry
+                                </Button>
+                              )}
+                              {props.syncProblem.dismiss && (
+                                <Button
+                                  size="xs"
+                                  variant="outline"
+                                  onClick={props.syncProblem.dismiss}
+                                >
+                                  Dismiss
+                                </Button>
+                              )}
+                            </div>
+                          )}
                           {backupError && (
                             <div
                               role="alert"

@@ -1,3 +1,4 @@
+export { displayPath } from './display-path'
 export { cn } from './utils'
 export { detectPlatform, type Platform } from './platform'
 export { formatShortcut, shortcutKeys } from './shortcut'

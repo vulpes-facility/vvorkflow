@@ -76,6 +76,7 @@ impl Drafts {
                     .await
                     .map_err(failed)?
             }
+            Request::OpenWorkspace(ref open) if open.watch == Some(true) => send(request).await,
             Request::OpenWorkspace(_) | Request::WriteWorkspace(_) => {
                 let workspace = send(request).await?;
                 tokio::task::spawn_blocking(move || self.restore(workspace))

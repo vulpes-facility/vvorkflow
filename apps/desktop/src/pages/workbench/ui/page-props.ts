@@ -28,6 +28,7 @@ import type { WelcomeProject, WelcomeWorkspace } from './welcome/welcome'
 export interface WorkbenchPageProps {
   journal?: WorkspaceJournal
   terminalProblem?: string
+  syncProblem?: { message: string; retry?: () => void; dismiss?: () => void }
   associations?: Record<string, string>
   hotkeys?: Record<string, string>
   platform: Platform

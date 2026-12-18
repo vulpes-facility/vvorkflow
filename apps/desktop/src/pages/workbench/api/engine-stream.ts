@@ -7,6 +7,8 @@ import {
   unwatchWorktree,
   watchWorktree,
   WorktreeWatch,
+  WorkspaceWatch,
+  watchWorkspace,
 } from '@/shared/api'
 import type { UsageAgent, UsageSource } from '../model/agent-usage'
 import type { MailSource } from '../model/mail'
@@ -58,6 +60,11 @@ export const worktreeWatch = new WorktreeWatch({
   },
 })
 
+export const workspaceWatch = new WorkspaceWatch(async (key) => {
+  await openEngineStream()
+  return watchWorkspace(key)
+})
+
 let opened: Promise<void> | undefined
 
 /**
@@ -73,6 +80,7 @@ export function openEngineStream(): Promise<void> {
       undefined,
       mailChanged,
       usageChanged,
+      workspaceWatch.changed,
     ),
   ).catch((error: unknown) => {
     opened = undefined

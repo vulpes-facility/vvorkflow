@@ -5,6 +5,7 @@ import {
   routeStream,
   SessionHub,
   WorktreeWatch,
+  WorkspaceWatch,
   welcomeSchema,
 } from '@/shared/api'
 
@@ -46,7 +47,15 @@ export async function connect(computer: Computer) {
   const reply = await invoke('pc_connect', { id: computer.id })
   const hub = new SessionHub()
   const watch = new WorktreeWatch()
-  const route = routeStream(hub, watch)
+  const workspaceWatch = new WorkspaceWatch()
+  const route = routeStream(
+    hub,
+    watch,
+    undefined,
+    undefined,
+    undefined,
+    workspaceWatch.changed,
+  )
   const events = new EventTarget()
   try {
     const welcome = welcomeSchema.parse(reply)
@@ -55,7 +64,7 @@ export async function connect(computer: Computer) {
         events.dispatchEvent(new Event('closed'))
       route(message)
     })
-    return { computer, hub, watch, events, welcome }
+    return { computer, hub, watch, workspaceWatch, events, welcome }
   } catch (e) {
     await disconnect()
     throw e

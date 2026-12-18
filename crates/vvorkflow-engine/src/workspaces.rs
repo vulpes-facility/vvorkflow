@@ -7,6 +7,7 @@
 use std::io::{Read as _, Write as _};
 use std::path::{Component, Path, PathBuf};
 
+use notify::{EventKind, RecommendedWatcher, RecursiveMode, Watcher};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
@@ -62,6 +63,72 @@ struct Recent {
     workspaces: Vec<RecentWorkspace>,
 }
 
+/// One file watch per connection. Watch the parent so a rename over the
+/// workspace, deletion and recreation all reach the same client.
+#[derive(Default)]
+pub struct WorkspaceWatch {
+    active: Option<(PathBuf, RecommendedWatcher)>,
+}
+
+impl WorkspaceWatch {
+    /// Install the watch before reading. Keep it even when the file has
+    /// invalid JSON, so the next edit can repair the view.
+    pub fn read(
+        &mut self,
+        engine: &Engine,
+        request: OpenWorkspace,
+        remote: bool,
+        changed: impl Fn() + Send + 'static,
+    ) -> Result<Workspace, EngineError> {
+        let _changes = engine.changes();
+        let path = absolute(&request.path)?;
+        if self.active.as_ref().is_none_or(|(file, _)| file != &path) {
+            self.active = None;
+            if !path.is_dir() && request.path.ends_with(WORKSPACE_EXTENSION) {
+                let parent = path
+                    .parent()
+                    .unwrap_or(&path)
+                    .canonicalize()
+                    .map_err(|e| io_error(e, &request.path))?;
+                let target = parent.join(path.file_name().unwrap_or_default());
+                if remote {
+                    engine.remote_project(&target, &request.path)?;
+                }
+                let failed = |e: notify::Error| {
+                    error(
+                        ErrorCode::FailedPrecondition,
+                        format!("Cannot watch {}. {e}", request.path),
+                    )
+                };
+                let mut watcher =
+                    notify::recommended_watcher(move |event: notify::Result<notify::Event>| {
+                        if let Ok(event) = event {
+                            if matches!(event.kind, EventKind::Access(_)) {
+                                return;
+                            }
+                            if !event.need_rescan()
+                                && !event.paths.is_empty()
+                                && !event
+                                    .paths
+                                    .iter()
+                                    .any(|p| p.file_name() == target.file_name())
+                            {
+                                return;
+                            }
+                        }
+                        changed();
+                    })
+                    .map_err(failed)?;
+                watcher
+                    .watch(&parent, RecursiveMode::NonRecursive)
+                    .map_err(failed)?;
+                self.active = Some((path, watcher));
+            }
+        }
+        engine.workspace_definition(&request, remote)
+    }
+}
+
 impl Engine {
     /// Opens a workspace file, or a folder as a workspace of one project, and
     /// makes it the first of the recent workspaces.
@@ -82,11 +149,22 @@ impl Engine {
         request: OpenWorkspace,
         peer: Option<&[u8; 32]>,
     ) -> Result<Workspace, EngineError> {
+        let workspace = self.workspace_definition(&request, peer.is_some())?;
+        let state = self.read_state(&workspace.key, peer);
+        self.remember(&workspace)?;
+        Ok(Workspace { state, ..workspace })
+    }
+
+    fn workspace_definition(
+        &self,
+        request: &OpenWorkspace,
+        remote: bool,
+    ) -> Result<Workspace, EngineError> {
         let path = absolute(&request.path)?;
         let canonical = path
             .canonicalize()
             .map_err(|error| io_error(error, &request.path))?;
-        if peer.is_some() {
+        if remote {
             self.remote_project(&canonical, &request.path)?;
         }
         let key = utf8(&canonical)?;
@@ -98,6 +176,7 @@ impl Engine {
                 key: key.clone(),
                 name,
                 file: None,
+                version: None,
                 projects: vec![key],
                 settings: WorkspaceSettings::default(),
                 state: None,
@@ -109,7 +188,7 @@ impl Engine {
                     format!("{} is not a workspace file or a folder.", request.path),
                 ));
             };
-            let file = read_workspace_file(&canonical, &request.path)?;
+            let (file, version) = read_workspace_file(&canonical, &request.path)?;
             let folder = canonical.parent().unwrap_or(&canonical);
             let projects = file
                 .projects
@@ -128,19 +207,23 @@ impl Engine {
                 key: key.clone(),
                 name: name.to_owned(),
                 file: Some(key),
+                version: Some(version),
                 projects,
                 settings: file.settings,
                 state: None,
             }
         };
-        if peer.is_some() {
+        if remote {
+            let count = workspace.projects.len();
             workspace
                 .projects
                 .retain(|path| self.check_remote_workspace(path).is_ok());
+            // A partial list cannot be used to overwrite the full file.
+            if workspace.projects.len() != count {
+                workspace.version = None;
+            }
         }
-        let state = self.read_state(&workspace.key, peer);
-        self.remember(&workspace)?;
-        Ok(Workspace { state, ..workspace })
+        Ok(workspace)
     }
 
     /// Writes the projects and the settings of a workspace to a workspace
@@ -208,21 +291,62 @@ impl Engine {
         let mut text = serde_json::to_string_pretty(&content)
             .map_err(|failure| error(ErrorCode::InvalidArgument, failure.to_string()))?;
         text.push('\n');
+        if text.len() as u64 > MAX_BYTES {
+            return Err(error(
+                ErrorCode::TooLarge,
+                "A workspace file has at most 1 MiB.".to_owned(),
+            ));
+        }
         let file = folder.join(&file_name);
         {
             let _changes = self.changes();
-            // A new name in the same folder, then a rename over the file, so
-            // that a reader never sees half a file.
-            let temporary = folder.join(format!(".{file_name}.{}", std::process::id()));
-            std::fs::write(&temporary, text)
-                .and_then(|()| std::fs::rename(&temporary, &file))
-                .map_err(|failure| {
-                    let _ = std::fs::remove_file(&temporary);
-                    io_error(failure, &request.path)
+            if peer.is_some() {
+                self.remote_project(&file, &request.path)?;
+                for project in &request.projects {
+                    self.check_remote_workspace(project)?;
+                }
+            }
+            let conflict = || {
+                error(ErrorCode::Conflict,
+                "The workspace changed. Review the current projects and settings and try again.".to_owned())
+            };
+            let mut temporary =
+                tempfile::NamedTempFile::new_in(&folder).map_err(|e| io_error(e, &request.path))?;
+            temporary
+                .write_all(text.as_bytes())
+                .map_err(|e| io_error(e, &request.path))?;
+            if let Some(expected) = request.expected_version.filter(|v| !v.is_empty()) {
+                // Reject a symlink substituted for the file, and recheck the
+                // remote scope and the unfiltered list under the write lock.
+                if !file.symlink_metadata().is_ok_and(|m| m.is_file()) {
+                    return Err(conflict());
+                }
+                let current = self.workspace_definition(
+                    &OpenWorkspace {
+                        watch: None,
+                        path: display(&file),
+                    },
+                    peer.is_some(),
+                )?;
+                if current.version.as_ref() != Some(&expected) {
+                    return Err(conflict());
+                }
+                temporary
+                    .persist(&file)
+                    .map_err(|e| io_error(e.error, &request.path))?;
+            } else {
+                temporary.persist_noclobber(&file).map_err(|e| {
+                    if e.error.kind() == std::io::ErrorKind::AlreadyExists {
+                        conflict()
+                    } else {
+                        io_error(e.error, &request.path)
+                    }
                 })?;
+            }
         }
         self.open_scoped_workspace(
             OpenWorkspace {
+                watch: None,
                 path: display(&file),
             },
             peer,
@@ -352,7 +476,7 @@ impl Engine {
 }
 
 /// Reads and parses a workspace file of at most 1 MiB.
-fn read_workspace_file(path: &Path, name: &str) -> Result<WorkspaceFile, EngineError> {
+fn read_workspace_file(path: &Path, name: &str) -> Result<(WorkspaceFile, String), EngineError> {
     let file = std::fs::File::open(path).map_err(|failure| io_error(failure, name))?;
     let mut text = String::new();
     file.take(MAX_BYTES + 1)
@@ -369,12 +493,13 @@ fn read_workspace_file(path: &Path, name: &str) -> Result<WorkspaceFile, EngineE
             format!("{name} has more than 1 MiB."),
         ));
     }
-    serde_json::from_str(&text).map_err(|failure| {
+    let parsed = serde_json::from_str(&text).map_err(|failure| {
         error(
             ErrorCode::InvalidArgument,
             format!("{name} is not a workspace file: {failure}."),
         )
-    })
+    })?;
+    Ok((parsed, format!("{:x}", Sha256::digest(text.as_bytes()))))
 }
 
 // Local paths are stable across upgrades. A remote client never falls back

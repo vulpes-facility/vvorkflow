@@ -1,3 +1,5 @@
+import { editWorkspace, ProfileConflict } from './workspace-edit'
+import { workspaceWatch } from './engine-stream'
 import { displayPath } from '../model/display-path'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { open, save } from '@tauri-apps/plugin-dialog'
@@ -11,6 +13,10 @@ import {
   listRecentWorkspaces,
   openFolder,
   openWorkspace,
+  removalMessage,
+  sameDefinition,
+  workspaceFailure,
+  legacyWorkspaceMessage,
   saveWorkspaceState,
   startupFolders,
   claimWorkspace,
@@ -30,9 +36,6 @@ export interface OpenError {
   project: string
   message: string
 }
-
-const messageOf = (thrown: unknown) =>
-  thrown instanceof Error ? thrown.message : String(thrown)
 
 /** The folder of a path, with the separator of the path. */
 function folderOf(path: string): string {
@@ -129,6 +132,9 @@ export function useEngineWorkspace(
   const queryClient = useQueryClient()
   const [current, setCurrent] = useState<{
     workspace: Workspace
+    notice?: string
+    failure?: string
+    conflict?: { message: string; settings: WorkspaceSettings }
     continues: boolean
     /**
      * The keys of the workspaces that it continues: their sessions show in
@@ -143,6 +149,42 @@ export function useEngineWorkspace(
     queryFn: listRecentWorkspaces,
     enabled: tauri,
   })
+
+  const key = current?.workspace.key
+  const version = current?.workspace.version
+  const legacy = !!current?.workspace.file && version === undefined
+  useEffect(() => {
+    if (!key || !tauri || legacy) return
+    return workspaceWatch.subscribe({
+      key,
+      update(next) {
+        setCurrent((last) => {
+          if (last?.workspace.key !== key || last.workspace.version !== version)
+            return last
+          const before = last.workspace
+          if (before.file !== next.file)
+            return {
+              ...last,
+              failure: 'The workspace file was replaced with a folder.',
+            }
+          if (!last.failure && sameDefinition(before, next)) return last
+          return {
+            ...last,
+            workspace: { ...next, state: before.state },
+            notice: removalMessage(before, next) ?? last.notice,
+            failure: undefined,
+          }
+        })
+      },
+      failed(error) {
+        setCurrent((last) =>
+          last?.workspace.key === key
+            ? { ...last, failure: workspaceFailure(key, error) }
+            : last,
+        )
+      },
+    })
+  }, [key, version, tauri, legacy])
 
   const show = useCallback(
     async (
@@ -229,7 +271,10 @@ export function useEngineWorkspace(
         await show(await openWorkspace(path), false, request)
       } catch (thrown) {
         if (request === generation.current)
-          setOpenError({ project: path, message: messageOf(thrown) })
+          setOpenError({
+            project: path,
+            message: workspaceFailure(path, thrown),
+          })
       }
     },
     [show],
@@ -282,12 +327,19 @@ export function useEngineWorkspace(
     try {
       const request = ++generation.current
       await show(
-        await writeWorkspace(file, [...now.projects, folder], now.settings),
+        now.file
+          ? await editWorkspace(now, { add: folder })
+          : await writeWorkspace(
+              file,
+              [...now.projects, folder],
+              now.settings,
+              '',
+            ),
         true,
         request,
       )
     } catch (thrown) {
-      setOpenError({ project: file, message: messageOf(thrown) })
+      setOpenError({ project: file, message: workspaceFailure(file, thrown) })
     }
   }
 
@@ -298,17 +350,16 @@ export function useEngineWorkspace(
     if (!(await journal.flush()) || request !== generation.current) return false
     try {
       return await show(
-        await writeWorkspace(
-          now.file,
-          now.projects.filter((path) => path !== project),
-          now.settings,
-        ),
+        await editWorkspace(now, { remove: project }),
         true,
         request,
         detached,
       )
     } catch (thrown) {
-      setOpenError({ project: now.file, message: messageOf(thrown) })
+      setOpenError({
+        project: now.file,
+        message: workspaceFailure(now.file, thrown),
+      })
       return false
     }
   }
@@ -318,11 +369,17 @@ export function useEngineWorkspace(
     const now = current?.workspace
     if (!now?.file) return
     const request = ++generation.current
-    await show(
-      await writeWorkspace(now.file, now.projects, settings),
-      true,
-      request,
-    )
+    try {
+      await show(await editWorkspace(now, { settings }), true, request)
+    } catch (error) {
+      if (!(error instanceof ProfileConflict)) throw error
+      workspaceWatch.changed()
+      setCurrent((last) =>
+        last?.workspace.key === now.key
+          ? { ...last, conflict: { message: error.message, settings } }
+          : last,
+      )
+    }
   }
 
   const saveState = useCallback((key: string, state: WorkspaceTabs) => {
@@ -345,8 +402,39 @@ export function useEngineWorkspace(
     }),
   )
 
+  function syncProblem() {
+    if (legacy) return { message: legacyWorkspaceMessage }
+    if (current?.failure)
+      return { message: current.failure, retry: workspaceWatch.changed }
+    const conflict = current?.conflict
+    if (conflict)
+      return {
+        message: conflict.message,
+        retry: () =>
+          void writeSettings(conflict.settings).catch((error: unknown) =>
+            setCurrent((last) =>
+              last?.conflict === conflict
+                ? {
+                    ...last,
+                    failure: workspaceFailure(last.workspace.key, error),
+                  }
+                : last,
+            ),
+          ),
+        dismiss: () =>
+          setCurrent((last) => last && { ...last, conflict: undefined }),
+      }
+    if (current?.notice)
+      return {
+        message: current.notice,
+        dismiss: () =>
+          setCurrent((last) => last && { ...last, notice: undefined }),
+      }
+  }
+
   return tauri
     ? {
+        syncProblem: syncProblem(),
         starting: starting && !current,
         workspace: current?.workspace,
         continues: current?.continues ?? false,
@@ -367,6 +455,7 @@ export function useEngineWorkspace(
         saveState,
       }
     : {
+        syncProblem: undefined,
         starting: false,
         workspace: undefined,
         continues: false,
