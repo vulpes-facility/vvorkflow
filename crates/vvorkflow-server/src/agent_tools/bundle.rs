@@ -7,7 +7,7 @@ use std::{
     fs,
     io::{self, Write},
     path::{Path, PathBuf},
-    process::Command,
+    process::Stdio,
 };
 
 pub const MAIL_VERSION: &str = env!("VVORKFLOW_MAIL_VERSION");
@@ -146,16 +146,15 @@ pub(super) fn location(dirs: &Locations) -> PathBuf {
 }
 
 fn run(program: &Path, root: &Path, args: &[&str]) -> Result<()> {
-    let mut child = Command::new(program);
-    child.current_dir(root).args(["plugin"]).args(args);
-    for key in [
-        "VVORKFLOW_MAILBOX_KEY",
-        "VVORKFLOW_SESSION",
-        "VVORKFLOW_TOKEN",
-        "VVORKFLOW_AGENT_TOKEN",
-    ] {
-        child.env_remove(key);
-    }
+    // Use the same Windows console and environment rules as other helpers.
+    // The installer runs synchronously in a terminal and shows the CLI output.
+    let mut child = super::background(program).into_std();
+    child
+        .current_dir(root)
+        .stdin(Stdio::inherit())
+        .stderr(Stdio::inherit())
+        .arg("plugin")
+        .args(args);
     if !child.status().map_err(io_error)?.success() {
         return Err("The agent could not change Pager.".into());
     }
