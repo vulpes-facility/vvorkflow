@@ -246,6 +246,8 @@ An agent runs its real TUI in it (value 3).
      Ctrl+Shift+C and Ctrl+Insert copy to CLIPBOARD. Ctrl+Shift+V and Ctrl+Shift+Insert paste CLIPBOARD.\
      Shift+Insert and the middle button paste PRIMARY. Only a focused workbench can request either selection from GTK.\
      Other registered Ctrl+Shift letters go to the workbench. Send the remaining Ctrl keys to the program.
+   - The terminal MUST prevent the default browser menu for both pointer and keyboard requests.\
+     This MUST preserve the mouse reports that xterm.js sends to the program.
    - On macOS and Linux, a program that requests mouse reports gets the middle button unless Shift is down.\
      Keep the order of reads and later input, and use the same limits and cancellation rules as on Windows.
    - The shortcut of the Explorer (`mod+Shift+E`) is one of those keys, and it moves the focus out of the terminal (SC 2.1.2).

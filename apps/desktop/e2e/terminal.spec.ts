@@ -86,6 +86,46 @@ async function interactiveTerminal(page: Page, platform: 'linux' | 'macos') {
   return input
 }
 
+for (const platform of ['macos', 'linux'] as const) {
+  test(`${platform} keeps the browser menu out of the terminal and reports right clicks once`, async ({
+    page,
+  }) => {
+    await interactiveTerminal(page, platform)
+    const screen = page.locator('.xterm-screen')
+    const requests = await page.evaluateHandle(() => {
+      const events: MouseEvent[] = []
+      // Observe the real target before the terminal stops propagation.
+      document.addEventListener(
+        'contextmenu',
+        (event) => {
+          if (event.target instanceof Element && event.target.closest('.xterm'))
+            events.push(event)
+        },
+        true,
+      )
+      return events
+    })
+    const right = async (shift = false) => {
+      await screen.click({ button: 'right', modifiers: shift ? ['Shift'] : [] })
+      expect(
+        await requests.evaluate((events) =>
+          events.splice(0).map((event) => event.defaultPrevented),
+        ),
+      ).toEqual([true])
+    }
+    await right()
+    await right(true)
+    expect(await inputOf(page)).toEqual([])
+    await page.evaluate(() => window.terminalOutput!('\x1b[?1000h\x1b[?1006h'))
+    await right()
+    const sent = () =>
+      inputOf(page).then((data) => data.join('').replaceAll('\x1b', 'ESC'))
+    await expect.poll(sent).toMatch(/^ESC\[<2;(\d+);(\d+)MESC\[<2;\1;\2m$/)
+    // xterm uses the host OS for Shift, independently of the story platform.
+    await right(true)
+  })
+}
+
 test('Linux routes the two selections once and leaves an unbound Ctrl+Shift key to the shell', async ({
   page,
   browserName,
