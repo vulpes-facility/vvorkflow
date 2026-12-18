@@ -90,7 +90,8 @@ The keyboard shortcuts and the middle button follow the [rules of each system](.
 
 1. A primary pointer press on a terminal tab gives the keyboard focus to the terminal input of that tab in the same event, as a click on a tab does in Windows Terminal.\
    The tab does not keep the focus.\
-   The keyboard navigation of the tabs, Shift for a floating group, the close icon and the tab menu do not change.
+   The keyboard navigation of the tabs, Shift for a floating group, the close icon, the middle button, a drag and the tab menu do not change.\
+   The same rule applies to the other tabs of the editor area, with the same reason for an editor ([Design](../conventions/design.md#accessibility)).
 2. A terminal that the user shows MUST have its input before the next key.\
    When its font is loaded, the terminal opens in the task that shows its host, and does not wait for the next frame.
 3. The reason is the IME model of Chromium in WebView2.\
@@ -101,8 +102,9 @@ The keyboard shortcuts and the middle button follow the [rules of each system](.
    An IME edit that the page gets while an element that is not editable has the focus is lost.\
    So the focus MUST go from one terminal input to the next directly, and MUST NOT stay on an element that is not editable between them.
 4. While the terminal input has the focus, a busy page gets the keys and the IME edits in their order, and the terminal sends each syllable once ([Design](../conventions/design.md)).
-5. Known limit: the page cannot change the IME decision for a key that comes before the page handles a press.\
-   If an element that is not editable, such as a row of the Explorer, has the focus, and the user presses a terminal and types while the page is busy, these keys skip the IME.
+5. Open issue: the page cannot change the IME decision for a key that comes before the page handles a press.\
+   If an element that is not editable, such as a row of the Explorer, has the focus, and the user presses a terminal and types while the page is busy, these keys skip the IME.\
+   This does not yet meet the requirement that Hangul input stays correct while the computer is slow.
 
 ### Inline images
 

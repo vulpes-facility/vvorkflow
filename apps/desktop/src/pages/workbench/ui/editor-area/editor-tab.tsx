@@ -35,7 +35,7 @@ import type { EditorSnapshot, ViewerSnapshot } from '../../model/workspace-tabs'
 import { isDocument } from '../../model/documents'
 import { isMarkdown, TabActions } from '../../model/tab-actions'
 import type { Reveal } from '../editor/reveal'
-import { focusTerminalOnPress } from './focus-tab'
+import { focusContentOnPress } from './focus-tab'
 
 /** The parameters of an editor panel that its tab reads. */
 export interface EditorTabParams {
@@ -88,9 +88,11 @@ export function EditorTab({
   }, [unsaved])
   useEffect(() => {
     const tab = trigger.current?.closest<HTMLElement>('[role="tab"]')
-    if (params.kind !== 'terminal' || !tab) return
+    // The Settings tab gives the focus to its theme choice, which takes the
+    // arrow keys. It keeps the tab until its content area can take the focus.
+    if (!tab || params.kind === 'settings') return
     const bindings = new AbortController()
-    focusTerminalOnPress(
+    focusContentOnPress(
       tab,
       () => containerApi.getPanel(api.id),
       bindings.signal,

@@ -45,6 +45,10 @@ The app MUST conform to WCAG 2.2 Level AA.
    Do not put an opacity modifier on a focus color, such as `ring-ring/50`.\
    When a change removes the focused element, hides it, or makes it inert, move the focus to a visible control, as `useFocusRescue` does for the side bar and its views.\
    When the user opens a new tab, its main control MUST receive keyboard focus inside the app.\
+   A primary pointer press on a tab of the editor area MUST give the focus to the same control in the same event, as in VS Code and Windows Terminal: the text input of a terminal or an editor, or the content area of a tab without a text input, such as the Welcome tab, a preview or a media file.\
+   The tab does not keep the focus ([Keyboard focus and the IME](../architecture/terminals.md#keyboard-focus-and-the-ime)).\
+   The keyboard navigation of the tabs, the tab menu, the middle button and a drag do not change.\
+   The Settings tab keeps the focus on the tab for now, because its main control is the theme choice, which takes the arrow keys.\
    A diff gives focus to the changed text.\
    A slow read MUST NOT take focus back after the user moves it.\
    Workspace restoration and session list updates MUST NOT request focus or activate the window.\
@@ -273,7 +277,7 @@ An agent runs its real TUI in it (value 3).
    The status bar MUST NOT repeat this shortcut when the terminal has focus.
 5. The cursor does not blink (SC 2.2.2).
 6. The input of the terminal is invisible and takes the keys and the IME.\
-   A pointer press on a terminal tab gives the focus to this input in the same event ([Keyboard focus and the IME](../architecture/terminals.md#keyboard-focus-and-the-ime)).\
+   A pointer press on a terminal tab gives the focus to this input in the same event (see item 3 of [Accessibility](#accessibility)).\
    Before the first focus and each time focus returns, place the input at the visible cursor.\
    Keep the current composition and scroll position when focus returns.\
    The screen capture leaves it out of the target size check, because the pointer target is the whole terminal.
