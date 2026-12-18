@@ -10,7 +10,7 @@ import {
   MenubarTrigger,
 } from '@/shared/ui'
 import { commandKey, hasModal } from '../../model/command-input'
-import { runEditAction } from './edit-action'
+import { runEditAction } from '../edit-action'
 
 interface MenuBarProps {
   menus: Menu[]
@@ -27,12 +27,20 @@ interface MenuBarProps {
 export function MenuBar({ menus, platform, onCommand }: MenuBarProps) {
   const root = useRef<HTMLDivElement>(null)
   const before = useRef<Element | null>(null)
+  const escape = useRef(false)
   const remember = () => {
     const active = document.activeElement
-    if (!root.current?.contains(active)) before.current = active
+    // The popup is in a portal outside the menu bar.
+    if (
+      !root.current?.contains(active) &&
+      !active?.closest('[data-slot="menubar-content"]')
+    )
+      before.current = active
   }
   const back = () =>
-    before.current instanceof HTMLElement && before.current.isConnected
+    before.current instanceof HTMLElement &&
+    before.current !== document.body &&
+    before.current.isConnected
       ? before.current
       : true
 
@@ -92,11 +100,17 @@ export function MenuBar({ menus, platform, onCommand }: MenuBarProps) {
       }}
     >
       {menus.map((menu) => (
-        <MenubarMenu key={menu.label}>
+        <MenubarMenu
+          key={menu.label}
+          onOpenChange={(_, details) => {
+            // Escape closes the popup first. A second Escape leaves the bar.
+            escape.current = details.reason === 'escape-key'
+          }}
+        >
           <MenubarTrigger className="@max-xs/titlebar:px-1">
             {menu.label}
           </MenubarTrigger>
-          <MenubarContent finalFocus={back}>
+          <MenubarContent finalFocus={() => escape.current || back()}>
             {menu.items.map((item, index) => {
               if (item.kind === 'separator')
                 return <MenubarSeparator key={`separator-${index}`} />

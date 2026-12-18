@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState } from 'react'
+import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import {
   Button,
   Dialog,
@@ -116,12 +116,21 @@ function NameForm({
   onDone: () => void
 }) {
   const [name, setName] = useState(initialName)
-  // The first focus selects the part of the name before its extension.
-  const selected = useRef(false)
+  const input = useRef<HTMLInputElement>(null)
   const [error, setError] = useState<string>()
   const [pending, setPending] = useState(false)
   const field = useId()
   const alert = useId()
+
+  // Each opening mounts a new form. Select the stem before the first
+  // paint and key, without resetting the selection on a return from a menu.
+  useLayoutEffect(() => {
+    const element = input.current
+    if (!element?.value || signal.aborted) return
+    element.focus({ preventScroll: true })
+    const dot = element.value.lastIndexOf('.')
+    element.setSelectionRange(0, dot > 0 ? dot : element.value.length)
+  }, [signal])
 
   // An answer that comes after the close is not about the dialog that is
   // open then.
@@ -159,6 +168,7 @@ function NameForm({
         </label>
         <div className="flex items-center gap-1">
           <Input
+            ref={input}
             id={field}
             value={name}
             onChange={(event) => {
@@ -166,15 +176,6 @@ function NameForm({
               setError(undefined)
             }}
             readOnly={pending}
-            onFocus={(event) => {
-              if (selected.current || !initialName) return
-              selected.current = true
-              const dot = initialName.lastIndexOf('.')
-              event.currentTarget.setSelectionRange(
-                0,
-                dot > 0 ? dot : initialName.length,
-              )
-            }}
             autoComplete="off"
             autoCapitalize="off"
             spellCheck={false}

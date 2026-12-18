@@ -1,5 +1,6 @@
 import { Dialog as DialogPrimitive } from '@base-ui/react/dialog'
 import { cn } from 'cn'
+import { useId } from 'react'
 
 import { Button } from './button'
 import { keepMovedFocus } from './final-focus'
@@ -46,16 +47,18 @@ function DialogContent({
 }: DialogPrimitive.Popup.Props & {
   showCloseButton?: boolean
 }) {
+  const owner = useId()
   return (
     <DialogPortal>
       <DialogOverlay />
       <DialogPrimitive.Popup
         data-slot="dialog-content"
+        data-focus-owner={owner}
         className={cn(
           'fixed top-1/2 left-1/2 z-50 grid max-h-[calc(100%-2*var(--vv-dialog-inset))] w-full max-w-[calc(100%-2*var(--vv-dialog-inset))] -translate-x-1/2 -translate-y-1/2 gap-4 overflow-y-auto rounded-lg border border-border bg-popover p-4 text-ui text-popover-foreground shadow-overlay duration-(--vv-duration-fast) outline-none sm:max-w-sm data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95 data-closed:animate-out data-closed:fade-out-0 data-closed:zoom-out-95',
           className,
         )}
-        finalFocus={keepMovedFocus(finalFocus, 'dialog-content')}
+        finalFocus={keepMovedFocus(finalFocus, owner)}
         {...props}
       >
         {children}

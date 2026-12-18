@@ -3,17 +3,16 @@ type FinalFocusFunction<Args extends unknown[]> = (
   ...args: Args
 ) => boolean | HTMLElement | null | void
 
-/** The popups of the UI kit that take the focus. */
-const popups =
-  '[data-slot="context-menu-content"], [data-slot="menubar-content"], [data-slot="dialog-content"]'
+// Two different context menus can close in the same frame. The popup
+// that received the last press owns focus, even after it unmounts.
+const popups = '[data-focus-owner]'
 
-/** The popup that received the last press, even after its children unmount. */
-let lastSlot: string | undefined
+let lastOwner: string | undefined
 
 if (typeof document !== 'undefined') {
   const record = (event: Event) => {
     if (event.isTrusted && event.target instanceof Element)
-      lastSlot = event.target.closest<HTMLElement>(popups)?.dataset.slot
+      lastOwner = event.target.closest<HTMLElement>(popups)?.dataset.focusOwner
   }
   document.addEventListener('pointerdown', record, true)
   document.addEventListener('keydown', record, true)
@@ -34,26 +33,26 @@ if (typeof document !== 'undefined') {
  * inside it. A focus that the app moves while the popup closes, such as to a
  * row in the place of a removed row, does not stop the focus of `finalFocus`.
  *
- * @param slot The `data-slot` of the popup.
+ * @param owner The unique ID of the popup.
  * @returns A function that leaves focus with the user or the next popup.
  *   A boolean or a ref is unchanged.
  */
 export function keepMovedFocus<Args extends unknown[], Other>(
   finalFocus: FinalFocusFunction<Args> | Other,
-  slot: string,
+  owner: string,
 ): FinalFocusFunction<Args> | Other {
   if (typeof finalFocus !== 'function') return finalFocus
   const target = finalFocus as FinalFocusFunction<Args>
   return (...args: Args) => {
     // A menu and its dialog can unmount in the same frame. Both see the
     // body until Base UI runs their focus jobs. Only the last popup owns it.
-    if (lastSlot && lastSlot !== slot) return false
+    if (lastOwner && lastOwner !== owner) return false
     const active = document.activeElement
     if (
       active instanceof HTMLElement &&
       active !== document.body &&
       active.isConnected &&
-      (active.closest(popups)?.hasAttribute('data-open') || lastSlot !== slot)
+      (active.closest(popups)?.hasAttribute('data-open') || lastOwner !== owner)
     )
       return false
     return target(...args)

@@ -1,6 +1,7 @@
 import { Menu as MenuPrimitive } from '@base-ui/react/menu'
 import { Menubar as MenubarPrimitive } from '@base-ui/react/menubar'
 import { cn } from 'cn'
+import { useId } from 'react'
 
 import { keepMovedFocus } from './final-focus'
 
@@ -37,6 +38,7 @@ function MenubarContent({
   finalFocus,
   ...props
 }: MenuPrimitive.Popup.Props) {
+  const owner = useId()
   return (
     <MenuPrimitive.Portal>
       <MenuPrimitive.Positioner
@@ -47,11 +49,12 @@ function MenubarContent({
       >
         <MenuPrimitive.Popup
           data-slot="menubar-content"
+          data-focus-owner={owner}
           className={cn(
             'z-50 max-h-(--available-height) min-w-56 origin-(--transform-origin) overflow-x-hidden overflow-y-auto rounded-md border border-border bg-popover p-1 text-ui text-popover-foreground shadow-overlay outline-none data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95 data-closed:animate-out data-closed:fade-out-0 data-closed:zoom-out-95',
             className,
           )}
-          finalFocus={keepMovedFocus(finalFocus, 'menubar-content')}
+          finalFocus={keepMovedFocus(finalFocus, owner)}
           {...props}
         />
       </MenuPrimitive.Positioner>
