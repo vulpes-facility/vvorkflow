@@ -96,6 +96,7 @@ Returning to the view or the window refreshes expired reports.\
 The user can refresh one report or all paths and reports at any time.
 
 - Codex reads [account limits](https://developers.openai.com/codex/app-server/) and optional lifetime tokens from a short-lived app server over standard input and output.\
+  The app server MUST run with plugins disabled so that a usage check cannot update a marketplace or replace a cached plugin.\
   A metered response supersedes the legacy single limit.\
   Other conversations use different servers, so this client cannot depend on their `account/rateLimits/updated` events.
 - Antigravity uses [`agy usage --json`](https://antigravity.google/docs/cli/commands/usage/).\
