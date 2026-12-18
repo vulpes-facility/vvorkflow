@@ -283,8 +283,43 @@ impl Terminal {
     }
 }
 
+// Both tests can start the runner's first Windows PowerShell at the same time.
+// Share that startup, including a failure, before either hook deadline starts.
+#[cfg(windows)]
+async fn start_powershell() {
+    use tokio::sync::OnceCell;
+
+    static START: OnceCell<std::io::Result<std::process::ExitStatus>> = OnceCell::const_new();
+    let started = std::time::Instant::now();
+    let status = START
+        .get_or_init(|| async {
+            tokio::time::timeout(
+                Duration::from_secs(60),
+                tokio::process::Command::new("powershell.exe")
+                    .args(["-NoProfile", "-NonInteractive", "-Command", "exit 0"])
+                    .stdin(Stdio::null())
+                    .kill_on_drop(true)
+                    .status(),
+            )
+            .await?
+        })
+        .await
+        .as_ref()
+        .expect("Windows PowerShell must start and exit within 60 seconds");
+    eprintln!(
+        "Waited {:?} for Windows PowerShell startup",
+        started.elapsed()
+    );
+    assert!(
+        status.success(),
+        "Windows PowerShell startup failed: {status}"
+    );
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn codex_plugin_uses_the_host_hook_command_and_only_joins_workspace_terminals() {
+    #[cfg(windows)]
+    start_powershell().await;
     let terminal = Terminal::new("codex-hooks", None).await;
     std::fs::write(
         terminal.endpoint.folder().join("mail-cli"),
@@ -1272,6 +1307,8 @@ async fn detached_hooks_find_only_the_terminal_of_a_claude_harness() {
     use base64::{Engine as _, engine::general_purpose::STANDARD};
     use vvorkflow_protocol::{SessionRef, WriteSession};
 
+    #[cfg(windows)]
+    start_powershell().await;
     let t = Terminal::new("hidden", None).await;
     let client = EngineClient::new(t.endpoint.clone(), || panic!("already running"));
     // A second live terminal in the same folder makes the folder ambiguous.
