@@ -94,7 +94,14 @@ The shell follows value 5 of the [core values](../core-values.md).
 3. The title bar and the top strip of the activity bar and the side bar drag the window (`data-tauri-drag-region`).
 4. When the side bar is closed on macOS, the window buttons reach into the title bar, so the title bar content starts after them.
 5. Actions open from context menus, as value 5 says.\
-   A menu shows only the actions that apply now, and hides the others.\
+   The desktop workbench MUST prevent the default browser menu in debug and release builds.\
+   A right click on an empty area of the tab strip, status bar, side bar, activity bar or Welcome tab MUST open no menu.\
+   Web pages in browser tabs and terminal sessions keep their own controls.\
+   A right click, Shift+F10 or the Menu key in a code editor MUST open Cut, Copy, Paste and Select all with the shortcuts of the platform.\
+   A text field MUST also show Undo and Redo.\
+   The edit menu MUST disable commands that cannot apply to the current selection, access or history.\
+   Escape MUST close the menu and return focus to the editor or field without closing its dialog.\
+   Other context menus show only the actions that apply now, and hide the others.\
    When an action opens a new tab, its content receives focus after the menu closes.\
    When an action takes away the element that opened the menu, the focus goes to the element that is active after it.\
    Otherwise the focus goes back to the element that had it before the menu opened.\

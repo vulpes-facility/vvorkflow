@@ -47,6 +47,7 @@ import {
   usePanelRef,
 } from '@/shared/ui'
 import { ActivityAction, ActivityBar } from './activity-bar/activity-bar'
+import { EditMenu } from './edit-menu'
 import { EditorArea } from './editor-area/editor-area'
 import {
   BrowserPanel,
@@ -1083,6 +1084,7 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
           <CloseGuardContext.Provider value={guard}>
             <TabActions.Provider value={tabActions}>
               <TooltipProvider delay={600}>
+                <EditMenu platform={platform} />
                 <div
                   inert={removing || installing}
                   onKeyDownCapture={(event) => {
