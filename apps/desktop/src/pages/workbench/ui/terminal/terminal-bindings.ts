@@ -40,6 +40,8 @@ function bindMouse(
     (event) => {
       event.preventDefault()
       event.stopPropagation()
+      // Some hosts request a menu before the release that opens a Linux link.
+      if (platform === 'linux' && event.ctrlKey && event.button === 0) return
       if (event.shiftKey || terminal.modes.mouseTrackingMode === 'none')
         menu(event)
     },

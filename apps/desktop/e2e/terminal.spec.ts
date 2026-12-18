@@ -111,8 +111,11 @@ for (const platform of ['macos', 'linux'] as const) {
       )
       return events
     })
-    const right = async (shift = false) => {
-      await screen.click({ button: 'right', modifiers: shift ? ['Shift'] : [] })
+    const right = async (modifier?: 'Shift' | 'Control') => {
+      await screen.click({
+        button: 'right',
+        modifiers: modifier ? [modifier] : [],
+      })
       expect(
         await requests.evaluate((events) =>
           events.splice(0).map((event) => event.defaultPrevented),
@@ -122,7 +125,9 @@ for (const platform of ['macos', 'linux'] as const) {
     await right()
     await expect(menu.getByRole('menuitem', { name: 'Copy' })).toBeDisabled()
     await dismiss()
-    await right(true)
+    await right('Shift')
+    await dismiss()
+    await right('Control')
     await dismiss()
     expect(await inputOf(page)).toEqual([])
     await page.evaluate(() => window.terminalOutput!('\x1b[?1000h\x1b[?1006h'))
@@ -132,7 +137,7 @@ for (const platform of ['macos', 'linux'] as const) {
     await expect.poll(sent).toMatch(/^ESC\[<2;(\d+);(\d+)MESC\[<2;\1;\2m$/)
     await expect(menu).toHaveCount(0)
     const report = await sent()
-    await right(true)
+    await right('Shift')
     await dismiss()
     for (const key of ['ContextMenu', 'Shift+F10']) {
       await page.keyboard.press(key)
