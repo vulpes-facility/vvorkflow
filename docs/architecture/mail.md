@@ -85,8 +85,9 @@ See the [README](../../README.md#install-the-workspace-mail-plugin) for installa
    If the batch still has items or a turn hook delivered the notice, the acknowledgment returns immediately.\
    The registration process MUST leave edited input and other submissions alone, even if they contain the same text.\
    It MUST NOT send queue contents to the engine or write them to a log.\
-   Older Codex versions without the experimental queue API use `codex queue`.\
-   They cannot withdraw pending notices.\
+   If the experimental queue API is unavailable, the helper uses `codex queue`.\
+   This fallback cannot withdraw pending notices.\
+   The app server for usage and queue requests and the `codex queue` fallback MUST use `--disable plugins` to keep the installed plugins and their caches unchanged.\
    The recipient reads at most eight messages at a time and explicitly acknowledges each handled ID.\
    The plugin MUST NOT type into the PTY or forward a message body as a user prompt.
 6. Antigravity uses one background `event wait` and starts another after it drains a batch.
