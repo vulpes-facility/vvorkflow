@@ -43,6 +43,7 @@ fn main() {
             "media_base",
             "read_document",
             "set_menus",
+            "read_terminal_selection",
             "ack",
             "startup_folders",
             "new_window",

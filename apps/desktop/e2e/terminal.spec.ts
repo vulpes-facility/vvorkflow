@@ -73,6 +73,129 @@ test('on Linux, the Ctrl keys, Tab, and F6 go to the program, and Ctrl+Shift+E l
   await expect(page.locator('[data-region="side-bar"] :focus')).toHaveCount(1)
 })
 
+async function interactiveTerminal(page: Page, platform: 'linux' | 'macos') {
+  await page.goto(
+    terminalStory(platform).replace('--terminal&', '--terminal-sizes&'),
+  )
+  const input = page.getByRole('textbox', { name: 'Terminal input' })
+  await input.focus()
+  await expect(page.locator('.xterm-accessibility-tree')).toContainText('A')
+  await page.evaluate(() => {
+    window.terminalInput = []
+  })
+  return input
+}
+
+test('Linux routes the two selections once and leaves an unbound Ctrl+Shift key to the shell', async ({
+  page,
+  browserName,
+}) => {
+  test.skip(browserName !== 'webkit', 'Linux uses WebKitGTK.')
+  await interactiveTerminal(page, 'linux')
+  await page.evaluate(() => {
+    Object.defineProperty(window, '__TAURI_INTERNALS__', {
+      value: {
+        invoke: async (command: string, { primary }: { primary: boolean }) => {
+          if (command !== 'read_terminal_selection') throw Error(command)
+          return primary ? 'primary' : 'clipboard'
+        },
+      },
+    })
+  })
+  const sent = async () => (await inputOf(page)).join('')
+  await page.keyboard.press('Control+c')
+  await page.keyboard.press('Control+v')
+  await page.keyboard.press('Control+Shift+j')
+  await page.keyboard.press('Control+Shift+Insert')
+  await page.keyboard.press('Shift+Insert')
+  const screen = page.locator('.xterm-screen')
+  await screen.click({ button: 'middle' })
+  await page.keyboard.press('Enter')
+  const before = '\x03\x16\nclipboardprimaryprimary\r'
+  await expect.poll(sent).toBe(before)
+  await page.evaluate(() =>
+    window.terminalOutput!('\x1b[?2004h\x1b[?1000h\x1b[?1006h'),
+  )
+  await screen.click({ button: 'middle' })
+  await expect
+    .poll(async () =>
+      (await sent()).slice(before.length).replaceAll('\x1b', 'ESC'),
+    )
+    .toMatch(/^ESC\[<1;\d+;\d+MESC\[<1;\d+;\d+m$/)
+  const mouse = await sent()
+  await screen.click({ button: 'middle', modifiers: ['Shift'] })
+  await expect.poll(sent).toBe(mouse + '\x1b[200~primary\x1b[201~')
+})
+
+test('a pending Linux selection paste waits for a new composition or its cancellation', async ({
+  page,
+  browserName,
+}) => {
+  test.skip(browserName !== 'webkit', 'Linux uses WebKitGTK.')
+  const input = await interactiveTerminal(page, 'linux')
+  await page.evaluate(() => {
+    Object.defineProperty(window, '__TAURI_INTERNALS__', {
+      value: {
+        invoke: () =>
+          new Promise<string>((resolve) => {
+            window.finishRead = resolve
+          }),
+      },
+    })
+  })
+  const sent = async () => (await inputOf(page)).join('')
+  let expected = ''
+  for (const cancel of [false, true]) {
+    await page.keyboard.insertText('한')
+    await expect(page.locator('.composition-view.active')).toContainText('한')
+    await page.keyboard.press('Shift+Insert')
+    expected += '한'
+    await expect.poll(sent).toBe(expected)
+    await page.keyboard.insertText('글')
+    await expect(page.locator('.composition-view.active')).toContainText('글')
+    await page.evaluate(() => window.finishRead('one\ntwo'))
+    expect(await sent()).toBe(expected)
+    if (cancel)
+      await input.evaluate((el) => {
+        const textarea = el as HTMLTextAreaElement
+        textarea.value = ''
+        textarea.dispatchEvent(
+          new InputEvent('input', {
+            inputType: 'deleteContentBackward',
+            bubbles: true,
+          }),
+        )
+      })
+    await page.keyboard.press('Enter')
+    expected += 'one\rtwo' + (cancel ? '' : '글') + '\r'
+    await expect.poll(sent).toBe(expected)
+  }
+})
+
+test('macOS pastes the selection with Shift+Command+V or the middle button', async ({
+  page,
+  browserName,
+}) => {
+  test.skip(browserName !== 'webkit', 'macOS uses WebKit.')
+  await interactiveTerminal(page, 'macos')
+  await page.evaluate(() => window.terminalOutput!('\x1b[2J\x1b[Hsample'))
+  const screen = page.locator('.xterm-screen')
+  const point = await screen.boundingBox()
+  if (!point) throw Error('The terminal has no screen.')
+  for (const action of ['key', 'middle']) {
+    await page.mouse.move(point.x + 1, point.y + 5)
+    await page.mouse.down()
+    await page.mouse.move(point.x + 90, point.y + 5, { steps: 6 })
+    await page.mouse.up()
+    if (action === 'key') await page.keyboard.press('Meta+Shift+v')
+    else await screen.click({ button: 'middle' })
+    await page.keyboard.press('Enter')
+    await expect
+      .poll(async () => (await inputOf(page)).join(''))
+      .toBe(action === 'key' ? 'sample\r' : 'sample\rsample\r')
+  }
+})
+
 test('the Explorer shortcut is available in the tooltip and palette without a status bar hint', async ({
   page,
 }) => {

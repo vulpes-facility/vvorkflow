@@ -86,6 +86,31 @@ describe('terminalKeyTarget', () => {
     ).toBe('terminal')
   })
 
+  it('reserves Terminal and GNOME Terminal keys before workbench commands', () => {
+    const cmd = { metaKey: true }
+    expect(terminalKeyTarget(key('c', cmd), 'macos')).toBe('copy')
+    expect(terminalKeyTarget(key('v', cmd), 'macos')).toBe('paste')
+    expect(
+      terminalKeyTarget(key('V', { ...cmd, shiftKey: true }), 'macos'),
+    ).toBe('selection')
+    const ctrl = { ctrlKey: true }
+    const both = { ...ctrl, shiftKey: true }
+    expect(terminalKeyTarget(key('C', both), 'linux')).toBe('copy')
+    expect(terminalKeyTarget(key('V', both), 'linux')).toBe('paste')
+    expect(terminalKeyTarget(key('Insert', ctrl), 'linux')).toBe('copy')
+    expect(terminalKeyTarget(key('Insert', both), 'linux')).toBe('clipboard')
+    expect(terminalKeyTarget(key('Insert', { shiftKey: true }), 'linux')).toBe(
+      'selection',
+    )
+    for (const platform of ['macos', 'linux'] as const) {
+      expect(terminalKeyTarget(key('c', ctrl), platform)).toBe('terminal')
+      expect(terminalKeyTarget(key('v', ctrl), platform)).toBe('terminal')
+      expect(
+        terminalKeyTarget(key('v', { ...ctrl, altKey: true }), platform),
+      ).toBe('terminal')
+    }
+  })
+
   it('keeps IME edits and layout characters out of shortcuts', () => {
     const paste = key('v', { ctrlKey: true, shiftKey: true })
     for (const platform of ['windows', 'macos', 'linux'] as const) {

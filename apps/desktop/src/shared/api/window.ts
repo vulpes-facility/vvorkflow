@@ -1,6 +1,11 @@
 import { invoke } from '@tauri-apps/api/core'
 import { getCurrentWindow } from '@tauri-apps/api/window'
 
+// Linux has two independent selections. The browser exposes only CLIPBOARD.
+export function readTerminalSelection(primary: boolean) {
+  return invoke<string>('read_terminal_selection', { primary })
+}
+
 /** The controls of the native window, for the custom title bar. */
 export interface WindowControls {
   newWindow: () => Promise<void>

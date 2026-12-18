@@ -1,4 +1,9 @@
-export { currentWindowControls, isTauri, type WindowControls } from './window'
+export {
+  currentWindowControls,
+  isTauri,
+  readTerminalSelection,
+  type WindowControls,
+} from './window'
 export {
   acknowledge,
   addEngine,

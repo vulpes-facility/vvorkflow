@@ -172,6 +172,34 @@ fn startup_folders(
     })
 }
 
+/// WebKitGTK pastes CLIPBOARD even for the middle button. Read the
+/// requested selection on the GTK thread and only for a workbench.
+#[cfg(target_os = "linux")]
+#[tauri::command]
+async fn read_terminal_selection(
+    webview: tauri::Webview,
+    views: State<'_, Workbenches>,
+    primary: bool,
+) -> Result<String, ()> {
+    if !views.contains(webview.label()) || !webview.window().is_focused().unwrap_or(false) {
+        return Err(());
+    }
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    webview
+        .run_on_main_thread(move || {
+            let selection = if primary {
+                gtk::gdk::SELECTION_PRIMARY
+            } else {
+                gtk::gdk::SELECTION_CLIPBOARD
+            };
+            gtk::Clipboard::get(&selection).request_text(move |_, text| {
+                let _ = tx.send(text.map(str::to_owned));
+            });
+        })
+        .map_err(|_| ())?;
+    rx.await.map_err(|_| ())?.ok_or(())
+}
+
 /// Builds the menu bar of macOS from the menus of the web UI
 /// (`docs/architecture.md`, "Menus"). Does nothing on Windows and Linux,
 /// whose title bar holds the menus.
@@ -599,6 +627,8 @@ pub fn run() {
             media_base,
             document::read_document,
             set_menus,
+            #[cfg(target_os = "linux")]
+            read_terminal_selection,
             open_link,
             external_entry::open_external_entry,
             external_terminals,

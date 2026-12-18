@@ -5567,6 +5567,7 @@ dependencies = [
  "dirs",
  "dunce",
  "getrandom 0.3.4",
+ "gtk",
  "keyring",
  "log",
  "reqwest",
