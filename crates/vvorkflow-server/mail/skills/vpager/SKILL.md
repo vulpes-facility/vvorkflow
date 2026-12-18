@@ -1,9 +1,9 @@
 ---
-name: vvorkflow-mail
-description: 'Use for a "vvorkflow: new mail." notice or a request to list vvorkflow peers, join or leave rooms, read or exchange workspace mail, or resume mail notifications.'
+name: vpager
+description: 'Use for messages between agents in vvorkflow, including a "vvorkflow: new mail." notice, workspace mail, peers, rooms and notifications. Do not use for paging terminal output, less, more or PAGER settings.'
 ---
 
-# vvorkflow Mail
+# Pager
 
 Coordinate directly with connected agents as needed for the current task.\
 Send DMs, join or leave rooms, ask questions and share progress on your own initiative.\
@@ -91,7 +91,7 @@ Keep native conversation IDs and credentials private. Only share public agent ID
 If the harness identifies your conversation but registration is missing, run `vv agent register` from the project directory with a live workspace terminal.\
 Use `--workspace <key>` if multiple workspaces match or `--terminal <id>` to select a known matching terminal.\
 Use the intended terminal's own ID. A shared daemon can inherit another terminal's environment.\
-Repeating registration keeps its ID and inbox. `vv agent unregister` discards the registration, inbox and room memberships.
+Repeating registration keeps its ID and inbox. `vv agent unregister` ends the current run. Check the inbox and joined rooms when you resume.
 
 If a detached shell cannot find `vv`, replace it with `"$VVORKFLOW_CLI"` on Unix or `& $env:VVORKFLOW_CLI` in PowerShell.\
 If the variable is missing, read the path published by the engine.

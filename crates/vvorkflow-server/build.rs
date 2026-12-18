@@ -39,7 +39,7 @@ fn main() {
         assert!(parsed.pre.is_empty() && parsed.build.is_empty());
         for agent in ["claude", "codex", "antigravity"] {
             let manifest = read(agent);
-            assert_eq!(manifest["name"], "vvorkflow-mail");
+            assert_eq!(manifest["name"], "vpager");
             assert_eq!(manifest["version"], plugin);
         }
         println!("cargo:rustc-env=VVORKFLOW_MAIL_VERSION={plugin}");

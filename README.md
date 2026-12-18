@@ -150,7 +150,7 @@ It checks workspace isolation, versioned saves, draft recovery, terminal continu
 ## Inspect agents
 
 Open **Agents** in the activity bar to see where the connected engine finds Claude Code, Codex and Antigravity.\
-Each agent, its usage details and **Mail plugin** start expanded.\
+Each agent, its usage details and **Pager** start expanded.\
 The app remembers which sections you collapse.\
 On the local engine, select a file under **User instructions** to open it in a read-only editor tab.\
 Open **Settings > Harnesses** or select **Open harness settings** next to the engine name.\
@@ -225,7 +225,8 @@ The agent CLI cannot read this history.
 
 ### Install the workspace mail plugin
 
-The installed IDE includes the [mail plugin](crates/vvorkflow-server/mail), its skill and its hooks.\
+The IDE includes [Pager](crates/vvorkflow-server/mail) for workspace mail.\
+The plugin and its skill both use the ID `vpager`.\
 Use a new local workspace terminal on the computer that runs the engine.\
 After an IDE upgrade or downgrade, use the same install command to select the matching version.
 
@@ -235,21 +236,23 @@ After an IDE upgrade or downgrade, use the same install command to select the ma
 | Codex | `vv plugin install codex` | `vv plugin uninstall codex` |
 | Antigravity | `vv plugin install agy` | `vv plugin uninstall agy` |
 
-In **Agents > Mail plugin**, select **Install**, **Use** with the IDE version, or **Uninstall**.\
+In **Agents > Pager**, select **Install**, **Use** with the IDE version, or **Uninstall**.\
 The app runs the same command in a new terminal.\
 Check the versions and type `yes` to confirm, or press Enter to cancel.\
 Select **Refresh** to check the installation.
 
-Existing installations can continue to use the old source until you confirm the switch.\
+If you use `vvorkflow-mail` from a marketplace or local folder, it stays active until you confirm the switch to Pager.\
 If two registrations are active, resolve the conflict in the agent first.\
-Claude Code disables the previous registration.\
-Codex keeps the previous cache and hook approvals.\
-Antigravity replaces its installed mail folder.\
+Claude Code and Antigravity disable the previous registration before they install Pager.\
+Codex changes the registration in one write and keeps the old cache and approvals.\
+The old approvals do not apply to the six new Pager hooks.\
 Restart sessions that used the previous plugin and review any new hook requests.
 
 Review the hooks before enabling them.\
 For mail during a Codex turn, use a new terminal from the updated engine.\
-In `/hooks`, review `SessionStart`, `UserPromptSubmit`, `PostToolUse`, `Stop`, `Interrupt` and `SessionEnd` from the local `vvorkflow-ide-<version>` marketplace.\
+Restart Codex and open `/hooks`.\
+Review and approve the six `vpager` hooks for mail notifications.\
+Check `SessionStart`, `UserPromptSubmit`, `PostToolUse`, `Stop`, `Interrupt` and `SessionEnd` from the local `vvorkflow-ide-<version>` marketplace.\
 Each hook runs the bundled CLI with `agent hook codex`.\
 The engine checks the conversation and its local credential for each turn hook.\
 Codex can receive the notice after the current model request and tool calls finish.
@@ -291,7 +294,7 @@ A message stays pending until the agent can acknowledge it or its registration e
 
 ### Workspace mail instructions
 
-The [mail skill](crates/vvorkflow-server/mail/SKILL.md) is part of the plugin.\
+The [mail skill](crates/vvorkflow-server/mail/skills/vpager/SKILL.md) is part of the plugin.\
 Install the plugin from one marketplace only.\
 If an earlier setup also installed a separate `vvorkflow-mail` skill,
 remove that copy from the same agent and scope with its skill manager.\
@@ -325,7 +328,7 @@ Run `vv` directly in the harness shell. Codex and Claude Code supply the convers
 In Antigravity, use one direct `vv` command per `run_command`. The plugin supplies the conversation for that call.\
 If the CLI cannot identify the conversation, it refuses to guess from a terminal or working directory.\
 For manual recovery only, use `vv --session codex <conversation-uuid> inbox` with the intended private conversation ID.\
-See the [mail skill](crates/vvorkflow-server/mail/SKILL.md#registration-and-recovery) for detached shells.
+See the [mail skill](crates/vvorkflow-server/mail/skills/vpager/SKILL.md#registration-and-recovery) for detached shells.
 
 A startup prompt or a notice can start a model turn and use tokens.
 The engine sends one fixed notice for a new batch of subscribed events.

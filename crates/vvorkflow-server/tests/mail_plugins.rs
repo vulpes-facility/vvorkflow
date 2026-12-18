@@ -385,7 +385,7 @@ async fn codex_plugin_uses_the_host_hook_command_and_only_joins_workspace_termin
     let notice = registered["hookSpecificOutput"]["additionalContext"]
         .as_str()
         .unwrap();
-    assert!(notice.contains("vvorkflow-mail"));
+    assert!(notice.contains("vpager"));
     assert!(notice.contains("before vv ack"));
     assert_eq!(registered, hook("SessionStart", true));
     let sender = Uuid::new_v4().to_string();
@@ -1499,7 +1499,7 @@ async fn short_commands_share_one_inbox_and_return_reusable_keys() {
 // verify that the workspace supplies the executable.
 fn agy_command(terminal: &Terminal, start: bool) -> Command {
     let config: Value = serde_json::from_str(include_str!("../mail/hooks.json")).unwrap();
-    let hooks = &config["vvorkflow-mail"];
+    let hooks = &config["vpager"];
     let handler = if start {
         &hooks["SessionStart"][0]
     } else {

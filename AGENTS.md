@@ -52,7 +52,7 @@ The desktop app has its design tokens, its window shell, the Welcome tab, the te
 - `apps/desktop/src/shared/api/worktrees.ts` - The watches of the worktrees on the connection of the app core, which watch each worktree before its first read and again after the connection ends.
 - `apps/desktop/src/shared/api/stream.ts` - The route of each message of the stream to the terminal sessions or to the watches of the worktrees.
 - `crates/vvorkflow-protocol/` - The protocol of the engine, as serde types, and its JSON Schema in `schema/`, the source of the TypeScript client.
-- `crates/vvorkflow-server/mail/SKILL.md` - The shared plugin instructions for workspace mail in Claude Code, Codex and Antigravity.
+- `crates/vvorkflow-server/mail/skills/vpager/SKILL.md` - The Pager instructions for workspace mail in Claude Code, Codex and Antigravity.
 - `crates/vvorkflow-server/src/agent_tools/bundle.rs` - The local installer of the mail plugin that ships with the IDE.
 - `crates/vvorkflow-server/src/agent_tools/plugin.rs` - The read-only inventory of mail plugin registrations and versions on this computer.
 - `crates/vvorkflow-server/` - The engine process, the app client and the primary engine that routes terminal requests to the earlier engines on the same computer.

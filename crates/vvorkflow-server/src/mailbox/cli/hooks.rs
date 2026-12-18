@@ -377,7 +377,7 @@ pub(super) async fn hook(name: &str, parent: Option<&str>) -> Result<(), String>
                 );
             } else {
                 let notice = format!(
-                    "Workspace mail ID {id}. Use the vvorkflow-mail skill and CLI for mail. Do not poll. Send replies before vv ack."
+                    "Workspace mail ID {id}. Use the installed workspace mail skill (vpager or legacy vvorkflow-mail) and CLI for mail. Do not poll. Send replies before vv ack."
                 );
                 println!(
                     "{}",

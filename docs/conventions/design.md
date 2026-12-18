@@ -172,9 +172,9 @@ Cancel and Escape MUST discard edits without changing the saved command.\
 Project files shows the selected worktree path and each file path relative to it.\
 The picker changes only the worktree shown in this view.\
 Open **User instructions** in read-only editor tabs and keep them separate from **Project files**.\
-Expand each agent, its usage details and **Mail plugin** by default.\
+Expand each agent, its usage details and **Pager** by default.\
 Remember the last state of each section.\
-Under **Mail plugin**, show one **Install** or **Uninstall** button per agent next to its status.\
+Under **Pager**, show one **Install** or **Uninstall** button per agent next to its status.\
 Opening the view and refreshing paths MUST NOT start a terminal or change a plugin.
 
 ## Mail
