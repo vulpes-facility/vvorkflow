@@ -212,6 +212,36 @@ describe('the session hub', () => {
     expect(resize).toHaveBeenCalledWith(info.id, 80, 24, pixels)
   })
 
+  it('assigns a reply to only one local sink and none for passive output', () => {
+    const { requests } = recorder()
+    const hub = new SessionHub(requests)
+    const session = hub.session(info)
+    const first = vi.fn()
+    const second = vi.fn()
+    const stop = session.subscribe({ ...terminal().sink, output: first })
+    session.subscribe({ ...terminal().sink, output: second })
+    const output = (passive: boolean) =>
+      hub.receive({
+        frame: {
+          kind: 'output',
+          session: info.id,
+          bytes: new Uint8Array(3),
+          passive,
+        },
+        size: 20,
+      })
+    output(false)
+    output(true)
+    stop()
+    output(false)
+    expect(first.mock.calls.map((call) => call[2])).toEqual([false, true])
+    expect(second.mock.calls.map((call) => call[2])).toEqual([
+      true,
+      true,
+      false,
+    ])
+  })
+
   it('acknowledges a frame when each terminal took it', () => {
     const { requests, acknowledged } = recorder()
     const hub = new SessionHub(requests)

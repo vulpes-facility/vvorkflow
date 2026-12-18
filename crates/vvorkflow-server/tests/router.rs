@@ -179,7 +179,7 @@ async fn the_sessions_of_an_earlier_engine_stay_until_they_end() {
 
     // The requests of that session go to its engine.
     router
-        .request(Request::AttachSession(session(&old)))
+        .request(Request::AttachSession(session(&old).into()))
         .await
         .unwrap();
     let screen = next_for(&mut stream, &old).await;
@@ -246,7 +246,7 @@ async fn only_the_last_background_end_retires_an_earlier_engine() {
         [first.as_str(), second.as_str()]
     );
     router
-        .request(Request::AttachSession(session(&second)))
+        .request(Request::AttachSession(session(&second).into()))
         .await
         .unwrap();
     assert_eq!(next_for(&mut stream, &second).await[0], 1);
@@ -316,7 +316,7 @@ async fn another_apps_new_session_survives_the_last_known_end() {
         .unwrap();
     ended(&mut stream, &first).await;
     router
-        .request(Request::AttachSession(session(&second)))
+        .request(Request::AttachSession(session(&second).into()))
         .await
         .unwrap();
     assert_eq!(next_for(&mut stream, &second).await[0], 1);

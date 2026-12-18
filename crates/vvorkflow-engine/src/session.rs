@@ -62,7 +62,11 @@ pub enum Delivery {
         bytes: Vec<u8>,
     },
     /// The next bytes of the program.
-    Output(Vec<u8>),
+    Output {
+        bytes: Vec<u8>,
+        /// Draw this output but leave the replies to another terminal.
+        passive: bool,
+    },
     /// The size changed: the output after it is for this size.
     Resized { columns: u16, rows: u16 },
     /// The session ended. Nothing of the session comes after it.
@@ -92,6 +96,7 @@ enum Subscription {
 
 struct Queue {
     subscription: Subscription,
+    accepts_passive: bool,
     client: ClientId,
     items: VecDeque<Delivery>,
     bytes: usize,
@@ -209,12 +214,19 @@ impl Session {
         if replies.is_empty() {
             state.shell_output = true;
         }
-        if !replies.is_empty()
-            && state
-                .clients
-                .iter()
-                .all(|q| q.subscription == Subscription::EndOnly)
-        {
+        // Decide once for this output, before the connections drain their
+        // queues. An old terminal always answers, so give it priority.
+        let responder = state
+            .clients
+            .iter()
+            .filter(|q| {
+                q.subscription != Subscription::EndOnly
+                    && !q.screen
+                    && q.bytes + bytes.len() <= OUTPUT_LIMIT
+            })
+            .min_by_key(|q| q.accepts_passive)
+            .map(|q| q.client);
+        if !replies.is_empty() && responder.is_none() {
             let mut queue = lock(&self.input.queue);
             if queue.0.len() + replies.len() <= INPUT_LIMIT {
                 queue.0.extend(replies);
@@ -231,7 +243,10 @@ impl Session {
                 queue.bytes = 0;
                 queue.screen = true;
             } else {
-                queue.items.push_back(Delivery::Output(bytes.to_vec()));
+                queue.items.push_back(Delivery::Output {
+                    bytes: bytes.to_vec(),
+                    passive: queue.accepts_passive && responder != Some(queue.client),
+                });
             }
             (queue.wake)();
         }
@@ -245,6 +260,16 @@ impl Session {
     /// messages allow it, such as after the answer of the attach. Each
     /// delivery after the screen calls `wake`.
     pub fn attach(&self, client: ClientId, wake: Waker) -> Result<Info, EngineError> {
+        self.attach_with_options(client, wake, false)
+    }
+
+    /// Only clients that opted in can receive output without a reply duty.
+    pub fn attach_with_options(
+        &self,
+        client: ClientId,
+        wake: Waker,
+        accepts_passive: bool,
+    ) -> Result<Info, EngineError> {
         {
             let mut state = lock(&self.state);
             if state.ended {
@@ -264,10 +289,12 @@ impl Session {
                     if queue.subscription == Subscription::EndOnly {
                         queue.subscription = Subscription::OutputAndEndWatch;
                     }
+                    queue.accepts_passive = accepts_passive;
                     queue.wake = wake;
                 }
                 None => state.clients.push(Queue {
                     subscription: Subscription::Output,
+                    accepts_passive,
                     client,
                     items: VecDeque::new(),
                     bytes: 0,
@@ -293,6 +320,7 @@ impl Session {
         } else {
             state.clients.push(Queue {
                 subscription: Subscription::EndOnly,
+                accepts_passive: false,
                 client,
                 items: VecDeque::new(),
                 bytes: 0,

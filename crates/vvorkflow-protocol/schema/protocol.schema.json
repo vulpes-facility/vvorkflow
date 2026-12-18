@@ -129,6 +129,25 @@
         "windows"
       ]
     },
+    "attach_session": {
+      "description": "A terminal that can render output without answering its queries.",
+      "type": "object",
+      "properties": {
+        "passiveOutput": {
+          "description": "Accept output frames of kind 2. Older engines ignore this field.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "session": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "session"
+      ]
+    },
     "attribution": {
       "type": "object",
       "properties": {
@@ -2213,11 +2232,17 @@
               "const": "session.attach"
             },
             "params": {
-              "description": "Names a terminal session.",
+              "description": "A terminal that can render output without answering its queries.",
               "type": "object",
               "properties": {
+                "passiveOutput": {
+                  "description": "Accept output frames of kind 2. Older engines ignore this field.",
+                  "type": [
+                    "boolean",
+                    "null"
+                  ]
+                },
                 "session": {
-                  "description": "The id of the session: 16 lowercase hexadecimal digits.",
                   "type": "string"
                 }
               },
@@ -3669,6 +3694,7 @@
     "agent_program",
     "terminal_profile",
     "session_ref",
+    "attach_session",
     "write_session",
     "resize_session",
     "session_info",

@@ -13,7 +13,7 @@ declare global {
     /** Each size that a terminal asked its session for, for the tests. */
     sizeRequests?: [number, number, { width: number; height: number }?][]
     beforeTerminalWrite?: () => Promise<void>
-    terminalOutput?: (data: string) => Promise<void>
+    terminalOutput?: (data: string, passive?: boolean) => Promise<void>
   }
 }
 
@@ -149,8 +149,10 @@ export const lateSizeTerminal: TerminalSession = (() => {
     subscribe(next) {
       const stop = session.subscribe(next)
       sink = next
-      window.terminalOutput = (data) =>
-        new Promise((done) => next.output(new TextEncoder().encode(data), done))
+      window.terminalOutput = (data, passive) =>
+        new Promise((done) =>
+          next.output(new TextEncoder().encode(data), done, passive),
+        )
       return () => {
         stop()
         sink = undefined

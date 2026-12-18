@@ -23,8 +23,12 @@ export interface TerminalSink {
     bytes: Uint8Array,
     done: () => void,
   ) => void
-  /** Writes the next output of the program. */
-  output: (data: Uint8Array | string, done: () => void) => void
+  /** Draw passive output without answering queries from the program. */
+  output: (
+    data: Uint8Array | string,
+    done: () => void,
+    passive?: boolean,
+  ) => void
   /** The size of the session changed: the output after it is for this size. */
   resize: (columns: number, rows: number) => void
   /** Input is paused until the user acknowledges the loss. */
@@ -208,7 +212,7 @@ export class SessionHub {
       for (const sink of sinks) {
         if (frame.kind === 'screen')
           sink.screen(frame.columns, frame.rows, frame.bytes, done)
-        else sink.output(frame.bytes, done)
+        else sink.output(frame.bytes, done, frame.passive || sink !== sinks[0])
       }
       return
     }
