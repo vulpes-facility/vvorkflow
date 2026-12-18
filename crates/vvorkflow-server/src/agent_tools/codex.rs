@@ -126,7 +126,7 @@ mod tests {
     }
 
     #[tokio::test]
-    #[ignore = "requires Codex CLI on PATH"]
+    #[ignore = "requires an installed Codex CLI"]
     async fn installed_codex_skips_plugin_hooks_only_in_background_helpers() {
         use std::fs;
         let home = tempfile::tempdir().unwrap();
@@ -141,18 +141,22 @@ mod tests {
         let path = home.path().join("config.toml");
         let config = "[plugins.\"sample@local\"]\nenabled = true\n";
         fs::write(&path, config).unwrap();
-        let program = Path::new("codex");
+        // Resolve Codex like the engine, so that a Windows .cmd shim is covered.
+        let program = crate::agent_tools::program("codex")
+            .expect("Codex CLI not found on PATH or in the standard install folders");
         for guarded in [false, true, false] {
             let mut cmd = if guarded {
-                command(program, "app-server")
+                command(&program, "app-server")
             } else {
-                let mut cmd = super::super::background(program);
+                let mut cmd = super::super::background(&program);
                 cmd.arg("app-server");
                 cmd
             };
+            // Windows uses USERPROFILE, not HOME, as the profile folder.
             cmd.current_dir(home.path())
                 .env("CODEX_HOME", home.path())
-                .env("HOME", home.path());
+                .env("HOME", home.path())
+                .env("USERPROFILE", home.path());
             let mut server = timeout(Duration::from_secs(10), Server::start(cmd, true))
                 .await
                 .unwrap()
