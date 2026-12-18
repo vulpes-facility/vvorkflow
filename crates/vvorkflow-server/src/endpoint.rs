@@ -662,6 +662,7 @@ mod tests {
     use std::path::PathBuf;
 
     use super::unix_folder;
+    use crate::PROFILE_DIR;
 
     #[test]
     fn the_folder_of_a_user_keeps_the_socket_path_short() {
@@ -671,19 +672,19 @@ mod tests {
         let socket = "engine-0.3.0.sock";
         assert_eq!(
             unix_folder(run.clone(), tmp.clone(), 1000, socket),
-            PathBuf::from("/run/user/1000/vvorkflow")
+            PathBuf::from("/run/user/1000").join(PROFILE_DIR)
         );
         assert_eq!(
             unix_folder(Some("relative".into()), tmp.clone(), 1000, socket),
-            PathBuf::from("/var/tmp/vvorkflow-1000")
+            PathBuf::from("/var/tmp").join(format!("{PROFILE_DIR}-1000"))
         );
         assert_eq!(
             unix_folder(Some(long.clone()), tmp, 1000, socket),
-            PathBuf::from("/var/tmp/vvorkflow-1000")
+            PathBuf::from("/var/tmp").join(format!("{PROFILE_DIR}-1000"))
         );
         assert_eq!(
             unix_folder(None, long, 1000, socket),
-            PathBuf::from("/tmp/vvorkflow-1000")
+            PathBuf::from("/tmp").join(format!("{PROFILE_DIR}-1000"))
         );
     }
 
@@ -717,7 +718,7 @@ mod tests {
         let tmp = PathBuf::from("/var/tmp");
         assert_eq!(
             unix_folder(Some(link), tmp, 1000, "engine-0.3.0.sock"),
-            PathBuf::from("/var/tmp/vvorkflow-1000")
+            PathBuf::from("/var/tmp").join(format!("{PROFILE_DIR}-1000"))
         );
     }
 }
