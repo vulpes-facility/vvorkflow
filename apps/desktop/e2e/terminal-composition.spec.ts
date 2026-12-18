@@ -96,6 +96,84 @@ test('a burst of WebKit edits reaches the program in order before each key', asy
   }
 })
 
+// The browser turns the IME off for a key while the page reports a focus that
+// is not editable, and a busy page gets such a key later. CDP queues the press
+// and the IME edits in order, as a busy renderer gets them. A tab that keeps
+// the focus loses the edits.
+for (const opened of [true, false])
+  test(`a press on a terminal tab gives its terminal the keys that follow (open ${opened})`, async ({
+    page,
+    browserName,
+  }) => {
+    test.skip(browserName !== 'chromium', 'CDP requires Chromium.')
+    await page.goto(
+      '/iframe.html?id=screens-workbench--terminal&viewMode=story&globals=a11y.manual:!true&args=platform:windows',
+    )
+    const shell = page.getByRole('tab', { name: /^zsh feat\/terminal-tabs/ })
+    const agent = page.getByRole('tab', { name: /^codex feat\/explorer/ })
+    if (opened) {
+      // Show the agent once, so that its terminal stays open while hidden.
+      await agent.click()
+      await expect(
+        page.locator('.xterm-screen').filter({ visible: true }),
+      ).toHaveCount(1)
+      await shell.click()
+    }
+    const input = page
+      .getByRole('textbox', { name: 'Terminal input' })
+      .filter({ visible: true })
+    await input.focus()
+    await page.evaluate(() => {
+      window.terminalInput = []
+    })
+    const client = await page.context().newCDPSession(page)
+    const box = (await agent.boundingBox())!
+    const x = box.x + box.width / 2
+    const y = box.y + box.height / 2
+    const mouse = (type: 'mousePressed' | 'mouseReleased') =>
+      client.send('Input.dispatchMouseEvent', {
+        type,
+        x,
+        y,
+        button: 'left',
+        clickCount: 1,
+      })
+    const compose = (text: string) =>
+      client.send('Input.imeSetComposition', {
+        text,
+        selectionStart: text.length,
+        selectionEnd: text.length,
+      })
+    const commit = (text: string) => client.send('Input.insertText', { text })
+    const key = (type: 'keyDown' | 'keyUp') =>
+      client.send('Input.dispatchKeyEvent', {
+        type,
+        key: 'Enter',
+        code: 'Enter',
+        windowsVirtualKeyCode: 13,
+        ...(type === 'keyDown' ? { text: '\r' } : {}),
+      })
+    await Promise.all([
+      mouse('mousePressed'),
+      mouse('mouseReleased'),
+      compose('ㅎ'),
+      compose('하'),
+      compose('한'),
+      commit('한'),
+      compose('ㄱ'),
+      compose('그'),
+      compose('글'),
+      commit('글'),
+      key('keyDown'),
+      key('keyUp'),
+    ])
+    await expect(agent).toHaveAttribute('aria-selected', 'true')
+    await expect(input).toBeFocused()
+    await expect
+      .poll(() => page.evaluate(() => (window.terminalInput ?? []).join('')))
+      .toBe('한글\r')
+  })
+
 test('the IME follows the cursor when a program redraws its prompt', async ({
   page,
   browserName,

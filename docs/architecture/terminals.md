@@ -86,6 +86,24 @@ Keep pending reads and subsequent input in order while focus stays in the termin
 Cancel the queue on a read error, a move of focus outside both, a window blur, disposal or more than 1 MiB of waiting data.\
 The keyboard shortcuts and the middle button follow the [rules of each system](../conventions/design.md).
 
+### Keyboard focus and the IME
+
+1. A primary pointer press on a terminal tab gives the keyboard focus to the terminal input of that tab in the same event, as a click on a tab does in Windows Terminal.\
+   The tab does not keep the focus.\
+   The keyboard navigation of the tabs, Shift for a floating group, the close icon and the tab menu do not change.
+2. A terminal that the user shows MUST have its input before the next key.\
+   When its font is loaded, the terminal opens in the task that shows its host, and does not wait for the next frame.
+3. The reason is the IME model of Chromium in WebView2.\
+   For each key, the browser uses the focus that the page reported last.\
+   While an element that is not editable has the focus, such as a tab, the Explorer or the body, the IME is off: Chromium focuses a disabled TSF document.\
+   A busy page gets the key later and gives it to the element that has the focus then.\
+   Thus a key that the user types after a press on a terminal can go to the terminal without the IME, as a Latin letter: with the Korean IME, "그래" becomes "rmfo".\
+   An IME edit that the page gets while an element that is not editable has the focus is lost.\
+   So the focus MUST go from one terminal input to the next directly, and MUST NOT stay on an element that is not editable between them.
+4. While the terminal input has the focus, a busy page gets the keys and the IME edits in their order, and the terminal sends each syllable once ([Design](../conventions/design.md)).
+5. Known limit: the page cannot change the IME decision for a key that comes before the page handles a press.\
+   If an element that is not editable, such as a row of the Explorer, has the focus, and the user presses a terminal and types while the page is busy, these keys skip the IME.
+
 ### Inline images
 
 On macOS and Windows, the terminal loads the xterm.js WebGL add-on after it opens.\

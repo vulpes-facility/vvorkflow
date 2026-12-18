@@ -35,6 +35,7 @@ import type { EditorSnapshot, ViewerSnapshot } from '../../model/workspace-tabs'
 import { isDocument } from '../../model/documents'
 import { isMarkdown, TabActions } from '../../model/tab-actions'
 import type { Reveal } from '../editor/reveal'
+import { focusTerminalOnPress } from './focus-tab'
 
 /** The parameters of an editor panel that its tab reads. */
 export interface EditorTabParams {
@@ -85,6 +86,17 @@ export function EditorTab({
     if (unsaved) tab?.setAttribute('aria-description', 'Unsaved changes')
     else tab?.removeAttribute('aria-description')
   }, [unsaved])
+  useEffect(() => {
+    const tab = trigger.current?.closest<HTMLElement>('[role="tab"]')
+    if (params.kind !== 'terminal' || !tab) return
+    const bindings = new AbortController()
+    focusTerminalOnPress(
+      tab,
+      () => containerApi.getPanel(api.id),
+      bindings.signal,
+    )
+    return () => bindings.abort()
+  }, [api, containerApi, params.kind])
   const [title, setTitle] = useState(api.title ?? '')
   useEffect(() => {
     const subscription = api.onDidTitleChange((event) => setTitle(event.title))

@@ -273,6 +273,7 @@ An agent runs its real TUI in it (value 3).
    The status bar MUST NOT repeat this shortcut when the terminal has focus.
 5. The cursor does not blink (SC 2.2.2).
 6. The input of the terminal is invisible and takes the keys and the IME.\
+   A pointer press on a terminal tab gives the focus to this input in the same event ([Keyboard focus and the IME](../architecture/terminals.md#keyboard-focus-and-the-ime)).\
    Before the first focus and each time focus returns, place the input at the visible cursor.\
    Keep the current composition and scroll position when focus returns.\
    The screen capture leaves it out of the target size check, because the pointer target is the whole terminal.
