@@ -11,7 +11,7 @@ declare global {
 
 // The keyboard behavior of a terminal tab, and the F6 way between the regions.
 // The program gets each key that a terminal emulator gives to a program.
-const terminalStory = (platform: 'macos' | 'linux') =>
+const terminalStory = (platform: 'macos' | 'linux' | 'windows') =>
   `/iframe.html?id=screens-workbench--terminal&viewMode=story&globals=a11y.manual:!true&args=platform:${platform}`
 
 async function openTerminal(
@@ -73,7 +73,10 @@ test('on Linux, the Ctrl keys, Tab, and F6 go to the program, and Ctrl+Shift+E l
   await expect(page.locator('[data-region="side-bar"] :focus')).toHaveCount(1)
 })
 
-async function interactiveTerminal(page: Page, platform: 'linux' | 'macos') {
+async function interactiveTerminal(
+  page: Page,
+  platform: 'linux' | 'macos' | 'windows',
+) {
   await page.goto(
     terminalStory(platform).replace('--terminal&', '--terminal-sizes&'),
   )
@@ -86,11 +89,17 @@ async function interactiveTerminal(page: Page, platform: 'linux' | 'macos') {
   return input
 }
 
-for (const platform of ['macos', 'linux'] as const) {
+for (const platform of ['macos', 'linux', 'windows'] as const) {
   test(`${platform} keeps the browser menu out of the terminal and reports right clicks once`, async ({
     page,
   }) => {
-    await interactiveTerminal(page, platform)
+    const input = await interactiveTerminal(page, platform)
+    const menu = page.getByRole('menu')
+    const dismiss = async () => {
+      await expect(menu).toBeFocused()
+      await page.keyboard.press('Escape')
+      await expect(input).toBeFocused()
+    }
     const screen = page.locator('.xterm-screen')
     const requests = await page.evaluateHandle(() => {
       const events: MouseEvent[] = []
@@ -98,15 +107,21 @@ for (const platform of ['macos', 'linux'] as const) {
       document.addEventListener(
         'contextmenu',
         (event) => {
-          if (event.target instanceof Element && event.target.closest('.xterm'))
+          if (
+            event.target instanceof Element &&
+            event.target.closest('.xterm, [role="menu"]')
+          )
             events.push(event)
         },
         true,
       )
       return events
     })
-    const right = async (shift = false) => {
-      await screen.click({ button: 'right', modifiers: shift ? ['Shift'] : [] })
+    const right = async (modifier?: 'Shift' | 'Control') => {
+      await screen.click({
+        button: 'right',
+        modifiers: modifier ? [modifier] : [],
+      })
       expect(
         await requests.evaluate((events) =>
           events.splice(0).map((event) => event.defaultPrevented),
@@ -114,15 +129,101 @@ for (const platform of ['macos', 'linux'] as const) {
       ).toEqual([true])
     }
     await right()
-    await right(true)
+    await expect(menu.getByRole('menuitem', { name: 'Copy' })).toBeDisabled()
+    await dismiss()
+    await right('Shift')
+    await dismiss()
+    await right('Control')
+    await dismiss()
     expect(await inputOf(page)).toEqual([])
     await page.evaluate(() => window.terminalOutput!('\x1b[?1000h\x1b[?1006h'))
     await right()
     const sent = () =>
       inputOf(page).then((data) => data.join('').replaceAll('\x1b', 'ESC'))
     await expect.poll(sent).toMatch(/^ESC\[<2;(\d+);(\d+)MESC\[<2;\1;\2m$/)
-    // xterm uses the host OS for Shift, independently of the story platform.
-    await right(true)
+    await expect(menu).toHaveCount(0)
+    const report = await sent()
+    await right('Shift')
+    await dismiss()
+    for (const key of ['ContextMenu', 'Shift+F10']) {
+      await page.keyboard.press(key)
+      await dismiss()
+    }
+    // On Windows, Menu keyup can target the popup that opened on keydown.
+    expect(
+      await requests.evaluate((events) =>
+        events.every((event) => event.defaultPrevented),
+      ),
+    ).toBe(true)
+    expect(await sent()).toBe(report)
+  })
+
+  test(`${platform} terminal menu copies the selection and orders a delayed paste before Enter`, async ({
+    page,
+  }) => {
+    const input = await interactiveTerminal(page, platform)
+    const clipboard = await page.evaluateHandle(() => {
+      const writes: string[] = []
+      const read = () =>
+        new Promise<string>((resolve) => {
+          window.finishRead = resolve
+        })
+      Object.defineProperty(navigator, 'clipboard', {
+        value: {
+          writeText: async (text: string) => {
+            writes.push(text)
+          },
+          readText: read,
+        },
+      })
+      Object.defineProperty(window, '__TAURI_INTERNALS__', {
+        value: {
+          invoke: (command: string, { primary }: { primary: boolean }) => {
+            if (command !== 'read_terminal_selection' || primary)
+              throw Error(command)
+            return read()
+          },
+        },
+      })
+      return writes
+    })
+    await page.evaluate(() =>
+      window.terminalOutput!('\x1b[2J\x1b[Hsample\r\nsecond\x1b[?2004h'),
+    )
+    const screen = page.locator('.xterm-screen')
+    const point = await screen.boundingBox()
+    if (!point) throw Error('The terminal has no screen.')
+    await page.mouse.move(point.x + 1, point.y + 5)
+    await page.mouse.down()
+    await page.mouse.move(point.x + 90, point.y + 5, { steps: 6 })
+    await page.mouse.up()
+    await screen.click({ button: 'right' })
+    const menu = page.getByRole('menu')
+    await menu.getByRole('menuitem', { name: 'Copy' }).click()
+    await expect(input).toBeFocused()
+    expect(await clipboard.jsonValue()).toEqual(['sample'])
+    await page.keyboard.press('Shift+F10')
+    await expect(menu).toBeFocused()
+    await page.keyboard.press('End')
+    await expect(
+      menu.getByRole('menuitem', { name: 'Select all' }),
+    ).toBeFocused()
+    await page.keyboard.press('Enter')
+    await expect(input).toBeFocused()
+    // WebGL draws the selection on the canvas. Read what Copy sends.
+    await page.keyboard.press('ContextMenu')
+    await menu.getByRole('menuitem', { name: 'Copy' }).click()
+    await expect(input).toBeFocused()
+    expect((await clipboard.jsonValue())[1]).toMatch(/^sample\r?\nsecond/)
+    await page.keyboard.press('ContextMenu')
+    await menu.getByRole('menuitem', { name: 'Paste' }).click()
+    await expect(input).toBeFocused()
+    await page.keyboard.press('Enter')
+    expect(await inputOf(page)).toEqual([])
+    await page.evaluate(() => window.finishRead('one\ntwo'))
+    await expect
+      .poll(async () => (await inputOf(page)).join(''))
+      .toBe('\x1b[200~one\rtwo\x1b[201~\r')
   })
 }
 

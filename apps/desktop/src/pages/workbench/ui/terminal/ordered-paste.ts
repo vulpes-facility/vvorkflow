@@ -16,11 +16,32 @@ export function orderedPaste(
   let pasting = false
   let waitingBytes = 0
   const encoder = new TextEncoder()
-  const cancel = () => {
+  // The terminal and its own menu share pending clipboard reads.
+  // A second Paste may start before the first read finishes.
+  let menu: HTMLElement | null = null
+  const input = terminal.textarea!
+  function focusMenu(element: HTMLDivElement | null) {
+    menu = element
+    element?.focus({ preventScroll: true })
+  }
+  const inMenu = (target: EventTarget | null) =>
+    target instanceof Node && menu?.contains(target)
+  function cancel() {
     waitingBytes = 0
     queue.length = 0
+    document.removeEventListener('focusin', followFocus)
   }
-  terminal.textarea!.addEventListener('blur', cancel, { signal })
+  function followFocus(event: FocusEvent) {
+    if (event.target === input) queueMicrotask(drain)
+    else if (!inMenu(event.target)) cancel()
+  }
+  input.addEventListener(
+    'blur',
+    (event) => {
+      if (!inMenu(event.relatedTarget)) cancel()
+    },
+    { signal },
+  )
   window.addEventListener('blur', cancel, { signal })
   signal.addEventListener('abort', cancel, { once: true })
 
@@ -36,6 +57,7 @@ export function orderedPaste(
   const composing = () =>
     terminal.element?.querySelector('.composition-view.active')
   function drain() {
+    if (inMenu(document.activeElement)) return
     if (
       document.activeElement !== terminal.textarea ||
       terminal.options.disableStdin
@@ -62,6 +84,7 @@ export function orderedPaste(
       count++
     }
     queue.splice(0, count)
+    if (!queue.length) document.removeEventListener('focusin', followFocus)
   }
 
   const write: Send = (data, binary) => {
@@ -82,6 +105,7 @@ export function orderedPaste(
     terminal.focus()
     commit()
     const item: Read = { bytes: 0 }
+    if (!queue.length) document.addEventListener('focusin', followFocus)
     queue.push(item)
     void read()
       .then((text) => {
@@ -97,5 +121,5 @@ export function orderedPaste(
         if (queue.includes(item)) cancel()
       })
   }
-  return { paste, write }
+  return { paste, write, focusMenu }
 }

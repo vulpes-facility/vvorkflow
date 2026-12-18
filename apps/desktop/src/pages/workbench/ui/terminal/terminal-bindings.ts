@@ -1,36 +1,49 @@
 import type { Terminal } from '@xterm/xterm'
 import { readTerminalSelection } from '@/shared/api'
 import type { Platform } from '@/shared/lib'
+import { localKey } from '../../model/command-input'
 import { controlLetter, terminalKeyTarget } from '../../model/terminal-keys'
 import { orderedPaste, type Send } from './ordered-paste'
 
-function copy(terminal: Terminal, clear: boolean, singleLine = false) {
+function copy(terminal: Terminal, clear: boolean) {
   const text = terminal.getSelection()
   if (!text) return
   void navigator.clipboard
-    ?.writeText(singleLine ? text.replace(/\r?\n/g, '') : text)
+    ?.writeText(text)
     .then(() => {
       if (clear && terminal.getSelection() === text) terminal.clearSelection()
     })
     .catch(() => {})
 }
 
+export interface TerminalMenuRequest extends Point {
+  target: HTMLTextAreaElement
+  focusMenu: (element: HTMLDivElement | null) => void
+  copy?: () => void
+  paste?: () => void
+  selectAll: () => void
+}
+
+type Point = Pick<MouseEvent, 'clientX' | 'clientY'>
+
 function bindMouse(
   platform: Platform,
   terminal: Terminal,
   signal: AbortSignal,
-  paste: ReturnType<typeof orderedPaste>['paste'],
   pasteSelection: () => void,
+  menu: (point: Point) => void,
 ) {
   const host = terminal.element!
   const options = { capture: true, signal }
   host.addEventListener(
     'contextmenu',
     (event) => {
-      // Keyboard requests can have no mouse button. Leave the press
-      // and release events to xterm and the clipboard handlers below.
       event.preventDefault()
       event.stopPropagation()
+      // Some hosts request a menu before the release that opens a link.
+      if (platform !== 'macos' && event.ctrlKey && event.button === 0) return
+      if (event.shiftKey || terminal.modes.mouseTrackingMode === 'none')
+        menu(event)
     },
     options,
   )
@@ -47,27 +60,35 @@ function bindMouse(
   host.addEventListener(
     'mousedown',
     (event) => {
-      const windows = platform === 'windows'
-      if (event.button !== (windows ? 2 : 1)) return
       if (!event.shiftKey && terminal.modes.mouseTrackingMode !== 'none') return
+      // Reserve right presses for the menu, including Shift in mouse mode.
+      // Windows leaves the middle button to the terminal.
+      const middle = event.button === 1 && platform !== 'windows'
+      if (event.button !== 2 && !middle) return
       event.preventDefault()
       event.stopPropagation()
-      if (!windows) pasteSelection()
-      else if (terminal.hasSelection()) copy(terminal, true, event.shiftKey)
-      else if (navigator.clipboard) paste(() => navigator.clipboard.readText())
+      if (middle) pasteSelection()
     },
     options,
   )
 }
 
-function bind(platform: Platform) {
+export function terminalBindings(
+  platform: Platform,
+  show: (request: TerminalMenuRequest) => void,
+) {
   return (
     terminal: Terminal,
     signal: AbortSignal,
     send: Send,
     commit: () => void,
   ) => {
-    const { paste, write } = orderedPaste(terminal, signal, send, commit)
+    const { paste, write, focusMenu } = orderedPaste(
+      terminal,
+      signal,
+      send,
+      commit,
+    )
     function pasteSelection() {
       if (platform === 'linux') {
         paste(() => readTerminalSelection(true))
@@ -76,9 +97,51 @@ function bind(platform: Platform) {
         if (text) paste(async () => text)
       }
     }
-    bindMouse(platform, terminal, signal, paste, pasteSelection)
+    function menu(point: Point) {
+      const read =
+        platform === 'linux'
+          ? () => readTerminalSelection(false)
+          : () => navigator.clipboard.readText()
+      // Let the menu finish its click before paste takes focus. Keep the
+      // clipboard read in the user gesture and on this terminal only.
+      const run = (action: () => void) => () =>
+        queueMicrotask(() => {
+          if (!signal.aborted && terminal.textarea?.getClientRects().length)
+            action()
+        })
+      show({
+        clientX: point.clientX,
+        clientY: point.clientY,
+        target: terminal.textarea!,
+        focusMenu,
+        copy: terminal.hasSelection()
+          ? run(() => copy(terminal, false))
+          : undefined,
+        paste:
+          terminal.options.disableStdin ||
+          (platform !== 'linux' && !navigator.clipboard)
+            ? undefined
+            : run(() => {
+                // On Windows, Enter copies a selection instead of submitting.
+                if (platform === 'windows') terminal.clearSelection()
+                paste(read)
+              }),
+        selectAll: run(() => terminal.selectAll()),
+      })
+    }
+    bindMouse(platform, terminal, signal, pasteSelection, menu)
     terminal.attachCustomKeyEventHandler((event) => {
       if (event.type !== 'keydown') return true
+      if (
+        (event.key === 'ContextMenu' || event.key === 'F10') &&
+        localKey(event, event.key === 'F10')
+      ) {
+        event.preventDefault()
+        event.stopPropagation()
+        const box = terminal.textarea!.getBoundingClientRect()
+        menu({ clientX: box.left, clientY: box.bottom })
+        return false
+      }
       const target = terminalKeyTarget(event, platform)
       // Preserve xterm's handling of the IME process key.
       if (target === 'ime') return event.keyCode === 229
@@ -126,10 +189,4 @@ function bind(platform: Platform) {
     })
     return write
   }
-}
-
-export const terminalBindings = {
-  windows: bind('windows'),
-  macos: bind('macos'),
-  linux: bind('linux'),
 }

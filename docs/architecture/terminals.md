@@ -71,6 +71,21 @@ An external terminal MUST open in the selected folder, including a subfolder wit
    When the engine has no profile of that name, a new terminal starts the default profile.\
    With more than one profile, the command palette also has New terminal with each profile.
 
+### Desktop terminal menu
+
+On Windows, macOS and Linux, a right click, Shift+right click, Shift+F10 and the Menu key open the same terminal menu.\
+If the program requests mouse reports, a plain right click MUST send the press and release to the program and MUST NOT open a menu.\
+Shift+right click MUST open the menu without sending the press or the release.\
+The browser menu MUST stay closed.
+
+Opening the menu does not change the clipboard.\
+Copy is available only with a selection. Paste requires enabled input. Select all selects the terminal buffer.\
+Paste reads the clipboard (CLIPBOARD on Linux) and commits the current IME edit before it sends the text.\
+On Windows, Paste clears the terminal selection so that the next Enter goes to the program.\
+Keep pending reads and subsequent input in order while focus stays in the terminal or its menu.\
+Cancel the queue on a read error, a move of focus outside both, a window blur, disposal or more than 1 MiB of waiting data.\
+The keyboard shortcuts and the middle button follow the [rules of each system](../conventions/design.md).
+
 ### Inline images
 
 On macOS and Windows, the terminal loads the xterm.js WebGL add-on after it opens.\

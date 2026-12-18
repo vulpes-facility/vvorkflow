@@ -247,7 +247,7 @@ An agent runs its real TUI in it (value 3).
      Ctrl+C, Ctrl+Shift+C, Ctrl+Insert and Enter copy selected text and clear the selection.\
      Without a selection, Ctrl+C interrupts the program and Enter goes to the program.\
      Ctrl+V, Ctrl+Shift+V and Shift+Insert let the WebView paste once through xterm.js.\
-     A right click copies a selection or pastes when there is no selection. A middle click does not paste.\
+     A middle click does not paste.\
      Send clipboard reads and subsequent input in user order. Keep at most 1 MiB of data behind a pending read.\
      If a read fails, the terminal loses focus or the limit is exceeded, discard pending reads and input, including Enter.\
      If the program requests mouse events, give it the mouse unless the user holds Shift.\
@@ -259,7 +259,12 @@ An agent runs its real TUI in it (value 3).
      Shift+Insert and the middle button paste PRIMARY. Only a focused workbench can request either selection from GTK.\
      Other registered Ctrl+Shift letters go to the workbench. Send the remaining Ctrl keys to the program.
    - The terminal MUST prevent the default browser menu for both pointer and keyboard requests.\
-     This MUST preserve the mouse reports that xterm.js sends to the program.
+     A right click MUST send the press and release to a program that requests mouse reports unless the user holds Shift.
+   - On all desktop systems, a right click that does not go to the program, Shift+right click, the Menu key and Shift+F10 MUST open the terminal menu.\
+     Show Copy, Paste and Select all. Disable Copy without a selection and Paste when input is disabled.\
+     Opening the menu MUST NOT copy or paste. Escape MUST return focus to the terminal.\
+     Paste MUST use the clipboard and keep the order of subsequent input.\
+     The menu belongs to the terminal for pending reads. Cancel the queue when focus leaves both.
    - On macOS and Linux, a program that requests mouse reports gets the middle button unless Shift is down.\
      Keep the order of reads and later input, and use the same limits and cancellation rules as on Windows.
    - The shortcut of the Explorer (`mod+Shift+E`) is one of those keys, and it moves the focus out of the terminal (SC 2.1.2).

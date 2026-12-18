@@ -50,6 +50,8 @@ for (const reader of [false, true]) {
       await expect(page.locator('.composition-view.active')).toContainText('한')
       if (key === 'right') {
         await page.locator('.xterm-screen').click({ button: 'right' })
+        await page.getByRole('menuitem', { name: 'Paste' }).click()
+        await expect(input).toBeFocused()
       } else if (key !== 'paste') {
         await page.keyboard.press(key)
       } else {
