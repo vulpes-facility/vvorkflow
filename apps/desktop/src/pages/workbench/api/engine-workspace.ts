@@ -14,6 +14,8 @@ import {
   openFolder,
   openWorkspace,
   removalMessage,
+  sameDefinition,
+  workspaceFailure,
   legacyWorkspaceMessage,
   saveWorkspaceState,
   startupFolders,
@@ -34,9 +36,6 @@ export interface OpenError {
   project: string
   message: string
 }
-
-const messageOf = (thrown: unknown) =>
-  thrown instanceof Error ? thrown.message : String(thrown)
 
 /** The folder of a path, with the separator of the path. */
 function folderOf(path: string): string {
@@ -168,8 +167,7 @@ export function useEngineWorkspace(
               ...last,
               failure: 'The workspace file was replaced with a folder.',
             }
-          if (version != null && version === next.version && !last.failure)
-            return last
+          if (!last.failure && sameDefinition(before, next)) return last
           return {
             ...last,
             workspace: { ...next, state: before.state },
@@ -181,7 +179,7 @@ export function useEngineWorkspace(
       failed(error) {
         setCurrent((last) =>
           last?.workspace.key === key
-            ? { ...last, failure: messageOf(error) }
+            ? { ...last, failure: workspaceFailure(key, error) }
             : last,
         )
       },
@@ -273,7 +271,10 @@ export function useEngineWorkspace(
         await show(await openWorkspace(path), false, request)
       } catch (thrown) {
         if (request === generation.current)
-          setOpenError({ project: path, message: messageOf(thrown) })
+          setOpenError({
+            project: path,
+            message: workspaceFailure(path, thrown),
+          })
       }
     },
     [show],
@@ -338,7 +339,7 @@ export function useEngineWorkspace(
         request,
       )
     } catch (thrown) {
-      setOpenError({ project: file, message: messageOf(thrown) })
+      setOpenError({ project: file, message: workspaceFailure(file, thrown) })
     }
   }
 
@@ -355,7 +356,10 @@ export function useEngineWorkspace(
         detached,
       )
     } catch (thrown) {
-      setOpenError({ project: now.file, message: messageOf(thrown) })
+      setOpenError({
+        project: now.file,
+        message: workspaceFailure(now.file, thrown),
+      })
       return false
     }
   }
@@ -408,8 +412,13 @@ export function useEngineWorkspace(
         message: conflict.message,
         retry: () =>
           void writeSettings(conflict.settings).catch((error: unknown) =>
-            setCurrent(
-              (last) => last && { ...last, failure: messageOf(error) },
+            setCurrent((last) =>
+              last?.conflict === conflict
+                ? {
+                    ...last,
+                    failure: workspaceFailure(last.workspace.key, error),
+                  }
+                : last,
             ),
           ),
         dismiss: () =>

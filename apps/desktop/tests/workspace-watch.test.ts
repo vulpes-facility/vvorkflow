@@ -11,6 +11,8 @@ const {
   WorktreeWatch,
   SessionHub,
   removalMessage,
+  sameDefinition,
+  workspaceFailure,
   routeStream,
 } = await import('@/shared/api')
 const { editWorkspace, ProfileConflict } =
@@ -164,5 +166,51 @@ describe('workspace edits on two clients', () => {
       edit.settings,
       '2',
     )
+  })
+})
+
+describe('filtered remote workspaces', () => {
+  const before = {
+    ...view('/a', '1'),
+    version: null,
+    projects: ['/one', '/two'],
+  }
+  it('updates visible projects and settings without resubscribing to identical data', () => {
+    expect(sameDefinition(before, { ...before, projects: ['/two'] })).toBe(
+      false,
+    )
+    expect(
+      sameDefinition(before, { ...before, projects: ['/two', '/one'] }),
+    ).toBe(false)
+    expect(
+      sameDefinition(before, {
+        ...before,
+        projects: [...before.projects, '/three'],
+      }),
+    ).toBe(false)
+    const next = { ...before, settings: { terminalProfile: 'sh' } }
+    expect(sameDefinition(before, next)).toBe(false)
+    expect(
+      sameDefinition(next, {
+        ...next,
+        projects: [...next.projects],
+        settings: { ...next.settings },
+      }),
+    ).toBe(true)
+    expect(sameDefinition(before, { ...before, version: '2' })).toBe(false)
+  })
+
+  it('displays drive and UNC paths in notices without changing keys', () => {
+    const key = '\\\\?\\C:\\a $&.vvorkflow-workspace'
+    const project = '\\\\?\\UNC\\host\\share\\one'
+    const workspace = { ...before, key, projects: [project] }
+    const notice = removalMessage(workspace, before)
+    expect(notice).toContain('\\\\host\\share\\one')
+    expect(notice).not.toContain('\\\\?\\')
+    expect(workspaceFailure(key, new Error(key + ' is invalid.'))).toBe(
+      'C:\\a $&.vvorkflow-workspace is invalid.',
+    )
+    expect(workspace.key).toBe(key)
+    expect(workspace.projects).toEqual([project])
   })
 })

@@ -10,6 +10,8 @@ import { useEffect, useRef, useState } from 'react'
 import {
   legacyWorkspaceMessage,
   removalMessage,
+  sameDefinition,
+  workspaceFailure,
   hello,
   listProjects,
   listRecentWorkspaces,
@@ -60,7 +62,7 @@ function Connected({
       update(next) {
         const request = ++revision
         setProblem(undefined)
-        if (next.version === opened.workspace.version) return
+        if (sameDefinition(opened.workspace, next)) return
         void loadProjects(next, opened.drafts).then((result) => {
           if (request !== revision) return
           const message = removalMessage(opened.workspace, next)
@@ -70,7 +72,7 @@ function Connected({
       },
       failed(error) {
         ++revision
-        setProblem(error)
+        setProblem(workspaceFailure(opened.workspace.key, error))
       },
     })
     return () => {

@@ -1,7 +1,7 @@
 import { gotoLine } from '@codemirror/search'
 import { EditorView } from '@codemirror/view'
 import { Navigation } from '../model/navigation'
-import { worktreeName } from '../model/display-path'
+import { displayPath, worktreeName } from '../model/display-path'
 import type {
   DockviewApi,
   DockviewReadyEvent,
@@ -810,7 +810,7 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
                 key={project}
                 className="flex min-h-6 items-center gap-1 px-3 text-ui text-muted-foreground"
               >
-                <span className="min-w-0 truncate" title={project}>
+                <span className="min-w-0 truncate" title={displayPath(project)}>
                   {name}
                 </span>
                 <ErrorMark label={`${name} did not open`} message={message} />

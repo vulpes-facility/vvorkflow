@@ -1,3 +1,4 @@
+import { displayPath } from '../lib/display-path'
 import { watchWorkspace, type Workspace } from './engine'
 
 interface Subscription {
@@ -58,9 +59,31 @@ export class WorkspaceWatch {
 export const legacyWorkspaceMessage =
   'This engine does not update projects and settings automatically. Reopen the workspace to see changes.'
 
+/** Filtered remote files have no writable version. Compare their visible
+ * definitions so a refresh can stop even after a new subscription. */
+export function sameDefinition(before: Workspace, after: Workspace) {
+  if (
+    before.key !== after.key ||
+    before.file !== after.file ||
+    before.version !== after.version
+  )
+    return false
+  if (before.version != null) return true
+  return (
+    before.projects.length === after.projects.length &&
+    before.projects.every((path, index) => path === after.projects[index]) &&
+    before.settings.terminalProfile === after.settings.terminalProfile
+  )
+}
+
+export function workspaceFailure(key: string, error: unknown) {
+  const message = error instanceof Error ? error.message : String(error)
+  return message.replaceAll(key, () => displayPath(key))
+}
+
 export function removalMessage(before: Workspace, after: Workspace) {
   const kept = new Set(after.projects)
   const removed = before.projects.filter((project) => !kept.has(project))
   if (!removed.length) return undefined
-  return `Another client or an external edit removed these projects from the workspace — ${removed.join(', ')}. Your edits and terminals remain open.`
+  return `Another client or an external edit removed these projects from the workspace — ${removed.map(displayPath).join(', ')}. Your edits and terminals remain open.`
 }

@@ -1,6 +1,8 @@
 export {
   WorkspaceWatch,
   removalMessage,
+  sameDefinition,
+  workspaceFailure,
   legacyWorkspaceMessage,
 } from './workspace-watch'
 export {
