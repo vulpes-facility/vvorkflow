@@ -91,7 +91,7 @@ Keep native conversation IDs and credentials private. Only share public agent ID
 If the harness identifies your conversation but registration is missing, run `vv agent register` from the project directory with a live workspace terminal.\
 Use `--workspace <key>` if multiple workspaces match or `--terminal <id>` to select a known matching terminal.\
 Use the intended terminal's own ID. A shared daemon can inherit another terminal's environment.\
-Repeating registration keeps its ID and inbox. `vv agent unregister` ends the current run. Check the inbox and joined rooms when you resume.
+Repeating registration keeps its ID and inbox. `vv agent unregister` ends the run and discards its inbox, rooms and subscriptions.
 
 If a detached shell cannot find `vv`, replace it with `"$VVORKFLOW_CLI"` on Unix or `& $env:VVORKFLOW_CLI` in PowerShell.\
 If the variable is missing, read the path published by the engine.

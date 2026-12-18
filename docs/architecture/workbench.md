@@ -183,8 +183,10 @@ Uninstall does not require this check.
 The app starts a new terminal at the projects root and sends the fixed `vv plugin` command.\
 The CLI MUST request confirmation before it changes an installation.\
 It accepts only an operation and an agent name.\
+The agent CLI MUST use the same terminal for its prompts, output, errors and Ctrl+C.\
 The server executable includes the plugin files and builds a versioned local marketplace for Claude Code and Codex.\
 It verifies the files before use and refuses a different source with the same name.\
+A path in a different form for the same folder, such as `\\?\C:\...` on Windows, is the same source.\
 The Claude Code CLI disables the previous user registration and installs from the local folder.\
 Codex switches the registration in one configuration file write and retains other plugins, cached versions and hook approvals.\
 The Antigravity CLI disables `vvorkflow-mail` before it installs Pager from the local folder.\
