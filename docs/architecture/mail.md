@@ -86,6 +86,7 @@ See the [README](../../README.md#install-the-workspace-mail-plugin) for installa
    It MUST NOT send queue contents to the engine or write them to a log.\
    Older Codex versions without the experimental queue API use `codex queue`.\
    They cannot withdraw pending notices.\
+   Both commands MUST disable plugins in the child process to keep the installed plugins and their caches unchanged.\
    The recipient reads at most eight messages at a time and explicitly acknowledges each handled ID.\
    The plugin MUST NOT type into the PTY or forward a message body as a user prompt.
 6. Antigravity uses one background `event wait` and starts another after it drains a batch.

@@ -4,7 +4,7 @@ use serde_json::{Value, json};
 use std::{path::Path, process::Stdio, time::Duration};
 use tokio::{
     io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader},
-    process::{Child, ChildStdout},
+    process::{Child, ChildStdout, Command},
     time::timeout,
 };
 
@@ -16,6 +16,16 @@ pub(crate) enum Error {
 
 type Result<T> = std::result::Result<T, Error>;
 
+// Even initializing an app server can upgrade a Git marketplace and
+// delete a cached plugin that a running session still needs for hooks.
+// Use a process-local config override for both helpers. Older CLIs
+// can ignore an unknown config key but reject an unknown --disable flag.
+pub(crate) fn command(program: &Path, subcommand: &str) -> Command {
+    let mut command = super::background(program);
+    command.args(["-c", "features.plugins=false", subcommand]);
+    command
+}
+
 pub(crate) struct Server {
     child: Child,
     output: BufReader<ChildStdout>,
@@ -24,8 +34,8 @@ pub(crate) struct Server {
 
 impl Server {
     pub(crate) async fn open(program: &Path, experimental: bool) -> Result<Self> {
-        let mut child = super::background(program)
-            .args(["app-server", "--listen", "stdio://"])
+        let mut child = command(program, "app-server")
+            .args(["--listen", "stdio://"])
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .spawn()
@@ -92,5 +102,23 @@ impl Server {
     pub(crate) async fn close(mut self) {
         self.child.stdin.take();
         let _ = timeout(Duration::from_millis(500), self.child.wait()).await;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn background_codex_commands_disable_plugins_for_this_process_only() {
+        for subcommand in ["app-server", "queue"] {
+            let child = command(Path::new("codex"), subcommand);
+            assert!(
+                child
+                    .as_std()
+                    .get_args()
+                    .eq(["-c", "features.plugins=false", subcommand])
+            );
+        }
     }
 }
