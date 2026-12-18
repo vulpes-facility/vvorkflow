@@ -39,15 +39,6 @@ function terminalTheme(): ITheme {
   }
 }
 
-/** Whether the font of `font` is loaded, or needs no load. */
-function fontAvailable(font: string) {
-  try {
-    return document.fonts.check(font)
-  } catch {
-    return false
-  }
-}
-
 type SendInput = (data: string, binary: boolean) => void
 
 export interface TerminalSurfaceProps {
@@ -375,17 +366,16 @@ export function TerminalSurface({
     // host, not at the next frame, when the resize observer reports it.
     const attached = new MutationObserver(openWhenReady)
     attached.observe(document, { childList: true, subtree: true })
-    const font = `${fontSize}px ${fontFamily}`
-    const fontLoaded = () => {
-      fontReady = true
-      openWhenReady()
-    }
-    if (fontAvailable(font)) fontLoaded()
-    else
-      void document.fonts
-        .load(font)
-        .catch(() => [])
-        .then(fontLoaded)
+    // The load of a font that is already loaded ends before the next task.
+    // Do not use document.fonts.check(): WebKit also counts a font that still
+    // loads with font-display: swap, and the cells then take the fallback size.
+    void document.fonts
+      .load(`${fontSize}px ${fontFamily}`)
+      .catch(() => [])
+      .then(() => {
+        fontReady = true
+        openWhenReady()
+      })
 
     return () => {
       disposed = true
