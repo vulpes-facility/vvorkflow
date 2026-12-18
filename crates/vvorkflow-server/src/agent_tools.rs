@@ -3,7 +3,9 @@
 mod bundle;
 pub(crate) mod codex;
 mod plugin;
+mod status_line;
 pub use bundle::{MAIL_VERSION, mail_plugin};
+pub use status_line::{StatusLine, status_line};
 pub(crate) mod usage;
 use plugin::Plugin;
 

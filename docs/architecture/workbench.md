@@ -79,7 +79,8 @@ The Agents view and Settings share the result of `agent.list` for the connected 
 Refresh in the Agents view requests the paths again.\
 The engine checks absolute folders from PATH and common installation folders for `claude`, `codex` and `agy`.\
 It does not start a shell or run an agent to detect it.\
-The shortcut in Agents opens **Harnesses** in the existing Settings tab.\
+The Agents view shows paths, instructions and usage.\
+The user configures and starts agents in **Settings > Harnesses**.\
 The app stores the program and its arguments by engine and agent.\
 The app stores the argument line as entered and can read older lists of separate arguments.\
 Saving or resetting a command updates the Agents view without starting a terminal.\
@@ -136,11 +137,29 @@ The tab has no worktree and MUST stay out of saved workspace state.\
 The app MUST resolve the label against the current inventory and MUST NOT grant workspace access to the home folder.\
 Neither operation is available on the remote protocol.
 
-Each agent and **Mail plugin** start expanded.\
-A meter shows the percentage left for each period.\
-The refresh button sits beside the start button and spins during the request unless the user prefers reduced motion.\
-Usage details start collapsed and show reset times, the report source, token counts, cost and setup instructions when available.\
-The app keeps only their open or closed state in local webview storage.
+Each agent and its usage details start expanded.\
+The meter for each period shows the percentage left and the local reset time.\
+Usage details show the source, update time, token counts and cost when available.\
+The view explains missing setup and links to **Settings > Plugins**.\
+The app stores section visibility in local webview storage.
+
+On the local engine, **Settings > Plugins** shows the usage sources and the latest Claude Code report.\
+The app MUST change the Claude Code status line only with the user's consent in this section.\
+The dialog shows the file and the command before the user confirms.\
+The desktop resolves the server executable and the user settings path.\
+It accepts no path or command from the webview.\
+It adds `statusLine` only when the field is absent and records the command and whether it created the file.\
+Removal MUST restore the previous state only if the record and the field still match.\
+Other edits MUST survive removal.\
+If a status line already exists, the app shows the command with `--passthrough` and leaves the file unchanged.\
+The command displays the model, context and available limits outside the IDE as well.\
+Only an authenticated workspace terminal can send a report to the local engine.
+
+The Settings dot summarizes plugin problems.\
+The icon for each affected agent shows the versions, the action and any affected sessions.\
+The local mail inventory identifies Codex runs by public ID in this workspace.\
+It does not record the plugin version at startup.\
+The app MUST explain this limit and recommend a restart only for sessions that predate the switch.
 
 **Mail plugin** shows the registration and the version for each local agent.\
 A cache alone does not establish registration.\

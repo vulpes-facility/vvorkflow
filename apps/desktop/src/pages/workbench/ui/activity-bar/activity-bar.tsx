@@ -159,6 +159,7 @@ export function ActivityBar({
 interface ActivityActionProps {
   platform: Platform
   label: string
+  notice?: string
   icon: LucideIcon
   shortcut?: string
   onClick: () => void
@@ -168,6 +169,7 @@ interface ActivityActionProps {
 export function ActivityAction({
   platform,
   label,
+  notice,
   icon: Icon,
   shortcut,
   onClick,
@@ -179,16 +181,26 @@ export function ActivityAction({
           <button
             type="button"
             aria-label={label}
+            aria-description={notice}
             onClick={onClick}
-            className="flex h-11 w-full items-center justify-center text-subtle-foreground outline-none hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring focus-visible:ring-inset"
+            className="relative flex h-11 w-full items-center justify-center text-subtle-foreground outline-none hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring focus-visible:ring-inset"
           />
         }
       >
         <Icon className="size-icon-lg" strokeWidth={1.5} aria-hidden />
+        {notice && (
+          <span
+            aria-hidden
+            data-plugin-notice=""
+            className="absolute top-2 right-2 size-2 rounded-full bg-indicator ring-2 ring-chrome"
+          />
+        )}
       </TooltipTrigger>
       <TooltipContent side="right">
-        {label}
-        {shortcut && <Shortcut keys={shortcut} platform={platform} />}
+        {notice ?? label}
+        {!notice && shortcut && (
+          <Shortcut keys={shortcut} platform={platform} />
+        )}
       </TooltipContent>
     </Tooltip>
   )

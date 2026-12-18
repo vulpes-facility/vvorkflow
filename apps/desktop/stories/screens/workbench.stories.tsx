@@ -379,6 +379,25 @@ export const Files: Story = {
 export const Search: Story = { ...Files }
 
 export const QuickOpen: Story = { ...Files }
+function sampleStatusLine(custom = false) {
+  let managed = false
+  return async (enabled?: boolean) => {
+    if (enabled !== undefined) managed = enabled
+    return {
+      path: '~/.claude/settings.json',
+      command:
+        "'/Applications/vvorkflow.app/Contents/MacOS/vvorkflow-server' usage claude",
+      passthrough:
+        "'/Applications/vvorkflow.app/Contents/MacOS/vvorkflow-server' usage claude --passthrough",
+      state: custom
+        ? ('custom' as const)
+        : managed
+          ? ('managed' as const)
+          : ('off' as const),
+    }
+  }
+}
+
 export const Agents: Story = {
   ...Files,
   args: {
@@ -412,6 +431,7 @@ export const Agents: Story = {
     })),
     workspace: { key: '/code/vvorkflow', save: fn() },
     agentHome: {
+      statusLine: sampleStatusLine(),
       checkInstall: async () => {},
       list: async () => ({
         files: ['~/.claude/CLAUDE.md', '~/.codex/AGENTS.md'],
@@ -462,6 +482,9 @@ export const AgentsLight: Story = {
   ...Agents,
   globals: { colorScheme: 'light' },
 }
+export const SettingsPlugins: Story = { ...Agents }
+export const SettingsPluginsLight: Story = { ...AgentsLight }
+export const SettingsPluginsReflow320: Story = { ...AgentsLight }
 export const SettingsHarnesses: Story = { ...Agents }
 export const SettingsHarnessesLight: Story = { ...AgentsLight }
 export const SettingsHarnessesReflow320: Story = { ...AgentsLight }
@@ -476,11 +499,22 @@ export const AgentsUsage: Story = {
     ],
   },
 }
+export const AgentsCustomLine: Story = {
+  ...Agents,
+  args: {
+    ...Agents.args,
+    agentHome: {
+      ...Agents.args!.agentHome!,
+      statusLine: sampleStatusLine(true),
+    },
+  },
+}
 export const AgentsPlugins: Story = {
   ...AgentsUsage,
   args: {
     ...AgentsUsage.args,
     agentHome: {
+      statusLine: sampleStatusLine(),
       checkInstall: async () => {},
       list: async () => ({
         files: [],

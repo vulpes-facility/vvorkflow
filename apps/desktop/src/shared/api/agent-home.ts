@@ -6,17 +6,28 @@ const inventory = z.object({
   plugins: z.array(
     z.object({
       command: z.enum(['claude', 'codex', 'agy']),
-      reference: z.string(),
-      bundled: z.boolean(),
       installed: z.boolean(),
       version: z.string().nullable(),
+      reference: z.string(),
+      bundled: z.boolean(),
       legacy: z.boolean(),
       conflict: z.boolean(),
     }),
   ),
 })
 
+const statusLine = z.object({
+  path: z.string(),
+  command: z.string(),
+  passthrough: z.string(),
+  state: z.enum(['managed', 'custom', 'off']),
+})
+
 export const agentHome = {
+  statusLine: async (enabled?: boolean) =>
+    statusLine.parse(
+      await invoke('claude_status_line', { enabled: enabled ?? null }),
+    ),
   checkInstall: (command: string) =>
     invoke<void>('check_mail_plugin', { command }),
   list: async () => inventory.parse(await invoke('agent_home')),

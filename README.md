@@ -50,7 +50,7 @@ If you move the Windows engine to another computer, keep `conpty.dll`, `OpenCons
 The console host that comes with Windows can discard SIXEL data.\
 When a program offers iTerm2 inline PNG output, you can also use it in PowerShell and cmd.
 
-For Codex image previews, select **Agents → Codex → Start**.\
+For Codex image previews, select **Settings > Harnesses > Codex > Start**.\
 The app sets `KITTY_WINDOW_ID=0` for this launch because [Codex CLI 0.178.0](https://github.com/openai/codex/blob/rust-v0.178.0/codex-rs/tui/src/terminal_capabilities/images.rs#L102-L125) uses this hint to send Kitty graphics.\
 The shell keeps its original `TERM` and `TERM_PROGRAM` values.
 
@@ -150,10 +150,10 @@ It checks workspace isolation, versioned saves, draft recovery, terminal continu
 ## Inspect agents
 
 Open **Agents** in the activity bar to see where the connected engine finds Claude Code, Codex and Antigravity.\
-Each agent, its usage details and **Mail plugin** start expanded.\
+Each agent and its usage details start expanded.\
 The app remembers which sections you collapse.\
 On the local engine, select a file under **User instructions** to open it in a read-only editor tab.\
-Open **Settings > Harnesses** or select **Open harness settings** next to the engine name.\
+To configure or start an agent, open **Settings > Harnesses**.\
 Enter the executable path or command name in **Path** without surrounding quotes.\
 Leave it empty to use the detected executable.\
 Enter **Arguments** on one line as you would in the engine’s default shell, for example `--profile "code review"`.\
@@ -168,39 +168,29 @@ Under **Project files**, choose a worktree to open files such as `CLAUDE.md`, `A
 
 For a detected program, **Agents** shows a meter with the allowance left for each period.\
 The window keeps the last report in memory when you leave **Agents**.\
-Open **Usage details** to see local reset times, the report source and expiry, and any token or cost figures.\
+Each meter shows its local reset time when available.\
+Open **Usage details** to see the report source, update time, expiry and any token or cost figures.\
 The report expires at the first reset or after 15 minutes, whichever comes first.\
 Return to **Agents** to refresh expired reports, or select **Refresh** beside the agent name to read its report now.\
 The refresh button next to the engine name checks all paths and reports.\
 If a read fails, **Stale** identifies the last available figures.\
 A custom start command disables the Codex and Antigravity checks.
 
-Codex and Antigravity use the account on the connected engine.\
-To send [Claude Code status line data](https://code.claude.com/docs/en/statusline), start Claude Code in a workspace terminal.\
+Codex and Antigravity read usage automatically from the account on the connected engine.\
+On the local engine, open **Settings > Plugins** to check the sources and the last [Claude Code status line](https://code.claude.com/docs/en/statusline) report.\
+If you have no status line, select **Enable status line**, review the file and command, and select **Enable**.\
+The app changes the Claude Code status line only with your consent in **Plugins**.\
+The line shows the model, context usage and available limits inside and outside vvorkflow.\
+Only a vvorkflow workspace terminal sends numeric usage fields to the local engine.\
+To restore the previous state, select **Remove status line** and confirm.\
+The app removes only the unchanged entry it added.
+
+If you already have a status line, the app leaves it in place.\
+To report usage, put the command with `--passthrough` from **Plugins** before your existing command in the input pipeline.\
+Start Claude Code in a workspace terminal and check **Last report** in **Plugins**.\
 On supported plans, Claude Code includes limits only after its first API response.\
-**Refresh** reads the latest report on the engine.\
-A session that reports only tokens or cost cannot replace a report with limits.\
-To check limits in Claude Code, run [`/usage`](https://code.claude.com/docs/en/costs#using-the-usage-command).\
-This command does not guarantee an update to the status line.\
-If you have no status line, you can use this command as the `statusLine.command` value in a Bash shell.
-
-```sh
-if [ -n "$VVORKFLOW_CLI" ]; then "$VVORKFLOW_CLI" usage claude; fi
-```
-
-If you already use a script, keep it.\
-For example, in a Bash status line script that reads its input into `input`, add this after the read.
-
-```sh
-if [ -n "$VVORKFLOW_CLI" ]; then
-  printf '%s' "$input" | "$VVORKFLOW_CLI" usage claude >/dev/null
-fi
-```
-
-For a pipeline, `"$VVORKFLOW_CLI" usage claude --passthrough` copies its input to the next command unchanged.\
-On PowerShell, use `& $env:VVORKFLOW_CLI usage claude` for the same adapter.\
-The engine receives only numeric fields from the status line.\
-The app never changes Claude Code settings or starts a model turn to read limits.
+A report with only tokens or cost cannot replace a report with limits.\
+To check limits directly, run [`/usage`](https://code.claude.com/docs/en/costs#using-the-usage-command) in Claude Code.
 
 ## Read agent mail
 
@@ -235,10 +225,13 @@ After an IDE upgrade or downgrade, use the same install command to select the ma
 | Codex | `vv plugin install codex` | `vv plugin uninstall codex` |
 | Antigravity | `vv plugin install agy` | `vv plugin uninstall agy` |
 
-In **Agents > Mail plugin**, select **Install**, **Use** with the IDE version, or **Uninstall**.\
+In **Settings > Plugins**, select **Install**, **Use** with the IDE version, or **Uninstall**.\
 The app runs the same command in a new terminal.\
 Check the versions and type `yes` to confirm, or press Enter to cancel.\
-Select **Refresh** to check the installation.
+Select **Refresh plugins** to check the installation.\
+Hover over or focus the dot on **Settings** for a summary and the icon beside an agent for details.\
+The engine lists local Codex runs in the workspace but cannot identify the plugin version each run loaded.\
+Restart the sessions that you opened before the switch.
 
 Existing installations can continue to use the old source until you confirm the switch.\
 If two registrations are active, resolve the conflict in the agent first.\
@@ -273,7 +266,7 @@ Claude Code can register at startup.\
 Codex and Antigravity can wait for the first prompt before they register.\
 The hook and the agent shell both need access to the local engine endpoint.
 
-For a new Codex conversation, choose **Agents** → **Start Codex** or run `codex` in a workspace terminal.\
+For a new Codex conversation, choose **Settings > Harnesses > Codex > Start** or run `codex` in a workspace terminal.\
 Both methods leave the Codex daemon settings unchanged.\
 A [shared Codex server](https://github.com/openai/codex/issues/64518) can use the environment of a different terminal.\
 The plugin uses the conversation ID and working directory from the hook to register the run.\

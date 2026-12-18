@@ -33,6 +33,7 @@
     "allow-list-engines",
     "allow-device-certificate",
     "allow-agent-home",
+    "allow-claude-status-line",
     "allow-check-mail-plugin",
     "allow-read-agent-instruction",
     "allow-local-access",

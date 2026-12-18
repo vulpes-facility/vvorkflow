@@ -163,10 +163,10 @@ For a detected default command, show the remaining percentage beside its period 
 Place a refresh button next to each report and keep the last figures visible during a refresh.\
 Group the expiry time, account scope, tokens and cost under the update time.\
 Label stale and unavailable data in text.\
-Place one shortcut to **Settings > Harnesses** beside the engine name.\
+Keep Agents read-only. Explain missing setup and link to **Settings > Plugins**.\
 For each harness, place **Path** above **Arguments** and align the input fields to the right of their labels.\
 Use a single-line input for each field.\
-Only **Start** in the Agents view runs the saved command.\
+Only **Start** in **Settings > Harnesses** runs the saved command.\
 Save and Reset apply only to that harness on the selected engine.\
 Cancel and Escape MUST discard edits without changing the saved command.\
 Project files shows the selected worktree path and each file path relative to it.\
@@ -174,7 +174,16 @@ The picker changes only the worktree shown in this view.\
 Open **User instructions** in read-only editor tabs and keep them separate from **Project files**.\
 Expand each agent, its usage details and **Mail plugin** by default.\
 Remember the last state of each section.\
-Under **Mail plugin**, show one **Install** or **Uninstall** button per agent next to its status.\
+Put **Mail plugin** in **Settings > Plugins** on the local engine.\
+Show **Install** or **Uninstall** beside the version and **Use** with the IDE version when a switch is available.\
+Show a dot on **Settings** and an icon beside each agent that needs attention.\
+On hover and keyboard focus, show a summary on the dot and the agent, versions, session information and action on the icon.\
+Clear both indicators when the issue is resolved.\
+Show the usage source and the last Claude Code report in **Plugins**.\
+The app MUST change the Claude Code status line only after consent in a Settings dialog in **Plugins**.\
+Show the file and command, support Escape and restore focus on cancel.\
+Removal MUST restore the previous state only when the entry is unchanged.\
+For an existing command, show the one line to add and leave the command unchanged.\
 Opening the view and refreshing paths MUST NOT start a terminal or change a plugin.
 
 ## Mail
