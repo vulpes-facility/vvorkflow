@@ -93,7 +93,7 @@ export function PluginSettings({
       {inventory.data ? (
         <AgentDetails
           section="mail-plugin"
-          label={<span className="font-medium">Mail plugin</span>}
+          label={<span className="font-medium">Pager</span>}
           actions={
             <IconButton
               icon={RefreshCw}
@@ -115,7 +115,7 @@ export function PluginSettings({
           afterLabel={
             incompatible && (
               <ErrorMark
-                label={names[incompatible.command] + ' mail plugin warning'}
+                label={names[incompatible.command] + ' Pager warning'}
                 message={
                   compatibility.error instanceof Error
                     ? compatibility.error.message
@@ -200,7 +200,7 @@ export function PluginSettings({
                         ? 'Two installations found. Keep one in your agent.'
                         : installed
                           ? (version ?? 'Installed') +
-                            (legacy ? ' @vvorkflow' : '')
+                            (legacy ? ' (vvorkflow-mail)' : '')
                           : 'Not installed'}
                     </span>
                     <span className="text-xs wrap-anywhere text-muted-foreground">
@@ -238,7 +238,7 @@ export function PluginSettings({
                     <Button
                       size="sm"
                       variant="outline"
-                      aria-label={action + ' mail plugin for ' + names[command]}
+                      aria-label={action + ' Pager for ' + names[command]}
                       title={line}
                       disabled={
                         disabled || (!installed && compatibility.isPending)

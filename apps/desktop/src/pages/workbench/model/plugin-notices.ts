@@ -37,7 +37,7 @@ export function pluginNotices(
       notices[command] = [
         harnessNames[command] + '.',
         'Installed ' + (version ?? 'version unknown') + '.',
-        'IDE plugin ' + reference + '.',
+        'IDE Pager ' + reference + '.',
         ...parts,
       ].join(' ')
   }
@@ -50,12 +50,12 @@ export function pluginSummary(plugins: Plugin[], notices: PluginNotices) {
   ).length
   if (count)
     return (
-      'Mail plugin update needed for ' +
+      'Pager update needed for ' +
       count +
       (count === 1 ? ' agent' : ' agents')
     )
   if (notices.codex && plugins.find((p) => p.command === 'codex')?.bundled)
     return 'Codex session plugin versions unavailable'
   if (Object.keys(notices).length)
-    return 'Mail plugin status needs verification'
+    return 'Pager status needs verification'
 }

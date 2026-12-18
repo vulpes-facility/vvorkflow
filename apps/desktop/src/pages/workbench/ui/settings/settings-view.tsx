@@ -344,8 +344,8 @@ export function SettingsView({
         mail:
           home && harnesses && read
             ? {
-                label: 'Mail plugins',
-                hint: 'Manage local workspace mail plugins.',
+                label: 'Pager settings',
+                hint: 'Manage Pager for workspace mail on this computer.',
                 terms:
                   'Claude Code Codex Antigravity install remove uninstall update version compatibility restart refresh usage automatic',
                 section: true,

@@ -117,7 +117,7 @@ export function Agents({
                 .filter((p) => !p.bundled)
                 .map((p) => (
                   <span key={p.command}>
-                    {names[p.command]} mail plugin{' '}
+                    {names[p.command]} Pager{' '}
                     {p.conflict
                       ? 'has conflicting registrations'
                       : !p.installed

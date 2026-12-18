@@ -213,7 +213,7 @@ test('agent sections open by default and restore each choice after reload', asyn
   await expect(path).toBeVisible()
   await expect(claude.getByText(/No status line report/)).toBeVisible()
   await expect(
-    page.getByRole('button', { name: /^Start |mail plugin for/ }),
+    page.getByRole('button', { name: /^Start |Pager for/ }),
   ).toHaveCount(0)
   await claude.getByRole('button', { name: 'Usage unavailable' }).press('Space')
   await codex.click()
@@ -235,11 +235,11 @@ test('plugin notices work with hover and focus and status line changes need cons
   const tip = page.locator('[data-slot="tooltip-content"][data-open]')
   await expect(settings.locator('[data-plugin-notice]')).toHaveCount(1)
   await settings.hover()
-  await expect(tip).toContainText('Mail plugin update needed')
+  await expect(tip).toContainText('Pager update needed')
   await page.mouse.move(800, 400)
   await page.keyboard.press('Tab')
   await settings.focus()
-  await expect(tip).toContainText('Mail plugin update needed')
+  await expect(tip).toContainText('Pager update needed')
   await plugins(page)
   const update = page.getByRole('button', { name: 'Codex update needed' })
   await update.hover()
@@ -247,7 +247,7 @@ test('plugin notices work with hover and focus and status line changes need cons
   await page.mouse.move(800, 400)
   await page.keyboard.press('Tab')
   await update.focus()
-  await expect(tip).toContainText('IDE plugin 1.8.0')
+  await expect(tip).toContainText('IDE Pager 1.8.1')
   await expect(tip).toContainText('local session list is unavailable')
   const enable = page.getByRole('button', { name: 'Enable status line' })
   await enable.click()
@@ -287,19 +287,19 @@ test('only bundled commands run in a new terminal', async ({ page }) => {
   const commands = () => page.evaluate(() => window.terminalInput ?? [])
   await plugins(page)
   const install = page.getByRole('button', {
-    name: 'Install mail plugin for Claude Code',
+    name: 'Install Pager for Claude Code',
   })
   const uninstall = page.getByRole('button', {
-    name: 'Uninstall mail plugin for Codex',
+    name: 'Uninstall Pager for Codex',
   })
   await expect(
-    page.getByRole('button', { name: /mail plugin for/ }),
+    page.getByRole('button', { name: /Pager for/ }),
   ).toHaveCount(3)
   await expect(install).toHaveText('Install')
   await expect(uninstall).toHaveText('Uninstall')
   await expect(page.getByText('1.2.1', { exact: true })).toBeVisible()
   await expect(
-    page.getByRole('button', { name: 'Uninstall mail plugin for Antigravity' }),
+    page.getByRole('button', { name: 'Uninstall Pager for Antigravity' }),
   ).toBeDisabled()
   expect(await commands()).toEqual([])
   await install.click()
@@ -326,14 +326,14 @@ test('legacy uninstall and new installs use the bundled CLI', async ({
   await page.getByRole('tab', { name: 'Agents' }).click()
   await plugins(page)
   await page
-    .getByRole('button', { name: 'Uninstall mail plugin for Claude Code' })
+    .getByRole('button', { name: 'Uninstall Pager for Claude Code' })
     .click()
   await page
-    .getByRole('button', { name: 'Install mail plugin for Codex', exact: true })
+    .getByRole('button', { name: 'Install Pager for Codex', exact: true })
     .click()
   await page
     .getByRole('button', {
-      name: 'Install mail plugin for Antigravity',
+      name: 'Install Pager for Antigravity',
       exact: true,
     })
     .click()
@@ -344,11 +344,11 @@ test('legacy uninstall and new installs use the bundled CLI', async ({
   ])
   // The CLI changed its registration while the shell remained open.
   await expect(
-    page.getByRole('button', { name: 'Uninstall mail plugin for Codex' }),
+    page.getByRole('button', { name: 'Uninstall Pager for Codex' }),
   ).toBeVisible()
   await expect(
     page.getByRole('button', {
-      name: 'Install mail plugin for Codex',
+      name: 'Install Pager for Codex',
       exact: true,
     }),
   ).toHaveCount(0)
@@ -462,7 +462,7 @@ test('a stale Antigravity balance retains model groups and a real zero', async (
   await plugins(page)
   await expect(quotas.locator('time')).toHaveCount(2)
   await page
-    .getByRole('button', { name: 'Uninstall mail plugin for Antigravity' })
+    .getByRole('button', { name: 'Uninstall Pager for Antigravity' })
     .click()
   expect(await page.evaluate(() => window.terminalInput)).toEqual([
     'vv plugin uninstall agy',
@@ -482,21 +482,21 @@ test('an incompatible plugin cannot launch an installer or block removal', async
   await page.getByRole('tab', { name: 'Agents' }).click()
   await plugins(page)
   const install = page.getByRole('button', {
-    name: 'Install mail plugin for Antigravity',
+    name: 'Install Pager for Antigravity',
   })
-  const header = page.getByRole('button', { name: 'Mail plugin', exact: true })
+  const header = page.getByRole('button', { name: 'Pager', exact: true })
   const warning = page.getByRole('button', {
-    name: 'Antigravity mail plugin warning',
+    name: 'Antigravity Pager warning',
   })
   const message =
-    'Mail plugin 1.7.1 requires engine 0.15.0 or later. Update vvorkflow (current engine 0.14.0).'
+    'Pager 1.7.1 requires engine 0.15.0 or later. Update vvorkflow (current engine 0.14.0).'
   const tooltip = page.locator('[data-slot="tooltip-content"]')
   await expect(warning).toHaveCount(0)
   await install.click()
   await expect(warning).toBeVisible()
   await expect(tooltip).toBeHidden()
   await expect(
-    page.getByRole('group', { name: 'Mail plugins' }).getByRole('alert'),
+    page.getByRole('group', { name: 'Pager settings' }).getByRole('alert'),
   ).toHaveText(message)
   await expect(install.locator('..')).not.toContainText(message)
   await warning.hover()
@@ -513,7 +513,7 @@ test('an incompatible plugin cannot launch an installer or block removal', async
   await expect(install).toBeEnabled()
   expect(await page.evaluate(() => window.terminalInput ?? [])).toEqual([])
   await page
-    .getByRole('button', { name: 'Uninstall mail plugin for Claude Code' })
+    .getByRole('button', { name: 'Uninstall Pager for Claude Code' })
     .click()
   expect(await page.evaluate(() => window.terminalInput)).toEqual([
     'vv plugin uninstall claude',
@@ -525,7 +525,7 @@ test('switch to the IDE version keeps removal available and launches only the bu
 }) => {
   await plugins(page)
   const switchSource = page.getByRole('button', {
-    name: 'Use 1.8.0 for Codex',
+    name: 'Use 1.8.1 for Codex',
   })
   await expect(switchSource).toBeEnabled()
   await switchSource.click()
@@ -533,6 +533,6 @@ test('switch to the IDE version keeps removal available and launches only the bu
     'vv plugin install codex',
   ])
   await expect(
-    page.getByRole('button', { name: 'Uninstall mail plugin for Codex' }),
+    page.getByRole('button', { name: 'Uninstall Pager for Codex' }),
   ).toBeEnabled()
 })

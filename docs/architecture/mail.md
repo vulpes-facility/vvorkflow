@@ -4,7 +4,8 @@
 
 ## Workspace mail
 
-The [shared skill](../../crates/vvorkflow-server/mail/SKILL.md) describes the commands, their results and how to send, read and acknowledge mail.\
+Pager uses the ID `vpager` for the plugin and its skill.\
+The [shared skill](../../crates/vvorkflow-server/mail/skills/vpager/SKILL.md) describes the commands, their results and how to send, read and acknowledge mail.\
 The plugin hooks register the run and set up notices.\
 The CLI and engine handle delivery, duplicate detection and the state of each inbox.\
 See the [README](../../README.md#install-the-workspace-mail-plugin) for installation and updates.

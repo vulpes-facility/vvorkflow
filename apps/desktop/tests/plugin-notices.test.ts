@@ -8,8 +8,8 @@ import {
 const current: Plugin = {
   command: 'codex',
   installed: true,
-  version: '1.8.0',
-  reference: '1.8.0',
+  version: '1.8.1',
+  reference: '1.8.1',
   bundled: true,
   conflict: false,
   legacy: false,
@@ -21,7 +21,7 @@ it.each(['1.7.0', '1.9.0'])(
     const plugins = [{ ...current, version, bundled: false }]
     const notices = pluginNotices(plugins, ['abc12345'])
     expect(notices.codex).toContain('Installed ' + version)
-    expect(notices.codex).toContain('Use 1.8.0')
+    expect(notices.codex).toContain('Use 1.8.1')
     expect(notices.codex).toContain('abc12345')
     expect(pluginSummary(plugins, notices)).toContain('update needed')
   },

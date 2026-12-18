@@ -11,8 +11,8 @@ use std::{
 };
 
 pub const MAIL_VERSION: &str = env!("VVORKFLOW_MAIL_VERSION");
-const NAME: &str = "vvorkflow-mail";
-const SOURCE: &str = "plugins/vvorkflow-mail";
+pub(super) const NAME: &str = "vpager";
+pub(super) const SOURCE: &str = "plugins/vpager";
 const HELP: &str = "vv plugin <install|uninstall> <claude|codex|agy>";
 type Result<T> = std::result::Result<T, String>;
 
@@ -44,18 +44,18 @@ const FILES: &[(&str, &[u8])] = &[
     ),
     ("hooks.json", include_bytes!("../../mail/hooks.json")),
     (
-        "skills/vvorkflow-mail/SKILL.md",
-        include_bytes!("../../mail/SKILL.md"),
+        "skills/vpager/SKILL.md",
+        include_bytes!("../../mail/skills/vpager/SKILL.md"),
     ),
     (
-        "skills/vvorkflow-mail/agents/openai.yaml",
-        include_bytes!("../../mail/openai.yaml"),
+        "skills/vpager/agents/openai.yaml",
+        include_bytes!("../../mail/skills/vpager/agents/openai.yaml"),
     ),
 ];
 
 pub(super) fn catalog() -> Vec<(String, Vec<u8>)> {
     let claude = json!({"name":market(),"owner":{"name":"vulpes-facility"},
-        "description":"Mail for this vvorkflow installation.",
+        "description":"Pager for this vvorkflow installation.",
         "plugins":[{"name":NAME,"source":format!("./{SOURCE}")}]});
     let codex = json!({"name":market(),"plugins":[{
         "name":NAME,"source":{"source":"local","path":format!("./{SOURCE}")},
@@ -157,7 +157,7 @@ fn run(program: &Path, root: &Path, args: &[&str]) -> Result<()> {
         child.env_remove(key);
     }
     if !child.status().map_err(io_error)?.success() {
-        return Err("The agent could not change the mail plugin.".into());
+        return Err("The agent could not change Pager.".into());
     }
     Ok(())
 }
@@ -171,14 +171,14 @@ fn claude(
 ) -> Result<()> {
     let target = market();
     let id = format!("{NAME}@{target}");
-    let old = previous.map(|m| format!("{NAME}@{m}"));
+
     if !install {
         return run(
             program,
             &dirs.home,
             &[
                 "uninstall",
-                old.as_deref().ok_or("No active plugin.")?,
+                previous.ok_or("No active plugin.")?,
                 "--scope",
                 "user",
                 "--keep-data",
@@ -193,19 +193,26 @@ fn claude(
         return Err("Claude Code already uses this marketplace name for another source.".into());
     }
     let path = root.to_str().ok_or("Invalid marketplace path.")?;
-    let prior = old.as_deref().filter(|s| *s != id);
+    let prior = previous.filter(|s| *s != id);
     if let Some(old) = prior {
         run(program, &dirs.home, &["disable", old, "--scope", "user"])?;
+        require_inactive(dirs, "claude")?;
     }
-    if let Err(error) = run(
+    run(
         program,
         &dirs.home,
         &["install", NAME, "--marketplace", path, "--scope", "user"],
-    ) {
-        if let Some(old) = prior {
-            run(program, &dirs.home, &["enable", old, "--scope", "user"])?;
-        }
-        return Err(error);
+    )
+}
+
+// Never reactivate a previous registration after an ambiguous native CLI
+// failure. The new one might have been enabled before the process failed.
+fn require_inactive(dirs: &Locations, agent: &str) -> Result<()> {
+    if plugin::inventory(dirs)
+        .iter()
+        .any(|p| p.command == agent && p.installed)
+    {
+        return Err("The previous plugin is still active. Check the agent before retrying.".into());
     }
     Ok(())
 }
@@ -264,7 +271,7 @@ fn codex(dirs: &Locations, root: &Path, previous: Option<&str>, install: bool) -
         .as_table_like_mut()
         .ok_or(invalid)?;
     if let Some(old) = previous {
-        plugins.remove(&format!("{NAME}@{old}")).ok_or(invalid)?;
+        plugins.remove(old).ok_or(invalid)?;
     }
     if install {
         let mut selected = Table::new();
@@ -307,6 +314,10 @@ fn apply(
             if dest.symlink_metadata().is_ok_and(|m| !m.is_dir()) {
                 return Err("Unexpected Antigravity plugin path.".into());
             }
+            if let Some(old) = previous.filter(|old| *old != NAME) {
+                run(program, &dirs.home, &["disable", old])?;
+                require_inactive(dirs, "agy")?;
+            }
             run(
                 program,
                 &dirs.home,
@@ -317,7 +328,11 @@ fn apply(
             }
             Ok(())
         }
-        "agy" => run(program, &dirs.home, &["uninstall", NAME]),
+        "agy" => run(
+            program,
+            &dirs.home,
+            &["uninstall", previous.ok_or("No active plugin.")?],
+        ),
         _ => Err(HELP.into()),
     }
 }
@@ -354,7 +369,7 @@ fn check_workspace_cli() -> Result<()> {
 
 pub fn mail_plugin(args: Vec<OsString>) -> Result<()> {
     if args == ["--help"] || args == ["help"] {
-        println!("{HELP}\nBundled mail plugin {MAIL_VERSION}");
+        println!("{HELP}\nBundled Pager {MAIL_VERSION}");
         return Ok(());
     }
     let [op, name] = args.as_slice() else {
@@ -381,15 +396,18 @@ pub fn mail_plugin(args: Vec<OsString>) -> Result<()> {
     };
     let current = inspect()?;
     if current.conflict {
-        return Err("Resolve duplicate mail registrations in the agent first.".into());
+        return Err(
+            "Resolve duplicate Pager or vvorkflow-mail registrations in the agent first.".into(),
+        );
     }
     if (install && current.bundled) || (!install && !current.installed) {
         println!("No change needed.");
         return Ok(());
     }
     println!(
-        "vvorkflow {}   {agent}   Mail plugin {}",
+        "vvorkflow {}   {agent}   {} {}",
         crate::ENGINE_VERSION,
+        current.registration.as_deref().unwrap_or("Pager"),
         current.version.as_deref().unwrap_or(if current.installed {
             "unknown"
         } else {
@@ -398,10 +416,17 @@ pub fn mail_plugin(args: Vec<OsString>) -> Result<()> {
     );
     if install {
         println!(
-            "Switch to the local mail plugin {MAIL_VERSION} from this IDE. Review hooks in the agent after installation."
+            "Switch to Pager ({NAME}) {MAIL_VERSION} from this IDE. The previous registration will stop before Pager starts."
         );
+        if agent == "codex" {
+            println!(
+                "Restart Codex. In /hooks, review and approve the six vpager hooks for mail notifications."
+            );
+        } else if agent == "claude" {
+            println!("Restart Claude Code and review any plugin or hook prompts.");
+        }
     } else {
-        println!("Remove the active mail plugin from this agent.");
+        println!("Remove the active workspace mail plugin from this agent.");
     }
     print!("Type yes to continue: ");
     io::stdout().flush().map_err(io_error)?;
@@ -413,12 +438,18 @@ pub fn mail_plugin(args: Vec<OsString>) -> Result<()> {
     if inspect()? != current {
         return Err("The plugin changed. Check it again.".into());
     }
-    apply(&dirs, agent, &program, current.market.as_deref(), install)?;
+    apply(
+        &dirs,
+        agent,
+        &program,
+        current.registration.as_deref(),
+        install,
+    )?;
     let after = inspect()?;
     if (install && !after.bundled) || (!install && after.installed) {
         return Err("Could not verify the plugin change. Check the agent settings.".into());
     }
-    println!("Mail plugin changed. Restart open {agent} sessions when ready.");
+    println!("Pager configuration changed. Restart open {agent} sessions when ready.");
     Ok(())
 }
 
@@ -464,7 +495,7 @@ approval = "keep""#;
         .unwrap();
         let root = location(&dirs);
         publish(&root, &catalog()).unwrap();
-        codex(&dirs, &root, Some("vulpes"), true).unwrap();
+        codex(&dirs, &root, Some("vvorkflow-mail@vulpes"), true).unwrap();
         let config = fs::read_to_string(&path).unwrap();
         let preserved = |text: &str| {
             let doc = text.parse::<toml_edit::DocumentMut>().unwrap();
@@ -485,7 +516,7 @@ approval = "keep""#;
             .join(NAME)
             .join(MAIL_VERSION);
         assert!(matches_payload(&current));
-        codex(&dirs, &root, Some(&market()), false).unwrap();
+        codex(&dirs, &root, Some(&format!("{NAME}@{}", market())), false).unwrap();
         assert!(!plugin::inventory(&dirs)[1].installed);
         assert!(matches_payload(&current));
         assert_eq!(fs::read_to_string(live).unwrap(), "keep");
@@ -516,13 +547,58 @@ approval = "keep""#;
     }
 
     #[test]
+    fn migrate_local_sources_and_block_duplicates() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dirs = dirs(tmp.path());
+        fs::create_dir_all(&dirs.codex).unwrap();
+        let config = dirs.codex.join("config.toml");
+        let local = r#"[plugins."vvorkflow-mail@my.local-market"]
+enabled=true"#;
+        fs::write(
+            &config,
+            format!("{local}\n[plugins.\"vpager@vvorkflow-ide-1-8-1\"]\nenabled=true"),
+        )
+        .unwrap();
+        assert!(plugin::inventory(&dirs)[1].conflict);
+        fs::write(&config, local).unwrap();
+        let active = &plugin::inventory(&dirs)[1];
+        assert_eq!(
+            active.registration.as_deref(),
+            Some("vvorkflow-mail@my.local-market")
+        );
+        apply(
+            &dirs,
+            "codex",
+            Path::new("unused"),
+            active.registration.as_deref(),
+            true,
+        )
+        .unwrap();
+        let switched = &plugin::inventory(&dirs)[1];
+        assert!(switched.bundled && !switched.conflict);
+        let config = dirs.gemini.join("config");
+        fs::create_dir_all(config.join("plugins/vvorkflow-mail")).unwrap();
+        assert!(require_inactive(&dirs, "agy").is_err());
+        fs::write(
+            config.join("config.json"),
+            r#"{"plugins":{"vvorkflow-mail":{"enabled":false}}}"#,
+        )
+        .unwrap();
+        require_inactive(&dirs, "agy").unwrap();
+        publish(&config.join(SOURCE), &payload()).unwrap();
+        assert!(plugin::inventory(&dirs)[2].bundled);
+        fs::write(config.join("config.json"), "{}").unwrap();
+        assert!(plugin::inventory(&dirs)[2].conflict);
+    }
+
+    #[test]
     fn an_older_ide_can_select_its_own_version() {
         let tmp = tempfile::tempdir().unwrap();
         let dirs = dirs(tmp.path());
         fs::create_dir_all(&dirs.codex).unwrap();
         fs::write(
             dirs.codex.join("config.toml"),
-            "[plugins.\"vvorkflow-mail@vvorkflow-ide-99-0-0\"]\nenabled=true",
+            "[plugins.\"vpager@vvorkflow-ide-99-0-0\"]\nenabled=true",
         )
         .unwrap();
         let before = &plugin::inventory(&dirs)[1];
@@ -531,7 +607,7 @@ approval = "keep""#;
             &dirs,
             "codex",
             Path::new("unused"),
-            before.market.as_deref(),
+            before.registration.as_deref(),
             true,
         )
         .unwrap();

@@ -204,7 +204,7 @@ See [the launch instructions](../README.md#install-the-workspace-mail-plugin) fo
   Selecting a project file MUST open it in the existing editor with the usual save and draft recovery rules.
 - **M29** After plugin setup, a normal launch of `claude`, `codex` or `agy` in a workspace terminal MUST register a distinct run without an MCP server.\
   The plugin MUST use the engine CLI for mail and the agent's hooks or monitor for events.\
-  The plugins MUST share the [mail skill](../crates/vvorkflow-server/mail/SKILL.md).\
+  The plugins MUST share the [mail skill](../crates/vvorkflow-server/mail/skills/vpager/SKILL.md).\
   A catalog MUST reference this source. It MUST NOT install another copy alongside the plugin.\
   Ending the run or its bound terminal MUST remove its registration without disrupting agents in other terminals.\
   Launch from the Agents tab is optional. The mail CLI MUST NOT launch a harness.

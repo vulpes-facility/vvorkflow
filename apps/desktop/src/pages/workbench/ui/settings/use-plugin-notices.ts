@@ -50,7 +50,7 @@ export function usePluginNotices(
   )
   const summary =
     home && inventory.error
-      ? 'Mail plugin inventory unavailable'
+      ? 'Pager inventory unavailable'
       : pluginSummary(plugins, notices)
   return { notices, summary }
 }

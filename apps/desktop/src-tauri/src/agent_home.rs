@@ -50,7 +50,7 @@ pub async fn claude_status_line(
 
 const MAIL_REQUIREMENTS: &[u8] =
     include_bytes!("../../../../crates/vvorkflow-server/mail/compatibility.json");
-const CHECK_FAILED: &str = "Could not verify the bundled mail plugin.";
+const CHECK_FAILED: &str = "Could not verify the bundled version of Pager.";
 
 #[derive(serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -65,7 +65,7 @@ fn check_release(data: &[u8], command: &str, engine: &str) -> Result<(), String>
     let current = semver::Version::parse(engine).map_err(|_| CHECK_FAILED)?;
     if current.cmp_precedence(minimum).is_lt() {
         return Err(format!(
-            "Mail plugin {} requires engine {minimum} or later. Update vvorkflow (current engine {current}).",
+            "Pager {} requires engine {minimum} or later. Update vvorkflow (current engine {current}).",
             release.version
         ));
     }

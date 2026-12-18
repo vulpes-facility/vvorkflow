@@ -3,10 +3,11 @@ use semver::Version;
 use serde_json::Value;
 use std::{fs, path::Path};
 
+const OLD: &str = "vvorkflow-mail";
+#[cfg(test)]
 const ID: &str = "vvorkflow-mail@vvorkflow";
+#[cfg(test)]
 const ORG_ID: &str = "vvorkflow-mail@vulpes";
-const FOLDER: &str = "plugins/vvorkflow-mail";
-
 #[derive(serde::Serialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct Plugin {
@@ -18,7 +19,7 @@ pub(super) struct Plugin {
     pub(super) bundled: bool,
     reference: &'static str,
     #[serde(skip)]
-    pub(super) market: Option<String>,
+    pub(super) registration: Option<String>,
     legacy: bool,
     pub(super) conflict: bool,
 }
@@ -46,21 +47,22 @@ fn installed_version(
     locations: &Locations,
     command: &str,
     manifest: &str,
-    market: &str,
+    registration: &str,
 ) -> Option<Version> {
+    let (name, market) = registration.split_once('@').unwrap_or((registration, ""));
     match command {
         "codex" => {
             let cache = locations
                 .codex
                 .join("plugins/cache")
                 .join(market)
-                .join("vvorkflow-mail");
+                .join(name);
             fs::read_dir(cache)
                 .ok()?
                 .flatten()
                 .filter_map(|entry| {
                     let data = json(&entry.path().join(manifest))?;
-                    if data["name"] != "vvorkflow-mail" {
+                    if data["name"] != name {
                         return None;
                     }
                     version(&data)
@@ -69,7 +71,7 @@ fn installed_version(
         }
         "claude" => {
             let registry = json(&locations.claude.join("plugins/installed_plugins.json"))?;
-            let entry = registry["plugins"][format!("vvorkflow-mail@{market}")]
+            let entry = registry["plugins"][registration]
                 .as_array()?
                 .iter()
                 .find(|entry| entry["scope"] == "user")?;
@@ -77,31 +79,52 @@ fn installed_version(
                 && source["source"]["source"] == "directory"
                 && let Some(path) = source["installLocation"].as_str()
                 && Path::new(path).is_absolute()
-                && let Some(data) = json(&Path::new(path).join(FOLDER).join(manifest))
-                && data["name"] == "vvorkflow-mail"
+                && let Some(data) = json(&Path::new(path).join("plugins").join(name).join(manifest))
+                && data["name"] == name
             {
                 return version(&data);
             }
             version(entry)
         }
         "agy" => version(&json(
-            &locations.gemini.join("config").join(FOLDER).join(manifest),
+            &locations
+                .gemini
+                .join("config")
+                .join("plugins")
+                .join(name)
+                .join(manifest),
         )?),
         _ => None,
     }
 }
 
-fn markets(dirs: &Locations, command: &str) -> Vec<String> {
+// Use the complete ID for migration, including installations from a local
+// directory marketplace. Never derive paths from an unchecked registry key.
+fn registrations(dirs: &Locations, command: &str) -> Vec<String> {
     let mut ids = Vec::new();
+    if command == "agy" {
+        let config = dirs.gemini.join("config");
+        let settings = json(&config.join("config.json")).unwrap_or_default();
+        for name in [OLD, bundle::NAME] {
+            if config.join("plugins").join(name).is_dir()
+                && settings["plugins"][name]["enabled"] != false
+            {
+                ids.push(name.to_owned());
+            }
+        }
+        return ids;
+    }
     let mut add = |id: &str| {
-        if let Some(name) = id.strip_prefix("vvorkflow-mail@")
-            && (id == ID
-                || id == ORG_ID
-                || name.strip_prefix("vvorkflow-ide-").is_some_and(|v| {
-                    !v.is_empty() && v.bytes().all(|b| b.is_ascii_digit() || b == b'-')
-                }))
+        if let Some((name, market)) = id.split_once('@')
+            && !market.is_empty()
+            && market != "."
+            && market != ".."
+            && market
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b"-_.".contains(&b))
+            && (name == OLD || (name == bundle::NAME && market.starts_with("vvorkflow-ide-")))
         {
-            ids.push(name.to_owned());
+            ids.push(id.to_owned());
         }
     };
     if command == "codex" {
@@ -109,8 +132,10 @@ fn markets(dirs: &Locations, command: &str) -> Vec<String> {
             && let Ok(config) = text.parse::<toml_edit::DocumentMut>()
             && let Some(table) = config.get("plugins").and_then(|t| t.as_table_like())
         {
-            for (id, _) in table.iter() {
-                add(id);
+            for (id, row) in table.iter() {
+                if row.get("enabled").and_then(|v| v.as_bool()) != Some(false) {
+                    add(id);
+                }
             }
         }
     } else if command == "claude"
@@ -128,16 +153,16 @@ fn markets(dirs: &Locations, command: &str) -> Vec<String> {
             }
         }
     }
-    ids.sort_by_key(|name| name != "vvorkflow");
     ids
 }
 
-fn bundled(dirs: &Locations, command: &str, market: Option<&str>) -> bool {
+fn bundled(dirs: &Locations, command: &str, registration: Option<&str>) -> bool {
     if command == "agy" {
-        return bundle::matches_payload(&dirs.gemini.join("config").join(FOLDER));
+        return registration == Some(bundle::NAME)
+            && bundle::matches_payload(&dirs.gemini.join("config").join(bundle::SOURCE));
     }
     let name = bundle::market();
-    if market != Some(&name) {
+    if registration != Some(format!("{}@{name}", bundle::NAME).as_str()) {
         return false;
     }
     let root = bundle::location(dirs);
@@ -166,7 +191,7 @@ fn bundled(dirs: &Locations, command: &str, market: Option<&str>) -> bool {
                 .codex
                 .join("plugins/cache")
                 .join(name)
-                .join("vvorkflow-mail")
+                .join(bundle::NAME)
                 .join(bundle::MAIL_VERSION),
         )
 }
@@ -179,33 +204,27 @@ pub(super) fn inventory(locations: &Locations) -> Vec<Plugin> {
     ]
     .into_iter()
     .map(|(command, manifest)| {
-        let ids = markets(locations, command);
-        let market = ids.first().cloned();
-        let installed = market.is_some()
-            || (command == "agy" && locations.gemini.join("config").join(FOLDER).is_dir());
-        let version = installed
-            .then(|| {
-                installed_version(
-                    locations,
-                    command,
-                    manifest,
-                    market.as_deref().unwrap_or_default(),
-                )
-            })
-            .flatten()
+        let ids = registrations(locations, command);
+        let registration = ids.first().cloned();
+        let installed = registration.is_some();
+        let version = registration
+            .as_deref()
+            .and_then(|id| installed_version(locations, command, manifest, id))
             .map(|v| v.to_string());
         let conflict = ids.len() > 1;
         Plugin {
             command,
             installed,
-            legacy: market.as_deref() == Some("vvorkflow"),
+            legacy: registration
+                .as_deref()
+                .is_some_and(|id| id == OLD || id.starts_with("vvorkflow-mail@")),
             conflict,
             bundled: !conflict
                 && version.as_deref() == Some(bundle::MAIL_VERSION)
-                && bundled(locations, command, market.as_deref()),
+                && bundled(locations, command, registration.as_deref()),
             version,
             reference: bundle::MAIL_VERSION,
-            market,
+            registration,
         }
     })
     .collect()
@@ -255,7 +274,7 @@ enabled=true"#
         let plugins = inventory(&dirs);
         for p in &plugins[..2] {
             assert!(p.installed);
-            assert!(!p.legacy);
+            assert!(p.legacy);
         }
         assert_eq!(plugins[1].version.as_deref(), Some("1.0.0"));
         fs::write(
