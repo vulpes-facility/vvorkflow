@@ -51,7 +51,8 @@ pub(super) fn check_message(key: &str, body: &str) -> Result<(), &'static str> {
 pub(super) struct Broadcast {
     room: String,
     digest: [u8; 32],
-    recipients: Vec<(Uuid, Uuid)>,
+    // Never resolve a missing address to a new run on retry.
+    recipients: Vec<(Uuid, Option<Uuid>)>,
 }
 
 impl Mail {
@@ -79,14 +80,32 @@ impl Mail {
     // Compare only visible rooms. A fresh subscription or a newly joined
     // room starts at the current roster, without replaying previous arrivals.
     pub(super) fn refresh_rooms(&self, members: &mut HashMap<Uuid, Member>, editor: Option<Uuid>) {
-        if !members
-            .values()
-            .any(|member| member.subscriptions.rooms.is_some())
-        {
+        if !members.values().any(|member| {
+            !member.rooms.is_empty()
+                || !member.subscriptions.known.is_empty()
+                || member.subscriptions.rooms.is_some()
+        }) {
             return;
         }
         let current = self.room_members(members);
         for (&id, member) in members {
+            // Remember only public IDs observed while this run belonged
+            // to the room. No subscription is required for send warnings.
+            let known = &mut member.subscriptions.known;
+            known.retain(|name, _| member.rooms.contains_key(name));
+            for name in member.rooms.keys() {
+                let prior = known.entry(name.clone()).or_default();
+                if let Some((_, active)) = current.get(name) {
+                    for address in active {
+                        if prior.len() >= MAX_SENT {
+                            break;
+                        }
+                        if *address != member.address {
+                            prior.insert(*address);
+                        }
+                    }
+                }
+            }
             let Some(mut seen) = member.subscriptions.rooms.take() else {
                 continue;
             };
@@ -217,7 +236,15 @@ impl Mail {
             }
             let (_, mut ids) = self.room_members(members).remove(&room).unwrap();
             ids.remove(&sender.address);
-            if ids.is_empty() {
+            let absent = sender
+                .subscriptions
+                .known
+                .get(&room)
+                .into_iter()
+                .flat_map(|previous| previous.difference(&ids))
+                .copied()
+                .collect::<Vec<_>>();
+            if ids.is_empty() && absent.is_empty() {
                 return Err("No other members in this room.");
             }
             if sender.sent.len() + ids.len() > MAX_SENT
@@ -227,14 +254,19 @@ impl Mail {
                     .map(|batch| batch.recipients.len())
                     .sum::<usize>()
                     + ids.len()
+                    + absent.len()
                     > MAX_SENT
             {
                 return Err("This run has reached its message limit.");
             }
-            let recipients = ids
+            let mut recipients = ids
                 .into_iter()
-                .map(|address| self.destination(members, address).map(|run| (address, run)))
+                .map(|address| {
+                    self.destination(members, address)
+                        .map(|run| (address, Some(run)))
+                })
                 .collect::<Result<Vec<_>, _>>()?;
+            recipients.extend(absent.into_iter().map(|address| (address, None)));
             members.get_mut(&id).unwrap().broadcasts.insert(
                 key.clone(),
                 Broadcast {
@@ -250,6 +282,9 @@ impl Mail {
         let deliveries = recipients
             .into_iter()
             .map(|(address, to)| {
+                let Some(to)=to else {
+                    return (address,Err("Not delivered. This member is absent from the room. Check the roster before sending again."));
+                };
                 let child = format!("\0{to}{key}");
                 (
                     address,

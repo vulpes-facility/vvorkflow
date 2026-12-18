@@ -1,6 +1,9 @@
 //! Exercise plugin hooks and CLI commands against an actual workspace shell.
 //! No agent account or external service participates in this test.
 
+#[path = "mail_plugins/recovery.rs"]
+mod recovery;
+
 use serde_json::{Value, json};
 use std::{
     io::Write,
