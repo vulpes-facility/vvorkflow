@@ -7,7 +7,6 @@ use std::{
     fs,
     io::{self, Write},
     path::{Path, PathBuf},
-    process::Stdio,
 };
 
 pub const MAIL_VERSION: &str = env!("VVORKFLOW_MAIL_VERSION");
@@ -145,17 +144,16 @@ pub(super) fn location(dirs: &Locations) -> PathBuf {
     dirs.home.join(".vvorkflow/mail").join(market())
 }
 
+// The installer runs in the terminal of the user. The agent CLI shares it,
+// so its output, errors and prompts stay visible there.
 fn run(program: &Path, root: &Path, args: &[&str]) -> Result<()> {
-    // Use the same Windows console and environment rules as other helpers.
-    // The installer runs synchronously in a terminal and shows the CLI output.
-    let mut child = super::background(program).into_std();
-    child
+    let status = super::foreground(program)
         .current_dir(root)
-        .stdin(Stdio::inherit())
-        .stderr(Stdio::inherit())
         .arg("plugin")
-        .args(args);
-    if !child.status().map_err(io_error)?.success() {
+        .args(args)
+        .status()
+        .map_err(io_error)?;
+    if !status.success() {
         return Err("The agent could not change Pager.".into());
     }
     Ok(())
