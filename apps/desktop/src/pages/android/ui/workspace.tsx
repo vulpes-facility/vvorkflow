@@ -57,6 +57,9 @@ export function Workspace({
   const [busy, lock] = useState(false)
   const edits = useSyncExternalStore(drafts.subscribe, drafts.snapshot)
   const failure = useSyncExternalStore(drafts.subscribe, drafts.failure)
+  if (folder && !trees.some((tree) => tree.worktree === folder.tree.worktree)) {
+    setFolder(undefined)
+  }
   const root = folder?.tree.worktree
   const sessions = ['pc', 'sessions', workspace.key]
   const path = folder?.path ?? ''

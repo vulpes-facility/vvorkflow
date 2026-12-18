@@ -790,6 +790,10 @@ export function openWorkspace(path: string): Promise<Workspace> {
   return request('workspace.open', { path })
 }
 
+export function watchWorkspace(path: string): Promise<Workspace> {
+  return request('workspace.open', { path, watch: true })
+}
+
 /**
  * Writes the projects and the settings of a workspace to a workspace file.
  *
@@ -801,8 +805,14 @@ export function writeWorkspace(
   path: string,
   projects: string[],
   settings: WorkspaceSettings,
+  expectedVersion: Workspace['version'],
 ): Promise<Workspace> {
-  return request('workspace.write', { path, projects, settings })
+  return request('workspace.write', {
+    path,
+    projects,
+    settings,
+    expectedVersion,
+  })
 }
 
 /** Lists the recent workspaces of the engine, the last one that opened first. */

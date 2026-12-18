@@ -37,6 +37,7 @@ pub use files::TEXT_LIMIT;
 pub use profiles::agents as detected_agents;
 #[cfg(windows)]
 pub use profiles::profiles as terminal_profiles;
+pub use workspaces::WorkspaceWatch;
 
 use crate::session::Sessions;
 

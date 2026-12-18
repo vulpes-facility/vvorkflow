@@ -297,6 +297,7 @@ mod tests {
         let key = file.canonicalize().unwrap().to_str().unwrap().to_owned();
         views.claim("main", Some(key.clone())).unwrap();
         let save = Request::WriteWorkspace(WriteWorkspace {
+            expected_version: None,
             path: root
                 .path()
                 .join("folder/../active.vvorkflow-workspace")

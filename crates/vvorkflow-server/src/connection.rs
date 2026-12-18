@@ -455,12 +455,22 @@ async fn read<S>(
     let mut watching_mail = false;
     let mut usage = shared.usage.updates();
     let mut watching_usage = false;
+    let workspace = Arc::new(Mutex::new(vvorkflow_engine::WorkspaceWatch::default()));
+    let changed = Arc::new(Notify::new());
+    let mut watching_workspace = false;
+    // Earlier protocol 12 clients do not echo the version they opened.
+    let last_open = Arc::new(Mutex::new(None::<(String, Option<String>)>));
     loop {
         let message = tokio::select! {
             next = source.next() => match next {
                 Some(Ok(message)) => message,
                 _ => return,
             },
+            () = changed.notified(), if watching_workspace => {
+                watching_workspace = false;
+                if send.send(event(Event::WorkspaceChanged(Done {}))).await.is_err() { return; }
+                continue;
+            }
             _ = usage.changed(), if watching_usage => {
                 watching_usage = false;
                 let changed = vvorkflow_protocol::ReadAgentUsage { agent: vvorkflow_protocol::MailAgent::Claude };
@@ -716,6 +726,12 @@ async fn read<S>(
                 // A watch starts on a blocking thread too: it reads the git
                 // status and the folders of the worktree.
                 let (client, wake) = (attached.client, attached.waker());
+                if matches!(&request, Request::OpenWorkspace(open) if open.watch == Some(true)) {
+                    watching_workspace = true;
+                }
+                let last_open = Arc::clone(&last_open);
+                let workspace = Arc::clone(&workspace);
+                let changed = Arc::clone(&changed);
                 let remote = attached.remote;
                 requests.spawn(async move {
                     let Ok(worker) = workers.acquire_owned().await else {
@@ -724,6 +740,17 @@ async fn read<S>(
                     let value = tokio::task::spawn_blocking(move || {
                         let _worker = worker;
                         match (request, remote) {
+                            (Request::OpenWorkspace(target), remote)
+                                if target.watch == Some(true) =>
+                            {
+                                workspace
+                                    .lock()
+                                    .unwrap()
+                                    .read(&engine, target, remote.is_some(), move || {
+                                        changed.notify_one()
+                                    })
+                                    .map(Response::Workspace)
+                            }
                             (Request::WatchWorktree(target), remote) => {
                                 if remote.is_some() {
                                     engine.refuse_outside_projects(&Request::WatchWorktree(
@@ -733,6 +760,28 @@ async fn read<S>(
                                 engine
                                     .watch_worktree(&target.worktree, client, wake)
                                     .map(|()| Response::Done(Done {}))
+                            }
+                            (
+                                mut request @ (Request::OpenWorkspace(_)
+                                | Request::WriteWorkspace(_)),
+                                peer,
+                            ) => {
+                                let mut last = last_open.lock().unwrap();
+                                if let Request::WriteWorkspace(write) = &mut request
+                                    && write.expected_version.is_none()
+                                    && let Some((key, version)) = &*last
+                                    && key == &write.path
+                                {
+                                    write.expected_version.clone_from(version);
+                                }
+                                let response = match peer {
+                                    Some(peer) => engine.handle_remote(request, &peer),
+                                    None => engine.handle(request),
+                                }?;
+                                if let Response::Workspace(current) = &response {
+                                    *last = Some((current.key.clone(), current.version.clone()));
+                                }
+                                Ok(response)
                             }
                             (request, Some(peer)) => engine.handle_remote(request, &peer),
                             (request, None) => engine.handle(request),
