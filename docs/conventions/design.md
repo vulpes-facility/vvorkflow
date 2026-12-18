@@ -72,6 +72,8 @@ The app MUST conform to WCAG 2.2 Level AA.
    The Welcome tab lays out by the width of the editor area, and the status bar items wrap to more rows.\
    The editor content and the terminal are two-dimensional content, which the criterion leaves out.
 9. Respect `prefers-reduced-motion`.\
+   A dialog, popover, menu or command palette MUST release keyboard input as soon as it starts to close.\
+   During the exit animation it MUST NOT take focus from another control.\
    Only menus, popovers, and the command palette move, for 120 to 160 ms.
 10. `pnpm screens` checks each screen story with axe-core, for the rules of WCAG 2.0, 2.1, and 2.2 at Level A and AA.\
     It also measures each pointer target, and finds horizontal scroll in the page and in each scroll area.\

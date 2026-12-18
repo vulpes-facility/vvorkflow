@@ -1,3 +1,4 @@
+import { renderPopup } from './popup'
 import { Menu as MenuPrimitive } from '@base-ui/react/menu'
 import { Menubar as MenubarPrimitive } from '@base-ui/react/menubar'
 import { cn } from 'cn'
@@ -48,6 +49,7 @@ function MenubarContent({
         sideOffset={2}
       >
         <MenuPrimitive.Popup
+          render={renderPopup}
           data-slot="menubar-content"
           data-focus-owner={owner}
           className={cn(
