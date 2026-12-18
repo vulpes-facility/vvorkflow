@@ -119,7 +119,12 @@ test('the rename menu keeps the dialog and the selection', async ({ page }) => {
     .click({ button: 'right' })
   await item(page, 'Rename…').click()
   const field = page.getByRole('textbox', { name: 'Name', exact: true })
-  await field.press('Shift+F10')
+  // Let the dialog focus the field and select the stem. Locator.press can
+  // focus the field itself and put the caret before the name.
+  await expect(field).toBeFocused()
+  await expect(field).toHaveJSProperty('selectionStart', 0)
+  await expect(field).toHaveJSProperty('selectionEnd', 'scratch'.length)
+  await page.keyboard.press('Shift+F10')
   await expect(item(page, 'Copy')).toBeEnabled()
   await expect(menu(page)).toBeFocused()
   await page.keyboard.press('End')
