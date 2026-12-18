@@ -127,3 +127,52 @@ test('the IME follows the cursor when a program redraws its prompt', async ({
     .toBeGreaterThan(anchor!.y)
   expect((await input.boundingBox())!.y).toBe((await view.boundingBox())!.y)
 })
+
+test('the first focus and the return to a terminal put the IME at the cursor', async ({
+  page,
+}) => {
+  // The workbench can give a newly mounted tab focus as soon as its
+  // input exists. A later boundingBox would miss the offscreen frame.
+  await page.addInitScript(() => {
+    const observer = new MutationObserver(() => {
+      const input = document.querySelector<HTMLTextAreaElement>(
+        '.xterm-helper-textarea[data-tab-focus]',
+      )
+      if (!input) return
+      observer.disconnect()
+      input.addEventListener('focusin', () => {
+        const box = input.getBoundingClientRect()
+        const screen = input
+          .closest('.xterm')!
+          .querySelector('.xterm-screen')!
+          .getBoundingClientRect()
+        input.dataset.focusCell = JSON.stringify([
+          box.x - screen.x,
+          box.y - screen.y,
+          box.width,
+          box.height,
+        ])
+      })
+      input.focus({ preventScroll: true })
+    })
+    observer.observe(document, { childList: true, subtree: true })
+  })
+  await page.goto(
+    '/iframe.html?id=screens-workbench--terminal-sizes&viewMode=story&globals=a11y.manual:!true&args=platform:windows',
+  )
+  const input = page.getByRole('textbox', { name: 'Terminal input' })
+  await expect(input).toBeFocused()
+  const cell = () =>
+    input.evaluate((el) => JSON.parse(el.dataset.focusCell!) as number[])
+  const [x, y, width, height] = await cell()
+  expect([x, y]).toEqual([0, 0])
+  expect(width).toBeGreaterThan(0)
+  expect(height).toBeGreaterThan(0)
+  await expect(page.locator('.xterm-accessibility-tree')).toContainText('A')
+  await page.getByRole('tab', { name: 'Explorer', exact: true }).focus()
+  await page.evaluate(() => window.terminalOutput!('\x1b[10;5H'))
+  await input.focus()
+  const [left, top, w, h] = await cell()
+  expect(Math.round(left / w)).toBe(4)
+  expect(Math.round(top / h)).toBe(9)
+})
