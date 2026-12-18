@@ -231,6 +231,9 @@ The app runs the same command in a new terminal.\
 Check the versions and type `yes` to confirm, or press Enter to cancel.\
 Select **Refresh plugins** to check the installation.\
 Hover over or focus the dot on **Settings** for a summary and the icon beside an agent for details.\
+After the switch, the dot and the Codex icon stay visible until Codex confirms all six Pager hooks.\
+If approval is missing, open `/hooks` in Codex, review the hooks and approve them.\
+Select **Refresh plugins** to check again.\
 The engine lists local Codex runs in the workspace but cannot identify the plugin version each run loaded.\
 Restart the sessions that you opened before the switch.
 

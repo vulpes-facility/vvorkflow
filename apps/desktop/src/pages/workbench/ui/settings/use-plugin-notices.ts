@@ -19,6 +19,23 @@ export function usePluginNotices(
     retry: false,
   })
   const plugins = home ? (inventory.data?.plugins ?? []) : []
+  const checkHooks =
+    home && plugins.some((p) => p.command === 'codex' && p.bundled)
+  const approval = useQuery({
+    queryKey: ['pager-hooks', 'local'],
+    queryFn: checkHooks ? home.pagerHooks : skipToken,
+    retry: false,
+    gcTime: 0,
+    networkMode: 'always',
+    // The user can grant approval in a terminal without leaving the window.
+    refetchInterval: ({ state }) =>
+      checkHooks &&
+      !state.error &&
+      (state.data === 'unapproved' || state.data === 'disabled')
+        ? 30_000
+        : false,
+  })
+  const hooks = approval.isError ? 'unavailable' : (approval.data ?? 'checking')
   const enabled =
     mail &&
     workspace &&
@@ -47,10 +64,11 @@ export function usePluginNotices(
   const notices = pluginNotices(
     plugins,
     !enabled || sessions.isError ? undefined : (sessions.data ?? []),
+    hooks,
   )
   const summary =
     home && inventory.error
       ? 'Pager inventory unavailable'
-      : pluginSummary(plugins, notices)
+      : pluginSummary(plugins, notices, hooks)
   return { notices, summary }
 }

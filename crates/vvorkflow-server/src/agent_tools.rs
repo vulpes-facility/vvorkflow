@@ -2,6 +2,8 @@
 //! through a remote engine request or the workspace file API.
 mod bundle;
 pub(crate) mod codex;
+mod pager;
+pub use pager::{PagerHooks, pager_hooks};
 mod plugin;
 mod status_line;
 pub use bundle::{MAIL_VERSION, mail_plugin};

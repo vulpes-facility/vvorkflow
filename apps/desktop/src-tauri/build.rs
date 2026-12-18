@@ -55,6 +55,7 @@ fn main() {
             "list_engines",
             "device_certificate",
             "agent_home",
+            "pager_hooks",
             "claude_status_line",
             "check_mail_plugin",
             "read_agent_instruction",

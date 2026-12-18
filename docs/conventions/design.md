@@ -178,6 +178,8 @@ Put **Pager** in **Settings > Plugins** on the local engine.\
 Show **Install** or **Uninstall** beside the version and **Use** with the IDE version when a switch is available.\
 Show a dot on **Settings** and an icon beside each agent that needs attention.\
 On hover and keyboard focus, show a summary on the dot and the agent, versions, session information and action on the icon.\
+For Pager in Codex, show the `/hooks` action until Codex confirms approval of all six hooks.\
+Explain any failure to read the approval state.\
 Clear both indicators when the issue is resolved.\
 Show the usage source and the last Claude Code report in **Plugins**.\
 The app MUST change the Claude Code status line only after consent in a Settings dialog in **Plugins**.\

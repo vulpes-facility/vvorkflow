@@ -241,7 +241,7 @@ test('plugin notices work with hover and focus and status line changes need cons
   await settings.focus()
   await expect(tip).toContainText('Pager update needed')
   await plugins(page)
-  const update = page.getByRole('button', { name: 'Codex update needed' })
+  const update = page.getByRole('button', { name: 'Codex Pager update needed' })
   await update.hover()
   await expect(tip).toContainText('Installed 1.2.1')
   await page.mouse.move(800, 400)
@@ -292,9 +292,7 @@ test('only bundled commands run in a new terminal', async ({ page }) => {
   const uninstall = page.getByRole('button', {
     name: 'Uninstall Pager for Codex',
   })
-  await expect(
-    page.getByRole('button', { name: /Pager for/ }),
-  ).toHaveCount(3)
+  await expect(page.getByRole('button', { name: /Pager for/ })).toHaveCount(3)
   await expect(install).toHaveText('Install')
   await expect(uninstall).toHaveText('Uninstall')
   await expect(page.getByText('1.2.1', { exact: true })).toBeVisible()
@@ -535,4 +533,38 @@ test('switch to the IDE version keeps removal available and launches only the bu
   await expect(
     page.getByRole('button', { name: 'Uninstall Pager for Codex' }),
   ).toBeEnabled()
+})
+
+test('Pager keeps the Codex approval notice until hooks/list confirms approval', async ({
+  page,
+}) => {
+  await page.goto(
+    '/iframe.html?id=screens-workbench--agents-pager&viewMode=story&globals=a11y.manual:!true',
+  )
+  await page.getByRole('tab', { name: 'Agents' }).click()
+  const settings = page.getByRole('button', { name: 'Settings', exact: true })
+  const dot = settings.locator('[data-plugin-notice]')
+  const tip = page.locator('[data-slot="tooltip-content"][data-open]')
+  await expect(dot).toHaveCount(1)
+  await settings.hover()
+  await expect(tip).toContainText('/hooks in Codex')
+  await page.mouse.move(800, 400)
+  await page.keyboard.press('Tab')
+  await settings.focus()
+  await expect(tip).toContainText('six vpager hooks')
+  await plugins(page)
+  const icon = page.getByRole('button', { name: 'Codex Pager status' })
+  await icon.hover()
+  await expect(tip).toContainText('/hooks in Codex')
+  await page.mouse.move(800, 400)
+  await page.keyboard.press('Tab')
+  await icon.focus()
+  await expect(tip).toContainText('six vpager hooks')
+  await page.evaluate(() =>
+    document.documentElement.setAttribute('data-approved', ''),
+  )
+  await page.getByRole('button', { name: 'Refresh plugins' }).click()
+  await expect(icon).toHaveCount(0)
+  await expect(dot).toHaveCount(0)
+  expect(await page.evaluate(() => window.terminalInput ?? [])).toEqual([])
 })

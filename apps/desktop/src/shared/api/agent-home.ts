@@ -23,7 +23,18 @@ const statusLine = z.object({
   state: z.enum(['managed', 'custom', 'off']),
 })
 
+const pagerHooks = z.enum([
+  'approved',
+  'unapproved',
+  'disabled',
+  'incomplete',
+  'unavailable',
+  'timeout',
+  'noProgram',
+])
+
 export const agentHome = {
+  pagerHooks: async () => pagerHooks.parse(await invoke('pager_hooks')),
   statusLine: async (enabled?: boolean) =>
     statusLine.parse(
       await invoke('claude_status_line', { enabled: enabled ?? null }),

@@ -431,6 +431,7 @@ export const Agents: Story = {
     })),
     workspace: { key: '/code/vvorkflow', save: fn() },
     agentHome: {
+      pagerHooks: async () => 'approved',
       statusLine: sampleStatusLine(),
       checkInstall: async () => {},
       list: async () => ({
@@ -514,6 +515,7 @@ export const AgentsPlugins: Story = {
   args: {
     ...AgentsUsage.args,
     agentHome: {
+      pagerHooks: async () => 'approved',
       statusLine: sampleStatusLine(),
       checkInstall: async () => {},
       list: async () => ({
@@ -551,6 +553,51 @@ export const AgentsPlugins: Story = {
         ],
       }),
       read: async () => '',
+    },
+  },
+}
+export const AgentsPager: Story = {
+  ...Agents,
+  args: {
+    ...Agents.args,
+    mail: {
+      ...sampleMail(),
+      read: async () => ({
+        machine: 'MacBook-Pro',
+        runs: [],
+        rooms: [],
+        messages: [],
+      }),
+    },
+    agentHome: {
+      ...Agents.args!.agentHome!,
+      pagerHooks: async () =>
+        document.documentElement.hasAttribute('data-approved')
+          ? 'approved'
+          : 'unapproved',
+      list: async () => ({
+        files: [],
+        plugins: [
+          {
+            command: 'codex',
+            installed: true,
+            bundled: true,
+            legacy: false,
+            conflict: false,
+            version: '1.8.1',
+            reference: '1.8.1',
+          },
+          {
+            command: 'claude',
+            installed: false,
+            bundled: false,
+            legacy: false,
+            conflict: false,
+            version: null,
+            reference: '1.8.1',
+          },
+        ],
+      }),
     },
   },
 }

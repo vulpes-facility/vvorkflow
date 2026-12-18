@@ -105,6 +105,7 @@ export function PluginSettings({
                 void client.invalidateQueries({
                   queryKey: ['claude-status-line'],
                 })
+                void client.invalidateQueries({ queryKey: ['pager-hooks'] })
                 void client.invalidateQueries({ queryKey: ['plugin-sessions'] })
                 void client.invalidateQueries({
                   queryKey: ['agent-usage', 'local', 'claude'],
@@ -173,8 +174,8 @@ export function PluginSettings({
                                 aria-label={
                                   names[command] +
                                   (!plugin.bundled && !!version && !conflict
-                                    ? ' update needed'
-                                    : ' status unknown')
+                                    ? ' Pager update needed'
+                                    : ' Pager status')
                                 }
                                 className="flex size-6 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-hover focus-visible:outline-ring"
                               />

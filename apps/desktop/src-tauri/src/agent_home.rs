@@ -33,6 +33,15 @@ pub async fn read_agent_instruction(
 }
 
 #[tauri::command]
+pub async fn pager_hooks(
+    window: tauri::Window,
+    views: State<'_, Workbenches>,
+) -> Result<agent_tools::PagerHooks, String> {
+    local(&views.router(window.label()))?;
+    Ok(agent_tools::pager_hooks().await)
+}
+
+#[tauri::command]
 pub async fn claude_status_line(
     window: tauri::Window,
     views: State<'_, Workbenches>,
