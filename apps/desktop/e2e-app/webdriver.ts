@@ -84,13 +84,17 @@ export function listens(port: number): Promise<boolean> {
   })
 }
 
+function exited(app: ChildProcess) {
+  return app.exitCode !== null || app.signalCode !== null
+}
+
 /**
  * Closes the windows of an app that the test started, as a user does, and
  * waits until it ends; an app that stays after 20 seconds ends by force.
  * Only the app ends: its engine is another process, and keeps its sessions.
  */
 async function closeApp(app: ChildProcess): Promise<void> {
-  if (app.pid === undefined || app.exitCode !== null || app.signalCode) return
+  if (app.pid === undefined || exited(app)) return
   const ended = new Promise<void>((resolve) =>
     app.once('exit', () => resolve()),
   )
@@ -177,19 +181,36 @@ export class Session {
     // Give a cold WebView2 the same budget as one WebDriver command.
     // Stop waiting if the process we started has already exited.
     const url = `http://127.0.0.1:${port}/json/version`
-    const state = await until(
-      async () => {
-        if (app && (app.exitCode !== null || app.signalCode)) return 'exited'
-        const response = await fetch(url, { signal: AbortSignal.timeout(2000) })
-        await response.body?.cancel()
-        return response.ok && 'ready'
-      },
-      `WebView2 listens for the driver at ${url}`,
-      60_000,
-    )
-    if (state === 'exited')
+    const stopped = new AbortController()
+    const stop = () => stopped.abort()
+    app?.once('exit', stop)
+    try {
+      await until(
+        async () => {
+          if (app && exited(app)) return true
+          const signal = AbortSignal.any([
+            stopped.signal,
+            AbortSignal.timeout(2000),
+          ])
+          try {
+            const response = await fetch(url, { signal })
+            await response.body?.cancel()
+            return response.ok
+          } catch (error) {
+            if (stopped.signal.aborted) return true
+            throw error
+          }
+        },
+        `WebView2 listens for the driver at ${url}`,
+        60_000,
+      )
+    } finally {
+      app?.off('exit', stop)
+    }
+    // WebView2 can answer even if the app exited during the request.
+    if (app && exited(app))
       throw new Error(
-        `App exited before WebView2 was ready (${app?.signalCode ?? app?.exitCode}).`,
+        `App exited before WebView2 was ready (${app.signalCode ?? app.exitCode}).`,
       )
     const started = await command<{ sessionId: string }>(
       `${driver}/session`,
