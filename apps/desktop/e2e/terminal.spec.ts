@@ -11,7 +11,7 @@ declare global {
 
 // The keyboard behavior of a terminal tab, and the F6 way between the regions.
 // The program gets each key that a terminal emulator gives to a program.
-const terminalStory = (platform: 'macos' | 'linux') =>
+const terminalStory = (platform: 'macos' | 'linux' | 'windows') =>
   `/iframe.html?id=screens-workbench--terminal&viewMode=story&globals=a11y.manual:!true&args=platform:${platform}`
 
 async function openTerminal(
@@ -73,7 +73,10 @@ test('on Linux, the Ctrl keys, Tab, and F6 go to the program, and Ctrl+Shift+E l
   await expect(page.locator('[data-region="side-bar"] :focus')).toHaveCount(1)
 })
 
-async function interactiveTerminal(page: Page, platform: 'linux' | 'macos') {
+async function interactiveTerminal(
+  page: Page,
+  platform: 'linux' | 'macos' | 'windows',
+) {
   await page.goto(
     terminalStory(platform).replace('--terminal&', '--terminal-sizes&'),
   )
@@ -86,7 +89,7 @@ async function interactiveTerminal(page: Page, platform: 'linux' | 'macos') {
   return input
 }
 
-for (const platform of ['macos', 'linux'] as const) {
+for (const platform of ['macos', 'linux', 'windows'] as const) {
   test(`${platform} keeps the browser menu out of the terminal and reports right clicks once`, async ({
     page,
   }) => {
@@ -104,7 +107,10 @@ for (const platform of ['macos', 'linux'] as const) {
       document.addEventListener(
         'contextmenu',
         (event) => {
-          if (event.target instanceof Element && event.target.closest('.xterm'))
+          if (
+            event.target instanceof Element &&
+            event.target.closest('.xterm, [role="menu"]')
+          )
             events.push(event)
         },
         true,
@@ -143,6 +149,12 @@ for (const platform of ['macos', 'linux'] as const) {
       await page.keyboard.press(key)
       await dismiss()
     }
+    // On Windows, Menu keyup can target the popup that opened on keydown.
+    expect(
+      await requests.evaluate((events) =>
+        events.every((event) => event.defaultPrevented),
+      ),
+    ).toBe(true)
     expect(await sent()).toBe(report)
   })
 

@@ -73,25 +73,27 @@ async function open(page: Page) {
   const right = () =>
     page.mouse.click(point.x + 8, point.y + 5, { button: 'right' })
   const sent = () => page.evaluate(() => window.terminalInput!.join(''))
-  return { copies, pastes, input, right, select, sent }
+  const paste = async () => {
+    await page.getByRole('menuitem', { name: 'Paste' }).click()
+    await expect(input).toBeFocused()
+  }
+  return { copies, pastes, input, right, paste, select, sent }
 }
 
 test('Windows copies a selection once, then Ctrl+C and Enter reach the shell', async ({
   page,
 }) => {
-  const { copies, pastes, select, right, sent } = await open(page)
+  const { copies, pastes, select, sent } = await open(page)
   for (const action of [
     'Control+c',
     'Control+Shift+c',
     'Control+Insert',
     'Enter',
-    'right',
   ]) {
     const count = copies.length
     await select()
     expect(copies).toHaveLength(count)
-    if (action === 'right') await right()
-    else await page.keyboard.press(action)
+    await page.keyboard.press(action)
     await expect.poll(() => copies.length).toBe(count + 1)
     expect(copies[count]).toMatch(/^sample/)
     await expect(page.locator('.xterm-selection > div')).toHaveCount(0)
@@ -102,11 +104,31 @@ test('Windows copies a selection once, then Ctrl+C and Enter reach the shell', a
   await page.keyboard.press('Enter')
   await page.keyboard.press('Control+Shift+a')
   await page.keyboard.press('Control+c')
-  await expect.poll(() => copies.length).toBe(6)
+  await expect.poll(() => copies.length).toBe(5)
   await select()
   await page.keyboard.press('Escape')
   await page.keyboard.press('Escape')
   expect(await sent()).toBe('\x03\r\x1b')
+})
+
+test('Windows opens the menu without copying or pasting until the user chooses an action', async ({
+  page,
+}) => {
+  const { copies, pastes, input, select, right, sent } = await open(page)
+  const copy = page.getByRole('menuitem', { name: 'Copy' })
+  await right()
+  await expect(copy).toBeDisabled()
+  await page.keyboard.press('Escape')
+  await expect(input).toBeFocused()
+  await select()
+  await right()
+  await expect(copy).toBeEnabled()
+  expect(copies).toEqual([])
+  expect(pastes).toEqual([])
+  await copy.click()
+  await expect(input).toBeFocused()
+  await expect.poll(() => copies).toEqual([expect.stringMatching(/^sample/)])
+  expect(await sent()).toBe('')
 })
 
 test('Windows clipboard shortcuts precede commands and keep unbound control keys', async ({
@@ -133,8 +155,9 @@ test('Windows clipboard shortcuts precede commands and keep unbound control keys
 test('Windows respects bracketed paste, mouse reporting and the Shift override', async ({
   page,
 }) => {
-  const { pastes, right, sent } = await open(page)
+  const { pastes, right, paste, sent } = await open(page)
   await right()
+  await paste()
   await expect.poll(sent).toBe('one\rtwo')
   await page.evaluate(() =>
     window.terminalOutput!('\x1b[?2004h\x1b[?1000h\x1b[?1006h'),
@@ -148,6 +171,7 @@ test('Windows respects bracketed paste, mouse reporting and the Shift override',
   await page.keyboard.down('Shift')
   await right()
   await page.keyboard.up('Shift')
+  await paste()
   await expect.poll(sent).toBe(before + '\x1b[200~one\rtwo\x1b[201~')
   expect(pastes).toEqual(['read', 'read'])
 })
@@ -221,6 +245,7 @@ async function delayedPaste(page: Page, syllable?: string) {
     await client.detach()
   }
   await fixture.right()
+  await fixture.paste()
   return fixture
 }
 
@@ -287,15 +312,30 @@ test('a pending clipboard read cannot resume after focus leaves and returns', as
   expect(await sent()).toBe('')
 })
 
+test('a clipboard read that finishes in the terminal menu waits for focus to return', async ({
+  page,
+}) => {
+  const { right, input, sent } = await delayedPaste(page)
+  await page.keyboard.type('-')
+  await right()
+  await expect(page.getByRole('menu')).toBeFocused()
+  await page.evaluate(() => window.finishRead('first'))
+  expect(await sent()).toBe('')
+  await page.keyboard.press('Escape')
+  await expect(input).toBeFocused()
+  await expect.poll(sent).toBe('first-')
+})
+
 test('two clipboard reads resolve in reverse but paste in click order', async ({
   page,
 }) => {
-  const { right, sent } = await delayedPaste(page)
+  const { right, paste, sent } = await delayedPaste(page)
   await page.evaluate(() => {
     window.firstRead = window.finishRead
   })
   await page.keyboard.type('-')
   await right()
+  await paste()
   await page.keyboard.press('Enter')
   await page.evaluate(() => window.finishRead('second'))
   expect(await sent()).toBe('')
@@ -306,11 +346,12 @@ test('two clipboard reads resolve in reverse but paste in click order', async ({
 test('a clipboard result over the waiting byte budget discards a queued Enter', async ({
   page,
 }) => {
-  const { right, sent } = await delayedPaste(page)
+  const { right, paste, sent } = await delayedPaste(page)
   await page.evaluate(() => {
     window.firstRead = window.finishRead
   })
   await right()
+  await paste()
   await page.keyboard.press('Enter')
   await page.evaluate(() => window.finishRead('한'.repeat(349526)))
   await page.evaluate(() => window.firstRead('old'))

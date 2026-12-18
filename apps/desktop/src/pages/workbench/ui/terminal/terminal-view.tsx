@@ -1,4 +1,4 @@
-import { useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { formatShortcut, type Platform } from '@/shared/lib'
 import {
   ContextMenu,
@@ -12,10 +12,6 @@ import {
 import { EXPLORER_SHORTCUT } from '../../model/views'
 import { terminalBindings, type TerminalMenuRequest } from './terminal-bindings'
 
-function focusMenu(element: HTMLDivElement | null) {
-  element?.focus({ preventScroll: true })
-}
-
 export function TerminalView({
   platform,
   ...props
@@ -25,6 +21,10 @@ export function TerminalView({
   const mac = platform === 'macos'
   const trigger = useRef<HTMLDivElement>(null)
   const [menu, setMenu] = useState<TerminalMenuRequest>()
+  const focusMenu = useCallback(
+    (element: HTMLDivElement | null) => menu?.focusMenu(element),
+    [menu],
+  )
   // TerminalSurface keeps the live buffer while this binding stays the same.
   const bindInput = useMemo(
     () => terminalBindings(platform, setMenu),
@@ -58,7 +58,12 @@ export function TerminalView({
           }}
         >
           <ContextMenuTrigger hidden ref={trigger} />
-          <ContextMenuContent ref={focusMenu} finalFocus={() => menu.target}>
+          <ContextMenuContent
+            ref={focusMenu}
+            finalFocus={() => menu.target}
+            // WebView2 sends another contextmenu to the popup on Menu keyup.
+            onContextMenu={(event) => event.preventDefault()}
+          >
             <ContextMenuItem disabled={!menu.copy} onClick={menu.copy}>
               <span className="flex-1">Copy</span>
               <span aria-hidden className="text-xs text-muted-foreground">
