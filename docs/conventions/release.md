@@ -17,6 +17,9 @@ Follow [Git Flow](git.md) to integrate changes in `develop`.
 Only a push to `main` starts the release workflow.
 Verify the generated version against the release or hotfix branch before merging the release pull request.
 
+The project MUST release the mail plugin only from `main` with the IDE.\
+The project MUST NOT release the mail plugin separately.
+
 1. release-please makes the version, the tag `v<version>`, `CHANGELOG.md`, and the release, from the Conventional Commits on `main`.\
    It writes the version in `apps/desktop/src-tauri/tauri.conf.json`, which is the version of the app and of its updates.\
    The crates keep their own versions, because they are not published.
