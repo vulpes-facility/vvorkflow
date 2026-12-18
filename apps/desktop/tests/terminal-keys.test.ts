@@ -1,5 +1,8 @@
 import { describe, expect, it } from 'vitest'
-import { terminalKeyTarget } from '../src/pages/workbench/model/terminal-keys.ts'
+import {
+  controlLetter,
+  terminalKeyTarget,
+} from '../src/pages/workbench/model/terminal-keys.ts'
 
 const key = (
   key: string,
@@ -17,55 +20,97 @@ const key = (
 
 describe('terminalKeyTarget', () => {
   it('gives the Ctrl keys to the program on Windows and Linux', () => {
-    expect(terminalKeyTarget(key('w', { ctrlKey: true }), false)).toBe(
+    expect(terminalKeyTarget(key('w', { ctrlKey: true }), 'windows')).toBe(
       'terminal',
     )
-    expect(terminalKeyTarget(key('b', { ctrlKey: true }), false)).toBe(
+    expect(terminalKeyTarget(key('b', { ctrlKey: true }), 'windows')).toBe(
       'terminal',
     )
-    expect(terminalKeyTarget(key('Tab'), false)).toBe('terminal')
-    expect(terminalKeyTarget(key('Escape'), false)).toBe('terminal')
+    expect(terminalKeyTarget(key('Tab'), 'windows')).toBe('terminal')
+    expect(terminalKeyTarget(key('Escape'), 'windows')).toBe('clear')
+    expect(terminalKeyTarget(key('Escape'), 'linux')).toBe('terminal')
+    expect(terminalKeyTarget(key('v', { ctrlKey: true }), 'linux')).toBe(
+      'terminal',
+    )
   })
 
   it('gives the Ctrl+Shift letters to the workbench, and copies on Ctrl+Shift+C', () => {
     const shifted = { ctrlKey: true, shiftKey: true }
-    expect(terminalKeyTarget(key('F', shifted), false)).toBe('workbench')
-    expect(terminalKeyTarget(key('C', shifted), false)).toBe('copy')
+    expect(terminalKeyTarget(key('F', shifted), 'windows')).toBe('workbench')
+    expect(terminalKeyTarget(key('C', shifted), 'windows')).toBe('copy')
     expect(
-      terminalKeyTarget(key('F', { ...shifted, altKey: true }), false),
+      terminalKeyTarget(key('F', { ...shifted, altKey: true }), 'windows'),
     ).toBe('terminal')
     // A program needs Ctrl+Shift with a symbol, such as the undo of readline.
     for (const symbol of ['_', '^', '+', ' ', '?']) {
-      expect(terminalKeyTarget(key(symbol, shifted), false)).toBe('terminal')
+      expect(terminalKeyTarget(key(symbol, shifted), 'windows')).toBe(
+        'terminal',
+      )
     }
   })
 
   it('gives the Command keys to the workbench on macOS, and the Ctrl keys to the program', () => {
-    expect(terminalKeyTarget(key('w', { metaKey: true }), true)).toBe(
+    expect(terminalKeyTarget(key('w', { metaKey: true }), 'macos')).toBe(
       'workbench',
     )
-    expect(terminalKeyTarget(key('w', { ctrlKey: true }), true)).toBe(
+    expect(terminalKeyTarget(key('w', { ctrlKey: true }), 'macos')).toBe(
       'terminal',
     )
   })
 
   it('gives the function keys to the program, which uses them, as Midnight Commander does', () => {
-    for (const mac of [true, false]) {
+    for (const platform of ['windows', 'macos', 'linux'] as const) {
       for (const name of ['F1', 'F6', 'F10']) {
-        expect(terminalKeyTarget(key(name), mac)).toBe('terminal')
-        expect(terminalKeyTarget(key(name, { shiftKey: true }), mac)).toBe(
+        expect(terminalKeyTarget(key(name), platform)).toBe('terminal')
+        expect(terminalKeyTarget(key(name, { shiftKey: true }), platform)).toBe(
           'terminal',
         )
       }
     }
   })
 
+  it('reserves Windows paste ahead of workbench shortcuts', () => {
+    for (const shiftKey of [true, false]) {
+      expect(
+        terminalKeyTarget(key('v', { ctrlKey: true, shiftKey }), 'windows'),
+      ).toBe('paste')
+    }
+    expect(
+      terminalKeyTarget(key('Insert', { shiftKey: true }), 'windows'),
+    ).toBe('paste')
+    expect(terminalKeyTarget(key('v', { altKey: true }), 'windows')).toBe(
+      'terminal',
+    )
+    expect(
+      terminalKeyTarget(key('v', { ctrlKey: true, altKey: true }), 'windows'),
+    ).toBe('terminal')
+  })
+
+  it('keeps IME edits and layout characters out of shortcuts', () => {
+    const paste = key('v', { ctrlKey: true, shiftKey: true })
+    for (const platform of ['windows', 'macos', 'linux'] as const) {
+      expect(terminalKeyTarget({ ...paste, isComposing: true }, platform)).toBe(
+        'ime',
+      )
+      expect(terminalKeyTarget({ ...paste, keyCode: 229 }, platform)).toBe(
+        'ime',
+      )
+    }
+    const alt = key('v', { ctrlKey: true, altKey: true })
+    expect(controlLetter({ ...alt, code: 'KeyV' })).toBe('\x1b\x16')
+    expect(
+      controlLetter({ ...alt, code: 'KeyV', getModifierState: () => true }),
+    ).toBeUndefined()
+    expect(controlLetter({ ...alt, code: 'KeyQ', key: '@' })).toBeUndefined()
+    expect(controlLetter({ ...alt, code: 'KeyQ', key: 'Dead' })).toBeUndefined()
+  })
+
   it('gives the shortcut of the Explorer to the workbench, which is the way out of a terminal', () => {
     expect(
-      terminalKeyTarget(key('E', { metaKey: true, shiftKey: true }), true),
+      terminalKeyTarget(key('E', { metaKey: true, shiftKey: true }), 'macos'),
     ).toBe('workbench')
     expect(
-      terminalKeyTarget(key('E', { ctrlKey: true, shiftKey: true }), false),
+      terminalKeyTarget(key('E', { ctrlKey: true, shiftKey: true }), 'windows'),
     ).toBe('workbench')
   })
 })

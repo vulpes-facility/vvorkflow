@@ -39,13 +39,20 @@ function terminalTheme(): ITheme {
   }
 }
 
+type SendInput = (data: string, binary: boolean) => void
+
 export interface TerminalSurfaceProps {
   session: TerminalSession
   mac?: boolean
   webgl?: boolean
   readOnly?: boolean
   description: string
-  handleKey?: (event: KeyboardEvent, terminal: Terminal) => boolean
+  bindInput?: (
+    terminal: Terminal,
+    signal: AbortSignal,
+    send: SendInput,
+    commitComposition: () => void,
+  ) => SendInput
   /** Gets each title that the program sets. */
   onTitleChange?: (title: string) => void
   /** Gets the end of the shell, after the terminal shows it. */
@@ -68,7 +75,7 @@ export function TerminalSurface({
   webgl = false,
   readOnly = false,
   description,
-  handleKey,
+  bindInput,
   onTitleChange,
   onEnd,
   screenReaderMode = false,
@@ -153,10 +160,7 @@ export function TerminalSurface({
       }),
     )
 
-    if (handleKey)
-      terminal.attachCustomKeyEventHandler((event) =>
-        handleKey(event, terminal),
-      )
+    const bindings = new AbortController()
     // The scheme changes the class of the root, so follow it.
     const scheme = new MutationObserver(() => {
       terminal.options.theme = terminalTheme()
@@ -164,12 +168,13 @@ export function TerminalSurface({
     scheme.observe(document.documentElement, { attributeFilter: ['class'] })
 
     endedRef.current = false
-    const input = terminal.onData((data) => {
-      if (data && !endedRef.current && !blocked.current) session.write?.(data)
-    })
-    const binary = terminal.onBinary((data) => {
-      if (!endedRef.current && !blocked.current) session.write?.(data, true)
-    })
+    const send: SendInput = (data, binary) => {
+      if (data && !disposed && !endedRef.current && !blocked.current)
+        session.write?.(data, binary)
+    }
+    let write = send
+    const input = terminal.onData((data) => write(data, false))
+    const binary = terminal.onBinary((data) => write(data, true))
     const title = terminal.onTitleChange((text) => titleChange.current?.(text))
     // resize() flushes queued writes, except when an image is still decoding.
     // Drain the old grid first and keep later bytes out of that flush.
@@ -248,7 +253,6 @@ export function TerminalSurface({
     // Open only with the real font and a visible host: the font sets the
     // width of the cells, and a hidden host has no size to fit.
     let fontReady = false
-    let removeBridge: (() => void) | undefined
     let webglEnabled = webgl
     let renderer: WebglAddon | undefined
     function restoreDomRenderer() {
@@ -288,7 +292,8 @@ export function TerminalSurface({
       }
       terminal.textarea?.setAttribute('data-tab-focus', '')
       terminal.textarea?.setAttribute('aria-describedby', hint)
-      removeBridge = bridgeHangulComposition(terminal)
+      const commit = bridgeHangulComposition(terminal, bindings.signal)
+      write = bindInput?.(terminal, bindings.signal, send, commit) ?? send
       fitHost()
     }
     // A hidden tab has no size; a fit would squeeze the grid to 2 columns.
@@ -321,7 +326,7 @@ export function TerminalSurface({
     return () => {
       disposed = true
       element.removeEventListener('keydown', tabWhilePaused, true)
-      removeBridge?.()
+      bindings.abort()
       unsubscribe()
       scheme.disconnect()
       resize.disconnect()
@@ -331,7 +336,7 @@ export function TerminalSurface({
       terminal.dispose()
       terminalRef.current = undefined
     }
-  }, [session, mac, webgl, hint, handleKey])
+  }, [session, mac, webgl, hint, bindInput])
 
   return (
     <div
