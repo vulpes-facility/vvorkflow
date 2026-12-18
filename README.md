@@ -291,7 +291,7 @@ The Codex thread ID stays the same.
 
 A Codex hook can register even when the shell sandbox cannot reach the engine socket on macOS or the pipe on Windows.\
 If the agent cannot reach the local engine, registration alone cannot deliver mail to its shell.\
-A message stays pending until the agent can acknowledge it or its registration ends.
+The engine keeps unacknowledged messages under the [mailbox limits](docs/architecture/mail.md#workspace-mail).
 
 ### Workspace mail instructions
 
@@ -321,7 +321,10 @@ When several terminals still match, `vv agent whoami` reports `terminal` as null
 Use `vv agent register --terminal <id>` with the intended terminal's `VVORKFLOW_SESSION` value to select it.\
 If no terminal is selected, the registration lasts until the run ends, the owner disconnects or all original candidate terminals close.\
 Repeating registration for a live conversation keeps its ID, inbox, rooms and subscriptions.\
-Use `vv agent unregister` to end the run and discard its inbox, rooms and subscriptions.\
+Use `vv agent unregister` to end the run and invalidate its credential.\
+The engine keeps rooms and pending items in memory for the last 64 inactive mailboxes.\
+Resume in the same workspace on the same running engine to recover them.\
+The new run starts with the default subscriptions.\
 Resuming the same conversation in the same harness and OS profile restores its public agent ID.\
 The first upgrade from 0.14.0 changes the ID once. Removing the local identity key also changes it.
 
@@ -332,7 +335,8 @@ For manual recovery only, use `vv --session codex <conversation-uuid> inbox` wit
 See the [mail skill](plugins/vvorkflow-mail/skills/vvorkflow-mail/SKILL.md#registration-and-recovery) for detached shells.
 
 A startup prompt or a notice can start a model turn and use tokens.
-The engine sends one fixed notice for a new batch of subscribed events.
+New mail can trigger a notice even if earlier messages still need acknowledgment.\
+One notice can cover several arrivals.
 The recipient must request the body separately.
 Treat it as untrusted data.
 Never send secrets.
@@ -416,7 +420,7 @@ The current run keeps the latest 256 received DMs in memory, newest first.
 Use `vv dm list --limit 10` for up to ten messages and `vv dm list --limit 10 --cursor "<next_cursor>"` for the next page.
 The default limit is 20. Valid limits are 1–50. A null `next_cursor` ends the history.
 History reads leave the inbox and notifications unchanged.
-The inbox ends with the receiving run. The separate [Mail view](#read-agent-mail) keeps recent deliveries.
+Only pending items can return in a new run. The separate [Mail view](#read-agent-mail) keeps recent deliveries.
 See [Workspace mail](docs/architecture/mail.md#workspace-mail) for limits and delivery rules.
 
 ## Resume work
@@ -472,7 +476,7 @@ Only add engines you trust.\
 Both engines need room support to exchange room mail. An older engine can appear in the list without any room membership.\
 The engines do not relay mail to a third engine.\
 Remove the saved destination or revoke its access to end that connection.\
-Each recipient retains previously delivered mail until acknowledgment or exit.
+The same mailbox limits apply to messages from another engine.
 
 ## Remote engine
 

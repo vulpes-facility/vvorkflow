@@ -125,7 +125,7 @@ fn codex_registration_requires_its_private_key_and_thread() {
 }
 
 #[tokio::test]
-async fn notices_coalesce_until_drained_and_do_not_contain_mail() {
+async fn new_arrivals_wake_a_listener_even_with_unacknowledged_mail() {
     use tokio_tungstenite::tungstenite::protocol::Role;
     let mail = Mail::default();
     let (_, a, _) = mail.join("w".into(), Agent::Claude);
@@ -147,7 +147,16 @@ async fn notices_coalesce_until_drained_and_do_not_contain_mail() {
             .unwrap(),
         notice
     );
+    data(&mail, b, Command::Inbox);
     let next = data(&mail, a, send(second, "two"));
+    assert_eq!(
+        timeout(Duration::from_secs(2), reader.next())
+            .await
+            .unwrap()
+            .unwrap()
+            .unwrap(),
+        notice
+    );
     data(
         &mail,
         b,
@@ -378,7 +387,6 @@ async fn owner_withdraws_only_after_the_last_ack_and_rearms_for_the_next_batch()
     let mut first = Some(data(&mail, a, send(id, "one-0")));
     for batch in 0..6 {
         let one = first.take().unwrap();
-        let two = data(&mail, a, send(id, &format!("two-{batch}")));
         let expected = |reply| Message::text(serde_json::to_string(&reply).unwrap());
         let event = timeout(Duration::from_secs(2), reader.next())
             .await
@@ -387,6 +395,15 @@ async fn owner_withdraws_only_after_the_last_ack_and_rearms_for_the_next_batch()
             .unwrap();
         assert_eq!(event, expected(Response::Queue(thread)));
         mail.call(b, Command::Inbox).unwrap();
+        // The first queue entry can already have been consumed. Ask the
+        // owner to reconcile it again without withdrawing anything yet.
+        let two = data(&mail, a, send(id, &format!("two-{batch}")));
+        let again = timeout(Duration::from_secs(2), reader.next())
+            .await
+            .unwrap()
+            .unwrap()
+            .unwrap();
+        assert_eq!(again, expected(Response::Queue(thread)));
         let mut completion = None;
         for (index, letter) in [one, two].iter().enumerate() {
             let ack = Command::Ack(serde_json::from_value(letter["id"].clone()).unwrap());
@@ -630,7 +647,7 @@ fn direct_history_paginates_without_acknowledging_or_leaking_other_mail() {
     assert_eq!(page["messages"][0]["id"], json!(third));
     assert_eq!(page["next_cursor"], json!(second));
     assert_eq!(data(&mail, b, Command::Inbox).as_array().unwrap().len(), 3);
-    assert_eq!(signal.borrow_and_update().batch, Some(first));
+    assert_eq!(signal.borrow_and_update().batch, Some(third));
     for id in [first, second, third] {
         data(&mail, b, Command::Ack(id.to_string()));
     }
@@ -715,7 +732,7 @@ fn room_changes_are_opt_in_scoped_and_share_the_mail_notice() {
     assert_eq!(batch[1]["event"], "room.describe");
     assert_eq!(batch[2]["event"], "room.leave");
     assert_eq!(batch[2]["agent"], json!(other));
-    assert!(!signal.has_changed().unwrap());
+    assert!(signal.has_changed().unwrap());
     assert_eq!(events(Some(false))["subscriptions"], json!(["dm.received"]));
     data(&mail, c, Command::Leave("build".into()));
     assert_eq!(changes(), batch);
@@ -940,4 +957,68 @@ fn ambiguous_prefixes_cannot_send_reply_or_remove_pending_items() {
         1
     );
     assert_eq!(data(&mail, recipient, Command::Inbox)[0]["id"], json!(one));
+}
+
+#[test]
+fn a_read_codex_notice_does_not_suppress_new_mail_before_ack() {
+    use codex::Event::*;
+    let mail = Mail::default();
+    let (_, sender, _) = mail.join("a".into(), Agent::Claude);
+    let (id, access, mut owner) = mail.join("b".into(), Agent::Codex);
+    let turn = Uuid::new_v4();
+    let hook = |event| mail.codex(access.1, access.2, turn, event);
+    let Answer::Turn(mut wait) = hook(Start) else {
+        panic!()
+    };
+    data(&mail, sender, send(id, "one"));
+    wait.try_recv().unwrap();
+    assert!(owner.borrow_and_update().via_hook);
+    data(&mail, access, Command::Inbox);
+    let next = data(&mail, sender, send(id, "two"));
+    assert!(owner.has_changed().unwrap());
+    let signal = owner.borrow_and_update().clone();
+    assert!(!signal.via_hook);
+    assert_eq!(json!(signal.batch), next["id"]);
+    assert!(matches!(hook(Rearm), Answer::Once(_)));
+    hook(Finish);
+    assert!(!owner.has_changed().unwrap());
+}
+
+#[test]
+fn recovery_requires_the_original_address_harness_and_workspace() {
+    let mail = Mail::default();
+    let (id, old, _) = mail.join("a/project".into(), Agent::Claude);
+    let (_, sender, _) = mail.join("a/project".into(), Agent::Agy);
+    data(&mail, old, join_room("example"));
+    data(&mail, sender, send(id, "pending"));
+    mail.unregister(&mut mail.members(), id);
+    assert!(mail.call(old, Command::Inbox).is_err());
+    for (workspace, agent, address) in [
+        ("b/project", Agent::Claude, id),
+        ("a/project", Agent::Codex, id),
+        ("a/project", Agent::Claude, Uuid::new_v4()),
+        ("a/project", Agent::Claude, id),
+    ] {
+        let (new, access, mut signal) = mail.join(workspace.into(), agent);
+        {
+            let mut members = mail.members();
+            members.get_mut(&new).unwrap().address = address;
+            mail.restore(&mut members, new);
+        }
+        let matched = workspace == "a/project" && agent == Agent::Claude && address == id;
+        assert_eq!(signal.borrow_and_update().batch.is_some(), matched);
+        assert_eq!(
+            data(&mail, access, Command::Inbox)
+                .as_array()
+                .unwrap()
+                .len(),
+            usize::from(matched)
+        );
+        assert_eq!(
+            data(&mail, access, Command::Rooms(None))["joined"] == json!(["example"]),
+            matched
+        );
+        assert!(mail.call(old, Command::Inbox).is_err());
+        mail.members().remove(&new);
+    }
 }

@@ -43,38 +43,46 @@ See the [README](../../README.md#install-the-workspace-mail-plugin) for installa
    The engine MUST NOT use an inherited terminal ID or key to choose the workspace.\
    A separate shell in the same folder can also register.\
    Workspace routing does not isolate processes of the same OS user.
-3. A registration binds a harness and native conversation ID to one workspace.
-   The engine derives the public agent UUID from a profile key, the harness and the native conversation ID.
-   It uses HMAC-SHA256 with a versioned domain and encodes the first 16 bytes as a UUIDv8.
-   Versions share one private `agent-identity.key` in the local data directory on Unix or the local profile folder on Windows.
-   An isolated endpoint stores its key in its private directory.
-   The engine MUST create the key atomically and MUST NOT overwrite a corrupt key.
-   Each new registration gets a separate random run ID and credential.
-   The engine stores no persistent conversation list.
-   The CLI reads the credential from the private endpoint directory by engine version, harness and hash of the conversation ID.
-   The CLI accepts the native harness identity or an explicit `vv --session <harness> <conversation-uuid>` prefix.
-   Codex supplies `CODEX_THREAD_ID`. Claude Code supplies `CLAUDE_CODE_SESSION_ID`.
-   Without an explicit selection, a missing, malformed or conflicting identity MUST fail.
-   Terminals determine workspace and lifetime only.
-   The engine MUST check the credential and conversation on each mailbox command.
-   The registration connection owns the mailbox.
-   Explicit removal, owner disconnect or the end of the bound terminal MUST discard the credential, run ID, rooms, messages and receipts.
-   If the terminal is ambiguous, the terminal watch ends when the last original candidate exits.
-   At startup, the engine holds its endpoint lock while it removes stale credential files for its own version.
-   Switching workspaces or closing the window leaves a live terminal registered.
-   Restarting the engine invalidates all registrations.
+3. A registration binds a harness and native conversation ID to one workspace.\
+   The engine derives the public agent UUID from a profile key, the harness and the native conversation ID.\
+   It uses HMAC-SHA256 with a versioned domain and encodes the first 16 bytes as a UUIDv8.\
+   Versions share one private `agent-identity.key` in the local data directory on Unix or the local profile folder on Windows.\
+   An isolated endpoint stores its key in its private directory.\
+   The engine MUST create the key atomically and MUST NOT overwrite a corrupt key.\
+   Each new registration gets a separate random run ID and credential.\
+   The engine stores no persistent conversation list.\
+   The CLI reads the credential from the private endpoint directory by engine version, harness and hash of the conversation ID.\
+   The CLI accepts the native harness identity or an explicit `vv --session <harness> <conversation-uuid>` prefix.\
+   Codex supplies `CODEX_THREAD_ID`. Claude Code supplies `CLAUDE_CODE_SESSION_ID`.\
+   Without an explicit selection, a missing, malformed or conflicting identity MUST fail.\
+   Terminals determine workspace and lifetime only.\
+   The engine MUST check the credential and conversation on each mailbox command.\
+   The registration connection owns the mailbox.\
+   Explicit removal, owner disconnect or the end of the bound terminal MUST invalidate the credential and run ID.\
+   The engine MUST discard the subscriptions, DM history, receipts and turn state.\
+   It keeps rooms and pending messages and changes in memory for up to 64 inactive mailboxes.\
+   When the limit is reached, the next saved mailbox replaces the oldest one.\
+   An inactive mailbox has no route and cannot accept mail.\
+   The engine MUST restore a mailbox only after it verifies a new registration for the same public address, harness and full workspace key.\
+   A restored letter retains its original sender run for replies and its mute state.\
+   If the terminal is ambiguous, the terminal watch ends when the last original candidate exits.\
+   At startup, the engine holds its endpoint lock while it removes stale credential files for its own version.\
+   Switching workspaces or closing the window leaves a live terminal registered.\
+   Restarting the engine invalidates all registrations and clears the saved mailboxes.
 4. The engine accepts at most 64 pending messages per recipient and 1,024 distinct sends per sender run.
    A message has a body of up to 4,096 UTF-8 bytes and a retry key of 1 to 128 bytes.
    Reusing the key with the same destination and body MUST return the original receipt, even after acknowledgment.
    A conflicting retry MUST fail.
    A refusal does not spend the key.\
    If a remote receipt is missing, the sender MUST keep the original message ID, key, destination and body digest for the retry.
-5. The first subscribed item in a batch wakes listeners through a watch channel.\
+5. Each new subscribed item wakes listeners through a watch channel, even when earlier items still need acknowledgment.\
+   A listener MAY combine arrivals that occur before it reads the channel.\
    A listener that starts later MUST also see the pending batch.\
    Each notice MUST contain only `vvorkflow: new mail.`\
    The skill or the launch instructions explain how to handle mail.\
    Codex can defer a queued notice until the active turn ends.\
    The registration process uses the local Codex app server to keep at most one pending notice per run.\
+   On another arrival it checks whether its notice is still in the queue and adds a new notice only if necessary.\
    It remembers the thread, client message ID and submission ID in memory.\
    When the last acknowledgment drains the current notification batch or the registration ends, it checks that the queued input still matches all IDs and the original notice before it requests removal.\
    Starting with 0.12.1, the registration process tells the engine when it finishes the attempt to remove the notice.\
@@ -94,6 +102,8 @@ See the [README](../../README.md#install-the-workspace-mail-plugin) for installa
    The hook supplies usage instructions without the private credential.\
    `agent whoami` shows the public ID, harness, machine, workspace and local terminal ID (null if ambiguous).\
    `agent unregister` releases that run. Resuming this conversation restores the agent ID with a fresh run.\
+   The new run receives any saved rooms and pending items for this workspace.\
+   If a room still exists, its current description takes precedence.\
    The plugin uses no MCP server.
 8. The Claude Code monitor can start before registration.\
    It uses the native session ID or, if absent, the validated terminal key for a unique Claude Code run.\
@@ -108,6 +118,8 @@ See the [README](../../README.md#install-the-workspace-mail-plugin) for installa
    A batch that arrives between the final acknowledgment and the next wait goes to that wait.\
    If the turn ends with unread mail or no hook can receive it, the registration process queues a notice.\
    An opened batch MUST NOT trigger a second notice when the turn ends.\
+   After an inbox read, new mail MUST reach the registration process if no hook is waiting, even if the user has not acknowledged the first batch.\
+   Pending subscribed items MUST wake a listener after registration resumes.\
    The `SessionEnd` hooks of Claude Code and Codex remove their registrations.\
    Like a command without `--session`, the hook sends its captured processes.\
    If the engine identifies a different terminal, `SessionEnd` MUST leave the registration in place.\
@@ -162,12 +174,12 @@ Mail does not change the permissions for executing the work. A read-only check l
 
 ## Rooms
 
-1. Each run starts with no rooms and MAY join up to 16.\
+1. A run without a saved mailbox starts with no rooms. Each run MAY join up to 16.\
    `room join <id> [description]` creates the room if necessary.\
    A repeated join MUST keep one membership and preserve the current description.\
    Room IDs SHOULD identify the project and purpose, such as `vvorkflow-win-tests`.\
    IDs are case-sensitive and match `[A-Za-z0-9]+(-[A-Za-z0-9]+)*` with 3 to 32 characters in total.\
-   `room leave <id>` drops the membership. Unregistering drops all memberships.\
+   `room leave <id>` drops the membership. Unregistering hides the memberships until the same agent resumes in this workspace.\
    A room exists while at least one visible run belongs to it.
 2. Any member MAY use `room describe` to change the description up to 256 UTF-8 bytes.\
    A change increments the revision. Direct peers exchange revisions with the roster.\

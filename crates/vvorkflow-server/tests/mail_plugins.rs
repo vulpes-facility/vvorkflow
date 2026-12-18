@@ -1024,7 +1024,7 @@ async fn register_without_terminal_variables_is_private_idempotent_and_revocable
     assert_ne!(std::fs::read(&file).unwrap(), original);
     assert_eq!(
         execute(cli("room", &native), &["list"], None)["joined"],
-        json!([])
+        json!(["sample"])
     );
     terminal.shell.kill();
     tokio::time::timeout(Duration::from_secs(5), async {
@@ -1679,7 +1679,7 @@ async fn commands_need_a_single_valid_harness_identity() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn resumed_agent_keeps_its_address_but_not_its_mailbox() {
+async fn resumed_agent_keeps_pending_mail_but_never_retargets_old_replies() {
     let t = Terminal::new("resume", None).await;
     let a = Uuid::new_v4().to_string();
     let b = Uuid::new_v4().to_string();
@@ -1698,9 +1698,14 @@ async fn resumed_agent_keeps_its_address_but_not_its_mailbox() {
     assert_eq!(bob(&["inbox"])[0]["from"], from);
     bob(&["agent", "unregister"]);
     assert_eq!(bob(&["agent", "register"]), first);
-    assert_eq!(bob(&["room", "list"])["joined"], json!([]));
+    assert_eq!(bob(&["room", "list"])["joined"], json!(["project-test"]));
     assert_eq!(bob(&["dm", "list"])["messages"], json!([]));
-    bob(&["room", "join", "project-test"]);
+    let restored = bob(&["inbox"]);
+    assert_eq!(restored[0]["id"], before["id"]);
+    assert_eq!(restored[1]["id"], group["deliveries"][0]["receipt"]["id"]);
+    for item in restored.as_array().unwrap() {
+        bob(&["ack", item["id"].as_str().unwrap()]);
+    }
     let retry = alice(&["dm", "send", to, "delivery", "--key", "sent"]);
     assert_eq!(retry["id"], before["id"]);
     assert_eq!(retry["duplicate"], true);
@@ -1719,4 +1724,81 @@ async fn resumed_agent_keeps_its_address_but_not_its_mailbox() {
     let new = alice(&["dm", "send", to, "after"]);
     assert_eq!(bob(&["inbox"])[0]["id"], new["id"]);
     assert_eq!(alice(&["agent", "list"])["peers"][0]["id"], to);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn two_engines_resume_with_a_pending_batch() {
+    use std::io::{BufRead, BufReader};
+    let port = std::net::TcpListener::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .port();
+    let token = Token::new(&Uuid::new_v4().to_string()).unwrap();
+    let left = Terminal::new("alpha", None).await;
+    let right = Terminal::new(
+        "beta",
+        Some(Remote {
+            port,
+            token: token.clone(),
+        }),
+    )
+    .await;
+    let a = Uuid::new_v4().to_string();
+    let b = Uuid::new_v4().to_string();
+    let send = |args: &[&str]| execute(left.agent(&a), args, None);
+    let read = |args: &[&str]| execute(right.agent(&b), args, None);
+    right.hook(&b, "SessionStart");
+    read(&["room", "join", "test-team"]);
+    configure_mail(&left.endpoint, vec![(format!("127.0.0.1:{port}"), token)])
+        .await
+        .unwrap();
+    left.hook(&a, "SessionStart");
+    let found = left.peers(&a, 1).await;
+    let to = found["peers"][0]["id"].as_str().unwrap();
+    send(&["room", "join", "test-team"]);
+    let mut listener = right
+        .event(&b)
+        .arg("listen")
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let stream = listener.stdout.take().unwrap();
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        for line in BufReader::new(stream).lines().map_while(Result::ok) {
+            if tx.send(line).is_err() {
+                break;
+            }
+        }
+    });
+    let notice = || rx.recv_timeout(Duration::from_secs(3)).ok();
+    send(&["dm", "send", to, "first"]);
+    let first = notice();
+    let opened = read(&["inbox"]);
+    let sent = send(&["room", "send", "test-team", "second"]);
+    assert_eq!(sent["deliveries"][0]["receipt"]["duplicate"], false);
+    let second = notice();
+    let before = read(&["inbox"]);
+    right.hook(&b, "SessionEnd");
+    listener.wait().unwrap();
+    right.hook(&b, "SessionStart");
+    let same = read(&["agent", "whoami"])["id"] == to;
+    let joined = read(&["room", "list"])["joined"].clone();
+    let after = read(&["inbox"]);
+    println!(
+        "first={first:?} opened={} second={second:?}",
+        opened.as_array().unwrap().len()
+    );
+    println!(
+        "same_public_id={same} joined={joined} pending_before={} pending_after={}",
+        before.as_array().unwrap().len(),
+        after.as_array().unwrap().len()
+    );
+    assert_eq!(first.as_deref(), Some("vvorkflow: new mail."));
+    assert_eq!(second, first);
+    assert!(same);
+    assert_eq!(joined, json!(["test-team"]));
+    assert_eq!(before, after);
+    configure_mail(&left.endpoint, vec![]).await.unwrap();
 }

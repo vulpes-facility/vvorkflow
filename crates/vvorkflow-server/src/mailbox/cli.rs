@@ -19,7 +19,7 @@ const AGENT_HELP: &str = "agent    Registered agents
     list                                      List visible agents
     whoami                                    Show this registration
     register [options]                        Register or identify this conversation
-    unregister                                Release this registration and inbox";
+    unregister                                End this run and revoke its credential";
 
 const DM_HELP: &str = "dm       Direct messages
     send <agent> <text> [--key <key>]         Send a direct message

@@ -8,6 +8,7 @@ mod identity;
 mod ids;
 pub(crate) mod peers;
 mod registration;
+mod resume;
 mod rooms;
 mod subscriptions;
 pub use cli::{cli, status_line};
@@ -167,8 +168,8 @@ struct Receipt {
     digest: [u8; 32],
 }
 
-// A new batch begins with the first pending item that triggers a notice. A slow
-// listener can skip a whole drained batch without missing the next one.
+// The latest arrival identifies a wake, independently of earlier pending mail.
+// A slow listener can coalesce consecutive changes in the watch channel.
 #[derive(Clone, Default)]
 struct Signal {
     batch: Option<Uuid>,
@@ -215,6 +216,8 @@ struct Member {
 pub(crate) struct Mail {
     pub(crate) device: Option<Arc<crate::Device>>,
     runs: Mutex<HashMap<Uuid, Member>>,
+    // Always take the live registry lock before this one.
+    resumes: Mutex<resume::Resumes>,
     registered: Notify,
     peers: peers::Peers,
     activity: activity::Activity,
@@ -295,13 +298,11 @@ impl Member {
     }
 
     fn notify(&mut self, message: Uuid) {
-        if self.signal.borrow().batch.is_none() {
-            let via_hook = self.turn.notify();
-            self.signal.send_modify(|s| {
-                s.batch = Some(message);
-                s.via_hook = via_hook;
-            });
-        }
+        let via_hook = self.turn.notify();
+        self.signal.send_modify(|s| {
+            s.batch = Some(message);
+            s.via_hook = via_hook;
+        });
     }
 }
 
@@ -367,6 +368,7 @@ impl Mail {
                 turn: codex::Turn::default(),
             },
         );
+        self.restore(&mut members, id);
         self.refresh_subscriptions(&mut members, None);
         self.peers.changed();
         self.activity.changed();
@@ -402,7 +404,8 @@ impl Mail {
     }
 
     fn unregister(&self, members: &mut HashMap<Uuid, Member>, id: Uuid) {
-        if members.remove(&id).is_some() {
+        if let Some(member) = members.remove(&id) {
+            self.resumes.lock().unwrap().keep(member);
             self.refresh_subscriptions(members, None);
             self.peers.changed();
             self.activity.changed();
