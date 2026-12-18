@@ -141,7 +141,18 @@ fn publish(path: &Path, files: &[(String, Vec<u8>)]) -> Result<()> {
 }
 
 pub(super) fn location(dirs: &Locations) -> PathBuf {
-    dirs.home.join(".vvorkflow/mail").join(market())
+    dirs.home.join(".vvorkflow").join("mail").join(market())
+}
+
+// Agents record a folder in their own spelling, such as `\\?\C:\...` from
+// Codex on Windows. Compare the folders, not the strings.
+pub(super) fn is_location(recorded: Option<&str>, root: &Path) -> bool {
+    recorded.map(Path::new).is_some_and(|path| {
+        path.is_absolute()
+            && (path == root
+                || fs::canonicalize(path)
+                    .is_ok_and(|path| fs::canonicalize(root).is_ok_and(|root| path == root)))
+    })
 }
 
 // The installer runs in the terminal of the user. The agent CLI shares it,
@@ -184,8 +195,8 @@ fn claude(
     }
     if let Some(existing) = plugin::claude_marketplace(dirs, &target)
         && (existing["source"]["source"] != "directory"
-            || existing["installLocation"].as_str().map(Path::new) != Some(root)
-            || existing["source"]["path"].as_str().map(Path::new) != Some(root))
+            || !is_location(existing["installLocation"].as_str(), root)
+            || !is_location(existing["source"]["path"].as_str(), root))
     {
         return Err("Claude Code already uses this marketplace name for another source.".into());
     }
@@ -233,23 +244,28 @@ fn codex(dirs: &Locations, root: &Path, previous: Option<&str>, install: bool) -
     let target = market();
     let id = format!("{NAME}@{target}");
     let invalid = "Unexpected Codex plugin or marketplace configuration.";
+    // Write only the [marketplaces.<name>] and [plugins."<id>"] headers.
+    let parent = || {
+        let mut table = Table::new();
+        table.set_implicit(true);
+        Item::Table(table)
+    };
     if install {
         let markets = config
             .entry("marketplaces")
-            .or_insert(Item::Table(Table::new()))
+            .or_insert_with(parent)
             .as_table_like_mut()
             .ok_or(invalid)?;
-        let source = root.to_str().ok_or(invalid)?;
         if let Some(existing) = markets.get(&target) {
             if existing.get("source_type").and_then(Item::as_str) != Some("local")
-                || existing.get("source").and_then(Item::as_str) != Some(source)
+                || !is_location(existing.get("source").and_then(Item::as_str), root)
             {
                 return Err(invalid.into());
             }
         } else {
             let mut local = Table::new();
             local["source_type"] = value("local");
-            local["source"] = value(source);
+            local["source"] = value(root.to_str().ok_or(invalid)?);
             markets.insert(&target, Item::Table(local));
         }
         publish(
@@ -264,7 +280,7 @@ fn codex(dirs: &Locations, root: &Path, previous: Option<&str>, install: bool) -
     }
     let plugins = config
         .entry("plugins")
-        .or_insert(Item::Table(Table::new()))
+        .or_insert_with(parent)
         .as_table_like_mut()
         .ok_or(invalid)?;
     if let Some(old) = previous {
@@ -586,6 +602,83 @@ enabled=true"#;
         assert!(plugin::inventory(&dirs)[2].bundled);
         fs::write(config.join("config.json"), "{}").unwrap();
         assert!(plugin::inventory(&dirs)[2].conflict);
+    }
+
+    #[test]
+    fn recognize_the_bundled_folder_in_any_spelling() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dirs = dirs(tmp.path());
+        let root = location(&dirs);
+        publish(&root, &catalog()).unwrap();
+        let cache = dirs.codex.join("plugins/cache").join(market());
+        publish(&cache.join(NAME).join(MAIL_VERSION), &payload()).unwrap();
+        let id = format!("{NAME}@{}", market());
+        fs::create_dir_all(dirs.claude.join("plugins")).unwrap();
+        fs::write(
+            dirs.claude.join("plugins/installed_plugins.json"),
+            json!({"plugins": {id.clone(): [{"scope": "user", "version": MAIL_VERSION}]}})
+                .to_string(),
+        )
+        .unwrap();
+        // Codex records `\\?\C:\...` on Windows, and a temporary folder can be
+        // a symbolic link on macOS. Windows also accepts forward slashes.
+        let spellings = [
+            fs::canonicalize(&root).unwrap().display().to_string(),
+            root.display().to_string().replace('\\', "/"),
+        ];
+        let config = dirs.codex.join("config.toml");
+        for spelling in spellings {
+            let source = json!({"source": "directory", "path": spelling});
+            fs::write(
+                dirs.claude.join("plugins/known_marketplaces.json"),
+                json!({market(): {"source": source, "installLocation": spelling}}).to_string(),
+            )
+            .unwrap();
+            let marketplace = format!(
+                "[marketplaces.{}]\nsource_type = \"local\"\nsource = {}\n",
+                market(),
+                toml_edit::Value::from(spelling.as_str())
+            );
+            fs::write(
+                &config,
+                format!("{marketplace}[plugins.\"{id}\"]\nenabled = true\n"),
+            )
+            .unwrap();
+            let rows = plugin::inventory(&dirs);
+            assert!(rows[0].bundled && rows[1].bundled, "{spelling}");
+            codex(&dirs, &root, Some(&id), false).unwrap();
+            assert!(!plugin::inventory(&dirs)[1].installed);
+            codex(&dirs, &root, None, true).unwrap();
+            assert!(plugin::inventory(&dirs)[1].bundled);
+            assert!(
+                fs::read_to_string(&config)
+                    .unwrap()
+                    .starts_with(&marketplace)
+            );
+        }
+        assert!(!is_location(Some(tmp.path().to_str().unwrap()), &root));
+        assert!(!is_location(Some("relative"), &root));
+    }
+
+    #[test]
+    fn write_only_the_headers_of_the_registration() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dirs = dirs(tmp.path());
+        let root = location(&dirs);
+        publish(&root, &catalog()).unwrap();
+        fs::create_dir_all(&dirs.codex).unwrap();
+        codex(&dirs, &root, None, true).unwrap();
+        let text = fs::read_to_string(dirs.codex.join("config.toml")).unwrap();
+        let headers: Vec<_> = text.lines().filter(|l| l.starts_with('[')).collect();
+        assert_eq!(
+            headers,
+            [
+                format!("[marketplaces.{}]", market()),
+                format!("[plugins.\"{NAME}@{}\"]", market())
+            ]
+        );
+        #[cfg(windows)]
+        assert!(!text.contains('/'), "{text}");
     }
 
     #[test]

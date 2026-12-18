@@ -172,7 +172,7 @@ fn bundled(dirs: &Locations, command: &str, registration: Option<&str>) -> bool 
     if command == "claude" {
         return claude_marketplace(dirs, &name).is_some_and(|v| {
             v["source"]["source"] == "directory"
-                && v["installLocation"].as_str().map(Path::new) == Some(root.as_path())
+                && bundle::is_location(v["installLocation"].as_str(), &root)
         });
     }
     let Ok(text) = fs::read_to_string(dirs.codex.join("config.toml")) else {
@@ -185,7 +185,7 @@ fn bundled(dirs: &Locations, command: &str, registration: Option<&str>) -> bool 
         return false;
     };
     source.get("source_type").and_then(|v| v.as_str()) == Some("local")
-        && source.get("source").and_then(|v| v.as_str()).map(Path::new) == Some(root.as_path())
+        && bundle::is_location(source.get("source").and_then(|v| v.as_str()), &root)
         && bundle::matches_payload(
             &dirs
                 .codex
