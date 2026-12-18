@@ -119,6 +119,12 @@ test('rename selects the stem on opening and takes the first typed key', async (
   await page
     .getByRole('treeitem', { name: /^scratch\.md/ })
     .click({ button: 'right' })
+  // Finish the Explorer and edit menu exit animations in the same frame.
+  await page.addStyleTag({
+    content: `[data-slot="context-menu-content"][data-closed] {
+      animation-duration: 30s !important;
+    }`,
+  })
   // Record the first state before a later focus event can hide a race.
   const opening = await page.evaluateHandle(() => {
     const state: { focused?: boolean; selection?: (number | null)[] } = {}
@@ -142,13 +148,33 @@ test('rename selects the stem on opening and takes the first typed key', async (
   })
   const field = page.getByRole('textbox', { name: 'Name', exact: true })
   await expect(field).toHaveValue('z.md')
+  const focus = await page.evaluateHandle(() => {
+    const record = { returnedToTree: false }
+    document.addEventListener('focusin', (event) => {
+      if (
+        event.target instanceof Element &&
+        event.target.matches('[role="treeitem"]')
+      )
+        record.returnedToTree = true
+    })
+    return record
+  })
   // Escape must close only the menu, even before the next frame.
   await page.keyboard.press('Shift+F10')
   await page.keyboard.press('Escape')
-  await expect(menu(page)).toHaveCount(0)
+  const closing = page.locator(
+    '[data-slot="context-menu-content"][data-closed]',
+  )
+  await expect(closing).toHaveCount(2)
+  await closing.evaluateAll((elements) => {
+    for (const element of elements.reverse())
+      for (const animation of element.getAnimations()) animation.finish()
+  })
+  await expect(closing).toHaveCount(0)
   await expect(field).toBeFocused()
   await page.keyboard.press('y')
   await expect(field).toHaveValue('zy.md')
+  expect(await focus.jsonValue()).toEqual({ returnedToTree: false })
 })
 
 test('the rename menu keeps the dialog and the selection', async ({ page }) => {

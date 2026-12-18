@@ -101,6 +101,7 @@ The shell follows value 5 of the [core values](../core-values.md).
    A text field MUST also show Undo and Redo.\
    The edit menu MUST disable commands that cannot apply to the current selection, access or history.\
    Escape MUST close the menu and return focus to the editor or field without closing its dialog.\
+   If two menus close together, only the menu that received the last input MAY return focus.\
    Other context menus show only the actions that apply now, and hide the others.\
    When an action opens a new tab, its content receives focus after the menu closes.\
    When an action takes away the element that opened the menu, the focus goes to the element that is active after it.\
