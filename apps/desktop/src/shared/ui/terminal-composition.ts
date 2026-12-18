@@ -6,7 +6,7 @@ import type { Terminal } from '@xterm/xterm'
  * Chromium has applied the edit by compositionend, so use xterm's immediate
  * path with the current range, before either action can erase the text.
  *
- * The public API has no flush. Keep this access to CompositionHelper here
+ * The public API cannot flush or position the input. Keep both calls here
  * and fall back to xterm if its implementation changes. See the Chromium
  * burst and focus tests in terminal-composition.spec.ts.
  */
@@ -24,11 +24,23 @@ export function flushComposition(
   signal: AbortSignal,
 ): (() => void) | undefined {
   const { textarea } = terminal
-  const helper = (
+  const core = (
     terminal as unknown as {
-      _core?: { _compositionHelper?: CompositionHelper }
+      _core?: {
+        _compositionHelper?: CompositionHelper
+        _syncTextArea?: () => void
+      }
     }
-  )._core?._compositionHelper
+  )._core
+  // xterm starts the textarea off screen until a cursor move or resize.
+  // Use its own cell metrics and its guards for scrollback and composition.
+  // Capture focus before xterm reports it to the program and before focusin.
+  if (textarea && typeof core?._syncTextArea === 'function') {
+    const placeInput = core._syncTextArea.bind(core)
+    placeInput()
+    textarea.addEventListener('focus', placeInput, { capture: true, signal })
+  }
+  const helper = core?._compositionHelper
   if (
     !textarea ||
     typeof helper?.isComposing !== 'boolean' ||
