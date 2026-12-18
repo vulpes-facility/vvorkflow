@@ -276,3 +276,112 @@ pub(super) async fn join<S: AsyncRead + AsyncWrite + Unpin>(
     shared.mail.unregister(&mut shared.mail.members(), id);
     Ok(())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn missing_mail_after_restart_handover_or_eviction_is_visible() {
+        let mut warned = 0;
+        for case in ["restart", "handover", "eviction"] {
+            let root = tempfile::tempdir().unwrap();
+            let endpoint = Endpoint::in_folder(root.path().join("private"));
+            endpoint.prepare().unwrap();
+            let native = Uuid::new_v4();
+            let register = |mail: &Mail, ep: &Endpoint| {
+                let workspace = Workspace {
+                    key: "alpha".into(),
+                    sessions: vec![],
+                    client: 1,
+                    end: Arc::new(Notify::new()),
+                    exact: true,
+                };
+                let address = identity::address(ep, Agent::Claude, native).unwrap();
+                let key = Uuid::new_v4();
+                let (run, rx) = mail
+                    .register(
+                        "alpha".into(),
+                        Agent::Claude,
+                        (key, native),
+                        Some((ep, workspace, address)),
+                        None,
+                    )
+                    .unwrap();
+                (address, run, (Agent::Claude, key, native), rx.unwrap())
+            };
+            let mut mail = Mail::default();
+            let (address, id, access, _) = register(&mail, &endpoint);
+            mail.call(
+                access,
+                Command::Join {
+                    room: "test-team".into(),
+                    description: None,
+                },
+            )
+            .unwrap();
+            let (_, sender, _) = mail.join("other".into(), Agent::Agy);
+            mail.call(
+                sender,
+                Command::Send {
+                    target: Target::Agent(address.to_string()),
+                    key: "test".into(),
+                    body: "private body".into(),
+                },
+            )
+            .unwrap();
+            let next = if case == "handover" {
+                endpoint.of_version("9.0.0")
+            } else {
+                endpoint.clone()
+            };
+            if case == "eviction" {
+                mail.unregister(&mut mail.members(), id);
+                for _ in 0..64 {
+                    let (other, access, _) = mail.join("alpha".into(), Agent::Agy);
+                    mail.call(
+                        access,
+                        Command::Join {
+                            room: "other-room".into(),
+                            description: None,
+                        },
+                    )
+                    .unwrap();
+                    mail.unregister(&mut mail.members(), other);
+                }
+            } else {
+                mail = Mail::default();
+            }
+            let (same, new, access, rx) = register(&mail, &next);
+            let Answer::Once(inbox) = mail.call(access, Command::Inbox).unwrap() else {
+                panic!()
+            };
+            let Answer::Once(rooms) = mail.call(access, Command::Rooms(None)).unwrap() else {
+                panic!()
+            };
+            let notice = rx.borrow().batch.is_some();
+            println!(
+                "{case} same_public_id={} joined={} notice={notice} event={} warning={}",
+                address == same,
+                rooms["joined"],
+                inbox[0]["event"],
+                inbox[0]["warning"]
+            );
+            assert_ne!(id, new);
+            assert_eq!(same, address);
+            if notice && inbox[0]["event"] == "mail.unavailable" {
+                warned += 1;
+                mail.call(
+                    access,
+                    Command::Ack(inbox[0]["id"].as_str().unwrap().into()),
+                )
+                .unwrap();
+                mail = Mail::default();
+                let (_, _, access, _) = register(&mail, &next);
+                assert!(
+                    matches!(mail.call(access,Command::Inbox),Ok(Answer::Once(v)) if v==json!([]))
+                );
+            }
+        }
+        assert_eq!(warned, 3);
+    }
+}

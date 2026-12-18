@@ -8,6 +8,8 @@ const LIMIT: usize = 64;
 pub(super) struct Saved {
     rooms: rooms::Rooms,
     pending: VecDeque<Letter>,
+    marker: Option<Marker>,
+    unavailable: Option<Uuid>,
     changes: VecDeque<subscriptions::Change>,
 }
 
@@ -36,6 +38,8 @@ impl Resumes {
             saved: Saved {
                 rooms: member.rooms,
                 pending: member.pending,
+                marker: member.marker,
+                unavailable: member.unavailable,
                 changes: member.changes,
             },
         });
@@ -58,6 +62,12 @@ impl Mail {
                 .unwrap()
                 .take(member.address, &member.workspace, member.agent)
         else {
+            let member = members.get_mut(&id).unwrap();
+            if member.marker.as_mut().is_some_and(Marker::unavailable) {
+                let warning = Uuid::new_v4();
+                member.unavailable = Some(warning);
+                member.notify(warning);
+            }
             return;
         };
         // A visible room can have changed or been recreated in our absence.
@@ -70,15 +80,102 @@ impl Mail {
         let member = members.get_mut(&id).unwrap();
         member.rooms = saved.rooms;
         member.pending = saved.pending;
+        member.marker = saved.marker;
+        member.unavailable = saved.unavailable;
         member.changes = saved.changes;
         let wake = member
             .pending
             .iter()
             .find(|m| !m.muted)
             .map(|m| m.id)
-            .or_else(|| member.changes.front().map(|m| m.id));
+            .or_else(|| member.changes.front().map(|m| m.id))
+            .or(member.unavailable);
         if let Some(message) = wake {
             member.notify(message);
         }
+    }
+}
+
+// The private profile can outlive the engine and the bounded in-memory cache.
+// Only an empty file with an opaque name crosses that boundary. No run,
+// conversation, workspace, body, credential or room is written to it.
+pub(super) struct Marker {
+    path: std::path::PathBuf,
+    held: Option<std::fs::File>,
+}
+
+const RECORD_ERROR: &str = "Cannot record pending mail. Check the local mail profile.";
+
+impl Marker {
+    pub(super) fn new(
+        endpoint: &crate::Endpoint,
+        address: Uuid,
+        workspace: &str,
+    ) -> Result<Self, &'static str> {
+        let path =
+            identity::pending_path(endpoint, address, workspace).map_err(|_| RECORD_ERROR)?;
+        Ok(Self { path, held: None })
+    }
+
+    fn acquire(&mut self) -> Result<(), &'static str> {
+        if self.held.is_none() {
+            let file = std::fs::File::create_new(&self.path).map_err(|_| RECORD_ERROR)?;
+            file.try_lock().map_err(|_| RECORD_ERROR)?;
+            self.held = Some(file);
+        }
+        Ok(())
+    }
+
+    fn unavailable(&mut self) -> bool {
+        let meta = std::fs::symlink_metadata(&self.path);
+        if matches!(&meta, Err(e) if e.kind()==std::io::ErrorKind::NotFound) {
+            return false;
+        }
+        // A different engine can still own this marker. Never clear it or
+        // accept mail under its protection while that engine holds the lock.
+        if meta.is_ok_and(|m| m.is_file() && m.len() == 0)
+            && let Ok(file) = std::fs::File::options()
+                .read(true)
+                .write(true)
+                .open(&self.path)
+            && file.try_lock().is_ok()
+        {
+            self.held = Some(file);
+        }
+        true
+    }
+
+    fn clear(&mut self) {
+        if self.held.is_some() {
+            // Failure leaves a conservative warning on the next registration.
+            let _ = std::fs::remove_file(&self.path);
+            self.held = None;
+        }
+    }
+}
+
+impl Member {
+    pub(super) fn protect_mail(&mut self) -> Result<(), &'static str> {
+        if let Some(marker) = &mut self.marker {
+            marker.acquire()?;
+        }
+        Ok(())
+    }
+
+    pub(super) fn clear_marker(&mut self) {
+        if self.pending.is_empty()
+            && self.unavailable.is_none()
+            && let Some(marker) = &mut self.marker
+        {
+            marker.clear();
+        }
+    }
+
+    pub(super) fn warning(&self) -> Option<Value> {
+        self.unavailable.map(|id| json!({
+            "id": id,
+            "event": "mail.unavailable",
+            "warning": "Previous unacknowledged mail is unavailable in this engine. Check room membership and ask the sender to resend."
+        }))
     }
 }

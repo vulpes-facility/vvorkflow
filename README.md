@@ -324,6 +324,8 @@ Repeating registration for a live conversation keeps its ID, inbox, rooms and su
 Use `vv agent unregister` to end the run and invalidate its credential.\
 The engine keeps rooms and pending items in memory for the last 64 inactive mailboxes.\
 Resume in the same workspace on the same running engine to recover them.\
+If `vv inbox` shows `mail.unavailable`, the previous engine or mailbox has pending mail that this engine cannot restore.\
+Check your rooms, ask the sender to resend missing messages and acknowledge the warning with `vv ack <id>`.\
 The new run starts with the default subscriptions.\
 Resuming the same conversation in the same harness and OS profile restores its public agent ID.\
 The first upgrade from 0.14.0 changes the ID once. Removing the local identity key also changes it.

@@ -68,7 +68,13 @@ See the [README](../../README.md#install-the-workspace-mail-plugin) for installa
    If the terminal is ambiguous, the terminal watch ends when the last original candidate exits.\
    At startup, the engine holds its endpoint lock while it removes stale credential files for its own version.\
    Switching workspaces or closing the window leaves a live terminal registered.\
-   Restarting the engine invalidates all registrations and clears the saved mailboxes.
+   Restarting the engine invalidates all registrations and clears the saved mailboxes.\
+   Before it accepts the first pending letter, the engine MUST create or own a locked, empty file in the private profile.\
+   The file name uses a separate HMAC domain for the address and workspace key.\
+   The engine MUST NOT save message contents, room names or credentials in this file.\
+   If the file exists without a matching in-memory mailbox, the engine MUST notify the recipient with a pending `mail.unavailable` event.\
+   This can occur after a restart, a version change or eviction of an inactive mailbox.\
+   Another live engine can still hold the lock. Only the owner MAY clear the file, after acknowledgment of all letters and the warning.
 4. The engine accepts at most 64 pending messages per recipient and 1,024 distinct sends per sender run.
    A message has a body of up to 4,096 UTF-8 bytes and a retry key of 1 to 128 bytes.
    Reusing the key with the same destination and body MUST return the original receipt, even after acknowledgment.

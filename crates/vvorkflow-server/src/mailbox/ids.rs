@@ -43,6 +43,7 @@ impl Member {
             .iter()
             .map(|m| m.id)
             .chain(self.changes.iter().map(|c| c.id))
+            .chain(self.unavailable)
     }
 }
 
