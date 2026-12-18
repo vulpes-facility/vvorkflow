@@ -247,7 +247,10 @@ An agent runs its real TUI in it (value 3).
      Shift+Insert and the middle button paste PRIMARY. Only a focused workbench can request either selection from GTK.\
      Other registered Ctrl+Shift letters go to the workbench. Send the remaining Ctrl keys to the program.
    - The terminal MUST prevent the default browser menu for both pointer and keyboard requests.\
-     This MUST preserve the mouse reports that xterm.js sends to the program.
+     A right click MUST send the press and release to a program that requests mouse reports unless the user holds Shift.
+   - On macOS and Linux, a right click that does not go to the program, Shift+right click, the Menu key and Shift+F10 MUST open the terminal menu.\
+     Show Copy, Paste and Select all. Disable Copy without a selection and Paste when input is disabled.\
+     Paste MUST use the clipboard and keep the order of subsequent input. Escape MUST return focus to the terminal.
    - On macOS and Linux, a program that requests mouse reports gets the middle button unless Shift is down.\
      Keep the order of reads and later input, and use the same limits and cancellation rules as on Windows.
    - The shortcut of the Explorer (`mod+Shift+E`) is one of those keys, and it moves the focus out of the terminal (SC 2.1.2).

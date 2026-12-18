@@ -1,6 +1,7 @@
 import type { Terminal } from '@xterm/xterm'
 import { readTerminalSelection } from '@/shared/api'
 import type { Platform } from '@/shared/lib'
+import { localKey } from '../../model/command-input'
 import { controlLetter, terminalKeyTarget } from '../../model/terminal-keys'
 import { orderedPaste, type Send } from './ordered-paste'
 
@@ -15,22 +16,32 @@ function copy(terminal: Terminal, clear: boolean, singleLine = false) {
     .catch(() => {})
 }
 
+export interface TerminalMenuRequest extends Point {
+  target: HTMLTextAreaElement
+  copy?: () => void
+  paste?: () => void
+  selectAll: () => void
+}
+
+type Point = Pick<MouseEvent, 'clientX' | 'clientY'>
+
 function bindMouse(
   platform: Platform,
   terminal: Terminal,
   signal: AbortSignal,
   paste: ReturnType<typeof orderedPaste>['paste'],
   pasteSelection: () => void,
+  menu: (point: Point) => void,
 ) {
   const host = terminal.element!
   const options = { capture: true, signal }
   host.addEventListener(
     'contextmenu',
     (event) => {
-      // Keyboard requests can have no mouse button. Leave the press
-      // and release events to xterm and the clipboard handlers below.
       event.preventDefault()
       event.stopPropagation()
+      if (event.shiftKey || terminal.modes.mouseTrackingMode === 'none')
+        menu(event)
     },
     options,
   )
@@ -48,6 +59,13 @@ function bindMouse(
     'mousedown',
     (event) => {
       const windows = platform === 'windows'
+      // On macOS, xterm sends Shift+right click to a mouse-aware program.
+      // The menu owns this press on both macOS and Linux.
+      if (!windows && event.button === 2 && event.shiftKey) {
+        event.preventDefault()
+        event.stopPropagation()
+        return
+      }
       if (event.button !== (windows ? 2 : 1)) return
       if (!event.shiftKey && terminal.modes.mouseTrackingMode !== 'none') return
       event.preventDefault()
@@ -60,7 +78,10 @@ function bindMouse(
   )
 }
 
-function bind(platform: Platform) {
+export function terminalBindings(
+  platform: Platform,
+  show: (request: TerminalMenuRequest) => void,
+) {
   return (
     terminal: Terminal,
     signal: AbortSignal,
@@ -76,9 +97,48 @@ function bind(platform: Platform) {
         if (text) paste(async () => text)
       }
     }
-    bindMouse(platform, terminal, signal, paste, pasteSelection)
+    function menu(point: Point) {
+      if (platform === 'windows') return
+      const read =
+        platform === 'linux'
+          ? () => readTerminalSelection(false)
+          : () => navigator.clipboard.readText()
+      // Let the menu finish its click before paste takes focus. Keep the
+      // clipboard read in the user gesture and on this terminal only.
+      const run = (action: () => void) => () =>
+        queueMicrotask(() => {
+          if (!signal.aborted && terminal.textarea?.getClientRects().length)
+            action()
+        })
+      show({
+        clientX: point.clientX,
+        clientY: point.clientY,
+        target: terminal.textarea!,
+        copy: terminal.hasSelection()
+          ? run(() => copy(terminal, false))
+          : undefined,
+        paste:
+          terminal.options.disableStdin ||
+          (platform === 'macos' && !navigator.clipboard)
+            ? undefined
+            : run(() => paste(read)),
+        selectAll: run(() => terminal.selectAll()),
+      })
+    }
+    bindMouse(platform, terminal, signal, paste, pasteSelection, menu)
     terminal.attachCustomKeyEventHandler((event) => {
       if (event.type !== 'keydown') return true
+      if (
+        platform !== 'windows' &&
+        (event.key === 'ContextMenu' || event.key === 'F10') &&
+        localKey(event, event.key === 'F10')
+      ) {
+        event.preventDefault()
+        event.stopPropagation()
+        const box = terminal.textarea!.getBoundingClientRect()
+        menu({ clientX: box.left, clientY: box.bottom })
+        return false
+      }
       const target = terminalKeyTarget(event, platform)
       // Preserve xterm's handling of the IME process key.
       if (target === 'ime') return event.keyCode === 229
@@ -126,10 +186,4 @@ function bind(platform: Platform) {
     })
     return write
   }
-}
-
-export const terminalBindings = {
-  windows: bind('windows'),
-  macos: bind('macos'),
-  linux: bind('linux'),
 }
