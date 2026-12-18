@@ -14,10 +14,24 @@ type KeyPress = Pick<
  */
 export function terminalKeyTarget(event: KeyPress, platform: Platform) {
   if (event.isComposing || event.keyCode === 229) return 'ime'
-  if (platform === 'macos') return event.metaKey ? 'workbench' : 'terminal'
-  if (event.metaKey || event.altKey) return 'terminal'
-  const { ctrlKey, shiftKey } = event
+  const { ctrlKey, shiftKey, metaKey, altKey } = event
   const key = event.key.toLowerCase()
+  if (platform === 'macos') {
+    if (!metaKey) return 'terminal'
+    if (!ctrlKey && !altKey) {
+      if (key === 'v') return shiftKey ? 'selection' : 'paste'
+      if (key === 'c' && !shiftKey) return 'copy'
+    }
+    return 'workbench'
+  }
+  if (metaKey || altKey) return 'terminal'
+  if (platform === 'linux') {
+    if (ctrlKey && shiftKey && key === 'v') return 'paste'
+    if (key === 'insert') {
+      if (shiftKey) return ctrlKey ? 'clipboard' : 'selection'
+      if (ctrlKey) return 'copy'
+    }
+  }
   if (platform === 'windows') {
     if (ctrlKey && key === 'v') return 'paste'
     if (ctrlKey && key === 'c') return 'copy'

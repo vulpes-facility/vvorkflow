@@ -226,7 +226,10 @@ An agent runs its real TUI in it (value 3).
    A selection has its own opaque background and foreground.
 3. The program takes each key that the terminal emulators of the system give to a program, also Tab, Escape, and the function keys, such as F6.\
    `terminalKeyTarget` decides the exceptions, which are the keys that those terminal emulators keep for themselves:
-   - On macOS, the Command shortcuts go to the workbench, as in iTerm2 and Terminal.app.
+   - On macOS, use the copy and paste keys of Terminal.app before workbench shortcuts.\
+     Command+C copies selected text. Command+V pastes the clipboard.\
+     Shift+Command+V and the middle button paste the terminal selection.\
+     Other Command shortcuts go to the workbench. Ctrl+C and Ctrl+V go to the program.
    - On Windows, use the copy and paste keys of Windows Terminal 1.25 before workbench shortcuts.\
      A drag selects text without copying it. Ctrl+Shift+A selects all text. Escape clears a selection.\
      Ctrl+C, Ctrl+Shift+C, Ctrl+Insert and Enter copy selected text and clear the selection.\
@@ -239,8 +242,12 @@ An agent runs its real TUI in it (value 3).
      Only registered Ctrl+Shift letter shortcuts run workbench commands. Send other Ctrl+Shift letters to the program.\
      An IME keeps its keys during composition. A character from AltGr stays a character.\
      Use the same rules for all programs and clipboard formats. Remote programs have no access to the local clipboard through this feature.
-   - On Linux, Ctrl+Shift letters go to the workbench and Ctrl+Shift+C copies the selection.
-     Other Ctrl shortcuts, such as Ctrl+W, go to the program.
+   - On Linux, follow GNOME Terminal. Selecting text sets PRIMARY and leaves CLIPBOARD unchanged.\
+     Ctrl+Shift+C and Ctrl+Insert copy to CLIPBOARD. Ctrl+Shift+V and Ctrl+Shift+Insert paste CLIPBOARD.\
+     Shift+Insert and the middle button paste PRIMARY. Only a focused workbench can request either selection from GTK.\
+     Other registered Ctrl+Shift letters go to the workbench. Send the remaining Ctrl keys to the program.
+   - On macOS and Linux, a program that requests mouse reports gets the middle button unless Shift is down.\
+     Keep the order of reads and later input, and use the same limits and cancellation rules as on Windows.
    - The shortcut of the Explorer (`mod+Shift+E`) is one of those keys, and it moves the focus out of the terminal (SC 2.1.2).
 4. The Explorer tooltip and the **Show Explorer** command in the palette show the shortcut.\
    The accessible description of the terminal input explains how to move focus to the Explorer.\
@@ -264,7 +271,6 @@ Known gaps:
 
 - The terminal does not expose its output to assistive technology yet.\
   The screen reader mode of xterm.js comes with a setting.
-- Paste with Ctrl+Shift+V relies on the paste of the webview.
 
 ## Editor
 
