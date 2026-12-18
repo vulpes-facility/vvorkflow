@@ -67,7 +67,10 @@ export const methods = {
     params: types.list_profiles,
     result: types.terminal_profile.array(),
   },
-  'session.attach': { params: types.session_ref, result: types.session_info },
+  'session.attach': {
+    params: types.attach_session,
+    result: types.session_info,
+  },
   'session.detach': { params: types.session_ref, result: types.done },
   'session.write': { params: types.write_session, result: types.done },
   'session.resize': { params: types.resize_session, result: types.done },
@@ -652,7 +655,7 @@ export function claimWorkspace(key: string | null): Promise<boolean> {
 
 /** A binary frame of a terminal session (docs/architecture.md, "Attach, output, and input"). */
 export type SessionFrame =
-  | { kind: 'output'; session: string; bytes: Uint8Array }
+  | { kind: 'output'; session: string; bytes: Uint8Array; passive?: boolean }
   | {
       kind: 'screen'
       session: string
@@ -688,9 +691,14 @@ export function readStreamMessage(
   }
   if (size < 17) return undefined
   const session = String.fromCharCode(...bytes.subarray(1, 17))
-  if (bytes[0] === 0)
+  if (bytes[0] === 0 || bytes[0] === 2)
     return {
-      frame: { kind: 'output', session, bytes: bytes.subarray(17) },
+      frame: {
+        kind: 'output',
+        session,
+        bytes: bytes.subarray(17),
+        passive: bytes[0] === 2,
+      },
       size,
     }
   if (bytes[0] === 1 && size >= 21) {
@@ -856,7 +864,7 @@ export function listSessions(): Promise<SessionInfo[]> {
  * its output. Throws `notFound` for a session that ended.
  */
 export function attachSession(session: string): Promise<SessionInfo> {
-  return request('session.attach', { session })
+  return request('session.attach', { session, passiveOutput: true })
 }
 
 /** Detaches the connection from a session, which continues. */

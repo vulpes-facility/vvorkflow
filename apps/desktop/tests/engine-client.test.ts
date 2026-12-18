@@ -112,7 +112,17 @@ describe('the stream of the engine', () => {
     expect(readStreamMessage(output.buffer)).toEqual({
       frame: {
         kind: 'output',
+        passive: false,
         session: '5f0c2a9e41b7d386',
+        bytes: new Uint8Array([0x6c, 0x73]),
+      },
+      size: 19,
+    })
+    output[0] = 2
+    expect(readStreamMessage(output.buffer)).toMatchObject({
+      frame: {
+        kind: 'output',
+        passive: true,
         bytes: new Uint8Array([0x6c, 0x73]),
       },
       size: 19,

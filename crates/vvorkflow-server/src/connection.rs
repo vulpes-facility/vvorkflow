@@ -158,8 +158,9 @@ impl Attached {
                         }
                         .encode(),
                     ),
-                    Delivery::Output(bytes) => Message::binary(
+                    Delivery::Output { bytes, passive } => Message::binary(
                         Frame::Output {
+                            passive,
                             session: id,
                             bytes: &bytes,
                         }
@@ -521,9 +522,8 @@ async fn read<S>(
             continue;
         }
         let target = match &request {
-            Request::AttachSession(r) | Request::DetachSession(r) | Request::KillSession(r) => {
-                Some(&r.session)
-            }
+            Request::AttachSession(r) => Some(&r.session),
+            Request::DetachSession(r) | Request::KillSession(r) => Some(&r.session),
             Request::ResizeSession(r) => Some(&r.session),
             Request::WriteSession(r) => Some(&r.session),
             _ => None,
@@ -628,7 +628,11 @@ async fn read<S>(
                     .sessions()
                     .get(&target.session)
                     .and_then(|session| {
-                        let info = session.attach(attached.client, attached.waker())?;
+                        let info = session.attach_with_options(
+                            attached.client,
+                            attached.waker(),
+                            target.passive_output.unwrap_or(false),
+                        )?;
                         attached.sessions().insert(target.session, session);
                         Ok(Response::Session(vvorkflow_engine::session_info(info)))
                     });

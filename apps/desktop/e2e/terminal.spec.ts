@@ -5,7 +5,7 @@ declare global {
     terminalInput?: string[]
     openedLinks?: string[]
     sizeRequests?: [number, number, { width: number; height: number }?][]
-    terminalOutput?: (data: string) => Promise<void>
+    terminalOutput?: (data: string, passive?: boolean) => Promise<void>
   }
 }
 
@@ -422,6 +422,50 @@ test('WebGL can return the live terminal to DOM rendering after context loss', a
   })
   await page.evaluate(() => window.terminalOutput!('\r\nafter context loss'))
   await expect(page.locator('.xterm-rows')).toContainText('after context loss')
+})
+
+test('a passive terminal draws output and sends input but only the designated terminal answers', async ({
+  page,
+}) => {
+  await page.goto(
+    '/iframe.html?id=screens-workbench--terminal-sizes&viewMode=story&globals=a11y.manual:!true&args=platform:linux',
+  )
+  await expect(
+    page.locator('.xterm-accessibility-tree > div').nth(1),
+  ).toContainText('A')
+  const input = page.getByRole('textbox', { name: 'Terminal input' })
+  await input.focus()
+  await page.evaluate(async () => {
+    window.terminalInput = []
+    Object.defineProperty(window, '__TAURI_INTERNALS__', {
+      value: {
+        invoke: async (name: string) => {
+          if (name !== 'read_terminal_selection') throw Error(name)
+          return '\x1b[4;8R'
+        },
+      },
+    })
+    const send = window.terminalOutput!
+    // Queue the role changes before xterm gets to parse the first query.
+    await Promise.all([
+      send('\x1b[4;8H\x1b[6n'),
+      send('\x1b[5;9Hvisible\x1b[6n\x1b[c\x1b[>c\x1b]10;?\x1b\\', true),
+      send('\x1b_Gi=31,s=1,v=1,a=q,t=d,f=24;AAAA\x1b\\', true),
+      send('\x1b[6', true),
+      send('n'),
+      send('\x1b[6n', true),
+    ])
+  })
+  await expect(page.locator('.xterm-accessibility-tree')).toContainText(
+    'visible',
+  )
+  await page.keyboard.press('a')
+  await page.keyboard.press('ArrowUp')
+  // Paste the exact bytes of a cursor report from the passive view.
+  await page.keyboard.press('Control+Shift+Insert')
+  await expect
+    .poll(async () => (await inputOf(page)).join(''))
+    .toBe('\x1b[4;8R\x1b[5;16Ra\x1b[A\x1b[4;8R')
 })
 
 test('the terminal draws split SIXEL, Kitty and iTerm2 images and answers capability queries', async ({

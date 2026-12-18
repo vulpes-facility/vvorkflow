@@ -121,13 +121,21 @@ An existing shell keeps its host until the session ends.
    the colors that OSC 4, 10, 11, and 12 set are not kept;\
    a saved cursor on a line that left the screen bytes comes back on the first line;\
    with one row, the empty end of a line that wraps comes back as spaces.
-6. A query of the program, such as the cursor position or the colors, gets its answer from the terminal of an attached client, because that terminal has the keyboard and the colors that the answer tells.\
-   While no client is attached, the engine answers the queries for the cursor position and the device attributes, and no other query.\
-   Known limits: when two clients are attached to one session, the program gets two answers; and a query in output that the engine discarded gets no answer.
+6. For each block of output, the engine selects one attached client to answer the queries of the program.\
+   The client uses its terminal for the answers, for example the cursor position, device attributes and colors.\
+   The engine selects the first queue that can receive the block, with priority for a client that cannot read passive output.\
+   A client that watches only for the end, waits for a screen or would exceed the queue limit cannot answer.\
+   After a detach, the next block uses the remaining queues.\
+   The block that completes a split query sets which client answers it.\
+   If no queue can receive the block, the engine answers only the cursor position and device attributes.\
+   If the selected client loses the output or disconnects before it answers, the engine does not replay the query.
 
 ### Attach, output, and input
 
 1. `session.attach` adds the connection to the attached clients of the session, asks for a screen for that client, and answers the session.\
+   A client that can draw output without answering queries sets the optional `passiveOutput` field to true.\
+   An earlier engine ignores the field.\
+   An earlier client always answers, so two such clients or an earlier engine can still give duplicate answers.\
    A screen that a client waits for is a mark, not bytes: while the mark is set, the engine queues no output of that session for that client.\
    When the writer of the connection is ready for it, the engine makes the screen frame from the state of that moment and takes the mark away, in one step under the lock of the session; the output after that moment goes to the queue.\
    So the client gets the answer, then the screen, then each byte of output after it, with no byte lost and no byte twice, and the engine keeps at most one screen frame for a client at a time.\
@@ -143,12 +151,19 @@ An existing shell keeps its host until the session ends.
    Byte 0 is the kind, and bytes 1 to 16 are the session id.\
    Kind 0 is output: the other bytes are the next bytes of the program.\
    Kind 1 is a screen: bytes 17 and 18 are the columns, bytes 19 and 20 are the rows, each as a big-endian number, and the other bytes are the screen bytes.\
-   The client sets its terminal to that size, resets it, and then writes the screen bytes.
+   The client sets its terminal to that size, resets it, and then writes the screen bytes.\
+   Kind 2 has the same bytes as kind 0 after the first byte.\
+   The engine MUST send kind 2 only to a client that set `passiveOutput` to true.\
+   All views draw the output, but only the first view of the client that receives kind 0 answers queries.\
+   The terminal changes this role in the output queue so that a later block cannot change the handling of an earlier one.
 4. Each attached client has an output queue for each session, with a limit of 1 MiB for its output frames.\
    The thread that reads the pseudo-terminal never waits for a client.\
    When a queue is full, the engine discards it, and asks for a screen for that client, as an attach does; the frames that the writer of the connection already took stay in their order.\
    A screen frame does not count for the limit.
 5. `session.write` sends input to the program.\
+   Each view MUST send the input of the user, even if the bytes are the same as an answer.\
+   The web UI uses the user input event of xterm.js to distinguish keys, IME input, paste and mouse reports from answers.\
+   The engine does not filter writes by their contents.\
    Its `data` is the input bytes in Base64 (RFC 4648, with padding): the web UI encodes the text of the keyboard as UTF-8, and takes each character of binary input, such as an old mouse report, as one byte.\
    The engine puts all the bytes of a write in the input queue of the session, or refuses the write and takes none of them (`failedPrecondition` when the queue of 1 MiB has no room).\
    An answer tells that the bytes are in the queue, not that the program read them.\

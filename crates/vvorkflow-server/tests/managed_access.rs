@@ -481,7 +481,7 @@ async fn a_new_primary_takes_the_port_and_reaches_each_older_terminal_directly()
         latest.request(Request::KillSession(middle)).await.unwrap();
         retired(&mut previous).await;
         latest
-            .request(Request::AttachSession(old.clone()))
+            .request(Request::AttachSession(old.clone().into()))
             .await
             .unwrap();
         loop {
@@ -514,7 +514,7 @@ async fn a_new_primary_takes_the_port_and_reaches_each_older_terminal_directly()
         while !String::from_utf8_lossy(&output).contains("vvprimary") {
             let frame = stream.recv().await.unwrap();
             latest.ack(frame.len());
-            if let Some(vvorkflow_protocol::Frame::Output { session, bytes }) =
+            if let Some(vvorkflow_protocol::Frame::Output { session, bytes, .. }) =
                 vvorkflow_protocol::Frame::decode(&frame)
             {
                 assert_eq!(session, old.session);

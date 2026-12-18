@@ -52,6 +52,30 @@ export const protocol = z.object({
     .describe(
       'Times are UTC seconds. Only the client converts them to local time.',
     ),
+  attach_session: z
+    .object({
+      passiveOutput: z
+        .union([
+          z
+            .boolean()
+            .describe(
+              'Accept output frames of kind 2. Older engines ignore this field.',
+            ),
+          z
+            .null()
+            .describe(
+              'Accept output frames of kind 2. Older engines ignore this field.',
+            ),
+        ])
+        .describe(
+          'Accept output frames of kind 2. Older engines ignore this field.',
+        )
+        .optional(),
+      session: z.string(),
+    })
+    .describe(
+      'A terminal that can render output without answering its queries.',
+    ),
   attribution: z.object({
     author: z.string(),
     branch: z.string(),
@@ -1184,13 +1208,28 @@ export const protocol = z.object({
             method: z.literal('session.attach'),
             params: z
               .object({
-                session: z
-                  .string()
+                passiveOutput: z
+                  .union([
+                    z
+                      .boolean()
+                      .describe(
+                        'Accept output frames of kind 2. Older engines ignore this field.',
+                      ),
+                    z
+                      .null()
+                      .describe(
+                        'Accept output frames of kind 2. Older engines ignore this field.',
+                      ),
+                  ])
                   .describe(
-                    'The id of the session: 16 lowercase hexadecimal digits.',
-                  ),
+                    'Accept output frames of kind 2. Older engines ignore this field.',
+                  )
+                  .optional(),
+                session: z.string(),
               })
-              .describe('Names a terminal session.'),
+              .describe(
+                'A terminal that can render output without answering its queries.',
+              ),
           })
           .describe(
             'Attaches the connection to a session: the screen comes, then the\noutput. Answers its [`SessionInfo`].',

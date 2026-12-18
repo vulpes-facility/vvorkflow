@@ -587,7 +587,7 @@ async fn the_stream_gets_the_frames_and_the_events_in_order() {
     let created = client.request(create_session()).await.unwrap();
     let id = created["id"].as_str().unwrap().to_owned();
     client
-        .request(Request::AttachSession(session(&id)))
+        .request(Request::AttachSession(session(&id).into()))
         .await
         .unwrap();
     let screen = next(&mut stream).await;
@@ -641,7 +641,7 @@ async fn the_client_stops_to_read_while_the_web_ui_takes_nothing() {
     let created = client.request(create_session()).await.unwrap();
     let id = created["id"].as_str().unwrap().to_owned();
     client
-        .request(Request::AttachSession(session(&id)))
+        .request(Request::AttachSession(session(&id).into()))
         .await
         .unwrap();
     let input = {
@@ -869,14 +869,14 @@ async fn direct_authentication_permissions_revocation_and_reattachment() {
     let created = client.request(create_session()).await.unwrap();
     let id = created["id"].as_str().unwrap();
     client
-        .request(Request::AttachSession(session(id)))
+        .request(Request::AttachSession(session(id).into()))
         .await
         .unwrap();
     drop(client);
     let resumed = connect(&terminal, &cert);
     let mut frames = stream_of(&resumed);
     resumed
-        .request(Request::AttachSession(session(id)))
+        .request(Request::AttachSession(session(id).into()))
         .await
         .unwrap();
     let screen = next(&mut frames).await;
@@ -932,7 +932,7 @@ async fn a_new_terminal_accepts_a_command_before_its_tab_attaches() {
         .await
         .unwrap();
     client
-        .request(Request::AttachSession(session(&id)))
+        .request(Request::AttachSession(session(&id).into()))
         .await
         .unwrap();
     let mut terminal = Terminal::new(80, 24);

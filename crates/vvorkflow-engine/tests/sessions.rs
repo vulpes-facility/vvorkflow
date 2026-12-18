@@ -51,7 +51,10 @@ fn take_until(session: &Session, client: u64, done: impl Fn(&[Delivery]) -> bool
                     terminal = Terminal::new(*columns, *rows);
                     terminal.write(bytes)
                 }
-                Delivery::Output(bytes) => terminal.write(bytes),
+                Delivery::Output { bytes, passive } => {
+                    let answers = terminal.write(bytes);
+                    if *passive { Vec::new() } else { answers }
+                }
                 Delivery::Resized { columns, rows } => {
                     terminal.resize(*columns, *rows);
                     Vec::new()
@@ -73,7 +76,7 @@ fn output(deliveries: &[Delivery]) -> String {
     let mut text = Vec::new();
     for delivery in deliveries {
         match delivery {
-            Delivery::Screen { bytes, .. } | Delivery::Output(bytes) => {
+            Delivery::Screen { bytes, .. } | Delivery::Output { bytes, .. } => {
                 text.extend_from_slice(bytes)
             }
             _ => {}
@@ -122,6 +125,52 @@ fn a_session_runs_the_shell_of_the_user() {
     take_until(&session, 1, |all| {
         output(all).matches("vvorkflow-check").count() >= 2
     });
+    session.kill();
+}
+
+/// A reply belongs to the output, even if the clients drain their queues
+/// in a different order or one of them requests another screen.
+#[test]
+fn only_one_attached_terminal_answers_a_query() {
+    let (_root, engine) = engine();
+    let session = create(&engine, 80, 24);
+    let attach = |id, passive| {
+        session.attach_with_options(id, waker(), passive).unwrap();
+        assert!(matches!(session.take(id)[0], Delivery::Screen { .. }));
+    };
+    let mut number = 0;
+    let mut check = |active, other: Option<u64>| {
+        number += 1;
+        let marker = format!("vv-response-{number}-end");
+        session
+            .write(format!("echo {marker}\r").as_bytes())
+            .unwrap();
+        for id in [active].into_iter().chain(other) {
+            // A previous command can still have output in this queue.
+            // It keeps the role that it had when the engine queued it.
+            let frames = take_until(&session, id, |all| output(all).contains(&marker));
+            let selected: Vec<_> = frames.into_iter().filter(|frame| {
+                matches!(frame, Delivery::Output { passive, .. } if *passive == (id != active))
+            }).collect();
+            assert!(output(&selected).contains(&marker), "client {id}, {marker}");
+        }
+    };
+    session.watch_end(1, waker());
+    attach(2, true);
+    check(2, None);
+    attach(3, true);
+    check(2, Some(3));
+    session.resize(90, 30, None).unwrap();
+    check(2, Some(3));
+    session.detach(2);
+    check(3, None);
+    attach(2, true);
+    check(3, Some(2));
+    // A terminal without the capability always answers.
+    attach(2, false);
+    check(2, Some(3));
+    session.detach_output(2);
+    check(3, None);
     session.kill();
 }
 
@@ -346,7 +395,7 @@ fn a_full_queue_becomes_a_screen() {
     let queued: usize = all
         .iter()
         .map(|delivery| match delivery {
-            Delivery::Output(bytes) => bytes.len(),
+            Delivery::Output { bytes, .. } => bytes.len(),
             _ => 0,
         })
         .sum();
@@ -461,7 +510,7 @@ fn a_shell_that_ignores_hangup_reaches_the_kill_deadline() {
     take_until(&session, 1, |all| {
         all.iter().any(|message| {
             let bytes = match message {
-                Delivery::Screen { bytes, .. } | Delivery::Output(bytes) => bytes,
+                Delivery::Screen { bytes, .. } | Delivery::Output { bytes, .. } => bytes,
                 _ => return false,
             };
             bytes.windows(5).any(|word| word == b"ready")

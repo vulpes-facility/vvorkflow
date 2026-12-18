@@ -237,9 +237,12 @@ async fn the_session_of_an_engine_of_an_earlier_release_stays_until_it_ends() {
         assert_eq!(opened["state"]["groups"][0]["tabs"][0]["sessionId"], old);
     }
     router
-        .request(Request::AttachSession(SessionRef {
-            session: old.clone(),
-        }))
+        .request(Request::AttachSession(
+            SessionRef {
+                session: old.clone(),
+            }
+            .into(),
+        ))
         .await
         .unwrap();
     let new = router

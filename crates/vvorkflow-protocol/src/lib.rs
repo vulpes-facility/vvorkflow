@@ -79,7 +79,7 @@ pub enum Request {
     /// Attaches the connection to a session: the screen comes, then the
     /// output. Answers its [`SessionInfo`].
     #[serde(rename = "session.attach")]
-    AttachSession(SessionRef),
+    AttachSession(AttachSession),
     /// Detaches the connection from a session, which continues. Answers [`Done`].
     #[serde(rename = "session.detach")]
     DetachSession(SessionRef),
@@ -575,6 +575,25 @@ pub struct SessionRef {
     pub session: String,
 }
 
+/// A terminal that can render output without answering its queries.
+#[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct AttachSession {
+    pub session: String,
+    /// Accept output frames of kind 2. Older engines ignore this field.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub passive_output: Option<bool>,
+}
+
+impl From<SessionRef> for AttachSession {
+    fn from(target: SessionRef) -> Self {
+        Self {
+            session: target.session,
+            passive_output: None,
+        }
+    }
+}
+
 /// Input for the program of a session.
 #[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
@@ -759,6 +778,8 @@ pub struct ConnectionClosed {}
 /// The kinds of the binary frames of the terminal output.
 pub const FRAME_OUTPUT: u8 = 0;
 pub const FRAME_SCREEN: u8 = 1;
+/// Output for a terminal that must draw it without answering queries.
+pub const FRAME_PASSIVE_OUTPUT: u8 = 2;
 /// The bytes of a session id in a binary frame.
 pub const SESSION_ID_LENGTH: usize = 16;
 
@@ -769,6 +790,7 @@ pub const SESSION_ID_LENGTH: usize = 16;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Frame<'a> {
     Output {
+        passive: bool,
         session: &'a str,
         bytes: &'a [u8],
     },
@@ -784,7 +806,19 @@ impl<'a> Frame<'a> {
     /// The bytes of the frame. A session id is always 16 ASCII characters.
     pub fn encode(&self) -> Vec<u8> {
         let (kind, session, bytes) = match self {
-            Frame::Output { session, bytes } => (FRAME_OUTPUT, session, bytes),
+            Frame::Output {
+                session,
+                bytes,
+                passive,
+            } => (
+                if *passive {
+                    FRAME_PASSIVE_OUTPUT
+                } else {
+                    FRAME_OUTPUT
+                },
+                session,
+                bytes,
+            ),
             Frame::Screen { session, bytes, .. } => (FRAME_SCREEN, session, bytes),
         };
         let mut out = Vec::with_capacity(1 + SESSION_ID_LENGTH + 4 + bytes.len());
@@ -807,7 +841,8 @@ impl<'a> Frame<'a> {
         let (session, rest) = rest.split_at(SESSION_ID_LENGTH);
         let session = std::str::from_utf8(session).ok()?;
         match kind {
-            FRAME_OUTPUT => Some(Frame::Output {
+            FRAME_OUTPUT | FRAME_PASSIVE_OUTPUT => Some(Frame::Output {
+                passive: kind == FRAME_PASSIVE_OUTPUT,
                 session,
                 bytes: rest,
             }),
@@ -1210,6 +1245,7 @@ pub fn schema() -> schemars::Schema {
         agent_program: AgentProgram,
         terminal_profile: TerminalProfile,
         session_ref: SessionRef,
+        attach_session: AttachSession,
         write_session: WriteSession,
         resize_session: ResizeSession,
         session_info: SessionInfo,
@@ -1317,6 +1353,7 @@ mod tests {
     fn the_frames_have_the_shape_of_the_architecture() {
         let session = "5f0c2a9e41b7d386";
         let output = Frame::Output {
+            passive: false,
             session,
             bytes: b"ls\r\n",
         };
@@ -1325,6 +1362,15 @@ mod tests {
         assert_eq!(&bytes[1..17], session.as_bytes());
         assert_eq!(&bytes[17..], b"ls\r\n");
         assert_eq!(Frame::decode(&bytes), Some(output));
+        let passive = Frame::Output {
+            session,
+            bytes: b"ls\r\n",
+            passive: true,
+        };
+        let copy = passive.encode();
+        assert_eq!(copy[0], 2);
+        assert_eq!(&copy[1..], &bytes[1..]);
+        assert_eq!(Frame::decode(&copy), Some(passive));
         let screen = Frame::Screen {
             session,
             columns: 300,

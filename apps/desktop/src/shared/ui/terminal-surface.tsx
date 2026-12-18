@@ -173,16 +173,61 @@ export function TerminalSurface({
         session.write?.(data, binary)
     }
     let write = send
-    const input = terminal.onData((data) => write(data, false))
+    // xterm emits onUserInput immediately before onData for keys, IME,
+    // paste and mouse reports. onData alone cannot tell a pasted reply
+    // from a real one. If the private event goes away, preserve all input.
+    const core = (
+      terminal as unknown as {
+        _core?: {
+          coreService?: {
+            onUserInput?: (listener: () => void) => { dispose(): void }
+          }
+        }
+      }
+    )._core?.coreService
+    let userInput = false
+    let passive = false
+    const user = core?.onUserInput?.(() => {
+      userInput = true
+    })
+    const input = terminal.onData((data) => {
+      const typed = userInput
+      userInput = false
+      // Focus reports and Win32 modifier-only keys lack the user flag.
+      if (
+        passive &&
+        user &&
+        !typed &&
+        data !== '\x1b[I' &&
+        data !== '\x1b[O' &&
+        !data.endsWith('_')
+      )
+        return
+      write(data, false)
+    })
     const binary = terminal.onBinary((data) => write(data, true))
     const title = terminal.onTitleChange((text) => titleChange.current?.(text))
     // resize() flushes queued writes, except when an image is still decoding.
     // Drain the old grid first and keep later bytes out of that flush.
     let disposed = false
     let resized = Promise.resolve()
-    function output(data: string | Uint8Array, done?: () => void) {
+    let queuedPassive = false
+    function output(
+      data: string | Uint8Array,
+      done?: () => void,
+      nextPassive = false,
+    ) {
       void resized.then(() => {
-        if (!disposed) terminal.write(data, done)
+        if (disposed) return
+        // xterm can still be decoding a previous frame. Change the reply
+        // role in its write queue, before it parses the first new frame.
+        if (queuedPassive !== nextPassive) {
+          queuedPassive = nextPassive
+          terminal.write('', () => {
+            passive = nextPassive
+          })
+        }
+        terminal.write(data, done)
       })
     }
     function takeSize(columns: number, rows: number, reset = false) {
@@ -330,6 +375,7 @@ export function TerminalSurface({
       unsubscribe()
       scheme.disconnect()
       resize.disconnect()
+      user?.dispose()
       input.dispose()
       binary.dispose()
       title.dispose()
