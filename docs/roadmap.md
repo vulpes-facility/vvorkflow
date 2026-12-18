@@ -33,19 +33,19 @@ Use a new workspace terminal to start a run on the updated engine.
 
 ### M33 Mail distribution
 
-- The public `vulpes` marketplace MUST reference the plugin in this repository.\
+- Each IDE package MUST include its own mail plugin.\
   Each agent MUST load a single copy of the skill.\
   Limit the shared skill to commands, arguments, results and the steps to use them.\
   Keep [installation and updates](../README.md#install-the-workspace-mail-plugin) in the app and README.\
   See [workspace mail](architecture/mail.md#workspace-mail) for registration and delivery.
-- **Agents** MUST show the installed version and one **Install** or **Uninstall** button per agent.\
-  The button MUST run that agent's own command in a new local terminal.\
+- **Agents** MUST show the installed version and the actions to install, switch or remove the plugin.\
+  Each action MUST run the bundled CLI in a new local terminal.\
   The app MUST NOT approve hooks, install a separate skill or automatically replace a previous registration.
 - Validate upgrades from the previous marketplace on macOS and Windows.\
   Verify that a changed skill invalidates the build cache and requires a version change for each agent.\
   Check registration, notices during long tasks, acknowledgment and cleanup for each supported host.
 
-The [public catalog](https://github.com/vulpes-facility/agent-plugins/blob/main/.claude-plugin/marketplace.json) points to the plugin on `main`.\
+The [public catalog](https://github.com/vulpes-facility/agent-plugins/blob/main/.claude-plugin/marketplace.json) keeps the old plugin for existing installations.\
 Tests in separate macOS and Windows profiles covered a new installation and an upgrade for all three agents.\
 Each profile had one active copy after the upgrade.\
 On both systems, updating the Codex mail plugin left the other installed plugin and its files unchanged.
@@ -204,7 +204,7 @@ See [the launch instructions](../README.md#install-the-workspace-mail-plugin) fo
   Selecting a project file MUST open it in the existing editor with the usual save and draft recovery rules.
 - **M29** After plugin setup, a normal launch of `claude`, `codex` or `agy` in a workspace terminal MUST register a distinct run without an MCP server.\
   The plugin MUST use the engine CLI for mail and the agent's hooks or monitor for events.\
-  The plugins MUST share the [mail skill](../plugins/vvorkflow-mail/skills/vvorkflow-mail/SKILL.md).\
+  The plugins MUST share the [mail skill](../crates/vvorkflow-server/mail/SKILL.md).\
   A catalog MUST reference this source. It MUST NOT install another copy alongside the plugin.\
   Ending the run or its bound terminal MUST remove its registration without disrupting agents in other terminals.\
   Launch from the Agents tab is optional. The mail CLI MUST NOT launch a harness.

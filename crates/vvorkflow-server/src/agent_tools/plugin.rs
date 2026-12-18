@@ -1,4 +1,4 @@
-use super::Locations;
+use super::{Locations, bundle};
 use semver::Version;
 use serde_json::Value;
 use std::{fs, path::Path};
@@ -7,16 +7,20 @@ const ID: &str = "vvorkflow-mail@vvorkflow";
 const ORG_ID: &str = "vvorkflow-mail@vulpes";
 const FOLDER: &str = "plugins/vvorkflow-mail";
 
-#[derive(serde::Serialize)]
+#[derive(serde::Serialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct Plugin {
-    command: &'static str,
+    pub(super) command: &'static str,
     // The agent can keep an unregistered cache or lose a version manifest.
     // Registration alone determines which action is available.
-    installed: bool,
-    version: Option<String>,
+    pub(super) installed: bool,
+    pub(super) version: Option<String>,
+    pub(super) bundled: bool,
+    reference: &'static str,
+    #[serde(skip)]
+    pub(super) market: Option<String>,
     legacy: bool,
-    conflict: bool,
+    pub(super) conflict: bool,
 }
 
 fn json(path: &Path) -> Option<Value> {
@@ -32,7 +36,7 @@ fn version(manifest: &Value) -> Option<Version> {
 
 // Claude reads local directory plugins in place. Its installation record can
 // still carry the version from when the user first installed the plugin.
-fn claude_marketplace(locations: &Locations, market: &str) -> Option<Value> {
+pub(super) fn claude_marketplace(locations: &Locations, market: &str) -> Option<Value> {
     json(&locations.claude.join("plugins/known_marketplaces.json"))?
         .get(market)
         .cloned()
@@ -87,26 +91,84 @@ fn installed_version(
     }
 }
 
-// Check registration before using cache directories. A removed marketplace
-// can leave old versions behind. Never enable a second copy to repair one.
-fn registered(locations: &Locations, command: &str, id: &str) -> bool {
-    match command {
-        "codex" => {
-            let config = locations.codex.join("config.toml");
-            fs::read_to_string(config)
-                .ok()
-                .and_then(|text| text.parse::<toml_edit::DocumentMut>().ok())
-                .is_some_and(|cfg| cfg.get("plugins").and_then(|p| p.get(id)).is_some())
+fn markets(dirs: &Locations, command: &str) -> Vec<String> {
+    let mut ids = Vec::new();
+    let mut add = |id: &str| {
+        if let Some(name) = id.strip_prefix("vvorkflow-mail@")
+            && (id == ID
+                || id == ORG_ID
+                || name.strip_prefix("vvorkflow-ide-").is_some_and(|v| {
+                    !v.is_empty() && v.bytes().all(|b| b.is_ascii_digit() || b == b'-')
+                }))
+        {
+            ids.push(name.to_owned());
         }
-        "claude" => {
-            json(&locations.claude.join("plugins/installed_plugins.json")).is_some_and(|data| {
-                data["plugins"][id]
-                    .as_array()
-                    .is_some_and(|entries| entries.iter().any(|e| e["scope"] == "user"))
-            })
+    };
+    if command == "codex" {
+        if let Ok(text) = fs::read_to_string(dirs.codex.join("config.toml"))
+            && let Ok(config) = text.parse::<toml_edit::DocumentMut>()
+            && let Some(table) = config.get("plugins").and_then(|t| t.as_table_like())
+        {
+            for (id, _) in table.iter() {
+                add(id);
+            }
         }
-        _ => false,
+    } else if command == "claude"
+        && let Some(registry) = json(&dirs.claude.join("plugins/installed_plugins.json"))
+        && let Some(table) = registry["plugins"].as_object()
+    {
+        let settings = json(&dirs.claude.join("settings.json")).unwrap_or_default();
+        for (id, rows) in table {
+            if rows
+                .as_array()
+                .is_some_and(|items| items.iter().any(|r| r["scope"] == "user"))
+                && settings["enabledPlugins"][id] != false
+            {
+                add(id);
+            }
+        }
     }
+    ids.sort_by_key(|name| name != "vvorkflow");
+    ids
+}
+
+fn bundled(dirs: &Locations, command: &str, market: Option<&str>) -> bool {
+    if command == "agy" {
+        return bundle::matches_payload(&dirs.gemini.join("config").join(FOLDER));
+    }
+    let name = bundle::market();
+    if market != Some(&name) {
+        return false;
+    }
+    let root = bundle::location(dirs);
+    if !bundle::matches_files(&root, &bundle::catalog()) {
+        return false;
+    }
+    if command == "claude" {
+        return claude_marketplace(dirs, &name).is_some_and(|v| {
+            v["source"]["source"] == "directory"
+                && v["installLocation"].as_str().map(Path::new) == Some(root.as_path())
+        });
+    }
+    let Ok(text) = fs::read_to_string(dirs.codex.join("config.toml")) else {
+        return false;
+    };
+    let Ok(config) = text.parse::<toml_edit::DocumentMut>() else {
+        return false;
+    };
+    let Some(source) = config.get("marketplaces").and_then(|item| item.get(&name)) else {
+        return false;
+    };
+    source.get("source_type").and_then(|v| v.as_str()) == Some("local")
+        && source.get("source").and_then(|v| v.as_str()).map(Path::new) == Some(root.as_path())
+        && bundle::matches_payload(
+            &dirs
+                .codex
+                .join("plugins/cache")
+                .join(name)
+                .join("vvorkflow-mail")
+                .join(bundle::MAIL_VERSION),
+        )
 }
 
 pub(super) fn inventory(locations: &Locations) -> Vec<Plugin> {
@@ -117,23 +179,33 @@ pub(super) fn inventory(locations: &Locations) -> Vec<Plugin> {
     ]
     .into_iter()
     .map(|(command, manifest)| {
-        let legacy = registered(locations, command, ID);
-        let current = if command == "agy" {
-            locations.gemini.join("config").join(FOLDER).is_dir()
-        } else {
-            registered(locations, command, ORG_ID)
-        };
-        let market = if legacy { "vvorkflow" } else { "vulpes" };
-        let version = (current || legacy)
-            .then(|| installed_version(locations, command, manifest, market))
+        let ids = markets(locations, command);
+        let market = ids.first().cloned();
+        let installed = market.is_some()
+            || (command == "agy" && locations.gemini.join("config").join(FOLDER).is_dir());
+        let version = installed
+            .then(|| {
+                installed_version(
+                    locations,
+                    command,
+                    manifest,
+                    market.as_deref().unwrap_or_default(),
+                )
+            })
             .flatten()
             .map(|v| v.to_string());
+        let conflict = ids.len() > 1;
         Plugin {
             command,
-            installed: current || legacy,
+            installed,
+            legacy: market.as_deref() == Some("vvorkflow"),
+            conflict,
+            bundled: !conflict
+                && version.as_deref() == Some(bundle::MAIL_VERSION)
+                && bundled(locations, command, market.as_deref()),
             version,
-            legacy,
-            conflict: current && legacy,
+            reference: bundle::MAIL_VERSION,
+            market,
         }
     })
     .collect()

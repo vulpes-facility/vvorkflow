@@ -6,6 +6,8 @@ const inventory = z.object({
   plugins: z.array(
     z.object({
       command: z.enum(['claude', 'codex', 'agy']),
+      reference: z.string(),
+      bundled: z.boolean(),
       installed: z.boolean(),
       version: z.string().nullable(),
       legacy: z.boolean(),

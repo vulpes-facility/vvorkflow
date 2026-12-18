@@ -1,7 +1,9 @@
 //! The desktop reads this local inventory. It is never exposed
 //! through a remote engine request or the workspace file API.
+mod bundle;
 pub(crate) mod codex;
 mod plugin;
+pub use bundle::{MAIL_VERSION, mail_plugin};
 pub(crate) mod usage;
 use plugin::Plugin;
 

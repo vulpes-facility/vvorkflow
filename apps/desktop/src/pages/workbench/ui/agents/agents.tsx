@@ -26,22 +26,8 @@ import type { Settings } from '../../model/settings'
 type Program = Awaited<ReturnType<typeof listAgents>>[number]
 type Plugin = Awaited<ReturnType<typeof agentHome.list>>['plugins'][number]
 
-function pluginCommand({ command, installed, legacy }: Plugin) {
-  const id = legacy ? 'vvorkflow-mail@vvorkflow' : 'vvorkflow-mail@vulpes'
-  switch (command) {
-    case 'claude':
-      return installed
-        ? 'claude plugin uninstall ' + id + ' --keep-data'
-        : 'claude plugin install vvorkflow-mail --marketplace vulpes-facility/agent-plugins'
-    case 'codex':
-      return installed
-        ? 'codex plugin remove ' + id
-        : 'codex plugin marketplace add vulpes-facility/agent-plugins && codex plugin add vvorkflow-mail@vulpes'
-    case 'agy':
-      return installed
-        ? 'agy plugin uninstall vvorkflow-mail'
-        : 'agy plugin install https://github.com/vulpes-facility/vvorkflow/tree/main/plugins/vvorkflow-mail'
-  }
+function pluginCommand({ command, installed }: Plugin) {
+  return 'vv plugin ' + (installed ? 'uninstall ' : 'install ') + command
 }
 
 interface Props {
@@ -79,7 +65,7 @@ export function Agents({
   // The shell stays open after the CLI exits. Recheck only until the
   // registration changes or the command needs more time or user input.
   const [checks, setChecks] = useState<
-    Record<string, { installed: boolean; until: number }>
+    Record<string, { installed: boolean; bundled: boolean; until: number }>
   >({})
   const compatibility = useMutation({
     mutationFn: (command: string) => home!.checkInstall(command),
@@ -93,9 +79,13 @@ export function Agents({
     retry: false,
     refetchInterval: ({ state }) =>
       !state.error &&
-      state.data?.plugins.some(({ command, installed }) => {
+      state.data?.plugins.some(({ command, installed, bundled }) => {
         const check = checks[command]
-        return check?.installed === installed && Date.now() < check.until
+        return (
+          check?.installed === installed &&
+          check.bundled === bundled &&
+          Date.now() < check.until
+        )
       })
         ? 2000
         : false,
@@ -103,8 +93,7 @@ export function Agents({
   const incompatible =
     compatibility.isError &&
     inventory.data?.plugins.find(
-      (plugin) =>
-        plugin.command === compatibility.variables && !plugin.installed,
+      (plugin) => plugin.command === compatibility.variables && !plugin.bundled,
     )
   const configured = (program: Program) =>
     settings.agentCommands?.[harnessKey(engine, program.command)]
@@ -204,11 +193,24 @@ export function Agents({
                 const line = pluginCommand(plugin)
                 const selected = compatibility.variables === command
                 const checking = selected && compatibility.isPending
-                const run = () => {
-                  startTerminal?.({ command: line })
+                const disabled =
+                  !startTerminal ||
+                  !program?.path ||
+                  !!configured(program) ||
+                  conflict ||
+                  programs.isError ||
+                  inventory.isError ||
+                  programs.isFetching ||
+                  inventory.isFetching
+                const run = (commandLine: string) => {
+                  startTerminal?.({ command: commandLine })
                   setChecks((previous) => ({
                     ...previous,
-                    [command]: { installed, until: Date.now() + 30_000 },
+                    [command]: {
+                      installed,
+                      bundled: plugin.bundled,
+                      until: Date.now() + 30_000,
+                    },
                   }))
                 }
                 return (
@@ -223,33 +225,55 @@ export function Agents({
                           ? 'Two installations found. Keep one in your agent.'
                           : installed
                             ? (version ?? 'Installed') +
-                              (legacy ? ' · @vvorkflow' : '')
+                              (legacy ? ' @vvorkflow' : '')
                             : 'Not installed'}
                       </span>
                     </div>
-                    <Button
-                      size="sm"
-                      variant="outline"
-                      aria-label={action + ' mail plugin for ' + names[command]}
-                      title={line}
-                      disabled={
-                        (!installed && compatibility.isPending) ||
-                        !startTerminal ||
-                        !program?.path ||
-                        !!configured(program) ||
-                        conflict ||
-                        programs.isError ||
-                        inventory.isError ||
-                        programs.isFetching ||
-                        inventory.isFetching
-                      }
-                      onClick={() => {
-                        if (installed) run()
-                        else compatibility.mutate(command, { onSuccess: run })
-                      }}
-                    >
-                      {checking ? 'Checking…' : action}
-                    </Button>
+                    <div className="flex flex-wrap gap-1">
+                      {installed && !plugin.bundled && !conflict && (
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          aria-label={
+                            'Use ' + plugin.reference + ' for ' + names[command]
+                          }
+                          disabled={disabled || compatibility.isPending}
+                          onClick={() =>
+                            compatibility.mutate(command, {
+                              onSuccess: () =>
+                                run(
+                                  pluginCommand({
+                                    ...plugin,
+                                    installed: false,
+                                  }),
+                                ),
+                            })
+                          }
+                        >
+                          {checking ? 'Checking…' : 'Use ' + plugin.reference}
+                        </Button>
+                      )}
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        aria-label={
+                          action + ' mail plugin for ' + names[command]
+                        }
+                        title={line}
+                        disabled={
+                          disabled || (!installed && compatibility.isPending)
+                        }
+                        onClick={() => {
+                          if (installed) run(line)
+                          else
+                            compatibility.mutate(command, {
+                              onSuccess: () => run(line),
+                            })
+                        }}
+                      >
+                        {checking && !installed ? 'Checking…' : action}
+                      </Button>
+                    </div>
                   </li>
                 )
               })}

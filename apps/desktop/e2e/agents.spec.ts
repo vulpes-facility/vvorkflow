@@ -227,9 +227,7 @@ test('agent sections open by default and restore each choice after reload', asyn
   expect(await page.evaluate(() => window.terminalInput ?? [])).toEqual([])
 })
 
-test('one action per agent sends only its native command to a new terminal', async ({
-  page,
-}) => {
+test('only bundled commands run in a new terminal', async ({ page }) => {
   const commands = () => page.evaluate(() => window.terminalInput ?? [])
   const install = page.getByRole('button', {
     name: 'Install mail plugin for Claude Code',
@@ -250,8 +248,8 @@ test('one action per agent sends only its native command to a new terminal', asy
   await install.click()
   await uninstall.click()
   expect(await commands()).toEqual([
-    'claude plugin install vvorkflow-mail --marketplace vulpes-facility/agent-plugins',
-    'codex plugin remove vvorkflow-mail@vulpes',
+    'vv plugin install claude',
+    'vv plugin uninstall codex',
   ])
   expect(await page.evaluate(() => window.startedProfiles ?? [])).toEqual([])
   await configureCodex(page)
@@ -261,7 +259,7 @@ test('one action per agent sends only its native command to a new terminal', asy
   expect(await commands()).toHaveLength(2)
 })
 
-test('legacy uninstall and new installs stay with their respective agents', async ({
+test('legacy uninstall and new installs use the bundled CLI', async ({
   page,
 }) => {
   await page.goto(
@@ -281,9 +279,9 @@ test('legacy uninstall and new installs stay with their respective agents', asyn
     })
     .click()
   expect(await page.evaluate(() => window.terminalInput)).toEqual([
-    'claude plugin uninstall vvorkflow-mail@vvorkflow --keep-data',
-    'codex plugin marketplace add vulpes-facility/agent-plugins && codex plugin add vvorkflow-mail@vulpes',
-    'agy plugin install https://github.com/vulpes-facility/vvorkflow/tree/main/plugins/vvorkflow-mail',
+    'vv plugin uninstall claude',
+    'vv plugin install codex',
+    'vv plugin install agy',
   ])
   // The CLI changed its registration while the shell remained open.
   await expect(
@@ -411,7 +409,7 @@ test('a stale Antigravity balance retains model groups and a real zero', async (
     .getByRole('button', { name: 'Uninstall mail plugin for Antigravity' })
     .click()
   expect(await page.evaluate(() => window.terminalInput)).toEqual([
-    'agy plugin uninstall vvorkflow-mail',
+    'vv plugin uninstall agy',
   ])
   const sidebar = page.locator('[data-region="side-bar"]')
   expect(await sidebar.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(
@@ -461,6 +459,22 @@ test('an incompatible plugin cannot launch an installer or block removal', async
     .getByRole('button', { name: 'Uninstall mail plugin for Claude Code' })
     .click()
   expect(await page.evaluate(() => window.terminalInput)).toEqual([
-    'claude plugin uninstall vvorkflow-mail@vvorkflow --keep-data',
+    'vv plugin uninstall claude',
   ])
+})
+
+test('switch to the IDE version keeps removal available and launches only the bundled CLI', async ({
+  page,
+}) => {
+  const switchSource = page.getByRole('button', {
+    name: 'Use 1.8.0 for Codex',
+  })
+  await expect(switchSource).toBeEnabled()
+  await switchSource.click()
+  expect(await page.evaluate(() => window.terminalInput)).toEqual([
+    'vv plugin install codex',
+  ])
+  await expect(
+    page.getByRole('button', { name: 'Uninstall mail plugin for Codex' }),
+  ).toBeEnabled()
 })

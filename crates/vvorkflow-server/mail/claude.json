@@ -1,0 +1,30 @@
+{
+  "name": "vvorkflow-mail",
+  "version": "1.8.0",
+  "description": "Send and receive mail in a vvorkflow workspace terminal.",
+  "hooks": {
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "[ -n \"$VVORKFLOW_SESSION$VVORKFLOW_MAILBOX_KEY\" ] || exit 0; cli=$VVORKFLOW_CLI; if [ ! -x \"$cli\" ]; then file=\"${XDG_RUNTIME_DIR:-$HOME/.local/share}/vvorkflow/mail-cli\"; if [ -r \"$file\" ]; then IFS= read -r cli < \"$file\"; fi; fi; if [ -x \"$cli\" ]; then exec \"$cli\" agent hook claude; fi"
+          }
+        ]
+      }
+    ],
+    "SessionEnd": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "[ -n \"$VVORKFLOW_SESSION$VVORKFLOW_MAILBOX_KEY\" ] || exit 0; cli=$VVORKFLOW_CLI; if [ ! -x \"$cli\" ]; then file=\"${XDG_RUNTIME_DIR:-$HOME/.local/share}/vvorkflow/mail-cli\"; if [ -r \"$file\" ]; then IFS= read -r cli < \"$file\"; fi; fi; if [ -x \"$cli\" ]; then exec \"$cli\" agent hook claude; fi"
+          }
+        ]
+      }
+    ]
+  },
+  "author": {
+    "name": "vulpes-facility"
+  }
+}

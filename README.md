@@ -225,35 +225,31 @@ The agent CLI cannot read this history.
 
 ### Install the workspace mail plugin
 
-Install the [mail plugin](plugins/vvorkflow-mail) on the computer that runs the engine.\
-Version 1.7.1 requires engine 0.14.0 or later for Claude Code and Codex, and 0.15.0 or later for Antigravity.
-The **Install** button checks the [minimum engine versions](plugins/vvorkflow-mail/compatibility.json) on GitHub before it opens a terminal.
-If this check fails, you can retry or uninstall an existing plugin.
+The installed IDE includes the [mail plugin](crates/vvorkflow-server/mail), its skill and its hooks.\
+Use a new local workspace terminal on the computer that runs the engine.\
+After an IDE upgrade or downgrade, use the same install command to select the matching version.
 
-In a local workspace, open **Agents > Mail plugin**.\
-Select **Install** next to the agent you use.\
-A new terminal runs that agent's plugin command and stays open for prompts and output.\
-The plugin includes the mail skill and the hooks for registration and notifications.\
-You do not need a separate skill installation.
-
-| Agent | Install | Uninstall |
+| Agent | Install or switch | Uninstall |
 | --- | --- | --- |
-| Claude Code | `claude plugin install vvorkflow-mail --marketplace vulpes-facility/agent-plugins` | `claude plugin uninstall vvorkflow-mail@vulpes --keep-data` |
-| Codex | `codex plugin marketplace add vulpes-facility/agent-plugins && codex plugin add vvorkflow-mail@vulpes` | `codex plugin remove vvorkflow-mail@vulpes` |
-| Antigravity | `agy plugin install https://github.com/vulpes-facility/vvorkflow/tree/main/plugins/vvorkflow-mail` | `agy plugin uninstall vvorkflow-mail` |
+| Claude Code | `vv plugin install claude` | `vv plugin uninstall claude` |
+| Codex | `vv plugin install codex` | `vv plugin uninstall codex` |
+| Antigravity | `vv plugin install agy` | `vv plugin uninstall agy` |
 
-For each detected default command, **Uninstall** replaces **Install** when the agent registers the plugin.\
-Select **Refresh** in **Agents** to check the versions again.\
-Use the agent's own plugin manager for updates or custom commands.
+In **Agents > Mail plugin**, select **Install**, **Use** with the IDE version, or **Uninstall**.\
+The app runs the same command in a new terminal.\
+Check the versions and type `yes` to confirm, or press Enter to cancel.\
+Select **Refresh** to check the installation.
 
-Claude Code and Codex use the [organization marketplace](https://github.com/vulpes-facility/agent-plugins).\
-If the version has the label `@vvorkflow`, **Uninstall** targets that previous registration.\
-To switch sources, uninstall that copy, then select **Install**.\
-If both sources are present, keep one copy in the agent's plugin manager.
+Existing installations can continue to use the old source until you confirm the switch.\
+If two registrations are active, resolve the conflict in the agent first.\
+Claude Code disables the previous registration.\
+Codex keeps the previous cache and hook approvals.\
+Antigravity replaces its installed mail folder.\
+Restart sessions that used the previous plugin and review any new hook requests.
 
 Review the hooks before enabling them.\
 For mail during a Codex turn, use a new terminal from the updated engine.\
-In `/hooks`, review `SessionStart`, `UserPromptSubmit`, `PostToolUse`, `Stop`, `Interrupt` and `SessionEnd` from `vvorkflow-mail@vulpes`.\
+In `/hooks`, review `SessionStart`, `UserPromptSubmit`, `PostToolUse`, `Stop`, `Interrupt` and `SessionEnd` from the local `vvorkflow-ide-<version>` marketplace.\
 Each hook runs the bundled CLI with `agent hook codex`.\
 The engine checks the conversation and its local credential for each turn hook.\
 Codex can receive the notice after the current model request and tool calls finish.
@@ -295,7 +291,7 @@ A message stays pending until the agent can acknowledge it or its registration e
 
 ### Workspace mail instructions
 
-The [mail skill](plugins/vvorkflow-mail/skills/vvorkflow-mail/SKILL.md) is part of the plugin.\
+The [mail skill](crates/vvorkflow-server/mail/SKILL.md) is part of the plugin.\
 Install the plugin from one marketplace only.\
 If an earlier setup also installed a separate `vvorkflow-mail` skill,
 remove that copy from the same agent and scope with its skill manager.\
@@ -329,7 +325,7 @@ Run `vv` directly in the harness shell. Codex and Claude Code supply the convers
 In Antigravity, use one direct `vv` command per `run_command`. The plugin supplies the conversation for that call.\
 If the CLI cannot identify the conversation, it refuses to guess from a terminal or working directory.\
 For manual recovery only, use `vv --session codex <conversation-uuid> inbox` with the intended private conversation ID.\
-See the [mail skill](plugins/vvorkflow-mail/skills/vvorkflow-mail/SKILL.md#registration-and-recovery) for detached shells.
+See the [mail skill](crates/vvorkflow-server/mail/SKILL.md#registration-and-recovery) for detached shells.
 
 A startup prompt or a notice can start a model turn and use tokens.
 The engine sends one fixed notice for a new batch of subscribed events.

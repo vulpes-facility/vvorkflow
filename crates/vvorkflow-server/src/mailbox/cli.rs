@@ -62,6 +62,10 @@ fn help(path: &[&str]) -> Result<(), String> {
 
 {EVENT_HELP}
 
+plugin   Bundled mail plugin
+    install <claude|codex|agy>                Install or switch to the IDE version
+    uninstall <claude|codex|agy>              Remove the active registration
+
 {IDS}
 {RETRY}
 Prefer project-purpose room IDs, e.g. vvorkflow-frontend.
