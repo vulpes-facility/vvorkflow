@@ -112,24 +112,58 @@ test('Escape closes just the edit menu in the command palette', async ({
   await expect(field).toHaveValue('view')
 })
 
+test('rename selects the stem on opening and takes the first typed key', async ({
+  page,
+}) => {
+  await page.goto(story('explorer'))
+  await page
+    .getByRole('treeitem', { name: /^scratch\.md/ })
+    .click({ button: 'right' })
+  // Record the first state before a later focus event can hide a race.
+  const opening = await page.evaluateHandle(() => {
+    const state: { focused?: boolean; selection?: (number | null)[] } = {}
+    const observer = new MutationObserver(() => {
+      const field = document.querySelector<HTMLInputElement>(
+        '[role="dialog"] input',
+      )
+      if (!field) return
+      observer.disconnect()
+      state.focused = document.activeElement === field
+      state.selection = [field.selectionStart, field.selectionEnd]
+    })
+    observer.observe(document.body, { childList: true, subtree: true })
+    return state
+  })
+  await item(page, 'Rename…').click()
+  await page.keyboard.press('z')
+  expect(await opening.jsonValue()).toEqual({
+    focused: true,
+    selection: [0, 'scratch'.length],
+  })
+  const field = page.getByRole('textbox', { name: 'Name', exact: true })
+  await expect(field).toHaveValue('z.md')
+  // Escape must close only the menu, even before the next frame.
+  await page.keyboard.press('Shift+F10')
+  await page.keyboard.press('Escape')
+  await expect(menu(page)).toHaveCount(0)
+  await expect(field).toBeFocused()
+  await page.keyboard.press('y')
+  await expect(field).toHaveValue('zy.md')
+})
+
 test('the rename menu keeps the dialog and the selection', async ({ page }) => {
   await page.goto(story('explorer'))
   await page
     .getByRole('treeitem', { name: /^scratch\.md/ })
     .click({ button: 'right' })
   await item(page, 'Rename…').click()
-  const field = page.getByRole('textbox', { name: 'Name', exact: true })
-  // Let the dialog focus the field and select the stem. Locator.press can
-  // focus the field itself and put the caret before the name.
-  await expect(field).toBeFocused()
-  await expect(field).toHaveJSProperty('selectionStart', 0)
-  await expect(field).toHaveJSProperty('selectionEnd', 'scratch'.length)
   await page.keyboard.press('Shift+F10')
   await expect(item(page, 'Copy')).toBeEnabled()
   await expect(menu(page)).toBeFocused()
   await page.keyboard.press('End')
   await expect(item(page, 'Select all')).toBeFocused()
   await page.keyboard.press('Enter')
+  const field = page.getByRole('textbox', { name: 'Name', exact: true })
   await expect(field).toBeFocused()
   await page.keyboard.type('other')
   await expect(field).toHaveValue('other')

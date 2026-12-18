@@ -26,6 +26,12 @@ function keyboardPoint(target: HTMLElement) {
   return { clientX: box.left + 8, clientY: box.top + Math.min(box.height, 24) }
 }
 
+// An immediate Escape belongs to the menu, even before the next frame
+// when Base UI normally moves focus out of the field in the dialog.
+function focusMenu(popup: HTMLDivElement | null) {
+  popup?.focus({ preventScroll: true })
+}
+
 /** One menu for the fields and editors, including fields in dialog portals. */
 export function EditMenu({ platform }: { platform: Platform }) {
   const trigger = useRef<HTMLDivElement>(null)
@@ -92,7 +98,7 @@ export function EditMenu({ platform }: { platform: Platform }) {
       }}
     >
       <ContextMenuTrigger ref={trigger} hidden />
-      <ContextMenuContent finalFocus={() => menu?.target}>
+      <ContextMenuContent ref={focusMenu} finalFocus={() => menu?.target}>
         {menu?.history && (
           <>
             {item('undo')}

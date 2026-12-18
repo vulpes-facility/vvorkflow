@@ -117,6 +117,10 @@ The shell follows value 5 of the [core values](../core-values.md).
    If the change fails, the dialog MUST show the error and keep the input.\
    Each time a dialog opens, it MUST discard input that the user did not save.\
    An edit dialog MUST show the current values.\
+   The Rename dialog MUST focus the name field and set the selection before it first appears or accepts input.\
+   Select the text up to the last dot. If there is no dot after the first character, select the whole name.\
+   The first typed character MUST replace the selection.\
+   If the first key is Shift+F10, the edit menu MUST open with Copy enabled.\
    A dialog for a new name MUST start empty.\
    A control that opens a list for a single choice SHOULD use the command palette (`ChoiceButton`).\
    The palette MUST mark the current value separately from the option under the keyboard cursor.\
