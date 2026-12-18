@@ -1,3 +1,4 @@
+import { useRefreshPager } from './use-plugin-notices'
 import { useState } from 'react'
 import { useQuery, useQueryClient, useMutation } from '@tanstack/react-query'
 import { ArrowUpCircle, CircleHelp, RefreshCw } from 'lucide-react'
@@ -36,6 +37,7 @@ export function PluginSettings({
   startTerminal?: (start: TerminalStart) => void
   notices: PluginNotices
 }) {
+  useRefreshPager(true)
   const client = useQueryClient()
   const { engine, list } = harnesses
   const programs = useQuery({

@@ -164,7 +164,8 @@ It MUST NOT start this check with the user's plugin cache or marketplace sources
 The desktop returns only a status to the webview.\
 It checks the default user configuration, which cannot confirm overrides in a specific running session.\
 The approval notice stays until Codex reports all six expected events exactly once with enabled and trusted hooks.\
-For missing approval or disabled hooks, the visible app checks again every 30 seconds.\
+Check again when the window gets focus or the user opens **Settings** or **Plugins**.\
+The app MUST NOT start Codex on a timer to check the hooks.\
 **Refresh plugins** also requests a check.\
 A failed check shows the reason and the action in `/hooks`.\
 The local mail inventory identifies Codex runs by public ID in this workspace.\

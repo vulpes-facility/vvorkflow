@@ -568,3 +568,33 @@ test('Pager keeps the Codex approval notice until hooks/list confirms approval',
   await expect(dot).toHaveCount(0)
   expect(await page.evaluate(() => window.terminalInput ?? [])).toEqual([])
 })
+
+test('Pager waits for Settings or Plugins to open before rechecking idle approval', async ({
+  page,
+}) => {
+  await page.clock.install()
+  await page.goto(
+    '/iframe.html?id=screens-workbench--agents-pager&viewMode=story&globals=a11y.manual:!true',
+  )
+  const settings = page.getByRole('button', { name: 'Settings', exact: true })
+  const dot = settings.locator('[data-plugin-notice]')
+  await settings.hover()
+  await expect(
+    page.locator('[data-slot="tooltip-content"][data-open]'),
+  ).toContainText('/hooks in Codex')
+  await page.evaluate(() =>
+    document.documentElement.setAttribute('data-approved', ''),
+  )
+  await page.clock.fastForward(65_000)
+  await expect(dot).toHaveCount(1)
+  await settings.click()
+  await expect(dot).toHaveCount(0)
+  await page.evaluate(() =>
+    document.documentElement.removeAttribute('data-approved'),
+  )
+  await page.getByRole('button', { name: 'Plugins', exact: true }).click()
+  await expect(
+    page.getByRole('button', { name: 'Codex Pager status' }),
+  ).toBeVisible()
+  await expect(dot).toHaveCount(1)
+})

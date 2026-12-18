@@ -27,13 +27,8 @@ export function usePluginNotices(
     retry: false,
     gcTime: 0,
     networkMode: 'always',
-    // The user can grant approval in a terminal without leaving the window.
-    refetchInterval: ({ state }) =>
-      checkHooks &&
-      !state.error &&
-      (state.data === 'unapproved' || state.data === 'disabled')
-        ? 30_000
-        : false,
+    refetchOnWindowFocus: 'always',
+    refetchOnReconnect: false,
   })
   const hooks = approval.isError ? 'unavailable' : (approval.data ?? 'checking')
   const enabled =
@@ -71,4 +66,17 @@ export function usePluginNotices(
       ? 'Pager inventory unavailable'
       : pluginSummary(plugins, notices, hooks)
   return { notices, summary }
+}
+
+// A single check can serve both the Settings tab and its Plugins section.
+// Keep the notice when idle without launching a CLI on a timer.
+export function useRefreshPager(visible: boolean) {
+  const client = useQueryClient()
+  useEffect(() => {
+    if (visible)
+      void client.invalidateQueries(
+        { queryKey: ['pager-hooks'] },
+        { cancelRefetch: false },
+      )
+  }, [client, visible])
 }

@@ -325,6 +325,10 @@ for (const id of screens) {
           const hotkey = page.getByRole('textbox', {
             name: 'Hotkey for Change language mode',
           })
+          // Let the category picker return focus before recording the chord.
+          await expect(page.getByRole('listbox')).toBeHidden()
+          await hotkey.click()
+          await expect(hotkey).toBeFocused()
           await hotkey.press('Control+Alt+Shift+k')
           await expect(hotkey).toHaveValue('Ctrl+Alt+Shift+K')
           expect(
