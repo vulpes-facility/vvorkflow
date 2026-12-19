@@ -124,6 +124,8 @@ open another one ──► its tabs take the place of the last tabs; the termina
 
 A remote workbench keeps its own backup in the app configuration folder under `peer-workspaces`.\
 The file name is the SHA-256 hash of the peer ID, a zero byte and the workspace key.\
+The app MUST NOT give the ID of a remote engine to another engine: a new engine gets a random ID, and an engine of an earlier version keeps its ID, so its backups stay with it.\
+On Android, the ID of a PC is the hash of its certificate.\
 The client MUST use its own state, including when the host grants read access only.\
 A failed read MUST preserve the old backup.\
 An explicit file save still needs write permission on the host.
