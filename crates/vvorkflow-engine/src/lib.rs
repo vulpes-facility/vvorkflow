@@ -302,12 +302,8 @@ impl Engine {
             Request::OpenWorkspace(open) => return self.check_remote_workspace(&open.path),
             Request::SaveWorkspaceState(save) => return self.check_remote_workspace(&save.key),
             Request::WriteWorkspace(write) => {
-                let path = self.remote_path(&write.path)?;
-                let folder = path
-                    .parent()
-                    .unwrap_or(&path)
-                    .canonicalize()
-                    .map_err(|error| io_error(error, &write.path))?;
+                let path = absolute(&write.path)?;
+                let folder = self.remote_real(path.parent().unwrap_or(&path), &write.path)?;
                 // A workspace file may sit directly in the projects root.
                 let file = folder.join(path.file_name().unwrap_or_default());
                 self.remote_project(&file, &write.path)?;
@@ -338,32 +334,32 @@ impl Engine {
     }
 
     fn check_remote_workspace(&self, name: &str) -> Result<(), EngineError> {
-        let path = self
-            .remote_path(name)?
-            .canonicalize()
-            .map_err(|err| io_error(err, name))?;
-        self.remote_project(&path, name)
+        self.remote_real(&absolute(name)?, name).map(drop)
     }
 
-    /// The path of a remote request, refused before the engine reads the file
-    /// system when it is not in the projects root. So an answer never tells
-    /// whether a path outside the root exists.
-    fn remote_path(&self, name: &str) -> Result<PathBuf, EngineError> {
-        let path = absolute(name)?;
-        let inside = [&self.projects.path, &self.projects.canonical]
-            .into_iter()
-            .any(|root| {
-                path.strip_prefix(root).is_ok_and(|relative| {
-                    !is_private_folder(relative)
-                        && relative
-                            .components()
-                            .all(|part| matches!(part, Component::Normal(_)))
+    /// The path of a remote request after its symbolic links, when it is in
+    /// the projects root. A path outside the root, also through a link, has
+    /// one answer whether or not it exists (`permissionDenied`): the engine
+    /// tells that a path is missing only when the part that exists is in the
+    /// root.
+    fn remote_real(&self, path: &Path, name: &str) -> Result<PathBuf, EngineError> {
+        match path.canonicalize() {
+            Ok(real) => {
+                self.remote_project(&real, name)?;
+                Ok(real)
+            }
+            Err(failed) => {
+                let shared = path
+                    .ancestors()
+                    .skip(1)
+                    .find_map(|folder| folder.canonicalize().ok())
+                    .is_some_and(|real| self.remote_project(&real, name).is_ok());
+                Err(if shared {
+                    io_error(failed, name)
+                } else {
+                    not_shared(name)
                 })
-            });
-        if inside {
-            Ok(path)
-        } else {
-            Err(not_shared(name))
+            }
         }
     }
 

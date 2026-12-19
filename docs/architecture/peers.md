@@ -32,8 +32,8 @@ app core ──WebSocket──► 127.0.0.1:7878 ══secure forwarding══�
    The separate [mail path](mail.md#mail-between-engines) uses mutual authentication and accepts no app requests.
 4. A remote client has the limits of a local client ([Engine process](engine.md#engine-process), rule 7), and the 32 clients are the clients of all listeners.
 5. A remote client can open and reach only the folders in the projects root, also after a symbolic link (`permissionDenied`).\
-   The engine refuses a path that is not in the projects root by its names before it reads the file system for that path.\
-   So the answer does not tell whether a path outside the projects root exists.\
+   For a path outside the projects root, also through a symbolic link, the answer is the same whether or not the path exists.\
+   The engine tells that a path is missing only when the part of it that exists is in the projects root.\
    A local client can open each folder of its computer, as in VS Code.
 6. With remote access on, the engine does not stop when no client is connected, because no app can start an engine on another machine: only `shutdown` stops it.
 

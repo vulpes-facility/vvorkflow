@@ -292,10 +292,20 @@ fn a_remote_workspace_watch_starts_only_inside_the_projects_root() {
         ))
     };
     let folders = (open(&place.outside), open(&place.outside.join("gone")));
-    println!("watch existing={existing:?} absent={absent:?} open={folders:?}");
+    // Also through a link of the owner in the root to a folder outside it.
+    link_folder(&place.outside, &place.root.join("notes"));
+    let notes = place.root.join("notes");
+    let linked = (
+        code(read(&notes.join("real.vvorkflow-workspace"))),
+        code(read(&notes.join("missing.vvorkflow-workspace"))),
+    );
+    println!("watch existing={existing:?} absent={absent:?} open={folders:?} linked={linked:?}");
     assert_eq!(existing, Some(ErrorCode::PermissionDenied));
     assert_eq!(absent, existing);
-    assert_eq!(folders.1, folders.0);
+    assert_eq!(folders, (existing, existing));
+    assert_eq!(linked, (existing, existing));
+    // A path in the root that does not exist is still told as missing.
+    assert_eq!(open(&place.root.join("gone")), Some(ErrorCode::NotFound));
     // A workspace link to a file outside the root starts no watch.
     let link = place.root.join("link.vvorkflow-workspace");
     #[cfg(unix)]
