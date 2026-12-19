@@ -52,6 +52,48 @@ test('scrolling through all settings keeps the editor tabs and category navigati
   ).toBe(0)
 })
 
+test('a press on the Settings tab gives the focus to its content area, which the arrow keys scroll without a change of the theme', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1420, height: 570 })
+  await page.goto(story('settings-tab'))
+  await page.getByRole('button', { name: 'Settings', exact: true }).click()
+  const nav = page.getByRole('navigation', { name: 'Settings categories' })
+  await nav.getByRole('button', { name: 'All settings' }).click()
+  await page.getByRole('tab', { name: 'Welcome' }).click()
+  await page.getByRole('tab', { name: 'Settings', exact: true }).click()
+  const content = page
+    .getByRole('tabpanel', { name: 'Settings', exact: true })
+    .getByRole('region', { name: 'Settings', exact: true })
+  await expect(content).toBeFocused()
+  const scrolled = () => content.evaluate((element) => element.scrollTop)
+  expect(await scrolled()).toBe(0)
+  await page.keyboard.press('ArrowDown')
+  // Chromium drops a key that comes as its smooth scroll ends, so wait until
+  // the scroll stops.
+  let after = -1
+  await expect
+    .poll(async () => {
+      const now = await scrolled()
+      const stopped = now > 0 && now === after
+      after = now
+      return stopped
+    })
+    .toBe(true)
+  await page.keyboard.press('PageDown')
+  await expect.poll(scrolled).toBeGreaterThan(after)
+  await page.keyboard.press('ArrowRight')
+  await expect(
+    page
+      .getByRole('group', { name: 'Color theme' })
+      .getByRole('radio', { name: 'System' }),
+  ).toBeChecked()
+  expect(
+    await page.evaluate(() => window.keptSettings?.colorTheme ?? 'system'),
+  ).toBe('system')
+  await expect(content).toBeFocused()
+})
+
 test('the Settings button opens the Settings tab, and a change is kept at once', async ({
   page,
 }) => {
@@ -62,7 +104,13 @@ test('the Settings button opens the Settings tab, and a change is kept at once',
   ).toBeVisible()
   const theme = page.getByRole('group', { name: 'Color theme' })
   await expect(theme.getByRole('radio', { name: 'System' })).toBeChecked()
-  await expect(theme.getByRole('radio', { name: 'System' })).toBeFocused()
+  // The content area takes the focus, so that an arrow key scrolls it and
+  // does not change the theme.
+  await expect(
+    page
+      .getByRole('tabpanel', { name: 'Settings', exact: true })
+      .getByRole('region', { name: 'Settings', exact: true }),
+  ).toBeFocused()
   const results = await new AxeBuilder({ page })
     .include('.dv-content-container')
     .withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa'])

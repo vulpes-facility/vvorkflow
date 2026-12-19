@@ -45,10 +45,9 @@ The app MUST conform to WCAG 2.2 Level AA.
    Do not put an opacity modifier on a focus color, such as `ring-ring/50`.\
    When a change removes the focused element, hides it, or makes it inert, move the focus to a visible control, as `useFocusRescue` does for the side bar and its views.\
    When the user opens a new tab, its main control MUST receive keyboard focus inside the app.\
-   A primary pointer press on a tab of the editor area MUST give the focus to the same control in the same event, as in VS Code and Windows Terminal: the text input of a terminal or an editor, or the content area of a tab without a text input, such as the Welcome tab, a preview or a media file.\
+   A primary pointer press on a tab of the editor area MUST give the focus to the same control in the same event, as in VS Code and Windows Terminal: the text input of a terminal or an editor, or the content area of a tab without a text input, such as the Welcome tab, Settings, a preview or a media file.\
    The tab does not keep the focus ([Keyboard focus and the IME](../architecture/terminals.md#keyboard-focus-and-the-ime)).\
    The keyboard navigation of the tabs, the tab menu, the middle button and a drag do not change.\
-   The Settings tab keeps the focus on the tab for now, because its main control is the theme choice, which takes the arrow keys.\
    A diff gives focus to the changed text.\
    A slow read MUST NOT take focus back after the user moves it.\
    Workspace restoration and session list updates MUST NOT request focus or activate the window.\
@@ -167,7 +166,10 @@ These rules apply to each kind of tab in each group of the editor area: a file, 
    Show the full list only when the user selects **All settings**.\
    Keep short descriptions for consequences or choices that the label cannot explain.\
    A wide tab shows the categories on the left.\
-   A narrow tab uses the command palette to select a category and puts each control below its label when space is limited.
+   A narrow tab uses the command palette to select a category and puts each control below its label when space is limited.\
+   The list of the settings is the content area of the tab.\
+   When Settings opens, also on a category, and when the user presses its tab, the content area MUST take the focus, so that the arrow keys and Page Up and Page Down scroll it.\
+   No setting changes until the user moves to a control with Tab or the pointer, so an arrow key never changes the color theme.
 2. Search covers all categories that have controls in the current window.\
    A change of category clears the search.\
    Clearing the search restores the previous category.\
