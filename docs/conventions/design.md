@@ -432,10 +432,10 @@ The only loads that they allow are the URLs that the host gives (`resolveImage` 
 1. The preview uses `react-markdown` with `remark-gfm`: tables, task lists, strikethrough, autolinks, and footnotes.\
    The preview removes raw HTML (`skipHtml`), and MUST NOT use `rehype-raw`.
 2. A source or a target that has a scheme other than `http`, `https`, and (for a link) `mailto` is blocked, also when the scheme has a tab, capitals, a space, or percent escapes.\
-   A remote image has one canonical URL (`//host` gets `https`), and the preview loads exactly that URL.\
-   A form with two readings, such as `https:name.png` or a URL with a password, is blocked.\
+   A remote image or link has one canonical URL (`//host` gets `https`), and the preview loads or opens exactly that URL.\
+   A form with two readings, such as `https:name.png` or a URL with a password, is blocked, for a link as for an image.\
    A blocked link is plain text, and a blocked image is a placeholder.\
-   `classifyImageSource` and `classifyLinkTarget` decide this, and Vitest and `e2e/markdown-preview.spec.ts` test it.
+   One rule for links and images, `classifyAddress` under `classifyImageSource` and `classifyLinkTarget`, decides this, and Vitest and `e2e/markdown-preview.spec.ts` test it.
 3. A remote image makes no request until the user allows it.\
    Its place is a placeholder of one line with an icon and the host name.\
    One icon button at the top allows the images of the document, and only when the document has a remote image.

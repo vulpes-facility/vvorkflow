@@ -302,7 +302,10 @@ The browser panel is a child webview of Tauri 2 multiwebview, with the `unstable
 2. A webview stays over the web UI, so the app core hides the page while its tab does not show, and while a dialog, a menu or a tooltip of the window is open.
 3. The address is a URL with `http` or `https`.\
    A text with no scheme gets `http` for `localhost`, `127.0.0.1`, and `[::1]`, and `https` for each other host.\
-   The app core refuses each other scheme, also for a navigation in the page, because the system gives another scheme to another app.
+   One navigation boundary applies to the first address of a page, the address bar, a link, a redirect, and a new window: a web page with `http` or `https` and a host, outside the app.\
+   The app core refuses each other scheme, because the system gives another scheme to another app.\
+   It also refuses the origin of the web UI, and each scheme that the app serves (`tauri`, `ipc`, `asset`, `isolation`, and `vvfile`) in each form of its host, with any case, port, or final dot, so that a page never shares the origin of the web UI.\
+   A page opens no new window: when the address of the new window is in the boundary, it opens in the page.
 4. The page gets no permission of the app: each capability names only the webview `main` of the web UI, and not the window, whose capabilities each webview in it would get.\
    The scheme `vvfile` answers only the webview `main`, so a page cannot read a file of a worktree.
 5. The app core tells the web UI each new address of a page, and the address bar shows it.\

@@ -42,6 +42,7 @@
     "allow-pairing-decision",
     "allow-add-engine",
     "allow-authorize-engine",
+    "allow-engine-drafts",
     "allow-remove-engine",
     "allow-use-engine",
     "allow-read-settings",
