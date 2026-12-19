@@ -149,6 +149,7 @@ The app MUST change the Claude Code status line only with the user's consent in 
 The dialog shows the file and the command before the user confirms.\
 The desktop resolves the server executable and the user settings path.\
 It accepts no path or command from the webview.\
+On Windows, the command starts the server from Windows PowerShell without a pipeline, so that the JSON input from Git Bash or PowerShell reaches the server unchanged.\
 It adds `statusLine` only when the field is absent and records the command and whether it created the file.\
 Removal MUST restore the previous state only if the record and the field still match.\
 Other edits MUST survive removal.\
@@ -161,9 +162,11 @@ The icon for each affected agent shows the versions, the action and any affected
 For the bundled Pager, the desktop queries Codex `hooks/list` with a temporary `CODEX_HOME`.\
 It includes only the verified Pager files, registration, relevant feature flags and the hook state for that registration.\
 It MUST NOT start this check with the user's plugin cache or marketplace sources.\
+The desktop removes the temporary folder when Codex and its child processes release it.\
 The desktop returns only a status to the webview.\
 It checks the default user configuration, which cannot confirm overrides in a specific running session.\
 The approval notice stays until Codex reports all six expected events exactly once with enabled and trusted hooks.\
+A hook that Codex reports as modified needs a new approval in `/hooks`.\
 Check again when the window gets focus or the user opens **Settings** or **Plugins**.\
 The app MUST NOT start Codex on a timer to check the hooks.\
 **Refresh plugins** also requests a check.\
