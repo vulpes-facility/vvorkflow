@@ -82,23 +82,30 @@ pub(crate) fn refuse_git(dir: &Dir, path: &Path, shown: &str) -> Result<(), Engi
     Ok(())
 }
 
-/// The path after the links in the worktree, or the path of the folder of a
-/// new entry with its name.
+/// The path after the links in the worktree, or the path of the folder of an
+/// entry with its name, for a new entry and for an entry that is not a file
+/// or a folder. Such an entry, as a pipe, is not resolved, because on some
+/// systems the open that resolves it waits; a request then refuses it as an
+/// entry that is not a regular file.
 fn resolved(dir: &Dir, path: &Path, shown: &str) -> Result<PathBuf, EngineError> {
-    match dir.canonicalize(path) {
-        Ok(real) => Ok(real),
-        Err(missing) if missing.kind() == io::ErrorKind::NotFound => {
-            let parent = path.parent().unwrap_or(Path::new(""));
-            let folder = if parent.as_os_str().is_empty() {
-                PathBuf::new()
-            } else {
-                dir.canonicalize(parent)
-                    .map_err(|error| io_error(error, shown))?
-            };
-            Ok(folder.join(path.file_name().unwrap_or_default()))
-        }
-        Err(error) => Err(io_error(error, shown)),
+    let through_folder = match dir.metadata(path) {
+        Ok(metadata) => !metadata.is_file() && !metadata.is_dir(),
+        Err(missing) if missing.kind() == io::ErrorKind::NotFound => true,
+        Err(error) => return Err(io_error(error, shown)),
+    };
+    if !through_folder {
+        return dir
+            .canonicalize(path)
+            .map_err(|error| io_error(error, shown));
     }
+    let parent = path.parent().unwrap_or(Path::new(""));
+    let folder = if parent.as_os_str().is_empty() {
+        PathBuf::new()
+    } else {
+        dir.canonicalize(parent)
+            .map_err(|error| io_error(error, shown))?
+    };
+    Ok(folder.join(path.file_name().unwrap_or_default()))
 }
 
 /// Protect a reserved directory, including links that resolve into it.

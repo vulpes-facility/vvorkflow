@@ -354,8 +354,14 @@ fn a_workspace_pipe_does_not_hold_the_changes_lock() {
     });
     let result = rx.recv_timeout(Duration::from_secs(5));
     if result.is_err() {
-        // Release the open so that the test can end.
-        drop(std::fs::OpenOptions::new().write(true).open(&pipe));
+        // Release an open that waits, with a writer that does not wait.
+        use std::os::unix::fs::OpenOptionsExt;
+        drop(
+            std::fs::OpenOptions::new()
+                .write(true)
+                .custom_flags(libc::O_NONBLOCK)
+                .open(&pipe),
+        );
     }
     println!("pipe={result:?}");
     assert_eq!(result, Ok(Some(ErrorCode::InvalidArgument)));
