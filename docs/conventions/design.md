@@ -136,6 +136,29 @@ The shell follows value 5 of the [core values](../core-values.md).
    An error shows as a warning icon, with its message in a tooltip on hover and on keyboard focus, and in an alert for assistive technology.\
    The owner asked for this rule on 2026-11-09.
 
+## Editor tabs
+
+These rules apply to each kind of tab in each group of the editor area: a file, a diff, a review, a preview, a terminal, a browser page, Settings and Welcome.
+
+1. A tab is as wide as its title, up to `--vv-tab-max-w` (200 CSS pixels), and never wider than its group.\
+   The icon, the unsaved mark and the close icon keep their size.
+2. A longer title ends with an ellipsis on one line.\
+   The suffix of a file tab stays, and the file name ends with the ellipsis, as in `very-long-na… (changes)`.\
+   A suffix is `(changes)`, `(preview)`, `(read-only)` or the comparison of a review.\
+   A suffix that is longer than the tab, such as a commit range, leaves `--vv-tab-name-min-w` for the start of the name.
+3. The accessible name of a tab is its whole title.
+4. A hover, after the delay of the tooltips, and a keyboard focus of a tab show its tooltip: the whole title, and under it the path of a file or the address of a page.\
+   A terminal, Settings and Welcome show only the title.\
+   Two files with the same name are different in the paths of their tooltips.\
+   Escape closes the tooltip, and the pointer can move onto it (WCAG 2.2 SC 1.4.13).\
+   The close icon keeps its own tooltip, and the tab menu and a drag close the tooltip of the tab.\
+   A browser page hides while a tooltip is open, because a webview stays over the web UI ([Browser panel](../architecture/workbench.md#browser-panel)).
+5. A row with more tabs than it shows scrolls on one line.\
+   The selected tab of each group and the focused tab show in their row.\
+   The count of the hidden tabs keeps its width, so that a scroll does not change the width of the row.
+6. The focus ring and the accent line of the active tab follow the bounds of the tab.\
+   The keyboard navigation, the tab menu, the middle button, a drag and a press on a tab do not change (see item 3 of [Accessibility](#accessibility)).
+
 ## Settings
 
 1. The Settings tab opens on **Appearance** and shows one category at a time.\

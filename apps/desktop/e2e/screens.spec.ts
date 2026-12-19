@@ -39,6 +39,12 @@ const screens = [
   'screens-workbench--recent-workspaces-light',
   'screens-workbench--terminal',
   'screens-workbench--terminal-light',
+  'screens-workbench--long-tab-names',
+  'screens-workbench--long-tab-names-light',
+  'screens-workbench--long-tab-names-reflow-320',
+  'screens-workbench--many-tabs',
+  'screens-workbench--many-tabs-light',
+  'screens-workbench--many-tabs-reflow-320',
   'screens-workbench--macos-dark',
   'screens-workbench--macos-light',
   'screens-workbench--macos-full-screen',
@@ -137,6 +143,8 @@ const viewports: Record<string, { width: number; height: number }> = {
   'screens-workbench--zoomed-200': { width: 720, height: 450 },
   'screens-workbench--reflow-320': { width: 320, height: 256 },
   'screens-workbench--root-error-reflow-320': { width: 320, height: 256 },
+  'screens-workbench--long-tab-names-reflow-320': { width: 320, height: 640 },
+  'screens-workbench--many-tabs-reflow-320': { width: 320, height: 640 },
   'screens-editor--reflow-320': { width: 320, height: 256 },
   'screens-editor--search-reflow-320': { width: 320, height: 320 },
   'screens-workbench--settings-reflow-320': { width: 320, height: 560 },
@@ -206,6 +214,19 @@ for (const id of screens) {
         .first()
         .waitFor()
     }
+
+    // The tab screens wait for the editor of their selected tab.
+    // The long titles show the tooltip of the selected tab.
+    if (id.startsWith('screens-workbench--long-tab-names')) {
+      await page.locator('.cm-line span[class]').first().waitFor()
+      await page
+        .getByRole('tab', { name: 'workspace-tab-restoration.ts', exact: true })
+        .locator('[data-slot="tooltip-trigger"]')
+        .hover()
+      await tooltipShown(page)
+    }
+    if (id.startsWith('screens-workbench--many-tabs'))
+      await page.locator('.cm-content').first().waitFor()
 
     // The editor highlights a file after its language loads, and opens the
     // search panel on `mod+F`.

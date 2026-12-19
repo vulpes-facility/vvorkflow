@@ -253,7 +253,7 @@ The browser panel is a child webview of Tauri 2 multiwebview, with the `unstable
 
 1. A browser tab is a tab of the editor area, which the command New browser tab opens.\
    It has an address bar, with the address, Back, Forward, and Reload, and under it the page: a child webview of the window, which the app core places over the area of the tab.
-2. A webview stays over the web UI, so the app core hides the page while its tab does not show, and while a dialog or a menu of the window is open.
+2. A webview stays over the web UI, so the app core hides the page while its tab does not show, and while a dialog, a menu or a tooltip of the window is open.
 3. The address is a URL with `http` or `https`.\
    A text with no scheme gets `http` for `localhost`, `127.0.0.1`, and `[::1]`, and `https` for each other host.\
    The app core refuses each other scheme, also for a navigation in the page, because the system gives another scheme to another app.

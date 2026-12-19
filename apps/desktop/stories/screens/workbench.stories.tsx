@@ -24,6 +24,7 @@ import {
   defaultTerminalProfile,
   externalTerminals,
   lateSizeTerminal,
+  longTitleTerminal,
   openInTerminal,
   startProfile,
   terminalProfiles,
@@ -38,9 +39,14 @@ import {
   windowContext,
   windowControls,
 } from '../../fixtures/workbench'
-import { SampleWorkbench } from '../../fixtures/sample-workbench'
+import {
+  SampleWorkbench,
+  type SampleWorkbenchProps,
+} from '../../fixtures/sample-workbench'
 import {
   endTerminal,
+  longTabs,
+  manyTabs,
   otherTerminals,
   recentWorkspaces,
   removeProject,
@@ -749,3 +755,73 @@ export const Workspaces: Story = {
     )
   },
 }
+
+/** The workbench with the tabs of a sample workspace, its files and its pages. */
+function TabsWorkbench({
+  tabs,
+  ...args
+}: SampleWorkbenchProps & { tabs: () => WorkspaceTabs }) {
+  const [files] = useState(() => sampleFiles())
+  const [browser] = useState(() => sampleBrowser())
+  const [workspace] = useState(() => ({
+    key: '~/code/vvorkflow.terminal-tabs',
+    state: tabs(),
+    save: () => {},
+  }))
+  return (
+    <SampleWorkbench
+      {...args}
+      files={files}
+      changes={files.changes}
+      browser={browser}
+      workspace={workspace}
+    />
+  )
+}
+
+/**
+ * Tabs with long titles: each tab ends at `--vv-tab-max-w` with an ellipsis,
+ * and a file tab keeps its suffix. The screen capture shows the tooltip of a
+ * review, with its whole title and its path.
+ */
+export const LongTabNames: Story = {
+  args: {
+    repositories: fileRepositories,
+    expandedPaths,
+    terminals: [longTitleTerminal],
+    onOpenSettings: undefined,
+  },
+  render: (args) => <TabsWorkbench {...args} tabs={longTabs} />,
+}
+
+/** The same long tabs in the light theme. */
+export const LongTabNamesLight: Story = {
+  ...LongTabNames,
+  globals: { colorScheme: 'light' },
+}
+
+/** The same long tabs at 320 px, where one tab never passes its group. */
+export const LongTabNamesReflow320: Story = { ...LongTabNames }
+
+/**
+ * More tabs than a row shows, in two groups: the row scrolls, and the active
+ * tab shows.
+ */
+export const ManyTabs: Story = {
+  args: {
+    repositories: fileRepositories,
+    expandedPaths,
+    terminals,
+    onOpenSettings: undefined,
+  },
+  render: (args) => <TabsWorkbench {...args} tabs={manyTabs} />,
+}
+
+/** The same tabs in the light theme. */
+export const ManyTabsLight: Story = {
+  ...ManyTabs,
+  globals: { colorScheme: 'light' },
+}
+
+/** The same tabs at 320 px. */
+export const ManyTabsReflow320: Story = { ...ManyTabs }
