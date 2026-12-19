@@ -1,14 +1,11 @@
-import { useState } from 'react'
 import {
   skipToken,
   useIsFetching,
-  useMutation,
   useQuery,
   useQueryClient,
 } from '@tanstack/react-query'
-import { Play, RefreshCw, Settings2 } from 'lucide-react'
-import { Button, ErrorMark, IconButton } from '@/shared/ui'
-import { harnessCommand } from '../../model/harness-command'
+import { RefreshCw } from 'lucide-react'
+import { IconButton } from '@/shared/ui'
 import { harnessKey, harnessNames as names } from '../../model/harnesses'
 import {
   usageAgent,
@@ -18,56 +15,31 @@ import {
 import { AgentAllowance } from './agent-allowance'
 import { AgentDetails } from './agent-details'
 import { useAgentSections } from '../../model/agent-sections'
-import type { WorkbenchPageProps } from '../page-props'
 import { UserInstructions } from './user-instructions'
 import type { agentHome, listAgents } from '@/shared/api'
 import type { Settings } from '../../model/settings'
 
 type Program = Awaited<ReturnType<typeof listAgents>>[number]
-type Plugin = Awaited<ReturnType<typeof agentHome.list>>['plugins'][number]
-
-function pluginCommand({ command, installed, legacy }: Plugin) {
-  const id = legacy ? 'vvorkflow-mail@vvorkflow' : 'vvorkflow-mail@vulpes'
-  switch (command) {
-    case 'claude':
-      return installed
-        ? 'claude plugin uninstall ' + id + ' --keep-data'
-        : 'claude plugin install vvorkflow-mail --marketplace vulpes-facility/agent-plugins'
-    case 'codex':
-      return installed
-        ? 'codex plugin remove ' + id
-        : 'codex plugin marketplace add vulpes-facility/agent-plugins && codex plugin add vvorkflow-mail@vulpes'
-    case 'agy':
-      return installed
-        ? 'agy plugin uninstall vvorkflow-mail'
-        : 'agy plugin install https://github.com/vulpes-facility/vvorkflow/tree/main/plugins/vvorkflow-mail'
-  }
-}
-
 interface Props {
   engine: string
-  shell?: string
   name: string
   list: typeof listAgents
   home?: typeof agentHome
   openInstruction: (path: string) => void
   usage?: UsageSource
-  openSettings: () => void
+  openPlugins: () => void
   settings: Settings
-  startTerminal?: WorkbenchPageProps['onNewTerminalWith']
 }
 
 export function Agents({
   engine,
-  shell,
   name,
   list,
   home,
   openInstruction,
   usage,
-  openSettings,
+  openPlugins,
   settings,
-  startTerminal,
 }: Props) {
   const client = useQueryClient()
   const readingUsage = useIsFetching({ queryKey: ['agent-usage', engine] })
@@ -76,47 +48,17 @@ export function Agents({
     queryFn: list,
     retry: false,
   })
-  // The shell stays open after the CLI exits. Recheck only until the
-  // registration changes or the command needs more time or user input.
-  const [checks, setChecks] = useState<
-    Record<string, { installed: boolean; until: number }>
-  >({})
-  const compatibility = useMutation({
-    mutationFn: (command: string) => home!.checkInstall(command),
-    retry: false,
-    networkMode: 'always',
-  })
   const inventory = useQuery({
     queryKey: ['agent-home', engine],
-    queryFn: () => home!.list(),
-    enabled: !!home,
+    queryFn: home?.list ?? skipToken,
     retry: false,
-    refetchInterval: ({ state }) =>
-      !state.error &&
-      state.data?.plugins.some(({ command, installed }) => {
-        const check = checks[command]
-        return check?.installed === installed && Date.now() < check.until
-      })
-        ? 2000
-        : false,
   })
-  const incompatible =
-    compatibility.isError &&
-    inventory.data?.plugins.find(
-      (plugin) =>
-        plugin.command === compatibility.variables && !plugin.installed,
-    )
   const configured = (program: Program) =>
     settings.agentCommands?.[harnessKey(engine, program.command)]
   return (
     <div className="min-w-0 text-ui">
       <div className="flex items-center justify-between gap-2 px-3 py-1 text-muted-foreground">
         <span className="min-w-0 flex-1 truncate">{name}</span>
-        <IconButton
-          icon={Settings2}
-          label="Open harness settings"
-          onClick={openSettings}
-        />
         <IconButton
           icon={RefreshCw}
           className="motion-safe:disabled:[&_svg]:animate-spin"
@@ -144,10 +86,6 @@ export function Agents({
         const launch = configured(program)
         const path =
           launch?.program || program.path || (launch && program.command)
-        const line =
-          path &&
-          shell &&
-          harnessCommand(path, launch?.args ?? '', shell, program.command)
         return (
           <AgentRow
             key={program.command}
@@ -157,14 +95,10 @@ export function Agents({
             name={name}
             path={path}
             custom={!!launch}
+            openPlugins={home ? openPlugins : undefined}
             usage={
               path && (!launch || program.command === 'claude')
                 ? usage
-                : undefined
-            }
-            onStart={
-              line && startTerminal
-                ? () => startTerminal({ command: line, inWorkspace: true })
                 : undefined
             }
           />
@@ -177,89 +111,31 @@ export function Agents({
       )}
       {home && inventory.data && (
         <>
-          <AgentDetails
-            section="mail-plugin"
-            label={<span className="font-medium">Mail plugin</span>}
-            afterLabel={
-              incompatible && (
-                <ErrorMark
-                  label={names[incompatible.command] + ' mail plugin warning'}
-                  message={
-                    compatibility.error instanceof Error
-                      ? compatibility.error.message
-                      : String(compatibility.error)
-                  }
-                />
-              )
-            }
-            className="border-t border-hairline px-3 py-2"
-          >
-            <ul className="grid gap-2 pt-2 pl-4">
-              {inventory.data.plugins.map((plugin) => {
-                const { command, installed, version, legacy, conflict } = plugin
-                const program = programs.data?.find(
-                  (agent) => agent.command === command,
-                )
-                const action = installed ? 'Uninstall' : 'Install'
-                const line = pluginCommand(plugin)
-                const selected = compatibility.variables === command
-                const checking = selected && compatibility.isPending
-                const run = () => {
-                  startTerminal?.({ command: line })
-                  setChecks((previous) => ({
-                    ...previous,
-                    [command]: { installed, until: Date.now() + 30_000 },
-                  }))
-                }
-                return (
-                  <li
-                    key={command}
-                    className="flex flex-wrap items-center justify-between gap-1"
-                  >
-                    <div className="grid min-w-0 gap-0.5">
-                      <span>{names[command]}</span>
-                      <span className="text-xs wrap-anywhere text-muted-foreground">
-                        {conflict
-                          ? 'Two installations found. Keep one in your agent.'
-                          : installed
-                            ? (version ?? 'Installed') +
-                              (legacy ? ' · @vvorkflow' : '')
-                            : 'Not installed'}
-                      </span>
-                    </div>
-                    <Button
-                      size="sm"
-                      variant="outline"
-                      aria-label={action + ' mail plugin for ' + names[command]}
-                      title={line}
-                      disabled={
-                        (!installed && compatibility.isPending) ||
-                        !startTerminal ||
-                        !program?.path ||
-                        !!configured(program) ||
-                        conflict ||
-                        programs.isError ||
-                        inventory.isError ||
-                        programs.isFetching ||
-                        inventory.isFetching
-                      }
-                      onClick={() => {
-                        if (installed) run()
-                        else compatibility.mutate(command, { onSuccess: run })
-                      }}
-                    >
-                      {checking ? 'Checking…' : action}
-                    </Button>
-                  </li>
-                )
-              })}
-            </ul>
-            {!startTerminal && (
-              <p className="pt-2 pl-4 text-xs text-muted-foreground">
-                Open a workspace to manage plugins.
-              </p>
-            )}
-          </AgentDetails>
+          {inventory.data.plugins.some((p) => !p.bundled) && (
+            <div className="grid gap-1 border-t border-hairline px-3 py-2 text-xs text-muted-foreground">
+              {inventory.data.plugins
+                .filter((p) => !p.bundled)
+                .map((p) => (
+                  <span key={p.command}>
+                    {names[p.command]} Pager{' '}
+                    {p.conflict
+                      ? 'has conflicting registrations'
+                      : !p.installed
+                        ? 'is not installed'
+                        : !p.version
+                          ? 'version is unknown'
+                          : 'needs the IDE version'}
+                  </span>
+                ))}
+              <button
+                type="button"
+                className="min-h-6 text-left text-foreground underline focus-visible:outline-ring"
+                onClick={openPlugins}
+              >
+                Settings &gt; Plugins
+              </button>
+            </div>
+          )}
           <UserInstructions
             files={inventory.data.files}
             open={openInstruction}
@@ -277,14 +153,14 @@ function AgentRow({
   name,
   path,
   custom,
+  openPlugins,
   usage,
-  onStart,
 }: Pick<Props, 'engine' | 'name' | 'usage'> & {
   agent: string
   label: string
   path?: string | null
   custom: boolean
-  onStart?: () => void
+  openPlugins?: () => void
 }) {
   const open = useAgentSections((state) => state[agent] ?? true)
   const read =
@@ -319,13 +195,6 @@ function AgentRow({
               onClick={() => void query.refetch({ cancelRefetch: false })}
             />
           )}
-          {onStart && (
-            <IconButton
-              label={'Start ' + label}
-              icon={Play}
-              onClick={onStart}
-            />
-          )}
         </>
       }
     >
@@ -336,6 +205,7 @@ function AgentRow({
         {read !== skipToken && (
           <AgentAllowance
             query={query}
+            openPlugins={openPlugins}
             name={name}
             agent={agent}
             label={label}

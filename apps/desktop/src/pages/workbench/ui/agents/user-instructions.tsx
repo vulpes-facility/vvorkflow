@@ -1,3 +1,4 @@
+import { InstructionAgent } from './instruction-agent'
 import { useQuery } from '@tanstack/react-query'
 import { FileText } from 'lucide-react'
 import type { agentHome } from '@/shared/api'
@@ -27,6 +28,7 @@ export function UserInstructions({
             className="size-icon-sm shrink-0 text-muted-foreground"
           />
           {path}
+          <InstructionAgent path={path} />
         </button>
       ))}
     </section>

@@ -9,3 +9,4 @@ export {
   type ColorScheme,
 } from './color-scheme'
 export { readColorToken, readPixelToken, readToken } from './tokens'
+export { draftWarning } from './removal'

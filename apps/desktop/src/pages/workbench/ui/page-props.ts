@@ -181,6 +181,7 @@ export interface WorkbenchPageProps {
 export const PageProps = createContext<
   | (WorkbenchPageProps & {
       settingsRequest?: SettingsRequest
+      pluginNotices?: import('../model/plugin-notices').PluginNotices
       harnesses?: HarnessSource
       onNewProject?: () => void
       terminalScreenReader: boolean

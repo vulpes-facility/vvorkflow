@@ -1,4 +1,47 @@
-import { expect, test } from '@playwright/test'
+import { type CDPSession, expect, test } from '@playwright/test'
+
+type Edit = string | { commit: string }
+
+// One key of the Windows Korean IME as Chromium's TSF bridge delivers it: a
+// Process keydown, the IME edits of that key back to back, and the keyup.
+// A string is the composition, and `commit` is text that the IME inserts.
+async function imeKey(client: CDPSession, code: string, ...edits: Edit[]) {
+  await Promise.all([
+    client.send('Input.dispatchKeyEvent', {
+      type: 'rawKeyDown',
+      windowsVirtualKeyCode: 229,
+      key: 'Process',
+      code,
+    }),
+    ...edits.map((edit) =>
+      typeof edit === 'string'
+        ? client.send('Input.imeSetComposition', {
+            text: edit,
+            selectionStart: edit.length,
+            selectionEnd: edit.length,
+          })
+        : client.send('Input.insertText', { text: edit.commit }),
+    ),
+  ])
+  await client.send('Input.dispatchKeyEvent', { type: 'keyUp', code })
+}
+
+// 상관없어: each consonant that cannot join a syllable ends it.
+const SANGGWANEOPSEO: [string, ...Edit[]][] = [
+  ['KeyT', 'ㅅ'],
+  ['KeyK', '사'],
+  ['KeyD', '상'],
+  ['KeyR', { commit: '상' }, 'ㄱ'],
+  ['KeyH', '고'],
+  ['KeyK', '과'],
+  ['KeyS', '관'],
+  ['KeyD', { commit: '관' }, 'ㅇ'],
+  ['KeyJ', '어'],
+  ['KeyQ', '업'],
+  ['KeyT', '없'],
+  ['KeyD', { commit: '없' }, 'ㅇ'],
+  ['KeyJ', '어'],
+]
 
 // Exercise Chromium's composition range and native edits, including several
 // commits queued before the renderer can run a zero-delay timer. CDP starts at
@@ -62,6 +105,65 @@ for (const reader of [false, true]) {
     await page.keyboard.type('abc')
     await page.keyboard.press('Enter')
     await expect.poll(sent).toBe(expected + '한abc\r')
+  })
+
+  test(`each syllable reaches the program whole after the IME moves the input caret back (reader ${reader})`, async ({
+    page,
+    browserName,
+  }) => {
+    test.skip(browserName !== 'chromium', 'CDP requires Chromium.')
+    const story = reader ? 'terminal-screen-reader' : 'terminal'
+    await page.goto(
+      `/iframe.html?id=screens-workbench--${story}&viewMode=story&globals=a11y.manual:!true&args=platform:windows`,
+    )
+    const input = page.getByRole('textbox', { name: 'Terminal input' })
+    await input.focus()
+    const client = await page.context().newCDPSession(page)
+    await imeKey(client, 'KeyR', 'ㄱ')
+    await imeKey(client, 'KeyK', '가')
+    await imeKey(client, 'KeyS', { commit: '가' }, 'ㄴ')
+    await imeKey(client, 'KeyK', '나')
+    // The IME ends the syllable on a navigation key that it takes, and the
+    // caret of the input moves back one character, because xterm leaves a
+    // Process key to the browser. xterm.js 6.0 then took each syllable from
+    // the end of the input and sent ㄱㅇㅇ for 상관없어.
+    await imeKey(client, 'ArrowLeft', { commit: '나' })
+    await input.evaluate((element: HTMLTextAreaElement) =>
+      element.setSelectionRange(1, 1),
+    )
+    for (const [code, ...edits] of SANGGWANEOPSEO)
+      await imeKey(client, code, ...edits)
+    // The IME ends the last syllable before the key that it leaves.
+    await client.send('Input.insertText', { text: '어' })
+    await page.keyboard.press('Enter')
+    await expect
+      .poll(() => page.evaluate(() => (window.terminalInput ?? []).join('')))
+      .toBe('가나상관없어\r')
+  })
+
+  test(`a character that ends a syllable without its own key reaches the program (reader ${reader})`, async ({
+    page,
+    browserName,
+  }) => {
+    test.skip(browserName !== 'chromium', 'CDP requires Chromium.')
+    const story = reader ? 'terminal-screen-reader' : 'terminal'
+    await page.goto(
+      `/iframe.html?id=screens-workbench--${story}&viewMode=story&globals=a11y.manual:!true&args=platform:windows`,
+    )
+    await page.getByRole('textbox', { name: 'Terminal input' }).focus()
+    const client = await page.context().newCDPSession(page)
+    // The IME takes the key, ends the syllable, and then inserts the
+    // character of the key outside a composition while the key is down.
+    await imeKey(client, 'KeyR', 'ㄱ')
+    await imeKey(client, 'KeyK', '가')
+    await imeKey(client, 'Period', { commit: '가' }, { commit: '.' })
+    await imeKey(client, 'KeyS', 'ㄴ')
+    await imeKey(client, 'KeyK', '나')
+    await imeKey(client, 'Digit1', { commit: '나' }, { commit: '1' })
+    await page.keyboard.press('Enter')
+    await expect
+      .poll(() => page.evaluate(() => (window.terminalInput ?? []).join('')))
+      .toBe('가.나1\r')
   })
 }
 

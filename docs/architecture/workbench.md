@@ -79,7 +79,8 @@ The Agents view and Settings share the result of `agent.list` for the connected 
 Refresh in the Agents view requests the paths again.\
 The engine checks absolute folders from PATH and common installation folders for `claude`, `codex` and `agy`.\
 It does not start a shell or run an agent to detect it.\
-The shortcut in Agents opens **Harnesses** in the existing Settings tab.\
+The Agents view shows paths, instructions and usage.\
+The user configures and starts agents in **Settings > Harnesses**.\
 The app stores the program and its arguments by engine and agent.\
 The app stores the argument line as entered and can read older lists of separate arguments.\
 Saving or resetting a command updates the Agents view without starting a terminal.\
@@ -96,6 +97,7 @@ Returning to the view or the window refreshes expired reports.\
 The user can refresh one report or all paths and reports at any time.
 
 - Codex reads [account limits](https://developers.openai.com/codex/app-server/) and optional lifetime tokens from a short-lived app server over standard input and output.\
+  The app server MUST run with plugins disabled so that a usage check cannot update a marketplace or replace a cached plugin.\
   A metered response supersedes the legacy single limit.\
   Other conversations use different servers, so this client cannot depend on their `account/rateLimits/updated` events.
 - Antigravity uses [`agy usage --json`](https://antigravity.google/docs/cli/commands/usage/).\
@@ -122,7 +124,7 @@ Until Codex detects vvorkflow directly, **Start** supplies `KITTY_WINDOW_ID=0` t
 The shell MUST keep its previous environment after Codex exits.
 Commands that the user types and plugin management commands do not get this hint.\
 The app MUST NOT override the Codex daemon settings.\
-The [mail plugin](mail.md) can register after the first prompt.\
+[Pager](mail.md) can register after the first prompt.\
 The engine uses the calling console when available and the conversation's working directory for detached hooks.
 
 The project files picker selects one open worktree.\
@@ -136,29 +138,73 @@ The tab has no worktree and MUST stay out of saved workspace state.\
 The app MUST resolve the label against the current inventory and MUST NOT grant workspace access to the home folder.\
 Neither operation is available on the remote protocol.
 
-Each agent and **Mail plugin** start expanded.\
-A meter shows the percentage left for each period.\
-The refresh button sits beside the start button and spins during the request unless the user prefers reduced motion.\
-Usage details start collapsed and show reset times, the report source, token counts, cost and setup instructions when available.\
-The app keeps only their open or closed state in local webview storage.
+Each agent and its usage details start expanded.\
+The meter for each period shows the percentage left and the local reset time.\
+Usage details show the source, update time, token counts and cost when available.\
+The view explains missing setup and links to **Settings > Plugins**.\
+The app stores section visibility in local webview storage.
 
-**Mail plugin** shows each agent's registration and version.\
-For Claude Code and Codex, a cached version alone does not indicate an installation.\
-The previous `@vvorkflow` registration has its own label and removal command.\
-If both marketplaces have a registration, the user MUST resolve the conflict in the agent.
+On the local engine, **Settings > Plugins** shows the usage sources and the latest Claude Code report.\
+The app MUST change the Claude Code status line only with the user's consent in this section.\
+The dialog shows the file and the command before the user confirms.\
+The desktop resolves the server executable and the user settings path.\
+It accepts no path or command from the webview.\
+On Windows, the command starts the server from Windows PowerShell without a pipeline, so that the JSON input from Git Bash or PowerShell reaches the server unchanged.\
+It adds `statusLine` only when the field is absent and records the command and whether it created the file.\
+Removal MUST restore the previous state only if the record and the field still match.\
+Other edits MUST survive removal.\
+If a status line already exists, the app shows the command with `--passthrough` and leaves the file unchanged.\
+The command displays the model, context and available limits outside the IDE as well.\
+Only an authenticated workspace terminal can send a report to the local engine.
 
-Each row has one **Install** or **Uninstall** button.\
-Only a detected default command in a local workspace can run the [agent's plugin command](../../README.md#install-the-workspace-mail-plugin).\
-Before installation, the desktop MUST check the local engine against the selected agent's minimum in the [published plugin requirements](../../plugins/vvorkflow-mail/compatibility.json) on `main`.
-If the engine is too old or the check fails, show a warning icon next to **Mail plugin** and leave the terminal closed.
-Show the reason on hover and keyboard focus, even when the section is collapsed.
-Uninstall MUST remain available without this check.
-The button opens a new terminal at the projects root and sends the fixed command and Enter once.\
-The terminal uses the system shell and stays open for prompts and output.\
-Plugin management MUST NOT execute a command from a project or a custom agent setting, approve hooks or remove another registration.\
-The agent manages the marketplace and the plugin files.\
-While the view stays open, it checks the registration until it changes or 30 seconds elapse.\
-Closing the terminal or refreshing **Agents** also updates the inventory.
+The Settings dot summarizes plugin problems.\
+The icon for each affected agent shows the versions, the action and any affected sessions.\
+For the bundled Pager, the desktop queries Codex `hooks/list` with a temporary `CODEX_HOME`.\
+It includes only the verified Pager files, registration, relevant feature flags and the hook state for that registration.\
+It MUST NOT start this check with the user's plugin cache or marketplace sources.\
+The desktop removes the temporary folder when Codex and its child processes release it.\
+The desktop returns only a status to the webview.\
+It checks the default user configuration, which cannot confirm overrides in a specific running session.\
+The approval notice stays until Codex reports all six expected events exactly once with enabled and trusted hooks.\
+A hook that Codex reports as modified needs a new approval in `/hooks`.\
+Check again when the window gets focus or the user opens **Settings** or **Plugins**.\
+The app MUST NOT start Codex on a timer to check the hooks.\
+**Refresh plugins** also requests a check.\
+A failed check shows the reason and the action in `/hooks`.\
+The local mail inventory identifies the local Codex runs by public ID.\
+It does not record the plugin version at startup.\
+The app MUST explain this limit and recommend a restart only for sessions that predate a change of the registration or the version of Pager in Codex.\
+When the app sees such a change, it records the Codex runs that are alive at that moment in local webview storage.\
+When the change happened while the app was closed, or no record exists, it records the runs of the first session list that it reads.\
+If the session list is unavailable, the notice says that the app cannot tell which sessions to restart and gives the reason.\
+A run leaves the record when it ends.\
+A run that starts after the change never enters the record.\
+All windows share the record, and only a newer inventory can replace it.\
+Without a change, running sessions cause no notice.
+
+**Pager** shows the registration and the version for each local agent.\
+A cache alone does not establish registration.\
+If two sources are active, resolve the conflict in the agent.\
+Only a detected default command in a local workspace can run the [install or uninstall command](../../README.md#install-the-workspace-mail-plugin).\
+Before installation, the desktop checks the [requirements in the IDE](../../crates/vvorkflow-server/mail/compatibility.json).\
+If the check fails, the app shows the error on hover and keyboard focus and keeps the terminal closed.\
+Uninstall does not require this check.
+
+The app starts a new terminal at the projects root and sends the fixed `vv plugin` command.\
+The CLI MUST request confirmation before it changes an installation.\
+It accepts only an operation and an agent name.\
+The agent CLI MUST use the same terminal for its prompts, output, errors and Ctrl+C.\
+The server executable includes the plugin files and builds a versioned local marketplace for Claude Code and Codex.\
+It verifies the files before use and refuses a different source with the same name.\
+A path in a different form for the same folder, such as `\\?\C:\...` on Windows, is the same source.\
+The Claude Code CLI disables the previous user registration and installs from the local folder.\
+Codex switches the registration in one configuration file write and retains other plugins, cached versions and hook approvals.\
+The Antigravity CLI disables `vvorkflow-mail` before it installs Pager from the local folder.\
+The user MUST review and approve the six `vpager` hooks in Codex `/hooks` after the switch from `vvorkflow-mail`.\
+An older or newer installed version can switch to the IDE version with the same command.\
+The app MUST NOT approve hooks or accept an installation source from a project.\
+While the view is open it checks for a change for up to 30 seconds.\
+Closing the terminal or selecting **Refresh** also updates the inventory.
 
 ## Mail view
 
@@ -253,10 +299,13 @@ The browser panel is a child webview of Tauri 2 multiwebview, with the `unstable
 
 1. A browser tab is a tab of the editor area, which the command New browser tab opens.\
    It has an address bar, with the address, Back, Forward, and Reload, and under it the page: a child webview of the window, which the app core places over the area of the tab.
-2. A webview stays over the web UI, so the app core hides the page while its tab does not show, and while a dialog or a menu of the window is open.
+2. A webview stays over the web UI, so the app core hides the page while its tab does not show, and while a dialog, a menu or a tooltip of the window is open.
 3. The address is a URL with `http` or `https`.\
    A text with no scheme gets `http` for `localhost`, `127.0.0.1`, and `[::1]`, and `https` for each other host.\
-   The app core refuses each other scheme, also for a navigation in the page, because the system gives another scheme to another app.
+   One navigation boundary applies to the first address of a page, the address bar, a link, a redirect, and a new window: a web page with `http` or `https` and a host, outside the app.\
+   The app core refuses each other scheme, because the system gives another scheme to another app.\
+   It also refuses the origin of the web UI, and each scheme that the app serves (`tauri`, `ipc`, `asset`, `isolation`, and `vvfile`) in each form of its host, with any case, port, or final dot, so that a page never shares the origin of the web UI.\
+   A page opens no new window: when the address of the new window is in the boundary, it opens in the page.
 4. The page gets no permission of the app: each capability names only the webview `main` of the web UI, and not the window, whose capabilities each webview in it would get.\
    The scheme `vvfile` answers only the webview `main`, so a page cannot read a file of a worktree.
 5. The app core tells the web UI each new address of a page, and the address bar shows it.\

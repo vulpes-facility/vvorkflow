@@ -84,6 +84,11 @@ async fn pc_forget(pcs: State<'_, Computers>, id: String) -> Result<(), String> 
 }
 
 #[tauri::command]
+async fn pc_drafts(pcs: State<'_, Computers>, id: String) -> Result<usize, String> {
+    pcs.draft_count(&id).await
+}
+
+#[tauri::command]
 async fn request(pcs: State<'_, Computers>, request: Request) -> Result<Value, EngineError> {
     pcs.request(request).await
 }
@@ -134,6 +139,7 @@ pub fn run() {
             pc_resume,
             pc_disconnect,
             pc_forget,
+            pc_drafts,
             request,
             stream,
             ack

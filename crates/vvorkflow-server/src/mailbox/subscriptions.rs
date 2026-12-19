@@ -30,6 +30,8 @@ pub(super) struct Subscriptions {
     topics: BTreeSet<&'static str>,
     agents: Option<Arc<BTreeSet<Uuid>>>,
     pub(super) rooms: Option<rooms::Roster>,
+    // Public IDs seen in each joined room, and whether each one was remote.
+    pub(super) known: HashMap<String, std::collections::BTreeMap<Uuid, bool>>,
 }
 
 impl Default for Subscriptions {
@@ -38,6 +40,7 @@ impl Default for Subscriptions {
             topics: BTreeSet::from(["dm.received", "room.message"]),
             agents: None,
             rooms: None,
+            known: HashMap::new(),
         }
     }
 }

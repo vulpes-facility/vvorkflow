@@ -414,6 +414,7 @@ impl Drop for Listener {
 fn walk(canonical: &Path, user: u32) -> io::Result<()> {
     use std::os::unix::fs::MetadataExt;
     let refused = |message: String| io::Error::new(io::ErrorKind::PermissionDenied, message);
+    const HELP: &str = r#"Use a short, private runtime directory owned by this user. For example, run `mkdir -m 700 "$HOME/.vvorkflow-run" && export XDG_RUNTIME_DIR="$HOME/.vvorkflow-run"` and start vvorkflow from that shell."#;
     let mut path = PathBuf::new();
     let mut parts = canonical.components().peekable();
     while let Some(part) = parts.next() {
@@ -425,14 +426,14 @@ fn walk(canonical: &Path, user: u32) -> io::Result<()> {
         let shared = metadata.mode() & 0o022 != 0;
         if !metadata.is_dir() || !owner || (shared && !sticky) {
             return Err(refused(format!(
-                "Other users can replace {}, because of {}.",
+                "Other users can replace {}, because of {}. {HELP}",
                 canonical.display(),
                 path.display()
             )));
         }
         if last && (metadata.uid() != user || metadata.mode() & 0o077 != 0) {
             return Err(refused(format!(
-                "{} MUST be a folder of this user that other users cannot open.",
+                "{} MUST be a folder of this user that other users cannot open. {HELP}",
                 canonical.display()
             )));
         }
@@ -661,6 +662,7 @@ mod tests {
     use std::path::PathBuf;
 
     use super::unix_folder;
+    use crate::PROFILE_DIR;
 
     #[test]
     fn the_folder_of_a_user_keeps_the_socket_path_short() {
@@ -670,19 +672,19 @@ mod tests {
         let socket = "engine-0.3.0.sock";
         assert_eq!(
             unix_folder(run.clone(), tmp.clone(), 1000, socket),
-            PathBuf::from("/run/user/1000/vvorkflow")
+            PathBuf::from("/run/user/1000").join(PROFILE_DIR)
         );
         assert_eq!(
             unix_folder(Some("relative".into()), tmp.clone(), 1000, socket),
-            PathBuf::from("/var/tmp/vvorkflow-1000")
+            PathBuf::from("/var/tmp").join(format!("{PROFILE_DIR}-1000"))
         );
         assert_eq!(
             unix_folder(Some(long.clone()), tmp, 1000, socket),
-            PathBuf::from("/var/tmp/vvorkflow-1000")
+            PathBuf::from("/var/tmp").join(format!("{PROFILE_DIR}-1000"))
         );
         assert_eq!(
             unix_folder(None, long, 1000, socket),
-            PathBuf::from("/tmp/vvorkflow-1000")
+            PathBuf::from("/tmp").join(format!("{PROFILE_DIR}-1000"))
         );
     }
 
@@ -716,7 +718,7 @@ mod tests {
         let tmp = PathBuf::from("/var/tmp");
         assert_eq!(
             unix_folder(Some(link), tmp, 1000, "engine-0.3.0.sock"),
-            PathBuf::from("/var/tmp/vvorkflow-1000")
+            PathBuf::from("/var/tmp").join(format!("{PROFILE_DIR}-1000"))
         );
     }
 }

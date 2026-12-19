@@ -5,6 +5,7 @@ import {
   Keyboard,
   ListFilter,
   Palette,
+  Plug,
   Server,
   SquareTerminal,
 } from 'lucide-react'
@@ -29,6 +30,7 @@ const groups = [
     icon: Bot,
     items: ['claude', 'codex', 'agy'],
   },
+  { id: 'plugins', name: 'Plugins', icon: Plug, items: ['mail', 'statusLine'] },
   { id: 'git', name: 'Source Control', icon: GitBranch, items: ['worktrees'] },
   { id: 'engine', name: 'Engine', icon: Server, items: ['access', 'idle'] },
   { id: 'hotkeys', name: 'Hotkeys', icon: Keyboard, items: ['hotkeys'] },

@@ -81,6 +81,10 @@ impl WorkspaceWatch {
         changed: impl Fn() + Send + 'static,
     ) -> Result<Workspace, EngineError> {
         let _changes = engine.changes();
+        // Check the whole remote path before the engine reads anything for it.
+        if remote {
+            engine.check_remote_workspace(&request.path)?;
+        }
         let path = absolute(&request.path)?;
         if self.active.as_ref().is_none_or(|(file, _)| file != &path) {
             self.active = None;
@@ -475,9 +479,25 @@ impl Engine {
     }
 }
 
-/// Reads and parses a workspace file of at most 1 MiB.
+/// Reads and parses a workspace file of at most 1 MiB. The open does not wait
+/// for a pipe or a device, and only a regular file is read.
 fn read_workspace_file(path: &Path, name: &str) -> Result<(WorkspaceFile, String), EngineError> {
-    let file = std::fs::File::open(path).map_err(|failure| io_error(failure, name))?;
+    let mut options = std::fs::OpenOptions::new();
+    options.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.custom_flags(rustix::fs::OFlags::NONBLOCK.bits() as i32);
+    }
+    let file = options
+        .open(path)
+        .map_err(|failure| io_error(failure, name))?;
+    if !file.metadata().is_ok_and(|metadata| metadata.is_file()) {
+        return Err(error(
+            ErrorCode::InvalidArgument,
+            format!("{name} is not a workspace file."),
+        ));
+    }
     let mut text = String::new();
     file.take(MAX_BYTES + 1)
         .read_to_string(&mut text)
