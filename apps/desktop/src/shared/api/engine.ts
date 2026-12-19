@@ -655,9 +655,24 @@ export async function startupFolders(): Promise<string[] | null> {
   return parsed.data
 }
 
-/** A duplicate request focuses the existing workspace window. */
-export function claimWorkspace(key: string | null): Promise<boolean> {
-  return command('claim_workspace', { key }, z.boolean())
+/**
+ * Gives this window the workspace `key`, or none, and the workspaces of
+ * `continues` that no other window owns (`docs/architecture/workspaces.md`,
+ * "Terminals of a workspace").
+ *
+ * @returns The keys of `continues` that the window owns now, or `undefined`
+ *   when another window owns `key`: that window gets the focus.
+ */
+export async function claimWorkspace(
+  key: string | null,
+  continues: readonly string[],
+): Promise<string[] | undefined> {
+  const kept = await command(
+    'claim_workspace',
+    { key, continues },
+    z.array(z.string()).nullable(),
+  )
+  return kept ?? undefined
 }
 
 /** A binary frame of a terminal session (docs/architecture.md, "Attach, output, and input"). */

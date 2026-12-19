@@ -29,10 +29,11 @@ export function useExternalTerminals(folder: TerminalFolder) {
     staleTime: Infinity,
   }).data?.root
   const open = useCallback(
-    (named?: string) => {
-      const target = named ?? folder() ?? root
-      if (target) void openExternalTerminal(target).catch(() => {})
-    },
+    (named?: string) =>
+      void (async () => {
+        const target = named ?? (await folder().catch(() => undefined)) ?? root
+        if (target) await openExternalTerminal(target)
+      })().catch(() => {}),
     [folder, root],
   )
   return available ? { apps, open } : { apps: undefined, open: undefined }

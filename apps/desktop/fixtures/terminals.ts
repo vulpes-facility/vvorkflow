@@ -8,6 +8,8 @@ declare global {
   interface Window {
     /** Each profile that New terminal started, for the tests. */
     startedProfiles?: string[]
+    /** The viewed worktree of each start of a terminal, for the tests. */
+    startedIn?: (string | null)[]
     /** Each folder that Open in external terminal opened, for the tests. */
     openedFolders?: string[]
     /** Each size that a terminal asked its session for, for the tests. */
@@ -38,9 +40,13 @@ export function openInTerminal(folder?: string) {
 }
 
 /** Starts a terminal with a profile: the stories only record it. */
-export function startProfile(start: string | { command: string }) {
+export function startProfile(
+  start: string | { command: string },
+  viewed?: string,
+) {
   if (typeof start === 'string') (window.startedProfiles ??= []).push(start)
   else (window.terminalInput ??= []).push(start.command)
+  ;(window.startedIn ??= []).push(viewed ?? null)
 }
 
 const esc = '\u001b['
