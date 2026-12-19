@@ -10,8 +10,10 @@ import {
   File,
   GitCompare,
   Globe,
+  Info,
   Settings,
   SquareTerminal,
+  TriangleAlert,
   X,
 } from 'lucide-react'
 import {
@@ -36,6 +38,7 @@ import {
 } from '@/shared/ui'
 import { CloseGuardContext } from '../../model/close-guard'
 import { childPath, displayPath } from '../../model/display-path'
+import { firstNotice, PanelNoticesContext } from '../../model/notices'
 import type { EditorSnapshot, ViewerSnapshot } from '../../model/workspace-tabs'
 import { isDocument } from '../../model/documents'
 import { isMarkdown, TabActions } from '../../model/tab-actions'
@@ -120,16 +123,28 @@ export function EditorTab({
   const trigger = useRef<HTMLDivElement>(null)
   const guard = useContext(CloseGuardContext)
   const unsaved = useSyncExternalStore(guard.subscribe, () => guard.has(api.id))
+  // A notice of the panel, such as a change on the disk, waits on its tab
+  // until the tab shows it in the status bar again.
+  const notices = useContext(PanelNoticesContext)
+  const panelNotices = useSyncExternalStore(notices.subscribe, () =>
+    notices.get(api.id),
+  )
+  const notice = firstNotice(panelNotices)
+  const NoticeIcon = notice?.tone === 'info' ? Info : TriangleAlert
+  const marked = unsaved || !!notice
   const close = () => {
     const panel = containerApi.getPanel(api.id)
     if (panel) guard.close([panel])
   }
   // Dockview names the tab with its title, so the state is its description.
+  const description = [unsaved && 'Unsaved changes', notice?.message]
+    .filter(Boolean)
+    .join('. ')
   useEffect(() => {
     const tab = trigger.current?.closest('[role="tab"]')
-    if (unsaved) tab?.setAttribute('aria-description', 'Unsaved changes')
+    if (description) tab?.setAttribute('aria-description', description)
     else tab?.removeAttribute('aria-description')
-  }, [unsaved])
+  }, [description])
   useEffect(() => {
     const tab = trigger.current?.closest<HTMLElement>('[role="tab"]')
     // The Settings tab gives the focus to its theme choice, which takes the
@@ -314,22 +329,33 @@ export function EditorTab({
           className={cn(
             'group/close flex size-6 shrink-0 items-center justify-center rounded-md text-muted-foreground',
             'hover:bg-hover hover:text-foreground',
-            // An unsaved tab always shows its mark, and the close icon on hover.
-            unsaved
+            // An unsaved tab, or a tab with a notice, always shows its mark,
+            // and the close icon on hover.
+            marked
               ? 'opacity-100'
               : 'opacity-0 group-hover:opacity-100 [.dv-active-tab_&]:opacity-100',
           )}
         >
-          {unsaved && (
-            <Circle
-              className="size-2.5 fill-current group-hover/close:hidden"
-              strokeWidth={0}
+          {notice ? (
+            <NoticeIcon
+              className={cn(
+                'size-icon-sm group-hover/close:hidden',
+                notice.tone !== 'info' && 'text-destructive',
+              )}
+              strokeWidth={1.75}
             />
+          ) : (
+            unsaved && (
+              <Circle
+                className="size-2.5 fill-current group-hover/close:hidden"
+                strokeWidth={0}
+              />
+            )
           )}
           <X
             className={cn(
               'size-icon-sm',
-              unsaved && 'hidden group-hover/close:block',
+              marked && 'hidden group-hover/close:block',
             )}
             strokeWidth={1.75}
           />

@@ -13,6 +13,7 @@ import {
   TooltipContent,
   TooltipTrigger,
 } from '@/shared/ui'
+import type { Notice } from '../../model/notices'
 
 /** One item of the status bar. */
 export interface StatusItem {
@@ -27,17 +28,8 @@ export interface StatusItem {
   onClick?: () => void
 }
 
-/**
- * A notice of the workbench, such as a failed backup or a problem with the
- * workspace file, with the actions that end it.
- */
-export interface StatusNotice {
-  message: string
-  /** An error is an alert; information is a status (WCAG 2.2 SC 4.1.3). */
-  tone?: 'error' | 'info'
-  retry?: () => void
-  dismiss?: () => void
-}
+/** The notice that the status bar shows; its level only orders the notices. */
+export type StatusNotice = Omit<Notice, 'level'>
 
 interface StatusBarProps {
   start?: StatusItem[]
@@ -152,14 +144,12 @@ function hideCovered(footer: HTMLElement) {
  * The free space after the last item of the start, on its row. Its size
  * never counts in the layout of the bar, so a notice never adds a row. With
  * too little space, the notice covers the items before it on its row, so
- * that its icon and actions stay whole, and those items hide. The live regions stay in the page, so that a
- * screen reader reads each new notice.
+ * that its icon and actions stay whole, and those items hide. The live
+ * regions stay in the page, so that a screen reader reads each new notice.
  */
 function NoticeSlot({ notice }: { notice?: StatusNotice }) {
   const info = notice?.tone === 'info'
   const Icon = info ? Info : TriangleAlert
-  // The smallest notice: the icon and each action, 24 px each.
-  const actions = Number(!!notice?.retry) + Number(!!notice?.dismiss)
   return (
     <div
       data-slot="status-notice"
@@ -172,12 +162,11 @@ function NoticeSlot({ notice }: { notice?: StatusNotice }) {
         {notice && info ? notice.message : ''}
       </p>
       {notice && (
+        // The text takes 24 px at least and its own width at most; the
+        // smallest notice is the icon and the actions.
         <div
           data-notice
-          className={cn(
-            'relative flex h-statusbar w-full shrink-0 items-center bg-chrome',
-            ['min-w-6', 'min-w-12', 'min-w-18'][actions],
-          )}
+          className="relative grid h-statusbar w-full min-w-min shrink-0 grid-cols-[minmax(--spacing(6),max-content)_auto] items-center justify-start bg-chrome"
         >
           {/* The icon and the text are one button, also when the text has no room: its name and its tooltip, on hover and on keyboard focus, have all of the text. */}
           <Tooltip>
@@ -186,7 +175,7 @@ function NoticeSlot({ notice }: { notice?: StatusNotice }) {
                 <button
                   type="button"
                   className={cn(
-                    'flex h-statusbar min-w-6 items-center gap-1.5 px-1 outline-none hover:bg-hover focus-visible:ring-1 focus-visible:ring-ring focus-visible:ring-inset',
+                    'flex h-statusbar min-w-0 items-center gap-1.5 px-1 outline-none hover:bg-hover focus-visible:ring-1 focus-visible:ring-ring focus-visible:ring-inset',
                     info ? 'text-chrome-foreground' : 'text-destructive',
                   )}
                 />
@@ -205,12 +194,27 @@ function NoticeSlot({ notice }: { notice?: StatusNotice }) {
               {notice.message}
             </TooltipContent>
           </Tooltip>
-          {notice.retry && (
-            <IconButton icon={RefreshCw} label="Retry" onClick={notice.retry} />
-          )}
-          {notice.dismiss && (
-            <IconButton icon={X} label="Dismiss" onClick={notice.dismiss} />
-          )}
+          <div className="flex items-center">
+            {notice.action && (
+              <button
+                type="button"
+                onClick={notice.action.run}
+                className="flex h-statusbar min-w-6 shrink-0 items-center px-2 whitespace-nowrap outline-none hover:bg-hover hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring focus-visible:ring-inset"
+              >
+                {notice.action.label}
+              </button>
+            )}
+            {notice.retry && (
+              <IconButton
+                icon={RefreshCw}
+                label="Retry"
+                onClick={notice.retry}
+              />
+            )}
+            {notice.dismiss && (
+              <IconButton icon={X} label="Dismiss" onClick={notice.dismiss} />
+            )}
+          </div>
         </div>
       )}
     </div>

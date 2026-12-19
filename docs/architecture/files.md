@@ -133,7 +133,8 @@ M5 adds three error codes: `conflict`, the state is not the state that the clien
    For `paths` as `null`, it reads again each folder that the Explorer shows, each open file and diff, the worktrees of the repository, and the git status.\
    It does these reads a few at a time, in the limit of 16 open requests, and one read of a thing stands for all the events before it.
 7. An open file with no unsaved edits takes the new text.\
-   An open file with unsaved edits keeps them, and shows that the file changed on the disk.
+   An open file with unsaved edits keeps them, and shows that the file changed on the disk as a [notice](../conventions/design.md#shell) of its tab, with **Use disk version**.\
+   **Use disk version** replaces the edits with the text of the disk as one step of the undo history, and a save still asks before it overwrites the file.
 8. Known limit: the system can refuse a watch, for example at the limit of inotify watches on Linux, and a change in an ignored folder sends no event.\
    So the web UI also reads all again when the window gets the focus, and reads an open file again when its tab shows.\
    The engine writes a refused watch to its log.
