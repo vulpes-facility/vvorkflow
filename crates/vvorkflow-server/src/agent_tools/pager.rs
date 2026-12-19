@@ -148,11 +148,31 @@ pub async fn pager_hooks() -> PagerHooks {
     let Some(home) = home else {
         return PagerHooks::Unavailable;
     };
-    match timeout(Duration::from_secs(8), check_pager(&path, home.path())).await {
+    let status = match timeout(Duration::from_secs(8), check_pager(&path, home.path())).await {
         Ok(Ok(status)) => status,
         Ok(Err(_)) => PagerHooks::Unavailable,
         Err(_) => PagerHooks::Timeout,
+    };
+    discard(home);
+    status
+}
+
+// Codex exits without waiting for the `git ls-remote` that refreshes its
+// plugin catalog. On Windows, that process keeps a folder of the copy in use
+// for a moment, so retry the removal instead of leaving the copy behind.
+fn discard(home: tempfile::TempDir) {
+    let path = home.path().to_owned();
+    if home.close().is_ok() {
+        return;
     }
+    std::thread::spawn(move || {
+        for _ in 0..30 {
+            std::thread::sleep(Duration::from_secs(1));
+            if std::fs::remove_dir_all(&path).is_ok() || !path.exists() {
+                return;
+            }
+        }
+    });
 }
 
 #[cfg(test)]
@@ -233,15 +253,17 @@ mod tests {
     }
 
     #[tokio::test]
-    #[ignore = "requires Codex CLI on PATH"]
+    #[ignore = "requires an installed Codex CLI"]
     async fn installed_codex_reports_the_same_pager_state_in_an_isolated_copy() {
         let home = tempfile::tempdir().unwrap();
         let dirs = fixture(home.path());
-        let path = Path::new("codex");
+        // Resolve Codex like the engine, so that a Windows .cmd shim is covered.
+        let path = crate::agent_tools::program("codex")
+            .expect("Codex CLI not found on PATH or in the standard install folders");
         let original = std::fs::read(dirs.codex.join("config.toml")).unwrap();
         let copy = snapshot(&dirs).unwrap();
         for profile in [&dirs.codex, copy.path()] {
-            let status = timeout(Duration::from_secs(10), check_pager(path, profile))
+            let status = timeout(Duration::from_secs(10), check_pager(&path, profile))
                 .await
                 .unwrap()
                 .unwrap();
