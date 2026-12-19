@@ -16,6 +16,12 @@ use super::width_table::{BMP_COMBINING, BMP_WIDE, HIGH_COMBINING, HIGH_WIDE};
 /// The lines of the scrollback of the normal buffer.
 pub(super) const SCROLLBACK: usize = 5000;
 
+/// The most characters that one REP prints, in lines of the terminal: a REP
+/// with a larger count prints this many, a known limit
+/// (`docs/architecture/terminals.md`, "Screen state"). The terminal of the web
+/// UI has the same limit (`apps/desktop/src/shared/ui/terminal-repeat.ts`).
+const REPEAT_LINES: usize = 1;
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(super) enum MouseProtocol {
     #[default]
@@ -740,14 +746,9 @@ impl Emulator {
         if codes.is_empty() {
             return;
         }
-        // When the characters filled each line of the buffer once, each line
-        // of characters more only scrolls lines that are the same: the state
-        // comes back after each line. So the engine prints the rest of the
-        // count modulo one line. xterm.js prints a copy of all the
-        // characters; the engine prints the same characters without the copy.
-        let line = (self.columns / width.max(1)).max(1);
-        let all = (self.rows + SCROLLBACK + 1) * line;
-        let n = if n > all { all + (n - all) % line } else { n };
+        // xterm.js prints a copy of all the characters; the engine prints the
+        // same characters without the copy.
+        let n = n.min(REPEAT_LINES * self.columns);
         self.print_codes(codes.iter().copied().cycle().take(codes.len() * n));
     }
 

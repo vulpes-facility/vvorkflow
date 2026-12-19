@@ -154,43 +154,28 @@ fn the_size_stays_in_the_limits() {
     assert_eq!((terminal.columns(), terminal.rows()), (500, 200));
 }
 
-/// REP repeats the character before it as printing it again does, also past
-/// the most characters that the lines of a terminal hold.
+/// REP repeats the character before it as printing it again does, as
+/// xterm.js does, up to one line of characters: a larger count prints as many
+/// characters as the terminal has columns (`docs/architecture/terminals.md`,
+/// "Screen state").
 #[test]
-fn a_repeat_prints_the_character_again() {
-    for (columns, rows) in [(80, 3), (79, 3)] {
+fn a_repeat_prints_the_character_again_up_to_one_line() {
+    for (columns, rows) in [(80u16, 3u16), (79, 3)] {
         for text in ["a", "가", "a\u{20D0}\u{0301}"] {
             for mode in ["", "\x1b[?7l"] {
-                for n in [1, 7, 78, 79, 80, 81, 1000, 5000] {
+                for n in [1, 7, 78, 79, 80, 81, 1000, 2_147_483_647] {
                     // A sequence after the characters ends the preceding
                     // character in both, which the screen bytes keep.
                     let mut repeated = Terminal::new(columns, rows);
                     repeated.write(format!("{mode}{text}\x1b[{n}b\x1b[m").as_bytes());
+                    let copies = n.min(usize::from(columns)) + 1;
                     let mut printed = Terminal::new(columns, rows);
-                    printed.write(format!("{mode}{}\x1b[m", text.repeat(n + 1)).as_bytes());
+                    printed.write(format!("{mode}{}\x1b[m", text.repeat(copies)).as_bytes());
                     let case = format!("{columns}x{rows} {text:?} {mode:?} {n}");
                     assert_eq!(repeated.screen(), printed.screen(), "{case}");
                 }
             }
         }
-    }
-    // The lines of 2 columns and 1 row with the scrollback hold 10,004
-    // characters of 1 column, and 3 columns hold 5,002 of 2 columns. A longer
-    // repeat scrolls the same lines again.
-    for (columns, text, n) in [
-        (2, "b", 10_003),
-        (2, "b", 10_010),
-        (2, "b", 10_011),
-        (3, "가", 5_002),
-        (3, "가", 5_009),
-        (3, "가", 5_010),
-    ] {
-        let mut repeated = Terminal::new(columns, 1);
-        repeated.write(format!("a{text}\x1b[{n}b\x1b[m").as_bytes());
-        let mut printed = Terminal::new(columns, 1);
-        printed.write(format!("a{}\x1b[m", text.repeat(n + 1)).as_bytes());
-        let case = format!("{columns}x1 {text:?} {n}");
-        assert_eq!(repeated.screen(), printed.screen(), "{case}");
     }
 }
 

@@ -135,7 +135,11 @@ An existing shell keeps its host until the session ends.
    links (OSC 8) and images are not kept, but the text of a link keeps the dashed underline that xterm.js shows;\
    the colors that OSC 4, 10, 11, and 12 set are not kept;\
    a saved cursor on a line that left the screen bytes comes back on the first line;\
-   with one row, the empty end of a line that wraps comes back as spaces.
+   with one row, the empty end of a line that wraps comes back as spaces.\
+   A REP (`CSI Ps b`) prints at most as many characters as the terminal has columns, in the engine and in the terminal of the web UI (`REPEAT_LINES` in `crates/vvorkflow-engine/src/terminal/emulator.rs` and in `apps/desktop/src/shared/ui/terminal-repeat.ts`).\
+   A program repeats a character in one line, so its output does not change.\
+   Without the limit, one REP in the engine could print 2.6 million cells under the lock of the session, and xterm.js copies all the characters into one array before it prints them, so that a count of 2,147,483,647 blocks the window for about a minute.\
+   For a larger count, xterm.js without the limit prints more lines, and moves more lines into the scrollback.
 6. For each block of output, the engine selects one attached client to answer the queries of the program.\
    The client uses its terminal for the answers, for example the cursor position, device attributes and colors.\
    The engine selects the first queue that can receive the block, with priority for a client that cannot read passive output.\

@@ -9,6 +9,7 @@ import type { TerminalSession } from '@/shared/api'
 import { readColorToken, readPixelToken, readToken } from '@/shared/lib'
 import { Button } from './button'
 import { bridgeHangulComposition } from './hangul-composition'
+import { limitRepeat } from './terminal-repeat'
 
 /** The theme of the terminal, from the color tokens of the current scheme. */
 function terminalTheme(): ITheme {
@@ -148,6 +149,7 @@ export function TerminalSurface({
     terminal.loadAddon(fit)
     terminal.loadAddon(new Unicode11Addon())
     terminal.unicode.activeVersion = '11'
+    const repeat = limitRepeat(terminal)
     // Bound the three image protocols separately for each open surface.
     terminal.loadAddon(
       new ImageAddon({
@@ -379,6 +381,7 @@ export function TerminalSurface({
       input.dispose()
       binary.dispose()
       title.dispose()
+      repeat.dispose()
       terminal.dispose()
       terminalRef.current = undefined
     }
