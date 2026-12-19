@@ -251,7 +251,10 @@ impl Emulator {
 
     // Printing.
 
-    fn print_codes(&mut self, data: &[u32]) {
+    /// Prints the characters of `data`, as one `print` of xterm.js.
+    fn print_codes(&mut self, data: impl IntoIterator<Item = u32>) {
+        let mut data = data.into_iter().peekable();
+        let printed = data.peek().is_some();
         let columns = self.columns;
         let wraparound = self.modes.wraparound;
         let insert = self.modes.insert;
@@ -262,14 +265,14 @@ impl Emulator {
         {
             let buffer = self.buffer_mut();
             let x = buffer.x;
-            if x > 0 && !data.is_empty() && buffer.lines[row].width(x - 1) == 2 {
+            if x > 0 && printed && buffer.lines[row].width(x - 1) == 2 {
                 buffer.lines[row].set_cell_from_codepoint(x - 1, 0, 1, cur);
             }
         }
 
         let mut join = self.join;
         let mut row = row;
-        for &raw in data {
+        for raw in data {
             let mut code = raw;
             if code < 127
                 && let Some(table) = replacements
@@ -367,7 +370,7 @@ impl Emulator {
         let buffer = self.buffer_mut();
         let x = buffer.x;
         if x < columns
-            && !data.is_empty()
+            && printed
             && buffer.lines[row].width(x) == 0
             && !buffer.lines[row].has_content(x)
         {
@@ -737,14 +740,15 @@ impl Emulator {
         if codes.is_empty() {
             return;
         }
-        // More characters than the lines of the buffer hold change nothing
-        // that a terminal keeps, so the engine stops there.
-        let n = n.min((self.rows + SCROLLBACK + 1) * self.columns);
-        let mut data = Vec::with_capacity(codes.len() * n);
-        for _ in 0..n {
-            data.extend_from_slice(&codes);
-        }
-        self.print_codes(&data);
+        // When the characters filled each line of the buffer once, each line
+        // of characters more only scrolls lines that are the same: the state
+        // comes back after each line. So the engine prints the rest of the
+        // count modulo one line. xterm.js prints a copy of all the
+        // characters; the engine prints the same characters without the copy.
+        let line = (self.columns / width.max(1)).max(1);
+        let all = (self.rows + SCROLLBACK + 1) * line;
+        let n = if n > all { all + (n - all) % line } else { n };
+        self.print_codes(codes.iter().copied().cycle().take(codes.len() * n));
     }
 
     // The modes.
@@ -1144,7 +1148,7 @@ const CHARSET_FLAGS: &[u8] = b"0AB4C5RQKYE6ZH7=";
 
 impl Perform for Emulator {
     fn print(&mut self, data: &[u32]) {
-        self.print_codes(data);
+        self.print_codes(data.iter().copied());
     }
 
     fn execute(&mut self, code: u32) {
