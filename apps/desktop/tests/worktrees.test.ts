@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
+import type { StreamMessage } from '@/shared/api'
 
 // The process boundary: the IPC of Tauri, which the watch does not reach here.
 vi.mock('@tauri-apps/api/core', () => ({ invoke: vi.fn(), Channel: class {} }))
@@ -108,6 +109,66 @@ describe('the route of the stream', () => {
       { worktree: '/code/a', paths: ['a.ts'] },
       { worktree: '/code/a', paths: null },
     ])
+  })
+
+  it('goes on after a terminal stops during large output', () => {
+    // The app core reads the connection while the web UI has less than
+    // 1 MiB of the stream to take (STREAM_LIMIT of the app client).
+    const limit = 1024 * 1024
+    let unread = 0
+    const waiting: StreamMessage[] = []
+    const taken = (bytes: number) => {
+      unread -= bytes
+      pass()
+    }
+    const hub = new SessionHub({
+      attach: async () => {},
+      detach: async () => {},
+      write: async () => {},
+      resize: async () => {},
+      acknowledge: taken,
+    })
+    let mailChanges = 0
+    const route = routeStream(
+      hub,
+      new WorktreeWatch(recorder().requests),
+      taken,
+      () => {
+        mailChanges += 1
+      },
+    )
+    function pass() {
+      while (waiting.length > 0 && unread < limit) {
+        const message = waiting.shift()!
+        unread += message.size
+        route(message)
+      }
+    }
+    const session = '5f0c2a9e41b7d386'
+    // A terminal that never takes its output, as one that closes before
+    // xterm.js writes it.
+    const stop = hub
+      .session({
+        id: session,
+        title: 'zsh',
+        folder: '/code/a',
+        columns: 80,
+        rows: 24,
+      })
+      .subscribe({ screen() {}, output() {}, resize() {}, end() {} })
+    for (let i = 0; i < 32; i++)
+      waiting.push({
+        frame: { kind: 'output', session, bytes: new Uint8Array(3) },
+        size: 64 * 1024,
+      })
+    waiting.push({ event: { event: 'mail.changed', params: {} }, size: 30 })
+    pass()
+    expect(unread).toBe(limit)
+    expect(mailChanges).toBe(0)
+    stop()
+    expect(mailChanges).toBe(1)
+    expect(waiting).toEqual([])
+    expect(unread).toBe(0)
   })
 })
 
