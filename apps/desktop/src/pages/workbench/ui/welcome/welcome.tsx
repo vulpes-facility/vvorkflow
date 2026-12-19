@@ -11,6 +11,7 @@ import {
 import { useLayoutEffect, useRef } from 'react'
 import type { Platform } from '@/shared/lib'
 import { ErrorMark, LogoMark, Shortcut } from '@/shared/ui'
+import { shortcutOf } from '../../model/shortcuts'
 
 /** A folder in the projects root of the engine. */
 export interface WelcomeProject {
@@ -103,13 +104,13 @@ export function Welcome({
     onNewProject && {
       label: 'New project…',
       icon: Plus,
-      shortcut: hotkeys?.['new-project'] ?? 'mod+n',
+      shortcut: shortcutOf('new-project', hotkeys),
       onSelect: onNewProject,
     },
     onOpenFolder && {
       label: 'Open folder…',
       icon: FolderOpen,
-      shortcut: hotkeys?.['open-folder'] ?? 'mod+o',
+      shortcut: shortcutOf('open-folder', hotkeys),
       onSelect: onOpenFolder,
     },
     onOpenWorkspace && {
@@ -120,7 +121,7 @@ export function Welcome({
     onNewTerminal && {
       label: 'New terminal',
       icon: SquareTerminal,
-      shortcut: hotkeys?.['new-terminal'] ?? 'mod+shift+t',
+      shortcut: shortcutOf('new-terminal', hotkeys),
       onSelect: onNewTerminal,
     },
     onAddWorktree && {
