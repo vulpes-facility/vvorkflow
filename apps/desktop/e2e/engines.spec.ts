@@ -158,6 +158,43 @@ test('a remote engine is added after a refused address, and removed', async ({
   await expect(connections.getByRole('listitem').first()).toBeFocused()
 })
 
+test('removing an engine with unsaved drafts says how many go with it, and Cancel keeps both', async ({
+  page,
+}) => {
+  const { connections } = await openEngines(
+    page,
+    story.replace('--engines', '--engines-remove'),
+  )
+  const row = connections.getByRole('listitem').filter({ hasText: 'Build box' })
+  const remove = row.getByRole('button', { name: 'Remove Build box' })
+  const dialog = page.getByRole('dialog', { name: 'Remove Build box?' })
+  const warning =
+    'This also deletes 2 unsaved drafts that this device keeps for this engine.'
+  await remove.click()
+  await expect(dialog).toContainText(warning)
+  await dialog.getByRole('button', { name: 'Cancel' }).click()
+  await expect(dialog).toHaveCount(0)
+  await expect(row).toHaveCount(1)
+
+  await remove.click()
+  await expect(dialog).toContainText(warning)
+  await dialog.getByRole('button', { name: 'Remove engine' }).click()
+  await expect(row).toHaveCount(0)
+})
+
+test('an engine without drafts keeps the removal question as it was', async ({
+  page,
+}) => {
+  const { connections } = await openEngines(page)
+  await connections.getByRole('button', { name: 'Remove Build box' }).click()
+  const dialog = page.getByRole('dialog', { name: 'Remove Build box?' })
+  await expect(dialog).toBeVisible()
+  await expect(dialog).not.toContainText('draft')
+  await expect(
+    dialog.getByRole('button', { name: 'Remove engine' }),
+  ).toBeEnabled()
+})
+
 test('Switch requires confirmation and only changes this window', async ({
   page,
 }) => {

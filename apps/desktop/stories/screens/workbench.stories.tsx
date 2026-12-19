@@ -221,10 +221,22 @@ export const EnginesLight: Story = {
   globals: { colorScheme: 'light' },
 }
 
-/** The screen tests open each dialog from Engine settings. */
-export const EnginesRemove: Story = { ...Engines }
-export const EnginesRemoveLight: Story = { ...EnginesLight }
-export const EnginesRemoveReflow320: Story = { ...Engines }
+/** The screen tests open each dialog from Engine settings. The engine to
+ * remove has unsaved drafts in the local backups. */
+const withDrafts = () =>
+  sampleEngines(sampleEngineList, true, undefined, { 1: 2 })
+export const EnginesRemove: Story = {
+  ...Engines,
+  args: { engines: withDrafts() },
+}
+export const EnginesRemoveLight: Story = {
+  ...EnginesLight,
+  args: { engines: withDrafts() },
+}
+export const EnginesRemoveReflow320: Story = {
+  ...Engines,
+  args: { engines: withDrafts() },
+}
 
 export const EnginesPermissions: Story = {
   ...Engines,

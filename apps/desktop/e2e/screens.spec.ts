@@ -24,6 +24,7 @@ async function tooltipShown(page: Page) {
 const screens = [
   'screens-android--pair',
   'screens-android--computers',
+  'screens-android--computers-forget',
   'screens-android--workspaces',
   'screens-android--files',
   'screens-android--editor',
@@ -129,6 +130,7 @@ const screens = [
 const viewports: Record<string, { width: number; height: number }> = {
   'screens-android--pair': { width: 320, height: 640 },
   'screens-android--computers': { width: 390, height: 844 },
+  'screens-android--computers-forget': { width: 320, height: 640 },
   'screens-android--workspaces': { width: 390, height: 844 },
   'screens-android--files': { width: 390, height: 844 },
   'screens-android--editor': { width: 320, height: 640 },
@@ -177,6 +179,8 @@ for (const id of screens) {
       const ready = {
         pair: 'Connect to a PC',
         computers: 'Your PCs',
+        'computers-forget':
+          'This also deletes 3 unsaved drafts that this device keeps for this PC.',
         workspaces: 'Workspaces',
         files: 'README.md',
         editor: 'job-queue.ts',

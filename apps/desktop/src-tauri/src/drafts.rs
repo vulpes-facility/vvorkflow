@@ -10,6 +10,22 @@ pub struct Drafts {
     device: String,
 }
 
+/// The unsaved drafts of one backup: the file tabs with edited text of a
+/// workbench, or the drafts of Android.
+fn unsaved(state: &Value) -> usize {
+    fn items(value: &Value) -> impl Iterator<Item = &Value> {
+        value.as_array().into_iter().flatten()
+    }
+    if state["android"] == 1 {
+        return items(&state["drafts"]).count();
+    }
+    items(&state["groups"])
+        .flat_map(|group| items(&group["tabs"]))
+        .chain(items(&state["unavailable"]))
+        .filter(|tab| tab["editor"]["draft"].is_object())
+        .count()
+}
+
 fn failed(error: impl std::fmt::Display) -> EngineError {
     EngineError {
         code: ErrorCode::FailedPrecondition,
@@ -63,6 +79,78 @@ impl Drafts {
             Err(e) => return Err(failed(e)),
         };
         Ok(workspace)
+    }
+
+    /// The backups of this device: each file whose name comes from this
+    /// device and the key in the file. A file that does not decode belongs
+    /// to no device that the app can name, so it stays.
+    fn backups(&self) -> Result<Vec<(PathBuf, Value)>, String> {
+        let entries = match std::fs::read_dir(&self.folder) {
+            Ok(entries) => entries,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+            Err(e) => return Err(format!("Cannot read the local backups. {e}")),
+        };
+        let mut found = Vec::new();
+        for entry in entries {
+            let path = entry
+                .map_err(|e| format!("Cannot read the local backups. {e}"))?
+                .path();
+            if path.extension().is_none_or(|extension| extension != "json") {
+                continue;
+            }
+            let Ok(saved) = std::fs::read(&path).map_err(drop).and_then(|bytes| {
+                serde_json::from_slice::<SaveWorkspaceState>(&bytes).map_err(drop)
+            }) else {
+                continue;
+            };
+            if self.path(&saved.key) == path {
+                found.push((path, saved.state));
+            }
+        }
+        Ok(found)
+    }
+
+    /// The unsaved drafts in the backups of this device, for the question
+    /// before its removal. Deletes nothing.
+    pub fn count(&self) -> Result<usize, String> {
+        Ok(self
+            .backups()?
+            .iter()
+            .map(|(_, state)| unsaved(state))
+            .sum())
+    }
+
+    /// Removes a device, a remote engine or a PC, with its local data: the
+    /// backups first, and then the device and its other data with `remove`.
+    /// So no backup stays without its device. When a backup does not go, the
+    /// device stays, and the error tells how many backups are left.
+    pub async fn forget<T, F: Future<Output = Result<T, String>>>(
+        self,
+        remove: impl FnOnce() -> F,
+    ) -> Result<T, String> {
+        tokio::task::spawn_blocking(move || {
+            let backups = self.backups()?;
+            let total = backups.len();
+            let mut problem = None;
+            let mut left = 0;
+            for (path, _) in backups {
+                if let Err(e) = std::fs::remove_file(&path)
+                    && e.kind() != std::io::ErrorKind::NotFound
+                {
+                    left += 1;
+                    problem.get_or_insert(e);
+                }
+            }
+            match problem {
+                None => Ok(()),
+                Some(e) => Err(format!(
+                    "Cannot delete {left} of {total} local backups. The connection stays, so try again. {e}"
+                )),
+            }
+        })
+        .await
+        .map_err(|e| e.to_string())??;
+        remove().await
     }
 
     pub async fn request<F: Future<Output = Result<Value, EngineError>>>(
@@ -120,5 +208,96 @@ mod tests {
         );
         std::fs::write(store("a").path(key), "damaged").unwrap();
         assert!(store("a").restore(workspace).is_err());
+    }
+
+    fn keep(store: &Drafts, key: &str, state: Value) {
+        store
+            .save(SaveWorkspaceState {
+                key: key.into(),
+                state,
+            })
+            .unwrap();
+    }
+
+    fn draft() -> Value {
+        json!({"kind":"file","worktree":"/w","path":"a.md","editor":{"anchor":0,"head":0,"top":0,"left":0,"draft":{"text":"edit","expected":"1"}}})
+    }
+
+    #[tokio::test]
+    async fn removing_a_device_deletes_its_backups_and_then_the_device() {
+        let temp = tempfile::tempdir().unwrap();
+        let store = |device: &str| Drafts::new(temp.path().to_owned(), device.into());
+        keep(
+            &store("a"),
+            "one",
+            json!({"groups":[{"tabs":[draft(),{"kind":"terminal","sessionId":"s"}]}],"unavailable":[draft()]}),
+        );
+        keep(&store("a"), "two", json!({"groups":[{"tabs":[]}]}));
+        keep(&store("b"), "one", json!({"groups":[{"tabs":[draft()]}]}));
+        keep(
+            &store("c"),
+            "phone",
+            json!({"android":1,"drafts":[{"worktree":"/w","path":"a","text":"x","version":"1"}]}),
+        );
+        std::fs::write(temp.path().join("damaged.json"), "damaged").unwrap();
+        let files = || std::fs::read_dir(temp.path()).unwrap().count();
+        assert_eq!(store("a").count().unwrap(), 2);
+        assert_eq!(store("c").count().unwrap(), 1);
+        assert_eq!(store("d").count().unwrap(), 0);
+        // The question deletes nothing.
+        assert_eq!(files(), 5);
+        let removed = std::sync::atomic::AtomicBool::new(false);
+        store("a")
+            .forget(|| async {
+                removed.store(true, std::sync::atomic::Ordering::SeqCst);
+                Ok(())
+            })
+            .await
+            .unwrap();
+        assert!(removed.into_inner());
+        assert_eq!(store("a").count().unwrap(), 0);
+        assert_eq!(files(), 3);
+        assert_eq!(store("b").count().unwrap(), 1);
+        assert_eq!(
+            store("a").restore(json!({"key":"one"})).unwrap()["state"],
+            Value::Null
+        );
+    }
+
+    #[tokio::test]
+    async fn a_backup_that_stays_keeps_the_device() {
+        let temp = tempfile::tempdir().unwrap();
+        let store = Drafts::new(temp.path().to_owned(), "a".into());
+        keep(&store, "one", json!({"groups":[{"tabs":[draft()]}]}));
+        let path = store.path("one");
+        // Hold the file so that the system refuses to delete it.
+        #[cfg(windows)]
+        let _held = {
+            use std::os::windows::fs::OpenOptionsExt;
+            std::fs::OpenOptions::new()
+                .read(true)
+                .share_mode(1)
+                .open(&path)
+                .unwrap()
+        };
+        #[cfg(unix)]
+        let _held = {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(temp.path(), std::fs::Permissions::from_mode(0o500)).unwrap();
+        };
+        let failure = Drafts::new(temp.path().to_owned(), "a".into())
+            .forget::<(), _>(|| async { panic!("the device went before its backups") })
+            .await
+            .unwrap_err();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(temp.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
+        }
+        assert!(
+            failure.starts_with("Cannot delete 1 of 1 local backups."),
+            "{failure}"
+        );
+        assert!(path.exists());
     }
 }

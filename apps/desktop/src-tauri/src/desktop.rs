@@ -117,7 +117,7 @@ async fn request(
     }
     let refresh = matches!(request, Request::Hello(_) | Request::CreateSession(_));
     let result = if let Some(id) = current {
-        drafts::Drafts::new(views.settings.with_file_name("peer-workspaces"), id)
+        drafts_of(&views, id)
             .request(request, |r| router.request(r))
             .await?
     } else {
@@ -290,8 +290,25 @@ async fn add_engine(
     Ok(added)
 }
 
-/// Removes a remote engine that the app does not use. See
-/// [`Engines::remove`].
+/// The local backups of the workspaces of a remote engine.
+pub(crate) fn drafts_of(views: &Workbenches, id: String) -> drafts::Drafts {
+    drafts::Drafts::new(views.settings.with_file_name("peer-workspaces"), id)
+}
+
+/// The unsaved drafts that removing an engine deletes, for the question
+/// before it. Deletes nothing.
+#[tauri::command]
+async fn engine_drafts(views: State<'_, Workbenches>, id: String) -> Result<usize, EngineError> {
+    let drafts = drafts_of(&views, id);
+    tauri::async_runtime::spawn_blocking(move || drafts.count())
+        .await
+        .map_err(|e| browser_error(e.to_string()))?
+        .map_err(browser_error)
+}
+
+/// Removes a remote engine that the app does not use, with its local
+/// backups and approved worktrees. See [`Engines::remove`] and
+/// [`drafts::Drafts::forget`].
 #[tauri::command]
 async fn remove_engine(
     app: AppHandle,
@@ -299,26 +316,35 @@ async fn remove_engine(
     id: String,
 ) -> Result<(), EngineError> {
     let _change = engines.change.lock().await;
-    if app.state::<Workbenches>().in_use(&id) {
+    let views = app.state::<Workbenches>();
+    if views.in_use(&id) {
         return Err(browser_error(
             "Switch the windows that use this engine to another engine first.".into(),
         ));
     }
-    if let Some(peer) = id.strip_prefix(engines::PEER) {
-        access::control(
-            &app,
-            vvorkflow_server::access::Action::Forget {
-                id: peer.to_owned(),
-            },
-        )
+    drafts_of(&views, id.clone())
+        .forget(|| async {
+            app.state::<SettingsFile>()
+                .forget_engine(&id)
+                .map_err(|e| e.message)?;
+            if let Some(peer) = id.strip_prefix(engines::PEER) {
+                access::control(
+                    &app,
+                    vvorkflow_server::access::Action::Forget {
+                        id: peer.to_owned(),
+                    },
+                )
+                .await
+                .map(drop)
+            } else {
+                if engines.list().current.as_deref() == Some(&id) {
+                    engines.select(None).map_err(|e| e.message)?;
+                }
+                engines.remove(&id).map_err(|e| e.message)
+            }
+        })
         .await
         .map_err(browser_error)?;
-    } else {
-        if engines.list().current.as_deref() == Some(&id) {
-            engines.select(None)?;
-        }
-        engines.remove(&id)?;
-    }
     access::changed(&app);
     sync_mail(app).await;
     Ok(())
@@ -654,6 +680,7 @@ pub fn run() {
             access::pairing_decision,
             add_engine,
             authorize_engine,
+            engine_drafts,
             remove_engine,
             use_engine,
             read_settings,
