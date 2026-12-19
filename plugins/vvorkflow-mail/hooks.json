@@ -3,7 +3,7 @@
     "SessionStart": [
       {
         "type": "command",
-        "command": "set vv=; if [ -x \"${VVORKFLOW_SESSION:+$VVORKFLOW_CLI}\" ]; then exec \"$VVORKFLOW_CLI\" agent hook agy \"$PPID\"; fi # & if defined VVORKFLOW_SESSION if defined VVORKFLOW_CLI if exist \"%VVORKFLOW_CLI%\" \"%VVORKFLOW_CLI%\" agent hook agy"
+        "command": "vv agent hook agy $PPID"
       }
     ],
     "PreToolUse": [
@@ -12,7 +12,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "set vv=; if [ -x \"${VVORKFLOW_SESSION:+$VVORKFLOW_CLI}\" ]; then exec \"$VVORKFLOW_CLI\" agent hook agy; fi # & if defined VVORKFLOW_SESSION if defined VVORKFLOW_CLI if exist \"%VVORKFLOW_CLI%\" \"%VVORKFLOW_CLI%\" agent hook agy"
+            "command": "vv agent hook agy"
           }
         ]
       }

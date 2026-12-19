@@ -76,6 +76,20 @@ pub(super) fn address(endpoint: &Endpoint, agent: Agent, native: Uuid) -> io::Re
     Ok(uuid::Builder::from_custom_bytes(bytes).into_uuid())
 }
 
+pub(super) fn pending_path(
+    endpoint: &Endpoint,
+    address: Uuid,
+    workspace: &str,
+) -> io::Result<PathBuf> {
+    let mut mac = hmac::Context::with_key(&key(endpoint)?);
+    mac.update(b"vvorkflow/pending/v1\0");
+    mac.update(address.as_bytes());
+    mac.update(workspace.as_bytes());
+    let tag = mac.sign();
+    let digest = Sha256::digest(tag.as_ref());
+    Ok(directory(endpoint)?.join(format!("pending-{digest:x}")))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -48,8 +48,8 @@ This file gives only the rules that are different from that plugin, or that it d
 14. The `lint` and `test` scripts of `apps/desktop` check the whole Cargo workspace.\
     `apps/desktop/turbo.json` MUST include `crates/**` and the mail plugin in both tasks.
     The three mail plugins share one skill and have separate manifests.
-    The organization marketplace MUST use the plugin in this repository as its only source.\
-    When a mail plugin file changes, increase the version in each affected agent manifest.
+    The server MUST include the files in `crates/vvorkflow-server/mail/` in the IDE package.\
+    When a mail plugin file changes, increase the version in all three manifests and in `compatibility.json`.
     A change to the shared skill requires a new version for all three agents.
 15. Check a change of the engine in the real app.\
     Run `pnpm --filter @vvorkflow/desktop tauri build --debug --no-bundle`, then `target/debug/vvorkflow-desktop <folder>`: each folder of the command line opens at start.\

@@ -3,7 +3,7 @@ export type ColorTheme = 'system' | 'light' | 'dark'
 
 /** A new request can reveal a category in the existing Settings tab. */
 export interface SettingsRequest {
-  category?: 'engine' | 'harnesses'
+  category?: 'engine' | 'harnesses' | 'plugins'
 }
 
 /** The settings of the app (`docs/architecture.md`, "Tools", "Settings"). */

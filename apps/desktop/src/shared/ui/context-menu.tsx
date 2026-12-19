@@ -1,3 +1,4 @@
+import { renderPopup } from './popup'
 import { ContextMenu as ContextMenuPrimitive } from '@base-ui/react/context-menu'
 import { cn } from 'cn'
 import { useId } from 'react'
@@ -61,6 +62,7 @@ function ContextMenuContent({
         sideOffset={sideOffset}
       >
         <ContextMenuPrimitive.Popup
+          render={renderPopup}
           data-slot="context-menu-content"
           data-focus-owner={owner}
           className={cn(

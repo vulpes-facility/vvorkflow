@@ -20,7 +20,7 @@
    The include and exclude fields take comma-separated globs, such as `**/*.{ts,tsx}`.
    A name without a slash matches at any depth.
    Exclusions take priority.
-   The files of a plain folder are each file of the folder, with no `.git` entry.\
+   The files of a plain folder are each file of the folder, with no `.git` entry in each letter case.\
    The engine reads each file through the handle of the root, follows no symbolic link, and reads only a regular file of at most 1 MiB.\
    It leaves out a file that has a NUL byte in its first 8 KiB, and it decodes the rest as UTF-8, with a replacement for each byte that is not.
 4. The engine stops at 2,000 matches or after 20,000 files, and then sets `truncated`.
@@ -46,6 +46,10 @@ The console setting does not change device access or the behavior on macOS and L
 
 The Source Control view reads `git.state` for one open worktree.
 The response includes the current branch, HEAD and the index and working tree status of each changed path.
+Each list of paths from Git, which are `git.state`, `git.status`, `git.commitFiles` and the files of a search, has only the paths of the worktree.
+So it leaves out a path with a `.git` name, each path in a nested checkout, and, when the projects root is the worktree, each path in `.vvorkflow`.
+The revision of `git.state` covers only the paths in the response.
+Each Git request that takes a path refuses such a path (`permissionDenied`).
 The branch name is read-only.
 Selecting a worktree changes only the worktree that the view shows.
 Use an external Git client such as GitHub Desktop or the Git CLI to create or switch branches.

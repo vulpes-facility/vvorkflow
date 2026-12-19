@@ -1,3 +1,4 @@
+import { renderPopup } from './popup'
 import { Dialog as DialogPrimitive } from '@base-ui/react/dialog'
 import { cn } from 'cn'
 import { useId } from 'react'
@@ -52,6 +53,7 @@ function DialogContent({
     <DialogPortal>
       <DialogOverlay />
       <DialogPrimitive.Popup
+        render={renderPopup}
         data-slot="dialog-content"
         data-focus-owner={owner}
         className={cn(

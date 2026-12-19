@@ -15,18 +15,23 @@ export const phoneTerminal = {
 export function phoneIPC(saved: boolean, readOnly: boolean) {
   let text = typeScriptFile.text
   let version = 1
+  let pcs = saved
+    ? [
+        { id: 'studio', name: 'Studio Mac', address: '100.64.0.2:7879' },
+        { id: 'desktop', name: 'Windows desktop', address: '100.64.0.3:7879' },
+      ]
+    : []
+  // Studio Mac has unsaved drafts in the local backups.
+  const drafts: Record<string, number> = { studio: 3 }
   mockIPC((command, args) => {
-    if (command === 'pc_list')
-      return saved
-        ? [
-            { id: 'studio', name: 'Studio Mac', address: '100.64.0.2:7879' },
-            {
-              id: 'desktop',
-              name: 'Windows desktop',
-              address: '100.64.0.3:7879',
-            },
-          ]
-        : []
+    if (command === 'pc_list') return pcs
+    if (command === 'pc_drafts') return drafts[(args as { id: string }).id] ?? 0
+    if (command === 'pc_forget') {
+      const { id } = args as { id: string }
+      delete drafts[id]
+      pcs = pcs.filter((pc) => pc.id !== id)
+      return null
+    }
     if (command === 'pc_connect' || command === 'pc_resume')
       return {
         protocol: 12,

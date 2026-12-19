@@ -166,6 +166,18 @@ test.describe('security', () => {
     await expect(
       region(page).getByRole('img', { name: 'same scheme (https:)' }),
     ).toBeVisible()
+    // A link with two readings is plain text, as such an image is blocked.
+    await update(page, 'hostile', {
+      text: [
+        '[two readings link](https:name.png)',
+        '[password link](https://user:secret@example.com/safe)',
+        '[relative remote link](//example.com/safe)',
+      ].join('\n\n'),
+    })
+    await expect(region(page)).toContainText('password link')
+    await expect(region(page).getByRole('link')).toHaveText([
+      'relative remote link',
+    ])
   })
 
   test('a link has no destination for the browser: no navigation, no popup, no request', async ({
