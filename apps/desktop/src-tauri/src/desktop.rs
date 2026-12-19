@@ -14,7 +14,7 @@ mod menu;
 mod settings;
 mod workbenches;
 use std::sync::Arc;
-use tauri::Window;
+use tauri::{Webview, Window};
 use workbenches::{Workbench, Workbenches};
 
 use std::path::{Path, PathBuf};
@@ -402,12 +402,22 @@ fn address_error(message: String) -> EngineError {
 #[tauri::command]
 async fn browser_open(
     window: Window,
+    webview: Webview,
     id: String,
     address: String,
     bounds: browser::Bounds,
 ) -> Result<(), EngineError> {
-    browser::page_url(&address).map_err(address_error)?;
-    browser::open(&window, &id, &address, bounds).map_err(browser_error)
+    let app = web_ui(&webview)?;
+    browser::page_url(&address, &app).map_err(address_error)?;
+    browser::open(&window, &id, &address, &app, bounds).map_err(browser_error)
+}
+
+/// The address of the web UI that calls a command, which the pages of the
+/// browser panel do not open.
+fn web_ui(webview: &Webview) -> Result<tauri::Url, EngineError> {
+    webview
+        .url()
+        .map_err(|error| browser_error(error.to_string()))
 }
 
 /// Places the page of a browser tab over its area, and shows or hides it.
@@ -427,10 +437,11 @@ async fn browser_place(
 #[tauri::command]
 async fn browser_navigate(
     window: Window,
+    webview: Webview,
     id: String,
     address: String,
 ) -> Result<String, EngineError> {
-    let url = browser::page_url(&address).map_err(address_error)?;
+    let url = browser::page_url(&address, &web_ui(&webview)?).map_err(address_error)?;
     let page = browser::page(&window, &id).map_err(browser_error)?;
     page.navigate(url.clone())
         .map_err(|error| browser_error(error.to_string()))?;
@@ -657,7 +668,7 @@ pub fn run() {
         ])
         // The images, videos, and sounds of the worktrees, off the thread of
         // the web UI (`docs/architecture.md`, "Files", "Ranges").
-        .register_asynchronous_uri_scheme_protocol("vvfile", |context, request, responder| {
+        .register_asynchronous_uri_scheme_protocol(media::SCHEME, |context, request, responder| {
             // Only the web UI reads the files of the worktrees; a page of the
             // browser panel is another webview of the same app.
             if !context
