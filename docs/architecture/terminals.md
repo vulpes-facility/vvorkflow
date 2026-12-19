@@ -177,6 +177,9 @@ An existing shell keeps its host until the session ends.
    The terminal changes this role in the output queue so that a later block cannot change the handling of an earlier one.
 4. Each attached client has an output queue for each session, with a limit of 1 MiB for its output frames.\
    The thread that reads the pseudo-terminal never waits for a client.\
+   It reads each read into the state in parts of at most 64 bytes, each in one hold of the lock of the session, and each other thread that waits for the lock gets it before the next part.\
+   So the writer of a connection and the requests of the session wait for at most one part: about 20 ms on a current desktop computer for the output that makes the most work for its size, such as RIS, ED, or REP.\
+   The parts of one read go to a client as one output frame, unless the writer of the connection takes the frame before the last part.\
    When a queue is full, the engine discards it, and asks for a screen for that client, as an attach does; the frames that the writer of the connection already took stay in their order.\
    A screen frame does not count for the limit.
 5. `session.write` sends input to the program.\
