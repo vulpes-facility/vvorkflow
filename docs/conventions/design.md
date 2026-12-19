@@ -419,7 +419,7 @@ Both are CodeMirror 6, in `apps/desktop/src/pages/workbench/ui/editor/`.
     It is a marker in a CodeMirror layer above the text, and not a widget in the line, so it does not change the cursor, a selection, a click, the goal column, Home and End, typing at the end of the line, an IME composition, the line height, or the scroll width.\
     It starts 24 CSS pixels after the end of the line and stops with an ellipsis at the right edge of the text area or of the visible area, whichever comes first. With less than 48 pixels of room, it does not show.\
     It is 24 pixels high, centered on the line, with the `--muted-foreground` color.\
-    A click on it, or `mod+Alt+B` in the editor, opens the line history.\
+    A click on it, or the key of the command **Show the line history** (`mod+Shift+B`) in the editor, opens the line history.\
     It has no tab stop, so Tab still indents, and its tooltip shows the shortcut.\
     An answer that comes during an IME composition does not show. The editor asks again when the composition ends.
 

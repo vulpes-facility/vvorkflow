@@ -15,11 +15,11 @@ declare global {
 const story =
   '/iframe.html?id=screens-workbench--source-control&viewMode=story&globals=a11y.manual:!true'
 
-async function open(page: Page) {
+async function open(page: Page, args = '') {
   await page.addInitScript(() => {
     window.holdBlame = true
   })
-  await page.goto(story)
+  await page.goto(story + args)
   await page.getByRole('treeitem', { name: /^scratch\.md/ }).press('Enter')
   const editor = page.locator('.cm-content[contenteditable=true]')
   await expect(editor).toContainText('Job queue')
@@ -259,13 +259,58 @@ test('the note opens the line history with a click and with a key, outside the T
   expect(
     await note.evaluate((element) => (element as HTMLElement).tabIndex),
   ).toBe(-1)
-  await expect(note).toHaveAttribute('title', /Show the line history: ⌥⌘B/)
+  await expect(note).toHaveAttribute('title', /Show the line history: ⇧⌘B/)
   await note.click()
   const dialog = page.getByRole('dialog')
   await expect(dialog.getByText('Line history')).toBeVisible()
   await page.keyboard.press('Escape')
   await expect(dialog).not.toBeVisible()
   await editor.focus()
-  await editor.press('Meta+Alt+b')
+  await editor.press('Meta+Shift+b')
   await expect(dialog.getByText('Line history')).toBeVisible()
 })
+
+/** Dispatches a keydown of AltGr on B in the editor. Returns whether a
+ * handler took it as a shortcut. */
+const altGraph = (page: Page, shift: boolean) =>
+  page.locator('.cm-content').evaluate((content, shift) => {
+    const event = new KeyboardEvent('keydown', {
+      key: shift ? '}' : '{',
+      code: 'KeyB',
+      ctrlKey: true,
+      altKey: true,
+      shiftKey: shift,
+      modifierAltGraph: true,
+      bubbles: true,
+      cancelable: true,
+    } as KeyboardEventInit)
+    return {
+      altGraph: event.getModifierState('AltGraph'),
+      taken: !content.dispatchEvent(event),
+    }
+  }, shift)
+
+for (const platform of ['windows', 'linux'] as const) {
+  test(`on ${platform}, Ctrl+Shift+B opens the line history, and AltGr+B stays text`, async ({
+    page,
+  }) => {
+    const editor = await open(page, `&args=platform:${platform}`)
+    await answer(page)
+    const note = page.locator('.cm-line-blame')
+    await expect(note).toHaveAttribute(
+      'title',
+      /Show the line history: Ctrl\+Shift\+B/,
+    )
+    // AltGr comes as Ctrl+Alt on Windows. It makes a character, so neither
+    // Go back (Ctrl+Alt+B) nor the editor takes it.
+    for (const shift of [false, true])
+      expect(await altGraph(page, shift)).toEqual({
+        altGraph: true,
+        taken: false,
+      })
+    await editor.press('Control+Shift+b')
+    await expect(
+      page.getByRole('dialog').getByText('Line history'),
+    ).toBeVisible()
+  })
+}

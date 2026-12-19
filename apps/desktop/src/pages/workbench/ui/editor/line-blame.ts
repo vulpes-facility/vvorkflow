@@ -1,6 +1,10 @@
-import { StateEffect, StateField, type EditorState } from '@codemirror/state'
 import {
-  keymap,
+  Facet,
+  StateEffect,
+  StateField,
+  type EditorState,
+} from '@codemirror/state'
+import {
   layer,
   ViewPlugin,
   type EditorView,
@@ -9,7 +13,6 @@ import {
 } from '@codemirror/view'
 import type { DockviewPanelApi } from 'dockview-react'
 import type { Attribution } from '@/shared/api'
-import { formatShortcut, type Platform } from '@/shared/lib'
 import type { GitSource } from '../../model/source-control'
 import type { ChangeSource } from '../../model/changes'
 
@@ -30,6 +33,24 @@ const show = StateEffect.define<Attribution | undefined>()
 
 const lineOf = (state: EditorState) =>
   state.doc.lineAt(state.selection.main.head).number
+
+/** What the editor does to show the line history of a note. */
+const inspector = Facet.define<
+  (info: Attribution) => void,
+  ((info: Attribution) => void) | undefined
+>({ combine: (values) => values[0] })
+
+/**
+ * Shows the line history of the note of the current line, if the editor has
+ * one: the command `line-history` of the workbench, whose key is in the table
+ * of the keys (`model/shortcuts.ts`).
+ */
+export function showLineHistory(view: EditorView): boolean {
+  const info = view.state.field(note, false)
+  const inspect = view.state.facet(inspector)
+  if (info) inspect?.(info)
+  return !!info && !!inspect
+}
 
 /** The note of the line of the main cursor, until the text or that line changes. */
 const note = StateField.define<Attribution | undefined>({
@@ -182,29 +203,20 @@ function noteLayer(inspect: (info: Attribution) => void, shortcut: string) {
 }
 
 /** Listen only while this editor lives. A newer selection or a worktree
- * event invalidates the result immediately, including an in-flight read. */
+ * event invalidates the result immediately, including an in-flight read.
+ * `shortcut` is the key of the line history that the tooltip shows. */
 export function lineBlame(
   { git, worktree, panel }: BlameTarget,
   path: string,
   changes: ChangeSource | undefined,
   inspect: (info: Attribution) => void,
   snapshot: () => { version: string; contents?: string },
-  platform: Platform,
+  shortcut: string,
 ) {
-  const open = (view: EditorView) => {
-    const info = view.state.field(note)
-    if (info) inspect(info)
-    return !!info
-  }
   return [
     note,
-    noteLayer(inspect, formatShortcut('mod+alt+b', platform)),
-    keymap.of([
-      {
-        key: platform === 'macos' ? 'Meta-Alt-b' : 'Ctrl-Alt-b',
-        run: open,
-      },
-    ]),
+    inspector.of(inspect),
+    noteLayer(inspect, shortcut),
     ViewPlugin.fromClass(
       class {
         private generation = 0

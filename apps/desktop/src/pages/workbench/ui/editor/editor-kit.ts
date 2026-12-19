@@ -10,6 +10,7 @@ import {
   indentUnit,
 } from '@codemirror/language'
 import { languageOf } from '../../model/languages'
+import { editorKey, isAltGraph } from '../../model/shortcuts'
 import { languages } from '@codemirror/language-data'
 import { search, searchKeymap } from '@codemirror/search'
 import {
@@ -256,29 +257,45 @@ export interface KitOptions {
   initialHistory?: Extension
 }
 
-/** The key bindings of the platform of the app: save, and the keymaps of CodeMirror. */
+/** Whether the last keydown of each editor came with AltGr. */
+const altGraph = new WeakMap<EditorView, boolean>()
+
+/**
+ * A binding of a command of the table of the keys. AltGr makes text, never a
+ * shortcut, as in the workbench: on Windows AltGr comes as Ctrl+Alt.
+ */
+function tableBinding(
+  id: string,
+  platform: Platform,
+  run: (view: EditorView) => boolean,
+): KeyBinding {
+  return {
+    key: editorKey(id, platform),
+    preventDefault: true,
+    run: (view) => !altGraph.get(view) && run(view),
+  }
+}
+
+/**
+ * The key bindings of the platform of the app: the commands of the editor in
+ * the table of the keys, and the keymaps of CodeMirror.
+ */
 function keysExtension(
   platform: Platform,
   hooks: EditorHooks,
   options: KitOptions,
 ): Extension {
-  const save = platform === 'macos' ? 'Meta-s' : 'Ctrl-s'
   return [
+    EditorView.domEventObservers({
+      keydown: (event, view) => {
+        altGraph.set(view, isAltGraph(event))
+      },
+    }),
     Prec.highest(
       keymap.of([
-        {
-          key: save,
-          preventDefault: true,
-          run: (view) => hooks.save(view),
-        },
+        tableBinding('save', platform, (view) => hooks.save(view)),
         ...(options.diff
-          ? [
-              {
-                key: platform === 'macos' ? 'Meta-Alt-u' : 'Ctrl-Alt-u',
-                preventDefault: true,
-                run: expandUnchanged,
-              },
-            ]
+          ? [tableBinding('expand-unchanged', platform, expandUnchanged)]
           : []),
       ]),
     ),

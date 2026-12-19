@@ -23,8 +23,14 @@ The workbench model MUST check that the command is available for the current tar
 A delayed palette selection MUST expire if the workspace or the target tab changes.
 A modal dialog MUST keep the commands of the window from changing the workbench behind it.
 
+One table in `apps/desktop/src/pages/workbench/model/shortcuts.ts` has the key of each command of the workbench and of the editor, with the keys that the system and text fields keep.\
+Two commands MUST NOT have the same key on a platform, and a test checks each platform.\
+In a terminal, a key that the terminal gives to a program still goes to the program ([Terminal](../conventions/design.md#terminal)).\
+The menus, the palette, the tooltips, the editor, and Hotkeys read their keys from this table.
+
 A control MUST keep the input it owns.
 A key that an input method or another control handled MUST NOT trigger an application command.
+AltGr makes text, never a shortcut, in the workbench and in the editor: on Windows, AltGr comes as Ctrl+Alt.
 Holding a key MAY repeat navigation or text input.
 It MUST NOT repeat a command that closes a tab or accepts a dialog.
 An editor, a terminal and the Explorer each have commands local to their focus and selection.
