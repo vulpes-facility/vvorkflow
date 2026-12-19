@@ -16,16 +16,16 @@ class SelectTests(unittest.TestCase):
     @patch("ci_plan.git", return_value='{"version":"1.1.2"}')
     @patch("ci_plan.Path.read_text", return_value='{"version":"1.1.10"}')
     def test_mail_changes_invalidate_the_affected_agent_caches(self, read, git):
-        root = "plugins/vvorkflow-mail/"
-        ci.mail_versions({root + "skills/vvorkflow-mail/SKILL.md"}, "before")
+        root = "crates/vvorkflow-server/mail/"
+        ci.mail_versions({root + "SKILL.md"}, "before")
         self.assertEqual(git.call_count, 3)
         git.reset_mock()
-        ci.mail_versions({root + "monitors/monitors.json", "README.md"}, "before")
-        git.assert_called_once_with("show", "before:" + root + ".claude-plugin/plugin.json")
+        ci.mail_versions({root + "monitors.json", "README.md"}, "before")
+        git.assert_called_once_with("show", "before:" + root + "claude.json")
         for version in ("1.1.2", "1.0.9", "1.1.03"):
             read.return_value = json.dumps({"version": version})
             with self.assertRaisesRegex(ValueError, "codex"):
-                ci.mail_versions({root + ".codex-plugin/plugin.json"}, "before")
+                ci.mail_versions({root + "codex.json"}, "before")
         with self.assertRaisesRegex(ValueError, "antigravity"):
             ci.mail_versions({root + "hooks.json"}, "before")
 

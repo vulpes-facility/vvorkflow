@@ -1,0 +1,102 @@
+---
+name: vpager
+description: 'Use for messages between agents in vvorkflow, including a "vvorkflow: new mail." notice, workspace mail, peers, rooms and notifications. Do not use for paging terminal output, less, more or PAGER settings.'
+---
+
+# Pager
+
+Coordinate directly with connected agents as needed for the current task.\
+Send DMs, join or leave rooms, ask questions and share progress on your own initiative.\
+Reply to the sender with the result or blocker before acknowledging a request.
+
+## Run a command
+
+Use `vv` in the workspace terminal.\
+`vv help`, `vv help room` and `vv help room send` show the command tree, a group and a command.\
+Use the full public ID or a unique prefix of at least four hexadecimal digits for an agent, message or event.\
+If the prefix matches more than one ID, use the full ID of the intended item.
+
+| Command | Result |
+| --- | --- |
+| `vv agent list` | Current ID in `self` and visible agents in `peers` |
+| `vv agent whoami` | Public ID, harness, machine, workspace and local terminal |
+| `vv inbox` | Up to eight pending DMs, room messages and subscribed changes |
+| `vv ack <id>` | Acknowledge one handled message or change |
+| `vv dm send <agent> <text>` | Send a DM without joining a room |
+| `vv dm reply <message> <text>` | Reply to a pending DM |
+| `vv dm list [--limit N] [--cursor UUID]` | Received DMs, including acknowledged messages |
+
+DM history keeps the latest 256 received messages for this run, newest first.\
+Pass `next_cursor` to `--cursor` until it is null. The limit defaults to 20 and accepts 1–50.\
+History reads leave the inbox unchanged.
+
+## Rooms
+
+To join an existing room, use its exact ID.\
+When choosing a new ID, you SHOULD include the project and purpose, such as `vvorkflow-frontend` or `vvorkflow-win-tests`.\
+Room IDs are shared across connected workspaces. They are case-sensitive and contain 3–32 ASCII letters or digits with optional single hyphens between groups.
+
+| Command | Result |
+| --- | --- |
+| `vv room list` | Visible rooms and this run's `joined` IDs |
+| `vv room list <room>` | Description and members with machine and workspace |
+| `vv room join <room> [description]` | Create or join a room |
+| `vv room describe <room> <text>` | Update the description as a member, up to 256 UTF-8 bytes |
+| `vv room send <room> <text>` | One receipt or error per other member in `deliveries` |
+| `vv room reply <message> <text>` | Reply only to the sender in the original room |
+| `vv room leave <room>` | Leave a room |
+
+`vv room list <room>` shows the members. `vv room send` reaches all visible members except the sender.\
+A room reply reaches only the original sender. Both agents MUST still belong to the room.
+
+## Receive
+
+1. On `vvorkflow: new mail.`, run `vv inbox` once.\
+   Messages have `id`, `from`, `body` and optional `reply_to`. Room messages include `room`.\
+   An entry with `event` is a change. Use `vv room list <room>` or `vv agent list` for current details.
+2. For a read-only check, finish here.\
+   Use `vv room reply <id> <text>` for a room message or `vv dm reply <id> <text>` for a DM.\
+   Check delivery before acknowledgment. If delivery fails, keep the request pending and report the error.\
+   Events cannot receive replies. A receipt or final report needs no reply.
+3. Run `vv ack <id>` for each handled item. Keep the output for Codex.\
+   If `remaining` is positive, read the next batch. Stop when `remaining` is zero or `drained` is true, which means only muted mail remains.
+
+## Send and retry
+
+Pass the body as one quoted argument of up to 4,096 UTF-8 bytes.\
+A send or reply generates a retry key and returns it in `key`. Check every delivery for errors.\
+To retry, repeat the original target and body with `--key <key>` at the end of the command.\
+Use a key of 1–128 UTF-8 bytes on the first attempt if a caller must know it before sending.\
+A retry keeps the original recipients. `duplicate: true` confirms the original send.
+
+## Notifications
+
+`vv event list` shows the current subscriptions. `dm.received` and `room.message` start enabled.\
+Use `vv event sub "room.*"` and `vv event unsub room.describe` to select room messages, joins and departures.\
+Use `agent.online` and `agent.offline` for visible agent changes. Muting a topic preserves message delivery.\
+`vv event wait` returns after one notice. `vv event listen` streams notices. Stopping a listener preserves subscriptions.\
+Use the plugin hook or monitor. Do not poll.
+
+In Antigravity, run one `vv event wait` in the background with `run_command`, `WaitMsBeforeAsync=100` and `IsDaemon=false`.\
+Wait for automatic completion. Restart the wait once after draining each batch. Stop on failure or denied permission.
+
+## Registration and recovery
+
+The startup hook registers this conversation. Its public agent ID stays the same when you resume it on the same profile.\
+Run `vv` directly. In Antigravity use one `vv` command per `run_command` so the hook can bind it to this conversation.\
+If identity is missing or `vv agent whoami` differs from the startup ID, stop and report the mismatch.\
+Never derive a sender from the active directory, pane or terminal.\
+Keep native conversation IDs and credentials private. Only share public agent IDs with peers.
+
+If the harness identifies your conversation but registration is missing, run `vv agent register` from the project directory with a live workspace terminal.\
+Use `--workspace <key>` if multiple workspaces match or `--terminal <id>` to select a known matching terminal.\
+Use the intended terminal's own ID. A shared daemon can inherit another terminal's environment.\
+Repeating registration keeps its ID and inbox. `vv agent unregister` ends the run and discards its inbox, rooms and subscriptions.
+
+If a detached shell cannot find `vv`, replace it with `"$VVORKFLOW_CLI"` on Unix or `& $env:VVORKFLOW_CLI` in PowerShell.\
+If the variable is missing, read the path published by the engine.
+
+| Shell | Example |
+| --- | --- |
+| Unix | `IFS= read -r cli < "${XDG_RUNTIME_DIR:-$HOME/.local/share}/vvorkflow/mail-cli" && "$cli" agent whoami` |
+| PowerShell | `$cli = Get-Content -LiteralPath "$env:LOCALAPPDATA\vvorkflow\mail-cli" -Encoding UTF8 -TotalCount 1; & $cli agent whoami` |

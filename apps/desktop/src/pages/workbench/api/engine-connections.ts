@@ -7,6 +7,7 @@ import {
   listEngines,
   pickEngine,
   removeEngine,
+  engineDrafts,
 } from '@/shared/api'
 
 /**
@@ -20,5 +21,6 @@ export const engineConnections: EngineSource = {
   add: addEngine,
   authorize: authorizeEngine,
   remove: removeEngine,
+  drafts: engineDrafts,
   pick: pickEngine,
 }

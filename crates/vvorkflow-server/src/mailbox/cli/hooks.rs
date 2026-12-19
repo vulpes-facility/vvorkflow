@@ -73,6 +73,7 @@ pub(super) fn register(
     workspace: Option<&str>,
     terminal: Option<&str>,
     parent: u32,
+    cleared: bool,
 ) -> Result<Uuid, String> {
     let (agent, native) = identity(binding)?;
     let name = match agent {
@@ -88,6 +89,7 @@ pub(super) fn register(
         workspace: workspace.map(str::to_owned),
         terminal: terminal.map(str::to_owned),
         processes: terminal_processes(agent),
+        cleared,
     };
     // Only public routing data goes through argv, including on Windows.
     let encoded = URL_SAFE_NO_PAD.encode(serde_json::to_vec(&scope).map_err(error)?);
@@ -357,6 +359,7 @@ pub(super) async fn hook(name: &str, parent: Option<&str>) -> Result<(), String>
                 None,
                 None,
                 parent,
+                input["source"] == "clear",
             ) {
                 Ok(id) => id,
                 Err(reason)
@@ -377,7 +380,7 @@ pub(super) async fn hook(name: &str, parent: Option<&str>) -> Result<(), String>
                 );
             } else {
                 let notice = format!(
-                    "Workspace mail ID {id}. Use the vvorkflow-mail skill and CLI for mail. Do not poll. Send replies before vv ack."
+                    "Workspace mail ID {id}. Use the installed workspace mail skill (vpager or legacy vvorkflow-mail) and CLI for mail. Do not poll. Send replies before vv ack."
                 );
                 println!(
                     "{}",
@@ -393,7 +396,8 @@ pub(super) async fn hook(name: &str, parent: Option<&str>) -> Result<(), String>
         Some("SessionEnd") => {
             // The same conversation can start in a second terminal, which
             // refuses it. Its end there leaves the original registration.
-            let mut ws = call(Some((agent, native)), None, true).await?;
+            let clear = (input["reason"] == "clear").then_some(Command::Clear);
+            let mut ws = call(Some((agent, native)), clear, true).await?;
             match read(&mut ws).await {
                 Err(reason) if reason == registration::OTHER_TERMINAL => {}
                 result => {

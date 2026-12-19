@@ -60,6 +60,92 @@ export function workspaceStates(): Record<string, WorkspaceTabs> {
   }
 }
 
+/**
+ * Tabs with titles that are longer than the widest tab: a file, its diff, two
+ * reviews, a preview, a terminal and a browser page.
+ */
+export function longTabs(): WorkspaceTabs {
+  const restoration =
+    'apps/desktop/src/pages/workbench/ui/editor-area/workspace-tab-restoration.ts'
+  const acknowledgments =
+    'apps/desktop/src/shared/api/terminal-session-acknowledgments.ts'
+  return {
+    groups: [
+      {
+        tabs: [
+          { kind: 'file', worktree, path: restoration },
+          { kind: 'diff', worktree, path: restoration },
+          {
+            kind: 'review',
+            worktree,
+            path: acknowledgments,
+            comparison: 'working',
+          },
+          {
+            kind: 'review',
+            worktree,
+            path: 'apps/desktop/src/app/styles/tokens.css',
+            comparison: `${'a41c9e2'.padEnd(40, '0')}..${'94331de'.padEnd(40, '0')}`,
+          },
+          {
+            kind: 'preview',
+            worktree,
+            path: 'docs/architecture/workbench-tab-titles-and-tooltips.md',
+          },
+          { kind: 'terminal', sessionId: 'agent-long-title' },
+          {
+            kind: 'browser',
+            browserId: 'b-long-host',
+            url: 'https://storybook.preview.vvorkflow-desktop.internal.example.com/?path=/story/screens-workbench',
+          },
+        ],
+        active: 0,
+      },
+    ],
+  }
+}
+
+/**
+ * More tabs than a row shows, in two groups. The last tab of each group is
+ * its selected tab, so each row scrolls to it.
+ */
+export function manyTabs(): WorkspaceTabs {
+  const files = [
+    'README.md',
+    'package.json',
+    'apps/desktop/src/app/styles/tokens.css',
+    'apps/desktop/src/app/styles/dockview-theme.css',
+    'apps/desktop/src/pages/workbench/ui/editor-area/editor-tab.tsx',
+    'apps/desktop/src/pages/workbench/ui/editor-area/focus-tab.ts',
+    'apps/desktop/src/pages/workbench/ui/editor-area/tabs.ts',
+    'apps/desktop/src/pages/workbench/ui/editor-area/panels.tsx',
+    'apps/desktop/src/pages/workbench/ui/browser/browser-view.tsx',
+    'apps/desktop/src/shared/ui/terminal-surface.tsx',
+    'apps/desktop/src/shared/api/sessions.ts',
+    'apps/desktop/src/shared/api/worktrees.ts',
+    'docs/conventions/design.md',
+    'docs/architecture/workbench.md',
+  ]
+  return {
+    groups: [
+      {
+        tabs: files.map((path) => ({ kind: 'file', worktree, path })),
+        active: files.length - 1,
+      },
+      {
+        tabs: [
+          { kind: 'terminal', sessionId: 'shell-terminal-tabs' },
+          { kind: 'terminal', sessionId: 'agent-explorer' },
+          { kind: 'file', worktree, path: 'scratch.md' },
+        ],
+        position: { reference: 0, direction: 'right', width: 0.35, height: 1 },
+        active: 2,
+      },
+    ],
+    activeGroup: 0,
+  }
+}
+
 /** The terminal sessions of each sample workspace. */
 export const workspaceTerminals: Record<string, TerminalSession[]> = {
   '~/code/vvorkflow.vvorkflow-workspace': terminals,

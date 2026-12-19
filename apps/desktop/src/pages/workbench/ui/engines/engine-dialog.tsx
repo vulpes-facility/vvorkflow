@@ -7,7 +7,7 @@ import {
   DialogTitle,
 } from '@/shared/ui'
 
-/** Keep the question and any error visible until the engine accepts the change. */
+/** Keep the question and any error visible until the engine or the app accepts the change. */
 export function EngineDialog({
   open,
   title,

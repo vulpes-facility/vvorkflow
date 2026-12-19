@@ -357,12 +357,19 @@ export function addEngine(
 }
 
 /**
- * Removes a remote engine and its token.
+ * Removes a remote engine with its token, its local workspace backups and its
+ * approved worktrees. The backups go first, so a failure keeps the engine.
  *
- * @throws {EngineRequestError} `failedPrecondition` for the engine in use.
+ * @throws {EngineRequestError} `failedPrecondition` for the engine in use, or
+ * for backups that stay.
  */
 export async function removeEngine(id: string): Promise<void> {
   await command('remove_engine', { id }, z.null())
+}
+
+/** The unsaved drafts that removing a remote engine deletes. Deletes nothing. */
+export async function engineDrafts(id: string): Promise<number> {
+  return command('engine_drafts', { id }, z.number().int().nonnegative())
 }
 
 /**

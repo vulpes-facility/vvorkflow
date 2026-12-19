@@ -6,6 +6,9 @@
 //! file, as its query: `?worktree=…&path=…&revision=…`. A file that changed
 //! ends the load with an error, and never joins the parts of two files.
 
+/// The scheme of the media of the worktrees, which answers only the web UI.
+pub const SCHEME: &str = "vvfile";
+
 use std::future::Future;
 
 use base64::Engine as _;

@@ -77,7 +77,21 @@ pub async fn local_access(app: AppHandle, action: Action) -> Result<access::Stat
         return Err("Switch the windows that use this device to another engine first.".into());
     }
     let binding = matches!(action, Action::Bind { .. });
-    let state = control(&app, action).await?;
+    // A forgotten device is a removed engine: the same rule removes its
+    // local backups and approved worktrees first.
+    let state = if let Action::Forget { id } = &action {
+        let engine = format!("{}{id}", super::engines::PEER);
+        super::drafts_of(&views, engine.clone())
+            .forget(|| async {
+                app.state::<super::SettingsFile>()
+                    .forget_engine(&engine)
+                    .map_err(|e| e.message)?;
+                control(&app, action).await
+            })
+            .await?
+    } else {
+        control(&app, action).await?
+    };
     if binding {
         views.set_remote_enabled(state.address.is_some()).await;
         if state.address.is_none() {
