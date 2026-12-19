@@ -28,4 +28,20 @@ fn main() {
         "the version {version:?} is not a plain name"
     );
     println!("cargo:rustc-env=VVORKFLOW_ENGINE_VERSION={version}");
+    if std::env::var_os("CARGO_FEATURE_HOST").is_some() {
+        println!("cargo:rerun-if-changed=mail");
+        let read = |name: &str| -> serde_json::Value {
+            serde_json::from_slice(&std::fs::read(format!("mail/{name}.json")).unwrap()).unwrap()
+        };
+        let release = read("compatibility");
+        let plugin = release["version"].as_str().unwrap();
+        let parsed = semver::Version::parse(plugin).unwrap();
+        assert!(parsed.pre.is_empty() && parsed.build.is_empty());
+        for agent in ["claude", "codex", "antigravity"] {
+            let manifest = read(agent);
+            assert_eq!(manifest["name"], "vpager");
+            assert_eq!(manifest["version"], plugin);
+        }
+        println!("cargo:rustc-env=VVORKFLOW_MAIL_VERSION={plugin}");
+    }
 }

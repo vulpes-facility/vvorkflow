@@ -148,11 +148,69 @@ impl SettingsFile {
         *current = settings.clone();
         Ok(settings)
     }
+
+    /// Forgets the settings that only a removed engine uses: the worktrees
+    /// that the user approved on it and its agent commands.
+    pub fn forget_engine(&self, id: &str) -> Result<(), EngineError> {
+        let current = self.read();
+        let mut settings = current.clone();
+        settings
+            .approved_worktrees
+            .retain(|entry| entry.engine.as_deref() != Some(id));
+        let prefix = format!("{id}:");
+        settings
+            .agent_commands
+            .retain(|key, _| !key.starts_with(&prefix));
+        if settings == current {
+            return Ok(());
+        }
+        self.write(settings).map(drop)
+    }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{ColorTheme, Settings, SettingsFile};
+    use std::collections::BTreeMap;
+
+    use super::{
+        AgentArguments, AgentCommand, ColorTheme, Settings, SettingsFile, WorktreeApproval,
+    };
+
+    #[test]
+    fn a_removed_engine_takes_its_approved_worktrees_and_agent_commands_with_it() {
+        let folder = tempfile::tempdir().unwrap();
+        let file = SettingsFile::load(folder.path().join("settings.json"));
+        let approval = |engine: Option<&str>| WorktreeApproval {
+            engine: engine.map(str::to_owned),
+            project: "/code/app".into(),
+            path: "/code/app-fix".into(),
+        };
+        let command = || AgentCommand {
+            program: "codex".into(),
+            args: AgentArguments::List(vec![]),
+        };
+        let commands = |keys: &[&str]| -> BTreeMap<String, AgentCommand> {
+            keys.iter().map(|k| (k.to_string(), command())).collect()
+        };
+        file.write(Settings {
+            approved_worktrees: vec![approval(None), approval(Some("a")), approval(Some("b"))],
+            agent_commands: commands(&["local:codex", "a:codex", "a:claude", "ab:codex"]),
+            ..Settings::default()
+        })
+        .unwrap();
+        file.forget_engine("a").unwrap();
+        let again = SettingsFile::load(folder.path().join("settings.json"));
+        for settings in [file.read(), again.read()] {
+            assert_eq!(
+                settings.approved_worktrees,
+                [approval(None), approval(Some("b"))]
+            );
+            assert_eq!(
+                settings.agent_commands,
+                commands(&["local:codex", "ab:codex"])
+            );
+        }
+    }
 
     #[test]
     fn old_agent_arguments_do_not_reset_the_rest_of_the_settings() {

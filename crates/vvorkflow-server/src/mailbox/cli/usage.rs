@@ -1,8 +1,30 @@
 //! Optional Claude Code status line adapter. No settings or status line
-//! command is read, modified or executed by the engine.
+//! command is read, modified or executed when processing a report.
 use super::*;
 use crate::agent_tools::usage::ClaudeReport;
+use serde::Deserialize;
 use std::io::Read;
+
+// Keep model names and display fields out of the serialized report.
+fn display(input: &serde_json::Value, limits: &str) -> String {
+    let model = input
+        .pointer("/model/display_name")
+        .and_then(|v| v.as_str())
+        .filter(|s| !s.trim().is_empty() && !s.chars().any(char::is_control))
+        .unwrap_or("Claude Code");
+    let mut fields = vec![model.chars().take(80).collect::<String>()];
+    if let Some(used) = input
+        .pointer("/context_window/used_percentage")
+        .and_then(|v| v.as_f64())
+        .filter(|n| (0.0..=100.0).contains(n))
+    {
+        fields.push(format!("Context {used}% used"));
+    }
+    if !limits.is_empty() {
+        fields.push(limits.to_string());
+    }
+    fields.join("  ")
+}
 
 pub async fn status_line(args: Vec<OsString>) -> Result<(), String> {
     let passthrough = args == ["claude", "--passthrough"];
@@ -27,15 +49,23 @@ pub async fn status_line(args: Vec<OsString>) -> Result<(), String> {
         out.flush().map_err(error)?;
     }
     drop(input);
-    if bytes.len() > LIMIT {
-        return Ok(());
-    }
-    let Ok(report) = serde_json::from_slice::<ClaudeReport>(&bytes) else {
-        return Ok(());
-    };
+    let parsed = (bytes.len() <= LIMIT)
+        .then(|| serde_json::from_slice::<serde_json::Value>(&bytes).ok())
+        .flatten();
+    let report = parsed
+        .as_ref()
+        .and_then(|v| ClaudeReport::deserialize(v).ok());
     if !passthrough {
-        println!("{}", report.summary());
+        let limits = report
+            .as_ref()
+            .map(ClaudeReport::summary)
+            .unwrap_or_default();
+        println!(
+            "{}",
+            display(parsed.as_ref().unwrap_or(&serde_json::Value::Null), &limits)
+        );
     }
+    let Some(report) = report else { return Ok(()) };
     let _ = timeout(Duration::from_millis(750), async {
         let key = env_id("VVORKFLOW_MAILBOX_KEY")?;
         let session = std::env::var("VVORKFLOW_SESSION").map_err(error)?;
@@ -63,4 +93,21 @@ pub async fn status_line(args: Vec<OsString>) -> Result<(), String> {
     })
     .await;
     Ok(())
+}
+
+#[test]
+fn useful_display_even_without_a_workspace_or_limits() {
+    use serde_json::json;
+    assert_eq!(display(&json!({}), ""), "Claude Code");
+    assert_eq!(
+        display(
+            &json!({"model":{"display_name":"Sonnet"},"context_window":{"used_percentage":0}}),
+            "5h 60% left"
+        ),
+        "Sonnet  Context 0% used  5h 60% left"
+    );
+    assert_eq!(
+        display(&json!({"model":{"display_name":"bad\nline"}}), ""),
+        "Claude Code"
+    );
 }

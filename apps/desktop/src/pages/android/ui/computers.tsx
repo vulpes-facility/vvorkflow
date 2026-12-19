@@ -1,11 +1,13 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { ArrowRight, Laptop, Plus, Trash2 } from 'lucide-react'
 import { useRef, useState } from 'react'
+import { draftWarning } from '@/shared/lib'
 import { Button, Input, LogoMark } from '@/shared/ui'
 import {
   computers,
   connect,
   decide,
+  draftCount,
   forget,
   pair,
   type Connection,
@@ -32,6 +34,18 @@ export function Computers({
   const [confirmed, setConfirmed] = useState(false)
   const attempt = useRef<string | undefined>(undefined)
   const form = adding || saved.data?.length === 0
+  // Forgetting a PC also deletes its local drafts: count them for the question.
+  const drafts = useQuery({
+    queryKey: ['pc-drafts', removing?.id],
+    queryFn: () => draftCount(removing!.id),
+    enabled: !!removing,
+    gcTime: 0,
+    retry: false,
+  })
+  const warning =
+    removing && !drafts.isPending
+      ? draftWarning(drafts.isError ? null : drafts.data, 'PC')
+      : undefined
 
   function cancel() {
     const id = attempt.current
@@ -104,7 +118,7 @@ export function Computers({
     }
   }
   async function remove() {
-    if (!removing || busy) return
+    if (!removing || busy || drafts.isPending) return
     setBusy(true)
     setError(undefined)
     try {
@@ -112,6 +126,8 @@ export function Computers({
       setRemoving(undefined)
       await saved.refetch()
     } catch (reason) {
+      // Some backups can be gone: show the new count with the error.
+      void drafts.refetch()
       setError(reason)
     } finally {
       setBusy(false)
@@ -250,6 +266,7 @@ export function Computers({
                   Remove this device in Settings → Engine on the PC to revoke
                   access or pair again.
                 </p>
+                {warning && <p className="text-sm font-medium">{warning}</p>}
                 <div className="flex justify-end gap-2">
                   <Button className="h-12" variant="ghost" onClick={cancel}>
                     Cancel
@@ -258,7 +275,7 @@ export function Computers({
                     className="h-12"
                     variant="destructive"
                     onClick={() => void remove()}
-                    disabled={busy}
+                    disabled={busy || drafts.isPending}
                   >
                     Forget PC
                   </Button>

@@ -21,13 +21,20 @@ const date = new Intl.DateTimeFormat(undefined, {
 const clock = new Intl.DateTimeFormat(undefined, { timeStyle: 'short' })
 
 interface Props {
+  openPlugins?: () => void
   query: UseQueryResult<AgentUsage>
   name: string
   agent: string
   label: string
 }
 
-export function AgentAllowance({ query, name, agent, label }: Props) {
+export function AgentAllowance({
+  query,
+  name,
+  agent,
+  label,
+  openPlugins,
+}: Props) {
   const report = query.data
   const waiting =
     agent === 'claude' && !!report?.updatedAt && !report.windows.length
@@ -45,37 +52,48 @@ export function AgentAllowance({ query, name, agent, label }: Props) {
         <>
           {!!report?.windows.length && (
             <div className="grid min-w-0 grid-cols-[fit-content(30%)_minmax(0,1fr)_auto] items-center gap-x-2 gap-y-1">
-              {report.windows.map(({ group, period, remainingBps }, index) => {
-                const remaining =
-                  percent.format(remainingBps / 10_000) + ' left'
-                return (
-                  <div key={index} className="contents">
-                    {group && group !== report.windows[index - 1]?.group && (
-                      <span className="col-span-full mt-1 font-medium wrap-anywhere">
-                        {group}
+              {report.windows.map(
+                ({ group, period, remainingBps, resetsAt }, index) => {
+                  const remaining =
+                    percent.format(remainingBps / 10_000) + ' left'
+                  return (
+                    <div key={index} className="contents">
+                      {group && group !== report.windows[index - 1]?.group && (
+                        <span className="col-span-full mt-1 font-medium wrap-anywhere">
+                          {group}
+                        </span>
+                      )}
+                      <span className="wrap-anywhere text-muted-foreground">
+                        {period}
                       </span>
-                    )}
-                    <span className="wrap-anywhere text-muted-foreground">
-                      {period}
-                    </span>
-                    <Meter.Root
-                      value={remainingBps / 100}
-                      aria-label={[group, period].filter(Boolean).join(' ')}
-                      aria-valuetext={remaining}
-                    >
-                      <Meter.Track className="h-1.5 overflow-hidden rounded-full bg-border">
-                        <Meter.Indicator className="rounded-full bg-chart-1" />
-                      </Meter.Track>
-                    </Meter.Root>
-                    <span className="text-right font-medium">{remaining}</span>
-                  </div>
-                )
-              })}
+                      <Meter.Root
+                        value={remainingBps / 100}
+                        aria-label={[group, period].filter(Boolean).join(' ')}
+                        aria-valuetext={remaining}
+                      >
+                        <Meter.Track className="h-1.5 overflow-hidden rounded-full bg-border">
+                          <Meter.Indicator className="rounded-full bg-chart-1" />
+                        </Meter.Track>
+                      </Meter.Root>
+                      <span className="text-right font-medium">
+                        {remaining}
+                      </span>
+                      {resetsAt && (
+                        <time
+                          className="col-span-full text-right text-muted-foreground"
+                          dateTime={new Date(resetsAt * 1000).toISOString()}
+                        >
+                          Resets {date.format(resetsAt * 1000)}
+                        </time>
+                      )}
+                    </div>
+                  )
+                },
+              )}
             </div>
           )}
           <AgentDetails
             section={agent + '-usage-details'}
-            defaultOpen={false}
             className="text-muted-foreground"
             label={
               stale && report?.updatedAt ? (
@@ -92,29 +110,12 @@ export function AgentAllowance({ query, name, agent, label }: Props) {
             }
           >
             <div className="grid gap-1 pb-1 wrap-anywhere">
-              {report?.windows.map(({ group, period, resetsAt }, index) =>
-                resetsAt ? (
-                  <div
-                    key={index}
-                    className="flex flex-wrap justify-between gap-x-2"
-                  >
-                    <span>
-                      {group && group + ' · '}
-                      {period} resets
-                    </span>
-                    <time
-                      className="text-foreground"
-                      dateTime={new Date(resetsAt * 1000).toISOString()}
-                    >
-                      {date.format(resetsAt * 1000)}
-                    </time>
-                  </div>
-                ) : null,
-              )}
               <span>
                 {agent === 'claude'
-                  ? 'Last reporting Claude Code session'
-                  : 'Signed-in account'}{' '}
+                  ? 'Claude Code status line'
+                  : agent === 'codex'
+                    ? 'Codex app server'
+                    : 'Antigravity CLI'}{' '}
                 on {name}
               </span>
               {report?.updatedAt && (
@@ -134,7 +135,20 @@ export function AgentAllowance({ query, name, agent, label }: Props) {
                     to check your plan directly.
                   </span>
                 ) : agent === 'claude' ? (
-                  <ClaudeSetup />
+                  <span>
+                    No status line report received.{' '}
+                    {openPlugins ? (
+                      <button
+                        className="min-h-6 text-left text-foreground underline focus-visible:outline-ring"
+                        type="button"
+                        onClick={openPlugins}
+                      >
+                        Open Plugins settings
+                      </button>
+                    ) : (
+                      'Configure the status line on the engine computer.'
+                    )}
+                  </span>
                 ) : (
                   <span>
                     Check sign-in and CLI support on this engine, then refresh
@@ -172,22 +186,6 @@ function UsageDetails({
           Session cost {money.format(details.sessionCostMicrosUsd / 1_000_000)}
         </span>
       )}
-    </>
-  )
-}
-
-function ClaudeSetup() {
-  return (
-    <>
-      <span>
-        Claude Code reports limits after the first API response. Add this
-        command to your workspace status line setup.
-      </span>
-      <code className="text-foreground select-text">vv usage claude</code>
-      <span>
-        For an existing script, pipe the status input through this command with{' '}
-        <code>--passthrough</code> first. Your settings stay unchanged.
-      </span>
     </>
   )
 }

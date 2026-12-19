@@ -1,22 +1,27 @@
-use super::Locations;
+use super::{Locations, bundle};
 use semver::Version;
 use serde_json::Value;
 use std::{fs, path::Path};
 
+const OLD: &str = "vvorkflow-mail";
+#[cfg(test)]
 const ID: &str = "vvorkflow-mail@vvorkflow";
+#[cfg(test)]
 const ORG_ID: &str = "vvorkflow-mail@vulpes";
-const FOLDER: &str = "plugins/vvorkflow-mail";
-
-#[derive(serde::Serialize)]
+#[derive(serde::Serialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct Plugin {
-    command: &'static str,
+    pub(super) command: &'static str,
     // The agent can keep an unregistered cache or lose a version manifest.
     // Registration alone determines which action is available.
-    installed: bool,
-    version: Option<String>,
+    pub(super) installed: bool,
+    pub(super) version: Option<String>,
+    pub(super) bundled: bool,
+    reference: &'static str,
+    #[serde(skip)]
+    pub(super) registration: Option<String>,
     legacy: bool,
-    conflict: bool,
+    pub(super) conflict: bool,
 }
 
 fn json(path: &Path) -> Option<Value> {
@@ -32,7 +37,7 @@ fn version(manifest: &Value) -> Option<Version> {
 
 // Claude reads local directory plugins in place. Its installation record can
 // still carry the version from when the user first installed the plugin.
-fn claude_marketplace(locations: &Locations, market: &str) -> Option<Value> {
+pub(super) fn claude_marketplace(locations: &Locations, market: &str) -> Option<Value> {
     json(&locations.claude.join("plugins/known_marketplaces.json"))?
         .get(market)
         .cloned()
@@ -42,21 +47,22 @@ fn installed_version(
     locations: &Locations,
     command: &str,
     manifest: &str,
-    market: &str,
+    registration: &str,
 ) -> Option<Version> {
+    let (name, market) = registration.split_once('@').unwrap_or((registration, ""));
     match command {
         "codex" => {
             let cache = locations
                 .codex
                 .join("plugins/cache")
                 .join(market)
-                .join("vvorkflow-mail");
+                .join(name);
             fs::read_dir(cache)
                 .ok()?
                 .flatten()
                 .filter_map(|entry| {
                     let data = json(&entry.path().join(manifest))?;
-                    if data["name"] != "vvorkflow-mail" {
+                    if data["name"] != name {
                         return None;
                     }
                     version(&data)
@@ -65,7 +71,7 @@ fn installed_version(
         }
         "claude" => {
             let registry = json(&locations.claude.join("plugins/installed_plugins.json"))?;
-            let entry = registry["plugins"][format!("vvorkflow-mail@{market}")]
+            let entry = registry["plugins"][registration]
                 .as_array()?
                 .iter()
                 .find(|entry| entry["scope"] == "user")?;
@@ -73,40 +79,121 @@ fn installed_version(
                 && source["source"]["source"] == "directory"
                 && let Some(path) = source["installLocation"].as_str()
                 && Path::new(path).is_absolute()
-                && let Some(data) = json(&Path::new(path).join(FOLDER).join(manifest))
-                && data["name"] == "vvorkflow-mail"
+                && let Some(data) = json(&Path::new(path).join("plugins").join(name).join(manifest))
+                && data["name"] == name
             {
                 return version(&data);
             }
             version(entry)
         }
         "agy" => version(&json(
-            &locations.gemini.join("config").join(FOLDER).join(manifest),
+            &locations
+                .gemini
+                .join("config")
+                .join("plugins")
+                .join(name)
+                .join(manifest),
         )?),
         _ => None,
     }
 }
 
-// Check registration before using cache directories. A removed marketplace
-// can leave old versions behind. Never enable a second copy to repair one.
-fn registered(locations: &Locations, command: &str, id: &str) -> bool {
-    match command {
-        "codex" => {
-            let config = locations.codex.join("config.toml");
-            fs::read_to_string(config)
-                .ok()
-                .and_then(|text| text.parse::<toml_edit::DocumentMut>().ok())
-                .is_some_and(|cfg| cfg.get("plugins").and_then(|p| p.get(id)).is_some())
+// Use the complete ID for migration, including installations from a local
+// directory marketplace. Never derive paths from an unchecked registry key.
+fn registrations(dirs: &Locations, command: &str) -> Vec<String> {
+    let mut ids = Vec::new();
+    if command == "agy" {
+        let config = dirs.gemini.join("config");
+        let settings = json(&config.join("config.json")).unwrap_or_default();
+        for name in [OLD, bundle::NAME] {
+            if config.join("plugins").join(name).is_dir()
+                && settings["plugins"][name]["enabled"] != false
+            {
+                ids.push(name.to_owned());
+            }
         }
-        "claude" => {
-            json(&locations.claude.join("plugins/installed_plugins.json")).is_some_and(|data| {
-                data["plugins"][id]
-                    .as_array()
-                    .is_some_and(|entries| entries.iter().any(|e| e["scope"] == "user"))
-            })
-        }
-        _ => false,
+        return ids;
     }
+    let mut add = |id: &str| {
+        if let Some((name, market)) = id.split_once('@')
+            && !market.is_empty()
+            && market != "."
+            && market != ".."
+            && market
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b"-_.".contains(&b))
+            && (name == OLD || (name == bundle::NAME && market.starts_with("vvorkflow-ide-")))
+        {
+            ids.push(id.to_owned());
+        }
+    };
+    if command == "codex" {
+        if let Ok(text) = fs::read_to_string(dirs.codex.join("config.toml"))
+            && let Ok(config) = text.parse::<toml_edit::DocumentMut>()
+            && let Some(table) = config.get("plugins").and_then(|t| t.as_table_like())
+        {
+            for (id, row) in table.iter() {
+                if row.get("enabled").and_then(|v| v.as_bool()) != Some(false) {
+                    add(id);
+                }
+            }
+        }
+    } else if command == "claude"
+        && let Some(registry) = json(&dirs.claude.join("plugins/installed_plugins.json"))
+        && let Some(table) = registry["plugins"].as_object()
+    {
+        let settings = json(&dirs.claude.join("settings.json")).unwrap_or_default();
+        for (id, rows) in table {
+            if rows
+                .as_array()
+                .is_some_and(|items| items.iter().any(|r| r["scope"] == "user"))
+                && settings["enabledPlugins"][id] != false
+            {
+                add(id);
+            }
+        }
+    }
+    ids
+}
+
+fn bundled(dirs: &Locations, command: &str, registration: Option<&str>) -> bool {
+    if command == "agy" {
+        return registration == Some(bundle::NAME)
+            && bundle::matches_payload(&dirs.gemini.join("config").join(bundle::SOURCE));
+    }
+    let name = bundle::market();
+    if registration != Some(format!("{}@{name}", bundle::NAME).as_str()) {
+        return false;
+    }
+    let root = bundle::location(dirs);
+    if !bundle::matches_files(&root, &bundle::catalog()) {
+        return false;
+    }
+    if command == "claude" {
+        return claude_marketplace(dirs, &name).is_some_and(|v| {
+            v["source"]["source"] == "directory"
+                && bundle::is_location(v["installLocation"].as_str(), &root)
+        });
+    }
+    let Ok(text) = fs::read_to_string(dirs.codex.join("config.toml")) else {
+        return false;
+    };
+    let Ok(config) = text.parse::<toml_edit::DocumentMut>() else {
+        return false;
+    };
+    let Some(source) = config.get("marketplaces").and_then(|item| item.get(&name)) else {
+        return false;
+    };
+    source.get("source_type").and_then(|v| v.as_str()) == Some("local")
+        && bundle::is_location(source.get("source").and_then(|v| v.as_str()), &root)
+        && bundle::matches_payload(
+            &dirs
+                .codex
+                .join("plugins/cache")
+                .join(name)
+                .join(bundle::NAME)
+                .join(bundle::MAIL_VERSION),
+        )
 }
 
 pub(super) fn inventory(locations: &Locations) -> Vec<Plugin> {
@@ -117,23 +204,27 @@ pub(super) fn inventory(locations: &Locations) -> Vec<Plugin> {
     ]
     .into_iter()
     .map(|(command, manifest)| {
-        let legacy = registered(locations, command, ID);
-        let current = if command == "agy" {
-            locations.gemini.join("config").join(FOLDER).is_dir()
-        } else {
-            registered(locations, command, ORG_ID)
-        };
-        let market = if legacy { "vvorkflow" } else { "vulpes" };
-        let version = (current || legacy)
-            .then(|| installed_version(locations, command, manifest, market))
-            .flatten()
+        let ids = registrations(locations, command);
+        let registration = ids.first().cloned();
+        let installed = registration.is_some();
+        let version = registration
+            .as_deref()
+            .and_then(|id| installed_version(locations, command, manifest, id))
             .map(|v| v.to_string());
+        let conflict = ids.len() > 1;
         Plugin {
             command,
-            installed: current || legacy,
+            installed,
+            legacy: registration
+                .as_deref()
+                .is_some_and(|id| id == OLD || id.starts_with("vvorkflow-mail@")),
+            conflict,
+            bundled: !conflict
+                && version.as_deref() == Some(bundle::MAIL_VERSION)
+                && bundled(locations, command, registration.as_deref()),
             version,
-            legacy,
-            conflict: current && legacy,
+            reference: bundle::MAIL_VERSION,
+            registration,
         }
     })
     .collect()
@@ -183,7 +274,7 @@ enabled=true"#
         let plugins = inventory(&dirs);
         for p in &plugins[..2] {
             assert!(p.installed);
-            assert!(!p.legacy);
+            assert!(p.legacy);
         }
         assert_eq!(plugins[1].version.as_deref(), Some("1.0.0"));
         fs::write(

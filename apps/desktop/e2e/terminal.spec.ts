@@ -498,12 +498,54 @@ for (const [platform, modifier] of [
       .toEqual(['https://vitest.dev/'])
   })
 
-test('the terminal draws the output before a size change of its session at the size before it', async ({
-  page,
-}) => {
-  await page.goto(
-    '/iframe.html?id=screens-workbench--terminal-sizes&viewMode=story&globals=a11y.manual:!true',
-  )
+for (const fontLoads of [false, true])
+  test(`the terminal draws the output before a size change of its session at the size before it${fontLoads ? ', also when its font still loads' : ''}`, async ({
+    page,
+  }) => {
+    // The font starts to load before the terminal mounts, and arrives after
+    // the terminal could open. WebKit's document.fonts.check() counts such a
+    // font, with font-display: swap, as loaded.
+    let mounted = () => {}
+    if (fontLoads) {
+      const terminalMounted = new Promise<void>((resolve) => {
+        mounted = resolve
+      })
+      await page.route(
+        /geist-mono-latin-wght-normal-[^/]*\.woff2$/,
+        async (route) => {
+          const response = await route.fetch()
+          const body = await response.body()
+          await terminalMounted
+          await route.fulfill({ response, body })
+        },
+      )
+      await page.addInitScript(() => {
+        document.addEventListener('DOMContentLoaded', () => {
+          void document.fonts.load('13px "Geist Mono Variable"')
+        })
+      })
+    }
+    // The load event of the page waits for the font.
+    await page.goto(
+      '/iframe.html?id=screens-workbench--terminal-sizes&viewMode=story&globals=a11y.manual:!true',
+      { waitUntil: 'domcontentloaded' },
+    )
+    if (fontLoads) {
+      // The terminal subscribes to its session and asks for its font when it
+      // mounts. Without the font, it would open by the next frame.
+      await page.waitForFunction(() => window.terminalOutput !== undefined)
+      await page.evaluate(
+        () =>
+          new Promise((resolve) =>
+            requestAnimationFrame(() => requestAnimationFrame(resolve)),
+          ),
+      )
+      mounted()
+    }
+    await expectSizeChange(page)
+  })
+
+async function expectSizeChange(page: Page) {
   const rows = page
     .locator('.xterm-accessibility-tree')
     .filter({ visible: true })
@@ -524,7 +566,7 @@ test('the terminal draws the output before a size change of its session at the s
   const pixels = requests.at(-1)![2]!
   expect(Math.abs(pixels.width - actual.width)).toBeLessThanOrEqual(1)
   expect(Math.abs(pixels.height - actual.height)).toBeLessThanOrEqual(1)
-})
+}
 
 test('WebGL can return the live terminal to DOM rendering after context loss', async ({
   page,

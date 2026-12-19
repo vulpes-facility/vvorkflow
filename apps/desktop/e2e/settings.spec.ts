@@ -440,3 +440,90 @@ test('peer connections start off, grant only selected permissions and can be rev
   ).toBeFocused()
   await expect(connections.getByText('100.64.0.8')).toHaveCount(0)
 })
+
+test('a closing category picker cannot take keystrokes from the new hotkey field', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 320, height: 640 })
+  await page.goto(story('settings-hotkeys-reflow-320'))
+  await page.getByRole('button', { name: 'Settings', exact: true }).click()
+  await page.getByRole('button', { name: /Settings category/ }).click()
+  // Hold the exit animation. Move focus in the same turn as the choice,
+  // before the popup's queued focus restoration runs on the next frame.
+  await page.addStyleTag({
+    content:
+      '[data-slot="dialog-content"][data-closed] {animation-play-state:paused!important}',
+  })
+  await page.evaluate(() => {
+    const observer = new MutationObserver(() => {
+      const input = document.querySelector<HTMLInputElement>(
+        '[aria-label="Hotkey for Change language mode"]',
+      )
+      if (!input) return
+      observer.disconnect()
+      queueMicrotask(() => input.focus())
+    })
+    observer.observe(document.body, { childList: true, subtree: true })
+  })
+  await page.getByRole('option', { name: 'Hotkeys' }).click()
+  await page.evaluate(
+    () =>
+      new Promise<void>((resolve) =>
+        requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+      ),
+  )
+  await expect(
+    page.locator('[data-slot="dialog-content"][data-closed]'),
+  ).toHaveCount(1)
+  await page.keyboard.press('Control+Alt+Shift+k')
+  const input = page.getByRole('textbox', {
+    name: 'Hotkey for Change language mode',
+  })
+  await expect(input).toHaveValue('Ctrl+Alt+Shift+K')
+  await page.evaluate(() =>
+    document
+      .querySelector('[data-slot=dialog-content][data-closed]')
+      ?.getAnimations()
+      .forEach((animation) => animation.finish()),
+  )
+  await expect(page.locator('[data-slot="dialog-content"]')).toHaveCount(0)
+  await expect(input).toBeFocused()
+})
+
+for (const kind of ['dialog', 'palette', 'menu bar', 'context menu']) {
+  test(
+    'the closing ' + kind + ' releases keyboard input to Settings',
+    async ({ page }) => {
+      await page.goto(story('settings-hotkeys-reflow-320'))
+      await page.getByRole('button', { name: 'Settings', exact: true }).click()
+      const next = page.getByLabel('Search settings')
+      await expect(next).toBeVisible()
+      await page.addStyleTag({
+        content:
+          '[data-focus-owner][data-closed] {animation-play-state:paused!important}',
+      })
+      if (kind === 'dialog') await page.keyboard.press('Control+n')
+      else if (kind === 'palette') await page.keyboard.press('F1')
+      else if (kind === 'menu bar')
+        await page
+          .getByRole('menubar')
+          .getByRole('menuitem', { name: 'File' })
+          .click()
+      else await next.click({ button: 'right' })
+      const popup = page.locator('[data-focus-owner]')
+      await expect(popup).toHaveAttribute('data-open', '')
+      await page.keyboard.press('Escape')
+      await expect(popup).toHaveAttribute('data-closed', '')
+      await next.focus()
+      // A delayed focus request must have no effect while the exit animation runs.
+      await popup.evaluate((el: HTMLElement) => el.focus())
+      await page.keyboard.type('theme')
+      await expect(next).toHaveValue('theme')
+      await popup.evaluate((el) =>
+        el.getAnimations().forEach((animation) => animation.finish()),
+      )
+      await expect(popup).toHaveCount(0)
+      await expect(next).toBeFocused()
+    },
+  )
+}
