@@ -17,7 +17,9 @@
 //! - a saved cursor on a line that left the screen bytes comes back on the
 //!   first line;
 //! - the title is cut to 1,024 bytes;
-//! - with one row, the empty end of a line that wraps comes back as spaces.
+//! - with one row, the empty end of a line that wraps comes back as spaces;
+//! - a REP prints at most as many characters as the terminal has columns, as
+//!   the terminal of the web UI does.
 
 mod buffer;
 mod charsets;

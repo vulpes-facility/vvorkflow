@@ -155,7 +155,11 @@ An existing shell keeps its host until the session ends.
    links (OSC 8) and images are not kept, but the text of a link keeps the dashed underline that xterm.js shows;\
    the colors that OSC 4, 10, 11, and 12 set are not kept;\
    a saved cursor on a line that left the screen bytes comes back on the first line;\
-   with one row, the empty end of a line that wraps comes back as spaces.
+   with one row, the empty end of a line that wraps comes back as spaces.\
+   A REP (`CSI Ps b`) prints at most as many characters as the terminal has columns, in the engine and in the terminal of the web UI (`REPEAT_LINES` in `crates/vvorkflow-engine/src/terminal/emulator.rs` and in `apps/desktop/src/shared/ui/terminal-repeat.ts`).\
+   A program repeats a character in one line, so its output does not change.\
+   Without the limit, one REP in the engine could print 2.6 million cells under the lock of the session, and xterm.js copies all the characters into one array before it prints them, so that a count of 2,147,483,647 blocks the window for about a minute.\
+   For a larger count, xterm.js without the limit prints more lines, and moves more lines into the scrollback.
 6. For each block of output, the engine selects one attached client to answer the queries of the program.\
    The client uses its terminal for the answers, for example the cursor position, device attributes and colors.\
    The engine selects the first queue that can receive the block, with priority for a client that cannot read passive output.\
@@ -193,6 +197,9 @@ An existing shell keeps its host until the session ends.
    The terminal changes this role in the output queue so that a later block cannot change the handling of an earlier one.
 4. Each attached client has an output queue for each session, with a limit of 1 MiB for its output frames.\
    The thread that reads the pseudo-terminal never waits for a client.\
+   It reads each read into the state in parts of at most 64 bytes, each in one hold of the lock of the session, and each other thread that waits for the lock gets it before the next part.\
+   So the writer of a connection and the requests of the session wait for at most one part: about 20 ms on a current desktop computer for the output that makes the most work for its size, such as RIS, ED, or REP.\
+   The parts of one read go to a client as one output frame, unless the writer of the connection takes the frame before the last part.\
    When a queue is full, the engine discards it, and asks for a screen for that client, as an attach does; the frames that the writer of the connection already took stay in their order.\
    A screen frame does not count for the limit.
 5. `session.write` sends input to the program.\
