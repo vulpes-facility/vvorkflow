@@ -137,8 +137,9 @@ The shell follows value 5 of the [core values](../core-values.md).
    It shows first the notice that can lose edits, then the result of the last action, and then the state of the workspace and the terminals.\
    The notice takes only the free space after the start items, on their row, so it never adds a row to the status bar.\
    With too little space, it covers the items before it on that row, so that its icon and its actions stay whole.\
+   Each covered item hides whole and keeps its place, so that no label shows cut, until the notice goes.\
    The text stays on one line and ends with an ellipsis when it is cut.\
-   The text is a button with the full message in a tooltip on hover and on keyboard focus.\
+   The icon and the text are one button, with the full message as its name and in a tooltip on hover and on keyboard focus, also when only the icon has room.\
    **Retry** and **Dismiss** are icon buttons of 24 by 24 CSS pixels with a name and a tooltip.\
    An error is in an alert, and information is in a status (WCAG 2.2 SC 4.1.3).\
    These live regions stay in the page without a notice, so that a screen reader reads each new notice.\

@@ -406,6 +406,43 @@ test('in a narrow window a notice cuts its text, keeps its actions whole and nev
   await readFullText(page)
 })
 
+test('in a narrow window a notice hides the items that it covers, whole, and its icon shows all of its text', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 320, height: 256 })
+  await page.goto(story('notice'))
+  const message = notice(page).getByRole('alert')
+  await expect(message).toHaveText(/^Cannot read/)
+  const full = (await message.textContent())!
+  const text = notice(page).getByRole('button', { name: full })
+  // The text has no room: the icon is the visible part of the same button.
+  expect(
+    await text
+      .locator('span')
+      .evaluate((span) => span.clientWidth < span.scrollWidth),
+  ).toBe(true)
+  const covered = await page.evaluate(() => {
+    const notice = document
+      .querySelector('[data-slot="status-notice"] > div')!
+      .getBoundingClientRect()
+    const items = document.querySelectorAll(
+      '[data-region="status-bar"] > div > :is(button, span)',
+    )
+    return [...items].map((item) => {
+      const box = item.getBoundingClientRect()
+      return {
+        label: item.textContent,
+        under: box.right > notice.left + 0.5 && box.left < notice.right - 0.5,
+        hidden: getComputedStyle(item).visibility === 'hidden',
+      }
+    })
+  })
+  expect(covered.some((item) => item.under)).toBe(true)
+  for (const item of covered) expect(item.hidden, item.label!).toBe(item.under)
+  await text.locator('svg').hover()
+  await expect(page.locator('[data-slot="tooltip-content"]')).toHaveText(full)
+})
+
 test('a problem with the workspace file shows in the status bar and leaves the editor area where it was', async ({
   page,
 }) => {

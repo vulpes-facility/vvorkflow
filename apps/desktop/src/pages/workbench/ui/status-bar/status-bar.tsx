@@ -5,6 +5,7 @@ import {
   X,
   type LucideIcon,
 } from 'lucide-react'
+import { useLayoutEffect, useRef } from 'react'
 import { cn } from '@/shared/lib'
 import {
   IconButton,
@@ -50,8 +51,22 @@ interface StatusBarProps {
  * free space of the bar (docs/conventions/design.md, "Notices").
  */
 export function StatusBar({ start = [], end = [], notice }: StatusBarProps) {
+  const bar = useRef<HTMLElement>(null)
+  // A notice with too little room covers the items before it: hide each of
+  // them whole after each change of the items, the notice or the width.
+  useLayoutEffect(() => {
+    const footer = bar.current
+    if (!footer) return
+    const observer = new ResizeObserver(() => hideCovered(footer))
+    observer.observe(footer)
+    return () => observer.disconnect()
+  }, [])
+  useLayoutEffect(() => {
+    if (bar.current) hideCovered(bar.current)
+  })
   return (
     <footer
+      ref={bar}
       aria-label="Status"
       data-region="status-bar"
       // The top hairline is drawn over the items, so that they keep the full 24 px height.
@@ -87,6 +102,7 @@ function renderItem(item: StatusItem) {
     return (
       <button
         key={item.id}
+        data-status-item
         type="button"
         title={item.description}
         onClick={item.onClick}
@@ -100,17 +116,43 @@ function renderItem(item: StatusItem) {
     )
   }
   return (
-    <span key={item.id} title={item.description} className={className}>
+    <span
+      key={item.id}
+      data-status-item
+      title={item.description}
+      className={className}
+    >
       {content}
     </span>
   )
 }
 
 /**
+ * Hides each item under the notice whole, so that no label shows cut. The
+ * hidden items keep their place, so the layout stays, and they leave the
+ * focus order and the accessibility tree until the notice goes.
+ */
+function hideCovered(footer: HTMLElement) {
+  const notice = footer.querySelector('[data-notice]')?.getBoundingClientRect()
+  for (const item of footer.querySelectorAll<HTMLElement>(
+    '[data-status-item]',
+  )) {
+    const box = item.getBoundingClientRect()
+    const covered =
+      !!notice &&
+      box.right > notice.left + 0.5 &&
+      box.left < notice.right - 0.5 &&
+      box.bottom > notice.top + 0.5 &&
+      box.top < notice.bottom - 0.5
+    item.style.visibility = covered ? 'hidden' : ''
+  }
+}
+
+/**
  * The free space after the last item of the start, on its row. Its size
  * never counts in the layout of the bar, so a notice never adds a row. With
  * too little space, the notice covers the items before it on its row, so
- * that its actions stay whole. The live regions stay in the page, so that a
+ * that its icon and actions stay whole, and those items hide. The live regions stay in the page, so that a
  * screen reader reads each new notice.
  */
 function NoticeSlot({ notice }: { notice?: StatusNotice }) {
@@ -131,12 +173,13 @@ function NoticeSlot({ notice }: { notice?: StatusNotice }) {
       </p>
       {notice && (
         <div
+          data-notice
           className={cn(
             'relative flex h-statusbar w-full shrink-0 items-center bg-chrome',
             ['min-w-6', 'min-w-12', 'min-w-18'][actions],
           )}
         >
-          {/* The text is cut to the space; the tooltip shows all of it on hover and on keyboard focus. */}
+          {/* The icon and the text are one button, also when the text has no room: its name and its tooltip, on hover and on keyboard focus, have all of the text. */}
           <Tooltip>
             <TooltipTrigger
               render={
