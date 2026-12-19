@@ -49,10 +49,12 @@ fn pager_status(reply: &Value) -> PagerHooks {
             return Incomplete;
         }
         seen[i] = true;
+        // Codex reports "modified" when a hook changed after its approval.
+        // `/hooks` asks for a new approval in that case too.
         match (hook["enabled"].as_bool(), hook["trustStatus"].as_str()) {
             (Some(false), _) => return Disabled,
             (Some(true), Some("trusted")) => (),
-            (Some(true), Some("untrusted")) => status = Unapproved,
+            (Some(true), Some("untrusted" | "modified")) => status = Unapproved,
             _ => return Unavailable,
         }
     }
@@ -201,6 +203,7 @@ mod tests {
         assert_eq!(pager_status(&reply), Approved);
         for (field, value, expected) in [
             ("trustStatus", json!("untrusted"), Unapproved),
+            ("trustStatus", json!("modified"), Unapproved),
             ("trustStatus", Value::Null, Unavailable),
             ("enabled", json!(false), Disabled),
             ("eventName", json!("sessionEnd"), Incomplete),
