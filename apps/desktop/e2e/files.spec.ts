@@ -1,5 +1,6 @@
 import AxeBuilder from '@axe-core/playwright'
 import { expect, test, type Page } from '@playwright/test'
+import { tabToControl } from './keyboard.js'
 
 // A text file of the Explorer in a tab of the editor area: the edits, the
 // saves, the conflicts, and the close with unsaved edits
@@ -895,7 +896,7 @@ test('a change on the disk shows in the status bar for its tab, waits on the tab
 
   // The keyboard takes the disk text, as one step of the undo history.
   await notice(page).getByRole('button', { name: changedOnDisk }).focus()
-  await page.keyboard.press('Tab')
+  await tabToControl(page)
   await expect(use).toBeFocused()
   await page.keyboard.press('Enter')
   await expect(editor).toHaveText('Newer.')
