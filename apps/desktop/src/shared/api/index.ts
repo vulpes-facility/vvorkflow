@@ -9,6 +9,7 @@ export {
   currentWindowControls,
   isTauri,
   readTerminalSelection,
+  setWindowTitle,
   type WindowControls,
 } from './window'
 export {

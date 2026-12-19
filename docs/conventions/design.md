@@ -89,7 +89,9 @@ The shell follows value 5 of the [core values](../core-values.md).
    The view title of the side bar is in the row below the strip, at the height of the editor tabs.
 2. On macOS the window has an overlay title bar, and the system window buttons are in the top-left corner.\
    On Windows and Linux the window has no decorations, and the title bar holds the window buttons of the platform.\
-   When the menus and the window buttons share a narrow title bar, hide the project and branch to keep the buttons in view.\
+   The title bar shows the name of the workspace of the window, and the branch when the workspace has one project.\
+   The title of the native window is the name of the workspace and `vvorkflow`, such as `atlas - vvorkflow`, or `vvorkflow` with no workspace, so that the taskbar and the window switcher tell the windows apart.\
+   When the menus and the window buttons share a narrow title bar, hide the workspace and branch to keep the buttons in view.\
    `src-tauri/tauri.macos.conf.json` repeats the whole window object of `tauri.conf.json`, because Tauri merges the platform file as a JSON Merge Patch, which replaces an array and does not merge it.
 3. The title bar and the top strip of the activity bar and the side bar drag the window (`data-tauri-drag-region`).
 4. When the side bar is closed on macOS, the window buttons reach into the title bar, so the title bar content starts after them.

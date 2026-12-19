@@ -39,6 +39,7 @@ The desktop app has its design tokens, its window shell, the Welcome tab, the te
 - `apps/desktop/src-tauri/gen/android/` - The Android Gradle project, activity and network permission request.
 - `apps/desktop/e2e-app/android.test.ts` - The debug WebView check with a disposable PC engine.
 - `apps/desktop/src-tauri/src/workbenches.rs` - Native workspace windows, routers and workspace claims.
+- `apps/desktop/src-tauri/src/instance.rs` - One app process for each settings folder, which opens the window of a later start.
 - `apps/desktop/src-tauri/src/drafts.rs` - Local backups of remote workspaces by device and workspace key.
 - `apps/desktop/scripts/build-server.mjs` - Builds the engine process `vvorkflow-server` before `tauri dev` and `tauri build`, and copies it as the sidecar of the bundle.
 - `apps/desktop/src/app/styles/tokens.css` - The design tokens, the only source of design values, for the light and the dark theme.

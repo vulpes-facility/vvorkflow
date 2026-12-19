@@ -40,6 +40,17 @@ export function isTauri(): boolean {
 }
 
 /**
+ * Sets the title of the current window, which the taskbar and the window
+ * switcher of the system show. Outside Tauri, it does nothing.
+ */
+export function setWindowTitle(title: string): void {
+  if (isTauri())
+    void getCurrentWindow()
+      .setTitle(title)
+      .catch(() => {})
+}
+
+/**
  * Calls `listener` with the value of `read` now, and again after each resize
  * of `window`, until the returned function stops it.
  */
