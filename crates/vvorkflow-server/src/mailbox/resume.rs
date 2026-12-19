@@ -3,6 +3,8 @@
 use super::*;
 
 const LIMIT: usize = 64;
+/// Claude Code starts the next conversation right after a `/clear` end.
+const HANDOFF: Duration = Duration::from_secs(30);
 
 #[derive(Default)]
 pub(super) struct Saved {
@@ -18,13 +20,42 @@ struct Entry {
     workspace: String,
     agent: Agent,
     saved: Saved,
+    handoff: Option<Handoff>,
+}
+
+/// After `/clear` the harness starts a conversation with a new address in
+/// the same terminal. Offer it the saved mailbox once, for a short time.
+pub(super) struct Handoff {
+    terminals: Vec<String>,
+    verified: bool,
+    deadline: Instant,
+}
+
+impl Handoff {
+    pub(super) fn new(
+        origin: Option<&registration::Workspace>,
+        caller: Option<&str>,
+    ) -> Option<Self> {
+        let origin = origin?;
+        Some(Self {
+            terminals: origin.terminals().into_iter().map(str::to_owned).collect(),
+            // One terminal, and the processes of the end belong to it.
+            verified: origin.terminal().is_some_and(|t| caller == Some(t)),
+            deadline: Instant::now() + HANDOFF,
+        })
+    }
+}
+
+pub(super) enum Offer {
+    Taken(Saved),
+    Refused,
 }
 
 #[derive(Default)]
 pub(super) struct Resumes(VecDeque<Entry>);
 
 impl Resumes {
-    pub(super) fn keep(&mut self, member: Member) {
+    pub(super) fn keep(&mut self, member: Member, handoff: Option<Handoff>) {
         if member.rooms.is_empty() && member.remaining() == 0 {
             return;
         }
@@ -42,6 +73,7 @@ impl Resumes {
                 unavailable: member.unavailable,
                 changes: member.changes,
             },
+            handoff,
         });
     }
 
@@ -51,24 +83,63 @@ impl Resumes {
         })?;
         self.0.remove(index).map(|item| item.saved)
     }
+
+    // The first related start takes the offer, or ends it if a condition
+    // fails. A refused mailbox stays available to its own address.
+    pub(super) fn claim(
+        &mut self,
+        agent: Agent,
+        workspace: &str,
+        terminals: &[&str],
+        verified: Option<&str>,
+    ) -> Option<Offer> {
+        let index = self.0.iter().rposition(|item| {
+            item.agent == agent
+                && item.workspace == workspace
+                && item.handoff.as_ref().is_some_and(|offer| {
+                    offer
+                        .terminals
+                        .iter()
+                        .any(|t| terminals.contains(&t.as_str()))
+                })
+        })?;
+        let offer = self.0[index].handoff.take()?;
+        if offer.verified
+            && Instant::now() <= offer.deadline
+            && verified == offer.terminals.first().map(String::as_str)
+        {
+            return self.0.remove(index).map(|item| Offer::Taken(item.saved));
+        }
+        Some(Offer::Refused)
+    }
 }
 
 impl Mail {
     pub(super) fn restore(&self, members: &mut HashMap<Uuid, Member>, id: Uuid) {
         let member = &members[&id];
-        let Some(mut saved) =
-            self.resumes
-                .lock()
-                .unwrap()
-                .take(member.address, &member.workspace, member.agent)
-        else {
-            let member = members.get_mut(&id).unwrap();
-            if member.marker.as_mut().is_some_and(Marker::adopt) {
-                let warning = Uuid::new_v4();
-                member.unavailable = Some(warning);
-                member.notify(warning);
+        let mut resumes = self.resumes.lock().unwrap();
+        let mut found = resumes
+            .take(member.address, &member.workspace, member.agent)
+            .map(Offer::Taken);
+        let cleared = found.is_none() && member.origin.as_ref().is_some_and(|o| o.cleared());
+        if cleared && let Some(origin) = &member.origin {
+            found = resumes.claim(
+                member.agent,
+                &member.workspace,
+                &origin.terminals(),
+                origin.verified(),
+            );
+        }
+        drop(resumes);
+        let mut saved = match found {
+            Some(Offer::Taken(saved)) => saved,
+            refused => {
+                let member = members.get_mut(&id).unwrap();
+                if refused.is_some() || member.marker.as_mut().is_some_and(Marker::adopt) {
+                    member.warn_unavailable();
+                }
+                return;
             }
-            return;
         };
         // A visible room can have changed or been recreated in our absence.
         // A saved description must never overwrite the current one.
@@ -80,9 +151,19 @@ impl Mail {
         let member = members.get_mut(&id).unwrap();
         member.rooms = saved.rooms;
         member.pending = saved.pending;
-        member.marker = saved.marker;
         member.unavailable = saved.unavailable;
         member.changes = saved.changes;
+        if cleared {
+            // The letters now wait under a new address. Record them there
+            // before the marker of the previous address goes away.
+            let recorded = (member.pending.is_empty() && member.unavailable.is_none())
+                || member.protect_mail().is_ok();
+            if recorded && let Some(previous) = &mut saved.marker {
+                previous.clear();
+            }
+        } else {
+            member.marker = saved.marker;
+        }
         let wake = member
             .pending
             .iter()
@@ -174,11 +255,121 @@ impl Member {
         }
     }
 
+    fn warn_unavailable(&mut self) {
+        let warning = Uuid::new_v4();
+        self.unavailable = Some(warning);
+        self.notify(warning);
+    }
+
     pub(super) fn warning(&self) -> Option<Value> {
         self.unavailable.map(|id| json!({
             "id": id,
             "event": "mail.unavailable",
             "warning": "Previous unacknowledged mail is unavailable in this engine. Check room membership and ask the sender to resend."
         }))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use Agent::{Claude, Codex};
+
+    fn offer(terminals: &[&str], verified: bool, deadline: Instant) -> Resumes {
+        Resumes(VecDeque::from([Entry {
+            address: Uuid::new_v4(),
+            workspace: "alpha".into(),
+            agent: Claude,
+            saved: Saved::default(),
+            handoff: Some(Handoff {
+                terminals: terminals.iter().map(|t| (*t).to_owned()).collect(),
+                verified,
+                deadline,
+            }),
+        }]))
+    }
+
+    fn claim(
+        resumes: &mut Resumes,
+        agent: Agent,
+        workspace: &str,
+        verified: Option<&str>,
+    ) -> &'static str {
+        let terminals: Vec<_> = verified.into_iter().chain(["t1"]).collect();
+        match resumes.claim(agent, workspace, &terminals, verified) {
+            None => "none",
+            Some(Offer::Taken(_)) => "taken",
+            Some(Offer::Refused) => "refused",
+        }
+    }
+
+    // The offer works once. A refused mailbox stays for its own address.
+    fn check(case: &str, mut resumes: Resumes, start: (Agent, &str, Option<&str>), want: &str) {
+        let first = claim(&mut resumes, start.0, start.1, start.2);
+        let again = claim(&mut resumes, Claude, "alpha", Some("t1"));
+        println!(
+            "{case}: first={first} again={again} kept={}",
+            resumes.0.len()
+        );
+        assert_eq!(first, want, "{case}");
+        if first != "none" {
+            assert_eq!(again, "none", "{case}");
+            assert_eq!(resumes.0.len(), usize::from(first == "refused"), "{case}");
+        }
+    }
+
+    #[test]
+    fn a_clear_offer_goes_once_to_its_own_terminal_in_time() {
+        let open = Instant::now() + HANDOFF;
+        let late = Instant::now().checked_sub(Duration::from_secs(1)).unwrap();
+        let t1 = Some("t1");
+        check(
+            "same terminal",
+            offer(&["t1"], true, open),
+            (Claude, "alpha", t1),
+            "taken",
+        );
+        check(
+            "other terminal",
+            offer(&["t2"], true, open),
+            (Claude, "alpha", Some("t3")),
+            "none",
+        );
+        check(
+            "other harness",
+            offer(&["t1"], true, open),
+            (Codex, "alpha", t1),
+            "none",
+        );
+        check(
+            "other workspace",
+            offer(&["t1"], true, open),
+            (Claude, "beta", t1),
+            "none",
+        );
+        check(
+            "folder match",
+            offer(&["t1"], true, open),
+            (Claude, "alpha", None),
+            "refused",
+        );
+        check(
+            "unverified end",
+            offer(&["t1"], false, open),
+            (Claude, "alpha", t1),
+            "refused",
+        );
+        check(
+            "shared end",
+            offer(&["t1", "t2"], false, open),
+            (Claude, "alpha", t1),
+            "refused",
+        );
+        check(
+            "expired",
+            offer(&["t1"], true, late),
+            (Claude, "alpha", t1),
+            "refused",
+        );
     }
 }

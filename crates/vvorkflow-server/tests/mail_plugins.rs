@@ -1230,8 +1230,11 @@ if ($Event -eq 'whoami') {
     $command = 'agent whoami'
 } else {
     # The input writer of PowerShell 5.1 adds a byte order mark with a UTF-8
-    # console. Give the hook its event from a file.
-    $bytes = [Text.Encoding]::ASCII.GetBytes("{`"hook_event_name`":`"$Event`",`"session_id`":`"$Native`"}")
+    # console. Give the hook its event from a file. `SessionEnd:clear` also
+    # sets the start source and the end reason.
+    $name, $detail = $Event.Split(':')
+    $extra = if ($detail) { ",`"source`":`"$detail`",`"reason`":`"$detail`"" } else { '' }
+    $bytes = [Text.Encoding]::ASCII.GetBytes("{`"hook_event_name`":`"$name`",`"session_id`":`"$Native`"$extra}")
     [IO.File]::WriteAllBytes((Join-Path (Get-Location).Path "$Out.json"), $bytes)
     $command = "agent hook $Agent <$Out.json"
 }
@@ -1271,7 +1274,12 @@ fn detached_hook_fixture() {
         ]);
         shell
     } else {
-        let input = json!({"hook_event_name":event,"session_id":native});
+        let (name, detail) = event.split_once(':').unwrap_or((event, ""));
+        let mut input = json!({"hook_event_name":name,"session_id":native});
+        if !detail.is_empty() {
+            input["source"] = json!(detail);
+            input["reason"] = json!(detail);
+        }
         let mut file = tempfile::tempfile().unwrap();
         write!(file, "{input}").unwrap();
         file.rewind().unwrap();
@@ -1440,6 +1448,61 @@ async fn detached_hooks_find_only_the_terminal_of_a_claude_harness() {
     let mut gone = t.agents();
     gone.env(claude, &x);
     assert!(!gone.arg("whoami").output().unwrap().status.success());
+    // `/clear` starts a conversation with a new ID in the same terminal. Only
+    // that start receives the rooms and pending mail, and only once.
+    let old = start(&a, "claude", 0).await;
+    let old_id = whoami(claude, &old)["id"].as_str().unwrap().to_owned();
+    t.room(claude, &old, &["join", "clear-room"]);
+    execute(t.agent(&y), &["dm", "send", &old_id, "carry me"], None);
+    let (code, text) = run(&a, "claude", &old, 0, "SessionEnd:clear").await;
+    assert_eq!(code, 0, "{text}");
+    let elsewhere = Uuid::new_v4().to_string();
+    let new = Uuid::new_v4().to_string();
+    let again = Uuid::new_v4().to_string();
+    for (session, native) in [(&b, &elsewhere), (&a, &new), (&a, &again)] {
+        let (code, text) = run(session, "claude", native, 0, "SessionStart:clear").await;
+        assert_eq!(code, 0, "{text}");
+    }
+    let rooms = |native: &str| t.room(claude, native, &["list"])["joined"].clone();
+    let inbox = |native: &str| execute(t.agent(native), &["inbox"], None);
+    let stale = t.agent(&y).args(["dm", "send", &old_id, "lost"]).output();
+    let new_id = whoami(claude, &new)["id"].clone();
+    let received = inbox(&new);
+    let old_send_failed = !stale.unwrap().status.success();
+    println!(
+        "new_id_differs={} new_rooms={} new_inbox={} elsewhere={}/{} again={}/{} old_id_send_failed={old_send_failed}",
+        new_id != old_id.as_str(),
+        rooms(&new),
+        received[0]["body"],
+        rooms(&elsewhere),
+        inbox(&elsewhere),
+        rooms(&again),
+        inbox(&again),
+    );
+    assert_ne!(new_id, old_id.as_str());
+    assert_eq!(rooms(&new), json!(["clear-room"]));
+    assert_eq!(received[0]["body"], "carry me");
+    for other in [&elsewhere, &again] {
+        assert_eq!((rooms(other), inbox(other)), (json!([]), json!([])));
+    }
+    assert!(old_send_failed);
+    // An end that its processes cannot place in the terminal moves nothing.
+    // The next clear start there gets only the warning.
+    let unplaced = start(&a, "claude", 0).await;
+    t.room(claude, &unplaced, &["join", "clear-room"]);
+    let end = json!({"hook_event_name":"SessionEnd","session_id":unplaced,"reason":"clear"});
+    execute(t.agents(), &["hook", "claude"], Some(end));
+    let warned = Uuid::new_v4().to_string();
+    let (code, text) = run(&a, "claude", &warned, 0, "SessionStart:clear").await;
+    assert_eq!(code, 0, "{text}");
+    let warning = inbox(&warned);
+    println!(
+        "unplaced_end rooms={} inbox={}",
+        rooms(&warned),
+        warning[0]["event"]
+    );
+    assert_eq!(rooms(&warned), json!([]));
+    assert_eq!(warning[0]["event"], "mail.unavailable");
     #[cfg(windows)]
     {
         // Only the shell's own child can identify the terminal.

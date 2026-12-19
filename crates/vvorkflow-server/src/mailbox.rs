@@ -111,6 +111,9 @@ enum Command {
     Inbox,
     Ack(String),
     Listen,
+    /// End the run after `/clear` and offer its mailbox to the next
+    /// conversation in the same terminal.
+    Clear,
 }
 
 #[derive(Clone, Serialize, Deserialize, PartialEq)]
@@ -413,8 +416,12 @@ impl Mail {
     }
 
     fn unregister(&self, members: &mut HashMap<Uuid, Member>, id: Uuid) {
+        self.end(members, id, None);
+    }
+
+    fn end(&self, members: &mut HashMap<Uuid, Member>, id: Uuid, offer: Option<resume::Handoff>) {
         if let Some(member) = members.remove(&id) {
-            self.resumes.lock().unwrap().keep(member);
+            self.resumes.lock().unwrap().keep(member, offer);
             self.refresh_subscriptions(members, None);
             self.peers.changed();
             self.activity.changed();
@@ -434,7 +441,7 @@ impl Mail {
             .iter_mut()
             .find(|(_, m)| m.agent == agent && m.binding == (key, native))
         else {
-            if command.is_none() {
+            if matches!(command, None | Some(Command::Clear)) {
                 return Ok(Answer::Once(Value::Null));
             }
             return Err("No registered run for this conversation.");
@@ -570,6 +577,11 @@ impl Mail {
                 result
             }
             Command::Listen => return Ok(Answer::Listen(member.signal.subscribe())),
+            Command::Clear => {
+                let offer = resume::Handoff::new(member.origin.as_ref(), caller);
+                self.end(&mut members, id, offer);
+                return Ok(Answer::Once(Value::Null));
+            }
             Command::Send { target, key, body } => {
                 rooms::check_message(&key, &body)?;
                 if member.broadcasts.contains_key(&key) {
