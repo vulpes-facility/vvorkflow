@@ -281,10 +281,10 @@ mod tests {
                 .unwrap()
         };
         #[cfg(unix)]
-        let _held = {
+        {
             use std::os::unix::fs::PermissionsExt;
             std::fs::set_permissions(temp.path(), std::fs::Permissions::from_mode(0o500)).unwrap();
-        };
+        }
         let failure = Drafts::new(temp.path().to_owned(), "a".into())
             .forget::<(), _>(|| async { panic!("the device went before its backups") })
             .await
