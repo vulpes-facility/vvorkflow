@@ -1,6 +1,6 @@
 //! Membership belongs to a live run. Direct peers exchange only their own runs.
 use super::*;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use vvorkflow_protocol::MailRoom;
 
 const MAX_ROOMS: usize = 16;
@@ -88,21 +88,33 @@ impl Mail {
             return;
         }
         let current = self.room_members(members);
+        let local: HashSet<Uuid> = members.values().map(|m| m.address).collect();
+        let mut visible = local.clone();
+        self.peers.each_membership(|_, address, _| {
+            visible.insert(address);
+        });
         for (&id, member) in members {
             // Remember only public IDs observed while this run belonged
             // to the room. No subscription is required for send warnings.
+            // A visible run outside the room has left it. A local run never
+            // loses its link, so its absence is a leave or an exit.
             let known = &mut member.subscriptions.known;
             known.retain(|name, _| member.rooms.contains_key(name));
             for name in member.rooms.keys() {
+                let active = current.get(name).map(|(_, ids)| ids);
                 let prior = known.entry(name.clone()).or_default();
-                if let Some((_, active)) = current.get(name) {
-                    for address in active {
-                        if prior.len() >= MAX_SENT {
-                            break;
-                        }
-                        if *address != member.address {
-                            prior.insert(*address);
-                        }
+                prior.retain(|address, remote| {
+                    active.is_some_and(|ids| ids.contains(address))
+                        || (*remote && !visible.contains(address))
+                });
+                for address in active.into_iter().flatten() {
+                    if prior.len() >= MAX_SENT {
+                        break;
+                    }
+                    if *address != member.address {
+                        prior
+                            .entry(*address)
+                            .or_insert_with(|| !local.contains(address));
                     }
                 }
             }
@@ -241,7 +253,7 @@ impl Mail {
                 .known
                 .get(&room)
                 .into_iter()
-                .flat_map(|previous| previous.difference(&ids))
+                .flat_map(|previous| previous.keys().filter(|address| !ids.contains(address)))
                 .copied()
                 .collect::<Vec<_>>();
             if ids.is_empty() && absent.is_empty() {
