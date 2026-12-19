@@ -124,6 +124,24 @@ fn error(code: ErrorCode, message: String) -> EngineError {
     EngineError { code, message }
 }
 
+/// A new id of a remote engine, which no earlier engine had: the local
+/// backups of its workspaces, its token, and its approved worktrees are kept
+/// by this id (`docs/architecture/workspaces.md`, "Workspace backups"). An
+/// engine of an earlier version keeps its id.
+fn new_id() -> Result<String, EngineError> {
+    let mut bytes = [0u8; 16];
+    getrandom::fill(&mut bytes).map_err(|failure| {
+        error(
+            ErrorCode::FailedPrecondition,
+            format!("The app cannot make the id of the engine: {failure}."),
+        )
+    })?;
+    Ok(bytes.iter().fold(String::from("remote-"), |mut id, byte| {
+        id.push_str(&format!("{byte:02x}"));
+        id
+    }))
+}
+
 impl Engines {
     /// The engines of `file`. A file that is missing or that the app cannot
     /// read gives no remote engine, and the local engine.
@@ -216,11 +234,8 @@ impl Engines {
                 Credential::Loopback(Token::new(token).map_err(invalid)?),
             )
         };
+        let id = new_id()?;
         let mut list = self.lock();
-        let id = (1..)
-            .map(|number: u64| number.to_string())
-            .find(|id| list.engines.iter().all(|engine| &engine.id != id))
-            .unwrap_or_default();
         self.secrets.set(&id, &value).map_err(|message| {
             error(
                 ErrorCode::FailedPrecondition,
@@ -269,8 +284,8 @@ impl Engines {
         self.save(&next)?;
         *list = next;
         self.credentials.lock().unwrap().remove(id);
-        // A token that stays in the store is no risk, and the next engine
-        // with this id replaces it.
+        // A token that stays in the store is no risk: no later engine gets
+        // this id.
         let _ = self.secrets.delete(id);
         Ok(())
     }
@@ -507,7 +522,7 @@ mod tests {
         );
         local.remove(&host.id).unwrap();
         let replacement = local.add("Other", "localhost:7878", TOKEN).unwrap();
-        assert_eq!(replacement.id, host.id);
+        assert_ne!(replacement.id, host.id);
         assert_eq!(local.mail_targets()[0].0, "localhost:7878");
         local.clear_credentials();
         assert_eq!(local.mail_targets().len(), 1);
@@ -535,6 +550,31 @@ mod tests {
         assert_eq!(store.get(&id, Prompt::Never).unwrap(), TOKEN.to_lowercase());
         store.delete(&id).unwrap();
         assert!(store.get(&id, Prompt::Never).is_err());
+    }
+
+    #[test]
+    fn a_new_engine_never_takes_the_id_of_an_earlier_one() {
+        let folder = tempfile::tempdir().unwrap();
+        let file = folder.path().join("config").join("engines.json");
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        // An engine of an earlier version keeps its id, and so its backups.
+        std::fs::write(
+            &file,
+            r#"{"engines":[{"id":"1","name":"Old","address":"localhost:7878"}],"current":"1"}"#,
+        )
+        .unwrap();
+        let engines = Engines::load(file, Box::new(MemorySecrets::default()));
+        assert_eq!(engines.find("1").unwrap().name, "Old");
+        engines.select(None).unwrap();
+        engines.remove("1").unwrap();
+        let mut seen = vec!["1".to_owned()];
+        for name in ["First", "Second", "Third"] {
+            let engine = engines.add(name, "localhost:7879", TOKEN).unwrap();
+            assert!(!seen.contains(&engine.id), "{} came back", engine.id);
+            assert!(!engine.id.starts_with(super::PEER), "{}", engine.id);
+            engines.remove(&engine.id).unwrap();
+            seen.push(engine.id);
+        }
     }
 
     #[test]

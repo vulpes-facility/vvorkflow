@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test'
+import { tabToControl } from './keyboard.js'
 
 // The tabs of the workspaces: they come back with their workspace, the
 // window keeps drafts without writing files, and the Welcome tab and
@@ -292,7 +293,9 @@ const backup = (page: Page) =>
 async function openReadme(page: Page) {
   await page.clock.install()
   await page.reload()
-  await readme(page).click()
+  // The title, not the middle of the tab: with the clock stopped, a narrow
+  // tab can have its close icon in the middle.
+  await readme(page).getByText('README.md', { exact: true }).click()
   const editor = page.getByRole('textbox', { name: 'README.md' })
   await editor.click()
   await editor.press('ControlOrMeta+End')
@@ -301,7 +304,7 @@ async function openReadme(page: Page) {
 /** Moves to the text of the notice with the keyboard, which shows all of it. */
 async function readFullText(page: Page) {
   await notice(page).getByRole('button', { name: 'Retry' }).focus()
-  await page.keyboard.press('Shift+Tab')
+  await tabToControl(page, true)
   await expect(
     notice(page).getByRole('button', { name: refused }),
   ).toBeFocused()
@@ -367,7 +370,7 @@ test('a refused backup shows its notice in the status bar without moving the edi
   // The keyboard reaches the full text and the actions.
   const retry = notice(page).getByRole('button', { name: 'Retry' })
   await readFullText(page)
-  await page.keyboard.press('Tab')
+  await tabToControl(page)
   await expect(retry).toBeFocused()
   await page.evaluate(() => {
     window.refuseWorkspaceSave = undefined

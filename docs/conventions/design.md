@@ -45,6 +45,10 @@ The app MUST conform to WCAG 2.2 Level AA.
    Do not put an opacity modifier on a focus color, such as `ring-ring/50`.\
    When a change removes the focused element, hides it, or makes it inert, move the focus to a visible control, as `useFocusRescue` does for the side bar and its views.\
    When the user opens a new tab, its main control MUST receive keyboard focus inside the app.\
+   A primary pointer press on a tab of the editor area MUST give the focus to the same control in the same event, as in VS Code and Windows Terminal: the text input of a terminal or an editor, or the content area of a tab without a text input, such as the Welcome tab, a preview or a media file.\
+   The tab does not keep the focus ([Keyboard focus and the IME](../architecture/terminals.md#keyboard-focus-and-the-ime)).\
+   The keyboard navigation of the tabs, the tab menu, the middle button and a drag do not change.\
+   The Settings tab keeps the focus on the tab for now, because its main control is the theme choice, which takes the arrow keys.\
    A diff gives focus to the changed text.\
    A slow read MUST NOT take focus back after the user moves it.\
    Workspace restoration and session list updates MUST NOT request focus or activate the window.\
@@ -72,6 +76,8 @@ The app MUST conform to WCAG 2.2 Level AA.
    The Welcome tab lays out by the width of the editor area, and the status bar items wrap to more rows.\
    The editor content and the terminal are two-dimensional content, which the criterion leaves out.
 9. Respect `prefers-reduced-motion`.\
+   A dialog, popover, menu or command palette MUST release keyboard input as soon as it starts to close.\
+   During the exit animation it MUST NOT take focus from another control.\
    Only menus, popovers, and the command palette move, for 120 to 160 ms.
 10. `pnpm screens` checks each screen story with axe-core, for the rules of WCAG 2.0, 2.1, and 2.2 at Level A and AA.\
     It also measures each pointer target, and finds horizontal scroll in the page and in each scroll area.\
@@ -149,6 +155,29 @@ The shell follows value 5 of the [core values](../core-values.md).
    The colors are the tokens of the status bar, with `--destructive` for an error.\
    The owner asked for this rule on 2026-12-19, after a backup notice pushed the editor down.
 
+## Editor tabs
+
+These rules apply to each kind of tab in each group of the editor area: a file, a diff, a review, a preview, a terminal, a browser page, Settings and Welcome.
+
+1. A tab is as wide as its title, up to `--vv-tab-max-w` (200 CSS pixels), and never wider than its group.\
+   The icon, the unsaved mark and the close icon keep their size.
+2. A longer title ends with an ellipsis on one line.\
+   The suffix of a file tab stays, and the file name ends with the ellipsis, as in `very-long-na… (changes)`.\
+   A suffix is `(changes)`, `(preview)`, `(read-only)` or the comparison of a review.\
+   A suffix that is longer than the tab, such as a commit range, leaves `--vv-tab-name-min-w` for the start of the name.
+3. The accessible name of a tab is its whole title.
+4. A hover, after the delay of the tooltips, and a keyboard focus of a tab show its tooltip: the whole title, and under it the path of a file or the address of a page.\
+   A terminal, Settings and Welcome show only the title.\
+   Two files with the same name are different in the paths of their tooltips.\
+   Escape closes the tooltip, and the pointer can move onto it (WCAG 2.2 SC 1.4.13).\
+   The close icon keeps its own tooltip, and the tab menu and a drag close the tooltip of the tab.\
+   A browser page hides while a tooltip is open, because a webview stays over the web UI ([Browser panel](../architecture/workbench.md#browser-panel)).
+5. A row with more tabs than it shows scrolls on one line.\
+   The selected tab of each group and the focused tab show in their row.\
+   The count of the hidden tabs keeps its width, so that a scroll does not change the width of the row.
+6. The focus ring and the accent line of the active tab follow the bounds of the tab.\
+   The keyboard navigation, the tab menu, the middle button, a drag and a press on a tab do not change (see item 3 of [Accessibility](#accessibility)).
+
 ## Settings
 
 1. The Settings tab opens on **Appearance** and shows one category at a time.\
@@ -180,18 +209,30 @@ For a detected default command, show the remaining percentage beside its period 
 Place a refresh button next to each report and keep the last figures visible during a refresh.\
 Group the expiry time, account scope, tokens and cost under the update time.\
 Label stale and unavailable data in text.\
-Place one shortcut to **Settings > Harnesses** beside the engine name.\
+Keep Agents read-only. Explain missing setup and link to **Settings > Plugins**.\
 For each harness, place **Path** above **Arguments** and align the input fields to the right of their labels.\
 Use a single-line input for each field.\
-Only **Start** in the Agents view runs the saved command.\
+Only **Start** in **Settings > Harnesses** runs the saved command.\
 Save and Reset apply only to that harness on the selected engine.\
 Cancel and Escape MUST discard edits without changing the saved command.\
 Project files shows the selected worktree path and each file path relative to it.\
 The picker changes only the worktree shown in this view.\
 Open **User instructions** in read-only editor tabs and keep them separate from **Project files**.\
-Expand each agent, its usage details and **Mail plugin** by default.\
+Expand each agent, its usage details and **Pager** by default.\
 Remember the last state of each section.\
-Under **Mail plugin**, show one **Install** or **Uninstall** button per agent next to its status.\
+Put **Pager** in **Settings > Plugins** on the local engine.\
+Show **Install** or **Uninstall** beside the version and **Use** with the IDE version when a switch is available.\
+Show a dot on **Settings** and an icon beside each agent that needs attention.\
+On hover and keyboard focus, show a summary on the dot and the agent, versions, session information and action on the icon.\
+For Pager in Codex, show the `/hooks` action until Codex confirms approval of all six hooks.\
+Explain any failure to read the approval state.\
+Clear both indicators when the issue is resolved.\
+Show the usage source and the last Claude Code report in **Plugins**.\
+The app MUST change the Claude Code status line only after consent in a Settings dialog in **Plugins**.\
+Use the same modal dialog as the other confirmations in Settings.\
+Show the file and command, support Escape and restore focus on cancel.\
+Removal MUST restore the previous state only when the entry is unchanged.\
+For an existing command, show the one line to add and leave the command unchanged.\
 Opening the view and refreshing paths MUST NOT start a terminal or change a plugin.
 
 ## Mail
@@ -290,6 +331,7 @@ An agent runs its real TUI in it (value 3).
    The status bar MUST NOT repeat this shortcut when the terminal has focus.
 5. The cursor does not blink (SC 2.2.2).
 6. The input of the terminal is invisible and takes the keys and the IME.\
+   A pointer press on a terminal tab gives the focus to this input in the same event (see item 3 of [Accessibility](#accessibility)).\
    Before the first focus and each time focus returns, place the input at the visible cursor.\
    Keep the current composition and scroll position when focus returns.\
    The screen capture leaves it out of the target size check, because the pointer target is the whole terminal.
@@ -300,6 +342,8 @@ An agent runs its real TUI in it (value 3).
    On a paste, send the current syllable once before the clipboard text.\
    If a new composition starts during a clipboard read, keep the edit until it ends. Send it after the paste.\
    In WebKit, a direct edit after a syllable can have no preceding key event. Send that edit with the syllable, also in screen reader mode.\
+   The IME can move the caret of the input back into the text that it holds. Take each syllable at the caret, not at the end of that text.\
+   In Chromium, the IME can end a syllable with a key and then insert the character of that key, such as a digit or a period, outside a composition. Send that character after the syllable, also in screen reader mode.\
    If the engine does not confirm a write, show an alert outside the output stream and pause input until the user selects **Resume input**.\
    Tab MUST reach this button while input is paused.
 8. A hyperlink that a program writes (OSC 8) opens in the browser on Command+click on macOS, as in iTerm2, and on Ctrl+click on Windows and Linux.\
@@ -407,10 +451,10 @@ The only loads that they allow are the URLs that the host gives (`resolveImage` 
 1. The preview uses `react-markdown` with `remark-gfm`: tables, task lists, strikethrough, autolinks, and footnotes.\
    The preview removes raw HTML (`skipHtml`), and MUST NOT use `rehype-raw`.
 2. A source or a target that has a scheme other than `http`, `https`, and (for a link) `mailto` is blocked, also when the scheme has a tab, capitals, a space, or percent escapes.\
-   A remote image has one canonical URL (`//host` gets `https`), and the preview loads exactly that URL.\
-   A form with two readings, such as `https:name.png` or a URL with a password, is blocked.\
+   A remote image or link has one canonical URL (`//host` gets `https`), and the preview loads or opens exactly that URL.\
+   A form with two readings, such as `https:name.png` or a URL with a password, is blocked, for a link as for an image.\
    A blocked link is plain text, and a blocked image is a placeholder.\
-   `classifyImageSource` and `classifyLinkTarget` decide this, and Vitest and `e2e/markdown-preview.spec.ts` test it.
+   One rule for links and images, `classifyAddress` under `classifyImageSource` and `classifyLinkTarget`, decides this, and Vitest and `e2e/markdown-preview.spec.ts` test it.
 3. A remote image makes no request until the user allows it.\
    Its place is a placeholder of one line with an icon and the host name.\
    One icon button at the top allows the images of the document, and only when the document has a remote image.

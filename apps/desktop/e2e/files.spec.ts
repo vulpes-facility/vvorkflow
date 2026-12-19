@@ -71,6 +71,56 @@ for (const action of ['click', 'dblclick', 'Enter'] as const) {
   })
 }
 
+// The browser turns the IME off for a key while the page reports a focus that
+// is not editable (terminal-composition.spec.ts). CDP queues the press and the
+// IME edits in order, as a busy renderer gets them.
+test('a press on a tab gives its content the focus, and the editor the IME edits that follow', async ({
+  page,
+  browserName,
+}) => {
+  test.skip(browserName !== 'chromium', 'CDP requires Chromium.')
+  const editor = await openScratch(page)
+  await page.keyboard.press('Control+Home')
+  // A tab without a text input gives the focus to its content area.
+  await page.getByRole('tab', { name: 'Welcome', exact: true }).click()
+  await expect(
+    page
+      .getByRole('tabpanel', { name: 'Welcome' })
+      .getByRole('region', { name: 'Welcome' }),
+  ).toBeFocused()
+  const client = await page.context().newCDPSession(page)
+  const box = (await tab(page).boundingBox())!
+  const mouse = (type: 'mousePressed' | 'mouseReleased') =>
+    client.send('Input.dispatchMouseEvent', {
+      type,
+      x: box.x + box.width / 2,
+      y: box.y + box.height / 2,
+      button: 'left',
+      clickCount: 1,
+    })
+  const compose = (text: string) =>
+    client.send('Input.imeSetComposition', {
+      text,
+      selectionStart: text.length,
+      selectionEnd: text.length,
+    })
+  const commit = (text: string) => client.send('Input.insertText', { text })
+  await Promise.all([
+    mouse('mousePressed'),
+    mouse('mouseReleased'),
+    compose('ㅎ'),
+    compose('하'),
+    compose('한'),
+    commit('한'),
+    compose('ㄱ'),
+    compose('그'),
+    compose('글'),
+    commit('글'),
+  ])
+  await expect(editor).toBeFocused()
+  await expect(editor).toContainText('한글# Job queue')
+})
+
 test('a right click on an open file returns focus to its Explorer row', async ({
   page,
 }) => {

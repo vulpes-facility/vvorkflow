@@ -14,6 +14,7 @@ import { MarkdownFile } from '../file/markdown-file'
 import { MediaFile } from '../file/media-file'
 import { PageProps } from '../page-props'
 import { Review } from '../source-control/review'
+import { useRefreshPager } from '../settings/use-plugin-notices'
 import { SettingsView } from '../settings/settings-view'
 import { TerminalView } from '../terminal/terminal-view'
 import { Welcome } from '../welcome/welcome'
@@ -243,6 +244,7 @@ export function SettingsPanel({ api }: IDockviewPanelProps) {
     )
     return () => subscription.dispose()
   }, [api])
+  useRefreshPager(visible && !!props?.agentHome)
   if (!props?.settings)
     throw new Error(
       'SettingsPanel renders only inside WorkbenchPage with settings',
@@ -253,6 +255,10 @@ export function SettingsPanel({ api }: IDockviewPanelProps) {
       source={props.settings}
       request={props.settingsRequest}
       harnesses={props.harnesses}
+      home={props.agentHome}
+      notices={props.pluginNotices}
+      usage={props.agentUsage}
+      startTerminal={props.workspace ? props.onNewTerminalWith : undefined}
       engines={visible ? props.engines : undefined}
       engineVersion={props.engineVersion}
       profiles={props.terminalProfiles}

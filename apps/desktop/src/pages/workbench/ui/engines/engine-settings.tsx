@@ -8,6 +8,7 @@ import {
   Trash2,
 } from 'lucide-react'
 import { useContext, useRef, useState } from 'react'
+import { draftWarning } from '@/shared/lib'
 import { Button, DialogDescription, IconButton } from '@/shared/ui'
 import { CloseGuardContext } from '../../model/close-guard'
 import { AccessSettings } from './access-settings'
@@ -87,6 +88,24 @@ export function EngineSettings({
     name: string
   }>()
   const [notice, setNotice] = useState<string>()
+  // A removal also deletes the local drafts: count them for the question.
+  const removing =
+    confirm?.open &&
+    (confirm.action === 'remove' || confirm.action === 'forget')
+      ? confirm.id
+      : null
+  const drafts = useQuery({
+    queryKey: ['engine-drafts', removing],
+    queryFn: () => source.drafts!(removing!),
+    enabled: !!removing && !!source.drafts,
+    gcTime: 0,
+    retry: false,
+  })
+  const counting = !!removing && !!source.drafts && drafts.isPending
+  const warning =
+    removing && source.drafts && !counting
+      ? draftWarning(drafts.isError ? null : drafts.data!, 'engine')
+      : undefined
   const blocked = busy || receiving
   async function refresh() {
     await Promise.all([
@@ -147,10 +166,16 @@ export function EngineSettings({
       cache.setQueryData(['local-access'], next)
       return
     } else if (id !== null) {
-      if (action === 'forget') {
-        if (!access || !device) return
-        await access.change({ action: 'forget', id: device.id })
-      } else await source.remove(id)
+      try {
+        if (action === 'forget') {
+          if (!access || !device) return
+          await access.change({ action: 'forget', id: device.id })
+        } else await source.remove(id)
+      } catch (error) {
+        // Some backups can be gone: ask the next question with the new count.
+        void drafts.refetch()
+        throw error
+      }
       clearProblem(id)
       await refresh()
     }
@@ -494,10 +519,11 @@ export function EngineSettings({
         <EngineDialog
           open={confirm.open}
           disabled={
-            confirm.grants &&
-            (device?.clientOnly
-              ? !confirm.grants.includes('files.read')
-              : !device?.address && !confirm.grants.length)
+            counting ||
+            (confirm.grants &&
+              (device?.clientOnly
+                ? !confirm.grants.includes('files.read')
+                : !device?.address && !confirm.grants.length))
           }
           title={
             question
@@ -513,7 +539,11 @@ export function EngineSettings({
           finalFocus={restoreFocus}
         >
           {question ? (
-            <DialogDescription>{question.description}</DialogDescription>
+            <DialogDescription>
+              {warning
+                ? `${question.description} ${warning}`
+                : question.description}
+            </DialogDescription>
           ) : (
             confirm.grants &&
             device && (

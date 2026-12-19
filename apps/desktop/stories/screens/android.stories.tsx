@@ -28,6 +28,15 @@ export const Pair: Story = {
   globals: { colorScheme: 'light' },
 }
 export const Computers: Story = {}
+/** The question before Studio Mac goes, with its unsaved drafts. */
+export const ComputersForget: Story = {
+  play: async ({ canvas, userEvent }) => {
+    await userEvent.click(
+      await canvas.findByRole('button', { name: 'Forget Studio Mac' }),
+    )
+    await canvas.findByText(/unsaved drafts/)
+  },
+}
 export const Workspaces: Story = {
   play: async ({ canvas, userEvent }) => {
     await userEvent.click(

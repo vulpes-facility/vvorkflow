@@ -1,0 +1,4 @@
+interface:
+  display_name: "Pager"
+  short_description: "Exchange workspace mail between vvorkflow agents"
+  default_prompt: "Use $vpager to check my inbox and coordinate the current task with connected agents."

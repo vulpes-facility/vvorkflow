@@ -27,13 +27,16 @@ export const sampleEngineList: EngineList = {
  * Engines in memory, with the refusals of the app core: an address that is
  * not on the loopback interface, a wrong token, and the engine in use. A
  * pick does not start the app again: it goes to `window.pickedEngine`.
+ * `drafts` gives the unsaved drafts of each engine, which a removal deletes.
  */
 export function sampleEngines(
   start = sampleEngineList,
   enabled: boolean | 'waiting' = true,
   devices?: AccessState['devices'],
+  drafts: Record<string, number> = {},
 ): EngineSource {
   const list = structuredClone(start)
+  const kept = { ...drafts }
   return {
     access: sampleAccess(
       enabled,
@@ -83,8 +86,10 @@ export function sampleEngines(
       if (list.current === id)
         throw new Error('The app uses this engine: pick another engine first.')
       await window.beforeEngineChange?.()
+      delete kept[id]
       list.engines = list.engines.filter((engine) => engine.id !== id)
     },
+    drafts: async (id) => kept[id] ?? 0,
     pick: async (id) => {
       await window.beforeEngineChange?.()
       list.current = id

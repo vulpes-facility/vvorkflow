@@ -16,8 +16,10 @@ export interface EngineSource {
   add: (name: string, address: string, token: string) => Promise<RemoteEngine>
   /** Retry a saved credential for mail without moving this window. */
   authorize: (id: string) => Promise<void>
-  /** Removes a remote engine that the app does not use. */
+  /** Removes a remote engine that the app does not use, with its drafts. */
   remove: (id: string) => Promise<void>
+  /** The unsaved drafts that removing an engine deletes. Deletes nothing. */
+  drafts?: (id: string) => Promise<number>
   /**
    * Reload this window on the selected engine, or locally for `null`.
    */
