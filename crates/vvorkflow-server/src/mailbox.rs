@@ -8,6 +8,7 @@ mod identity;
 mod ids;
 pub(crate) mod peers;
 mod registration;
+mod resume;
 mod rooms;
 mod subscriptions;
 pub use cli::{cli, status_line};
@@ -167,8 +168,8 @@ struct Receipt {
     digest: [u8; 32],
 }
 
-// A new batch begins with the first pending item that triggers a notice. A slow
-// listener can skip a whole drained batch without missing the next one.
+// The latest arrival identifies a wake, independently of earlier pending mail.
+// A slow listener can coalesce consecutive changes in the watch channel.
 #[derive(Clone, Default)]
 struct Signal {
     batch: Option<Uuid>,
@@ -204,6 +205,8 @@ struct Member {
     origin: Option<registration::Workspace>,
     monitor_key: Option<Uuid>,
     pending: VecDeque<Letter>,
+    marker: Option<resume::Marker>,
+    unavailable: Option<Uuid>,
     history: VecDeque<Received>,
     sent: HashMap<String, Receipt>,
     unconfirmed: std::collections::HashSet<(Uuid, Uuid)>,
@@ -215,6 +218,8 @@ struct Member {
 pub(crate) struct Mail {
     pub(crate) device: Option<Arc<crate::Device>>,
     runs: Mutex<HashMap<Uuid, Member>>,
+    // Always take the live registry lock before this one.
+    resumes: Mutex<resume::Resumes>,
     registered: Notify,
     peers: peers::Peers,
     activity: activity::Activity,
@@ -266,6 +271,7 @@ impl Member {
         if self.pending.len() >= MAX_PENDING {
             return Err("The inbox is full.");
         }
+        self.protect_mail()?;
         letter.sender_run = Some(letter.from);
         letter.from = address;
         if letter.room.is_none() {
@@ -291,17 +297,15 @@ impl Member {
     }
 
     fn remaining(&self) -> usize {
-        self.pending.len() + self.changes.len()
+        self.pending.len() + self.changes.len() + usize::from(self.unavailable.is_some())
     }
 
     fn notify(&mut self, message: Uuid) {
-        if self.signal.borrow().batch.is_none() {
-            let via_hook = self.turn.notify();
-            self.signal.send_modify(|s| {
-                s.batch = Some(message);
-                s.via_hook = via_hook;
-            });
-        }
+        let via_hook = self.turn.notify();
+        self.signal.send_modify(|s| {
+            s.batch = Some(message);
+            s.via_hook = via_hook;
+        });
     }
 }
 
@@ -340,6 +344,10 @@ impl Mail {
             .map_err(|_| "Cannot keep the local mail credential.")?;
         let id = Uuid::new_v4();
         let address = local.as_ref().map_or(id, |(_, _, address)| *address);
+        let marker = local
+            .as_ref()
+            .map(|(ep, _, _)| resume::Marker::new(ep, address, &workspace))
+            .transpose()?;
         let thread = (agent == Agent::Codex).then_some(binding.1);
         let (signal, rx) = watch::channel(Signal {
             thread,
@@ -360,6 +368,8 @@ impl Mail {
                 origin: local.map(|(_, origin, _)| origin),
                 monitor_key,
                 pending: VecDeque::new(),
+                marker,
+                unavailable: None,
                 history: VecDeque::new(),
                 sent: HashMap::new(),
                 unconfirmed: Default::default(),
@@ -367,6 +377,7 @@ impl Mail {
                 turn: codex::Turn::default(),
             },
         );
+        self.restore(&mut members, id);
         self.refresh_subscriptions(&mut members, None);
         self.peers.changed();
         self.activity.changed();
@@ -402,7 +413,8 @@ impl Mail {
     }
 
     fn unregister(&self, members: &mut HashMap<Uuid, Member>, id: Uuid) {
-        if members.remove(&id).is_some() {
+        if let Some(member) = members.remove(&id) {
+            self.resumes.lock().unwrap().keep(member);
             self.refresh_subscriptions(members, None);
             self.peers.changed();
             self.activity.changed();
@@ -503,10 +515,9 @@ impl Mail {
             Command::Inbox => {
                 // Muted mail must not hide the items that triggered a wake.
                 let mut batch = member
-                    .pending
-                    .iter()
-                    .filter(|m| !m.muted)
-                    .map(|m| json!(m))
+                    .warning()
+                    .into_iter()
+                    .chain(member.pending.iter().filter(|m| !m.muted).map(|m| json!(m)))
                     .chain(member.changes.iter().map(|c| json!(c)))
                     .take(8)
                     .collect::<Vec<_>>();
@@ -525,7 +536,9 @@ impl Mail {
             }
             Command::Ack(input) => {
                 let message = ids::resolve(&input, member.pending_ids())?;
-                if let Some(index) = member.pending.iter().position(|m| m.id == message) {
+                if member.unavailable == Some(message) {
+                    member.unavailable = None;
+                } else if let Some(index) = member.pending.iter().position(|m| m.id == message) {
                     member.pending.remove(index);
                 } else if let Some(index) = member
                     .changes
@@ -536,8 +549,10 @@ impl Mail {
                 } else {
                     return Err("No pending item with this ID.");
                 }
+                member.clear_marker();
                 let mut result = json!({"remaining":member.remaining()});
                 if member.signal.borrow().batch.is_some()
+                    && member.unavailable.is_none()
                     && member.changes.is_empty()
                     && member.pending.iter().all(|m| m.muted)
                 {

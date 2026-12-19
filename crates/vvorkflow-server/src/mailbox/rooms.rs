@@ -55,7 +55,7 @@ pub(super) struct Broadcast {
 }
 
 impl Mail {
-    fn room_members(&self, members: &HashMap<Uuid, Member>) -> Roster {
+    pub(super) fn room_members(&self, members: &HashMap<Uuid, Member>) -> Roster {
         let mut rooms = BTreeMap::new();
         let mut add = |id: Uuid, joined: &Rooms| {
             for (room, value) in joined {
