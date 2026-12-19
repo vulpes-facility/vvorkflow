@@ -68,6 +68,75 @@ const lineText = (page: Page, index: number) =>
     index,
   )
 
+/**
+ * Gives the held answers until the note shows, and returns the line, from 1,
+ * of the main cursor, of the note, and of the active line number.
+ */
+async function noteLine(page: Page) {
+  await expect
+    .poll(async () => {
+      await page.evaluate(() => window.releaseBlame?.())
+      return page.locator('.cm-line-blame').count()
+    })
+    .toBe(1)
+  return page.evaluate(() => {
+    const editor = document.activeElement!.closest('.cm-editor')!
+    const lines = [...editor.querySelectorAll('.cm-content > .cm-line')]
+    const lineOf = (selector: string) => {
+      const { top, height } = editor
+        .querySelector(selector)!
+        .getBoundingClientRect()
+      const middle = top + height / 2
+      return (
+        lines.findIndex((line) => {
+          const box = line.getBoundingClientRect()
+          return middle >= box.top && middle < box.bottom
+        }) + 1
+      )
+    }
+    return {
+      cursor: lineOf('.cm-cursor-primary'),
+      note: lineOf('.cm-line-blame'),
+      number: Number(
+        editor.querySelector('.cm-lineNumbers .cm-activeLineGutter')!
+          .textContent,
+      ),
+    }
+  })
+}
+
+/** Moves the main cursor to another line, which takes the note away. */
+async function move(page: Page, action: () => Promise<void>) {
+  await action()
+  await expect(page.locator('.cm-line-blame')).toHaveCount(0)
+}
+
+test('the line note follows the line of the main cursor', async ({ page }) => {
+  const editor = await open(page)
+  const at = (line: number) => ({ cursor: line, note: line, number: line })
+  expect(await noteLine(page)).toEqual(at(1))
+  await move(page, async () => {
+    await editor.press('ArrowDown')
+    await editor.press('ArrowDown')
+    await editor.press('End')
+  })
+  expect(await noteLine(page)).toEqual(at(3))
+  await move(page, () => page.locator('.cm-content > .cm-line').nth(3).click())
+  expect(await noteLine(page)).toEqual(at(4))
+  // A selection: the note goes with its head, below and above the anchor.
+  await move(page, async () => {
+    await editor.press('Shift+ArrowDown')
+    await editor.press('Shift+ArrowDown')
+  })
+  expect(await noteLine(page)).toEqual(at(6))
+  await move(page, async () => {
+    await editor.press('Shift+ArrowUp')
+    await editor.press('Shift+ArrowUp')
+    await editor.press('Shift+ArrowUp')
+  })
+  expect(await noteLine(page)).toEqual(at(3))
+})
+
 test('the line note moves neither the cursor nor a line', async ({ page }) => {
   const editor = await open(page)
   // An empty line, reached with ArrowDown.
