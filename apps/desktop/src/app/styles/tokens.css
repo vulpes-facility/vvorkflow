@@ -117,6 +117,12 @@
   /* Sizes: a compact desktop density on a 4 px grid. */
   --vv-titlebar-h: 36px;
   --vv-tab-h: 34px;
+  /* The widest tab of the editor area. A longer title ends with an ellipsis. */
+  --vv-tab-max-w: 200px;
+  /* The room that a long suffix of a tab title, such as a commit range, leaves for the name. */
+  --vv-tab-name-min-w: 4ch;
+  /* The least width of the count of the hidden tabs, which is two digits. */
+  --vv-tab-count-min-w: 2ch;
   --vv-row-h: 24px;
   --vv-statusbar-h: 24px;
   --vv-activitybar-w: 48px;

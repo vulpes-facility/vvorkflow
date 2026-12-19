@@ -170,6 +170,15 @@ export const lateSizeTerminal: TerminalSession = (() => {
   }
 })()
 
+/** A session with a title that is longer than the widest tab. */
+export const longTitleTerminal: TerminalSession = transcript(
+  'agent-long-title',
+  'claude ~/code/vvorkflow.terminal-tabs feat/workbench-tab-maximum-width',
+  [
+    `${prompt('~/code/vvorkflow.terminal-tabs', 'feat/workbench-tab-maximum-width')}claude`,
+  ],
+)
+
 /** Two terminal sessions; the last one is the active tab. */
 export const terminals: TerminalSession[] = [
   transcript('agent-explorer', 'codex feat/explorer', [
