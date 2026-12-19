@@ -64,6 +64,14 @@ See the [README](../../README.md#install-the-workspace-mail-plugin) for installa
    When the limit is reached, the next saved mailbox replaces the oldest one.\
    An inactive mailbox has no route and cannot accept mail.\
    The engine MUST restore a mailbox only after it verifies a new registration for the same public address, harness and full workspace key.\
+   `/clear` is the only exception. Claude Code then starts a conversation with a new address in the same terminal.\
+   A `SessionEnd` hook with the reason `clear` offers the saved mailbox to its terminal for 30 seconds.\
+   The engine MUST move the mailbox once to a registration with the `SessionStart` source `clear`, the same harness and full workspace key, and the same single terminal.\
+   The processes of both hooks MUST identify that terminal. A selected terminal or a folder match is not sufficient.\
+   If a registration in a related terminal fails a condition, the engine MUST NOT move the mailbox and MUST notify that registration with a pending `mail.unavailable` event.\
+   The mailbox then stays available to its own address.\
+   The new run keeps its new credential and run ID. Mail to the previous address fails.\
+   Codex reports each end with the reason `other` and a `clear` start only at its next turn, so a Codex `/clear` cannot move a mailbox.\
    A restored letter retains its original sender run for replies and its mute state.\
    If the terminal is ambiguous, the terminal watch ends when the last original candidate exits.\
    At startup, the engine holds its endpoint lock while it removes stale credential files for its own version.\

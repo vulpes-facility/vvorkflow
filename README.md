@@ -324,6 +324,8 @@ Repeating registration for a live conversation keeps its ID, inbox, rooms and su
 Use `vv agent unregister` to end the run and invalidate its credential.\
 The engine keeps rooms and pending items in memory for the last 64 inactive mailboxes.\
 Resume in the same workspace on the same running engine to recover them.\
+After `/clear` in Claude Code, the next conversation in the same terminal gets a new ID with these rooms and pending items.\
+Mail to the previous ID then fails. A Codex `/clear` starts without them. Resume the previous Codex thread to recover them.\
 If `vv inbox` shows `mail.unavailable`, the previous engine or mailbox has pending mail that this engine cannot restore.\
 Check your rooms, ask the sender to resend missing messages and acknowledge the warning with `vv ack <id>`.\
 The new run starts with the default subscriptions.\

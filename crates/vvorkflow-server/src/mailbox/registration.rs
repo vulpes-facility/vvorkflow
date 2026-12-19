@@ -13,6 +13,9 @@ pub(super) struct Scope {
     pub workspace: Option<String>,
     pub terminal: Option<String>,
     pub processes: Vec<u32>,
+    /// The harness started this conversation with `/clear`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub cleared: bool,
 }
 
 fn path(endpoint: &Endpoint, agent: Agent, native: Uuid) -> std::io::Result<PathBuf> {
@@ -74,6 +77,8 @@ pub(super) struct Workspace {
     client: u64,
     end: Arc<Notify>,
     exact: bool,
+    captured: bool,
+    cleared: bool,
 }
 
 impl Workspace {
@@ -86,6 +91,20 @@ impl Workspace {
             [only] => Some(only.id()),
             _ => None,
         }
+    }
+
+    pub(super) fn terminals(&self) -> Vec<&str> {
+        self.sessions.iter().map(|s| s.id()).collect()
+    }
+
+    /// The terminal that the caller's own processes identified. A selected
+    /// terminal or a folder match is not proof.
+    pub(super) fn verified(&self) -> Option<&str> {
+        self.terminal().filter(|_| self.captured)
+    }
+
+    pub(super) fn cleared(&self) -> bool {
+        self.cleared
     }
 
     // A detached hook can register before an invocation from the real terminal.
@@ -194,6 +213,8 @@ fn resolve(sessions: &Sessions, scope: Scope, client: u64) -> Result<Workspace, 
         client,
         end: Arc::new(Notify::new()),
         exact: target.is_some(),
+        captured: caller.is_some(),
+        cleared: scope.cleared,
     };
     for id in ids {
         let Ok(session) = sessions.get(&id) else {
@@ -292,6 +313,8 @@ mod tests {
             client: 1,
             end: Arc::new(Notify::new()),
             exact: true,
+            captured: false,
+            cleared: false,
         };
         let address = identity::address(ep, Agent::Claude, native).unwrap();
         let key = Uuid::new_v4();
