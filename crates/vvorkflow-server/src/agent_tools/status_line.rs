@@ -28,6 +28,9 @@ fn command(program: &Path, suffix: &str) -> Result<String, String> {
     #[cfg(windows)]
     {
         // Claude Code can run the same setting in Git Bash or PowerShell.
+        // Start the server with the call operator and no pipeline, so that it
+        // inherits the input and output handles. A PowerShell pipeline
+        // re-encodes the JSON and can add a byte order mark.
         let path = path
             .strip_prefix(r"\\?\")
             .unwrap_or(path)
@@ -36,7 +39,7 @@ fn command(program: &Path, suffix: &str) -> Result<String, String> {
             return Err("Unsupported characters in the vvorkflow installation path.".into());
         }
         Ok(format!(
-            "powershell.exe -NoProfile -NonInteractive -Command \"[Console]::In.ReadToEnd() | & '{}' usage claude{suffix}\"",
+            "powershell.exe -NoProfile -NonInteractive -Command \"& '{}' usage claude{suffix}\"",
             path.replace('\'', "''")
         ))
     }
@@ -213,6 +216,34 @@ fn configure(folder: &Path, program: &Path, change: Option<bool>) -> Result<Stat
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // Claude Code sends UTF-8 JSON. The command must pass it to the server
+    // byte for byte, with no byte order mark and no replaced characters.
+    #[cfg(windows)]
+    #[test]
+    fn the_windows_command_passes_the_input_unchanged() {
+        use std::process::{Command, Stdio};
+        let tmp = tempfile::tempdir().unwrap();
+        let echo = tmp.path().join("it's echo.cmd");
+        fs::write(&echo, "@findstr \"^\"\r\n").unwrap();
+        let input = "{\"model\":{\"display_name\":\"Opus 한글\"},\"cwd\":\"C:\\\\문서\"}\n";
+        let mut child = Command::new("powershell.exe")
+            .args(["-NoProfile", "-Command", &command(&echo, "").unwrap()])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        child
+            .stdin
+            .take()
+            .unwrap()
+            .write_all(input.as_bytes())
+            .unwrap();
+        let output = child.wait_with_output().unwrap();
+        let text = String::from_utf8(output.stdout).unwrap();
+        assert_eq!(text.replace("\r\n", "\n"), input);
+    }
+
     #[test]
     fn consent_and_removal_preserve_settings_and_reject_edits() {
         let tmp = tempfile::tempdir().unwrap();
