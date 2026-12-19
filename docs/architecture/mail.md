@@ -199,6 +199,11 @@ Mail does not change the permissions for executing the work. A read-only check l
    `room send` addresses all visible members of the specified room except the sender.\
    For each retry key the sender keeps the original recipients and uses one receipt per recipient.\
    The result includes individual delivery errors. A retry MUST NOT deliver to new members.\
+   During each membership, the sender records up to 1,024 public addresses seen in that room.\
+   An address missing from the current roster gets a delivery error without a network send.\
+   The sender forgets a visible run outside the room and a local run that ended.\
+   A lost connection is not the cause of their absence.\
+   The same retry key MUST keep that error if the member returns. Use a new direct send to reach that member.\
    Leaving a room does not remove accepted messages or receipts.
 4. `room list` shows visible rooms and joined IDs. `room list <id>` shows members.\
    The room ID is public to the connected engines. A run can join by ID.\
@@ -226,7 +231,13 @@ Mail does not change the permissions for executing the work. A read-only check l
 4. Registration, exit and room events update the roster.\
    The receiver MUST wait for all parts of a large roster before it replaces the previous roster.\
    A new registration, a listener, a list request or a change to the saved engines can retry a failed connection.\
-   The engine MUST NOT poll the network.\
+   The engine MUST NOT send periodic traffic on an idle connection.\
+   Each live connection checks local interface addresses and wall time every five seconds without contacting its peer.\
+   An address change or a gap above eight seconds closes a potentially stale connection.\
+   If a saved destination has no route and a local run is active, retry after 250 milliseconds.\
+   Double the delay after each failure up to 60 seconds. A complete roster resets the delay.\
+   Each attempt MUST repeat the normal authentication checks.\
+   A missing receipt MUST produce an error with the retry key. The engine MUST NOT replay the message on reconnect.\
    When the last local run ends, the outgoing connection closes.\
    Removing a destination cancels its connection and removes its routes.
 5. The receiving engine MUST check that the sender belongs to the connection and that the recipient is a current local run.\

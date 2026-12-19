@@ -466,6 +466,40 @@ async fn an_owner_that_skips_a_drained_batch_releases_ack_without_a_round_trip()
     task.await.unwrap();
 }
 
+#[test]
+fn members_who_leave_or_end_locally_are_not_reported_absent() {
+    let mail = Mail::default();
+    let (_, a, _) = mail.join("one".into(), Agent::Claude);
+    let (_, b, _) = mail.join("one".into(), Agent::Codex);
+    let (ended, c, _) = mail.join("two".into(), Agent::Claude);
+    let (_, d, _) = mail.join("two".into(), Agent::Agy);
+    for key in [a, b, c, d] {
+        data(&mail, key, join_room("team"));
+    }
+    // A local run can leave or end, but it never loses its link.
+    data(&mail, b, Command::Leave("team".into()));
+    mail.unregister(&mut mail.members(), ended);
+    let cast = |key: String| Command::Broadcast {
+        room: "team".into(),
+        key,
+        body: "news".into(),
+    };
+    let Ok(Answer::Broadcast(first)) = mail.call(a, cast("0".into())) else {
+        panic!()
+    };
+    let accepted = (1..600)
+        .take_while(|n| mail.call(a, cast(n.to_string())).is_ok())
+        .count()
+        + 1;
+    let errors = first.iter().filter(|(_, r)| r.is_err()).count();
+    println!(
+        "deliveries={} absent_errors={errors} accepted_sends={accepted}",
+        first.len()
+    );
+    assert_eq!((first.len(), errors), (1, 0));
+    assert_eq!(accepted, 600);
+}
+
 fn join_room(name: &str) -> Command {
     Command::Join {
         room: name.into(),
