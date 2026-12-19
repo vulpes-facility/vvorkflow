@@ -280,6 +280,75 @@ pub(super) async fn join<S: AsyncRead + AsyncWrite + Unpin>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn register(
+        mail: &Mail,
+        ep: &Endpoint,
+        native: Uuid,
+    ) -> (Uuid, Uuid, (Agent, Uuid, Uuid), watch::Receiver<Signal>) {
+        let workspace = Workspace {
+            key: "alpha".into(),
+            sessions: vec![],
+            client: 1,
+            end: Arc::new(Notify::new()),
+            exact: true,
+        };
+        let address = identity::address(ep, Agent::Claude, native).unwrap();
+        let key = Uuid::new_v4();
+        let (run, rx) = mail
+            .register(
+                "alpha".into(),
+                Agent::Claude,
+                (key, native),
+                Some((ep, workspace, address)),
+                None,
+            )
+            .unwrap();
+        (address, run, (Agent::Claude, key, native), rx.unwrap())
+    }
+
+    fn send(mail: &Mail, to: Uuid, key: &str) -> Result<Answer, &'static str> {
+        let (_, sender, _) = mail.join("other".into(), Agent::Agy);
+        mail.call(
+            sender,
+            Command::Send {
+                target: Target::Agent(to.to_string()),
+                key: key.into(),
+                body: "private body".into(),
+            },
+        )
+    }
+
+    #[test]
+    fn mail_is_accepted_while_another_engine_holds_the_marker() {
+        let root = tempfile::tempdir().unwrap();
+        let endpoint = Endpoint::in_folder(root.path().join("private"));
+        endpoint.prepare().unwrap();
+        let native = Uuid::new_v4();
+        // The earlier engine keeps its run, its letter and its locked marker.
+        let earlier = Mail::default();
+        let (address, _, _, _) = register(&earlier, &endpoint, native);
+        assert!(send(&earlier, address, "first").is_ok());
+        let later = Mail::default();
+        let (_, _, access, _) = register(&later, &endpoint.of_version("9.0.0"), native);
+        let refused = send(&later, address, "second").err();
+        let Answer::Once(inbox) = later.call(access, Command::Inbox).unwrap() else {
+            panic!()
+        };
+        println!(
+            "refused={refused:?} inbox={:?}",
+            inbox
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|item| item["event"].as_str().or(item["body"].as_str()))
+                .collect::<Vec<_>>()
+        );
+        assert_eq!(refused, None);
+        assert_eq!(inbox[0]["event"], "mail.unavailable");
+        assert_eq!(inbox[1]["body"], "private body");
+    }
+
     #[test]
     fn missing_mail_after_restart_handover_or_eviction_is_visible() {
         let mut warned = 0;
@@ -288,29 +357,8 @@ mod tests {
             let endpoint = Endpoint::in_folder(root.path().join("private"));
             endpoint.prepare().unwrap();
             let native = Uuid::new_v4();
-            let register = |mail: &Mail, ep: &Endpoint| {
-                let workspace = Workspace {
-                    key: "alpha".into(),
-                    sessions: vec![],
-                    client: 1,
-                    end: Arc::new(Notify::new()),
-                    exact: true,
-                };
-                let address = identity::address(ep, Agent::Claude, native).unwrap();
-                let key = Uuid::new_v4();
-                let (run, rx) = mail
-                    .register(
-                        "alpha".into(),
-                        Agent::Claude,
-                        (key, native),
-                        Some((ep, workspace, address)),
-                        None,
-                    )
-                    .unwrap();
-                (address, run, (Agent::Claude, key, native), rx.unwrap())
-            };
             let mut mail = Mail::default();
-            let (address, id, access, _) = register(&mail, &endpoint);
+            let (address, id, access, _) = register(&mail, &endpoint, native);
             mail.call(
                 access,
                 Command::Join {
@@ -319,16 +367,7 @@ mod tests {
                 },
             )
             .unwrap();
-            let (_, sender, _) = mail.join("other".into(), Agent::Agy);
-            mail.call(
-                sender,
-                Command::Send {
-                    target: Target::Agent(address.to_string()),
-                    key: "test".into(),
-                    body: "private body".into(),
-                },
-            )
-            .unwrap();
+            send(&mail, address, "test").unwrap();
             let next = if case == "handover" {
                 endpoint.of_version("9.0.0")
             } else {
@@ -351,7 +390,7 @@ mod tests {
             } else {
                 mail = Mail::default();
             }
-            let (same, new, access, rx) = register(&mail, &next);
+            let (same, new, access, rx) = register(&mail, &next, native);
             let Answer::Once(inbox) = mail.call(access, Command::Inbox).unwrap() else {
                 panic!()
             };
@@ -376,7 +415,7 @@ mod tests {
                 )
                 .unwrap();
                 mail = Mail::default();
-                let (_, _, access, _) = register(&mail, &next);
+                let (_, _, access, _) = register(&mail, &next, native);
                 assert!(
                     matches!(mail.call(access,Command::Inbox),Ok(Answer::Once(v)) if v==json!([]))
                 );

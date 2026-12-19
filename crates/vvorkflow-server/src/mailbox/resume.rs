@@ -63,7 +63,7 @@ impl Mail {
                 .take(member.address, &member.workspace, member.agent)
         else {
             let member = members.get_mut(&id).unwrap();
-            if member.marker.as_mut().is_some_and(Marker::unavailable) {
+            if member.marker.as_mut().is_some_and(Marker::adopt) {
                 let warning = Uuid::new_v4();
                 member.unavailable = Some(warning);
                 member.notify(warning);
@@ -118,7 +118,9 @@ impl Marker {
     }
 
     fn acquire(&mut self) -> Result<(), &'static str> {
-        if self.held.is_none() {
+        // An existing marker already records pending mail for this address,
+        // also while another live engine holds it. Create one only if absent.
+        if self.held.is_none() && !self.adopt() {
             let file = std::fs::File::create_new(&self.path).map_err(|_| RECORD_ERROR)?;
             file.try_lock().map_err(|_| RECORD_ERROR)?;
             self.held = Some(file);
@@ -126,13 +128,14 @@ impl Marker {
         Ok(())
     }
 
-    fn unavailable(&mut self) -> bool {
+    // Reports an existing marker and takes ownership of it if it is free.
+    fn adopt(&mut self) -> bool {
         let meta = std::fs::symlink_metadata(&self.path);
         if matches!(&meta, Err(e) if e.kind()==std::io::ErrorKind::NotFound) {
             return false;
         }
-        // A different engine can still own this marker. Never clear it or
-        // accept mail under its protection while that engine holds the lock.
+        // A different engine can still own this marker. Never clear it while
+        // that engine holds the lock.
         if meta.is_ok_and(|m| m.is_file() && m.len() == 0)
             && let Ok(file) = std::fs::File::options()
                 .read(true)
