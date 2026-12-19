@@ -140,6 +140,31 @@ for (const reader of [false, true]) {
       .poll(() => page.evaluate(() => (window.terminalInput ?? []).join('')))
       .toBe('가나상관없어\r')
   })
+
+  test(`a character that ends a syllable without its own key reaches the program (reader ${reader})`, async ({
+    page,
+    browserName,
+  }) => {
+    test.skip(browserName !== 'chromium', 'CDP requires Chromium.')
+    const story = reader ? 'terminal-screen-reader' : 'terminal'
+    await page.goto(
+      `/iframe.html?id=screens-workbench--${story}&viewMode=story&globals=a11y.manual:!true&args=platform:windows`,
+    )
+    await page.getByRole('textbox', { name: 'Terminal input' }).focus()
+    const client = await page.context().newCDPSession(page)
+    // The IME takes the key, ends the syllable, and then inserts the
+    // character of the key outside a composition while the key is down.
+    await imeKey(client, 'KeyR', 'ㄱ')
+    await imeKey(client, 'KeyK', '가')
+    await imeKey(client, 'Period', { commit: '가' }, { commit: '.' })
+    await imeKey(client, 'KeyS', 'ㄴ')
+    await imeKey(client, 'KeyK', '나')
+    await imeKey(client, 'Digit1', { commit: '나' }, { commit: '1' })
+    await page.keyboard.press('Enter')
+    await expect
+      .poll(() => page.evaluate(() => (window.terminalInput ?? []).join('')))
+      .toBe('가.나1\r')
+  })
 }
 
 test('a burst of WebKit edits reaches the program in order before each key', async ({
