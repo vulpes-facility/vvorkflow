@@ -283,6 +283,7 @@ An agent runs its real TUI in it (value 3).
    On a paste, send the current syllable once before the clipboard text.\
    If a new composition starts during a clipboard read, keep the edit until it ends. Send it after the paste.\
    In WebKit, a direct edit after a syllable can have no preceding key event. Send that edit with the syllable, also in screen reader mode.\
+   The IME can move the caret of the input back into the text that it holds. Take each syllable at the caret, not at the end of that text.\
    If the engine does not confirm a write, show an alert outside the output stream and pause input until the user selects **Resume input**.\
    Tab MUST reach this button while input is paused.
 8. A hyperlink that a program writes (OSC 8) opens in the browser on Command+click on macOS, as in iTerm2, and on Ctrl+click on Windows and Linux.\
