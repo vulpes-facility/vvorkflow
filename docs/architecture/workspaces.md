@@ -85,6 +85,7 @@ open another one ──► its tabs take the place of the last tabs; the termina
    The value is the SHA-256 hash of the file bytes, or null for a folder or a list filtered by remote access.\
    If the field is absent, the app MUST keep the previous open and save behavior and tell the user to reopen the file to see changes.
 2. `workspace.open` with `watch: true` replaces the file watch of this connection before it reads the definition.\
+   For a remote client, the engine first checks the whole path, also after its symbolic links, and starts no watch for a path that it refuses.\
    A folder stops the previous watch.\
    This read MUST NOT restore tabs or change recent workspaces.\
    The engine watches the parent folder for edits, removal and replacement.\
@@ -113,7 +114,8 @@ open another one ──► its tabs take the place of the last tabs; the termina
    The state is not in a project, so that a change of the tabs changes no file of a repository.\
    The name `.vvorkflow` starts with `.`, so it is not a project ([Projects root](#projects-root), rule 3).
 4. The state saved by `workspace.saveState` has a 16 MiB limit, including the key and JSON overhead.\
-   A workspace file still has a 1 MiB limit.
+   A workspace file still has a 1 MiB limit.\
+   The engine reads only a regular workspace file, and its open does not wait for a pipe or a device (`invalidArgument`).
 5. When a workspace becomes current, the window restores its groups, tab order, active tabs and split sizes.\
    It waits for the list of live sessions before it restores terminal tabs.\
    A tab with no live session or a missing file without a draft does not come back.
