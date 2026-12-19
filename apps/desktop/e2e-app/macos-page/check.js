@@ -142,9 +142,14 @@ async function windows(first) {
         settings: {},
       })
     : await request('workspace.open', { path })
-  if (!first && (await invoke('claim_workspace', { key })))
+  if (!first && (await invoke('claim_workspace', { key, continues: [] })))
     throw new Error('Duplicate workspace accepted')
-  if (!(await invoke('claim_workspace', { key: first ? key : project })))
+  if (
+    !(await invoke('claim_workspace', {
+      key: first ? key : project,
+      continues: [],
+    }))
+  )
     throw new Error('Workspace claim failed')
   if (first) {
     await request('workspace.saveState', { key, state: { draft: 'keep' } })
@@ -212,7 +217,7 @@ async function windows(first) {
   const original = await request('workspace.open', { path })
   if (original.projects[0] !== project || original.state?.draft !== 'keep')
     throw new Error('Another window changed the workspace or its draft')
-  if (!(await invoke('claim_workspace', { key: project })))
+  if (!(await invoke('claim_workspace', { key: project, continues: [] })))
     throw new Error('The closed window kept its workspace')
   await request('session.write', {
     session,
