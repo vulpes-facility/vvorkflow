@@ -290,7 +290,9 @@ const backup = (page: Page) =>
 async function openReadme(page: Page) {
   await page.clock.install()
   await page.reload()
-  await readme(page).click()
+  // The title, not the middle of the tab: with the clock stopped, a narrow
+  // tab can have its close icon in the middle.
+  await readme(page).getByText('README.md', { exact: true }).click()
   const editor = page.getByRole('textbox', { name: 'README.md' })
   await editor.click()
   await editor.press('ControlOrMeta+End')
