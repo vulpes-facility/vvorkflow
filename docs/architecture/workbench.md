@@ -9,6 +9,7 @@ The first window can restore the last workspace.\
 Each additional window starts on Welcome with the local engine.\
 The app MUST run one process for each settings folder and engine.\
 A second start of the app with the same settings folder MUST open a new window in the running app, as New window does, with the folders of its command line, and then stop.\
+When a window owns the workspace of its first folder, that window MUST get the focus instead, and no new window opens.\
 An app with another settings folder, such as a test or a check build, runs alone, and so does a build with its own engine, such as another version or a debug build.\
 The running app listens beside the engine endpoint of the user, with the same checks of the user (`apps/desktop/src-tauri/src/instance.rs`).\
 The window owns its router, terminal stream, media listener, child browser views and workspace claim.\

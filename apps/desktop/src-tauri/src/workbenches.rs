@@ -112,6 +112,21 @@ impl Workbenches {
             .values()
             .any(|v| v.current.as_deref() == Some(id))
     }
+    /// The window that owns the workspace of the first folder that a later
+    /// start of the app handed over, on the local engine, as its new window
+    /// would open it.
+    pub fn owner_of_folder(&self, folders: &[String]) -> Option<String> {
+        let path = std::path::Path::new(folders.first()?);
+        // The engine keys a workspace by the canonical path of what it opens.
+        let canonical = path.is_absolute().then(|| path.canonicalize().ok())??;
+        let key = canonical.to_str()?;
+        self.views
+            .lock()
+            .unwrap()
+            .iter()
+            .find(|(_, view)| view.current.is_none() && view.workspaces.iter().any(|k| k == key))
+            .map(|(label, _)| label.clone())
+    }
     pub fn multiple(&self) -> bool {
         self.views.lock().unwrap().len() > 1
     }
@@ -280,11 +295,15 @@ pub fn open(
     Ok(label)
 }
 
-/// Opens the window of a later start of the app, with its folders, and
-/// gives it the focus.
+/// Gives the focus to the window of a later start of the app: the window
+/// that owns the workspace of its first folder, as a second claim does, or a
+/// new window with its folders.
 pub fn open_handed(app: &AppHandle, folders: Vec<String>) -> Result<(), String> {
-    let label =
-        open(app, false, Some(folders).filter(|f| !f.is_empty())).map_err(|error| error.message)?;
+    let label = match app.state::<Workbenches>().owner_of_folder(&folders) {
+        Some(owner) => owner,
+        None => open(app, false, Some(folders).filter(|f| !f.is_empty()))
+            .map_err(|error| error.message)?,
+    };
     focus(app, &label).map_err(|error| error.message)
 }
 
@@ -402,6 +421,29 @@ mod tests {
         // A window that shows no workspace owns none.
         views.claim("main", None, Vec::new()).unwrap();
         assert_eq!(claim(&views, "workbench-1", "project", &[]), owned(&[]));
+    }
+
+    #[test]
+    fn a_handed_folder_goes_to_the_window_that_owns_its_workspace() {
+        let views = three_windows();
+        let root = tempfile::tempdir().unwrap();
+        for folder in ["app", "other"] {
+            std::fs::create_dir(root.path().join(folder)).unwrap();
+        }
+        let path = |relative: &str| root.path().join(relative).to_str().unwrap().to_owned();
+        let key = root.path().join("app").canonicalize().unwrap();
+        let key = key.to_str().unwrap();
+        let handed = [path("other/../app")];
+        assert_eq!(views.owner_of_folder(&handed), None);
+        // A window of a remote engine shows another computer.
+        claim(&views, "workbench-2", key, &[]);
+        assert_eq!(views.owner_of_folder(&handed), None);
+        claim(&views, "workbench-1", key, &[]);
+        assert_eq!(views.owner_of_folder(&handed), Some("workbench-1".into()));
+        assert_eq!(views.owner_of_folder(&[path("other")]), None);
+        assert_eq!(views.owner_of_folder(&[path("missing")]), None);
+        assert_eq!(views.owner_of_folder(&["app".into()]), None);
+        assert_eq!(views.owner_of_folder(&[]), None);
     }
 
     #[tokio::test]
