@@ -88,9 +88,7 @@ export function EditorTab({
   }, [unsaved])
   useEffect(() => {
     const tab = trigger.current?.closest<HTMLElement>('[role="tab"]')
-    // The Settings tab gives the focus to its theme choice, which takes the
-    // arrow keys. It keeps the tab until its content area can take the focus.
-    if (!tab || params.kind === 'settings') return
+    if (!tab) return
     const bindings = new AbortController()
     focusContentOnPress(
       tab,
@@ -98,7 +96,7 @@ export function EditorTab({
       bindings.signal,
     )
     return () => bindings.abort()
-  }, [api, containerApi, params.kind])
+  }, [api, containerApi])
   const [title, setTitle] = useState(api.title ?? '')
   useEffect(() => {
     const subscription = api.onDidTitleChange((event) => setTitle(event.title))

@@ -54,7 +54,11 @@ test('agent paths can be configured and reset without starting a terminal', asyn
   await page.getByRole('tab', { name: 'Explorer' }).click()
   await page.getByRole('tab', { name: 'Agents' }).click()
   await configure.click()
-  await expect(search).toBeFocused()
+  await expect(
+    page
+      .getByRole('tabpanel', { name: 'Settings', exact: true })
+      .getByRole('region', { name: 'Settings', exact: true }),
+  ).toBeFocused()
   await expect(args).toHaveValue('--agent "custom agent"')
   await program.fill('discard')
   await page.keyboard.press('Escape')
