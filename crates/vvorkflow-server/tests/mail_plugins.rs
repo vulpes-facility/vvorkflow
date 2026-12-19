@@ -326,10 +326,7 @@ async fn codex_plugin_uses_the_host_hook_command_and_only_joins_workspace_termin
         concat!(env!("CARGO_BIN_EXE_vvorkflow-server"), "\n"),
     )
     .unwrap();
-    let manifest: Value = serde_json::from_str(include_str!(
-        "../../../plugins/vvorkflow-mail/.codex-plugin/plugin.json"
-    ))
-    .unwrap();
+    let manifest: Value = serde_json::from_str(include_str!("../mail/codex.json")).unwrap();
     let id = Uuid::new_v4().to_string();
     let turn = Uuid::new_v4();
     let hook = |event: &str, workspace: bool| {
@@ -388,7 +385,7 @@ async fn codex_plugin_uses_the_host_hook_command_and_only_joins_workspace_termin
     let notice = registered["hookSpecificOutput"]["additionalContext"]
         .as_str()
         .unwrap();
-    assert!(notice.contains("vvorkflow-mail"));
+    assert!(notice.contains("vpager"));
     assert!(notice.contains("before vv ack"));
     assert_eq!(registered, hook("SessionStart", true));
     let sender = Uuid::new_v4().to_string();
@@ -459,15 +456,14 @@ async fn hooks_and_cli_exchange_mail_and_release_registrations() {
     let process = |program: &str| terminal.command(program);
     let cli = || terminal.cli();
     let plugin = |file: &str| -> Value {
-        let root =
-            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../plugins/vvorkflow-mail");
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("mail");
         serde_json::from_slice(&std::fs::read(root.join(file)).unwrap()).unwrap()
     };
     let claude = Uuid::new_v4().to_string();
     let codex = Uuid::new_v4().to_string();
     let agy = Uuid::new_v4().to_string();
     let hook = |agent: &str, id: &str, event: &str| {
-        let manifest = plugin(&format!(".{agent}-plugin/plugin.json"));
+        let manifest = plugin(&format!("{agent}.json"));
         // Codex loads an inline hooks file. Claude accepts the event map directly.
         let events = match agent {
             "codex" => &manifest["hooks"]["hooks"],
@@ -483,7 +479,7 @@ async fn hooks_and_cli_exchange_mail_and_release_registrations() {
             Some(json!({"hook_event_name":event,"session_id":id})),
         )
     };
-    let monitor = plugin("monitors/monitors.json");
+    let monitor = plugin("monitors.json");
     let command = monitor[0]["command"].as_str().unwrap();
     std::fs::write(
         terminal.endpoint.folder().join("mail-cli"),
@@ -1502,9 +1498,8 @@ async fn short_commands_share_one_inbox_and_return_reusable_keys() {
 // Antigravity passes one command to sh or cmd.exe. Keep vv off PATH to
 // verify that the workspace supplies the executable.
 fn agy_command(terminal: &Terminal, start: bool) -> Command {
-    let config: Value =
-        serde_json::from_str(include_str!("../../../plugins/vvorkflow-mail/hooks.json")).unwrap();
-    let hooks = &config["vvorkflow-mail"];
+    let config: Value = serde_json::from_str(include_str!("../mail/hooks.json")).unwrap();
+    let hooks = &config["vpager"];
     let handler = if start {
         &hooks["SessionStart"][0]
     } else {
@@ -1561,14 +1556,8 @@ async fn mail_hooks_are_silent_outside_a_workspace_even_in_the_same_folder() {
     }
     #[cfg(unix)]
     {
-        let plugin: Value = serde_json::from_str(include_str!(
-            "../../../plugins/vvorkflow-mail/.claude-plugin/plugin.json"
-        ))
-        .unwrap();
-        let monitors: Value = serde_json::from_str(include_str!(
-            "../../../plugins/vvorkflow-mail/monitors/monitors.json"
-        ))
-        .unwrap();
+        let plugin: Value = serde_json::from_str(include_str!("../mail/claude.json")).unwrap();
+        let monitors: Value = serde_json::from_str(include_str!("../mail/monitors.json")).unwrap();
         for line in [
             &plugin["hooks"]["SessionStart"][0]["hooks"][0]["command"],
             &plugin["hooks"]["SessionEnd"][0]["hooks"][0]["command"],

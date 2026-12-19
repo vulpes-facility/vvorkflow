@@ -55,6 +55,7 @@ fn main() {
             "list_engines",
             "device_certificate",
             "agent_home",
+            "check_mail_plugin",
             "read_agent_instruction",
             "local_access",
             "pair_device",

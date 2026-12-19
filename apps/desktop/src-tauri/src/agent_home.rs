@@ -32,11 +32,9 @@ pub async fn read_agent_instruction(
         .map_err(|error| error.to_string())?
 }
 
-// Native installers follow main, which can be newer than the desktop app.
-// Read only version data. The command and marketplace stay fixed in the app.
-const MAIL_REQUIREMENTS: &str = "https://raw.githubusercontent.com/vulpes-facility/vvorkflow/main/plugins/vvorkflow-mail/compatibility.json";
-const CHECK_FAILED: &str =
-    "Could not verify mail plugin compatibility. Check your connection and retry.";
+const MAIL_REQUIREMENTS: &[u8] =
+    include_bytes!("../../../../crates/vvorkflow-server/mail/compatibility.json");
+const CHECK_FAILED: &str = "Could not verify the bundled version of Pager.";
 
 #[derive(serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -51,7 +49,7 @@ fn check_release(data: &[u8], command: &str, engine: &str) -> Result<(), String>
     let current = semver::Version::parse(engine).map_err(|_| CHECK_FAILED)?;
     if current.cmp_precedence(minimum).is_lt() {
         return Err(format!(
-            "Mail plugin {} requires engine {minimum} or later. Update vvorkflow (current engine {current}).",
+            "Pager {} requires engine {minimum} or later. Update vvorkflow (current engine {current}).",
             release.version
         ));
     }
@@ -65,35 +63,18 @@ pub async fn check_mail_plugin(
     command: String,
 ) -> Result<(), String> {
     local(&views.router(window.label()))?;
-    // The updater normally installs this provider, but development builds
-    // and apps without an updater key can reach this command first.
-    if rustls::crypto::CryptoProvider::get_default().is_none() {
-        let _ = rustls::ClientConfig::builder();
-    }
-    let mut response = reqwest::Client::builder()
-        .build()
-        .map_err(|_| CHECK_FAILED)?
-        .get(MAIL_REQUIREMENTS)
-        .timeout(std::time::Duration::from_secs(8))
-        .send()
-        .await
-        .and_then(reqwest::Response::error_for_status)
-        .map_err(|_| CHECK_FAILED)?;
-    let mut data = Vec::new();
-    while let Some(chunk) = response.chunk().await.map_err(|_| CHECK_FAILED)? {
-        if data.len() + chunk.len() > 8192 {
-            return Err(CHECK_FAILED.into());
-        }
-        data.extend_from_slice(&chunk);
-    }
-    check_release(&data, &command, vvorkflow_server::ENGINE_VERSION)
+    check_release(
+        MAIL_REQUIREMENTS,
+        &command,
+        vvorkflow_server::ENGINE_VERSION,
+    )
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    const RELEASE: &[u8] = include_bytes!("../../../../plugins/vvorkflow-mail/compatibility.json");
+    const RELEASE: &[u8] = MAIL_REQUIREMENTS;
 
     #[test]
     fn every_manifest_matches_the_install_check() {
@@ -104,7 +85,7 @@ mod tests {
             ("agy", "antigravity"),
         ] {
             let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(format!(
-                "../../../plugins/vvorkflow-mail/.{folder}-plugin/plugin.json"
+                "../../../crates/vvorkflow-server/mail/{folder}.json"
             ));
             let manifest: serde_json::Value =
                 serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();

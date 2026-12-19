@@ -123,7 +123,7 @@ Until Codex detects vvorkflow directly, **Start** supplies `KITTY_WINDOW_ID=0` t
 The shell MUST keep its previous environment after Codex exits.
 Commands that the user types and plugin management commands do not get this hint.\
 The app MUST NOT override the Codex daemon settings.\
-The [mail plugin](mail.md) can register after the first prompt.\
+[Pager](mail.md) can register after the first prompt.\
 The engine uses the calling console when available and the conversation's working directory for detached hooks.
 
 The project files picker selects one open worktree.\
@@ -137,29 +137,35 @@ The tab has no worktree and MUST stay out of saved workspace state.\
 The app MUST resolve the label against the current inventory and MUST NOT grant workspace access to the home folder.\
 Neither operation is available on the remote protocol.
 
-Each agent and **Mail plugin** start expanded.\
+Each agent and **Pager** start expanded.\
 A meter shows the percentage left for each period.\
 The refresh button sits beside the start button and spins during the request unless the user prefers reduced motion.\
 Usage details start collapsed and show reset times, the report source, token counts, cost and setup instructions when available.\
 The app keeps only their open or closed state in local webview storage.
 
-**Mail plugin** shows each agent's registration and version.\
-For Claude Code and Codex, a cached version alone does not indicate an installation.\
-The previous `@vvorkflow` registration has its own label and removal command.\
-If both marketplaces have a registration, the user MUST resolve the conflict in the agent.
+**Pager** shows the registration and the version for each local agent.\
+A cache alone does not establish registration.\
+If two sources are active, resolve the conflict in the agent.\
+Only a detected default command in a local workspace can run the [install or uninstall command](../../README.md#install-the-workspace-mail-plugin).\
+Before installation, the desktop checks the [requirements in the IDE](../../crates/vvorkflow-server/mail/compatibility.json).\
+If the check fails, the app shows the error on hover and keyboard focus and keeps the terminal closed.\
+Uninstall does not require this check.
 
-Each row has one **Install** or **Uninstall** button.\
-Only a detected default command in a local workspace can run the [agent's plugin command](../../README.md#install-the-workspace-mail-plugin).\
-Before installation, the desktop MUST check the local engine against the selected agent's minimum in the [published plugin requirements](../../plugins/vvorkflow-mail/compatibility.json) on `main`.
-If the engine is too old or the check fails, show a warning icon next to **Mail plugin** and leave the terminal closed.
-Show the reason on hover and keyboard focus, even when the section is collapsed.
-Uninstall MUST remain available without this check.
-The button opens a new terminal at the projects root and sends the fixed command and Enter once.\
-The terminal uses the system shell and stays open for prompts and output.\
-Plugin management MUST NOT execute a command from a project or a custom agent setting, approve hooks or remove another registration.\
-The agent manages the marketplace and the plugin files.\
-While the view stays open, it checks the registration until it changes or 30 seconds elapse.\
-Closing the terminal or refreshing **Agents** also updates the inventory.
+The app starts a new terminal at the projects root and sends the fixed `vv plugin` command.\
+The CLI MUST request confirmation before it changes an installation.\
+It accepts only an operation and an agent name.\
+The agent CLI MUST use the same terminal for its prompts, output, errors and Ctrl+C.\
+The server executable includes the plugin files and builds a versioned local marketplace for Claude Code and Codex.\
+It verifies the files before use and refuses a different source with the same name.\
+A path in a different form for the same folder, such as `\\?\C:\...` on Windows, is the same source.\
+The Claude Code CLI disables the previous user registration and installs from the local folder.\
+Codex switches the registration in one configuration file write and retains other plugins, cached versions and hook approvals.\
+The Antigravity CLI disables `vvorkflow-mail` before it installs Pager from the local folder.\
+The user MUST review and approve the six `vpager` hooks in Codex `/hooks` after the switch from `vvorkflow-mail`.\
+An older or newer installed version can switch to the IDE version with the same command.\
+The app MUST NOT approve hooks or accept an installation source from a project.\
+While the view is open it checks for a change for up to 30 seconds.\
+Closing the terminal or selecting **Refresh** also updates the inventory.
 
 ## Mail view
 

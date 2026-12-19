@@ -62,6 +62,10 @@ fn help(path: &[&str]) -> Result<(), String> {
 
 {EVENT_HELP}
 
+plugin   Bundled mail plugin
+    install <claude|codex|agy>                Install or switch to the IDE version
+    uninstall <claude|codex|agy>              Remove the active registration
+
 {IDS}
 {RETRY}
 Prefer project-purpose room IDs, e.g. vvorkflow-frontend.
@@ -110,7 +114,7 @@ The default limit is 20 (1-50). Pass next_cursor to --cursor to read older messa
 }
 
 const NOTICE: &str = "vvorkflow: new mail.";
-const WAIT: &str = "Use the vvorkflow-mail skill. Start one vv event wait with run_command, WaitMsBeforeAsync 100 and IsDaemon false. Wait for completion without polling. Read vv inbox. Send replies before vv ack. Restart the wait after draining the batch. Stop on failure or denied permission.";
+const WAIT: &str = "Use the installed workspace mail skill (vpager or legacy vvorkflow-mail). Start one vv event wait with run_command, WaitMsBeforeAsync 100 and IsDaemon false. Wait for completion without polling. Read vv inbox. Send replies before vv ack. Restart the wait after draining the batch. Stop on failure or denied permission.";
 
 type Socket = WebSocketStream<ClientStream>;
 
