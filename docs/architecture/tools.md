@@ -87,7 +87,7 @@ The editor requests `git.blame` after a change to the current line, document, ta
 It waits 220 ms after the last event and drops stale responses.
 The engine uses the unsaved text when supplied.
 Otherwise it checks the saved file version before it runs Git.
-Select the line note to read its commit, the history of the original line at that commit or revisions of the current file path.
+Select the line note, or press `mod+Alt+B` in the editor, to read its commit, the history of the original line at that commit or revisions of the current file path.
 The gutter marks additions, changes and deletions in the live text against HEAD.
 Click a mark to inspect the comparison.
 The line note belongs to the editor view and never enters the document.

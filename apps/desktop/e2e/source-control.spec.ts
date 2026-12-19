@@ -162,7 +162,7 @@ test('line attribution follows the cursor, marks edits and never enters saved te
   await page.goto(story)
   await page.getByRole('treeitem', { name: /^scratch\.md/ }).press('Enter')
   const editor = page.locator('.cm-content[contenteditable=true]')
-  const note = editor.locator('.cm-line-blame')
+  const note = page.locator('.cm-line-blame')
   await expect(note).toContainText('Author 1')
   await expect(note).toContainText('a1b2c3d4')
   await expect(note).toContainText('On feat/terminal-tabs')

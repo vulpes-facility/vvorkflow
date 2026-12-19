@@ -282,10 +282,17 @@ export function CodeEditor({
             changedLines({ git, panel, worktree }, path, changes, () =>
               openChanges?.(worktree, path),
             ),
-            lineBlame({ git, panel, worktree }, path, changes, inspect, () => ({
-              version: latest.current.version,
-              contents: session.current.draft(target)?.text,
-            })),
+            lineBlame(
+              { git, panel, worktree },
+              path,
+              changes,
+              inspect,
+              () => ({
+                version: latest.current.version,
+                contents: session.current.draft(target)?.text,
+              }),
+              platform,
+            ),
           ]
         : []
     target.dispatch({ effects: blameSlot.reconfigure(plugin) })
@@ -299,6 +306,7 @@ export function CodeEditor({
     openChanges,
     documents,
     documentId,
+    platform,
   ])
 
   // The platform changes the keys. The content, the selection, and the history stay.
