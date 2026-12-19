@@ -8,8 +8,23 @@ declare global {
   }
 }
 
+async function plugins(page: Page) {
+  await page
+    .getByRole('button', { name: 'Settings > Plugins', exact: true })
+    .click()
+  await expect(
+    page.getByRole('button', { name: 'Refresh plugins' }),
+  ).toBeVisible()
+}
+
+async function harnesses(page: Page) {
+  await page.getByRole('button', { name: 'Settings', exact: true }).click()
+  await expect(page.getByLabel('Search settings')).toBeVisible()
+  await page.getByRole('button', { name: 'Harnesses', exact: true }).click()
+}
+
 async function configureCodex(page: Page) {
-  await page.getByRole('button', { name: 'Open harness settings' }).click()
+  await harnesses(page)
   const codex = page.getByRole('group', { name: 'Codex', exact: true })
   await codex.getByLabel('Path', { exact: true }).fill('/custom/codex')
   await codex.getByRole('button', { name: 'Save', exact: true }).click()
@@ -24,7 +39,9 @@ test.beforeEach(async ({ page }) => {
 test('agent paths can be configured and reset without starting a terminal', async ({
   page,
 }) => {
-  const configure = page.getByRole('button', { name: 'Open harness settings' })
+  await expect(
+    page.getByRole('button', { name: 'Open harness settings' }),
+  ).toHaveCount(0)
   const form = page.getByRole('group', { name: 'Antigravity', exact: true })
   const program = form.getByLabel('Path', { exact: true })
   const args = form.getByLabel('Arguments', { exact: true })
@@ -37,7 +54,7 @@ test('agent paths can be configured and reset without starting a terminal', asyn
         .analyze()
     ).violations,
   ).toEqual([])
-  await configure.click()
+  await harnesses(page)
   await expect(page.getByRole('dialog')).toHaveCount(0)
   await program.fill('/custom path/agy')
   await args.fill('--agent "custom agent"')
@@ -53,8 +70,7 @@ test('agent paths can be configured and reset without starting a terminal', asyn
   await expect(page.getByText('/custom path/agy')).toBeVisible()
   await page.getByRole('tab', { name: 'Explorer' }).click()
   await page.getByRole('tab', { name: 'Agents' }).click()
-  await configure.click()
-  await expect(search).toBeFocused()
+  await harnesses(page)
   await expect(args).toHaveValue('--agent "custom agent"')
   await program.fill('discard')
   await page.keyboard.press('Escape')
@@ -71,7 +87,7 @@ test('Start combines the executable with a single line of shell arguments only o
   page,
 }) => {
   const commands = () => page.evaluate(() => window.terminalInput ?? [])
-  await page.getByRole('button', { name: 'Open harness settings' }).click()
+  await harnesses(page)
   const form = page.getByRole('group', { name: 'Claude Code', exact: true })
   const args = form.getByLabel('Arguments', { exact: true })
   await expect(args).toHaveJSProperty('tagName', 'INPUT')
@@ -128,8 +144,10 @@ test('Start gives Codex the Kitty hint without a daemon flag or custom profile',
 }) => {
   const start = page.getByRole('button', { name: 'Start Codex', exact: true })
   const commands = () => page.evaluate(() => window.terminalInput ?? [])
-  await expect(start).toBeVisible()
+  await expect(start).toHaveCount(0)
   await page.getByRole('button', { name: 'Refresh agent paths' }).click()
+  await harnesses(page)
+  await expect(start).toBeVisible()
   expect(await commands()).toEqual([])
   await start.click()
   expect(await commands()).toEqual([
@@ -191,44 +209,84 @@ test('agent sections open by default and restore each choice after reload', asyn
 }) => {
   const codex = page.getByRole('button', { name: 'Codex', exact: true })
   const claude = page.getByRole('region', { name: 'Claude Code usage' })
-  const first = page.getByRole('button', { name: 'Pager', exact: true })
-  const plugin = page.getByRole('button', {
-    name: 'Install Pager for Claude Code',
-  })
   const path = page.getByText('/Users/dev/.local/bin/codex')
-  const details = claude.getByText(/usage claude/)
   await expect(path).toBeVisible()
-  await expect(details).toBeHidden()
-  await claude.getByRole('button', { name: 'Usage unavailable' }).click()
-  await expect(details).toBeVisible()
-  await expect(plugin).toBeVisible()
-  await first.click()
+  await expect(claude.getByText(/No status line report/)).toBeVisible()
+  await expect(
+    page.getByRole('button', { name: /^Start |Pager for/ }),
+  ).toHaveCount(0)
   await claude.getByRole('button', { name: 'Usage unavailable' }).press('Space')
   await codex.click()
-  await expect(plugin).toBeHidden()
   await expect(path).toBeHidden()
-  await expect(details).toBeHidden()
-  await page.getByRole('tab', { name: 'Explorer' }).click()
-  await page.getByRole('tab', { name: 'Agents' }).click()
-  await expect(first).toBeVisible()
-  await expect(plugin).toBeHidden()
-  await expect(path).toBeHidden()
-  await expect(details).toBeHidden()
-  await first.press('Enter')
-  await expect(plugin).toBeVisible()
   await page.reload()
   await page.getByRole('tab', { name: 'Agents' }).click()
-  await expect(plugin).toBeVisible()
   await expect(claude).toBeVisible()
+  await expect(claude.getByText(/No status line report/)).toBeHidden()
   await expect(path).toBeHidden()
-  await expect(details).toBeHidden()
   await codex.click()
   await expect(path).toBeVisible()
   expect(await page.evaluate(() => window.terminalInput ?? [])).toEqual([])
 })
 
+test('plugin notices work with hover and focus and status line changes need consent', async ({
+  page,
+}) => {
+  const settings = page.getByRole('button', { name: 'Settings', exact: true })
+  const tip = page.locator('[data-slot="tooltip-content"][data-open]')
+  await expect(settings.locator('[data-plugin-notice]')).toHaveCount(1)
+  await settings.hover()
+  await expect(tip).toContainText('Pager update needed')
+  await page.mouse.move(800, 400)
+  await page.keyboard.press('Tab')
+  await settings.focus()
+  await expect(tip).toContainText('Pager update needed')
+  await plugins(page)
+  const update = page.getByRole('button', { name: 'Codex Pager update needed' })
+  await update.hover()
+  await expect(tip).toContainText('Installed 1.2.1')
+  await page.mouse.move(800, 400)
+  await page.keyboard.press('Tab')
+  await update.focus()
+  await expect(tip).toContainText('IDE Pager 1.8.1')
+  const enable = page.getByRole('button', { name: 'Enable status line' })
+  await enable.click()
+  const dialog = page.getByRole('dialog')
+  await expect(dialog).toContainText('usage claude')
+  // The same dialog as the other confirmations in Settings.
+  await expect(dialog.getByRole('button')).toHaveText(['Cancel', 'Enable'])
+  await page.keyboard.press('Escape')
+  await expect(enable).toBeFocused()
+  await enable.click()
+  await dialog.getByRole('button', { name: 'Enable', exact: true }).click()
+  await page.getByRole('button', { name: 'Remove status line' }).click()
+  await dialog.getByRole('button', { name: 'Remove', exact: true }).click()
+  await expect(enable).toBeVisible()
+  expect(await page.evaluate(() => window.terminalInput ?? [])).toEqual([])
+})
+
+test('an existing Claude status line stays in place and reports show up live', async ({
+  page,
+}) => {
+  await page.goto(
+    '/iframe.html?id=screens-workbench--agents-custom-line&viewMode=story&globals=a11y.manual:!true',
+  )
+  await page.getByRole('tab', { name: 'Agents' }).click()
+  await plugins(page)
+  await expect(page.getByText(/usage claude --passthrough/)).toBeVisible()
+  await expect(
+    page.getByRole('button', { name: /^(Enable|Remove) status line/ }),
+  ).toHaveCount(0)
+  await expect(page.getByText('No report received')).toBeVisible()
+  await page.evaluate(() =>
+    window.dispatchEvent(new Event('example-status-line')),
+  )
+  await expect(page.getByText(/^Last report/)).toBeVisible()
+  expect(await page.evaluate(() => window.terminalInput ?? [])).toEqual([])
+})
+
 test('only bundled commands run in a new terminal', async ({ page }) => {
   const commands = () => page.evaluate(() => window.terminalInput ?? [])
+  await plugins(page)
   const install = page.getByRole('button', {
     name: 'Install Pager for Claude Code',
   })
@@ -252,6 +310,7 @@ test('only bundled commands run in a new terminal', async ({ page }) => {
   expect(await page.evaluate(() => window.startedProfiles ?? [])).toEqual([])
   await configureCodex(page)
   await expect(page.getByText('/custom/codex')).toBeVisible()
+  await plugins(page)
   await expect(uninstall).toBeDisabled()
   await expect(install).toBeEnabled()
   expect(await commands()).toHaveLength(2)
@@ -264,6 +323,7 @@ test('legacy uninstall and new installs use the bundled CLI', async ({
     '/iframe.html?id=screens-workbench--agents-plugins&viewMode=story&globals=a11y.manual:!true',
   )
   await page.getByRole('tab', { name: 'Agents' }).click()
+  await plugins(page)
   await page
     .getByRole('button', { name: 'Uninstall Pager for Claude Code' })
     .click()
@@ -310,16 +370,14 @@ test('limits show local resets and accept a Claude status event without launchin
     'aria-valuetext',
     '88% left',
   )
-  await expect(codex.locator('time').first()).toBeHidden()
-  await expect(codex.getByText(/Lifetime tokens/)).toBeHidden()
-  await codex.getByRole('button', { name: 'Usage details' }).click()
+  await expect(codex.locator('time').first()).toBeVisible()
+  await expect(codex).toContainText('Codex app server')
   await expect(codex.locator('time')).toHaveCount(2)
   await expect(codex.locator('time').first()).toHaveAttribute('datetime', /Z$/)
   await expect(codex.getByText(/Lifetime tokens/)).toBeVisible()
   await expect(claude).toContainText('Usage unavailable')
   await expect(claude.getByRole('meter')).toHaveCount(0)
-  await claude.getByRole('button', { name: 'Usage unavailable' }).click()
-  await expect(claude.getByText(/vv usage claude/)).toBeVisible()
+  await expect(claude.getByText(/Open Plugins settings/)).toBeVisible()
   await page.evaluate(() =>
     window.dispatchEvent(
       new CustomEvent('example-status-line', { detail: 'waiting' }),
@@ -328,7 +386,7 @@ test('limits show local resets and accept a Claude status event without launchin
   await expect(claude).toContainText('Waiting for limits')
   await expect(claude.getByRole('meter')).toHaveCount(0)
   await expect(claude.getByText('/usage', { exact: true })).toBeVisible()
-  await expect(claude.getByText(/vv usage claude/)).toBeHidden()
+  await expect(claude.getByText(/Open Plugins settings/)).toBeHidden()
   await page.evaluate(() =>
     window.dispatchEvent(new Event('example-status-line')),
   )
@@ -371,8 +429,7 @@ test('usage survives view changes, expires on demand and refreshes one agent at 
   const refresh = page.getByRole('button', { name: 'Refresh Codex usage' })
   const start = page.getByRole('button', { name: 'Start Codex' })
   await expect(refresh).toBeVisible()
-  await expect(start).toBeVisible()
-  expect((await refresh.boundingBox())?.y).toBe((await start.boundingBox())?.y)
+  await expect(start).toHaveCount(0)
   await refresh.click()
   expect(await reads()).toEqual(['claude', 'claude', 'codex', 'codex', 'codex'])
   const foldout = page.getByRole('button', { name: 'Codex', exact: true })
@@ -401,7 +458,7 @@ test('a stale Antigravity balance retains model groups and a real zero', async (
   await expect(
     quotas.getByRole('meter', { name: 'Claude and GPT models Weekly' }),
   ).toHaveAttribute('aria-valuenow', '0')
-  await quotas.getByRole('button', { name: /Stale/ }).click()
+  await plugins(page)
   await expect(quotas.locator('time')).toHaveCount(2)
   await page
     .getByRole('button', { name: 'Uninstall Pager for Antigravity' })
@@ -422,6 +479,7 @@ test('an incompatible plugin cannot launch an installer or block removal', async
     '/iframe.html?id=screens-workbench--agents-incompatible&viewMode=story&globals=a11y.manual:!true',
   )
   await page.getByRole('tab', { name: 'Agents' }).click()
+  await plugins(page)
   const install = page.getByRole('button', {
     name: 'Install Pager for Antigravity',
   })
@@ -437,7 +495,7 @@ test('an incompatible plugin cannot launch an installer or block removal', async
   await expect(warning).toBeVisible()
   await expect(tooltip).toBeHidden()
   await expect(
-    page.locator('[data-region="side-bar"]').getByRole('alert'),
+    page.getByRole('group', { name: 'Pager settings' }).getByRole('alert'),
   ).toHaveText(message)
   await expect(install.locator('..')).not.toContainText(message)
   await warning.hover()
@@ -464,6 +522,7 @@ test('an incompatible plugin cannot launch an installer or block removal', async
 test('switch to the IDE version keeps removal available and launches only the bundled CLI', async ({
   page,
 }) => {
+  await plugins(page)
   const switchSource = page.getByRole('button', {
     name: 'Use 1.8.1 for Codex',
   })
@@ -475,4 +534,120 @@ test('switch to the IDE version keeps removal available and launches only the bu
   await expect(
     page.getByRole('button', { name: 'Uninstall Pager for Codex' }),
   ).toBeEnabled()
+})
+
+test('Pager keeps the Codex approval notice until hooks/list confirms approval', async ({
+  page,
+}) => {
+  await page.goto(
+    '/iframe.html?id=screens-workbench--agents-pager&viewMode=story&globals=a11y.manual:!true',
+  )
+  await page.getByRole('tab', { name: 'Agents' }).click()
+  const settings = page.getByRole('button', { name: 'Settings', exact: true })
+  const dot = settings.locator('[data-plugin-notice]')
+  const tip = page.locator('[data-slot="tooltip-content"][data-open]')
+  await expect(dot).toHaveCount(1)
+  await settings.hover()
+  await expect(tip).toContainText('/hooks in Codex')
+  await page.mouse.move(800, 400)
+  await page.keyboard.press('Tab')
+  await settings.focus()
+  await expect(tip).toContainText('six vpager hooks')
+  await plugins(page)
+  const icon = page.getByRole('button', { name: 'Codex Pager status' })
+  await icon.hover()
+  await expect(tip).toContainText('/hooks in Codex')
+  await page.mouse.move(800, 400)
+  await page.keyboard.press('Tab')
+  await icon.focus()
+  await expect(tip).toContainText('six vpager hooks')
+  await page.evaluate(() =>
+    document.documentElement.setAttribute('data-approved', ''),
+  )
+  await page.getByRole('button', { name: 'Refresh plugins' }).click()
+  await expect(icon).toHaveCount(0)
+  await expect(dot).toHaveCount(0)
+  expect(await page.evaluate(() => window.terminalInput ?? [])).toEqual([])
+})
+
+test('Pager restart notices list only sessions from before a change in every window', async ({
+  page,
+  context,
+}) => {
+  const story =
+    '/iframe.html?id=screens-workbench--agents-pager-restart&viewMode=story&globals=a11y.manual:!true'
+  const other = await context.newPage()
+  const views = [page, other]
+  // Both windows read the same engine, so give them the same state.
+  const engine = (values: { runs?: string; pager?: string }) =>
+    Promise.all(
+      views.map((view) =>
+        view.evaluate((values) => {
+          Object.assign(document.documentElement.dataset, values)
+          window.dispatchEvent(new Event('example-runs'))
+        }, values),
+      ),
+    )
+  const dot = (view: Page) =>
+    view
+      .getByRole('button', { name: 'Settings', exact: true })
+      .locator('[data-plugin-notice]')
+  const icon = page.getByRole('button', { name: 'Codex Pager status' })
+  const tip = page.locator('[data-slot="tooltip-content"][data-open]')
+  const refresh = page.getByRole('button', { name: 'Refresh plugins' })
+  await page.goto(story)
+  await page.getByRole('button', { name: 'Settings', exact: true }).click()
+  await page.getByRole('button', { name: 'Plugins', exact: true }).click()
+  await other.goto(story)
+  await expect(other.getByRole('tab', { name: 'Agents' })).toBeVisible()
+  await engine({ runs: 'aaaaaaaa-run' })
+  await refresh.click()
+  await expect(icon).toHaveCount(0)
+  await expect(dot(page)).toHaveCount(0)
+
+  await engine({ pager: '1.8.2' })
+  await refresh.click()
+  await expect(dot(page)).toHaveCount(1)
+  await expect(dot(other)).toHaveCount(1)
+  await engine({ runs: 'aaaaaaaa-run bbbbbbbb-run' })
+  await refresh.click()
+  await icon.hover()
+  await expect(tip).toContainText('Restart sessions aaaaaaaa.')
+  await expect(tip).not.toContainText('bbbbbbbb')
+
+  await engine({ runs: 'bbbbbbbb-run' })
+  await refresh.click()
+  await expect(dot(page)).toHaveCount(0)
+  await expect(dot(other)).toHaveCount(0)
+  await other.close()
+})
+
+test('Pager waits for Settings or Plugins to open before rechecking idle approval', async ({
+  page,
+}) => {
+  await page.clock.install()
+  await page.goto(
+    '/iframe.html?id=screens-workbench--agents-pager&viewMode=story&globals=a11y.manual:!true',
+  )
+  const settings = page.getByRole('button', { name: 'Settings', exact: true })
+  const dot = settings.locator('[data-plugin-notice]')
+  await settings.hover()
+  await expect(
+    page.locator('[data-slot="tooltip-content"][data-open]'),
+  ).toContainText('/hooks in Codex')
+  await page.evaluate(() =>
+    document.documentElement.setAttribute('data-approved', ''),
+  )
+  await page.clock.fastForward(65_000)
+  await expect(dot).toHaveCount(1)
+  await settings.click()
+  await expect(dot).toHaveCount(0)
+  await page.evaluate(() =>
+    document.documentElement.removeAttribute('data-approved'),
+  )
+  await page.getByRole('button', { name: 'Plugins', exact: true }).click()
+  await expect(
+    page.getByRole('button', { name: 'Codex Pager status' }),
+  ).toBeVisible()
+  await expect(dot).toHaveCount(1)
 })

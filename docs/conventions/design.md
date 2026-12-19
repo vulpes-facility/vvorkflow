@@ -72,6 +72,8 @@ The app MUST conform to WCAG 2.2 Level AA.
    The Welcome tab lays out by the width of the editor area, and the status bar items wrap to more rows.\
    The editor content and the terminal are two-dimensional content, which the criterion leaves out.
 9. Respect `prefers-reduced-motion`.\
+   A dialog, popover, menu or command palette MUST release keyboard input as soon as it starts to close.\
+   During the exit animation it MUST NOT take focus from another control.\
    Only menus, popovers, and the command palette move, for 120 to 160 ms.
 10. `pnpm screens` checks each screen story with axe-core, for the rules of WCAG 2.0, 2.1, and 2.2 at Level A and AA.\
     It also measures each pointer target, and finds horizontal scroll in the page and in each scroll area.\
@@ -163,10 +165,10 @@ For a detected default command, show the remaining percentage beside its period 
 Place a refresh button next to each report and keep the last figures visible during a refresh.\
 Group the expiry time, account scope, tokens and cost under the update time.\
 Label stale and unavailable data in text.\
-Place one shortcut to **Settings > Harnesses** beside the engine name.\
+Keep Agents read-only. Explain missing setup and link to **Settings > Plugins**.\
 For each harness, place **Path** above **Arguments** and align the input fields to the right of their labels.\
 Use a single-line input for each field.\
-Only **Start** in the Agents view runs the saved command.\
+Only **Start** in **Settings > Harnesses** runs the saved command.\
 Save and Reset apply only to that harness on the selected engine.\
 Cancel and Escape MUST discard edits without changing the saved command.\
 Project files shows the selected worktree path and each file path relative to it.\
@@ -174,7 +176,19 @@ The picker changes only the worktree shown in this view.\
 Open **User instructions** in read-only editor tabs and keep them separate from **Project files**.\
 Expand each agent, its usage details and **Pager** by default.\
 Remember the last state of each section.\
-Under **Pager**, show one **Install** or **Uninstall** button per agent next to its status.\
+Put **Pager** in **Settings > Plugins** on the local engine.\
+Show **Install** or **Uninstall** beside the version and **Use** with the IDE version when a switch is available.\
+Show a dot on **Settings** and an icon beside each agent that needs attention.\
+On hover and keyboard focus, show a summary on the dot and the agent, versions, session information and action on the icon.\
+For Pager in Codex, show the `/hooks` action until Codex confirms approval of all six hooks.\
+Explain any failure to read the approval state.\
+Clear both indicators when the issue is resolved.\
+Show the usage source and the last Claude Code report in **Plugins**.\
+The app MUST change the Claude Code status line only after consent in a Settings dialog in **Plugins**.\
+Use the same modal dialog as the other confirmations in Settings.\
+Show the file and command, support Escape and restore focus on cancel.\
+Removal MUST restore the previous state only when the entry is unchanged.\
+For an existing command, show the one line to add and leave the command unchanged.\
 Opening the view and refreshing paths MUST NOT start a terminal or change a plugin.
 
 ## Mail

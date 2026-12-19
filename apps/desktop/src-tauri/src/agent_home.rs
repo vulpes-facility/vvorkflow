@@ -32,6 +32,31 @@ pub async fn read_agent_instruction(
         .map_err(|error| error.to_string())?
 }
 
+#[tauri::command]
+pub async fn pager_hooks(
+    window: tauri::Window,
+    views: State<'_, Workbenches>,
+) -> Result<agent_tools::PagerHooks, String> {
+    local(&views.router(window.label()))?;
+    Ok(agent_tools::pager_hooks().await)
+}
+
+#[tauri::command]
+pub async fn claude_status_line(
+    window: tauri::Window,
+    views: State<'_, Workbenches>,
+    enabled: Option<bool>,
+) -> Result<agent_tools::StatusLine, String> {
+    local(&views.router(window.label()))?;
+    let program = super::engine_file::program().map_err(|e| e.to_string())?;
+    if !program.is_file() {
+        return Err("The local vvorkflow server is unavailable.".into());
+    }
+    tauri::async_runtime::spawn_blocking(move || agent_tools::status_line(&program, enabled))
+        .await
+        .map_err(|error| error.to_string())?
+}
+
 const MAIL_REQUIREMENTS: &[u8] =
     include_bytes!("../../../../crates/vvorkflow-server/mail/compatibility.json");
 const CHECK_FAILED: &str = "Could not verify the bundled version of Pager.";

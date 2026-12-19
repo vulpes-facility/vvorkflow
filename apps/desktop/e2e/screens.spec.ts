@@ -56,6 +56,9 @@ const screens = [
   'screens-workbench--settings-tab-light',
   'screens-workbench--settings-layers',
   'screens-workbench--settings-reflow-320',
+  'screens-workbench--settings-plugins',
+  'screens-workbench--settings-plugins-light',
+  'screens-workbench--settings-plugins-reflow-320',
   'screens-workbench--settings-harnesses',
   'screens-workbench--settings-harnesses-light',
   'screens-workbench--settings-harnesses-reflow-320',
@@ -140,6 +143,10 @@ const viewports: Record<string, { width: number; height: number }> = {
   'screens-editor--reflow-320': { width: 320, height: 256 },
   'screens-editor--search-reflow-320': { width: 320, height: 320 },
   'screens-workbench--settings-reflow-320': { width: 320, height: 560 },
+  'screens-workbench--settings-plugins-reflow-320': {
+    width: 320,
+    height: 640,
+  },
   'screens-workbench--settings-harnesses-reflow-320': {
     width: 320,
     height: 640,
@@ -290,6 +297,16 @@ for (const id of screens) {
     if (id.startsWith('screens-workbench--settings-')) {
       await page.getByRole('button', { name: 'Settings' }).click()
       await page.getByRole('heading', { name: 'Settings' }).waitFor()
+      if (id.includes('settings-plugins')) {
+        if (viewport) {
+          await page.getByRole('button', { name: /Settings category/ }).click()
+          await page.getByRole('option', { name: 'Plugins' }).click()
+        } else
+          await page
+            .getByRole('button', { name: 'Plugins', exact: true })
+            .click()
+        await page.getByRole('button', { name: 'Enable status line' }).waitFor()
+      }
       if (id.includes('settings-harnesses')) {
         if (viewport) {
           await page.getByRole('button', { name: /Settings category/ }).click()

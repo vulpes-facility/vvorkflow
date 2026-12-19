@@ -102,7 +102,7 @@ pub(super) fn matches_files(root: &Path, files: &[(String, Vec<u8>)]) -> bool {
         && check(root, Path::new(""), files).ok() == Some(files.len())
 }
 
-fn payload() -> Vec<(String, Vec<u8>)> {
+pub(super) fn payload() -> Vec<(String, Vec<u8>)> {
     FILES
         .iter()
         .map(|(p, b)| (p.to_string(), b.to_vec()))
@@ -119,7 +119,7 @@ fn io_error(error: io::Error) -> String {
 
 // Publish only complete directories. Never overwrite another version or
 // trust a marketplace or cached hooks left by a different source.
-fn publish(path: &Path, files: &[(String, Vec<u8>)]) -> Result<()> {
+pub(super) fn publish(path: &Path, files: &[(String, Vec<u8>)]) -> Result<()> {
     if !path.try_exists().map_err(io_error)? {
         let parent = path.parent().ok_or("No plugin parent directory.")?;
         fs::create_dir_all(parent).map_err(io_error)?;
@@ -227,7 +227,12 @@ fn require_inactive(dirs: &Locations, agent: &str) -> Result<()> {
 
 // A native Codex uninstall removes files that live sessions still use.
 // Commit only the local source and plugin selection in one TOML edit.
-fn codex(dirs: &Locations, root: &Path, previous: Option<&str>, install: bool) -> Result<()> {
+pub(super) fn codex(
+    dirs: &Locations,
+    root: &Path,
+    previous: Option<&str>,
+    install: bool,
+) -> Result<()> {
     use toml_edit::{DocumentMut, Item, Table, value};
     let path = dirs.codex.join("config.toml");
     let read = || match path.symlink_metadata() {
