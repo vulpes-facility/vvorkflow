@@ -33,7 +33,8 @@ An explicit `VVORKFLOW_ROOT` still selects the projects root, including its work
 5. Keep the device key and pinned PC certificates in the app's private storage.\
    Exclude these files and drafts from [Android backup and transfer](https://developer.android.com/identity/data/autobackup).\
    The WebView receives a PC name, address and opaque ID.\
-   **Forget PC** removes the local pin.\
+   **Forget PC** removes the local pin and the [local backups](workspaces.md#workspace-backups) of the PC, by the same rule as the desktop app.\
+   Its question shows the number of unsaved drafts that go with the PC.\
    Remove the device on the PC to revoke its access.
 
 ## Workspaces and files

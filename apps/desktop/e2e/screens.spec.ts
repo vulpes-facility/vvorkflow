@@ -24,6 +24,7 @@ async function tooltipShown(page: Page) {
 const screens = [
   'screens-android--pair',
   'screens-android--computers',
+  'screens-android--computers-forget',
   'screens-android--workspaces',
   'screens-android--files',
   'screens-android--editor',
@@ -39,6 +40,12 @@ const screens = [
   'screens-workbench--recent-workspaces-light',
   'screens-workbench--terminal',
   'screens-workbench--terminal-light',
+  'screens-workbench--long-tab-names',
+  'screens-workbench--long-tab-names-light',
+  'screens-workbench--long-tab-names-reflow-320',
+  'screens-workbench--many-tabs',
+  'screens-workbench--many-tabs-light',
+  'screens-workbench--many-tabs-reflow-320',
   'screens-workbench--macos-dark',
   'screens-workbench--macos-light',
   'screens-workbench--macos-full-screen',
@@ -56,6 +63,9 @@ const screens = [
   'screens-workbench--settings-tab-light',
   'screens-workbench--settings-layers',
   'screens-workbench--settings-reflow-320',
+  'screens-workbench--settings-plugins',
+  'screens-workbench--settings-plugins-light',
+  'screens-workbench--settings-plugins-reflow-320',
   'screens-workbench--settings-harnesses',
   'screens-workbench--settings-harnesses-light',
   'screens-workbench--notice',
@@ -132,6 +142,7 @@ const screens = [
 const viewports: Record<string, { width: number; height: number }> = {
   'screens-android--pair': { width: 320, height: 640 },
   'screens-android--computers': { width: 390, height: 844 },
+  'screens-android--computers-forget': { width: 320, height: 640 },
   'screens-android--workspaces': { width: 390, height: 844 },
   'screens-android--files': { width: 390, height: 844 },
   'screens-android--editor': { width: 320, height: 640 },
@@ -140,10 +151,16 @@ const viewports: Record<string, { width: number; height: number }> = {
   'screens-workbench--zoomed-200': { width: 720, height: 450 },
   'screens-workbench--reflow-320': { width: 320, height: 256 },
   'screens-workbench--root-error-reflow-320': { width: 320, height: 256 },
+  'screens-workbench--long-tab-names-reflow-320': { width: 320, height: 640 },
+  'screens-workbench--many-tabs-reflow-320': { width: 320, height: 640 },
   'screens-workbench--notice-reflow-320': { width: 320, height: 256 },
   'screens-editor--reflow-320': { width: 320, height: 256 },
   'screens-editor--search-reflow-320': { width: 320, height: 320 },
   'screens-workbench--settings-reflow-320': { width: 320, height: 560 },
+  'screens-workbench--settings-plugins-reflow-320': {
+    width: 320,
+    height: 640,
+  },
   'screens-workbench--settings-harnesses-reflow-320': {
     width: 320,
     height: 640,
@@ -181,6 +198,8 @@ for (const id of screens) {
       const ready = {
         pair: 'Connect to a PC',
         computers: 'Your PCs',
+        'computers-forget':
+          'This also deletes 3 unsaved drafts that this device keeps for this PC.',
         workspaces: 'Workspaces',
         files: 'README.md',
         editor: 'job-queue.ts',
@@ -211,6 +230,18 @@ for (const id of screens) {
         .waitFor()
     }
 
+    // The tab screens wait for the editor of their selected tab.
+    // The long titles show the tooltip of the selected tab.
+    if (id.startsWith('screens-workbench--long-tab-names')) {
+      await page.locator('.cm-line span[class]').first().waitFor()
+      await page
+        .getByRole('tab', { name: 'workspace-tab-restoration.ts', exact: true })
+        .locator('[data-slot="tooltip-trigger"]')
+        .hover()
+      await tooltipShown(page)
+    }
+    if (id.startsWith('screens-workbench--many-tabs'))
+      await page.locator('.cm-content').first().waitFor()
     // A notice waits for its actions and the tabs of its workspace.
     if (id.startsWith('screens-workbench--notice')) {
       await page
@@ -303,6 +334,16 @@ for (const id of screens) {
     if (id.startsWith('screens-workbench--settings-')) {
       await page.getByRole('button', { name: 'Settings' }).click()
       await page.getByRole('heading', { name: 'Settings' }).waitFor()
+      if (id.includes('settings-plugins')) {
+        if (viewport) {
+          await page.getByRole('button', { name: /Settings category/ }).click()
+          await page.getByRole('option', { name: 'Plugins' }).click()
+        } else
+          await page
+            .getByRole('button', { name: 'Plugins', exact: true })
+            .click()
+        await page.getByRole('button', { name: 'Enable status line' }).waitFor()
+      }
       if (id.includes('settings-harnesses')) {
         if (viewport) {
           await page.getByRole('button', { name: /Settings category/ }).click()

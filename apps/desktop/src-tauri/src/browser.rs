@@ -1,12 +1,16 @@
-//! The browser panel (`docs/architecture.md`, "Tools", "Browser panel"):
+//! The browser panel (`docs/architecture/workbench.md`, "Browser panel"):
 //! a child webview of the main window for each browser tab, which loads
-//! only `http` and `https`, and which gets no permission of the app.
+//! only web pages outside the app, and which gets no permission of the app.
 
 use serde::{Deserialize, Serialize};
 use tauri::{
     Emitter, LogicalPosition, LogicalSize, Manager, Rect, Runtime, Url, Webview, WebviewBuilder,
-    WebviewUrl, Window,
+    WebviewUrl, Window, webview::NewWindowResponse,
 };
+
+/// The schemes that the app serves to its web UI: Windows serves each one at
+/// `http://<scheme>.localhost`, and the other systems at `<scheme>://localhost`.
+const APP_SCHEMES: [&str; 5] = ["tauri", "ipc", "asset", "isolation", super::media::SCHEME];
 
 /// The event that tells the web UI a new address of a page.
 pub const NAVIGATED: &str = "browser-navigated";
@@ -36,10 +40,40 @@ pub struct Navigated {
     pub url: String,
 }
 
-/// The URL of an address: a URL with `http` or `https` and a host. A text
-/// with no scheme gets `http` for `localhost`, `127.0.0.1`, and `[::1]`, and
-/// `https` for each other host. Refuses each other scheme.
-pub fn page_url(text: &str) -> Result<Url, String> {
+/// The scheme, the host without a final dot, and the port of a URL.
+fn origin_of(url: &Url) -> Option<(&str, &str, Option<u16>)> {
+    let host = url.host_str()?;
+    Some((
+        url.scheme(),
+        host.strip_suffix('.').unwrap_or(host),
+        url.port_or_known_default(),
+    ))
+}
+
+/// The navigation boundary of a page, for its first address, the address
+/// bar, a link, a redirect, and a new window: a web page with `http` or
+/// `https` and a host, outside the app. Refuses the origin of the web UI
+/// `app`, and each scheme of the app in each form of its host.
+pub fn outside_app(url: &Url, app: &Url) -> Result<(), String> {
+    let Some((scheme, host, port)) = origin_of(url) else {
+        return Err("The address has no host.".to_owned());
+    };
+    if !matches!(scheme, "http" | "https") {
+        return Err(format!("The browser does not open the scheme {scheme}."));
+    }
+    let served = host
+        .strip_suffix(".localhost")
+        .is_some_and(|name| APP_SCHEMES.contains(&name));
+    if served || origin_of(app) == Some((scheme, host, port)) {
+        return Err("The browser does not open the pages of the app.".to_owned());
+    }
+    Ok(())
+}
+
+/// The URL of an address: a web page outside the app (`outside_app`). A
+/// text with no scheme gets `http` for `localhost`, `127.0.0.1`, and
+/// `[::1]`, and `https` for each other host.
+pub fn page_url(text: &str, app: &Url) -> Result<Url, String> {
     let text = text.trim();
     let address = if text.contains("://") {
         text.to_owned()
@@ -54,11 +88,8 @@ pub fn page_url(text: &str) -> Result<Url, String> {
     };
     let url =
         Url::parse(&address).map_err(|error| format!("The address is not a URL: {error}."))?;
-    match url.scheme() {
-        "http" | "https" if url.host().is_some() => Ok(url),
-        "http" | "https" => Err("The address has no host.".to_owned()),
-        scheme => Err(format!("The browser does not open the scheme {scheme}.")),
-    }
+    outside_app(&url, app)?;
+    Ok(url)
 }
 
 /// The label of the page of a tab. Refuses an id that is not 1 to 32
@@ -83,27 +114,32 @@ pub fn page<R: Runtime>(window: &Window<R>, id: &str) -> Result<Webview<R>, Stri
 }
 
 /// Opens the page of a tab at an address, in its area of the main window.
-/// Does nothing when the tab has a page.
+/// Does nothing when the tab has a page. `app` is the address of the web UI.
 ///
-/// The page loads only `http` and `https`: a navigation to another scheme
-/// does not happen. The web UI hears each new address with [`NAVIGATED`].
-/// It MUST NOT run on the main thread, which builds the webview.
+/// Each navigation of the page, and each new window that it asks for, stays
+/// in the boundary of [`outside_app`]. A new window does not open: its
+/// address opens in the page. The web UI hears each new address with
+/// [`NAVIGATED`]. It MUST NOT run on the main thread, which builds the
+/// webview.
 pub fn open<R: Runtime>(
     window: &Window<R>,
     id: &str,
     address: &str,
+    app: &Url,
     bounds: Bounds,
 ) -> Result<(), String> {
     let label = label(window.label(), id)?;
     if window.get_webview(&label).is_some() {
         return Ok(());
     }
-    let url = page_url(address)?;
+    let url = page_url(address, app)?;
     let teller = window.clone();
     let tab = id.to_owned();
-    let builder =
-        WebviewBuilder::new(&label, WebviewUrl::External(url)).on_navigation(move |next| {
-            let allowed = matches!(next.scheme(), "http" | "https");
+    let (web, opener, page) = (app.clone(), window.clone(), label.clone());
+    let app = app.clone();
+    let builder = WebviewBuilder::new(&label, WebviewUrl::External(url))
+        .on_navigation(move |next| {
+            let allowed = outside_app(next, &app).is_ok();
             if allowed {
                 let navigated = Navigated {
                     id: tab.clone(),
@@ -112,6 +148,15 @@ pub fn open<R: Runtime>(
                 let _ = teller.emit_to(teller.label(), NAVIGATED, navigated);
             }
             allowed
+        })
+        .on_new_window(move |next, _| {
+            if outside_app(&next, &web).is_ok()
+                && let Some(page) = opener.get_webview(&page)
+            {
+                // The page navigates after the request ends.
+                tauri::async_runtime::spawn(async move { page.navigate(next) });
+            }
+            NewWindowResponse::Deny
         });
     let Rect { position, size } = bounds.rect();
     window
@@ -138,11 +183,16 @@ pub fn place<R: Runtime>(
 
 #[cfg(test)]
 mod tests {
-    use super::{label, page_url};
+    use super::{label, outside_app, page_url};
+    use tauri::Url;
+
+    fn windows_app() -> Url {
+        Url::parse("http://tauri.localhost/").unwrap()
+    }
 
     #[test]
     fn an_address_gets_its_scheme_and_only_the_web_opens() {
-        let url = |text: &str| page_url(text).map(|url| url.to_string());
+        let url = |text: &str| page_url(text, &windows_app()).map(|url| url.to_string());
         assert_eq!(
             url("localhost:5173/app").unwrap(),
             "http://localhost:5173/app"
@@ -162,8 +212,47 @@ mod tests {
             "ftp://host/",
             "https://",
         ] {
-            assert!(page_url(text).is_err(), "{text}");
+            assert!(page_url(text, &windows_app()).is_err(), "{text}");
         }
+    }
+
+    #[test]
+    fn a_tab_never_opens_the_app() {
+        for text in [
+            "http://tauri.localhost/",
+            "HTTP://TAURI.LOCALHOST:8080/x",
+            "https://tauri.localhost./",
+            "http://ipc.localhost/plugin",
+            "http://asset.localhost/a",
+            "http://vvfile.localhost/a",
+            "tauri.localhost",
+            "http://tauri%2Elocalhost/",
+            "http://tauri\u{3002}localhost/",
+            "tauri://localhost/",
+        ] {
+            for app in ["http://tauri.localhost/", "tauri://localhost/"] {
+                let app = Url::parse(app).unwrap();
+                assert!(page_url(text, &app).is_err(), "{text} from {app}");
+            }
+        }
+        // A debug build loads its web UI from the dev server, which a tab
+        // does not open either; another port of the same host opens.
+        let dev = Url::parse("http://localhost:5173/").unwrap();
+        for text in ["localhost:5173", "http://LOCALHOST.:5173/x"] {
+            assert!(page_url(text, &dev).is_err(), "{text}");
+        }
+        for text in [
+            "localhost:5174",
+            "http://app.localhost/",
+            "https://example.com",
+        ] {
+            assert!(page_url(text, &dev).is_ok(), "{text}");
+        }
+        // A redirect or a new window gets the same check as an address.
+        let redirect = Url::parse("http://Tauri.LocalHost:80/index.html").unwrap();
+        assert!(outside_app(&redirect, &windows_app()).is_err());
+        let web = Url::parse("https://example.com/next").unwrap();
+        assert!(outside_app(&web, &windows_app()).is_ok());
     }
 
     #[test]

@@ -500,7 +500,7 @@ fn a_range_reads_a_part_of_a_file_of_each_size() {
     );
     assert_eq!(
         code(place.range(".git/index", 0, 1, None)),
-        ErrorCode::NotFound
+        ErrorCode::PermissionDenied
     );
 }
 

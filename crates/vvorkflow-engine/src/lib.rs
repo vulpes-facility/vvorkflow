@@ -154,15 +154,34 @@ impl Root {
         Ok(())
     }
 
-    fn check_entry(&self, path: &Path, shown: &str) -> Result<(), EngineError> {
+    fn refuse_nested(&self, path: &Path) -> Result<(), EngineError> {
         if self.in_nested_tree(path) {
             return Err(error(
                 ErrorCode::PermissionDenied,
                 "Open this entry in its own worktree.".into(),
             ));
         }
+        Ok(())
+    }
+
+    fn check_entry(&self, path: &Path, shown: &str) -> Result<(), EngineError> {
+        self.refuse_nested(path)?;
         self.check_private(path, shown)?;
         files::refuse_git(&self.dir, path, shown)
+    }
+
+    /// Whether a path that git names belongs to this worktree: no `.git`
+    /// name, and not in the private folder or in a nested worktree.
+    fn shows_git_path(&self, path: &str) -> bool {
+        let path = Path::new(path);
+        !self.in_nested_tree(path) && files::refuse_git_name(path, "").is_ok()
+    }
+
+    /// Refuses a path of a git request that a list of git leaves out.
+    fn check_git_path(&self, shown: &str) -> Result<(), EngineError> {
+        let path = files::file_path(shown)?;
+        files::refuse_git_name(path, shown)?;
+        self.refuse_nested(path)
     }
 
     fn protect_worktrees(&self, path: &Path) -> Result<(), EngineError> {
@@ -250,12 +269,7 @@ impl Engine {
                     "Only the local app can ask for a system path.".to_owned(),
                 ));
             }
-            Request::OpenFolder(open) => {
-                let folder = absolute(&open.path)?
-                    .canonicalize()
-                    .map_err(|error| io_error(error, &open.path))?;
-                return self.remote_project(&folder, &open.path);
-            }
+            Request::OpenFolder(open) => return self.check_remote_workspace(&open.path),
             Request::ListDirectory(ListDirectory { worktree, .. })
             | Request::GitState(WorktreeRef { worktree })
             | Request::GitHistory(vvorkflow_protocol::GitHistory { worktree, .. })
@@ -289,11 +303,7 @@ impl Engine {
             Request::SaveWorkspaceState(save) => return self.check_remote_workspace(&save.key),
             Request::WriteWorkspace(write) => {
                 let path = absolute(&write.path)?;
-                let folder = path
-                    .parent()
-                    .unwrap_or(&path)
-                    .canonicalize()
-                    .map_err(|error| io_error(error, &write.path))?;
+                let folder = self.remote_real(path.parent().unwrap_or(&path), &write.path)?;
                 // A workspace file may sit directly in the projects root.
                 let file = folder.join(path.file_name().unwrap_or_default());
                 self.remote_project(&file, &write.path)?;
@@ -324,10 +334,33 @@ impl Engine {
     }
 
     fn check_remote_workspace(&self, name: &str) -> Result<(), EngineError> {
-        let path = absolute(name)?
-            .canonicalize()
-            .map_err(|err| io_error(err, name))?;
-        self.remote_project(&path, name)
+        self.remote_real(&absolute(name)?, name).map(drop)
+    }
+
+    /// The path of a remote request after its symbolic links, when it is in
+    /// the projects root. A path outside the root, also through a link, has
+    /// one answer whether or not it exists (`permissionDenied`): the engine
+    /// tells that a path is missing only when the part that exists is in the
+    /// root.
+    fn remote_real(&self, path: &Path, name: &str) -> Result<PathBuf, EngineError> {
+        match path.canonicalize() {
+            Ok(real) => {
+                self.remote_project(&real, name)?;
+                Ok(real)
+            }
+            Err(failed) => {
+                let shared = path
+                    .ancestors()
+                    .skip(1)
+                    .find_map(|folder| folder.canonicalize().ok())
+                    .is_some_and(|real| self.remote_project(&real, name).is_ok());
+                Err(if shared {
+                    io_error(failed, name)
+                } else {
+                    not_shared(name)
+                })
+            }
+        }
     }
 
     // Some owners use a repository itself as the projects root.
@@ -338,10 +371,7 @@ impl Engine {
         {
             Ok(())
         } else {
-            Err(error(
-                ErrorCode::PermissionDenied,
-                format!("{name} is not a shared project inside the projects root."),
-            ))
+            Err(not_shared(name))
         }
     }
 
@@ -792,11 +822,12 @@ impl Engine {
     }
 
     /// Lists one folder of an opened worktree: the folders first, then the
-    /// files, each in name order. The `.git` entry is left out.
+    /// files, each in name order. Each `.git` entry is left out.
     ///
     /// Refuses a worktree that is not open, and a path that leaves it, also
-    /// through a symbolic link (`permissionDenied`); a path with `..` or with
-    /// a root (`invalidArgument`); and a folder that does not exist
+    /// through a symbolic link, or that reaches git data, the private folder,
+    /// or a nested worktree (`permissionDenied`); a path with `..` or with a
+    /// root (`invalidArgument`); and a folder that does not exist
     /// (`notFound`).
     pub fn list_directory(
         &self,
@@ -804,26 +835,23 @@ impl Engine {
     ) -> Result<Vec<DirectoryEntry>, EngineError> {
         let root = self.root(&request.worktree)?;
         let relative = plain_relative(&request.path)?;
-        root.check_private(relative, &request.path)?;
-        if root.in_nested_tree(relative) {
-            return Err(error(
-                ErrorCode::PermissionDenied,
-                "Open this folder in its own worktree.".into(),
-            ));
-        }
-        let folder = if relative.as_os_str().is_empty() {
-            root.dir.try_clone()
-        } else {
-            root.dir.open_dir(relative)
-        }
-        .map_err(|error| io_error(error, &request.path))?;
+        let folder = {
+            let _changes = self.changes();
+            root.check_entry(relative, &request.path)?;
+            if relative.as_os_str().is_empty() {
+                root.dir.try_clone()
+            } else {
+                root.dir.open_dir(relative)
+            }
+            .map_err(|error| io_error(error, &request.path))?
+        };
         let entries = folder
             .entries()
             .map_err(|error| io_error(error, &request.path))?;
         let mut list: Vec<DirectoryEntry> = entries
             .filter_map(Result::ok)
             .filter(|entry| {
-                entry.file_name() != ".git"
+                !files::is_git_name(&entry.file_name())
                     && !root.in_nested_tree(&relative.join(entry.file_name()))
             })
             .map(|entry| {
@@ -862,7 +890,6 @@ impl Engine {
             (root.path.clone(), EntryKind::Folder)
         } else {
             let path = files::file_path(shown)?;
-            files::refuse_git_name(path, shown)?;
             root.check_entry(path, shown)?;
             let relative = root
                 .dir
@@ -921,7 +948,9 @@ impl Engine {
                 format!("{} is no longer the open folder.", root.path.display()),
             ));
         }
-        git::status(git_dir, &root.path)
+        let mut changed = git::status(git_dir, &root.path)?;
+        changed.retain(|change| root.shows_git_path(&change.path));
+        Ok(changed)
     }
 
     /// List regular files only. Git can also list deleted files and submodules.
@@ -950,7 +979,7 @@ impl Engine {
                     ));
                 }
                 let mut files = git::files(git_dir, &root.path, options.include_ignored)?;
-                files.retain(|name| !root.in_nested_tree(Path::new(name)) && filter.accepts(name));
+                files.retain(|name| root.shows_git_path(name) && filter.accepts(name));
                 let more = files.len() > search::FILES_LIMIT;
                 files.truncate(search::FILES_LIMIT);
                 (files, more)
@@ -962,14 +991,11 @@ impl Engine {
         }
         if root.git_dir.is_some() {
             paths.retain(|shown| {
-                let Ok(path) = files::file_path(shown) else {
-                    return false;
-                };
-                files::refuse_git_name(path, shown).is_ok()
-                    && root
-                        .dir
+                files::file_path(shown).is_ok_and(|path| {
+                    root.dir
                         .symlink_metadata(path)
                         .is_ok_and(|metadata| metadata.is_file())
+                })
             });
         }
         Ok(vvorkflow_protocol::FileList { paths, truncated })
@@ -1131,8 +1157,7 @@ impl Engine {
         revision: &str,
     ) -> Result<FileText, EngineError> {
         let root = self.root(worktree)?;
-        let path = files::file_path(shown)?;
-        files::refuse_git_name(path, shown)?;
+        root.check_git_path(shown)?;
         let Some(git_dir) = &root.git_dir else {
             return Err(error(
                 ErrorCode::NotFound,
@@ -1212,7 +1237,6 @@ impl Engine {
         let _changes = self.changes();
         for (path, shown) in [(from, &request.from), (to, &request.to)] {
             root.protect_worktrees(path)?;
-            files::refuse_git_name(path, shown)?;
             root.check_entry(path, shown)?;
         }
         entries::copy(&root.dir, &root.path, from, to)
@@ -1358,6 +1382,13 @@ pub(crate) fn same_folder(dir: &Dir, path: &Path) -> bool {
         return false;
     };
     opened == now
+}
+
+fn not_shared(name: &str) -> EngineError {
+    error(
+        ErrorCode::PermissionDenied,
+        format!("{name} is not a shared project inside the projects root."),
+    )
 }
 
 fn absolute(path: &str) -> Result<PathBuf, EngineError> {

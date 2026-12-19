@@ -1,5 +1,6 @@
 //! Direct, bidirectional mail between the owner's registered engines.
 //! Never advertise a route received from another engine.
+mod recovery;
 mod wire;
 use super::*;
 use crate::{Endpoint, Token};
@@ -445,6 +446,7 @@ impl Mail {
 
     async fn dial(&self, dest: Destination, owner: Uuid, ready: watch::Sender<bool>) {
         let mut wake = self.peers.dial.subscribe();
+        let mut delay = recovery::FIRST;
         loop {
             wake.borrow_and_update();
             let connected = self
@@ -479,11 +481,25 @@ impl Mail {
                     }
                 }
             }
-            ready.send_replace(false);
-            // No background polling. Only a local registration, a list request
-            // or a connection manager change retries a failed connection.
-            if wake.changed().await.is_err() {
-                break;
+            if ready.send_replace(false) {
+                delay = recovery::FIRST;
+            }
+            // No timer on a live route, including a connection initiated
+            // by the other engine. Only failed connections need backoff.
+            let retry = !self.members().is_empty()
+                && !self
+                    .peers
+                    .routes()
+                    .values()
+                    .any(|r| r.address == Some(dest.address));
+            tokio::select! {
+                result = wake.changed() => {
+                    if result.is_err() {break;}
+                    delay = recovery::FIRST;
+                }
+                _ = tokio::time::sleep(delay), if retry => {
+                    delay = (delay*2).min(recovery::MAX);
+                }
             }
         }
     }
@@ -542,8 +558,13 @@ struct Link<'a> {
 
 impl Drop for Link<'_> {
     fn drop(&mut self) {
-        let removed = self.mail.peers.routes().remove(&self.id).is_some();
-        if removed {
+        let removed = self.mail.peers.routes().remove(&self.id);
+        if let Some(route) = removed {
+            // A saved destination may have been using the inbound half
+            // of a simultaneous dial. Its worker has no socket to wake it.
+            if route.owner.is_none() && route.address.is_some() && route.ready {
+                self.mail.peers.listening();
+            }
             self.mail
                 .refresh_subscriptions(&mut self.mail.members(), None);
             self.mail.activity.changed();
@@ -593,7 +614,9 @@ impl<'a> Link<'a> {
                 .find(|(_, r)| r.address == Some(peer) && r.engine == engine)
         {
             let prefer_dial = mail.peers.instance < engine;
-            if route.owner.is_some() == prefer_dial || owner.is_some() != prefer_dial {
+            // A newly authenticated inbound connection from the same
+            // instance can replace a half-open socket after a peer wakes.
+            if route.owner.is_some() != owner.is_some() && owner.is_some() != prefer_dial {
                 return Err(());
             }
             routes.remove(&previous);
@@ -623,9 +646,12 @@ impl<'a> Link<'a> {
         let mut parts = HashMap::new();
         channel.send_roster(self.mail.roster()).await?;
         let mut pending = HashMap::<Uuid, Outgoing>::new();
+        let changed = recovery::host_change();
+        tokio::pin!(changed);
         loop {
             let expiry = pending.values().map(|out| out.expires).min();
             tokio::select! {
+                _ = &mut changed => return Err(()),
                 _ = tokio::time::sleep_until(expiry.unwrap_or_else(Instant::now)), if expiry.is_some() => return Err(()),
                 _ = roster.changed() => channel.send_roster(self.mail.roster()).await?,
                 out = self.outgoing.recv(), if pending.len() < MAX_PENDING => {

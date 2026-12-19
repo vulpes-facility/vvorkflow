@@ -16,14 +16,16 @@ These rules keep each request of the protocol inside the folders that the user o
    A symbolic link that stays in the root works.
 4. Git takes paths, not handles.\
    So the engine runs git with the git directory and the worktree that git named when the folder opened, and git never looks for a repository above the root.\
-   Just before git runs, the engine checks that the path of the root still leads to its handle.
+   Just before git runs, the engine checks that the path of the root still leads to its handle.\
+   Each path that git names or takes MUST pass the rule of a file request: no `.git` name, no path in a nested checkout, and no path in `.vvorkflow` when the root is the projects root.\
+   `Root::check_entry` keeps this rule for the entries, and `Root::check_git_path` and `Root::shows_git_path` keep it for git.
 5. Known limit: between that check and the git process, another process could replace the folder.\
    Git could then read or change another folder that the user can access.\
    A process that runs as the user already has the same access to that folder.\
    The terminals of the engine also run as the user.\
    So this limit does not give a client more than the user has.
 6. A worktree whose folder is gone, but that git still lists, is left out of the repository.
-7. The engine checks each path of a file, and opens it, under one lock, which each write and each change of an entry also takes.\
+7. The engine checks each path of a file or of a folder that it lists, and opens it, under one lock, which each write and each change of an entry also takes.\
    So no request of a client can change an entry between the check of a path and its open, for example to put a link to `.git` there.\
    Known limit: another process that runs as the user can, as rule 5 says, and it can change that entry itself.
 8. On Unix, a rename goes through the handles of the two folders, with an operation that cannot write over an entry.\

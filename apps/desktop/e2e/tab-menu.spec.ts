@@ -118,7 +118,13 @@ test('a click while the menu closes keeps its focus', async ({ page }) => {
   await expect(page.locator('[data-slot="context-menu-content"]')).toHaveCount(
     0,
   )
-  await expect(agentTab(page)).toBeFocused()
+  // The click gives the keyboard to the terminal of the tab.
+  await expect(agentTab(page)).toHaveAttribute('aria-selected', 'true')
+  await expect(
+    page.getByRole('textbox', { name: 'Terminal input' }).filter({
+      visible: true,
+    }),
+  ).toBeFocused()
 })
 
 test('the menu of the side bar header sets its width without a drag', async ({

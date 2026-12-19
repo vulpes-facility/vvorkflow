@@ -21,6 +21,11 @@ pub(super) struct Turn {
 
 impl Turn {
     pub(super) fn notify(&mut self) -> bool {
+        // Until the hook's recipient opens the inbox, one wake covers all
+        // arrivals. After that read a new arrival needs its own fallback.
+        if self.unread {
+            return true;
+        }
         // The next batch can arrive between the last ack and its asynchronous
         // PostToolUse hook. Keep it for that hook, or for Finish if the hook
         // never starts. No timer or second subscription is necessary.

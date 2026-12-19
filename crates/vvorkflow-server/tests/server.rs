@@ -341,9 +341,26 @@ async fn a_folder_that_other_users_can_replace_is_refused() {
     let refused = endpoint.prepare().unwrap_err();
     assert!(refused.contains("Other users can replace"), "{refused}");
 
+    assert!(refused.contains("mkdir -m 700"), "{refused}");
+    assert!(refused.contains("export XDG_RUNTIME_DIR="), "{refused}");
+    assert_eq!(
+        shared.metadata().unwrap().permissions().mode() & 0o7777,
+        0o777
+    );
+
     // With the sticky bit, as on /tmp, other users cannot rename the folder.
     std::fs::set_permissions(&shared, std::fs::Permissions::from_mode(0o1777)).unwrap();
     endpoint.prepare().unwrap();
+
+    let folder = endpoint.folder();
+    std::fs::set_permissions(folder, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let error = endpoint.check().unwrap_err();
+    assert_eq!(error.kind(), std::io::ErrorKind::PermissionDenied);
+    assert!(error.to_string().contains("XDG_RUNTIME_DIR"), "{error}");
+    assert_eq!(
+        folder.metadata().unwrap().permissions().mode() & 0o7777,
+        0o755
+    );
 }
 
 #[cfg(unix)]

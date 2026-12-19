@@ -1,3 +1,4 @@
+import { usePluginNotices } from './settings/use-plugin-notices'
 import { gotoLine } from '@codemirror/search'
 import { EditorView } from '@codemirror/view'
 import { Navigation } from '../model/navigation'
@@ -233,6 +234,11 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
   // Wait for the engine list before offering actions on this computer.
   const local = !engines || engineList.data?.current === null
   const engine = engineList.data?.current ?? 'local'
+  const pluginStatus = usePluginNotices(
+    local ? props.agentHome : undefined,
+    props.mail,
+    props.workspace?.key,
+  )
   const { agentUsage } = props
   // Refresh a cached report on an engine event even when another view is open.
   // An event never starts a first read for an agent the user has not viewed.
@@ -908,18 +914,9 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
               usage={props.agentUsage}
               home={local ? props.agentHome : undefined}
               openInstruction={(path) => openAgentFile(undefined, path)}
-              shell={props.defaultTerminalProfile}
-              startTerminal={
-                workspace && props.onNewTerminalWith
-                  ? (start) => {
-                      if (drawer) setSideBarOpen(false)
-                      props.onNewTerminalWith?.(start)
-                    }
-                  : undefined
-              }
-              openSettings={() => {
+              openPlugins={() => {
                 if (drawer) setSideBarOpen(false)
-                setSettingsAsked({ category: 'harnesses' })
+                setSettingsAsked({ category: 'plugins' })
               }}
               settings={settings.data}
             />
@@ -1084,6 +1081,7 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
         onOpenWorkspace: onOpenWorkspace && action('open-workspace'),
         onOpenRecentWorkspace,
         settingsRequest: settingsAsked,
+        pluginNotices: pluginStatus.notices,
         harnesses:
           props.listAgents && (!engines || engineList.data)
             ? {
@@ -1153,6 +1151,7 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
                         <ActivityAction
                           platform={platform}
                           label="Settings"
+                          notice={pluginStatus.summary}
                           icon={Settings}
                           shortcut={hotkeys?.settings ?? 'mod+,'}
                           onClick={action('settings')}

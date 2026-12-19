@@ -321,6 +321,7 @@ export function TerminalSurface({
       if (!element.isConnected || !element.clientWidth || !element.clientHeight)
         return
       opened = true
+      attached.disconnect()
       terminal.open(element)
       // A paused terminal must let Tab reach the resume button.
       element.addEventListener('keydown', tabWhilePaused, true)
@@ -360,6 +361,14 @@ export function TerminalSurface({
       else openWhenReady()
     })
     resize.observe(element)
+    // A terminal that the user selects must have its input before the next
+    // key (docs/architecture/terminals.md). So open in the task that shows the
+    // host, not at the next frame, when the resize observer reports it.
+    const attached = new MutationObserver(openWhenReady)
+    attached.observe(document, { childList: true, subtree: true })
+    // The load of a font that is already loaded ends before the next task.
+    // Do not use document.fonts.check(): WebKit also counts a font that still
+    // loads with font-display: swap, and the cells then take the fallback size.
     void document.fonts
       .load(`${fontSize}px ${fontFamily}`)
       .catch(() => [])
@@ -375,6 +384,7 @@ export function TerminalSurface({
       unsubscribe()
       scheme.disconnect()
       resize.disconnect()
+      attached.disconnect()
       user?.dispose()
       input.dispose()
       binary.dispose()

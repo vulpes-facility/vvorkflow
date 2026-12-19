@@ -24,10 +24,6 @@ fn check_commit(id: &str) -> Result<(), EngineError> {
     Ok(())
 }
 
-fn check_path(path: &str) -> Result<(), EngineError> {
-    files::refuse_git_name(files::file_path(path)?, path)
-}
-
 impl Root {
     fn command(&self, args: &[&str]) -> Result<Command, EngineError> {
         let dir = self
@@ -110,14 +106,19 @@ impl Root {
             "-z",
         ])?;
         let mut state = GitState {
-            revision: files::version(&bytes),
+            revision: String::new(),
             branch: String::new(),
             head: String::new(),
             changes: Vec::new(),
         };
         let text =
             std::str::from_utf8(&bytes).map_err(|_| failed("A changed file name is not UTF-8."))?;
+        // The revision covers only the records that the client can see.
+        let mut shown = Vec::new();
         for record in text.split('\0') {
+            if record.starts_with("# ") {
+                shown.push(record);
+            }
             if let Some(head) = record.strip_prefix("# branch.oid ") {
                 if head != "(initial)" {
                     state.head = head.to_owned();
@@ -150,12 +151,17 @@ impl Root {
             } else {
                 continue;
             };
+            if !self.shows_git_path(path) {
+                continue;
+            }
+            shown.push(record);
             state.changes.push(GitChange {
                 path: path.to_owned(),
                 index: index.into(),
                 working: working.into(),
             })
         }
+        state.revision = files::version(shown.join("\0").as_bytes());
         Ok(state)
     }
 }
@@ -189,7 +195,7 @@ impl Engine {
         }
         match edit.action {
             GitAction::Stage | GitAction::Unstage => {
-                check_path(value)?;
+                root.check_git_path(value)?;
                 let change = state
                     .changes
                     .iter()
@@ -249,7 +255,7 @@ impl Engine {
         ];
         let range;
         if let Some(path) = &request.path {
-            check_path(path)?;
+            root.check_git_path(path)?;
             if let Some(line) = request.line {
                 let hash = request
                     .commit
@@ -321,10 +327,15 @@ impl Engine {
         let text =
             std::str::from_utf8(&bytes).map_err(|_| failed("A changed file name is not UTF-8."))?;
         let mut names = text.split_terminator('\0');
-        let paths = names.by_ref().take(2000).map(str::to_owned).collect();
+        let paths = names
+            .by_ref()
+            .filter(|name| root.shows_git_path(name))
+            .take(2000)
+            .map(str::to_owned)
+            .collect();
         Ok(FileList {
             paths,
-            truncated: names.next().is_some(),
+            truncated: names.any(|name| root.shows_git_path(name)),
         })
     }
 
@@ -335,7 +346,7 @@ impl Engine {
 
     pub fn git_blame(&self, request: GitBlame) -> Result<Attribution, EngineError> {
         let root = self.root(&request.worktree)?;
-        check_path(&request.path)?;
+        root.check_git_path(&request.path)?;
         let contents = match request.contents {
             Some(text) => text,
             None => {

@@ -35,10 +35,13 @@ M5 adds three error codes: `conflict`, the state is not the state that the clien
 2. Each path and each name in the protocol is the exact name, as UTF-8.\
    A listing leaves out a name that is not valid UTF-8, and `folder.open` refuses a folder whose path is not valid UTF-8 (`invalidArgument`).\
    The engine never puts a replacement character in a name, so two entries never have one name in the protocol.
-3. The engine refuses each request of this section for the `.git` entry of a worktree and for each path in it (`permissionDenied`).\
-   The check is on the entries that the request reaches through its handles, and not only on its names:\
-   the engine refuses when the entry, or a folder above it in the worktree, is the same entry of the file system as `.git`.\
-   So a name in another letter case, a symbolic link, and another name of the file system for that folder, such as a short name on Windows, are refused too.
+3. The engine refuses each request of this section for a `.git` entry at any depth of a worktree, and for each path in it (`permissionDenied`).\
+   This rule also applies to a `.git` name that does not exist yet, so no request can make a `.git` entry, and to a folder with no repository.\
+   The engine compares each name of the path, and each name after the symbolic links in the worktree, with `.git` in each letter case.\
+   It also compares the entries that the request reaches through its handles:\
+   the engine refuses when the entry, or a folder above it in the worktree, is the same entry of the file system as the `.git` entry of its folder.\
+   So a symbolic link, and another name of the file system for that folder, such as a short name on Windows, are refused too.\
+   `directory.list` has the same rule for its folder, and leaves out each `.git` entry in each letter case.
 4. On Windows, the engine refuses a name with a colon, which can name another stream of a file, and the name of a device (`invalidArgument`).
 5. A request reads and writes only a regular file, and lists, makes, renames, and deletes only files, folders, and symbolic links.\
    The engine refuses each other kind, such as a pipe or a device (`invalidArgument`).
