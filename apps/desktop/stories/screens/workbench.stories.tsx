@@ -773,3 +773,15 @@ export const NoticeLight: Story = {
   globals: { colorScheme: 'light' },
 }
 export const NoticeReflow320: Story = { ...Notice }
+
+/**
+ * The notice of a file tab: the screen test edits scratch.md, and another
+ * program changes it on the disk. The notice is in the status bar, and the
+ * tab shows that it has one.
+ */
+export const FileNotice: Story = { ...Files }
+export const FileNoticeLight: Story = {
+  ...Files,
+  globals: { colorScheme: 'light' },
+}
+export const FileNoticeReflow320: Story = { ...Files }
