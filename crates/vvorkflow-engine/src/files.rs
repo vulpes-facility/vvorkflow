@@ -50,15 +50,55 @@ pub(crate) fn is_device_name(name: &str) -> bool {
         .any(|device| device.eq_ignore_ascii_case(stem))
 }
 
-/// Refuses (`permissionDenied`) a path that reaches the `.git` entry of the
-/// worktree or an entry in it. The check is on the entries of the file
-/// system: the path with the links in the worktree resolved, and each folder
-/// on it, is compared with the `.git` entry. So another letter case, a link,
-/// and another name of the system for that entry are refused too.
+/// Refuses (`permissionDenied`) a path that reaches a `.git` entry at any
+/// depth, or an entry in one, also a `.git` entry that does not exist yet.
+/// Each name of the request and each name after the links in the worktree
+/// is compared in each letter case. Each entry on the resolved path is also
+/// compared, as an entry of the file system, with the `.git` entry of its
+/// folder, so another name of the system for that entry is refused too.
 ///
 /// A path whose entry does not exist yet is checked through its folder.
 pub(crate) fn refuse_git(dir: &Dir, path: &Path, shown: &str) -> Result<(), EngineError> {
-    refuse_internal(dir, path, shown, ".git")
+    refuse_git_name(path, shown)?;
+    if path.as_os_str().is_empty() {
+        return Ok(());
+    }
+    let real = resolved(dir, path, shown)?;
+    refuse_git_name(&real, shown)?;
+    let mut folder = PathBuf::new();
+    for part in real.components() {
+        let entry = folder.join(part);
+        let git = match identity(dir, &folder.join(".git")) {
+            Ok(git) => Some(git),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => None,
+            Err(error) => return Err(io_error(error, shown)),
+        };
+        // A new entry is not there yet: only its folders can be `.git`.
+        if git.is_some_and(|git| identity(dir, &entry).is_ok_and(|found| found == git)) {
+            return Err(in_git_data(shown));
+        }
+        folder = entry;
+    }
+    Ok(())
+}
+
+/// The path after the links in the worktree, or the path of the folder of a
+/// new entry with its name.
+fn resolved(dir: &Dir, path: &Path, shown: &str) -> Result<PathBuf, EngineError> {
+    match dir.canonicalize(path) {
+        Ok(real) => Ok(real),
+        Err(missing) if missing.kind() == io::ErrorKind::NotFound => {
+            let parent = path.parent().unwrap_or(Path::new(""));
+            let folder = if parent.as_os_str().is_empty() {
+                PathBuf::new()
+            } else {
+                dir.canonicalize(parent)
+                    .map_err(|error| io_error(error, shown))?
+            };
+            Ok(folder.join(path.file_name().unwrap_or_default()))
+        }
+        Err(error) => Err(io_error(error, shown)),
+    }
 }
 
 /// Protect a reserved directory, including links that resolve into it.
@@ -73,20 +113,7 @@ pub(crate) fn refuse_internal(
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
         Err(error) => return Err(io_error(error, name)),
     };
-    let real = match dir.canonicalize(path) {
-        Ok(real) => real,
-        Err(missing) if missing.kind() == io::ErrorKind::NotFound => {
-            let parent = path.parent().unwrap_or(Path::new(""));
-            let folder = if parent.as_os_str().is_empty() {
-                PathBuf::new()
-            } else {
-                dir.canonicalize(parent)
-                    .map_err(|error| io_error(error, shown))?
-            };
-            folder.join(path.file_name().unwrap_or_default())
-        }
-        Err(error) => return Err(io_error(error, shown)),
-    };
+    let real = resolved(dir, path, shown)?;
     let mut prefix = PathBuf::new();
     for part in real.components() {
         prefix.push(part);
@@ -109,16 +136,29 @@ pub(crate) fn refuse_internal(
 /// Refuses (`permissionDenied`) a path with a `.git` name in any letter case,
 /// for a request that reaches no entry of the worktree, such as `git.show`.
 pub(crate) fn refuse_git_name(path: &Path, shown: &str) -> Result<(), EngineError> {
-    if path
-        .components()
-        .any(|part| part.as_os_str().eq_ignore_ascii_case(".git"))
-    {
-        return Err(error(
-            ErrorCode::PermissionDenied,
-            format!("{shown} is in the git data of the worktree."),
-        ));
+    if path.components().any(|part| is_git_name(part.as_os_str())) {
+        return Err(in_git_data(shown));
     }
     Ok(())
+}
+
+/// Whether a name is `.git` in any letter case. Windows drops the dots and
+/// the spaces at the end of a name, so, as git does, each system also refuses
+/// such a name.
+pub(crate) fn is_git_name(name: &std::ffi::OsStr) -> bool {
+    let bytes = name.as_encoded_bytes();
+    let end = bytes
+        .iter()
+        .rposition(|byte| !matches!(byte, b'.' | b' '))
+        .map_or(0, |last| last + 1);
+    bytes[..end].eq_ignore_ascii_case(b".git")
+}
+
+fn in_git_data(shown: &str) -> EngineError {
+    error(
+        ErrorCode::PermissionDenied,
+        format!("{shown} is in the git data of the worktree."),
+    )
 }
 
 /// The entry of the file system that a path reaches, which does not change
