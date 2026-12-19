@@ -731,6 +731,8 @@ export const Workspaces: Story = {
         key,
         state: kept.current[key],
         save: (saved: string, state: WorkspaceTabs) => {
+          if (window.refuseWorkspaceSave)
+            throw new Error(window.refuseWorkspaceSave)
           kept.current[saved] = state
           window.savedWorkspaces = { ...kept.current }
         },
@@ -749,3 +751,25 @@ export const Workspaces: Story = {
     )
   },
 }
+
+/**
+ * A notice in the status bar: a problem with the workspace file, with its
+ * actions. The editor area keeps its place and size.
+ */
+export const Notice: Story = {
+  ...Workspaces,
+  args: {
+    ...Workspaces.args,
+    syncProblem: {
+      message:
+        'Cannot read ~/code/vvorkflow.vvorkflow-workspace: the engine refused the read. The last valid projects and settings stay until the file is valid again.',
+      retry: fn(),
+      dismiss: fn(),
+    },
+  },
+}
+export const NoticeLight: Story = {
+  ...Notice,
+  globals: { colorScheme: 'light' },
+}
+export const NoticeReflow320: Story = { ...Notice }

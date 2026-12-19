@@ -58,6 +58,9 @@ const screens = [
   'screens-workbench--settings-reflow-320',
   'screens-workbench--settings-harnesses',
   'screens-workbench--settings-harnesses-light',
+  'screens-workbench--notice',
+  'screens-workbench--notice-light',
+  'screens-workbench--notice-reflow-320',
   'screens-workbench--settings-harnesses-reflow-320',
   'screens-workbench--settings-hotkeys',
   'screens-workbench--settings-hotkeys-reflow-320',
@@ -137,6 +140,7 @@ const viewports: Record<string, { width: number; height: number }> = {
   'screens-workbench--zoomed-200': { width: 720, height: 450 },
   'screens-workbench--reflow-320': { width: 320, height: 256 },
   'screens-workbench--root-error-reflow-320': { width: 320, height: 256 },
+  'screens-workbench--notice-reflow-320': { width: 320, height: 256 },
   'screens-editor--reflow-320': { width: 320, height: 256 },
   'screens-editor--search-reflow-320': { width: 320, height: 320 },
   'screens-workbench--settings-reflow-320': { width: 320, height: 560 },
@@ -205,6 +209,15 @@ for (const id of screens) {
         .locator('visible=true')
         .first()
         .waitFor()
+    }
+
+    // A notice waits for its actions and the tabs of its workspace.
+    if (id.startsWith('screens-workbench--notice')) {
+      await page
+        .locator('[data-slot="status-notice"]')
+        .getByRole('button', { name: 'Retry' })
+        .waitFor()
+      await page.getByRole('tab', { name: 'README.md', exact: true }).waitFor()
     }
 
     // The editor highlights a file after its language loads, and opens the

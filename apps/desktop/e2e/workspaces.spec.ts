@@ -9,8 +9,18 @@ declare global {
     /** The kept tabs of each sample workspace (`fixtures/workspaces.ts`). */
     savedWorkspaces?: Record<
       string,
-      { groups: { tabs: { kind: string }[]; active?: number }[] }
+      {
+        groups: {
+          tabs: {
+            kind: string
+            path?: string
+            editor?: { draft?: { text: string } }
+          }[]
+          active?: number
+        }[]
+      }
     >
+    refuseWorkspaceSave?: string
     removedProjects?: string[]
     shownTerminals?: string[]
     endedTerminals?: string[]
@@ -253,4 +263,158 @@ test('a language mode belongs to its tab and workspace', async ({ page }) => {
   await openRecent(page, 'vvorkflow')
   await readme(page).click()
   await expect(status.getByRole('button', { name: /Plain Text/ })).toBeVisible()
+})
+
+// The notices of the workbench are in the status bar
+// (docs/conventions/design.md, "Shell", item 8).
+const notice = (page: Page) => page.locator('[data-slot="status-notice"]')
+const refused = 'Workspace backup failed. The engine refused the write.'
+/** The editor area and the status bar, which a notice never moves. */
+const layout = (page: Page) =>
+  Promise.all(
+    [
+      page.getByRole('main', { name: 'Editor' }),
+      page.locator('[data-region="status-bar"]'),
+    ].map((region) => region.boundingBox()),
+  )
+/** The draft of README.md in the last backup of the workspace. */
+const backup = (page: Page) =>
+  page.evaluate(
+    (key) =>
+      window.savedWorkspaces?.[key]?.groups
+        .flatMap((group) => group.tabs)
+        .find((kept) => kept.path === 'README.md')?.editor?.draft?.text,
+    vvorkflow,
+  )
+/** Opens README.md with the cursor at its end, with fake timers. */
+async function openReadme(page: Page) {
+  await page.clock.install()
+  await page.reload()
+  await readme(page).click()
+  const editor = page.getByRole('textbox', { name: 'README.md' })
+  await editor.click()
+  await editor.press('ControlOrMeta+End')
+  return editor
+}
+/** Moves to the text of the notice with the keyboard, which shows all of it. */
+async function readFullText(page: Page) {
+  await notice(page).getByRole('button', { name: 'Retry' }).focus()
+  await page.keyboard.press('Shift+Tab')
+  await expect(
+    notice(page).getByRole('button', { name: refused }),
+  ).toBeFocused()
+  await expect(page.locator('[data-slot="tooltip-content"]')).toHaveText(
+    refused,
+  )
+}
+/** Refuses the backups, types, and lets the backup timer run. */
+async function failBackup(page: Page, text: string) {
+  await page.evaluate((reason) => {
+    window.refuseWorkspaceSave = reason
+  }, 'The engine refused the write.')
+  await page.keyboard.insertText(text)
+  await page.clock.runFor(1000)
+  await expect(notice(page).getByRole('alert')).toHaveText(refused)
+}
+
+test('an automatic backup during a composition keeps the composed text and shows no notice', async ({
+  page,
+  browserName,
+}) => {
+  test.skip(browserName !== 'chromium', 'CDP requires Chromium.')
+  await openReadme(page)
+  const client = await page.context().newCDPSession(page)
+  const compose = (text: string) =>
+    client.send('Input.imeSetComposition', {
+      text,
+      selectionStart: text.length,
+      selectionEnd: text.length,
+    })
+  // The backup timer runs while the composition stays open.
+  await compose('ㅎ')
+  await compose('하')
+  await compose('한')
+  await page.clock.runFor(1000)
+  await expect.poll(() => backup(page)).toMatch(/한$/)
+  await expect(page.getByText(/backup failed/i)).toHaveCount(0)
+  await client.send('Input.insertText', { text: '한' })
+  await compose('ㄱ')
+  await compose('글')
+  await client.send('Input.insertText', { text: '글' })
+  await page.clock.runFor(1000)
+  await expect.poll(() => backup(page)).toMatch(/한글$/)
+  await expect(page.getByText(/backup failed/i)).toHaveCount(0)
+})
+
+test('a refused backup shows its notice in the status bar without moving the editor area, and Retry keeps the edit', async ({
+  page,
+}) => {
+  await openReadme(page)
+  const before = await layout(page)
+  await failBackup(page, 'Keep this edit.')
+  const text = notice(page).getByRole('button', { name: refused })
+  await expect(text).toBeVisible()
+  expect(await layout(page)).toEqual(before)
+  expect(await backup(page)).toBeUndefined()
+
+  for (const name of ['Retry', 'Dismiss']) {
+    const box = await notice(page).getByRole('button', { name }).boundingBox()
+    expect(box!.width).toBeGreaterThanOrEqual(24)
+    expect(box!.height).toBeGreaterThanOrEqual(24)
+  }
+  // The keyboard reaches the full text and the actions.
+  const retry = notice(page).getByRole('button', { name: 'Retry' })
+  await readFullText(page)
+  await page.keyboard.press('Tab')
+  await expect(retry).toBeFocused()
+  await page.evaluate(() => {
+    window.refuseWorkspaceSave = undefined
+  })
+  await page.keyboard.press('Enter')
+  await expect(notice(page).getByRole('alert')).toHaveText('')
+  await expect(notice(page).getByRole('button')).toHaveCount(0)
+  expect(await backup(page)).toMatch(/Keep this edit\.$/)
+  expect(await layout(page)).toEqual(before)
+
+  // Dismiss hides the notice until the next failure.
+  await failBackup(page, ' Again.')
+  await notice(page).getByRole('button', { name: 'Dismiss' }).click()
+  await expect(notice(page).getByRole('button')).toHaveCount(0)
+  expect(await layout(page)).toEqual(before)
+})
+
+test('in a narrow window a notice cuts its text, keeps its actions whole and never adds a row', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 320, height: 480 })
+  await openReadme(page)
+  const before = await layout(page)
+  await failBackup(page, 'Keep this edit.')
+  expect(await layout(page)).toEqual(before)
+  const text = notice(page).getByRole('button', { name: refused })
+  expect(
+    await text
+      .locator('span')
+      .evaluate((span) => span.scrollWidth > span.clientWidth),
+  ).toBe(true)
+  for (const name of ['Retry', 'Dismiss']) {
+    const box = await notice(page).getByRole('button', { name }).boundingBox()
+    expect(box!.x).toBeGreaterThanOrEqual(0)
+    expect(box!.x + box!.width).toBeLessThanOrEqual(320)
+    expect(box!.width).toBeGreaterThanOrEqual(24)
+  }
+  await readFullText(page)
+})
+
+test('a problem with the workspace file shows in the status bar and leaves the editor area where it was', async ({
+  page,
+}) => {
+  const before = await layout(page)
+  await page.goto(story('notice'))
+  await expect(readme(page)).toBeVisible()
+  await expect(notice(page).getByRole('alert')).toHaveText(/^Cannot read/)
+  await expect(
+    notice(page).getByRole('button', { name: 'Retry' }),
+  ).toBeVisible()
+  expect(await layout(page)).toEqual(before)
 })

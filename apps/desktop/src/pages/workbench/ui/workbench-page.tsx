@@ -91,7 +91,11 @@ import { menusFor, type CommandEntry } from '../model/menus'
 import { findInActiveEditor } from './editor/find'
 import { currentEngineName } from '../model/engines'
 import { CloseDialog } from './editor-area/close-dialog'
-import { StatusBar, type StatusItem } from './status-bar/status-bar'
+import {
+  StatusBar,
+  type StatusItem,
+  type StatusNotice,
+} from './status-bar/status-bar'
 import { MenuBar } from './title-bar/menu-bar'
 import { TitleBar } from './title-bar/title-bar'
 import { useLayout } from '../model/layout'
@@ -153,6 +157,22 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
   const journal = props.journal ?? ownJournal
   const [backupError, setBackupError] = useState<string>()
   const [actionError, setActionError] = useState<string>()
+  // One notice at a time, in the status bar: first the one that can lose
+  // edits, then the result of the last action, then the state of the
+  // workspace and of the terminals.
+  const notice: StatusNotice | undefined =
+    backupError !== undefined
+      ? {
+          message: `Workspace backup failed. ${backupError}`,
+          retry: () => void journal.flush(),
+          dismiss: () => setBackupError(undefined),
+        }
+      : actionError !== undefined
+        ? { message: actionError, dismiss: () => setActionError(undefined) }
+        : (props.syncProblem ??
+          (props.terminalProblem
+            ? { message: props.terminalProblem }
+            : undefined))
   useLayoutEffect(() => {
     journal.onFailure(setBackupError)
     guard.configure(props.workspace ? journal.flush : undefined, (error) =>
@@ -1197,66 +1217,6 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
                           inert={drawer}
                           className="flex min-h-0 flex-1 flex-col"
                         >
-                          {props.syncProblem && (
-                            <div
-                              role="alert"
-                              className="flex items-center gap-2 px-3 py-1 text-xs"
-                            >
-                              <span className="min-w-0 wrap-anywhere">
-                                {props.syncProblem.message}
-                              </span>
-                              {props.syncProblem.retry && (
-                                <Button
-                                  size="xs"
-                                  variant="outline"
-                                  onClick={props.syncProblem.retry}
-                                >
-                                  Retry
-                                </Button>
-                              )}
-                              {props.syncProblem.dismiss && (
-                                <Button
-                                  size="xs"
-                                  variant="outline"
-                                  onClick={props.syncProblem.dismiss}
-                                >
-                                  Dismiss
-                                </Button>
-                              )}
-                            </div>
-                          )}
-                          {backupError && (
-                            <div
-                              role="alert"
-                              className="flex items-center gap-2 px-3 py-1 text-xs text-destructive"
-                            >
-                              Workspace backup failed. {backupError}
-                              <Button
-                                size="xs"
-                                variant="outline"
-                                onClick={() => void journal.flush()}
-                              >
-                                Retry
-                              </Button>
-                            </div>
-                          )}
-                          {(actionError || props.terminalProblem) && (
-                            <div
-                              role="alert"
-                              className="flex items-center gap-2 px-3 py-1 text-xs text-destructive"
-                            >
-                              {actionError ?? props.terminalProblem}
-                              {actionError && (
-                                <Button
-                                  size="xs"
-                                  variant="outline"
-                                  onClick={() => setActionError(undefined)}
-                                >
-                                  Dismiss
-                                </Button>
-                              )}
-                            </div>
-                          )}
                           <div className="min-h-0 flex-1">
                             <EditorArea
                               components={panelComponents}
@@ -1264,6 +1224,7 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
                             />
                           </div>
                           <StatusBar
+                            notice={notice}
                             start={[...engineItem, ...(status?.start ?? [])]}
                             end={[
                               ...(code

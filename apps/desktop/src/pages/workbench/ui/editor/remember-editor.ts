@@ -78,9 +78,10 @@ export function rememberEditor(
       }),
     ),
   })
+  // A backup only reads the state, so it takes an open IME composition as
+  // the screen shows it: the text after the composition comes with the next
+  // change. A save still waits for the composition (`TextSession.take`).
   const unregister = journal.register(id, () => {
-    if (view.compositionStarted)
-      throw new Error('Finish composing text and try again.')
     const { anchor, head } = view.state.selection.main
     const draft = session.draft(view)
     const undo =

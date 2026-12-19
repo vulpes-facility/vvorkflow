@@ -1,5 +1,17 @@
-import type { LucideIcon } from 'lucide-react'
+import {
+  Info,
+  RefreshCw,
+  TriangleAlert,
+  X,
+  type LucideIcon,
+} from 'lucide-react'
 import { cn } from '@/shared/lib'
+import {
+  IconButton,
+  Tooltip,
+  TooltipContent,
+  TooltipTrigger,
+} from '@/shared/ui'
 
 /** One item of the status bar. */
 export interface StatusItem {
@@ -14,13 +26,30 @@ export interface StatusItem {
   onClick?: () => void
 }
 
+/**
+ * A notice of the workbench, such as a failed backup or a problem with the
+ * workspace file, with the actions that end it.
+ */
+export interface StatusNotice {
+  message: string
+  /** An error is an alert; information is a status (WCAG 2.2 SC 4.1.3). */
+  tone?: 'error' | 'info'
+  retry?: () => void
+  dismiss?: () => void
+}
+
 interface StatusBarProps {
   start?: StatusItem[]
   end?: StatusItem[]
+  notice?: StatusNotice
 }
 
-/** The bar under the editor area, with short facts about the workspace. */
-export function StatusBar({ start = [], end = [] }: StatusBarProps) {
+/**
+ * The bar under the editor area, with short facts about the workspace and
+ * the current notice. A notice never changes the layout: it takes only the
+ * free space of the bar (docs/conventions/design.md, "Notices").
+ */
+export function StatusBar({ start = [], end = [], notice }: StatusBarProps) {
   return (
     <footer
       aria-label="Status"
@@ -29,8 +58,9 @@ export function StatusBar({ start = [], end = [] }: StatusBarProps) {
       className="relative flex min-h-statusbar shrink-0 flex-wrap items-stretch justify-between bg-chrome px-1 text-xs text-chrome-foreground before:pointer-events-none before:absolute before:inset-x-0 before:top-0 before:z-10 before:h-px before:bg-hairline"
     >
       {/* In a narrow window the items wrap to more rows, so that no label is cut (WCAG 2.2 SC 1.4.10). */}
-      <div className="flex min-w-0 flex-wrap items-stretch">
+      <div className="flex min-w-0 flex-1 flex-wrap items-stretch">
         {start.map(renderItem)}
+        <NoticeSlot notice={notice} />
       </div>
       <div className="flex min-w-0 flex-wrap items-stretch">
         {end.map(renderItem)}
@@ -73,5 +103,73 @@ function renderItem(item: StatusItem) {
     <span key={item.id} title={item.description} className={className}>
       {content}
     </span>
+  )
+}
+
+/**
+ * The free space after the last item of the start, on its row. Its size
+ * never counts in the layout of the bar, so a notice never adds a row. With
+ * too little space, the notice covers the items before it on its row, so
+ * that its actions stay whole. The live regions stay in the page, so that a
+ * screen reader reads each new notice.
+ */
+function NoticeSlot({ notice }: { notice?: StatusNotice }) {
+  const info = notice?.tone === 'info'
+  const Icon = info ? Info : TriangleAlert
+  // The smallest notice: the icon and each action, 24 px each.
+  const actions = Number(!!notice?.retry) + Number(!!notice?.dismiss)
+  return (
+    <div
+      data-slot="status-notice"
+      className="flex min-w-0 grow basis-0 justify-end contain-inline-size"
+    >
+      <p role="alert" className="sr-only">
+        {notice && !info ? notice.message : ''}
+      </p>
+      <p role="status" className="sr-only">
+        {notice && info ? notice.message : ''}
+      </p>
+      {notice && (
+        <div
+          className={cn(
+            'relative flex h-statusbar w-full shrink-0 items-center bg-chrome',
+            ['min-w-6', 'min-w-12', 'min-w-18'][actions],
+          )}
+        >
+          {/* The text is cut to the space; the tooltip shows all of it on hover and on keyboard focus. */}
+          <Tooltip>
+            <TooltipTrigger
+              render={
+                <button
+                  type="button"
+                  className={cn(
+                    'flex h-statusbar min-w-6 items-center gap-1.5 px-1 outline-none hover:bg-hover focus-visible:ring-1 focus-visible:ring-ring focus-visible:ring-inset',
+                    info ? 'text-chrome-foreground' : 'text-destructive',
+                  )}
+                />
+              }
+            >
+              <Icon
+                className="size-icon-sm shrink-0"
+                strokeWidth={1.75}
+                aria-hidden
+              />
+              <span className="truncate whitespace-nowrap">
+                {notice.message}
+              </span>
+            </TooltipTrigger>
+            <TooltipContent side="top" align="start" className="wrap-anywhere">
+              {notice.message}
+            </TooltipContent>
+          </Tooltip>
+          {notice.retry && (
+            <IconButton icon={RefreshCw} label="Retry" onClick={notice.retry} />
+          )}
+          {notice.dismiss && (
+            <IconButton icon={X} label="Dismiss" onClick={notice.dismiss} />
+          )}
+        </div>
+      )}
+    </div>
   )
 }

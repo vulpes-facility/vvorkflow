@@ -11,6 +11,8 @@ declare global {
   interface Window {
     /** The state of the tabs that each sample workspace kept, for the tests. */
     savedWorkspaces?: Record<string, WorkspaceTabs>
+    /** A test sets a reason to refuse the next backups of the workspaces. */
+    refuseWorkspaceSave?: string
     /** Each project that Remove from workspace took away, for the tests. */
     removedProjects?: string[]
     /** Each session of no workspace that the user showed, for the tests. */
