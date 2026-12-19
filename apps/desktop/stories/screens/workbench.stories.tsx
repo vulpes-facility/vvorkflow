@@ -601,6 +601,53 @@ export const AgentsPager: Story = {
     },
   },
 }
+/** Each window reads Pager and the Codex runs from its attributes, so that a test can change them. */
+export const AgentsPagerRestart: Story = {
+  ...AgentsPager,
+  args: {
+    ...AgentsPager.args,
+    mail: {
+      ...sampleMail(),
+      read: async () => ({
+        machine: 'MacBook-Pro',
+        runs: (document.documentElement.dataset.runs ?? '')
+          .split(' ')
+          .filter(Boolean)
+          .map((id) => ({
+            id,
+            agent: 'codex' as const,
+            workspace: 'vvorkflow',
+            remote: null,
+          })),
+        rooms: [],
+        messages: [],
+      }),
+      // Like the engine, report each change of the runs to every window.
+      subscribe(changed) {
+        window.addEventListener('example-runs', changed)
+        return () => window.removeEventListener('example-runs', changed)
+      },
+    },
+    agentHome: {
+      ...AgentsPager.args!.agentHome!,
+      pagerHooks: async () => 'approved',
+      list: async () => ({
+        files: [],
+        plugins: [
+          {
+            command: 'codex',
+            installed: true,
+            bundled: true,
+            legacy: false,
+            conflict: false,
+            version: document.documentElement.dataset.pager ?? '1.8.1',
+            reference: '1.8.1',
+          },
+        ],
+      }),
+    },
+  },
+}
 export const AgentsIncompatible: Story = {
   ...AgentsPlugins,
   args: {

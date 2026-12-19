@@ -248,7 +248,6 @@ test('plugin notices work with hover and focus and status line changes need cons
   await page.keyboard.press('Tab')
   await update.focus()
   await expect(tip).toContainText('IDE Pager 1.8.1')
-  await expect(tip).toContainText('local session list is unavailable')
   const enable = page.getByRole('button', { name: 'Enable status line' })
   await enable.click()
   const dialog = page.getByRole('dialog')
@@ -567,6 +566,58 @@ test('Pager keeps the Codex approval notice until hooks/list confirms approval',
   await expect(icon).toHaveCount(0)
   await expect(dot).toHaveCount(0)
   expect(await page.evaluate(() => window.terminalInput ?? [])).toEqual([])
+})
+
+test('Pager restart notices list only sessions from before a change in every window', async ({
+  page,
+  context,
+}) => {
+  const story =
+    '/iframe.html?id=screens-workbench--agents-pager-restart&viewMode=story&globals=a11y.manual:!true'
+  const other = await context.newPage()
+  const views = [page, other]
+  // Both windows read the same engine, so give them the same state.
+  const engine = (values: { runs?: string; pager?: string }) =>
+    Promise.all(
+      views.map((view) =>
+        view.evaluate((values) => {
+          Object.assign(document.documentElement.dataset, values)
+          window.dispatchEvent(new Event('example-runs'))
+        }, values),
+      ),
+    )
+  const dot = (view: Page) =>
+    view
+      .getByRole('button', { name: 'Settings', exact: true })
+      .locator('[data-plugin-notice]')
+  const icon = page.getByRole('button', { name: 'Codex Pager status' })
+  const tip = page.locator('[data-slot="tooltip-content"][data-open]')
+  const refresh = page.getByRole('button', { name: 'Refresh plugins' })
+  await page.goto(story)
+  await page.getByRole('button', { name: 'Settings', exact: true }).click()
+  await page.getByRole('button', { name: 'Plugins', exact: true }).click()
+  await other.goto(story)
+  await expect(other.getByRole('tab', { name: 'Agents' })).toBeVisible()
+  await engine({ runs: 'aaaaaaaa-run' })
+  await refresh.click()
+  await expect(icon).toHaveCount(0)
+  await expect(dot(page)).toHaveCount(0)
+
+  await engine({ pager: '1.8.2' })
+  await refresh.click()
+  await expect(dot(page)).toHaveCount(1)
+  await expect(dot(other)).toHaveCount(1)
+  await engine({ runs: 'aaaaaaaa-run bbbbbbbb-run' })
+  await refresh.click()
+  await icon.hover()
+  await expect(tip).toContainText('Restart sessions aaaaaaaa.')
+  await expect(tip).not.toContainText('bbbbbbbb')
+
+  await engine({ runs: 'bbbbbbbb-run' })
+  await refresh.click()
+  await expect(dot(page)).toHaveCount(0)
+  await expect(dot(other)).toHaveCount(0)
+  await other.close()
 })
 
 test('Pager waits for Settings or Plugins to open before rechecking idle approval', async ({

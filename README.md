@@ -234,8 +234,10 @@ Hover over or focus the dot on **Settings** for a summary and the icon beside an
 After the switch, the dot and the Codex icon stay visible until Codex confirms all six Pager hooks.\
 If approval is missing, open `/hooks` in Codex, review the hooks and approve them.\
 Select **Refresh plugins** to check again.\
-The engine lists local Codex runs in the workspace but cannot identify the plugin version each run loaded.\
-Restart the sessions that you opened before the switch.
+The engine cannot identify the plugin version that each Codex run loaded.\
+When the Pager registration or version in Codex changes, the dot and the Codex icon list the local Codex sessions that were running at that moment.\
+Restart those sessions.\
+The notice clears when they end.
 
 If you use `vvorkflow-mail` from a marketplace or local folder, it stays active until you confirm the switch to Pager.\
 If two registrations are active, resolve the conflict in the agent first.\

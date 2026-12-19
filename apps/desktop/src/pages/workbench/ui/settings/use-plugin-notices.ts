@@ -1,11 +1,14 @@
 import { useEffect } from 'react'
 import { useQuery, skipToken, useQueryClient } from '@tanstack/react-query'
 import {
+  observeRuns,
+  pagerKey,
   pluginNotices,
   pluginSummary,
   type Home,
 } from '../../model/plugin-notices'
 import type { MailSource } from '../../model/mail'
+import { usePagerRuns } from '../../model/pager-runs'
 
 export function usePluginNotices(
   home?: Home,
@@ -31,10 +34,8 @@ export function usePluginNotices(
     refetchOnReconnect: false,
   })
   const hooks = approval.isError ? 'unavailable' : (approval.data ?? 'checking')
-  const enabled =
-    mail &&
-    workspace &&
-    plugins.some((p) => p.command === 'codex' && p.installed)
+  const installed = plugins.some((p) => p.command === 'codex' && p.installed)
+  const enabled = mail && workspace && installed
   const sessions = useQuery({
     queryKey: ['plugin-sessions', workspace],
     queryFn: enabled
@@ -42,7 +43,7 @@ export function usePluginNotices(
           const { runs } = await mail.read(workspace)
           return runs
             .filter((run) => !run.remote && run.agent === 'codex')
-            .map((run) => run.id.slice(0, 8))
+            .map((run) => run.id)
         }
       : skipToken,
     retry: false,
@@ -56,15 +57,44 @@ export function usePluginNotices(
         })
       })
   }, [enabled, client, mail, workspace])
-  const notices = pluginNotices(
-    plugins,
-    !enabled || sessions.isError ? undefined : (sessions.data ?? []),
-    hooks,
-  )
+  const record = usePagerRuns((state) => state.record)
+  const key = pagerKey(plugins)
+  const at = inventory.dataUpdatedAt
+  // Wait for a pending session list. An unavailable list is unknown.
+  const next =
+    home && inventory.data && !(enabled && sessions.isPending)
+      ? observeRuns(
+          record,
+          key,
+          at,
+          enabled && !sessions.isError ? sessions.data : undefined,
+        )
+      : record
+  useEffect(() => {
+    if (next !== record) usePagerRuns.setState({ record: next })
+  }, [next, record])
+  // Another window saw a newer inventory. Read it again instead of
+  // replacing that record with an earlier key.
+  const behind = !!home && !!record && record.key !== key && at <= record.at
+  useEffect(() => {
+    if (behind)
+      void client.invalidateQueries({ queryKey: ['agent-home', 'local'] })
+  }, [behind, client])
+  useEffect(() => {
+    const sync = (event: StorageEvent) => {
+      if (event.key === usePagerRuns.persist.getOptions().name)
+        void usePagerRuns.persist.rehydrate()
+    }
+    window.addEventListener('storage', sync)
+    return () => window.removeEventListener('storage', sync)
+  }, [])
+  const restart =
+    installed && next ? (next.runs?.map((id) => id.slice(0, 8)) ?? null) : []
+  const notices = pluginNotices(plugins, restart, hooks)
   const summary =
     home && inventory.error
       ? 'Pager inventory unavailable'
-      : pluginSummary(plugins, notices, hooks)
+      : pluginSummary(plugins, notices, hooks, restart)
   return { notices, summary }
 }
 

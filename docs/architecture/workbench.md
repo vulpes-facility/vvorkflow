@@ -171,9 +171,16 @@ Check again when the window gets focus or the user opens **Settings** or **Plugi
 The app MUST NOT start Codex on a timer to check the hooks.\
 **Refresh plugins** also requests a check.\
 A failed check shows the reason and the action in `/hooks`.\
-The local mail inventory identifies Codex runs by public ID in this workspace.\
+The local mail inventory identifies the local Codex runs by public ID.\
 It does not record the plugin version at startup.\
-The app MUST explain this limit and recommend a restart only for sessions that predate the switch.
+The app MUST explain this limit and recommend a restart only for sessions that predate a change of the registration or the version of Pager in Codex.\
+When the app sees such a change, it records the Codex runs that are alive at that moment in local webview storage.\
+When the change happened while the app was closed, or no record exists, it records the runs of the first session list that it reads.\
+If the session list is unavailable, the notice says that the app cannot tell which sessions to restart and gives the reason.\
+A run leaves the record when it ends.\
+A run that starts after the change never enters the record.\
+All windows share the record, and only a newer inventory can replace it.\
+Without a change, running sessions cause no notice.
 
 **Pager** shows the registration and the version for each local agent.\
 A cache alone does not establish registration.\

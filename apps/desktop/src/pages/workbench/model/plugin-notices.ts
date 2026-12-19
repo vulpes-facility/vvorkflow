@@ -26,7 +26,7 @@ function approvalNotice(hooks: Hooks) {
 
 export function pluginNotices(
   plugins: Plugin[],
-  sessions: string[] | undefined,
+  restart: string[] | null,
   hooks: Hooks,
 ) {
   const notices: PluginNotices = {}
@@ -44,15 +44,15 @@ export function pluginNotices(
     if (command === 'codex') {
       const approval = bundled && approvalNotice(hooks)
       if (approval) parts.push(approval)
-      if (!sessions)
+      if (!restart)
         parts.push(
-          'Cannot check restarts. The local session list is unavailable.',
+          'Cannot tell which sessions were running when Pager changed. The local session list is unavailable. Restart the Codex sessions that you opened before the change.',
         )
-      else if (sessions.length)
+      else if (restart.length)
         parts.push(
-          'Sessions ' +
-            sessions.join(', ') +
-            '. The engine does not report the plugin version at startup. Restart sessions opened before the update.',
+          'Restart sessions ' +
+            restart.join(', ') +
+            '. They were running when Pager changed, and the engine does not report the plugin version that a session loaded.',
         )
     }
     if (parts.length)
@@ -70,6 +70,7 @@ export function pluginSummary(
   plugins: Plugin[],
   notices: PluginNotices,
   hooks: Hooks,
+  restart: string[] | null,
 ) {
   const count = plugins.filter(
     (p) => p.installed && !p.bundled && !!p.version && !p.conflict,
@@ -85,7 +86,55 @@ export function pluginSummary(
       (approval ? '. ' + approval : '')
     )
   if (approval) return approval
-  if (notices.codex && plugins.find((p) => p.command === 'codex')?.bundled)
-    return 'Codex session Pager versions unavailable'
+  if (!restart) return 'Cannot tell which Codex sessions need a restart'
+  if (restart.length)
+    return (
+      'Restart ' +
+      restart.length +
+      (restart.length === 1 ? ' Codex session' : ' Codex sessions') +
+      ' after the Pager change'
+    )
   if (Object.keys(notices).length) return 'Pager status needs verification'
+}
+
+/** The Codex runs that may still use the Pager from before its last change. */
+export interface PagerRuns {
+  /** The registration and the version of Pager in Codex. */
+  key: string
+  /** The time of the inventory that showed this key. */
+  at: number
+  /** The runs to restart, or null when the session list was unavailable. */
+  runs: string[] | null
+}
+
+export function pagerKey(plugins: Plugin[]) {
+  const codex = plugins.find((p) => p.command === 'codex')
+  return codex?.installed
+    ? JSON.stringify([
+        codex.bundled,
+        codex.legacy,
+        codex.conflict,
+        codex.version,
+      ])
+    : ''
+}
+
+// The engine does not report the Pager version that a run loaded. When the
+// key changes, every run that is alive at that moment may use the earlier
+// Pager. Without a record, the first session list sets this baseline. A run
+// leaves the record when it ends and never comes back. Only a newer inventory
+// can replace the key, so that all windows keep the same record.
+export function observeRuns(
+  record: PagerRuns | undefined,
+  key: string,
+  at: number,
+  alive: string[] | undefined,
+): PagerRuns | undefined {
+  if (!record) return alive && { key, at, runs: alive }
+  if (record.key !== key && at > record.at)
+    return { key, at, runs: alive ?? null }
+  if (record.key !== key || !alive) return record
+  if (!record.runs) return { ...record, runs: alive }
+  const runs = record.runs.filter((id) => alive.includes(id))
+  return runs.length < record.runs.length ? { ...record, runs } : record
 }
