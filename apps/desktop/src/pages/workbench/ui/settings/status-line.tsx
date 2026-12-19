@@ -1,22 +1,9 @@
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import { usageFreshFor, type UsageSource } from '../../model/agent-usage'
-import {
-  skipToken,
-  useMutation,
-  useQuery,
-  useQueryClient,
-} from '@tanstack/react-query'
-import {
-  Button,
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogTitle,
-  DialogFooter,
-  DialogTrigger,
-  ErrorMark,
-} from '@/shared/ui'
+import { skipToken, useQuery, useQueryClient } from '@tanstack/react-query'
+import { Button, DialogDescription, ErrorMark } from '@/shared/ui'
 import type { Home } from '../../model/plugin-notices'
+import { EngineDialog } from '../engines/engine-dialog'
 
 export function StatusLine({
   home,
@@ -33,19 +20,14 @@ export function StatusLine({
     retry: false,
   })
   const [open, setOpen] = useState(false)
+  // Keep the question of the open dialog while it saves and closes.
+  const [removing, setRemoving] = useState(false)
+  const trigger = useRef<HTMLButtonElement>(null)
   const client = useQueryClient()
   const queryKey = ['claude-status-line']
   const query = useQuery({
     queryKey,
     queryFn: () => home.statusLine(),
-    retry: false,
-  })
-  const edit = useMutation({
-    mutationFn: (enable: boolean) => home.statusLine(enable),
-    onSuccess: (result) => {
-      client.setQueryData(queryKey, result)
-      setOpen(false)
-    },
     retry: false,
   })
   const status = query.data
@@ -85,23 +67,38 @@ export function StatusLine({
               </code>
             </>
           ) : (
-            <Dialog
-              open={open}
-              onOpenChange={(value) => {
-                if (edit.isPending) return
-                edit.reset()
-                setOpen(value)
-              }}
-            >
+            <>
               <div>
-                <DialogTrigger render={<Button variant="outline" size="sm" />}>
+                <Button
+                  ref={trigger}
+                  variant="outline"
+                  size="sm"
+                  onClick={() => {
+                    setRemoving(managed)
+                    setOpen(true)
+                  }}
+                >
                   {action}
-                </DialogTrigger>
+                </Button>
               </div>
-              <DialogContent showCloseButton={!edit.isPending}>
-                <DialogTitle>{action}?</DialogTitle>
+              <EngineDialog
+                open={open}
+                title={
+                  (removing ? 'Remove status line' : 'Enable status line') + '?'
+                }
+                action={removing ? 'Remove' : 'Enable'}
+                destructive={removing}
+                onSubmit={async () => {
+                  client.setQueryData(
+                    queryKey,
+                    await home.statusLine(!removing),
+                  )
+                }}
+                onClose={() => setOpen(false)}
+                finalFocus={() => trigger.current}
+              >
                 <DialogDescription className="wrap-anywhere">
-                  {managed
+                  {removing
                     ? 'Remove only the unchanged status line added by vvorkflow.'
                     : 'Show the model, context and available limits in all Claude Code terminals. Only vvorkflow workspace terminals send numeric usage to the local engine.'}
                 </DialogDescription>
@@ -109,28 +106,8 @@ export function StatusLine({
                 <code className="text-xs wrap-anywhere select-text">
                   {status.command}
                 </code>
-                {edit.isError && (
-                  <p role="alert" className="wrap-anywhere text-destructive">
-                    {String(edit.error)}
-                  </p>
-                )}
-                <DialogFooter>
-                  <Button
-                    variant="ghost"
-                    disabled={edit.isPending}
-                    onClick={() => setOpen(false)}
-                  >
-                    Cancel
-                  </Button>
-                  <Button
-                    disabled={edit.isPending}
-                    onClick={() => edit.mutate(!managed)}
-                  >
-                    {edit.isPending ? 'Saving…' : managed ? 'Remove' : 'Enable'}
-                  </Button>
-                </DialogFooter>
-              </DialogContent>
-            </Dialog>
+              </EngineDialog>
+            </>
           )}
         </>
       ) : (

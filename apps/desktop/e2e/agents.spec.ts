@@ -252,6 +252,8 @@ test('plugin notices work with hover and focus and status line changes need cons
   await enable.click()
   const dialog = page.getByRole('dialog')
   await expect(dialog).toContainText('usage claude')
+  // The same dialog as the other confirmations in Settings.
+  await expect(dialog.getByRole('button')).toHaveText(['Cancel', 'Enable'])
   await page.keyboard.press('Escape')
   await expect(enable).toBeFocused()
   await enable.click()

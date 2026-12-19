@@ -185,6 +185,7 @@ Explain any failure to read the approval state.\
 Clear both indicators when the issue is resolved.\
 Show the usage source and the last Claude Code report in **Plugins**.\
 The app MUST change the Claude Code status line only after consent in a Settings dialog in **Plugins**.\
+Use the same modal dialog as the other confirmations in Settings.\
 Show the file and command, support Escape and restore focus on cancel.\
 Removal MUST restore the previous state only when the entry is unchanged.\
 For an existing command, show the one line to add and leave the command unchanged.\
