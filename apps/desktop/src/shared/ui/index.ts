@@ -32,6 +32,14 @@ export { IconButton } from './icon-button'
 export { Input } from './input'
 export { Kbd, KbdGroup } from './kbd'
 export { LogoMark } from './logo'
+export {
+  Popover,
+  PopoverContent,
+  PopoverDescription,
+  PopoverHeader,
+  PopoverTitle,
+  PopoverTrigger,
+} from './popover'
 export { Shortcut } from './shortcut'
 export {
   ResizableHandle,

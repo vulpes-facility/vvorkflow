@@ -131,6 +131,9 @@ const screens = [
   'screens-mediaviewer--video',
   'screens-mediaviewer--audio',
   'screens-mediaviewer--reflow-320',
+  'screens-details--dark',
+  'screens-details--light',
+  'screens-details--reflow-320',
   'foundations-tokens--dark',
   'foundations-tokens--light',
 ]
@@ -177,6 +180,7 @@ const viewports: Record<string, { width: number; height: number }> = {
   'screens-markdownpreview--reflow-320': { width: 320, height: 640 },
   'screens-markdownpreview--long-lines-320': { width: 320, height: 640 },
   'screens-mediaviewer--reflow-320': { width: 320, height: 480 },
+  'screens-details--reflow-320': { width: 320, height: 640 },
 }
 
 for (const id of screens) {
@@ -478,11 +482,26 @@ for (const id of screens) {
       )
     }
 
+    // The details screens show the popover of a room.
+    if (id.startsWith('screens-details--')) {
+      await page.getByRole('button', { name: 'win-tests details' }).click()
+      await page.getByRole('dialog', { name: 'win-tests' }).waitFor()
+      await page.mouse.move(0, 0)
+      await expect(page.locator('[data-slot="tooltip-content"]')).toHaveCount(0)
+      await page.evaluate(() =>
+        Promise.allSettled(
+          document.getAnimations().map((animation) => animation.finished),
+        ),
+      )
+    }
+
     // WCAG 2.2 Level A and AA rules, as axe-core implements them.
-    // An open tooltip or dialog is in a portal outside the root of the story.
+    // An open tooltip, popover or dialog is in a portal outside the root of
+    // the story.
     const results = await new AxeBuilder({ page })
       .include('#storybook-root')
       .include('[data-slot="tooltip-content"]')
+      .include('[data-slot="popover-content"]')
       .include('[data-slot="dialog-content"]')
       .withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa'])
       .analyze()
@@ -512,7 +531,7 @@ for (const id of screens) {
       ].join(', ')
       return [
         ...document.querySelectorAll<HTMLElement>(
-          `:is(#storybook-root, [data-slot="dialog-content"]) :is(${selector})`,
+          `:is(#storybook-root, [data-slot="dialog-content"], [data-slot="popover-content"]) :is(${selector})`,
         ),
       ]
         .filter(
@@ -540,7 +559,7 @@ for (const id of screens) {
       [
         document.documentElement,
         ...document.querySelectorAll<HTMLElement>(
-          '[role="region"], [data-slot="dialog-content"]',
+          '[role="region"], [data-slot="dialog-content"], [data-slot="popover-content"]',
         ),
       ]
         .filter((element) => element.scrollWidth > element.clientWidth + 1)

@@ -139,6 +139,25 @@ The shell follows value 5 of the [core values](../core-values.md).
    An error shows as a warning icon, with its message in a tooltip on hover and on keyboard focus, and in an alert for assistive technology.\
    The owner asked for this rule on 2026-11-09.
 
+## Side bar views
+
+1. A view of the side bar MUST NOT fold out an item in its content.\
+   Only these parts fold: a whole section, the Explorer tree, the file groups of the Search results, which are a tree, and the Replace and Filters rows of the Search view, which are tools of the view and fold in their row.
+2. Details MUST open with no change of the layout.\
+   A summary and a direct link stay in the row.\
+   Short details open in a popover at their control (`Popover` in `src/shared/ui/popover.tsx`).\
+   Long text, a long list, and a confirmation open in a modal dialog, with the `Dialog` of `src/shared/ui/dialog.tsx`, as in Settings.\
+   A modal dialog is not only for a question (item 6 of [Shell](#shell)).
+3. A popover opens from its control with a click, Enter, or Space, and not on hover.\
+   Escape, a click outside, and the control close it.\
+   When the focus was in the popover, it goes back to the control.\
+   A click on another control keeps the focus on that control, also during the exit animation (`keepMovedFocus`).\
+   A popover is not modal: Tab can move the focus out of it, and then it closes.\
+   Its targets are 24 by 24 CSS pixels or more, it uses only the design tokens, and it stays in a window of 320 CSS pixels.\
+   Content that shows on hover or keyboard focus, such as the tooltip of its control, follows WCAG 2.2 SC 1.4.13: Escape closes it, the pointer can move onto it, and it stays until the user moves away.
+4. A browser page hides while a popover is open, because a webview stays over the web UI ([Browser panel](../architecture/workbench.md#browser-panel)).
+5. `e2e/details.spec.ts` checks these rules on the `Screens/Details` stories: the place of each row before and after a popover or a dialog opens, the keyboard, the focus, the window of 320 CSS pixels, and the browser page.
+
 ## Editor tabs
 
 These rules apply to each kind of tab in each group of the editor area: a file, a diff, a review, a preview, a terminal, a browser page, Settings and Welcome.
