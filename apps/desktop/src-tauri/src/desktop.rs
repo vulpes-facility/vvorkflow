@@ -223,16 +223,17 @@ fn set_menus(
 }
 
 /// The remote engines of the connection manager, and the one that the app
-/// uses. The list has no token.
+/// uses. The list has no token. It runs off the UI thread, because the list
+/// of paired devices is in the trust file.
 #[tauri::command]
-fn list_engines(
+async fn list_engines(
     window: Window,
     views: State<'_, Workbenches>,
     engines: State<'_, Engines>,
-) -> EngineList {
+) -> Result<EngineList, EngineError> {
     let mut list = engines.catalog();
     list.current = views.current(window.label());
-    list
+    Ok(list)
 }
 
 // Keep terminal mail on the local daemon when the window changes engines.

@@ -48,6 +48,8 @@ app core ──WebSocket──► 127.0.0.1:7878 ══secure forwarding══�
    The web UI sends a token once, when the user adds the engine, and never gets it back.\
    On macOS, startup and mail synchronization MUST read saved credentials without a Keychain dialog.\
    The app core reuses validated credentials in memory until it exits, the user removes the connection or the user turns off remote connections.\
+   The credential store can be slow or wait for the user.\
+   So the app core MUST NOT hold the list of engines or the credentials in memory while it reads, writes or deletes a credential, and the list of the manager MUST NOT be read on the UI thread.\
    If a read fails, Settings shows **Retry access** for that connection.\
    A retry for mail MUST keep the current workspace on its engine.
 4. The workbench shows one engine at a time.\
