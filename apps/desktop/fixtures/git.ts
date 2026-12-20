@@ -3,6 +3,12 @@ import type { GitSource } from '../src/pages/workbench'
 declare global {
   interface Window {
     externalBranchChange?: (tree: string, name: string) => void
+    /** Hold each blame answer until `releaseBlame`, for a test. */
+    holdBlame?: boolean
+    /** The count of blame requests while answers are held. */
+    blameRequests?: number
+    /** Give each held blame its answer. */
+    releaseBlame?: () => void
   }
 }
 
@@ -74,15 +80,26 @@ export function sampleGit(): GitSource {
       patch:
         'diff --git a/scratch.md b/scratch.md\nindex 123..456 100644\n--- a/scratch.md\n+++ b/scratch.md\n@@ -1 +1 @@\n-index text\n+working text\n',
     }),
-    blame: async (_, path, line, _version, contents) => ({
-      original: line,
-      path,
-      author: 'Author ' + line,
-      time: 1700000000,
-      summary: 'Edit ' + path,
-      commit: contents ? '' : 'a1b2c3d4'.repeat(5),
-      branch,
-      contains: ['feat/terminal-tabs', 'demo'],
-    }),
+    blame: async (_, path, line, _version, contents) => {
+      const answer = {
+        original: line,
+        path,
+        author: 'Author ' + line,
+        time: 1700000000,
+        summary: 'Edit ' + path,
+        commit: contents ? '' : 'a1b2c3d4'.repeat(5),
+        branch,
+        contains: ['feat/terminal-tabs', 'demo'],
+      }
+      if (!window.holdBlame) return answer
+      window.blameRequests = (window.blameRequests ?? 0) + 1
+      const earlier = window.releaseBlame
+      return new Promise((resolve) => {
+        window.releaseBlame = () => {
+          earlier?.()
+          resolve(answer)
+        }
+      })
+    },
   }
 }

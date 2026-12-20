@@ -9,7 +9,7 @@ import {
   TerminalSurface,
   type TerminalSurfaceProps,
 } from '@/shared/ui'
-import { EXPLORER_SHORTCUT } from '../../model/views'
+import { shortcutOf } from '../../model/shortcuts'
 import { terminalBindings, type TerminalMenuRequest } from './terminal-bindings'
 
 export function TerminalView({
@@ -49,7 +49,7 @@ export function TerminalView({
         mac={mac}
         webgl={mac || platform === 'windows'}
         bindInput={bindInput}
-        description={`The terminal takes the Tab and F6 keys. Press ${formatShortcut(EXPLORER_SHORTCUT, platform)} to move the focus to the Explorer.`}
+        description={`The terminal takes the Tab and F6 keys. Press ${formatShortcut(shortcutOf('show-explorer') ?? '', platform)} to move the focus to the Explorer.`}
       />
       {menu && (
         <ContextMenu

@@ -2,7 +2,7 @@ import type { IDockviewPanelProps } from 'dockview-react'
 import { useContext, useEffect, useState } from 'react'
 import { JournalContext } from '../../model/workspace-journal'
 import { CloseGuardContext } from '../../model/close-guard'
-import { COMMAND_PALETTE_SHORTCUT } from '../../model/commands'
+import { shortcutOf } from '../../model/shortcuts'
 import { languageOf } from '../../model/languages'
 import { isDocument } from '../../model/documents'
 import { DocumentFile } from '../file/document-file'
@@ -53,9 +53,7 @@ export function WelcomePanel() {
       onAddWorktree={props.onAddWorktree}
       onOpenProject={props.onOpenProject}
       hotkeys={props.hotkeys}
-      commandPaletteShortcut={
-        props.hotkeys?.['command-palette'] ?? COMMAND_PALETTE_SHORTCUT
-      }
+      commandPaletteShortcut={shortcutOf('command-palette', props.hotkeys)}
     />
   )
 }
