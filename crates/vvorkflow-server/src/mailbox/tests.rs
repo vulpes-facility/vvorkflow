@@ -700,6 +700,38 @@ fn direct_history_shows_sent_and_received_mail_without_acknowledging_it() {
     assert!(bare.call(c, history(None, 1)).is_err());
 }
 
+/// A send never waits for the files of the history, as when another engine
+/// of the profile or a slow disk holds them: the letter arrives at once.
+#[test]
+fn a_send_does_not_wait_for_the_files_of_the_history() {
+    let (mail, root) = recorded();
+    let mail = Arc::new(mail);
+    let (_, a, _) = mail.join("one".into(), Agent::Claude);
+    let (to, b, _) = mail.join("two".into(), Agent::Agy);
+    let folder = root.path().join("history");
+    std::fs::create_dir_all(&folder).unwrap();
+    let holder = std::fs::File::options()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(folder.join("history.lock"))
+        .unwrap();
+    holder.lock().unwrap();
+    let (sent, answered) = std::sync::mpsc::channel();
+    let sender = {
+        let mail = Arc::clone(&mail);
+        std::thread::spawn(move || sent.send(data(&mail, a, send(to, "held"))))
+    };
+
+    // The time limit only stops a test that would wait forever.
+    let answer = answered.recv_timeout(Duration::from_secs(10));
+    let inbox = answer.is_ok().then(|| data(&mail, b, Command::Inbox));
+    drop(holder);
+    let _ = sender.join().unwrap();
+    let inbox = inbox.expect("the send waited for the files of the history");
+    assert_eq!(inbox[0]["body"], "private body");
+}
+
 #[test]
 fn room_history_shows_only_the_messages_of_the_agent() {
     let (mail, _root) = recorded();
