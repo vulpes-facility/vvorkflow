@@ -28,6 +28,7 @@ import {
 import {
   deliveryState,
   type DeliveryState,
+  type MailHistoryTarget,
   type MailRecord,
 } from '../../model/mail'
 import { clock, identity, nameOf, partyPlace, row } from './mail-labels'
@@ -298,23 +299,45 @@ function ChangeRow({ record }: { record: MailRecord }) {
   )
 }
 
-/** "Clear history" in the header of Messages, and its confirmation. */
+/** What a clear names: one ledger, one room log, or without a target all. */
+export interface ClearScope {
+  engine: string
+  target?: MailHistoryTarget
+  /** The scope in words, such as "the history of the room release". */
+  label: string
+}
+
+const sameScope = (a: ClearScope, b: ClearScope) =>
+  a.engine === b.engine &&
+  a.target?.kind === b.target?.kind &&
+  a.target?.id === b.target?.id
+
+/**
+ * "Clear history" in the header of Messages, and its confirmation. The
+ * confirmation binds the scope that it names when it opens, clears only
+ * that scope, and closes when the selection or the engine no longer has it
+ * (docs/conventions/design.md, "Side bar views").
+ */
 export function ClearHistory({
   scope,
-  engine,
-  run,
+  clear,
 }: {
-  scope: string
-  engine: string
-  run: () => Promise<void>
+  scope: ClearScope
+  clear: (target?: MailHistoryTarget) => Promise<void>
 }) {
   const [open, setOpen] = useState(false)
+  // The scope that the confirmation names, which stays while it closes.
+  const [named, name] = useState(scope)
   const [pending, setPending] = useState(false)
   const [problem, report] = useState('')
+  if (open && !pending && !sameScope(named, scope)) {
+    setOpen(false)
+    report('')
+  }
   const confirm = async () => {
     setPending(true)
     try {
-      await run()
+      await clear(named.target)
       setOpen(false)
     } catch (error) {
       report(error instanceof Error ? error.message : String(error))
@@ -327,6 +350,7 @@ export function ClearHistory({
       open={open}
       onOpenChange={(next) => {
         if (pending) return
+        if (next) name(scope)
         setOpen(next)
         report('')
       }}
@@ -338,8 +362,8 @@ export function ClearHistory({
         <DialogHeader>
           <DialogTitle>Clear history?</DialogTitle>
           <DialogDescription>
-            This clears {scope} on {engine}. Messages that a recipient has not
-            acknowledged stay.
+            This clears {named.label} on {named.engine}. Messages that a
+            recipient has not acknowledged stay.
           </DialogDescription>
         </DialogHeader>
         {problem && (

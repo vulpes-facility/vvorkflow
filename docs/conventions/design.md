@@ -167,6 +167,8 @@ The shell follows value 5 of the [core values](../core-values.md).
    A summary and a direct link stay in the row.\
    Short details open in a popover at their control (`Popover` in `src/shared/ui/popover.tsx`).\
    Long text, a long list, and a confirmation open in a modal dialog, with the `Dialog` of `src/shared/ui/dialog.tsx`, as in Settings.\
+   A confirmation acts only on the scope that it names when it opens: it binds the engine and the target at that time.\
+   When that engine or that target is no longer valid, the confirmation MUST close without an action, and it MUST NOT act on a different scope.\
    A modal dialog is not only for a question (item 6 of [Shell](#shell)).
 3. A popover opens from its control with a click, Enter, or Space, and not on hover.\
    Escape, a click outside, and the control close it.\
@@ -283,7 +285,7 @@ These rules apply to each kind of tab in each group of the editor area: a file, 
 5. A join and a leave are plain rows with the time. A description change opens the new description in a popover.\
    **Show older** at the end of **Messages** adds the next page.
 6. **Clear history** opens a modal dialog, which names the scope and the engine and says that unacknowledged messages stay.\
-   The scope is the selected room, the selected agent, or the whole history.
+   The scope is the selected room, the selected agent, or the whole history when the dialog opens (item 2 of [Side bar views](#side-bar-views)).
 
 ## Explorer
 

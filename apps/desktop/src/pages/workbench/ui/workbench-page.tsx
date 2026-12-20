@@ -924,7 +924,7 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
       {view === 'mail' &&
         (workspace && props.mail ? (
           <MailView
-            key={scope}
+            key={JSON.stringify([engine, scope])}
             engineName={currentEngineName(engineList.data)}
             workspace={workspace.key}
             source={props.mail}

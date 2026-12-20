@@ -155,11 +155,15 @@ export function MailView({
             to.some(({ party }) => party.id === agent.id),
         )
       : history.records
-  const scope = room
-    ? `the history of the room ${room.id}`
-    : agent
-      ? `the history of ${identity(agent.agent, agent.id)}`
-      : 'the whole history'
+  const scope = {
+    engine: engineName,
+    target,
+    label: room
+      ? `the history of the room ${room.id}`
+      : agent
+        ? `the history of ${identity(agent.agent, agent.id)}`
+        : 'the whole history',
+  }
   return (
     <div className="min-w-0 text-ui">
       <SideBarSection title="Rooms" count={rooms.length}>
@@ -208,8 +212,7 @@ export function MailView({
           read.index && (
             <ClearHistory
               scope={scope}
-              engine={engineName}
-              run={() => source.clear(target)}
+              clear={(named) => source.clear(named)}
             />
           )
         }

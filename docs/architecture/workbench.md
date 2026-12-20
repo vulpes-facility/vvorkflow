@@ -262,7 +262,8 @@ Closing the terminal or selecting **Refresh** also updates the inventory.
    Selecting a room or an agent again clears the selection. Without a selection, **Messages** shows a hint.\
    **Show older** reads the next page, only on an action of the user.\
    A message opens a modal dialog with its full body and the delivery and the acknowledgment of each recipient.\
-   **Clear history** asks for a confirmation in a modal dialog, which names the scope and the engine, and then calls `mail.clear` for the selected room or agent, or for the whole history.\
+   **Clear history** asks for a confirmation in a modal dialog, which names the scope and the engine, and then calls `mail.clear` for the room, the agent or the whole history that it named.\
+   When the selection or the engine changes, the dialog closes and clears nothing.\
    The view MUST show message bodies as plain text and MUST NOT acknowledge messages.
 2. The workbench reads the live state with `mail.read` on the app connection, and the messages with `mail.history`.\
    The response of `mail.read` has no message, and it MUST omit credentials, retry keys and native conversation IDs.\

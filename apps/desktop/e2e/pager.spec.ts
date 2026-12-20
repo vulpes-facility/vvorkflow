@@ -243,6 +243,31 @@ test('Clear history names its scope and keeps unacknowledged messages', async ({
   await expect(dialog).toContainText(/This clears the whole history on /)
 })
 
+test('a Clear history confirmation closes when its agent ends, and clears nothing', async ({
+  page,
+}) => {
+  await agent(page, /Studio-PC \/ desktop-tests/).click()
+  await page.getByRole('button', { name: 'Clear history' }).click()
+  const dialog = page.getByRole('dialog', { name: 'Clear history?' })
+  await expect(dialog).toContainText(
+    /This clears the history of Antigravity 3125ed36 on /,
+  )
+  // The run of the Windows PC ends, and its agent has no history here.
+  await page.evaluate(() => window.dispatchEvent(new Event('sample-mail')))
+  await expect(agent(page, /Studio-PC/)).toHaveCount(0)
+  await expect(dialog).toBeHidden()
+  await expect(
+    page.getByRole('button', { name: 'Clear history' }),
+  ).toBeFocused()
+  // No history changed: the ledger of Codex has its five records and the new
+  // message.
+  await agent(page, /^Codex/).click()
+  await page.getByRole('button', { name: 'Show older' }).click()
+  await expect(records(page)).toHaveCount(6)
+  await room(page, 'win-tests 1 members').click()
+  await expect(records(page)).toHaveCount(3)
+})
+
 test('window shortcuts work while a popover is open', async ({ page }) => {
   const details = page.getByRole('button', { name: 'win-tests details' })
   await details.click()
