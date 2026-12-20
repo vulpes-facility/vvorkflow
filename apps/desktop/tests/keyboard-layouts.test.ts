@@ -1,0 +1,416 @@
+import { describe, expect, it } from 'vitest'
+import {
+  bindings,
+  chord,
+  normalize,
+  shortcutKey,
+  systemKeys,
+} from '../src/pages/workbench/model/shortcuts.ts'
+import {
+  controlLetter,
+  terminalKeyTarget,
+} from '../src/pages/workbench/model/terminal-keys.ts'
+import { commandKey } from '../src/pages/workbench/model/command-input.ts'
+
+// The keyboard rule of the workbench, the editor and the terminal
+// (docs/architecture/workbench.md, "Keyboard"), with one layout for each
+// class. The rule has no case for a layout: each class only checks it.
+
+const platforms = ['macos', 'windows', 'linux'] as const
+type Platform = (typeof platforms)[number]
+
+/**
+ * The keydown that the browser gives for a printed key of a layout: the
+ * character of the layout (`key`, with Shift `shifted`) and the position
+ * (`code`). A keyboard for a layout that is not Latin also prints the Latin
+ * letters, and its shortcuts use them.
+ */
+type Printed = { key: string; shifted: string; code: string }
+type Layout = Record<string, Printed>
+
+/** Printed keys from `label: [key, code, shifted]`. Shift capitalizes by default. */
+const keys = (
+  entries: Record<string, [key: string, code: string, shifted?: string]>,
+): Layout =>
+  Object.fromEntries(
+    Object.entries(entries).map(([label, [key, code, shifted]]) => [
+      label,
+      { key, code, shifted: shifted ?? key.toUpperCase() },
+    ]),
+  )
+
+/** The letters of a layout that is not Latin, by their US position. */
+const letters = (characters: Record<string, string>): Layout =>
+  keys(
+    Object.fromEntries(
+      Object.entries(characters).map(([label, key]) => [
+        label,
+        [key, 'Key' + label.toUpperCase()],
+      ]),
+    ),
+  )
+
+const us = keys({
+  ...Object.fromEntries(
+    [...'abcdefghijklmnopqrstuvwxyz'].map((letter) => [
+      letter,
+      [letter, 'Key' + letter.toUpperCase()],
+    ]),
+  ),
+  ...Object.fromEntries(
+    [...'0123456789'].map((digit) => [
+      digit,
+      [digit, 'Digit' + digit, ')!@#$%^&*('[Number(digit)]],
+    ]),
+  ),
+  ',': [',', 'Comma', '<'],
+  '`': ['`', 'Backquote', '~'],
+  "'": ["'", 'Quote', '"'],
+})
+
+const layouts: Record<string, Layout> = {
+  // The base class: the character and the position agree.
+  'English (US)': us,
+  // Dead keys start a character; they are never a shortcut.
+  'English (US, international)': {
+    ...us,
+    ...keys({
+      '`': ['Dead', 'Backquote', 'Dead'],
+      "'": ['Dead', 'Quote', 'Dead'],
+      '6': ['6', 'Digit6', 'Dead'],
+    }),
+  },
+  // AltGr makes text, Y and Z change places, and ^ is a dead key.
+  German: {
+    ...us,
+    ...keys({
+      y: ['y', 'KeyZ'],
+      z: ['z', 'KeyY'],
+      ',': [',', 'Comma', ';'],
+      '`': ['Dead', 'Backquote', '°'],
+    }),
+  },
+  // Latin letters move, and the number row needs Shift for the digits.
+  'French AZERTY': {
+    ...us,
+    ...keys({
+      a: ['a', 'KeyQ'],
+      q: ['q', 'KeyA'],
+      z: ['z', 'KeyW'],
+      w: ['w', 'KeyZ'],
+      m: ['m', 'Semicolon'],
+      ',': [',', 'KeyM', '?'],
+      '1': ['&', 'Digit1', '1'],
+      '3': ['"', 'Digit3', '3'],
+      '7': ['è', 'Digit7', '7'],
+    }),
+  },
+  // Not Latin, with an IME: the keys give Hangul jamo.
+  Korean: {
+    ...us,
+    ...letters({
+      q: 'ㅂ',
+      w: 'ㅈ',
+      e: 'ㄷ',
+      r: 'ㄱ',
+      t: 'ㅅ',
+      y: 'ㅛ',
+      u: 'ㅕ',
+      i: 'ㅑ',
+      o: 'ㅐ',
+      p: 'ㅔ',
+      a: 'ㅁ',
+      s: 'ㄴ',
+      d: 'ㅇ',
+      f: 'ㄹ',
+      g: 'ㅎ',
+      h: 'ㅗ',
+      j: 'ㅓ',
+      k: 'ㅏ',
+      l: 'ㅣ',
+      z: 'ㅋ',
+      x: 'ㅌ',
+      c: 'ㅊ',
+      v: 'ㅍ',
+      b: 'ㅠ',
+      n: 'ㅜ',
+      m: 'ㅡ',
+    }),
+  },
+  // Not Latin, with no Latin letters in the layout: also its punctuation
+  // keys give other characters.
+  Russian: {
+    ...us,
+    ...letters({
+      q: 'й',
+      w: 'ц',
+      e: 'у',
+      r: 'к',
+      t: 'е',
+      y: 'н',
+      u: 'г',
+      i: 'ш',
+      o: 'щ',
+      p: 'з',
+      a: 'ф',
+      s: 'ы',
+      d: 'в',
+      f: 'а',
+      g: 'п',
+      h: 'р',
+      j: 'о',
+      k: 'л',
+      l: 'д',
+      z: 'я',
+      x: 'ч',
+      c: 'с',
+      v: 'м',
+      b: 'и',
+      n: 'т',
+      m: 'ь',
+    }),
+    ...keys({
+      ',': ['б', 'Comma'],
+      '`': ['ё', 'Backquote'],
+      "'": ['э', 'Quote'],
+      '3': ['3', 'Digit3', '№'],
+    }),
+  },
+}
+
+type Modifiers = Partial<
+  Record<'ctrlKey' | 'metaKey' | 'altKey' | 'shiftKey', boolean>
+>
+
+/** The keydown of a printed key with modifiers, as a plain object. */
+function keydown(
+  printed: Printed,
+  modifiers: Modifiers = {},
+  extra: { altGraph?: boolean; isComposing?: boolean; keyCode?: number } = {},
+) {
+  return {
+    key: modifiers.shiftKey ? printed.shifted : printed.key,
+    code: printed.code,
+    ctrlKey: false,
+    metaKey: false,
+    altKey: false,
+    shiftKey: false,
+    ...modifiers,
+    isComposing: extra.isComposing ?? false,
+    keyCode: extra.keyCode ?? 0,
+    repeat: false,
+    defaultPrevented: false,
+    getModifierState: (name: string) =>
+      name === 'AltGraph' && extra.altGraph === true,
+  }
+}
+
+/** The keydown of a key of the table, such as `mod+shift+b`, on a layout. */
+function pressKey(layout: Layout, key: string, os: Platform) {
+  const parts = key.split('+')
+  const label = parts.pop() ?? ''
+  const mac = os === 'macos'
+  const printed = layout[label]
+  if (!printed) throw new Error('No printed key ' + label)
+  return keydown(printed, {
+    metaKey: mac && parts.includes('mod'),
+    ctrlKey: parts.includes('ctrl') || (!mac && parts.includes('mod')),
+    altKey: parts.includes('alt'),
+    shiftKey: parts.includes('shift'),
+  })
+}
+
+const tableKeys = [
+  ...Object.values(bindings).flatMap(({ key }) => (key ? [key] : [])),
+  ...systemKeys,
+]
+
+/** Whether a key gives one ASCII character. */
+const ascii = (key: string) => /^[\x20-\x7e]$/.test(key)
+
+/**
+ * Windows can give AltGr as Ctrl+Alt. There a key that is not one ASCII
+ * character is text, as CodeMirror reads it, also without the AltGraph
+ * state. A layout that is not Latin reaches those keys by its Latin letters.
+ */
+const windowsAltGraph = (
+  event: { key: string; ctrlKey: boolean; altKey: boolean },
+  os: Platform,
+) => os === 'windows' && event.ctrlKey && event.altKey && !ascii(event.key)
+
+describe.each(Object.entries(layouts))('the layout %s', (_, layout) => {
+  it('runs each command of the window by the key that is printed on it', () => {
+    for (const os of platforms)
+      for (const key of tableKeys) {
+        const event = pressKey(layout, key, os)
+        expect(chord(event, os), `${os} ${key}`).toBe(
+          windowsAltGraph(event, os) ? undefined : normalize(key, os),
+        )
+      }
+  })
+
+  it('records a digit of the number row as the digit, also when the layout needs Shift for it', () => {
+    for (const os of platforms) {
+      const mod = os === 'macos' ? { metaKey: true } : { ctrlKey: true }
+      for (const digit of ['1', '3', '7']) {
+        expect(chord(keydown(layout[digit]!, mod), os), os).toBe('mod+' + digit)
+        expect(
+          chord(keydown(layout[digit]!, { ...mod, shiftKey: true }), os),
+          os,
+        ).toBe('mod+shift+' + digit)
+      }
+    }
+  })
+
+  it('gives the terminal keys of each system to the same printed keys', () => {
+    const ctrl = { ctrlKey: true }
+    const shifted = { ctrlKey: true, shiftKey: true }
+    const cmd = { metaKey: true }
+    const target = (label: string, modifiers: Modifiers, os: Platform) =>
+      terminalKeyTarget(keydown(layout[label]!, modifiers), os)
+    expect(target('v', ctrl, 'windows')).toBe('paste')
+    expect(target('c', ctrl, 'windows')).toBe('copy')
+    expect(target('a', shifted, 'windows')).toBe('selectAll')
+    expect(target('w', ctrl, 'windows')).toBe('terminal')
+    expect(target('z', ctrl, 'windows')).toBe('terminal')
+    expect(target('v', cmd, 'macos')).toBe('paste')
+    expect(target('c', cmd, 'macos')).toBe('copy')
+    expect(target('v', { ...cmd, shiftKey: true }, 'macos')).toBe('selection')
+    expect(target('w', cmd, 'macos')).toBe('workbench')
+    expect(target('c', ctrl, 'macos')).toBe('terminal')
+    expect(target('v', shifted, 'linux')).toBe('paste')
+    expect(target('c', shifted, 'linux')).toBe('copy')
+    expect(target('c', ctrl, 'linux')).toBe('terminal')
+    for (const os of ['windows', 'linux'] as const)
+      expect(target('e', shifted, os), os).toBe('workbench')
+  })
+
+  it('sends the control character of the printed letter to the program', () => {
+    for (const label of ['a', 'q', 'w', 'z', 'v']) {
+      const control = String.fromCharCode(label.charCodeAt(0) - 96)
+      // Only Windows sends Ctrl+Alt letters itself: xterm leaves them there.
+      const alt = keydown(layout[label]!, { ctrlKey: true, altKey: true })
+      expect(controlLetter(alt, 'windows'), label).toBe(
+        windowsAltGraph(alt, 'windows') ? undefined : '\x1b' + control,
+      )
+      for (const os of ['windows', 'linux'] as const)
+        expect(
+          controlLetter(
+            keydown(layout[label]!, { ctrlKey: true, shiftKey: true }),
+            os,
+          ),
+          `${os} ${label}`,
+        ).toBe(control)
+    }
+  })
+
+  it('reads a writing key by the US character of its position when the layout gives no ASCII character', () => {
+    for (const os of platforms)
+      for (const label of [',', '`', "'"]) {
+        const printed = layout[label]!
+        expect(
+          shortcutKey(keydown(printed, { ctrlKey: true }), os),
+          `${os} ${label}`,
+        ).toBe(ascii(printed.key) ? printed.key : label)
+      }
+  })
+})
+
+describe('the keys of an IME composition (Korean)', () => {
+  const korean = layouts.Korean!
+  const composing = [
+    { isComposing: true },
+    { keyCode: 229 },
+    { isComposing: true, keyCode: 229 },
+  ]
+
+  it('run no command of the window', () => {
+    for (const os of platforms)
+      for (const extra of composing)
+        for (const key of tableKeys) {
+          const event = { ...pressKey(korean, key, os), ...extra }
+          expect(chord(event, os), `${os} ${key}`).toBeUndefined()
+          expect(
+            commandKey({
+              ...event,
+              key: 'Process',
+            } as unknown as KeyboardEvent),
+            key,
+          ).toBe(false)
+        }
+  })
+
+  it('stay with the IME in the terminal', () => {
+    for (const os of platforms)
+      for (const extra of composing)
+        for (const modifiers of [
+          {},
+          { ctrlKey: true },
+          { ctrlKey: true, shiftKey: true },
+          { metaKey: true },
+        ]) {
+          const event = keydown(korean.v!, modifiers, extra)
+          expect(terminalKeyTarget(event, os), os).toBe('ime')
+          expect(controlLetter(event, os), os).toBeUndefined()
+        }
+  })
+})
+
+describe('the text of AltGr (German)', () => {
+  const german = layouts.German!
+  // AltGr+Q gives @, AltGr+E gives € and AltGr+7 gives {.
+  const altGraph = [
+    { ...german.q!, key: '@' },
+    { ...german.e!, key: '€' },
+    { ...german['7']!, key: '{' },
+  ]
+
+  it('is text, never a command or a control character', () => {
+    for (const printed of altGraph) {
+      for (const os of ['windows', 'linux'] as const) {
+        const event = keydown(
+          printed,
+          { ctrlKey: true, altKey: true },
+          { altGraph: true },
+        )
+        expect(chord(event, os), os).toBeUndefined()
+        expect(terminalKeyTarget(event, os), os).toBe('terminal')
+        expect(controlLetter(event, os), os).toBeUndefined()
+      }
+      // From the left Ctrl and Alt, Windows makes AltGr text without the
+      // AltGraph state.
+      const bare = keydown(printed, { ctrlKey: true, altKey: true })
+      expect(chord(bare, 'windows'), printed.key).toBeUndefined()
+      expect(controlLetter(bare, 'windows'), printed.key).toBeUndefined()
+    }
+  })
+})
+
+describe('a dead key', () => {
+  const international = layouts['English (US, international)']!
+  const dead = [international["'"]!, international['`']!, layouts.German!['`']!]
+
+  it('is never a command or a control character, and reaches the program', () => {
+    for (const printed of dead)
+      for (const os of platforms) {
+        for (const modifiers of [
+          { ctrlKey: true },
+          { metaKey: true },
+          { ctrlKey: true, shiftKey: true },
+        ]) {
+          const event = keydown(printed, modifiers)
+          expect(chord(event, os), os).toBeUndefined()
+          expect(controlLetter(event, os), os).toBeUndefined()
+        }
+        expect(terminalKeyTarget(keydown(printed), os), os).toBe('terminal')
+      }
+  })
+
+  it('makes text with Ctrl+Alt on Windows', () => {
+    for (const printed of dead) {
+      const event = keydown(printed, { ctrlKey: true, altKey: true })
+      expect(shortcutKey(event, 'windows')).toBeUndefined()
+      expect(controlLetter(event, 'windows')).toBeUndefined()
+    }
+  })
+})
