@@ -3,9 +3,9 @@ import { workspaceWatch } from './engine-stream'
 import { displayPath } from '../model/display-path'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { open, save } from '@tauri-apps/plugin-dialog'
-import { useCallback, useEffect, useState, useRef } from 'react'
-import { continuedKeys } from '../model/terminal-owner'
+import { useCallback, useEffect, useState } from 'react'
 import type { WorkspaceJournal } from '../model/workspace-journal'
+import { WorkspaceSwitch } from '../model/workspace-switch'
 import { parseTabs, type WorkspaceTabs } from '../model/workspace-tabs'
 import type { WelcomeWorkspace } from '../ui/welcome/welcome'
 import {
@@ -128,10 +128,6 @@ export function useEngineWorkspace(
   journal: WorkspaceJournal,
   refresh: () => Promise<readonly SessionInfo[] | undefined>,
 ) {
-  const generation = useRef(0)
-  const selected = useRef<string>(undefined)
-  /** The keys of the workspaces that the selected one continues. */
-  const continued = useRef<string[]>([])
   const tauri = isTauri()
   const queryClient = useQueryClient()
   const [current, setCurrent] = useState<{
@@ -154,54 +150,13 @@ export function useEngineWorkspace(
     enabled: tauri,
   })
 
-  const key = current?.workspace.key
-  const version = current?.workspace.version
-  const legacy = !!current?.workspace.file && version === undefined
-  useEffect(() => {
-    if (!key || !tauri || legacy) return
-    return workspaceWatch.subscribe({
-      key,
-      update(next) {
-        setCurrent((last) => {
-          if (last?.workspace.key !== key || last.workspace.version !== version)
-            return last
-          const before = last.workspace
-          if (before.file !== next.file)
-            return {
-              ...last,
-              failure: 'The workspace file was replaced with a folder.',
-            }
-          if (!last.failure && sameDefinition(before, next)) return last
-          return {
-            ...last,
-            workspace: { ...next, state: before.state },
-            notice: removalMessage(before, next) ?? last.notice,
-            failure: undefined,
-          }
-        })
-      },
-      failed(error) {
-        setCurrent((last) =>
-          last?.workspace.key === key
-            ? { ...last, failure: workspaceFailure(key, error) }
-            : last,
-        )
-      },
-    })
-  }, [key, version, tauri, legacy])
+  const legacy =
+    !!current?.workspace.file && current.workspace.version === undefined
 
-  const show = useCallback(
-    async (
-      workspace: Workspace,
-      continues: boolean,
-      request: number,
-      detached?: string[],
-    ) => {
-      // The projects open first, so that the Explorer has them at once, and
-      // so that the engine can list the folders of the file tabs.
-      if (request !== generation.current) return false
-      const repositories = await Promise.all(
-        workspace.projects.map((project) =>
+  const [switcher] = useState(
+    () =>
+      new WorkspaceSwitch({
+        open: (project) =>
           queryClient
             .fetchQuery({
               queryKey: ['engine', 'open', project],
@@ -210,95 +165,93 @@ export function useEngineWorkspace(
               staleTime: 0,
             })
             .catch(() => undefined),
-        ),
-      )
-      if (request !== generation.current) return false
-      const same = workspace.key === selected.current
-      const roots = new Set(
-        repositories.flatMap(
-          (repository) => repository?.worktrees.map((tree) => tree.path) ?? [],
-        ),
-      )
-      const [state, sessions] = await Promise.all([
-        continues || same ? undefined : existingTabs(workspace.state, roots),
-        continues || same ? undefined : refresh(),
-      ])
-      if (
-        request !== generation.current ||
-        !(await journal.flush()) ||
-        request !== generation.current
-      )
-        return false
-      // A workspace continues the last one when it takes its tabs, and the
-      // workspaces of the sessions that its saved tabs name when it opens.
-      let from = continued.current
-      if (!same) {
-        const wanted =
-          continues && selected.current
-            ? [...continued.current, selected.current]
-            : continuedKeys(state, sessions ?? [], workspace.key)
-        const owned = await claimWorkspace(workspace.key, wanted)
-        if (!owned) return false
-        if (request !== generation.current) {
-          await claimWorkspace(selected.current ?? null, continued.current)
-          return false
-        }
-        from = owned
-      }
-      const kept = continues || same ? journal.snapshot() : undefined
-      const keptDetached = detached ?? [...journal.detached]
-      selected.current = workspace.key
-      continued.current = from
-      setOpenError(undefined)
-      setCurrent((last) => ({
-        workspace: {
-          ...workspace,
-          state:
-            continues || same
-              ? {
-                  ...parseTabs(last?.workspace.state),
-                  groups: kept?.groups ?? [],
-                  detached: keptDetached,
+        tabs: existingTabs,
+        sessions: refresh,
+        flush: journal.flush,
+        claim: claimWorkspace,
+        watch: (key) =>
+          workspaceWatch.subscribe({
+            key,
+            update(next) {
+              setCurrent((last) => {
+                if (last?.workspace.key !== key) return last
+                const before = last.workspace
+                if (before.file !== next.file)
+                  return {
+                    ...last,
+                    failure: 'The workspace file was replaced with a folder.',
+                  }
+                if (!last.failure && sameDefinition(before, next)) return last
+                return {
+                  ...last,
+                  workspace: { ...next, state: before.state },
+                  notice: removalMessage(before, next) ?? last.notice,
+                  failure: undefined,
                 }
-              : state,
+              })
+            },
+            failed(error) {
+              setCurrent((last) =>
+                last?.workspace.key === key
+                  ? { ...last, failure: workspaceFailure(key, error) }
+                  : last,
+              )
+            },
+          }),
+        changed: workspaceWatch.changed,
+        leave: () => setCurrent(undefined),
+        show: ({ workspace, state, keeps, from, detached }) => {
+          const kept = keeps ? journal.snapshot() : undefined
+          const keptDetached = detached ?? [...journal.detached]
+          setOpenError(undefined)
+          setCurrent((last) => ({
+            workspace: {
+              ...workspace,
+              state: keeps
+                ? {
+                    ...parseTabs(last?.workspace.state),
+                    groups: kept?.groups ?? [],
+                    detached: keptDetached,
+                  }
+                : state,
+            },
+            continues: keeps,
+            from,
+          }))
+          void queryClient.invalidateQueries({
+            queryKey: ['engine', 'workspaces', 'recent'],
+          })
         },
-        continues: continues || same,
-        from,
-      }))
-      void queryClient.invalidateQueries({
-        queryKey: ['engine', 'workspaces', 'recent'],
-      })
-      return true
-    },
-    [queryClient, journal, refresh],
+      }),
   )
+
+  useEffect(() => () => switcher.close(), [switcher])
 
   const openPath = useCallback(
     async (path: string) => {
-      const request = ++generation.current
+      const request = switcher.next()
       try {
-        await show(await openWorkspace(path), false, request)
+        await switcher.show(await openWorkspace(path), false, request)
       } catch (thrown) {
-        if (request === generation.current)
+        if (switcher.isCurrent(request))
           setOpenError({
             project: path,
             message: workspaceFailure(path, thrown),
           })
       }
     },
-    [show],
+    [switcher],
   )
 
   useEffect(() => {
     if (!tauri) return
-    const initial = generation.current
+    const unchanged = switcher.hold()
     let cancelled = false
     void Promise.all([startupFolders(), listRecentWorkspaces()])
       .then(([folders, last]) => {
         if (folders === null) return
         const path = folders[0] ?? last[0]?.file ?? last[0]?.key
-        if (path && !cancelled && initial === generation.current)
-          return openPath(path)
+        if (path && !cancelled && unchanged()) return openPath(path)
       })
       .catch(() => {})
       .finally(() => {
@@ -307,7 +260,7 @@ export function useEngineWorkspace(
     return () => {
       cancelled = true
     }
-  }, [tauri, openPath])
+  }, [tauri, openPath, switcher])
 
   async function openFromDialog(directory: boolean) {
     const path = await open(
@@ -334,8 +287,8 @@ export function useEngineWorkspace(
       file = picked.endsWith(EXTENSION) ? picked : `${picked}${EXTENSION}`
     }
     try {
-      const request = ++generation.current
-      await show(
+      const request = switcher.next()
+      await switcher.show(
         now.file
           ? await editWorkspace(now, { add: folder })
           : await writeWorkspace(
@@ -355,10 +308,10 @@ export function useEngineWorkspace(
   async function removeProject(project: string, detached: string[]) {
     const now = current?.workspace
     if (!now?.file) return false
-    const request = ++generation.current
-    if (!(await journal.flush()) || request !== generation.current) return false
+    const request = switcher.next()
+    if (!(await journal.flush()) || !switcher.isCurrent(request)) return false
     try {
-      return await show(
+      return await switcher.show(
         await editWorkspace(now, { remove: project }),
         true,
         request,
@@ -377,9 +330,9 @@ export function useEngineWorkspace(
   async function writeSettings(settings: WorkspaceSettings) {
     const now = current?.workspace
     if (!now?.file) return
-    const request = ++generation.current
+    const request = switcher.next()
     try {
-      await show(await editWorkspace(now, { settings }), true, request)
+      await switcher.show(await editWorkspace(now, { settings }), true, request)
     } catch (error) {
       if (!(error instanceof ProfileConflict)) throw error
       workspaceWatch.changed()
@@ -391,11 +344,7 @@ export function useEngineWorkspace(
     }
   }
 
-  const hold = useCallback(() => {
-    const request = generation.current
-    const key = selected.current
-    return () => request === generation.current && key === selected.current
-  }, [])
+  const hold = switcher.hold
 
   const saveState = useCallback((key: string, state: WorkspaceTabs) => {
     if (
