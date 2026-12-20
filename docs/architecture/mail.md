@@ -264,9 +264,13 @@ The history survives a restart, a handover, an update and a reboot within a day.
    One thread of the engine reads and writes the history, each change and read in the order that it came.\
    A mail command only queues a change with its time, so that no command waits for a slow disk or for another engine that holds the lock.\
    A read, such as `dm list` or the restore of a registration, goes after the earlier changes, and a registration reads the history before it takes the lock of the mailbox.\
-   At most 1,024 changes and reads wait. The engine does not save a change after them, and writes that to its log.\
-   Each ledger and room log that the change would write keeps a gap instead: the count of such changes, which the next write of the shard saves, and which ends a day after the latest one.\
+   At most 1,024 changes and reads wait in the queue. The engine does not save a change that comes when the queue is full, and writes that to its log.\
+   Each ledger and room log that the change would write keeps a gap instead: the count of such changes, which ends a day after the latest one.\
    When the change keeps an unacknowledged letter, its ledger also keeps the loss of rule 7.\
+   A request that waits for an answer, such as a read or `mail.clear`, is not lost when the queue is full: it waits, and the limits of the connections bound the requests that wait.\
+   A gap and a request that waits keep their place in the order.\
+   The thread writes the gap and answers the request after each job that the queue took before them, and before each job that the queue takes after them.\
+   When no job comes after them, the thread writes the gap and answers the request when the queue is empty, or before the engine stops.\
    `mail.history` shows the count of each ledger and room log ([Pager view](workbench.md#pager-view)), and `mail.clear` clears it with the records.
 6. Each read and each change drops the part of a shard that is older than a day, with no timer.\
    An engine does this for each shard when it starts to use the history.\

@@ -498,8 +498,8 @@ enum Source {
     Folder(std::path::PathBuf, [u8; 32]),
 }
 
-/// The changes and reads that wait for the files of the history. A change
-/// after them is lost, so that the mailbox never waits for the files.
+/// The jobs that wait for the files of the history. A change that the full
+/// queue cannot take is lost, so that the mailbox never waits for the files.
 const QUEUE: usize = 1024;
 
 /// The mail history of an engine. One thread reads and writes its files,
@@ -577,65 +577,121 @@ impl Gap {
     }
 }
 
-type Gaps = Arc<Mutex<HashMap<ShardName, Gap>>>;
-
-fn add_gap(gaps: &Gaps, target: ShardName, gap: Gap) {
-    let mut gaps = gaps.lock().unwrap_or_else(|p| p.into_inner());
-    gaps.entry(target).or_default().add(gap);
+/// What came while the queue was full: the gaps of the lost changes, and
+/// the jobs that someone waits for, such as reads, which are never lost. It
+/// goes after each job that the queue took before it.
+#[derive(Default)]
+struct Waiting {
+    gaps: HashMap<ShardName, Gap>,
+    asked: Vec<(u64, Job)>,
 }
 
-/// The thread of the files of the history. Each job has the time when the
-/// mailbox queued it, so that a change keeps the time when it happened.
+/// A job with the time when the mailbox queued it, so that a change keeps
+/// the time when it happened, and with what waited before it.
+struct Queued {
+    time: u64,
+    job: Job,
+    waited: Waiting,
+}
+
+fn lock(waiting: &Mutex<Waiting>) -> std::sync::MutexGuard<'_, Waiting> {
+    waiting.lock().unwrap_or_else(|p| p.into_inner())
+}
+
+/// The thread of the files of the history. The queue and what waits change
+/// under one lock, so that what waits goes after each job that the queue
+/// took before it: with the next job that the queue takes, or when the
+/// thread empties the queue.
 struct Writer {
-    jobs: Option<std::sync::mpsc::SyncSender<(u64, Job)>>,
-    gaps: Gaps,
+    jobs: Option<std::sync::mpsc::SyncSender<Queued>>,
+    waiting: Arc<Mutex<Waiting>>,
     thread: Option<std::thread::JoinHandle<()>>,
 }
 
 impl Writer {
     fn start(mut archive: Archive) -> Self {
-        let (jobs, queue) = std::sync::mpsc::sync_channel::<(u64, Job)>(QUEUE);
-        let gaps = Gaps::default();
-        let kept = Arc::clone(&gaps);
+        use std::sync::mpsc::TryRecvError;
+        let (jobs, queue) = std::sync::mpsc::sync_channel::<Queued>(QUEUE);
+        let waiting = Arc::<Mutex<Waiting>>::default();
+        let shared = Arc::clone(&waiting);
         let thread = std::thread::Builder::new()
             .name("mail history".into())
             .spawn(move || {
-                for (time, job) in queue {
-                    archive.time = time;
-                    archive.keep(&kept);
-                    job(&archive);
+                let mut unwritten = HashMap::new();
+                loop {
+                    let next = {
+                        let mut waiting = lock(&shared);
+                        let next = queue.try_recv();
+                        next.map_err(|end| (end, std::mem::take(&mut *waiting)))
+                    };
+                    let queued = match next {
+                        Ok(queued) => queued,
+                        Err((end, waited)) => {
+                            archive.catch_up(waited, &mut unwritten);
+                            let next = match end {
+                                TryRecvError::Empty => queue.recv().ok(),
+                                TryRecvError::Disconnected => None,
+                            };
+                            let Some(queued) = next else { break };
+                            queued
+                        }
+                    };
+                    archive.catch_up(queued.waited, &mut unwritten);
+                    archive.time = queued.time;
+                    (queued.job)(&archive);
                 }
-                archive.keep(&kept);
             })
             .map_err(report)
             .ok();
         Self {
             jobs: Some(jobs),
-            gaps,
+            waiting,
             thread,
         }
     }
 
-    /// Queues a job. When the queue is full, the job is lost, and each shard
-    /// that it would change keeps a gap instead.
-    fn queue(&self, time: u64, job: Job, touches: Vec<Touch>) {
-        use std::sync::mpsc::TrySendError;
-        let Some(Err(TrySendError::Full(_))) = self.jobs.as_ref().map(|j| j.try_send((time, job)))
-        else {
-            return;
+    /// Queues a change. When the queue is full, the change is lost, and each
+    /// shard that it would write keeps a gap instead.
+    fn change(&self, time: u64, job: Job, touches: Vec<Touch>) {
+        let lost = |waiting: &mut Waiting, _| {
+            for touch in touches {
+                let gap = Gap {
+                    count: 1,
+                    time_ms: time,
+                    owner: touch.owner,
+                    letter: touch.letter,
+                };
+                waiting.gaps.entry(touch.target).or_default().add(gap);
+            }
         };
-        report(std::io::Error::other(
-            "The queue is full; the history keeps a gap for a change.",
-        ));
-        for touch in touches {
-            let gap = Gap {
-                count: 1,
-                time_ms: time,
-                owner: touch.owner,
-                letter: touch.letter,
-            };
-            add_gap(&self.gaps, touch.target, gap);
+        if !self.queue(time, job, lost) {
+            report(std::io::Error::other(
+                "The queue is full; the history keeps a gap for a change.",
+            ));
         }
+    }
+
+    /// Queues a job that someone waits for. When the queue is full, the job
+    /// waits: the limits of the connections bound such jobs.
+    fn ask(&self, time: u64, job: Job) {
+        self.queue(time, job, |waiting, job| waiting.asked.push((time, job)));
+    }
+
+    /// Queues a job with what waits. When the queue is full, it gives the job
+    /// to `full` and returns false.
+    fn queue(&self, time: u64, job: Job, full: impl FnOnce(&mut Waiting, Job)) -> bool {
+        use std::sync::mpsc::TrySendError;
+        let Some(jobs) = &self.jobs else {
+            return true;
+        };
+        let mut waiting = lock(&self.waiting);
+        let waited = std::mem::take(&mut *waiting);
+        let Err(TrySendError::Full(queued)) = jobs.try_send(Queued { time, job, waited }) else {
+            return true;
+        };
+        *waiting = queued.waited;
+        full(&mut waiting, queued.job);
+        false
     }
 }
 
@@ -696,7 +752,14 @@ impl History {
     /// `touches`.
     fn change(&self, touches: Vec<Touch>, change: impl FnOnce(&Archive) + Send + 'static) {
         if let Some(writer) = &self.writer {
-            writer.queue(self.now(), Box::new(change), touches);
+            writer.change(self.now(), Box::new(change), touches);
+        }
+    }
+
+    /// Queues a job that someone waits for, after the earlier changes.
+    fn ask(&self, job: impl FnOnce(&Archive) + Send + 'static) {
+        if let Some(writer) = &self.writer {
+            writer.ask(self.now(), Box::new(job));
         }
     }
 
@@ -707,7 +770,7 @@ impl History {
         read: impl FnOnce(&Archive) -> R + Send + 'static,
     ) -> oneshot::Receiver<R> {
         let (answer, answered) = oneshot::channel();
-        self.change(Vec::new(), move |archive| {
+        self.ask(move |archive| {
             let _ = answer.send(read(archive));
         });
         answered
@@ -720,7 +783,7 @@ impl History {
         read: impl FnOnce(&Archive) -> R + Send + 'static,
     ) -> R {
         let (answer, answered) = std::sync::mpsc::channel();
-        self.change(Vec::new(), move |archive| {
+        self.ask(move |archive| {
             let _ = answer.send(read(archive));
         });
         answered.recv().expect("the history answers")
@@ -904,27 +967,37 @@ impl Archive {
         self.time
     }
 
-    /// Keeps the gaps of the changes that the queue did not take in their
-    /// shards. A gap that cannot be written waits for the next job.
-    fn keep(&self, gaps: &Gaps) {
-        let taken = std::mem::take(&mut *gaps.lock().unwrap_or_else(|p| p.into_inner()));
-        for (target, gap) in taken {
-            let kept = match &target {
-                ShardName::Ledger(address) => self.agent(*address, |ledger| {
-                    if let Some((agent, workspace)) = &gap.owner {
-                        ledger.agent = Some(*agent);
-                        ledger.workspace.clone_from(workspace);
-                    }
-                    ledger.lost |= gap.letter;
-                    ledger.unsaved = Unsaved::add(ledger.unsaved, &gap);
-                }),
-                ShardName::Room(room) => self.room(room, |log| {
-                    log.unsaved = Unsaved::add(log.unsaved, &gap);
-                }),
-            };
-            if kept.is_none() {
-                add_gap(gaps, target, gap);
-            }
+    /// Runs what waited for a place in the queue: first the gaps, with each
+    /// gap that an earlier write could not keep, then the jobs that someone
+    /// waits for. A gap that cannot be written waits for the next time.
+    fn catch_up(&mut self, waited: Waiting, unwritten: &mut HashMap<ShardName, Gap>) {
+        for (target, gap) in waited.gaps {
+            unwritten.entry(target).or_default().add(gap);
+        }
+        unwritten.retain(|target, gap| {
+            self.time = gap.time_ms;
+            self.keep(target, gap).is_none()
+        });
+        for (time, job) in waited.asked {
+            self.time = time;
+            job(self);
+        }
+    }
+
+    /// Keeps a gap in its shard, or `None` when the shard cannot be written.
+    fn keep(&self, target: &ShardName, gap: &Gap) -> Option<()> {
+        match target {
+            ShardName::Ledger(address) => self.agent(*address, |ledger| {
+                if let Some((agent, workspace)) = &gap.owner {
+                    ledger.agent = Some(*agent);
+                    ledger.workspace.clone_from(workspace);
+                }
+                ledger.lost |= gap.letter;
+                ledger.unsaved = Unsaved::add(ledger.unsaved, gap);
+            }),
+            ShardName::Room(room) => self.room(room, |log| {
+                log.unsaved = Unsaved::add(log.unsaved, gap);
+            }),
         }
     }
 

@@ -371,3 +371,20 @@ fn a_read_that_meets_a_full_queue_waits_after_the_queued_changes() {
     let ledger = read.blocking_recv().expect("the read waits for a place");
     assert!(ledger.lost);
 }
+
+// A gap at the end of the queue reaches its shard when the history stops.
+#[test]
+fn a_gap_at_the_end_of_the_queue_is_kept_when_the_history_stops() {
+    let root = tempfile::tempdir().unwrap();
+    let folder = root.path().join("history");
+    let (_, clock) = clock();
+    let history = History::at(folder.clone(), clock.clone());
+    let address = Uuid::new_v4();
+    let jam = history.jam();
+    history.acknowledge(Uuid::new_v4(), address, &[address], None);
+    drop(jam);
+    drop(history);
+    let history = History::at(folder, clock);
+    let unsaved = history.ledger(address).unsaved.map(|unsaved| unsaved.count);
+    assert_eq!(unsaved, Some(1));
+}
