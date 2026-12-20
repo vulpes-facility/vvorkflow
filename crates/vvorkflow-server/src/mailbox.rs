@@ -514,7 +514,9 @@ impl Mail {
             }
             Command::Leave(room) => {
                 rooms::validate(&room)?;
-                let left = member.rooms.remove(&room).is_some();
+                let left = self.update_rooms(member, |rooms| {
+                    rooms.remove(&room);
+                });
                 if left {
                     self.history.room_event(
                         &room,
@@ -523,7 +525,6 @@ impl Mail {
                             agent: history::Party::local(member),
                         },
                     );
-                    self.history.keep_rooms(&member.owner(), &member.rooms);
                     self.refresh_subscriptions(&mut members, None);
                     self.peers.changed();
                     self.activity.changed();

@@ -233,7 +233,9 @@ The history survives a restart, a handover, an update and a reboot within a day.
    A failed delivery is also in it: a full inbox, a run that ended, an absent room member, or a peer engine that the engine could not reach.\
    A message without a receipt stays pending.\
    A room send has one message ID for each recipient. The ledger of the sender keeps it as one entry, with the message ID of each recipient.\
-   The ledger also keeps the rooms of the address. Its unacknowledged letters are the pending inbox after a restart.
+   The ledger also keeps the rooms of the address. Each change of them updates it: a join, a leave, a new description or a restore.\
+   Its unacknowledged letters are the pending inbox after a restart.\
+   A restart restores the rooms also without pending mail. Only a pending marker that another live engine holds keeps them there.
 2. A room log keeps the messages of a room, with the delivery and the acknowledgment for each recipient.\
    A room send is one entry, with a delivery for each recipient, on each engine that it crosses.\
    It also keeps the joins, leaves and description changes of the local runs.\

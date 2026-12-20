@@ -423,6 +423,57 @@ mod tests {
             mail = engine();
             let (_, _, access, _) = register(&mail, &next, native);
             assert!(inbox(&mail, access).is_empty());
+            let Answer::Once(rooms) = mail.call(access, Command::Rooms(None)).unwrap() else {
+                panic!()
+            };
+            assert_eq!(rooms["joined"], json!(["test-team"]));
+        }
+    }
+
+    // The rooms come back without pending mail too, and with the latest
+    // description.
+    #[test]
+    fn rooms_and_their_descriptions_come_back_after_a_restart() {
+        let root = tempfile::tempdir().unwrap();
+        let endpoint = Endpoint::in_folder(root.path().join("private"));
+        endpoint.prepare().unwrap();
+        let engine = || {
+            let clock: history::Clock = Arc::new(|| 1_800_000_000_000);
+            Mail {
+                history: history::History::at(root.path().join("history"), clock),
+                ..Mail::default()
+            }
+        };
+        for described in [false, true] {
+            let native = Uuid::new_v4();
+            let mail = engine();
+            let (address, _, access, _) = register(&mail, &endpoint, native);
+            let join = Command::Join {
+                room: "test-team".into(),
+                description: None,
+            };
+            mail.call(access, join).unwrap();
+            if described {
+                let describe = Command::Describe {
+                    room: "test-team".into(),
+                    description: "latest".into(),
+                };
+                mail.call(access, describe).unwrap();
+                send(&mail, address, "test").unwrap();
+            }
+            drop(mail);
+            let mail = engine();
+            let (_, _, access, _) = register(&mail, &endpoint, native);
+            let rooms = |room: Option<&str>| {
+                let list = Command::Rooms(room.map(str::to_owned));
+                let Answer::Once(rooms) = mail.call(access, list).unwrap() else {
+                    panic!()
+                };
+                rooms
+            };
+            assert_eq!(rooms(None)["joined"], json!(["test-team"]));
+            let description = if described { "latest" } else { "" };
+            assert_eq!(rooms(Some("test-team"))["description"], description);
         }
     }
 

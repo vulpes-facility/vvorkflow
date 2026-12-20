@@ -137,8 +137,10 @@ impl Mail {
                 let member = members.get_mut(&id).unwrap();
                 let recorded =
                     refused.is_some() || member.marker.as_mut().is_some_and(Marker::adopt);
-                // Another live engine can still hold this mailbox.
-                let free = refused.is_none() && member.marker.as_ref().is_none_or(Marker::held);
+                // Only a marker that another live engine holds keeps the
+                // mailbox there. Without a marker nothing waits elsewhere.
+                let free = refused.is_none()
+                    && (!recorded || member.marker.as_ref().is_none_or(Marker::held));
                 let restored = free
                     .then(|| {
                         self.history
@@ -180,7 +182,7 @@ impl Mail {
             }
         }
         let member = members.get_mut(&id).unwrap();
-        member.rooms = saved.rooms;
+        self.update_rooms(member, |rooms| *rooms = saved.rooms);
         member.pending = saved.pending;
         member.unavailable = saved.unavailable;
         member.changes = saved.changes;
