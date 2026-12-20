@@ -43,7 +43,7 @@ function sessionOf(panel: IDockviewPanel): string | undefined {
  * only after the user saves them or drops them, and the close of a terminal
  * panel ends its terminal after the user agrees. The guard asks one question
  * at a time, and each question gets one answer: a new question cancels the
- * open one.
+ * open one, and only the first answer to the open question acts.
  */
 export class CloseGuard {
   private readonly released = new WeakSet<IDockviewPanel>()
@@ -111,25 +111,26 @@ export class CloseGuard {
       })
   }
 
-  /** Asks `request`, after the open question gets the answer Cancel. */
+  /**
+   * Asks `request`, after the open question gets the answer Cancel. An
+   * answer takes the question: the first one acts, and a later answer, or an
+   * answer to a question that a new one replaced, does nothing.
+   */
   private question(request: CloseRequest) {
     this.open?.cancel()
-    const answered = () => {
-      if (this.open === asked) this.open = undefined
+    const take = () => {
+      if (this.open !== asked) return false
+      this.open = undefined
+      return true
     }
     const asked: CloseRequest = {
       ...request,
-      save: () => {
-        answered()
-        return request.save()
-      },
+      save: () => (take() ? request.save() : Promise.resolve()),
       discard: () => {
-        answered()
-        request.discard()
+        if (take()) request.discard()
       },
       cancel: () => {
-        answered()
-        request.cancel()
+        if (take()) request.cancel()
       },
     }
     this.open = asked
