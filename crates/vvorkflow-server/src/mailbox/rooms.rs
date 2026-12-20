@@ -156,20 +156,37 @@ impl Mail {
             .collect()
     }
 
+    /// Change the rooms of a member. Each change goes through here, so that
+    /// the ledger of the member keeps its current rooms for a restart.
+    pub(super) fn update_rooms(
+        &self,
+        member: &mut Member,
+        change: impl FnOnce(&mut Rooms),
+    ) -> bool {
+        let before = member.rooms.clone();
+        change(&mut member.rooms);
+        let changed = member.rooms != before;
+        if changed {
+            self.history.keep_rooms(&member.owner(), &member.rooms);
+        }
+        changed
+    }
+
     // Carry an edit forward while at least one local participant remains.
     // Never join a run in response to a peer's announcement.
     pub(super) fn merge_descriptions(&self, remote: &Rooms) {
         let mut changed = false;
         let mut members = self.members();
         for member in members.values_mut() {
-            for (name, value) in &mut member.rooms {
-                if let Some(new) = remote.get(name)
-                    && new > value
-                {
-                    *value = new.clone();
-                    changed = true;
+            changed |= self.update_rooms(member, |rooms| {
+                for (name, value) in rooms {
+                    if let Some(new) = remote.get(name)
+                        && new > value
+                    {
+                        *value = new.clone();
+                    }
                 }
-            }
+            });
         }
         self.refresh_subscriptions(&mut members, None);
         if changed {
@@ -211,11 +228,10 @@ impl Mail {
         }
         let mut changed = false;
         for (&run, member) in members.iter_mut() {
-            if (id == run || member.rooms.contains_key(&room))
-                && member.rooms.get(&room) != Some(&value)
-            {
-                member.rooms.insert(room.clone(), value.clone());
-                changed = true;
+            if id == run || member.rooms.contains_key(&room) {
+                changed |= self.update_rooms(member, |rooms| {
+                    rooms.insert(room.clone(), value.clone());
+                });
             }
         }
         let member = &members[&id];
@@ -224,7 +240,6 @@ impl Mail {
             let agent = agent.clone();
             self.history
                 .room_event(&room, history::Record::Join { time_ms, agent });
-            self.history.keep_rooms(&member.owner(), &member.rooms);
         }
         if described {
             let description = value.text.clone();
