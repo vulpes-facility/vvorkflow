@@ -102,6 +102,7 @@ The engine reads an existing listener address as an enabled preference.\
 Only the local native client uses the private `/access/v1` endpoint to configure its engine.\
 The engine MUST bind the selected address before saving it in `listener.json` beside the app settings.\
 If it cannot restore that address, local work MUST remain available.\
+While the engine changes the direct listener, also while it waits for an earlier release, the local and loopback listeners MUST take new connections.\
 The switch shows the saved choice, and the connection address shows only an active listener.\
 If the address is busy or unavailable, the engine MUST keep the choice and retry with a delay of 1 to 15 seconds.\
 It reads the preference again before each attempt.\

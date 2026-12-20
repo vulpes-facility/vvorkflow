@@ -218,34 +218,18 @@ pub async fn serve_configured(
         };
         tokio::select! {
             () = manager.retry_due(), if listener.is_some() => {
-                manager.restore(&mut direct).await;
+                let work = manager.restore(&mut direct);
+                accepting(work, &mut listener, &remote, &clients, &shared).await;
                 manager.sync(&direct, &shared.mail);
             }
-            Some(cmd)=commands.recv(), if listener.is_some()=>manager.apply(cmd,&mut direct,&shared.mail).await,
+            Some(cmd) = commands.recv(), if listener.is_some() => {
+                let work = manager.apply(cmd, &mut direct, &shared.mail);
+                accepting(work, &mut listener, &remote, &clients, &shared).await;
+            }
             ()=DirectListener::trust_changed(&direct), if listener.is_some()=>manager.sync(&direct,&shared.mail),
-            accepted = accept(&mut listener) => match accepted {
-                Ok(stream) => {
-                    // With no place, the stream closes when it drops.
-                    if let Some(client) = clients.join() {
-                        tokio::spawn(connection::serve(stream, Arc::clone(&shared), client, Origin::Local));
-                    }
-                }
-                // A failed accept, for example when the client left at once,
-                // does not stop the engine; a short wait keeps an error that
-                // repeats from taking a whole core.
-                Err(_) => tokio::time::sleep(Duration::from_millis(100)).await,
-            },
-            accepted = accept_remote(&remote) => match accepted {
-                Ok((stream, token)) => {
-                    if let Some(client) = clients.join() {
-                        // A terminal sends each key in a small frame.
-                        let _ = stream.set_nodelay(true);
-                        let origin = Origin::Remote(token);
-                        tokio::spawn(connection::serve(stream, Arc::clone(&shared), client, origin));
-                    }
-                }
-                Err(_) => tokio::time::sleep(Duration::from_millis(100)).await,
-            },
+            accepted = accept_any(&mut listener, &remote) => welcome(accepted, &clients, &shared).await,
+            // The manager replaces the direct listener, so its connections
+            // wait for the work of the manager.
             accepted = DirectListener::accept(&direct) => match accepted {
                 Ok(incoming) => {
                     if let Some(client) = clients.join() {
@@ -337,6 +321,76 @@ async fn accept_remote(
             Ok((stream, token.clone()))
         }
         None => std::future::pending().await,
+    }
+}
+
+/// A new local or remote connection.
+enum Accepted {
+    Local(ServerStream),
+    Remote(TcpStream, Token),
+}
+
+/// The next local or remote connection, or none while the engine listens
+/// for neither.
+async fn accept_any(
+    listener: &mut Option<Listener>,
+    remote: &Option<(TcpListener, Token)>,
+) -> std::io::Result<Accepted> {
+    tokio::select! {
+        accepted = accept(listener) => accepted.map(Accepted::Local),
+        accepted = accept_remote(remote) => {
+            accepted.map(|(stream, token)| Accepted::Remote(stream, token))
+        }
+    }
+}
+
+/// Serves a new local or remote connection that has a place.
+async fn welcome(
+    accepted: std::io::Result<Accepted>,
+    clients: &Clients,
+    shared: &Arc<connection::Shared>,
+) {
+    let Ok(accepted) = accepted else {
+        // A failed accept, for example when the client left at once, does
+        // not stop the engine; a short wait keeps an error that repeats from
+        // taking a whole core.
+        return tokio::time::sleep(Duration::from_millis(100)).await;
+    };
+    // With no place, the stream closes when it drops.
+    let Some(client) = clients.join() else {
+        return;
+    };
+    let shared = Arc::clone(shared);
+    match accepted {
+        Accepted::Local(stream) => {
+            tokio::spawn(connection::serve(stream, shared, client, Origin::Local));
+        }
+        Accepted::Remote(stream, token) => {
+            // A terminal sends each key in a small frame.
+            let _ = stream.set_nodelay(true);
+            let origin = Origin::Remote(token);
+            tokio::spawn(connection::serve(stream, shared, client, origin));
+        }
+    }
+}
+
+/// Does the work of the manager of the listener while the local and remote
+/// listeners take new connections, so that no client waits for the manager,
+/// also while it waits for an engine of an earlier release.
+async fn accepting<T>(
+    work: impl Future<Output = T>,
+    listener: &mut Option<Listener>,
+    remote: &Option<(TcpListener, Token)>,
+    clients: &Clients,
+    shared: &Arc<connection::Shared>,
+) -> T {
+    let mut work = std::pin::pin!(work);
+    loop {
+        tokio::select! {
+            biased;
+            output = &mut work => return output,
+            accepted = accept_any(listener, remote) => welcome(accepted, clients, shared).await,
+        }
     }
 }
 
