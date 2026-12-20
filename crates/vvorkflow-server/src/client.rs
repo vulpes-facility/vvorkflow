@@ -920,6 +920,131 @@ fn lost(error: io::Error) -> EngineError {
 mod tests {
     use super::*;
 
+    /// A WebSocket on an in-memory pipe, a transport that never resets by
+    /// itself: the socket of the client, and the socket of the engine.
+    async fn pipe() -> (
+        Socket,
+        tokio_tungstenite::WebSocketStream<tokio::io::DuplexStream>,
+    ) {
+        let (near, far) = tokio::io::duplex(4 * 1024 * 1024);
+        let engine = tokio::spawn(tokio_tungstenite::accept_async(far));
+        let near: Box<dyn Transport> = Box::new(near);
+        let (client, _) = tokio_tungstenite::client_async("ws://localhost/", near)
+            .await
+            .unwrap();
+        (client, engine.await.unwrap().unwrap())
+    }
+
+    /// The stream of the web UI, and what reaches it.
+    fn web_ui() -> (Arc<Flow>, mpsc::UnboundedReceiver<Vec<u8>>) {
+        let flow = Arc::new(Flow::default());
+        let (sink, stream) = mpsc::unbounded_channel();
+        flow.stream(Arc::new(move |bytes| {
+            let _ = sink.send(bytes);
+        }));
+        (flow, stream)
+    }
+
+    fn is_closed(bytes: &[u8]) -> bool {
+        serde_json::from_slice::<Value>(bytes)
+            .is_ok_and(|event| event["event"] == "connection.closed")
+    }
+
+    /// The longest time from the last message of a silent engine to the end
+    /// of its connection.
+    const SILENT: Duration = Duration::from_secs(40);
+
+    /// The time that a test waits for something that must not come.
+    const LONG: Duration = Duration::from_secs(600);
+
+    // The network drops with no reset, as a relay or a laptop that sleeps
+    // can do: the engine holds its socket, and reads and writes nothing.
+    #[tokio::test(start_paused = true)]
+    async fn a_connection_that_stops_answering_without_a_reset_ends_with_a_notice() {
+        let (socket, engine) = pipe().await;
+        let (flow, mut stream) = web_ui();
+        let start = tokio::time::Instant::now();
+        let connection = Connection::run(socket, flow, None);
+
+        let notice = tokio::time::timeout(LONG, stream.recv())
+            .await
+            .expect("no connection.closed in 10 minutes")
+            .unwrap();
+
+        assert!(is_closed(&notice));
+        assert!(start.elapsed() <= SILENT, "{:?}", start.elapsed());
+        assert!(connection.is_gone());
+        drop(engine);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_connection_that_answers_pings_stays_open() {
+        let (socket, mut engine) = pipe().await;
+        let (flow, mut stream) = web_ui();
+        let connection = Connection::run(socket, flow, None);
+        // An engine that reads answers each ping with a pong, as the engine
+        // does, and sends nothing else.
+        let pings = tokio::spawn(async move {
+            let mut pings = 0;
+            while let Some(Ok(message)) = engine.next().await {
+                if matches!(message, Message::Ping(_)) {
+                    pings += 1;
+                }
+            }
+            pings
+        });
+
+        tokio::time::sleep(LONG).await;
+
+        assert!(stream.try_recv().is_err(), "the connection ended");
+        assert!(!connection.is_gone());
+        drop(connection);
+        let pings = pings.await.unwrap();
+        assert!(pings >= LONG.as_secs() / SILENT.as_secs(), "{pings} pings");
+    }
+
+    // While the web UI did not take enough, the client reads nothing, so the
+    // silence of the engine counts only from the moment that it reads again.
+    #[tokio::test(start_paused = true)]
+    async fn a_connection_counts_the_silence_only_while_it_reads() {
+        let (socket, mut engine) = pipe().await;
+        let (flow, mut stream) = web_ui();
+        let connection = Connection::run(socket, Arc::clone(&flow), None);
+        let output = [0; 64 * 1024];
+        let frame = Frame::Output {
+            passive: false,
+            session: "5f0c2a9e41b7d386",
+            bytes: &output,
+        }
+        .encode();
+        for _ in 0..=STREAM_LIMIT / output.len() {
+            engine.send(Message::binary(frame.clone())).await.unwrap();
+        }
+
+        tokio::time::sleep(LONG).await;
+        let mut taken = 0;
+        while let Ok(bytes) = stream.try_recv() {
+            assert!(!is_closed(&bytes), "the connection ended");
+            taken += bytes.len();
+        }
+        assert!(!connection.is_gone());
+
+        let start = tokio::time::Instant::now();
+        flow.ack(taken);
+        let notice = loop {
+            let bytes = tokio::time::timeout(LONG, stream.recv())
+                .await
+                .expect("no connection.closed in 10 minutes")
+                .unwrap();
+            if is_closed(&bytes) {
+                break bytes;
+            }
+        };
+        assert!(is_closed(&notice));
+        assert!(start.elapsed() <= SILENT, "{:?}", start.elapsed());
+        drop(engine);
+    }
+
     // The sessions of the web UI on that connection lose their output, so
     // the web UI hears the end and attaches its terminals again.
     #[tokio::test]
