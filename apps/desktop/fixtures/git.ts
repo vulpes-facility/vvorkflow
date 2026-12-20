@@ -25,12 +25,23 @@ export function sampleGit(): GitSource {
   return {
     history: async () => [
       {
+        commit: 'c0ffee00'.repeat(5),
+        parents: ['a1b2c3d4'.repeat(5), 'd'.repeat(40)],
+        refs: '',
+        author: 'Sam',
+        time: 1700100000,
+        summary: "Merge 'retry' into the queue",
+        message: "Merge 'retry' into the queue",
+      },
+      {
         commit: 'a1b2c3d4'.repeat(5),
         parents: ['b'.repeat(40)],
         refs: branch,
         author: 'Alex Kim',
         time: 1700000000,
         summary: 'Add the job queue',
+        message:
+          'Add the job queue\n\nThe queue runs one job at a time.\nA failed job runs again until it has used all its attempts.',
       },
       {
         commit: 'b'.repeat(40),

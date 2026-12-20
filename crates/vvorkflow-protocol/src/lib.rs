@@ -1050,7 +1050,11 @@ pub struct GitCommit {
     pub commit: String,
     pub author: String,
     pub time: i64,
+    /// The first line of the message.
     pub summary: String,
+    /// The full message, with the summary as its first line. An earlier
+    /// engine omits it, and the client then shows the summary.
+    pub message: Option<String>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]

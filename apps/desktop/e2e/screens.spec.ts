@@ -88,6 +88,7 @@ const screens = [
   'screens-workbench--pager-message',
   'screens-workbench--pager-reflow-320',
   'screens-workbench--source-control',
+  'screens-workbench--source-control-commit',
   'screens-workbench--quick-open',
   'screens-workbench--search',
   'screens-workbench--search-light',
@@ -460,6 +461,19 @@ for (const id of screens) {
       await page.locator('.cm-line-blame').waitFor()
       await page.getByRole('tab', { name: 'Source Control' }).click()
       await page.getByRole('button', { name: 'Stage scratch.md' }).waitFor()
+    }
+    if (id === 'screens-workbench--source-control-commit') {
+      await page.getByRole('tab', { name: 'Source Control' }).click()
+      await page.getByRole('button', { name: /Add the job queue/ }).click()
+      await page
+        .getByRole('dialog', { name: 'Commit details' })
+        .getByRole('button', { name: /Compare scratch/ })
+        .waitFor()
+      await page.evaluate(() =>
+        Promise.allSettled(
+          document.getAnimations().map((animation) => animation.finished),
+        ),
+      )
     }
     if (id === 'screens-workbench--quick-open') {
       await page.getByRole('treeitem', { name: /^scratch\.md/ }).press('Meta+p')
