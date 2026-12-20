@@ -10,6 +10,7 @@ import {
   indentUnit,
 } from '@codemirror/language'
 import { languageOf } from '../../model/languages'
+import { editorKey, isAltGraph } from '../../model/shortcuts'
 import { languages } from '@codemirror/language-data'
 import { search, searchKeymap } from '@codemirror/search'
 import {
@@ -30,6 +31,7 @@ import {
   lineNumbers,
   rectangularSelection,
   ViewPlugin,
+  type Command,
   type DecorationSet,
   type KeyBinding,
   type ViewUpdate,
@@ -256,33 +258,100 @@ export interface KitOptions {
   initialHistory?: Extension
 }
 
-/** The key bindings of the platform of the app: save, and the keymaps of CodeMirror. */
+/**
+ * The key that each editor handles: the last keydown in its content or in one
+ * of its panels, such as the search.
+ */
+const lastKey = new WeakMap<EditorView, KeyboardEvent>()
+
+/**
+ * Records each keydown of the editor before a keymap runs: in the capture
+ * phase on the root of the editor, so that it also sees a key in a panel,
+ * which runs the keymaps with `runScopeHandlers`.
+ */
+const keyRecord = ViewPlugin.define((view) => {
+  const record = (event: KeyboardEvent) => lastKey.set(view, event)
+  view.dom.addEventListener('keydown', record, true)
+  return {
+    destroy: () => view.dom.removeEventListener('keydown', record, true),
+  }
+})
+
+/**
+ * A binding that runs only for a key without AltGr. AltGr makes text, never a
+ * shortcut, as in the workbench: on Windows AltGr comes as Ctrl+Alt, and on
+ * macOS and Linux CodeMirror reads a Ctrl+Alt letter by its key code, so that
+ * AltGr+G of a German layout would run Mod-Alt-g.
+ *
+ * The `preventDefault` of the binding applies only to a key without AltGr,
+ * so that the character of a key with AltGr reaches the text. As in
+ * CodeMirror, it prevents the default of a key that the commands of the
+ * binding do not take, and the next binding of the key still runs: on macOS,
+ * Mod-Shift-z finds Mod-z first, which prevents and does not undo, and then
+ * redoes.
+ */
+function textOnAltGraph({
+  run,
+  shift,
+  any,
+  preventDefault,
+  ...binding
+}: KeyBinding): KeyBinding {
+  const guard = (event: KeyboardEvent | undefined, command: () => boolean) => {
+    if (event && isAltGraph(event)) return false
+    if (command()) return true
+    if (preventDefault) {
+      event?.preventDefault()
+      if (binding.stopPropagation) event?.stopPropagation()
+    }
+    return false
+  }
+  const guarded =
+    (command: Command = () => false): Command =>
+    (view) =>
+      guard(lastKey.get(view), () => command(view))
+  return {
+    ...binding,
+    run: guarded(run),
+    shift: shift && guarded(shift),
+    any: any && ((view, event) => guard(event, () => any(view, event))),
+  }
+}
+
+/** A keymap of the editor. Each binding follows {@link textOnAltGraph}. */
+const editorKeymap = (bindings: readonly KeyBinding[]) =>
+  keymap.of(bindings.map(textOnAltGraph))
+
+/** A binding of a command of the table of the keys. */
+function tableBinding(
+  id: string,
+  platform: Platform,
+  run: Command,
+): KeyBinding {
+  return { key: editorKey(id, platform), preventDefault: true, run }
+}
+
+/**
+ * The key bindings of the platform of the app: the commands of the editor in
+ * the table of the keys, and the keymaps of CodeMirror. A key with AltGr runs
+ * none of them.
+ */
 function keysExtension(
   platform: Platform,
   hooks: EditorHooks,
   options: KitOptions,
 ): Extension {
-  const save = platform === 'macos' ? 'Meta-s' : 'Ctrl-s'
   return [
+    keyRecord,
     Prec.highest(
-      keymap.of([
-        {
-          key: save,
-          preventDefault: true,
-          run: (view) => hooks.save(view),
-        },
+      editorKeymap([
+        tableBinding('save', platform, (view) => hooks.save(view)),
         ...(options.diff
-          ? [
-              {
-                key: platform === 'macos' ? 'Meta-Alt-u' : 'Ctrl-Alt-u',
-                preventDefault: true,
-                run: expandUnchanged,
-              },
-            ]
+          ? [tableBinding('expand-unchanged', platform, expandUnchanged)]
           : []),
       ]),
     ),
-    keymap.of(
+    editorKeymap(
       platformKeymap(
         [...defaultKeymap, ...historyKeymap, ...searchKeymap, indentWithTab],
         platform,

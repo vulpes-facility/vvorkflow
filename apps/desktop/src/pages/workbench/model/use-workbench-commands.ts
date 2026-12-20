@@ -74,9 +74,14 @@ export function useWorkbenchCommands(
       target?.closest('input,textarea,select,[contenteditable=true]') &&
       !target.closest('.cm-content,.xterm') &&
       (entry.id.startsWith('markdown-') ||
-        ['find', 'save', 'language-mode', 'go-to-line', 'go-back'].includes(
-          entry.id,
-        ))
+        [
+          'find',
+          'save',
+          'language-mode',
+          'go-to-line',
+          'go-back',
+          'line-history',
+        ].includes(entry.id))
     )
       return
     if (target?.closest('.cm-editor') && ['save', 'find'].includes(entry.id))
