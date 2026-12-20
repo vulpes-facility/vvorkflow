@@ -121,15 +121,15 @@ mod tests {
 
     #[test]
     fn check_the_selected_harness_and_semantic_version_before_install() {
-        check_release(RELEASE, "claude", "0.14.0").unwrap();
-        check_release(RELEASE, "codex", "0.14.0").unwrap();
-        check_release(RELEASE, "agy", "0.15.0+build").unwrap();
-        for old in ["0.9.0", "0.14.9", "0.15.0-rc.1"] {
-            assert!(
-                check_release(RELEASE, "agy", old)
-                    .unwrap_err()
-                    .contains("requires engine 0.15.0")
-            );
+        for command in ["claude", "codex", "agy"] {
+            check_release(RELEASE, command, "0.15.0+build").unwrap();
+            for old in ["0.9.0", "0.14.9", "0.15.0-rc.1"] {
+                assert!(
+                    check_release(RELEASE, command, old)
+                        .unwrap_err()
+                        .contains("requires engine 0.15.0")
+                );
+            }
         }
         assert!(check_release(RELEASE, "unknown", "1.0.0").is_err());
         assert!(check_release(b"{}", "agy", "1.0.0").is_err());
