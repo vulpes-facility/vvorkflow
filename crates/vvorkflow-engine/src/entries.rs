@@ -8,7 +8,6 @@
 //! that the path of the worktree still leads to the handle of the worktree
 //! (`docs/conventions/engine.md`, rules 4, 5, and 8).
 
-#[cfg(unix)]
 use std::ffi::OsStr;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -116,10 +115,11 @@ pub(crate) fn rename(
             ) && matches!(
                 (fstat(&from_folder), fstat(&to_folder)),
                 (Ok(old), Ok(new)) if id(old) == id(new)
-            ) && (from_name == to_name
-                || to_folder.entries().is_ok_and(|mut entries| {
-                    entries.all(|entry| entry.is_ok_and(|entry| entry.file_name() != to_name))
-                }));
+            ) && in_other_case(from_name, to_name)
+                && (from_name == to_name
+                    || to_folder.entries().is_ok_and(|mut entries| {
+                        entries.all(|entry| entry.is_ok_and(|entry| entry.file_name() != to_name))
+                    }));
             if itself {
                 renameat(&from_folder, from_name, &to_folder, to_name)
             } else {
@@ -196,8 +196,9 @@ pub(crate) fn rename(
 }
 
 /// Whether `new`, which is there, is the entry `old` itself with a change of
-/// the letter case: the same entry in the same folder, and no entry of that
-/// folder has exactly the new name.
+/// the letter case: the same entry in the same folder, two names that differ
+/// only in the letter case, and no entry of that folder has exactly the new
+/// name.
 #[cfg(windows)]
 fn new_case(old: &Path, new: &Path) -> bool {
     let same = |a: &Path, b: &Path| {
@@ -215,10 +216,21 @@ fn new_case(old: &Path, new: &Path) -> bool {
         && old
             .parent()
             .is_some_and(|old_folder| same(old_folder, folder))
+        && in_other_case(old_name, new_name)
         && (old_name == new_name
             || std::fs::read_dir(folder).is_ok_and(|mut entries| {
                 entries.all(|entry| entry.is_ok_and(|entry| entry.file_name() != new_name))
             }))
+}
+
+/// Whether two names differ only in the letter case. A new name that is
+/// there and that differs in more, as the name of another hard link of the
+/// file in another case, is another entry.
+fn in_other_case(old: &OsStr, new: &OsStr) -> bool {
+    matches!(
+        (old.to_str(), new.to_str()),
+        (Some(old), Some(new)) if old.to_lowercase() == new.to_lowercase()
+    )
 }
 
 /// Whether `new` is in the folder `entry`. The folders compare by their
