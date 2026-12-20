@@ -6,6 +6,10 @@ import { expect, test, type Page } from '@playwright/test'
 declare global {
   interface Window {
     browserCalls?: string[]
+    holdBrowserOpens?: boolean
+    releaseBrowserOpens?: () => void
+    /** The layout reads of the areas of the pages. */
+    areaReads?: number
   }
 }
 
@@ -13,17 +17,22 @@ const story =
   '/iframe.html?id=screens-workbench--browser&viewMode=story&globals=a11y.manual:!true'
 const calls = (page: Page) => page.evaluate(() => window.browserCalls ?? [])
 
-async function newBrowserTab(page: Page) {
-  await page.goto(story)
-  // The shortcuts work only after the story is on the screen.
-  await page.getByRole('tab', { name: 'Explorer' }).focus()
+/** Opens a new browser tab with the command palette. */
+async function addBrowserTab(page: Page) {
   await page.keyboard.press('F1')
   const combobox = page.getByRole('combobox', { name: 'Command' })
   await combobox.fill('new brow')
   await combobox.press('Enter')
-  const address = page.getByRole('textbox', { name: 'Address' })
+  const address = page.getByRole('textbox', { name: 'Address' }).last()
   await expect(address).toBeFocused()
   return address
+}
+
+async function newBrowserTab(page: Page) {
+  await page.goto(story)
+  // The shortcuts work only after the story is on the screen.
+  await page.getByRole('tab', { name: 'Explorer' }).focus()
+  return addBrowserTab(page)
 }
 
 test('New browser tab opens a page at an address, and the address bar follows it', async ({
@@ -74,4 +83,94 @@ test('a dialog hides the page, another scheme is refused, and the close of the t
   const tab = page.getByRole('tab', { name: 'example.com' })
   await tab.click({ button: 'middle' })
   await expect.poll(async () => (await calls(page)).at(-1)).toBe('close')
+})
+
+// Only a page that shows follows the layers of the window: a hidden page
+// reads no layout when the window changes.
+test('a hidden page reads no layout when the window changes', async ({
+  page,
+}) => {
+  await page.addInitScript(() => {
+    const read = Element.prototype.getBoundingClientRect
+    window.areaReads = 0
+    Element.prototype.getBoundingClientRect = function () {
+      // The area of a page is under its address bar.
+      if (this.previousElementSibling?.querySelector('[aria-label="Address"]'))
+        window.areaReads = (window.areaReads ?? 0) + 1
+      return read.call(this)
+    }
+  })
+  let address = await newBrowserTab(page)
+  for (const host of ['one.example', 'two.example', 'three.example']) {
+    await address.fill(host)
+    await address.press('Enter')
+    await expect.poll(() => calls(page)).toContain(`open https://${host}/ true`)
+    // The new tab hides the page.
+    address = await addBrowserTab(page)
+  }
+  const reads = await page.evaluate(async () => {
+    window.areaReads = 0
+    for (let change = 0; change < 200; change += 1) {
+      document.body.appendChild(document.createElement('div')).remove()
+      await new Promise((resolve) => setTimeout(resolve))
+    }
+    await new Promise(requestAnimationFrame)
+    return window.areaReads
+  })
+  expect(reads).toBe(0)
+})
+
+// The drawer of a narrow window covers the editor area, so the page hides.
+test('the drawer of a narrow window hides the page', async ({ page }) => {
+  await page.setViewportSize({ width: 600, height: 480 })
+  const address = await newBrowserTab(page)
+  await address.fill('example.com')
+  await address.press('Enter')
+  await expect.poll(async () => (await calls(page)).at(-1)).toBe('place true')
+
+  await page.getByRole('tab', { name: 'Explorer' }).click()
+  await expect(page.getByRole('tabpanel', { name: 'Explorer' })).toBeVisible()
+  await expect.poll(async () => (await calls(page)).at(-1)).toBe('place false')
+})
+
+// A tab that comes back with its workspace opens its page when it first
+// shows, as a browser restores its tabs.
+test('a restored tab opens its page when it first shows', async ({ page }) => {
+  const url =
+    'https://storybook.preview.vvorkflow-desktop.internal.example.com/?path=/story/screens-workbench'
+  await page.goto(
+    '/iframe.html?id=screens-workbench--long-tab-names&viewMode=story&globals=a11y.manual:!true',
+  )
+  await page.getByRole('tab', { name: new URL(url).host }).click()
+  await expect.poll(() => calls(page)).toContain('place true')
+  const opens = (await calls(page)).filter((call) => call.startsWith('open '))
+  expect(opens).toEqual([`open ${url} true`])
+})
+
+// A page takes one request at a time: Enter does nothing while the page
+// opens, and the close of the tab closes the page after its open.
+test('a page takes one request at a time, and its close comes after its open', async ({
+  page,
+}) => {
+  await page.addInitScript(() => {
+    window.holdBrowserOpens = true
+  })
+  const address = await newBrowserTab(page)
+  await address.fill('example.com')
+  await address.press('Enter')
+  await expect
+    .poll(() => calls(page))
+    .toContain('open https://example.com/ true')
+  await address.press('Enter')
+  const tab = page.getByRole('tab', { name: 'Browser' })
+  await tab.click({ button: 'middle' })
+  await expect(tab).toBeHidden()
+
+  await page.evaluate(() => window.releaseBrowserOpens?.())
+  await expect.poll(async () => (await calls(page)).at(-1)).toBe('close')
+  expect(await calls(page)).toEqual([
+    'open https://example.com/ true',
+    'opened https://example.com/',
+    'close',
+  ])
 })
