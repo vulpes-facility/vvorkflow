@@ -39,6 +39,18 @@ impl Default for Limits {
     }
 }
 
+impl Limits {
+    /// The runtime of an engine process: two threads for the connections,
+    /// and the blocking threads for the requests of the workers.
+    pub fn runtime(&self) -> std::io::Result<tokio::runtime::Runtime> {
+        tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(2)
+            .max_blocking_threads(self.workers)
+            .enable_all()
+            .build()
+    }
+}
+
 /// Serves the engine on the endpoint until a client sends `shutdown`, or
 /// until no client is connected and no session runs for the idle time of the
 /// `limits`. With `remote`, it also serves the remote clients on
