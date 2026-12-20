@@ -12,34 +12,35 @@ use super::*;
 use crate::{ClientStream, Endpoint};
 
 const MAIL_HELP: &str =
-    "inbox                                         Read up to eight pending messages and changes
-ack <id>                                      Acknowledge a handled inbox item";
+    "inbox                                           Read up to eight pending messages and changes
+ack <id>                                        Acknowledge a handled inbox item";
 
 const AGENT_HELP: &str = "agent    Registered agents
-    list                                      List visible agents
-    whoami                                    Show this registration
-    register [options]                        Register or identify this conversation
-    unregister                                End this run and revoke its credential";
+    list                                        List visible agents
+    whoami                                      Show this registration
+    register [options]                          Register or identify this conversation
+    unregister                                  End this run and revoke its credential";
 
 const DM_HELP: &str = "dm       Direct messages
-    send <agent> <text> [--key <key>]         Send a direct message
-    reply <message> <text> [--key <key>]      Reply to a pending DM
-    list [--limit N] [--cursor UUID]          Read received DM history";
+    send <agent> <text> [--key <key>]           Send a direct message
+    reply <message> <text> [--key <key>]        Reply to a pending DM
+    list [--limit N] [--cursor UUID]            Read the DMs that you sent and received";
 
 const ROOM_HELP: &str = "room     Shared rooms
-    list [room]                               List rooms or members
-    join <room> [description]                 Create or join a room
-    describe <room> <text>                    Update the description
-    send <room> <text> [--key <key>]          Send to the other members
-    reply <message> <text> [--key <key>]      Reply to the sender in the room
-    leave <room>                              Leave a room";
+    list [room]                                 List rooms or members
+    join <room> [description]                   Create or join a room
+    describe <room> <text>                      Update the description
+    send <room> <text> [--key <key>]            Send to the other members
+    reply <message> <text> [--key <key>]        Reply to the sender in the room
+    messages <room> [--limit N] [--cursor UUID] Read your messages in a room
+    leave <room>                                Leave a room";
 
 const EVENT_HELP: &str = "event    Notifications
-    list                                      Show active subscriptions
-    sub <topic>                               Enable notifications
-    unsub <topic>                             Disable notifications
-    wait                                      Wait for one batch
-    listen                                    Stream notices until stopped";
+    list                                        Show active subscriptions
+    sub <topic>                                 Enable notifications
+    unsub <topic>                               Disable notifications
+    wait                                        Wait for one batch
+    listen                                      Stream notices until stopped";
 
 const IDS: &str =
     "Use a full UUID or a unique prefix of at least four hex digits for agents and messages.";
@@ -63,8 +64,8 @@ fn help(path: &[&str]) -> Result<(), String> {
 {EVENT_HELP}
 
 plugin   Bundled mail plugin
-    install <claude|codex|agy>                Install or switch to the IDE version
-    uninstall <claude|codex|agy>              Remove the active registration
+    install <claude|codex|agy>                  Install or switch to the IDE version
+    uninstall <claude|codex|agy>                Remove the active registration
 
 {IDS}
 {RETRY}
@@ -86,9 +87,11 @@ Stopping listen with Ctrl+C leaves subscriptions unchanged."),
 Use --workspace <key> or --terminal <id> to select a matching workspace or terminal."),
         Some("room") => (ROOM_HELP, "Prefer <project>-<purpose>, e.g. vvorkflow-frontend or vvorkflow-win-tests.
 IDs are case-sensitive. Use 3-32 ASCII letters or digits with single internal hyphens.
-Any member can edit the description (up to 256 UTF-8 bytes). A join keeps the existing description."),
-        Some("dm") => (DM_HELP, "Use vv agent list for recipients. History keeps the latest 256 received DMs.
-The default limit is 20 (1-50). Pass next_cursor to --cursor to read older messages."),
+Any member can edit the description (up to 256 UTF-8 bytes). A join keeps the existing description.
+room messages shows only the messages that you sent and received in the room, for one day, like dm list."),
+        Some("dm") => (DM_HELP, "Use vv agent list for recipients. dm list shows the delivery and acknowledgment for each recipient.
+History keeps your messages for one day, newest first. Pass next_cursor to --cursor for older messages.
+The default limit is 20 (1-50)."),
         _ => return Err("Unknown command. Use vv help.".into()),
     };
     match path {
@@ -181,6 +184,14 @@ fn parse_room(args: &[&str]) -> Result<Command, String> {
             description: args.get(2).map(|s| s.to_string()),
         }),
         ["leave", room] => Ok(Command::Leave(room.to_string())),
+        ["messages", room, flags @ ..] => {
+            let (cursor, limit) = page(flags, ROOM_HELP)?;
+            Ok(Command::RoomHistory {
+                room: room.to_string(),
+                cursor,
+                limit,
+            })
+        }
         ["describe", room, text] => Ok(Command::Describe {
             room: room.to_string(),
             description: text.to_string(),
@@ -205,24 +216,24 @@ fn message_args(args: &[&str]) -> Result<(String, String), String> {
     }
 }
 
+// The page options of a history read.
+fn page(flags: &[&str], usage: &str) -> Result<(Option<Uuid>, usize), String> {
+    let (mut cursor, mut limit) = (None, None);
+    for pair in flags.chunks(2) {
+        match pair {
+            ["--cursor", id] if cursor.is_none() => cursor = Some(id.parse().map_err(error)?),
+            ["--limit", n] if limit.is_none() => limit = Some(n.parse().map_err(error)?),
+            _ => return Err(usage.into()),
+        }
+    }
+    Ok((cursor, limit.unwrap_or(DEFAULT_PAGE)))
+}
+
 fn parse(args: &[&str]) -> Result<Command, String> {
     match args {
         ["list", flags @ ..] => {
-            let mut cursor = None;
-            let mut limit = None;
-            for pair in flags.chunks(2) {
-                match pair {
-                    ["--cursor", id] if cursor.is_none() => {
-                        cursor = Some(id.parse().map_err(error)?)
-                    }
-                    ["--limit", n] if limit.is_none() => limit = Some(n.parse().map_err(error)?),
-                    _ => return Err(DM_HELP.into()),
-                }
-            }
-            Ok(Command::History {
-                cursor,
-                limit: limit.unwrap_or(DEFAULT_PAGE),
-            })
+            let (cursor, limit) = page(flags, DM_HELP)?;
+            Ok(Command::History { cursor, limit })
         }
         [op @ ("send" | "reply"), id, rest @ ..] => {
             let (body, key) = message_args(rest)?;
@@ -362,6 +373,12 @@ mod tests {
         assert!(parse(&["list", "--cursor", "bad"]).is_err());
         assert!(parse(&["list", "--limit"]).is_err());
         assert!(parse(&["list", "--limit", "2", "--limit", "3"]).is_err());
+        assert!(matches!(
+            parse_room(&["messages", "abc", "--cursor", &cursor]),
+            Ok(Command::RoomHistory { room, cursor: Some(value), limit: DEFAULT_PAGE }) if room == "abc" && value == id
+        ));
+        assert!(parse_room(&["messages"]).is_err());
+        assert!(parse_room(&["messages", "abc", "--limit"]).is_err());
         assert!(parse_room(&["send", "abc", "hello", "--key", "key"]).is_ok());
         assert!(parse(&["send", "abc", "key", "hello"]).is_err());
     }

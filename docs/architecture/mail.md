@@ -186,12 +186,16 @@ A message does not change the permissions for executing the work. A read-only ch
    Replies, retries and broadcasts MUST keep their original run targets after a recipient restarts.\
    The CLI generates and returns a retry key for sends and replies unless the caller supplies `--key <key>`.\
    A retry with the original key keeps its resolved target even after acknowledgment or disconnection.
-3. `dm list` returns up to 20 received DMs by default, newest first.\
-   Each run keeps its most recent 256 received DMs, including acknowledged messages.\
+3. `dm list` returns the DMs that the agent sent and received, up to 20 by default, newest first.\
+   `room messages <room>` returns the messages that the agent sent and received in that room in the same way.\
+   Both read the agent ledger of the [history](#history). Thus they keep acknowledged messages for a day, also after the run ends.\
+   Each message has `from`, and `to` with the `delivery` of each recipient and `acked_ms` after its acknowledgment. A reply has `reply_to`.\
+   A room send of the agent is one message, with the `message` ID of each recipient.\
+   An agent MUST NOT read earlier room messages, past members or room records, and no command clears the history.\
    Reading history MUST NOT change the pending messages or notices.\
    `--limit` accepts 1–50. `--cursor` continues after the previous page's last ID.\
    A null `next_cursor` ends the history. An expired or unknown cursor returns an error.\
-   The engine discards this history when the registration ends.
+   If the history is not available, for example because its key is exposed, both commands return an error.
 
 ## Rooms
 
@@ -235,7 +239,8 @@ The history survives a restart, a handover, an update and a reboot within a day.
    A room send has one message ID for each recipient. The ledger of the sender keeps it as one entry, with the message ID of each recipient.\
    The ledger also keeps the rooms of the address. Each change of them updates it: a join, a leave, a new description or a restore.\
    Its unacknowledged letters are the pending inbox after a restart.\
-   A restart restores the rooms also without pending mail. Only a pending marker that another live engine holds keeps them there.
+   A restart restores the rooms also without pending mail. Only a pending marker that another live engine holds keeps them there.\
+   An agent reads only its own ledger, with `dm list` and `room messages`.
 2. A room log keeps the messages of a room, with the delivery and the acknowledgment for each recipient.\
    A room send is one entry, with a delivery for each recipient, on each engine that it crosses.\
    It also keeps the joins, leaves and description changes of the local runs.\

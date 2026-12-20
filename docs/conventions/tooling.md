@@ -49,7 +49,9 @@ This file gives only the rules that are different from that plugin, or that it d
     `apps/desktop/turbo.json` MUST include `crates/**` and the mail plugin in both tasks.
     The three mail plugins share one skill and have separate manifests.
     The server MUST include the files in `crates/vvorkflow-server/mail/` in the IDE package.\
-    When a mail plugin file changes, increase the version in all three manifests and in `compatibility.json`.
+    When a mail plugin file changes, increase the version in all three manifests and in `compatibility.json`.\
+    When the plugin needs a new engine feature, set `minimumEngine` to the engine version of the same commit, the `version` in `tauri.conf.json`.\
+    Thus the bundled plugin installs on the engine of its own build, also before release-please sets the next version.\
     A change to the shared skill requires a new version for all three agents.
 15. Check a change of the engine in the real app.\
     Run `pnpm --filter @vvorkflow/desktop tauri build --debug --no-bundle`, then `target/debug/vvorkflow-desktop <folder>`: each folder of the command line opens at start.\
