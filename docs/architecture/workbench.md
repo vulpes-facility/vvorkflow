@@ -252,39 +252,37 @@ Closing the terminal or selecting **Refresh** also updates the inventory.
 ## Pager view
 
 1. **Pager** in the activity bar and **Show Pager** in the command palette open a read-only view.\
-   The view shows runs in all local workspaces and the runs advertised by direct peers.\
+   **Rooms** and **Agents** show the live state: the runs in all local workspaces, the runs advertised by direct peers, and their rooms.\
+   They also show each agent ledger and room log of the history index that has no live run or room, as ended.\
+   Thus the owner can read the history of an agent or a room after it ends.\
    The **Rooms** section stays visible when there are no rooms.\
-   Each room row shows the room ID and the count of its members.\
-   Selecting a room filters the agents and the messages without changing membership, and selecting it again clears the filter.\
    The details button of a room row opens its full description and its members in a popover.\
-   Selecting a run filters the messages by its public ID.\
-   A message opens a modal dialog with its full body and its delivery details.\
+   Selecting a room shows its room log in **Messages** and filters the agents by its members, without changing membership.\
+   Selecting an agent shows its ledger. With a selected room, the view filters the room log by the agent.\
+   Selecting a room or an agent again clears the selection. Without a selection, **Messages** shows a hint.\
+   **Show older** reads the next page, only on an action of the user.\
+   A message opens a modal dialog with its full body and the delivery and the acknowledgment of each recipient.\
+   **Clear history** asks for a confirmation in a modal dialog, which names the scope and the engine, and then calls `mail.clear` for the selected room or agent, or for the whole history.\
    The view MUST show message bodies as plain text and MUST NOT acknowledge messages.
-2. The workbench uses `mail.read` with the workspace key on the app connection.\
-   Neither the agent CLI nor the engine-to-engine mail protocol provides this request.\
-   The response MUST omit credentials, retry keys, native conversation IDs and message bodies unrelated to the selected workspace.\
+2. The workbench reads the live state with `mail.read` on the app connection, and the messages with `mail.history`.\
+   The response of `mail.read` has no message, and it MUST omit credentials, retry keys and native conversation IDs.\
    This interface has the same trust boundary as the app connection.
-3. The engine records local and incoming messages when the inbox accepts them.\
-   It records outgoing peer mail on receipt of delivery confirmation.\
-   The engine keeps at most 256 recent deliveries in memory across all workspaces.\
-   This history survives acknowledgment and run exit, and ends with the engine.\
-   It MUST NOT be part of workspace backups.
-4. A read of `mail.read` or `mail.history` arms one `mail.changed` event on the app connection.\
+3. A read of `mail.read` or `mail.history` arms one `mail.changed` event on the app connection.\
    A registration, membership, description or peer roster change, a delivery, an acknowledgment or a clear invalidates the snapshot.\
    The event contains no mail data.\
    The open view reads the next snapshot after a change or reconnection without polling.
-5. `mail.history` reads the [mail history](mail.md#history) of the engine for its owner.\
+4. `mail.history` reads the [mail history](mail.md#history) of the engine for its owner.\
    Without a target, it answers the index: each agent ledger and each room log, with no message body.\
    With a target, an agent or a room, it answers one page of records, newest first, and the `nextCursor` of the next page.\
    A page has 1–100 records, 50 by default. An expired or unknown cursor returns an error.\
    A record of a message has the sender, each recipient with its delivery and its acknowledgment, the room, the reply reference and the body.\
    A room log also has the joins, the leaves and the description changes.\
    Each engine answers only for its own history. The app reads each connected engine on its own connection.
-6. `mail.clear` clears one agent ledger or room log, or without a target the whole history.\
+5. `mail.clear` clears one agent ledger or room log, or without a target the whole history.\
    It keeps each message that a recipient has not acknowledged or whose receipt is pending.\
    It also keeps the rooms and the loss notice of each ledger, because the next registration of the agent needs them.\
    A clear leaves no record.
-7. `mail.read`, `mail.history` and `mail.clear` require the `admin` grant.\
+6. `mail.read`, `mail.history` and `mail.clear` require the `admin` grant.\
    Neither the agent CLI nor the engine-to-engine mail protocol provides them.
 
 ## Settings

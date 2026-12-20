@@ -708,13 +708,9 @@ async fn pairing_configures_one_mail_link_and_both_owners_can_stop_it() {
         let b = Machine::start().await;
         exchange(&a, &b, true).await;
         let (left, right) = tokio::join!(a.register("development"), b.register("review"));
-        let runs = |workspace: &str| {
-            Request::ReadMail(vvorkflow_protocol::ReadMail {
-                workspace: workspace.into(),
-            })
-        };
-        for (client, key) in [(&left.0, "development"), (&right.0, "review")] {
-            while client.request(runs(key)).await.unwrap()["runs"]
+        let runs = || Request::ReadMail(vvorkflow_protocol::ReadMail {});
+        for client in [&left.0, &right.0] {
+            while client.request(runs()).await.unwrap()["runs"]
                 .as_array()
                 .unwrap()
                 .is_empty()

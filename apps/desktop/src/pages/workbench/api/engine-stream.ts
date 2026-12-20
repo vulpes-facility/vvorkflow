@@ -1,6 +1,8 @@
 import {
+  clearMailHistory,
   openStream,
   readMail,
+  readMailHistory,
   readAgentUsage,
   routeStream,
   SessionHub,
@@ -35,10 +37,15 @@ function mailChanged() {
 }
 
 export const engineMail: MailSource = {
-  async read(workspace) {
+  async read() {
     await openEngineStream()
-    return readMail(workspace)
+    return readMail()
   },
+  async history(query) {
+    await openEngineStream()
+    return readMailHistory(query)
+  },
+  clear: clearMailHistory,
   subscribe(notify) {
     mailListeners.add(notify)
     return () => mailListeners.delete(notify)

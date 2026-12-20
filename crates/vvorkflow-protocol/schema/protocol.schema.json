@@ -1259,158 +1259,6 @@
             "null"
           ]
         },
-        "messages": {
-          "type": "array",
-          "items": {
-            "type": "object",
-            "properties": {
-              "body": {
-                "type": "string"
-              },
-              "broadcast": {
-                "type": [
-                  "boolean",
-                  "null"
-                ]
-              },
-              "from": {
-                "type": "object",
-                "properties": {
-                  "agent": {
-                    "type": "string",
-                    "enum": [
-                      "claude",
-                      "codex",
-                      "agy"
-                    ]
-                  },
-                  "id": {
-                    "type": "string"
-                  },
-                  "remote": {
-                    "type": [
-                      "object",
-                      "null"
-                    ],
-                    "properties": {
-                      "engine": {
-                        "type": "string"
-                      },
-                      "machine": {
-                        "type": [
-                          "string",
-                          "null"
-                        ]
-                      },
-                      "platform": {
-                        "type": "string"
-                      },
-                      "workspace": {
-                        "type": "string"
-                      }
-                    },
-                    "required": [
-                      "engine",
-                      "platform",
-                      "workspace"
-                    ]
-                  },
-                  "workspace": {
-                    "type": [
-                      "string",
-                      "null"
-                    ]
-                  }
-                },
-                "required": [
-                  "id",
-                  "agent"
-                ]
-              },
-              "id": {
-                "type": "string"
-              },
-              "replyTo": {
-                "type": [
-                  "string",
-                  "null"
-                ]
-              },
-              "room": {
-                "type": [
-                  "string",
-                  "null"
-                ]
-              },
-              "timeMs": {
-                "type": "integer",
-                "format": "uint64",
-                "minimum": 0
-              },
-              "to": {
-                "type": "object",
-                "properties": {
-                  "agent": {
-                    "type": "string",
-                    "enum": [
-                      "claude",
-                      "codex",
-                      "agy"
-                    ]
-                  },
-                  "id": {
-                    "type": "string"
-                  },
-                  "remote": {
-                    "type": [
-                      "object",
-                      "null"
-                    ],
-                    "properties": {
-                      "engine": {
-                        "type": "string"
-                      },
-                      "machine": {
-                        "type": [
-                          "string",
-                          "null"
-                        ]
-                      },
-                      "platform": {
-                        "type": "string"
-                      },
-                      "workspace": {
-                        "type": "string"
-                      }
-                    },
-                    "required": [
-                      "engine",
-                      "platform",
-                      "workspace"
-                    ]
-                  },
-                  "workspace": {
-                    "type": [
-                      "string",
-                      "null"
-                    ]
-                  }
-                },
-                "required": [
-                  "id",
-                  "agent"
-                ]
-              }
-            },
-            "required": [
-              "id",
-              "from",
-              "to",
-              "body",
-              "timeMs"
-            ]
-          }
-        },
         "rooms": {
           "type": [
             "array",
@@ -1498,8 +1346,7 @@
         }
       },
       "required": [
-        "runs",
-        "messages"
+        "runs"
       ]
     },
     "open_folder": {
@@ -1621,15 +1468,8 @@
       ]
     },
     "read_mail": {
-      "type": "object",
-      "properties": {
-        "workspace": {
-          "type": "string"
-        }
-      },
-      "required": [
-        "workspace"
-      ]
+      "description": "Reads the live state of the mail on the engine: the runs and the rooms.\nThe messages are in the history (`mail.history`).",
+      "type": "object"
     },
     "read_mail_history": {
       "description": "Reads the index of the mail history, or one page of a ledger or a room\nlog, newest first.",
@@ -2545,7 +2385,7 @@
           ]
         },
         {
-          "description": "Read the activity of one workspace without consuming agent mail.",
+          "description": "Read the runs and the rooms without consuming agent mail.",
           "type": "object",
           "properties": {
             "method": {
@@ -2553,15 +2393,8 @@
               "const": "mail.read"
             },
             "params": {
-              "type": "object",
-              "properties": {
-                "workspace": {
-                  "type": "string"
-                }
-              },
-              "required": [
-                "workspace"
-              ]
+              "description": "Reads the live state of the mail on the engine: the runs and the rooms.\nThe messages are in the history (`mail.history`).",
+              "type": "object"
             }
           },
           "required": [

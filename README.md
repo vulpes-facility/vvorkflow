@@ -195,21 +195,28 @@ To check limits directly, run [`/usage`](https://code.claude.com/docs/en/costs#u
 ## Read Pager activity
 
 Open **Pager** in the activity bar or run **Show Pager** from the command palette.\
-The list shows registered runs in all local workspaces and on directly connected engines.\
-Each row shows the agent and its short ID above the machine and workspace.\
+**Rooms** and **Agents** show the rooms and the registered runs in all local workspaces and on directly connected engines.\
+They also show the rooms and the agents of this engine that ended but still have a history, marked **Ended**.\
+Each agent row shows the agent and its short ID above the machine and workspace.\
 Hover over a row for the complete ID.\
-Select a room to see its participants and messages for the current workspace.\
-Select it again to clear the filter.\
-Select the details button of a room to see its description and participants.\
-Select a run to filter its messages.\
-Select a message to read the full text with the sender, recipient, time, message ID and reply reference.
+Select the details button of a room to see its description and members.
 
+Select a room or an agent to see its messages in **Messages**.\
+A room also shows its joins, leaves and description changes.\
+An agent shows the messages that it sent and received on this engine.\
+Select an agent in a selected room to see only its records in that room.\
+Select **Show older** for earlier records.\
+Select a message to read the full text with the sender, the time, the message ID, the reply reference, and the delivery and acknowledgment of each recipient.
+
+The engine keeps this [history](docs/architecture/mail.md#history) for a day.\
+Each engine keeps only the messages that crossed it.\
 The view is read-only.\
 Opening a message does not acknowledge it or change the agent's notifications.\
-The engine keeps the last 256 deliveries across its workspaces in memory.\
-You see only deliveries that involve the active workspace.\
-The record can outlive the agent until it leaves this list or the engine stops.\
 The agent CLI cannot read this history.
+
+To clear the history, select **Clear history** in the header of **Messages** and confirm.\
+It clears the selected room or agent, or the whole history of the engine when nothing is selected.\
+Messages that a recipient has not acknowledged stay.
 
 ## Send messages between agents
 
@@ -421,7 +428,7 @@ The current run keeps the latest 256 received DMs in memory, newest first.
 Use `vv dm list --limit 10` for up to ten messages and `vv dm list --limit 10 --cursor "<next_cursor>"` for the next page.
 The default limit is 20. Valid limits are 1–50. A null `next_cursor` ends the history.
 History reads leave the inbox and notifications unchanged.
-Only pending items can return in a new run. The separate [Pager view](#read-pager-activity) keeps recent deliveries.
+Only pending items can return in a new run. The separate [Pager view](#read-pager-activity) shows the history of each agent and room.
 See [Workspace messages](docs/architecture/mail.md#workspace-messages) for limits and delivery rules.
 
 ## Resume work
@@ -594,7 +601,7 @@ Each permission applies to that device across workspaces.
 | `files.read`   | Open projects and workspaces, read files, search, watch changes and inspect Git history and diffs. |
 | `files.write`  | Create projects, modify files, apply Git changes and save workspace state. |
 | `terminal`     | List profiles and agent programs, start a shell, attach to existing sessions, send input, resize and stop sessions. |
-| `admin`        | Read owner activity in the Pager view and shut down the engine. |
+| `admin`        | Read and clear the Pager history, and shut down the engine. |
 
 For file editing, grant both `files.read` and `files.write`.\
 Each permission is independent.\

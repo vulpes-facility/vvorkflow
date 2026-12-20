@@ -603,10 +603,10 @@ async fn read<S>(
                 )
                 .await;
             }
-            Request::ReadMail(view) => {
+            Request::ReadMail(_) => {
                 mail.borrow_and_update();
                 watching_mail = true;
-                let snapshot = shared.mail.snapshot(&view.workspace);
+                let snapshot = shared.mail.snapshot();
                 answer(send, id, Ok(Response::Mail(snapshot))).await;
             }
             Request::ListSessions(list) => {

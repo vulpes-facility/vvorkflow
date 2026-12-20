@@ -694,8 +694,6 @@ impl Mail {
             pending: None,
         };
         let address = member.address;
-        let sender = activity::local(member);
-        let workspace = member.workspace.clone();
         let entry = history::Entry::new(
             &letter,
             history::Party::local(member),
@@ -741,14 +739,8 @@ impl Mail {
         let delivered = history::Recipient::new(party, delivery, own);
         self.history
             .record(&entry, &delivered, Some(&owner), receiver.as_ref());
+        self.activity.changed();
         enqueued?;
-        self.activity.record(
-            &workspace,
-            Some(&recipient.workspace),
-            sender,
-            activity::local(recipient),
-            &letter,
-        );
         members.get_mut(&id).unwrap().sent.insert(key, receipt);
         Ok(Answer::Once(json!({"id":message,"duplicate":false})))
     }

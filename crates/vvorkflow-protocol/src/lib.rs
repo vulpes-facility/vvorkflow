@@ -73,7 +73,7 @@ pub enum Request {
     /// Read the provider's allowance on this engine, without starting a turn.
     #[serde(rename = "agent.usage")]
     ReadAgentUsage(ReadAgentUsage),
-    /// Read the activity of one workspace without consuming agent mail.
+    /// Read the runs and the rooms without consuming agent mail.
     #[serde(rename = "mail.read")]
     ReadMail(ReadMail),
     /// Read the mail history of this engine for the person who audits it.
@@ -475,10 +475,10 @@ pub struct UsageDetails {
     pub session_cost_micros_usd: Option<u64>,
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
-pub struct ReadMail {
-    pub workspace: String,
-}
+/// Reads the live state of the mail on the engine: the runs and the rooms.
+/// The messages are in the history (`mail.history`).
+#[derive(Clone, Debug, Default, Serialize, Deserialize, JsonSchema)]
+pub struct ReadMail {}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "lowercase")]
@@ -507,21 +507,6 @@ pub struct MailRun {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "camelCase")]
-pub struct MailMessage {
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub room: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub broadcast: Option<bool>,
-    pub id: String,
-    pub from: MailRun,
-    pub to: MailRun,
-    pub reply_to: Option<String>,
-    pub body: String,
-    pub time_ms: u64,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct MailRoom {
     pub id: String,
     pub description: String,
@@ -535,7 +520,6 @@ pub struct MailSnapshot {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub machine: Option<String>,
     pub runs: Vec<MailRun>,
-    pub messages: Vec<MailMessage>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]

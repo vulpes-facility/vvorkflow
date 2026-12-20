@@ -67,8 +67,8 @@ fn kinds(history: &MailHistory) -> Vec<MailRecordKind> {
 fn the_audit_lists_each_ledger_and_room_and_pages_their_records() {
     let root = tempfile::tempdir().unwrap();
     let mail = engine(&root);
-    let (first, a, _) = mail.join("one".into(), Agent::Claude);
-    let (second, b, _) = mail.join("two".into(), Agent::Codex);
+    let (first, a, _) = mail.join("/work/one".into(), Agent::Claude);
+    let (second, b, _) = mail.join("/work/two".into(), Agent::Codex);
     data(&mail, a, join("ship"));
     data(&mail, b, join("ship"));
     let describe = Command::Describe {
@@ -93,6 +93,7 @@ fn the_audit_lists_each_ledger_and_room_and_pages_their_records() {
         (index.agents[0].agent, index.agents[0].messages),
         (Some(Agent::Codex), 2)
     );
+    assert_eq!(index.agents[0].workspace, "two");
     assert_eq!(index.rooms.len(), 1);
     assert_eq!(
         (index.rooms[0].id.as_str(), index.rooms[0].records),

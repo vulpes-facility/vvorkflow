@@ -434,12 +434,18 @@ for (const id of screens) {
     }
     if (id.startsWith('screens-workbench--pager')) {
       await page.getByRole('tab', { name: 'Pager' }).click()
-      await page.getByRole('button', { name: /All 18 checks/ }).waitFor()
+      await page
+        .getByText('Select a room or an agent to see its messages')
+        .waitFor()
       if (id.endsWith('-room') || id.endsWith('-reflow-320')) {
         await page.getByRole('button', { name: 'win-tests details' }).click()
         await page.getByRole('dialog', { name: 'win-tests' }).waitFor()
       }
       if (id.endsWith('-message')) {
+        await page
+          .getByRole('region', { name: 'Agents' })
+          .getByRole('button', { name: /^Codex/ })
+          .click()
         await page.getByRole('button', { name: /All 18 checks/ }).click()
         await page
           .getByRole('dialog', { name: /Antigravity to Codex/ })

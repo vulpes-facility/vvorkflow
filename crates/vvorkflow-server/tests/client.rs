@@ -826,11 +826,7 @@ async fn direct_authentication_permissions_revocation_and_reattachment() {
             .contains("workbench")
     );
     let owner = connect(&admin, &cert);
-    let mail_view = || {
-        Request::ReadMail(vvorkflow_protocol::ReadMail {
-            workspace: "code".into(),
-        })
-    };
+    let mail_view = || Request::ReadMail(vvorkflow_protocol::ReadMail {});
     assert!(owner.request(mail_view()).await.is_ok());
     assert_eq!(
         owner.request(create_session()).await.unwrap_err().code,
@@ -843,6 +839,8 @@ async fn direct_authentication_permissions_revocation_and_reattachment() {
         .unwrap();
     for req in [
         mail_view(),
+        Request::ReadMailHistory(Default::default()),
+        Request::ClearMailHistory(Default::default()),
         create_session(),
         Request::WriteFile(WriteFile {
             worktree: "x".into(),

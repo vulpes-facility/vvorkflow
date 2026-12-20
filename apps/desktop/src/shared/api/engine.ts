@@ -876,8 +876,26 @@ export function listProfiles(): Promise<TerminalProfile[]> {
   return request('session.profiles', {})
 }
 
-export function readMail(workspace: string) {
-  return request('mail.read', { workspace })
+/** The live runs and rooms of the engine, without their messages. */
+export function readMail() {
+  return request('mail.read', {})
+}
+
+export type MailHistoryQuery = z.input<typeof types.read_mail_history>
+export type MailHistoryTarget = NonNullable<MailHistoryQuery['target']>
+
+/**
+ * The index of the mail history of the engine, or one page of the records of
+ * an agent or a room, newest first (docs/architecture/workbench.md, "Pager
+ * view").
+ */
+export function readMailHistory(query: MailHistoryQuery) {
+  return request('mail.history', query)
+}
+
+/** Clears the history of an agent, of a room, or of the whole engine. */
+export async function clearMailHistory(target?: MailHistoryTarget) {
+  await request('mail.clear', target ? { target } : {})
 }
 
 /** Locate installed programs on the connected engine without running them. */

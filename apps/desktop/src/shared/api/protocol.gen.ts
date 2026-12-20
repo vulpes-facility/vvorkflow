@@ -714,48 +714,6 @@ export const protocol = z.object({
     .describe('The index of the mail history, or one page of records.'),
   mail_snapshot: z.object({
     machine: z.union([z.string(), z.null()]).optional(),
-    messages: z.array(
-      z.object({
-        body: z.string(),
-        broadcast: z.union([z.boolean(), z.null()]).optional(),
-        from: z.object({
-          agent: z.enum(['claude', 'codex', 'agy']),
-          id: z.string(),
-          remote: z
-            .union([
-              z.object({
-                engine: z.string(),
-                machine: z.union([z.string(), z.null()]).optional(),
-                platform: z.string(),
-                workspace: z.string(),
-              }),
-              z.null(),
-            ])
-            .optional(),
-          workspace: z.union([z.string(), z.null()]).optional(),
-        }),
-        id: z.string(),
-        replyTo: z.union([z.string(), z.null()]).optional(),
-        room: z.union([z.string(), z.null()]).optional(),
-        timeMs: z.number().int().gte(0),
-        to: z.object({
-          agent: z.enum(['claude', 'codex', 'agy']),
-          id: z.string(),
-          remote: z
-            .union([
-              z.object({
-                engine: z.string(),
-                machine: z.union([z.string(), z.null()]).optional(),
-                platform: z.string(),
-                workspace: z.string(),
-              }),
-              z.null(),
-            ])
-            .optional(),
-          workspace: z.union([z.string(), z.null()]).optional(),
-        }),
-      }),
-    ),
     rooms: z
       .union([
         z.array(
@@ -868,7 +826,11 @@ export const protocol = z.object({
         ),
     })
     .describe('Reads a text file of a worktree.'),
-  read_mail: z.object({ workspace: z.string() }),
+  read_mail: z
+    .record(z.string(), z.any())
+    .describe(
+      'Reads the live state of the mail on the engine: the runs and the rooms.\nThe messages are in the history (`mail.history`).',
+    ),
   read_mail_history: z
     .object({
       cursor: z
@@ -1433,10 +1395,14 @@ export const protocol = z.object({
         z
           .object({
             method: z.literal('mail.read'),
-            params: z.object({ workspace: z.string() }),
+            params: z
+              .record(z.string(), z.any())
+              .describe(
+                'Reads the live state of the mail on the engine: the runs and the rooms.\nThe messages are in the history (`mail.history`).',
+              ),
           })
           .describe(
-            'Read the activity of one workspace without consuming agent mail.',
+            'Read the runs and the rooms without consuming agent mail.',
           ),
         z
           .object({

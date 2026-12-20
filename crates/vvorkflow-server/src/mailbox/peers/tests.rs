@@ -288,7 +288,7 @@ fn machine_labels_are_optional_and_do_not_include_the_domain() {
     assert!(machine_name("a\nb").is_none());
     let mail = Mail::default();
     let _link = route(&mail, Uuid::new_v4());
-    let snapshot = mail.snapshot("first");
+    let snapshot = mail.snapshot();
     assert_eq!(snapshot.machine, mail.peers.machine);
     let peer = snapshot.runs[0].remote.as_ref().unwrap();
     assert_eq!(peer.machine.as_deref(), Some("build-pc"));
@@ -330,7 +330,7 @@ async fn large_room_rosters_arrive_as_one_update() {
         _ = async {
             tx.send_roster(sender.roster()).await.unwrap();
             observed.changed().await.unwrap();
-            let snapshot = receiver.snapshot("local");
+            let snapshot = receiver.snapshot();
             assert_eq!(snapshot.runs.len(), 20);
             let rooms = snapshot.rooms.unwrap();
             assert_eq!(rooms.len(), 16);
