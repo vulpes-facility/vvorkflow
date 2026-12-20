@@ -68,7 +68,14 @@ test('a press on the Settings tab gives the focus to its content area, which the
   await expect(content).toBeFocused()
   const scrolled = () => content.evaluate((element) => element.scrollTop)
   expect(await scrolled()).toBe(0)
-  await page.keyboard.press('ArrowDown')
+  // In WebKit a down and up in the same frame can leave the content at
+  // the top. Release the key as soon as scrolling starts.
+  await page.keyboard.down('ArrowDown')
+  try {
+    await expect.poll(scrolled).toBeGreaterThan(0)
+  } finally {
+    await page.keyboard.up('ArrowDown')
+  }
   // Chromium drops a key that comes as its smooth scroll ends, so wait until
   // the scroll stops.
   let after = -1
