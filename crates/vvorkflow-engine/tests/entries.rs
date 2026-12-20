@@ -152,6 +152,39 @@ fn a_rename_moves_a_link_itself() {
     );
 }
 
+/// A symbolic link at `link` to `target`, a file or a folder.
+fn link(target: &Path, link: &Path) {
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(target, link).unwrap();
+    #[cfg(windows)]
+    if target.is_dir() {
+        std::os::windows::fs::symlink_dir(target, link).unwrap();
+    } else {
+        std::os::windows::fs::symlink_file(target, link).unwrap();
+    }
+}
+
+/// A rename acts on a link itself, so a link to a file or a folder outside
+/// the worktree moves too, and its target stays as it is.
+#[test]
+fn a_rename_moves_a_link_to_a_target_outside_the_worktree() {
+    let place = Place::new();
+    let file = place._base.path().join("outside.txt");
+    let folder = place._base.path().join("outside");
+    std::fs::write(&file, "o\n").unwrap();
+    std::fs::create_dir(&folder).unwrap();
+    link(&file, &place.worktree.join("file-link"));
+    link(&folder, &place.worktree.join("folder-link"));
+    place.rename("file-link", "file-moved").unwrap();
+    place.rename("folder-link", "folder-moved").unwrap();
+    assert_eq!(place.names(""), ["file-moved", "folder-moved"]);
+    let moved = |name: &str| std::fs::read_link(place.worktree.join(name)).unwrap();
+    assert_eq!(moved("file-moved"), file);
+    assert_eq!(moved("folder-moved"), folder);
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), "o\n");
+    assert!(folder.is_dir());
+}
+
 /// No request makes, renames, or deletes an entry in the git data.
 #[test]
 fn the_entries_of_the_git_data_are_refused() {

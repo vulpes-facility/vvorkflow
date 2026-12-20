@@ -43,4 +43,23 @@ fn a_delete_moves_the_entry_to_the_freedesktop_trash() {
         "old\n"
     );
     assert!(data.join("Trash/info/old.md.trashinfo").is_file());
+
+    // A delete acts on a link itself, also with a target outside the
+    // worktree, and the target stays as it is.
+    let outside = base.path().join("outside.md");
+    std::fs::write(&outside, "outside\n").unwrap();
+    let link = std::path::Path::new(&worktree).join("docs/link.md");
+    std::os::unix::fs::symlink(&outside, &link).unwrap();
+    engine
+        .delete_entry(DeleteEntry {
+            worktree: worktree.clone(),
+            path: "docs/link.md".to_owned(),
+        })
+        .unwrap();
+    assert!(link.symlink_metadata().is_err());
+    assert_eq!(
+        std::fs::read_link(data.join("Trash/files/link.md")).unwrap(),
+        outside
+    );
+    assert_eq!(std::fs::read_to_string(&outside).unwrap(), "outside\n");
 }
