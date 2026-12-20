@@ -51,6 +51,11 @@ impl Activity {
         self.changes.send_replace(());
     }
 
+    /// The same notice for the writes of the history.
+    pub(super) fn notifier(&self) -> watch::Sender<()> {
+        self.changes.clone()
+    }
+
     pub(super) fn record(
         &self,
         workspace: &str,

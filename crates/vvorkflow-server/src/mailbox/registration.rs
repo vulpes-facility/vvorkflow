@@ -361,10 +361,7 @@ mod tests {
                 let now = Arc::clone(&now);
                 Arc::new(move || now.load(std::sync::atomic::Ordering::SeqCst))
             };
-            let engine = || Mail {
-                history: history::History::at(root.path().join("history"), clock.clone()),
-                ..Mail::default()
-            };
+            let engine = || Mail::at(root.path().join("history"), clock.clone());
             let native = Uuid::new_v4();
             let mut mail = engine();
             let (address, _, access, _) = register(&mail, &endpoint, native);
@@ -439,10 +436,7 @@ mod tests {
         endpoint.prepare().unwrap();
         let engine = || {
             let clock: history::Clock = Arc::new(|| 1_800_000_000_000);
-            Mail {
-                history: history::History::at(root.path().join("history"), clock),
-                ..Mail::default()
-            }
+            Mail::at(root.path().join("history"), clock)
         };
         for described in [false, true] {
             let native = Uuid::new_v4();

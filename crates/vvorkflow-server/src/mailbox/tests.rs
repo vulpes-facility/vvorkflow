@@ -669,10 +669,7 @@ fn broadcasts_snapshot_recipients_and_replies_stay_in_their_room() {
 fn recorded() -> (Mail, tempfile::TempDir) {
     let root = tempfile::tempdir().unwrap();
     let clock: history::Clock = Arc::new(|| 1_800_000_000_000);
-    let mail = Mail {
-        history: history::History::at(root.path().join("history"), clock),
-        ..Mail::default()
-    };
+    let mail = Mail::at(root.path().join("history"), clock);
     (mail, root)
 }
 

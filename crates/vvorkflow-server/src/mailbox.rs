@@ -250,7 +250,7 @@ impl Mail {
 
     /// Keep the mail history in the private mail profile of this endpoint.
     pub(crate) fn with_history(mut self, endpoint: &crate::Endpoint) -> Self {
-        self.history = history::History::new(endpoint);
+        self.history = history::History::new(endpoint, self.activity.notifier());
         self
     }
 }

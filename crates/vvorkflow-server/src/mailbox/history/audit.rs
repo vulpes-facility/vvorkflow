@@ -23,6 +23,8 @@ fn unavailable(error: std::io::Error) -> EngineError {
     refusal(ErrorCode::FailedPrecondition, UNAVAILABLE)
 }
 
+const EXPIRED: &str = "Unknown or expired cursor. Read the history again without a cursor.";
+
 fn party(party: &Party) -> MailParty {
     MailParty {
         id: party.id.to_string(),
@@ -92,33 +94,24 @@ impl From<&Record> for MailRecord {
     }
 }
 
-// The records after the cursor, newest first, and the cursor of the next page.
+// One page of records as the protocol gives them.
 fn page<'a, T: 'a>(
     newest: impl Iterator<Item = &'a T>,
     id: impl Fn(&T) -> Uuid,
     cursor: Option<&str>,
     limit: u32,
-) -> Result<(Vec<&'a T>, Option<String>), EngineError> {
-    let mut newest = newest.peekable();
-    if let Some(cursor) = cursor {
-        let expired = || {
-            refusal(
-                ErrorCode::InvalidArgument,
-                "Unknown or expired cursor. Read the history again without a cursor.",
-            )
-        };
-        let cursor: Uuid = cursor.parse().map_err(|_| expired())?;
-        newest
-            .by_ref()
-            .find(|item| id(item) == cursor)
-            .ok_or_else(expired)?;
-    }
-    let items: Vec<_> = newest.by_ref().take(limit as usize).collect();
-    let next = newest
-        .peek()
-        .and(items.last())
-        .map(|item| id(item).to_string());
-    Ok((items, next))
+) -> Result<(Vec<MailRecord>, Option<String>), EngineError>
+where
+    MailRecord: From<&'a T>,
+{
+    let expired = || refusal(ErrorCode::InvalidArgument, EXPIRED);
+    let cursor = cursor
+        .map(str::parse::<Uuid>)
+        .transpose()
+        .map_err(|_| expired())?;
+    let (items, next) = paged(newest, id, cursor, limit as usize).ok_or_else(expired)?;
+    let records = items.into_iter().map(MailRecord::from).collect();
+    Ok((records, next.map(|id| id.to_string())))
 }
 
 fn ledgers(target: &MailHistoryTarget) -> Result<(Kind, String), EngineError> {
@@ -194,16 +187,15 @@ impl History {
             return Ok(history);
         };
         let cursor = read.cursor.as_deref();
+        let shard = |message| refusal(ErrorCode::FailedPrecondition, message);
         let (records, next) = match ledgers(target)? {
             (Kind::Agent, id) => {
-                let ledger: Ledger = store.get(Kind::Agent, &id, now).map_err(unavailable)?;
-                let (entries, next) = page(ledger.entries.iter().rev(), |e| e.id, cursor, limit)?;
-                (entries.into_iter().map(MailRecord::from).collect(), next)
+                let ledger: Ledger = self.shard(Kind::Agent, &id).map_err(shard)?;
+                page(ledger.entries.iter().rev(), |e| e.id, cursor, limit)?
             }
             (Kind::Room, id) => {
-                let log: RoomLog = store.get(Kind::Room, &id, now).map_err(unavailable)?;
-                let (records, next) = page(log.records.iter().rev(), Record::id, cursor, limit)?;
-                (records.into_iter().map(MailRecord::from).collect(), next)
+                let log: RoomLog = self.shard(Kind::Room, &id).map_err(shard)?;
+                page(log.records.iter().rev(), Record::id, cursor, limit)?
             }
         };
         history.records = records;
@@ -249,9 +241,7 @@ impl Mail {
         &self,
         target: Option<&MailHistoryTarget>,
     ) -> Result<(), EngineError> {
-        self.history.clear(target)?;
-        self.activity.changed();
-        Ok(())
+        self.history.clear(target)
     }
 }
 
