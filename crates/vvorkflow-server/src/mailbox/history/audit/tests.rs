@@ -18,6 +18,13 @@ fn data(mail: &Mail, access: (Agent, Uuid, Uuid), command: Command) -> Value {
     }
 }
 
+// The answer of a request of the owner, which the thread of the history
+// gives.
+fn answer<T>(request: impl std::future::Future<Output = T>) -> T {
+    let runtime = tokio::runtime::Builder::new_current_thread().build();
+    runtime.unwrap().block_on(request)
+}
+
 fn dm(to: Uuid, body: &str) -> Command {
     Command::Send {
         target: Target::Agent(to.to_string()),
@@ -39,7 +46,7 @@ fn read(mail: &Mail, target: Option<MailHistoryTarget>, cursor: Option<String>) 
         cursor,
         limit: Some(2),
     };
-    mail.read_history(&read).unwrap()
+    answer(mail.read_history(&read)).unwrap()
 }
 
 fn agent(id: impl ToString) -> MailHistoryTarget {
@@ -139,7 +146,7 @@ fn the_audit_lists_each_ledger_and_room_and_pages_their_records() {
 fn the_audit_refuses_a_bad_request_and_a_missing_history() {
     let root = tempfile::tempdir().unwrap();
     let mail = engine(&root);
-    let refused = |read: ReadMailHistory| mail.read_history(&read).unwrap_err().code;
+    let refused = |read: ReadMailHistory| answer(mail.read_history(&read)).unwrap_err().code;
     let room = |id: &str| Some(room(id));
     for limit in [0, LARGEST_PAGE + 1] {
         let read = ReadMailHistory {
@@ -165,11 +172,11 @@ fn the_audit_refuses_a_bad_request_and_a_missing_history() {
     let bare = Mail::default();
     let read = ReadMailHistory::default();
     assert_eq!(
-        bare.read_history(&read).unwrap_err().code,
+        answer(bare.read_history(&read)).unwrap_err().code,
         ErrorCode::FailedPrecondition
     );
     assert_eq!(
-        bare.clear_history(None).unwrap_err().code,
+        answer(bare.clear_history(None)).unwrap_err().code,
         ErrorCode::FailedPrecondition
     );
 }
@@ -203,21 +210,21 @@ fn a_clear_keeps_unacknowledged_mail_and_the_live_state_of_a_ledger() {
             cursor: None,
             limit: None,
         };
-        mail.read_history(&read).unwrap()
+        answer(mail.read_history(&read)).unwrap()
     };
+    mail.history.flush();
     let mut changes = mail.updates();
     changes.borrow_and_update();
-    mail.clear_history(Some(&room("ship"))).unwrap();
+    answer(mail.clear_history(Some(&room("ship")))).unwrap();
     assert!(changes.has_changed().unwrap());
     assert_eq!(bodies(&page(room("ship"))), ["all"]);
-    mail.clear_history(Some(&agent(second.to_string())))
-        .unwrap();
+    answer(mail.clear_history(Some(&agent(second.to_string())))).unwrap();
     assert_eq!(bodies(&page(agent(second.to_string()))), ["all", "two"]);
     assert_eq!(
         bodies(&page(agent(first.to_string()))),
         ["all", "two", "one"]
     );
-    mail.clear_history(None).unwrap();
+    answer(mail.clear_history(None)).unwrap();
     assert_eq!(bodies(&page(agent(first.to_string()))), ["all", "two"]);
     // The inbox and the rooms of the recipient still come back after a restart.
     let restored = mail.history.restore(second, Agent::Codex, "two").unwrap();
@@ -244,7 +251,7 @@ fn a_read_that_expires_nothing_does_not_change_the_audit() {
     read(&mail, None, None);
     read(&mail, Some(room("ship")), None);
     assert!(!changes.has_changed().unwrap());
-    mail.clear_history(None).unwrap();
+    answer(mail.clear_history(None)).unwrap();
     assert!(changes.has_changed().unwrap());
 }
 
@@ -255,9 +262,11 @@ fn an_acknowledgment_changes_the_audit() {
     let (_, a, _) = mail.join("one".into(), Agent::Claude);
     let (second, b, _) = mail.join("two".into(), Agent::Codex);
     let id = data(&mail, a, dm(second, "check"))["id"].clone();
+    mail.history.flush();
     let mut changes = mail.updates();
     changes.borrow_and_update();
     data(&mail, b, Command::Ack(id.as_str().unwrap().into()));
+    mail.history.flush();
     assert!(changes.has_changed().unwrap());
 }
 
@@ -271,9 +280,11 @@ fn a_full_inbox_is_a_failed_delivery_in_the_history() {
         data(&mail, a, dm(second, &n.to_string()));
     }
     // The failure reaches an open audit too.
+    mail.history.flush();
     let mut changes = mail.updates();
     changes.borrow_and_update();
     assert!(mail.call(a, dm(second, "full")).is_err());
+    mail.history.flush();
     assert!(changes.has_changed().unwrap());
     let sent = mail.history.ledger(first);
     let last = sent.entries.back().unwrap();
@@ -299,6 +310,7 @@ fn an_absent_member_is_a_failed_delivery_that_changes_the_audit() {
     let known = &mut members.get_mut(&first).unwrap().subscriptions.known;
     known.entry("ship".into()).or_default().insert(lost, true);
     drop(members);
+    mail.history.flush();
     let mut changes = mail.updates();
     changes.borrow_and_update();
     let cast = Command::Broadcast {
@@ -307,6 +319,7 @@ fn an_absent_member_is_a_failed_delivery_that_changes_the_audit() {
         body: "news".into(),
     };
     data(&mail, a, cast);
+    mail.history.flush();
     assert!(changes.has_changed().unwrap());
     let sent = mail.history.ledger(first);
     let entry = sent.entries.back().unwrap();

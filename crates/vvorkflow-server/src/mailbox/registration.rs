@@ -263,6 +263,13 @@ pub(super) async fn join<S: AsyncRead + AsyncWrite + Unpin>(
     let monitor = monitor.filter(|key| {
         agent == Agent::Claude && workspace.sessions.iter().any(|s| s.admits_mailbox(*key))
     });
+    // The history files are read on their thread, never under the lock of
+    // the mailbox.
+    let saved = shared
+        .mail
+        .history
+        .saved(address, agent, workspace.key.clone());
+    let saved = saved.await.ok().flatten();
     let end = workspace.end.clone();
     let key = Uuid::new_v4();
     let (id, rx) = shared.mail.register(
@@ -271,6 +278,7 @@ pub(super) async fn join<S: AsyncRead + AsyncWrite + Unpin>(
         (key, native),
         Some((&shared.endpoint, workspace, address)),
         monitor,
+        saved,
     )?;
     let Some(rx) = rx else {
         write(ws, Response::Data(json!({"id":address,"existing":true}))).await;
@@ -318,6 +326,8 @@ mod tests {
         };
         let address = identity::address(ep, Agent::Claude, native).unwrap();
         let key = Uuid::new_v4();
+        let saved = mail.history.saved(address, Agent::Claude, "alpha".into());
+        let saved = saved.blocking_recv().ok().flatten();
         let (run, rx) = mail
             .register(
                 "alpha".into(),
@@ -325,6 +335,7 @@ mod tests {
                 (key, native),
                 Some((ep, workspace, address)),
                 None,
+                saved,
             )
             .unwrap();
         (address, run, (Agent::Claude, key, native), rx.unwrap())

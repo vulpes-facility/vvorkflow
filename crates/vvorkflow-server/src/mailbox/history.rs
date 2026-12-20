@@ -22,7 +22,7 @@ const ROOM_RECORDS: usize = 512;
 const ROOM_BYTES: usize = 1024 * 1024;
 const ROOMS: usize = 64;
 const TOTAL_BYTES: u64 = 32 * 1024 * 1024;
-const UNAVAILABLE: &str = "The mail history is not available on this engine.";
+pub(super) const UNAVAILABLE: &str = "The mail history is not available on this engine.";
 
 /// The items after the cursor, newest first, at most `limit`, and the ID of
 /// the last one when more follow. An unknown cursor gives none.
@@ -433,6 +433,7 @@ impl Shard for RoomLog {
 }
 
 /// A local address whose ledger keeps a record.
+#[derive(Clone)]
 pub(super) struct Owner {
     pub(super) address: Uuid,
     pub(super) agent: Agent,
@@ -462,14 +463,78 @@ enum Source {
     Folder(std::path::PathBuf, [u8; 32]),
 }
 
-/// The mail history of an engine. Without a profile, as in most tests, it
-/// records nothing.
+/// The changes and reads that wait for the files of the history. A change
+/// after them is lost, so that the mailbox never waits for the files.
+const QUEUE: usize = 1024;
+
+/// The mail history of an engine. One thread reads and writes its files,
+/// each change and read in the order that it came. The mailbox only queues
+/// a change, so no lock of the mailbox waits for a slow disk or for another
+/// engine of the profile, and a read sees each earlier change. Without a
+/// profile, as in most tests, it records nothing.
 #[derive(Default)]
 pub(super) struct History {
-    source: Option<Source>,
     clock: Option<Clock>,
+    writer: Option<Writer>,
+}
+
+type Job = Box<dyn FnOnce(&Archive) + Send>;
+
+/// The thread of the files of the history. Each job has the time when the
+/// mailbox queued it, so that a change keeps the time when it happened.
+struct Writer {
+    jobs: Option<std::sync::mpsc::SyncSender<(u64, Job)>>,
+    thread: Option<std::thread::JoinHandle<()>>,
+}
+
+impl Writer {
+    fn start(mut archive: Archive) -> Self {
+        let (jobs, queue) = std::sync::mpsc::sync_channel::<(u64, Job)>(QUEUE);
+        let thread = std::thread::Builder::new()
+            .name("mail history".into())
+            .spawn(move || {
+                for (time, job) in queue {
+                    archive.time = time;
+                    job(&archive);
+                }
+            })
+            .map_err(report)
+            .ok();
+        Self {
+            jobs: Some(jobs),
+            thread,
+        }
+    }
+
+    fn queue(&self, time: u64, job: Job) {
+        use std::sync::mpsc::TrySendError;
+        match self.jobs.as_ref().map(|jobs| jobs.try_send((time, job))) {
+            Some(Err(TrySendError::Full(_))) => {
+                report(std::io::Error::other("Too many changes wait; one is lost."));
+            }
+            Some(Err(TrySendError::Disconnected(_))) | Some(Ok(())) | None => {}
+        }
+    }
+}
+
+impl Drop for Writer {
+    // The queued changes reach the files before the engine stops.
+    fn drop(&mut self) {
+        drop(self.jobs.take());
+        if let Some(thread) = self.thread.take() {
+            let _ = thread.join();
+        }
+    }
+}
+
+/// The files of the history, which only the thread of the history uses.
+#[derive(Default)]
+pub(super) struct Archive {
+    source: Option<Source>,
     store: OnceLock<Option<Store>>,
     changes: Option<watch::Sender<()>>,
+    /// The time of the current job.
+    time: u64,
 }
 
 fn report(error: std::io::Error) {
@@ -477,28 +542,189 @@ fn report(error: std::io::Error) {
 }
 
 impl History {
+    fn of(archive: Archive, clock: Option<Clock>) -> Self {
+        Self {
+            clock,
+            writer: Some(Writer::start(archive)),
+        }
+    }
+
     /// The history of an endpoint. Each write sends `changes`.
     pub(super) fn new(endpoint: &crate::Endpoint, changes: watch::Sender<()>) -> Self {
-        Self {
+        let archive = Archive {
             source: Some(Source::Profile(endpoint.clone())),
             changes: Some(changes),
-            ..Self::default()
-        }
+            ..Archive::default()
+        };
+        Self::of(archive, None)
     }
 
     #[cfg(test)]
     pub(super) fn at(folder: std::path::PathBuf, clock: Clock) -> Self {
-        Self {
-            source: Some(Source::Folder(folder, [7; 32])),
-            clock: Some(clock),
-            ..Self::default()
-        }
+        Self::of(Archive::at(folder), Some(clock))
     }
 
     pub(super) fn now(&self) -> u64 {
         self.clock
             .as_ref()
             .map_or_else(activity::now_ms, |clock| clock())
+    }
+
+    /// Queues a change of the files at this time.
+    fn change(&self, change: impl FnOnce(&Archive) + Send + 'static) {
+        if let Some(writer) = &self.writer {
+            writer.queue(self.now(), Box::new(change));
+        }
+    }
+
+    /// Queues a read after the earlier changes. The channel closes with no
+    /// answer when the history cannot read.
+    fn read<R: Send + 'static>(
+        &self,
+        read: impl FnOnce(&Archive) -> R + Send + 'static,
+    ) -> oneshot::Receiver<R> {
+        let (answer, answered) = oneshot::channel();
+        self.change(move |archive| {
+            let _ = answer.send(read(archive));
+        });
+        answered
+    }
+
+    /// Waits on this thread for a read after the earlier changes.
+    #[cfg(test)]
+    pub(super) fn wait<R: Send + 'static>(
+        &self,
+        read: impl FnOnce(&Archive) -> R + Send + 'static,
+    ) -> R {
+        let (answer, answered) = std::sync::mpsc::channel();
+        self.change(move |archive| {
+            let _ = answer.send(read(archive));
+        });
+        answered.recv().expect("the history answers")
+    }
+
+    /// Waits until the queued changes are in the files.
+    #[cfg(test)]
+    pub(super) fn flush(&self) {
+        self.wait(|_| ());
+    }
+
+    /// A delivery or its result ([`Archive::record`]).
+    pub(super) fn record(
+        &self,
+        entry: &Entry,
+        recipient: &Recipient,
+        sender: Option<&Owner>,
+        receiver: Option<&Owner>,
+    ) {
+        let (entry, recipient) = (entry.clone(), recipient.clone());
+        let (sender, receiver) = (sender.cloned(), receiver.cloned());
+        self.change(move |archive| {
+            archive.record(&entry, &recipient, sender.as_ref(), receiver.as_ref());
+        });
+    }
+
+    pub(super) fn acknowledge(
+        &self,
+        id: Uuid,
+        recipient: Uuid,
+        ledgers: &[Uuid],
+        room: Option<&str>,
+    ) {
+        let (ledgers, room) = (ledgers.to_vec(), room.map(str::to_owned));
+        self.change(move |archive| {
+            archive.acknowledge(id, recipient, &ledgers, room.as_deref());
+        });
+    }
+
+    pub(super) fn room_event(&self, room: &str, record: Record) {
+        let room = room.to_owned();
+        self.change(move |archive| archive.room_event(&room, record));
+    }
+
+    pub(super) fn keep_rooms(&self, owner: &Owner, rooms: &rooms::Rooms) {
+        let (owner, rooms) = (owner.clone(), rooms.clone());
+        self.change(move |archive| archive.keep_rooms(&owner, &rooms));
+    }
+
+    /// The rooms and the unacknowledged letters of an address in the same
+    /// workspace and harness, which a registration reads before it takes
+    /// the lock of the mailbox. The channel closes when the history cannot
+    /// read.
+    pub(super) fn saved(
+        &self,
+        owner: Uuid,
+        agent: Agent,
+        workspace: String,
+    ) -> oneshot::Receiver<Option<Restored>> {
+        self.read(move |archive| archive.saved(owner, agent, &workspace))
+    }
+
+    /// A registration took the mailbox of its address from the history. The
+    /// ledger keeps it as a change, and a loss that the registration
+    /// reported stays reported only once.
+    pub(super) fn restored(&self, owner: Uuid, reported_loss: bool) {
+        self.change(move |archive| {
+            archive.agent(owner, |ledger| {
+                if reported_loss {
+                    ledger.lost = false;
+                }
+            });
+        });
+    }
+
+    /// The restore of a registration, as the mailbox does it.
+    #[cfg(test)]
+    pub(super) fn restore(&self, owner: Uuid, agent: Agent, workspace: &str) -> Option<Restored> {
+        let workspace = workspace.to_owned();
+        let saved = self.wait(move |archive| archive.saved(owner, agent, &workspace));
+        self.restored(owner, saved.as_ref().is_some_and(|saved| saved.lost));
+        saved
+    }
+
+    /// A page of the messages of an address, which the thread of the history
+    /// answers ([`Archive::page`]).
+    pub(super) fn page(
+        &self,
+        owner: Uuid,
+        room: Option<&str>,
+        cursor: Option<Uuid>,
+        limit: usize,
+    ) -> Result<oneshot::Receiver<Result<Value, &'static str>>, &'static str> {
+        if !(1..=MAX_PAGE).contains(&limit) {
+            return Err("Use a limit between 1 and 50.");
+        }
+        if self.writer.is_none() {
+            return Err(UNAVAILABLE);
+        }
+        let room = room.map(str::to_owned);
+        Ok(self.read(move |archive| archive.page(owner, room.as_deref(), cursor, limit)))
+    }
+
+    #[cfg(test)]
+    pub(super) fn ledger(&self, owner: Uuid) -> Ledger {
+        self.wait(move |archive| archive.ledger(owner))
+    }
+
+    #[cfg(test)]
+    pub(super) fn room_log(&self, room: &str) -> RoomLog {
+        let room = room.to_owned();
+        self.wait(move |archive| archive.room_log(&room))
+    }
+}
+
+impl Archive {
+    #[cfg(test)]
+    pub(super) fn at(folder: std::path::PathBuf) -> Self {
+        Self {
+            source: Some(Source::Folder(folder, [7; 32])),
+            ..Self::default()
+        }
+    }
+
+    /// The time when the mailbox queued the current job.
+    fn now(&self) -> u64 {
+        self.time
     }
 
     // Open the store on its first use, and expire each shard once.
@@ -590,13 +816,7 @@ impl History {
     /// An acknowledgment of a recipient. Only a ledger that has the delivery
     /// takes it, and the room log only after such a ledger or the inbox of
     /// the recipient confirms the room.
-    pub(super) fn acknowledge(
-        &self,
-        id: Uuid,
-        recipient: Uuid,
-        ledgers: &[Uuid],
-        room: Option<&str>,
-    ) {
+    fn acknowledge(&self, id: Uuid, recipient: Uuid, ledgers: &[Uuid], room: Option<&str>) {
         let now = self.now();
         let mut room = room.map(str::to_owned);
         for owner in ledgers {
@@ -636,24 +856,23 @@ impl History {
     }
 
     /// The rooms and the unacknowledged letters of an address in the same
-    /// workspace and harness. A loss stays reported only once.
-    pub(super) fn restore(&self, owner: Uuid, agent: Agent, workspace: &str) -> Option<Restored> {
-        self.agent(owner, |ledger| {
-            if ledger.agent != Some(agent) || ledger.workspace != workspace {
-                return None;
-            }
-            Some(Restored {
-                rooms: ledger.rooms.clone(),
-                letters: ledger
-                    .entries
-                    .iter()
-                    .filter(|entry| waiting(owner, entry))
-                    .map(Entry::letter)
-                    .collect(),
-                lost: std::mem::take(&mut ledger.lost),
-            })
+    /// workspace and harness, and whether it lost one. A read changes
+    /// nothing; [`History::restored`] keeps the restore.
+    fn saved(&self, owner: Uuid, agent: Agent, workspace: &str) -> Option<Restored> {
+        let ledger: Ledger = self.shard(Kind::Agent, &owner.to_string()).ok()?;
+        if ledger.agent != Some(agent) || ledger.workspace != workspace {
+            return None;
+        }
+        Some(Restored {
+            letters: ledger
+                .entries
+                .iter()
+                .filter(|entry| waiting(owner, entry))
+                .map(Entry::letter)
+                .collect(),
+            rooms: ledger.rooms,
+            lost: ledger.lost,
         })
-        .flatten()
     }
 
     /// Reads a shard as it is now. A read changes nothing.
@@ -667,16 +886,13 @@ impl History {
 
     /// A page of the messages that an address sent and received, newest
     /// first: its DMs, or its messages in one room.
-    pub(super) fn page(
+    fn page(
         &self,
         owner: Uuid,
         room: Option<&str>,
         cursor: Option<Uuid>,
         limit: usize,
     ) -> Result<Value, &'static str> {
-        if !(1..=MAX_PAGE).contains(&limit) {
-            return Err("Use a limit between 1 and 50.");
-        }
         let ledger: Ledger = self.shard(Kind::Agent, &owner.to_string())?;
         let entries = ledger.entries.iter().rev();
         let mine = entries.filter(|entry| entry.room.as_deref() == room);
@@ -687,7 +903,7 @@ impl History {
     }
 
     #[cfg(test)]
-    pub(super) fn ledger(&self, owner: Uuid) -> Ledger {
+    fn ledger(&self, owner: Uuid) -> Ledger {
         self.store()
             .unwrap()
             .get(Kind::Agent, &owner.to_string(), self.now())
@@ -695,7 +911,7 @@ impl History {
     }
 
     #[cfg(test)]
-    pub(super) fn room_log(&self, room: &str) -> RoomLog {
+    fn room_log(&self, room: &str) -> RoomLog {
         self.store()
             .unwrap()
             .get(Kind::Room, room, self.now())
@@ -723,10 +939,11 @@ impl Mail {
     #[cfg(test)]
     pub(super) fn at(folder: std::path::PathBuf, clock: Clock) -> Self {
         let mut mail = Self::default();
-        mail.history = History {
+        let archive = Archive {
             changes: Some(mail.activity.notifier()),
-            ..History::at(folder, clock)
+            ..Archive::at(folder)
         };
+        mail.history = History::of(archive, Some(clock));
         mail
     }
 }

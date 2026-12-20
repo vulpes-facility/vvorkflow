@@ -24,7 +24,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use tokio::io::{AsyncRead, AsyncWrite};
-use tokio::sync::{Notify, watch};
+use tokio::sync::{Notify, oneshot, watch};
 use tokio::time::{Instant, timeout, timeout_at};
 use tokio_tungstenite::{WebSocketStream, tungstenite::Message};
 use uuid::Uuid;
@@ -235,6 +235,9 @@ enum Answer {
     Once(Value),
     Drained(watch::Receiver<()>, Value),
     Forward(tokio::sync::oneshot::Receiver<Result<Value, &'static str>>),
+    /// A page of the history, which its thread reads after the earlier
+    /// changes.
+    Read(oneshot::Receiver<Result<Value, &'static str>>),
     Broadcast(Vec<(Uuid, Result<Answer, &'static str>)>),
     Listen(watch::Receiver<Signal>),
     Turn(tokio::sync::oneshot::Receiver<()>),
@@ -303,6 +306,7 @@ impl Mail {
         binding: (Uuid, Uuid),
         local: Option<(&crate::Endpoint, registration::Workspace, Uuid)>,
         monitor_key: Option<Uuid>,
+        saved: Option<history::Restored>,
     ) -> Result<(Uuid, Option<watch::Receiver<Signal>>), &'static str> {
         let mut members = self.members();
         if let Some((&id, member)) = members
@@ -356,7 +360,7 @@ impl Mail {
                 turn: codex::Turn::default(),
             },
         );
-        self.restore(&mut members, id);
+        self.restore(&mut members, id, saved);
         self.refresh_subscriptions(&mut members, None);
         self.peers.changed();
         self.activity.changed();
@@ -438,7 +442,8 @@ impl Mail {
                     "machine":self.peers.machine, "terminal":member.origin.as_ref().and_then(|o| o.terminal())})
             }
             Command::History { cursor, limit } => {
-                self.history.page(address, None, cursor, limit)?
+                let page = self.history.page(address, None, cursor, limit);
+                return page.map(Answer::Read);
             }
             Command::RoomHistory {
                 room,
@@ -446,7 +451,8 @@ impl Mail {
                 limit,
             } => {
                 rooms::validate(&room)?;
-                self.history.page(address, Some(&room), cursor, limit)?
+                let page = self.history.page(address, Some(&room), cursor, limit);
+                return page.map(Answer::Read);
             }
             Command::Rooms(None) => {
                 let joined = member.rooms.keys().collect::<Vec<_>>();
@@ -921,6 +927,13 @@ pub(crate) async fn serve<S: AsyncRead + AsyncWrite + Unpin>(
                 Err(_) => {
                     Response::Error("Lost contact. Retry with the same key and target.".into())
                 }
+            };
+            write(&mut ws, reply).await;
+        }
+        Ok(Answer::Read(rx)) => {
+            let reply = match rx.await.unwrap_or(Err(history::UNAVAILABLE)) {
+                Ok(value) => Response::Data(value),
+                Err(reason) => Response::Error(reason.into()),
             };
             write(&mut ws, reply).await;
         }

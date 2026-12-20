@@ -759,33 +759,20 @@ async fn read<S>(
                         mail.borrow_and_update();
                         watching_mail = true;
                     }
-                    // The history is in encrypted files: read it on a worker.
-                    let (history, workers) =
-                        (Arc::clone(&shared.mail), Arc::clone(&shared.workers));
+                    // The thread of the history reads its encrypted files.
+                    let history = Arc::clone(&shared.mail);
                     let send = send.clone();
                     requests.spawn(async move {
-                        let Ok(worker) = workers.acquire_owned().await else {
-                            return;
-                        };
-                        let value = tokio::task::spawn_blocking(move || {
-                            let _worker = worker;
-                            match request {
-                                Request::ReadMailHistory(read) => {
-                                    history.read_history(&read).map(Response::MailHistory)
-                                }
-                                Request::ClearMailHistory(clear) => history
-                                    .clear_history(clear.target.as_ref())
-                                    .map(|()| Response::Done(Done {})),
-                                _ => unreachable!(),
+                        let value = match request {
+                            Request::ReadMailHistory(read) => {
+                                history.read_history(&read).await.map(Response::MailHistory)
                             }
-                        })
-                        .await
-                        .unwrap_or_else(|_| {
-                            Err(refusal(
-                                ErrorCode::FailedPrecondition,
-                                "The mail history request failed.".into(),
-                            ))
-                        });
+                            Request::ClearMailHistory(clear) => history
+                                .clear_history(clear.target.as_ref())
+                                .await
+                                .map(|()| Response::Done(Done {})),
+                            _ => unreachable!(),
+                        };
                         answer(&send, id, value).await;
                     });
                     continue;

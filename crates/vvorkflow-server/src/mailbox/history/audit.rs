@@ -127,12 +127,9 @@ fn ledgers(target: &MailHistoryTarget) -> Result<(Kind, String), EngineError> {
     }
 }
 
-impl History {
+impl Archive {
     /// The index of the history, or one page of a ledger or a room log.
-    pub(in crate::mailbox) fn audit(
-        &self,
-        read: &ReadMailHistory,
-    ) -> Result<MailHistory, EngineError> {
+    fn audit(&self, read: &ReadMailHistory) -> Result<MailHistory, EngineError> {
         let store = self
             .store()
             .ok_or_else(|| refusal(ErrorCode::FailedPrecondition, UNAVAILABLE))?;
@@ -207,10 +204,7 @@ impl History {
     /// Clears one ledger or room log, or the whole history. A message that a
     /// recipient has not acknowledged stays, and so do the rooms and the loss
     /// notice of a ledger: they are live state, not records.
-    pub(in crate::mailbox) fn clear(
-        &self,
-        target: Option<&MailHistoryTarget>,
-    ) -> Result<(), EngineError> {
+    fn clear(&self, target: Option<&MailHistoryTarget>) -> Result<(), EngineError> {
         let store = self
             .store()
             .ok_or_else(|| refusal(ErrorCode::FailedPrecondition, UNAVAILABLE))?;
@@ -231,18 +225,38 @@ impl History {
     }
 }
 
+impl History {
+    /// A request of the owner, which the thread of the history answers after
+    /// the earlier changes.
+    async fn owner<T: Send + 'static>(
+        &self,
+        request: impl FnOnce(&Archive) -> Result<T, EngineError> + Send + 'static,
+    ) -> Result<T, EngineError> {
+        let answer = self.read(request).await;
+        answer.unwrap_or_else(|_| Err(refusal(ErrorCode::FailedPrecondition, UNAVAILABLE)))
+    }
+}
+
 impl Mail {
     /// `mail.history` of the owner.
-    pub(crate) fn read_history(&self, read: &ReadMailHistory) -> Result<MailHistory, EngineError> {
-        self.history.audit(read)
+    pub(crate) async fn read_history(
+        &self,
+        read: &ReadMailHistory,
+    ) -> Result<MailHistory, EngineError> {
+        let read = read.clone();
+        self.history
+            .owner(move |archive| archive.audit(&read))
+            .await
     }
 
     /// `mail.clear` of the owner. The open audit reads the history again.
-    pub(crate) fn clear_history(
+    pub(crate) async fn clear_history(
         &self,
         target: Option<&MailHistoryTarget>,
     ) -> Result<(), EngineError> {
-        self.history.clear(target)
+        let target = target.cloned();
+        let clear = move |archive: &Archive| archive.clear(target.as_ref());
+        self.history.owner(clear).await
     }
 }
 

@@ -64,6 +64,7 @@ fn shards_are_encrypted_and_a_new_engine_reads_them() {
         Some(&owner(sender)),
         Some(&owner(recipient)),
     );
+    history.flush();
     assert_eq!(shards(&folder).len(), 3);
     for name in shards(&folder) {
         let data = std::fs::read(folder.join(&name)).unwrap();
@@ -78,6 +79,7 @@ fn shards_are_encrypted_and_a_new_engine_reads_them() {
         }
     }
     // A new engine with the same key reads it.
+    drop(history);
     let next = History::at(folder.clone(), clock);
     assert_eq!(next.ledger(sender).entries[0].to, [accepted]);
     let restored = next.restore(recipient, Agent::Codex, WORKSPACE).unwrap();
@@ -88,17 +90,16 @@ fn shards_are_encrypted_and_a_new_engine_reads_them() {
             .is_none()
     );
     // A shard under the name of another shard cannot be read.
-    let store = next.store().unwrap();
-    let (theirs, mine) = (
-        store.path(Kind::Agent, &sender.to_string()),
-        store.path(Kind::Agent, &recipient.to_string()),
-    );
-    std::fs::copy(theirs, mine).unwrap();
-    assert!(
-        store
-            .get::<Ledger>(Kind::Agent, &recipient.to_string(), START)
-            .is_err()
-    );
+    let replaced = next.wait(move |archive| {
+        let store = archive.store().unwrap();
+        let (theirs, mine) = (
+            store.path(Kind::Agent, &sender.to_string()),
+            store.path(Kind::Agent, &recipient.to_string()),
+        );
+        std::fs::copy(theirs, mine).unwrap();
+        store.get::<Ledger>(Kind::Agent, &recipient.to_string(), START)
+    });
+    assert!(replaced.is_err());
 }
 
 #[test]
@@ -134,6 +135,7 @@ fn a_day_expires_at_the_next_read_or_write_without_a_timer() {
             .is_none()
     );
     // The room log is still on disk until an engine starts with the history.
+    drop(history);
     assert_eq!(shards(&folder).len(), 1);
     let next = History::at(folder.clone(), clock);
     assert!(next.room_log("team-room").records.is_empty());
@@ -216,6 +218,7 @@ fn a_room_log_and_the_number_of_rooms_have_limits() {
         };
         history.room_event(&format!("room-{number}"), join);
     }
+    history.flush();
     assert_eq!(shards(&folder).len(), ROOMS);
     assert_eq!(history.room_log(&format!("room-{ROOMS}")).records.len(), 1);
 }

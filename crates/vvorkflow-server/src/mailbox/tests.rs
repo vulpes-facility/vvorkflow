@@ -10,7 +10,7 @@ impl Mail {
     ) -> (Uuid, Access, watch::Receiver<Signal>) {
         let (key, native) = (Uuid::new_v4(), Uuid::new_v4());
         let (id, rx) = self
-            .register(workspace, agent, (key, native), None, None)
+            .register(workspace, agent, (key, native), None, None, None)
             .unwrap();
         (id, (agent, key, native), rx.unwrap())
     }
@@ -33,10 +33,17 @@ fn send(id: Uuid, key: &str) -> Command {
 }
 
 fn data(mail: &Mail, access: Access, command: Command) -> Value {
-    let Answer::Once(v) = mail.call(access, command).unwrap() else {
-        panic!("missing answer")
-    };
-    v
+    result(mail, access, command).unwrap()
+}
+
+/// The result of a command, also of a page that the thread of the history
+/// reads.
+fn result(mail: &Mail, access: Access, command: Command) -> Result<Value, &'static str> {
+    match mail.call(access, command)? {
+        Answer::Once(value) => Ok(value),
+        Answer::Read(page) => page.blocking_recv().unwrap(),
+        _ => panic!("missing answer"),
+    }
 }
 
 #[test]
@@ -220,6 +227,8 @@ fn the_workbench_snapshot_has_live_state_and_each_delivery_changes_it() {
     assert!(mail.call(c, send(Uuid::new_v4(), "refused")).is_err());
     assert!(!changes.has_changed().unwrap());
     data(&mail, a, send(second, "private-key"));
+    // The notice comes when the history keeps the delivery.
+    mail.history.flush();
     assert!(changes.has_changed().unwrap());
     let view = mail.snapshot();
     assert_eq!(view.runs.len(), 3);
@@ -690,7 +699,7 @@ fn direct_history_shows_sent_and_received_mail_without_acknowledging_it() {
         (answer["from"].clone(), answer["reply_to"].clone()),
         (json!(to), json!(second))
     );
-    assert!(mail.call(b, history(Some(Uuid::new_v4()), 1)).is_err());
+    assert!(result(&mail, b, history(Some(Uuid::new_v4()), 1)).is_err());
     for limit in [0, MAX_PAGE + 1] {
         assert!(mail.call(b, history(None, limit)).is_err());
     }
@@ -1159,7 +1168,7 @@ fn recovery_requires_the_original_address_harness_and_workspace() {
         {
             let mut members = mail.members();
             members.get_mut(&new).unwrap().address = address;
-            mail.restore(&mut members, new);
+            mail.restore(&mut members, new, None);
         }
         let matched = workspace == "a/project" && agent == Agent::Claude && address == id;
         assert_eq!(signal.borrow_and_update().batch.is_some(), matched);

@@ -260,7 +260,11 @@ The history survives a restart, a handover, an update and a reboot within a day.
    The engine MUST NOT write a message body, a room name or an address to disk outside the encrypted shards.
 5. Each change takes the exclusive lock of `history/history.lock`, reads the shard and changes it.\
    Thus each engine of the profile can change the history, also during a handover.\
-   The engine writes the shard again only when its content changed, and only then does it send `mail.changed` ([Pager view](workbench.md#pager-view), rule 3).
+   The engine writes the shard again only when its content changed, and only then does it send `mail.changed` ([Pager view](workbench.md#pager-view), rule 3).\
+   One thread of the engine reads and writes the history, each change and read in the order that it came.\
+   A mail command only queues a change with its time, so that no command waits for a slow disk or for another engine that holds the lock.\
+   A read, such as `dm list` or the restore of a registration, goes after the earlier changes, and a registration reads the history before it takes the lock of the mailbox.\
+   At most 1,024 changes and reads wait; the engine loses a change after them and writes the loss to its log.
 6. Each read and each change drops the part of a shard that is older than a day, with no timer.\
    An engine does this for each shard when it starts to use the history.\
    It writes only the shards that lost a part.\
