@@ -20,6 +20,9 @@ A second claim for the same engine and canonical workspace key MUST focus the fi
 Before writing a workspace file or backup, the app MUST reject a request for a workspace that another window owns on that engine.\
 This check also applies when **Add project to workspace** opens a save dialog before the new workspace has a claim.\
 Closing a window releases its claim and connections.\
+A close of tabs or of the window with unsaved edits asks one question at a time: a new question gets the answer Cancel for the open one, so that each question gets one answer.\
+Only the first answer to the open question acts: a second answer, such as a second click on Save, and an answer to a question that a new one replaced do nothing.\
+For the answer Save, a tab whose edits reached the disk since the question counts as saved, and a save that fails keeps its tab and the window open, with the error as a notice in the status bar.\
 The engine keeps the running terminals.\
 The title bar and the title of the native window, which the taskbar and the window switcher show, MUST show the name of the workspace of the window.\
 While the window restores its connection to the engine ([Protocol](protocol.md#protocol), rule 14), the status bar shows one notice, "Reconnecting…", from the first probe that does not reach the engine until a probe reaches it.\
