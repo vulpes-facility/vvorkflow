@@ -264,7 +264,9 @@ test('a Clear history confirmation closes when its agent ends, and clears nothin
   await agent(page, /^Codex/).click()
   await page.getByRole('button', { name: 'Show older' }).click()
   await expect(records(page)).toHaveCount(6)
-  await room(page, 'win-tests 1 members').click()
+  const win = room(page, 'win-tests 1 member')
+  await expect(win).toHaveText('win-tests1 member')
+  await win.click()
   await expect(records(page)).toHaveCount(3)
 })
 

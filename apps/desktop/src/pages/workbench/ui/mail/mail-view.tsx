@@ -13,6 +13,7 @@ import {
   TooltipContent,
   TooltipTrigger,
 } from '@/shared/ui'
+import { plural } from '@/shared/lib'
 import {
   pagerAgents,
   pagerRooms,
@@ -332,7 +333,7 @@ function RoomRow({
           {room.live ? (
             <>
               {members.length}
-              <span className="sr-only"> members</span>
+              <span className="sr-only">{` ${plural(members.length, 'member')}`}</span>
             </>
           ) : (
             'Ended'

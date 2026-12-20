@@ -9,6 +9,7 @@ import {
   type StreamMessage,
   type TerminalPixels,
 } from './engine'
+import { counted } from '../lib/plural'
 
 /**
  * Where a session sends its screen and its output: the terminal of a tab.
@@ -314,7 +315,7 @@ export class SessionHub {
     // PTY despite a lost reply. Do not echo input, which can be a password.
     entry.generation++
     entry.nextWrite = undefined
-    entry.inputError = `Input paused. The engine did not confirm ${entry.pendingBytes} ${entry.pendingBytes === 1 ? 'byte' : 'bytes'}. Check the command before you continue.`
+    entry.inputError = `Input paused. The engine did not confirm ${counted(entry.pendingBytes, 'byte')}. Check the command before you continue.`
     entry.pendingBytes = 0
     for (const sink of entry.sinks.keys()) sink.inputError?.(entry.inputError)
   }

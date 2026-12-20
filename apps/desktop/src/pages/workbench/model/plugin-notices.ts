@@ -1,4 +1,5 @@
 import type { agentHome } from '@/shared/api'
+import { counted } from '@/shared/lib'
 import { harnessNames } from './harnesses'
 
 export type Home = typeof agentHome
@@ -81,8 +82,7 @@ export function pluginSummary(
   if (count)
     return (
       'Pager update needed for ' +
-      count +
-      (count === 1 ? ' agent' : ' agents') +
+      counted(count, 'agent') +
       (approval ? '. ' + approval : '')
     )
   if (approval) return approval
@@ -90,8 +90,7 @@ export function pluginSummary(
   if (restart.length)
     return (
       'Restart ' +
-      restart.length +
-      (restart.length === 1 ? ' Codex session' : ' Codex sessions') +
+      counted(restart.length, 'Codex session') +
       ' after the Pager change'
     )
   if (Object.keys(notices).length) return 'Pager status needs verification'
