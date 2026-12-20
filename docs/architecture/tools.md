@@ -64,9 +64,13 @@ A file button opens the editable tab independently of the comparison.
 
 The same view shows up to 40 commits reachable from HEAD with `git.history`.
 Graph mode also includes local branches and remote tracking branches in topological order.
-Select a commit as the comparison base and expand a second commit to see the paths that differ.
+A commit opens a modal dialog with its details: the full message, the full ID, the author, the date, the parents of a merge, the comparison range, and the changed paths.
+The list does not move.
+**Set as comparison base** in the dialog of one commit makes the dialog of a second commit show the paths that differ between them.
+A path closes the dialog and opens its read-only comparison.
 These actions MUST NOT change branches or contact a remote.
-Expanding one commit reads up to 2,000 paths with `git.commitFiles`.
+The entries of `git.history` carry the full message, and an earlier engine that omits it shows the summary.
+The dialog reads up to 2,000 paths with `git.commitFiles`.
 A merge compares with its first parent.
 A root commit compares with an empty tree.
 A review tab stores only its identity in the workspace and can reopen even if the file no longer exists on disk.

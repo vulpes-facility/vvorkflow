@@ -134,9 +134,9 @@ It checks workspace isolation, versioned saves, draft recovery, terminal continu
   Use the file icon to edit the file.
   In a diff for a modified text file, choose **Select lines**.
   Check individual changes or a complete hunk and select **Stage selected lines** or **Unstage selected lines**.
-  Expand a commit under **Recent Commits** to compare its files with its first parent.
+  Select a commit under **Recent Commits** to see its full message, ID, parents and changed files, and select a file to compare it with the first parent.
   Choose **Graph** to see merges and branch tips.
-  Expand one commit, choose **Set as comparison base**, then expand another commit and select a changed file.
+  Select one commit, choose **Set as comparison base**, then select another commit and a changed file.
   Source Control shows the current branch of the selected worktree.
   Use GitHub Desktop or the Git CLI to create or switch branches.
   Select another worktree to inspect it without switching branches.

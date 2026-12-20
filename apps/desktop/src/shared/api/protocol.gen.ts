@@ -443,9 +443,26 @@ export const protocol = z.object({
   git_commit: z.object({
     author: z.string(),
     commit: z.string(),
+    message: z
+      .union([
+        z
+          .string()
+          .describe(
+            'The full message, with the summary as its first line. An earlier\nengine omits it, and the client then shows the summary.',
+          ),
+        z
+          .null()
+          .describe(
+            'The full message, with the summary as its first line. An earlier\nengine omits it, and the client then shows the summary.',
+          ),
+      ])
+      .describe(
+        'The full message, with the summary as its first line. An earlier\nengine omits it, and the client then shows the summary.',
+      )
+      .optional(),
     parents: z.array(z.string()),
     refs: z.string(),
-    summary: z.string(),
+    summary: z.string().describe('The first line of the message.'),
     time: z.number().int(),
   }),
   git_commit_files: z.object({

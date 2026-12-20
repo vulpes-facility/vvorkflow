@@ -728,6 +728,11 @@ export const SourceControl: Story = {
   ...Files,
   args: { ...Files.args, git: sampleGit() },
 }
+/** The screen test opens the details of a commit. */
+export const SourceControlCommit: Story = {
+  ...SourceControl,
+  globals: { colorScheme: 'light' },
+}
 
 /** The same view in the light theme. */
 export const SearchLight: Story = {
