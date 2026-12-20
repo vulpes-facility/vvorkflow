@@ -78,7 +78,8 @@ fn other_system(shown: &str) -> EngineError {
 
 /// Gives an entry a new path, with an operation that cannot write over an
 /// entry: the link itself for a symbolic link. A change of only the letter
-/// case of a name works. Refuses a new path that is another entry
+/// case of a name works. Another name of the same file, a hard link, is
+/// another entry. Refuses a new path that is another entry
 /// (`conflict`), a folder that moves into itself (`invalidArgument`), a new
 /// path on another file system (`failedPrecondition`), and an entry that is
 /// not there (`notFound`).
@@ -89,7 +90,7 @@ pub(crate) fn rename(
     from: (&Path, &str),
     to: (&Path, &str),
 ) -> Result<(), EngineError> {
-    use rustix::fs::{AtFlags, RenameFlags, renameat, renameat_with, statat};
+    use rustix::fs::{AtFlags, RenameFlags, Stat, fstat, renameat, renameat_with, statat};
     use rustix::io::Errno;
 
     let (from_folder, from_name) = folder_of(dir, from.0, from.1)?;
@@ -105,15 +106,24 @@ pub(crate) fn rename(
         // On a file system that ignores the letter case, the new name of a
         // change of case is the entry itself.
         Err(Errno::EXIST) => {
+            let id = |stat: Stat| (stat.st_dev, stat.st_ino);
             let entry = |folder: &Dir, name: &OsStr| {
-                statat(folder, name, AtFlags::SYMLINK_NOFOLLOW)
-                    .map(|stat| (stat.st_dev, stat.st_ino))
+                statat(folder, name, AtFlags::SYMLINK_NOFOLLOW).map(id)
             };
-            match (entry(&from_folder, from_name), entry(&to_folder, to_name)) {
-                (Ok(old), Ok(new)) if old == new => {
-                    renameat(&from_folder, from_name, &to_folder, to_name)
-                }
-                _ => Err(Errno::EXIST),
+            let itself = matches!(
+                (entry(&from_folder, from_name), entry(&to_folder, to_name)),
+                (Ok(old), Ok(new)) if old == new
+            ) && matches!(
+                (fstat(&from_folder), fstat(&to_folder)),
+                (Ok(old), Ok(new)) if id(old) == id(new)
+            ) && (from_name == to_name
+                || to_folder.entries().is_ok_and(|mut entries| {
+                    entries.all(|entry| entry.is_ok_and(|entry| entry.file_name() != to_name))
+                }));
+            if itself {
+                renameat(&from_folder, from_name, &to_folder, to_name)
+            } else {
+                Err(Errno::EXIST)
             }
         }
         other => other,
@@ -158,6 +168,11 @@ pub(crate) fn rename(
             format!("{} cannot move into itself.", from.1),
         ));
     }
+    // `MoveFileExW` also moves an entry onto another name of the same file,
+    // and removes the old name.
+    if std::fs::symlink_metadata(&new).is_ok() && !new_case(&old, &new) {
+        return Err(conflict(to.1));
+    }
     let wide = |path: &Path| {
         path.as_os_str()
             .encode_wide()
@@ -178,6 +193,32 @@ pub(crate) fn rename(
         }
         _ => io_error(failed, from.1),
     })
+}
+
+/// Whether `new`, which is there, is the entry `old` itself with a change of
+/// the letter case: the same entry in the same folder, and no entry of that
+/// folder has exactly the new name.
+#[cfg(windows)]
+fn new_case(old: &Path, new: &Path) -> bool {
+    let same = |a: &Path, b: &Path| {
+        matches!(
+            (same_file::Handle::from_path(a), same_file::Handle::from_path(b)),
+            (Ok(a), Ok(b)) if a == b
+        )
+    };
+    let (Some(folder), Some(old_name), Some(new_name)) =
+        (new.parent(), old.file_name(), new.file_name())
+    else {
+        return false;
+    };
+    same(old, new)
+        && old
+            .parent()
+            .is_some_and(|old_folder| same(old_folder, folder))
+        && (old_name == new_name
+            || std::fs::read_dir(folder).is_ok_and(|mut entries| {
+                entries.all(|entry| entry.is_ok_and(|entry| entry.file_name() != new_name))
+            }))
 }
 
 /// Whether `new` is in the folder `entry`. The folders compare by their
