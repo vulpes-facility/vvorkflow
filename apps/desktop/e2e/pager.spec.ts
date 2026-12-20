@@ -185,11 +185,19 @@ const escape = (page: Page) => page.keyboard.press('Escape')
 // A shortcut that opens another layer, or that moves the focus out, closes
 // the popover, and acts from its trigger: when the layer closes, the focus is
 // on the trigger again.
-for (const { name, platform, keys, opened, close } of [
+for (const { name, platform, click, keys, opened, close } of [
   {
     name: 'the palette',
     platform: 'macos',
     keys: ['Meta+Shift+P'],
+    opened: (page: Page) => page.getByRole('option', { name: /Show Explorer/ }),
+    close: escape,
+  },
+  {
+    name: 'the palette of F1 over a popover that a click opened',
+    platform: 'macos',
+    click: true,
+    keys: ['F1'],
     opened: (page: Page) => page.getByRole('option', { name: /Show Explorer/ }),
     close: escape,
   },
@@ -238,8 +246,11 @@ for (const { name, platform, keys, opened, close } of [
       includeHidden: true,
     })
     const open = page.locator('[data-slot="popover-content"][data-open]')
-    await trigger.focus()
-    await page.keyboard.press('Enter')
+    if (click) await trigger.click()
+    else {
+      await trigger.focus()
+      await page.keyboard.press('Enter')
+    }
     await expect(open).toHaveCount(1)
     for (const key of keys) await page.keyboard.press(key)
     await expect(opened(page)).toBeVisible()
