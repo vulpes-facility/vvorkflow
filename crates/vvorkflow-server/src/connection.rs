@@ -64,17 +64,20 @@ static NEXT_CLIENT: AtomicU64 = AtomicU64::new(1);
 pub(crate) enum Origin {
     Local,
     Remote(Token),
-    Direct(
-        crate::direct::Permissions,
-        [u8; 32],
-        tokio::sync::watch::Receiver<()>,
-        Option<std::net::SocketAddr>,
-    ),
+    Direct {
+        permissions: crate::direct::Permissions,
+        /// The key of this TLS session, which a peer mail link compares.
+        mail_key: [u8; 32],
+        /// The SHA-256 of the device certificate, the same on each connection.
+        device: [u8; 32],
+        active: tokio::sync::watch::Receiver<()>,
+        address: Option<std::net::SocketAddr>,
+    },
 }
 
 impl Origin {
     async fn revoked(&self) {
-        if let Self::Direct(_, _, active, _) = self {
+        if let Self::Direct { active, .. } = self {
             let _ = active.clone().changed().await;
         } else {
             std::future::pending().await
@@ -289,7 +292,7 @@ where
         .max_message_size(Some(MAX_MESSAGE))
         .max_frame_size(Some(MAX_MESSAGE));
     let mut access = false;
-    let mut workbench = matches!(origin, Origin::Direct(..)) && shared.profile.is_some();
+    let mut workbench = matches!(origin, Origin::Direct { .. }) && shared.profile.is_some();
     let mut mailbox = false;
     let mut peer = None;
     // A remote client shows its token in the handshake, before any message.
@@ -316,14 +319,19 @@ where
             *refusal.status_mut() = StatusCode::UNAUTHORIZED;
             Err(refusal)
         }
-        Origin::Direct(rights, key, _, address)
-            if request.uri().path() == crate::mailbox::peers::PATH && rights.mail() =>
-        {
-            peer = Some((*key, *address));
+        Origin::Direct {
+            permissions,
+            mail_key,
+            address,
+            ..
+        } if request.uri().path() == crate::mailbox::peers::PATH && permissions.mail() => {
+            peer = Some((*mail_key, *address));
             Ok(response)
         }
-        Origin::Direct(rights, ..) if request.uri().path() == "/" && rights.app() => Ok(response),
-        Origin::Direct(..) => {
+        Origin::Direct { permissions, .. } if request.uri().path() == "/" && permissions.app() => {
+            Ok(response)
+        }
+        Origin::Direct { .. } => {
             let mut refusal = ErrorResponse::new(Some("Device access denied.".to_owned()));
             *refusal.status_mut() = StatusCode::FORBIDDEN;
             Err(refusal)
@@ -399,10 +407,10 @@ where
         remote: match &origin {
             Origin::Local => None,
             Origin::Remote(_) => Some([0; 32]),
-            Origin::Direct(_, key, ..) => Some(*key),
+            Origin::Direct { device, .. } => Some(*device),
         },
         permissions: match &origin {
-            Origin::Direct(rights, ..) => Some(rights.clone()),
+            Origin::Direct { permissions, .. } => Some(permissions.clone()),
             _ => None,
         },
         engine: Arc::clone(&shared.engine),
