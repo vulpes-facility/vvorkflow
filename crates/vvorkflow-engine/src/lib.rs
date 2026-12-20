@@ -723,6 +723,11 @@ impl Engine {
                     .map(PathBuf::from)
                     .unwrap_or_else(|| self.projects.canonical.join(".worktrees"));
                 let entries = git::worktrees(&top)?;
+                // Each registered worktree, also one that this open leaves
+                // out or keeps pending, stays out of the requests of the
+                // worktrees around it.
+                let registered: Vec<PathBuf> =
+                    entries.iter().map(|(path, _)| path.clone()).collect();
                 let main = entries.first().map_or(&top, |entry| &entry.0);
                 let common = git::common_dir(&git::git_dir(&top)?, &top)?;
                 let mut repository = Repository {
@@ -795,10 +800,9 @@ impl Engine {
                     }
                 }
                 for root in &mut roots {
-                    root.nested = repository
-                        .worktrees
+                    root.nested = registered
                         .iter()
-                        .filter_map(|tree| Path::new(&tree.path).strip_prefix(&root.path).ok())
+                        .filter_map(|tree| tree.strip_prefix(&root.path).ok())
                         .filter(|path| !path.as_os_str().is_empty())
                         .map(Path::to_owned)
                         .collect();
