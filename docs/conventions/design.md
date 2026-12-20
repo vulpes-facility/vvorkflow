@@ -267,7 +267,8 @@ These rules apply to each kind of tab in each group of the editor area: a file, 
 
 ## Pager
 
-1. The view has three sections: **Rooms**, **Agents**, and **Messages**.\
+1. The view has three sections that fold as a whole: **Rooms**, **Agents**, and **Messages** (item 1 of [Side bar views](#side-bar-views)).\
+   Each header shows the count of its items.\
    **Rooms** stays when there is no room, and says so.
 2. A room row shows the room ID and the count of its members.\
    Selecting the row filters **Agents** and **Messages** by the room, and selecting it again clears the filter.\

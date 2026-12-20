@@ -39,7 +39,7 @@ test('the sections of Source Control fold as a whole, and Graph opens the histor
   await expect(commit).toBeVisible()
 })
 
-test('a section header of Source Control is the same as one of Agents', async ({
+test('a section header of Source Control and of Pager is the same as one of Agents', async ({
   page,
 }) => {
   const header = (name: string | RegExp) =>
@@ -62,6 +62,12 @@ test('a section header of Source Control is the same as one of Agents', async ({
   expect(await header(/^Staged Changes/)).toEqual(agents)
   expect(await header(/^Changes/)).toEqual(agents)
   expect(await header('Recent Commits')).toEqual(agents)
+  await page.goto(
+    '/iframe.html?id=screens-workbench--pager&viewMode=story&globals=a11y.manual:!true',
+  )
+  await page.getByRole('tab', { name: 'Pager' }).click()
+  expect(await header(/^Rooms/)).toEqual(agents)
+  expect(await header(/^Messages/)).toEqual(agents)
 })
 
 test('Source Control separates staged changes and requires a confirmed commit', async ({

@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from 'react'
+import { useEffect, useState } from 'react'
 import { ArrowRight, Bot, Globe, Hash, Inbox, Info, X } from 'lucide-react'
 import {
   Button,
@@ -23,6 +23,7 @@ import type {
   MailSnapshot,
   MailSource,
 } from '../../model/mail'
+import { SideBarSection } from '../side-bar/side-bar-section'
 
 const names = { claude: 'Claude Code', codex: 'Codex', agy: 'Antigravity' }
 const platforms: Record<string, string> = {
@@ -145,7 +146,7 @@ export function MailView({
   )
   return (
     <div className="min-w-0 text-ui">
-      <Section label="Rooms" title="Rooms" count={rooms.length}>
+      <SideBarSection title="Rooms" count={rooms.length}>
         {rooms.length ? (
           <ul>
             {rooms.map(({ id, description, members }) => (
@@ -166,8 +167,8 @@ export function MailView({
         ) : (
           <p className="px-3 text-muted-foreground">No rooms</p>
         )}
-      </Section>
-      <Section label="Registered agents" title="Agents" count={runs.length}>
+      </SideBarSection>
+      <SideBarSection title="Agents" count={runs.length}>
         {runs.length === 0 && (
           <p className="px-3 text-muted-foreground">No agents registered</p>
         )}
@@ -206,8 +207,8 @@ export function MailView({
             </Tooltip>
           )
         })}
-      </Section>
-      <Section label="Messages" title="Messages" count={messages.length}>
+      </SideBarSection>
+      <SideBarSection title="Messages" count={messages.length}>
         {filter && (
           <div className="flex items-center justify-between gap-1 px-3 pb-1">
             <span className="truncate text-xs">{identity(filter)}</span>
@@ -234,33 +235,8 @@ export function MailView({
             {filter ? 'No messages for this agent' : 'No messages yet'}
           </div>
         )}
-      </Section>
+      </SideBarSection>
     </div>
-  )
-}
-
-/** A section of the view, with its title and the count of its items. */
-function Section({
-  label,
-  title,
-  count,
-  children,
-}: {
-  label: string
-  title: string
-  count: number
-  children: ReactNode
-}) {
-  return (
-    <section
-      aria-label={label}
-      className="border-b border-hairline pb-2 last:border-b-0"
-    >
-      <h3 className="flex min-h-8 items-center justify-between gap-2 px-3 font-medium">
-        {title} <span className="text-xs text-muted-foreground">{count}</span>
-      </h3>
-      {children}
-    </section>
   )
 }
 
