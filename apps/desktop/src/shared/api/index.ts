@@ -9,6 +9,7 @@ export {
   currentWindowControls,
   isTauri,
   readTerminalSelection,
+  setWindowTitle,
   type WindowControls,
 } from './window'
 export {
@@ -53,6 +54,7 @@ export {
   readSettings,
   readStatus,
   removeEngine,
+  engineDrafts,
   copyEntry,
   renameEntry,
   resizeSession,

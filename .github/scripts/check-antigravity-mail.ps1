@@ -11,8 +11,9 @@ if ((& $engine --version) -ne "vvorkflow-server $env:VVORKFLOW_UPDATE_VERSION") 
   throw 'The installed engine does not match the update.'
 }
 $previous = Join-Path $env:GITHUB_WORKSPACE 'previous/plugins/vvorkflow-mail'
-$name = 'vvorkflow-mail'
-$source = 'https://github.com/vulpes-facility/vvorkflow/tree/main/plugins/vvorkflow-mail'
+$oldName = 'vvorkflow-mail'
+$name = 'vpager'
+
 $plugins = Join-Path ([Environment]::GetFolderPath('UserProfile')) '.gemini/config/plugins'
 $directory = Join-Path $plugins $name
 if (Test-Path -LiteralPath $directory) { throw 'The plugin folder must be empty.' }
@@ -31,15 +32,17 @@ $env:PATH = "$bin;$env:PATH"
 
 function Get-MailPlugin {
   $entries = & $agy plugin list --json | ConvertFrom-Json
-  $entries | Where-Object { $_.name -eq $name }
+  $entries | Where-Object { ($_.name -eq $name -or $_.name -eq $oldName) -and $_.enabled }
 }
 
 function Confirm-MailPlugin {
+  param([string]$Expected = $name)
+  $directory = Join-Path $plugins $Expected
   $active = @(Get-MailPlugin)
-  if ($active.Count -ne 1 -or $active[0].enabled -ne $true) {
+  if ($active.Count -ne 1 -or $active[0].name -ne $Expected) {
     throw 'Expected one active mail plugin.'
   }
-  $skill = Join-Path $directory 'skills/vvorkflow-mail/SKILL.md'
+  $skill = Join-Path $directory "skills/$Expected/SKILL.md"
   if (-not (Test-Path -LiteralPath $skill -PathType Leaf)) {
     throw 'The mail skill is missing from the installed plugin.'
   }
@@ -51,18 +54,17 @@ function Confirm-MailPlugin {
 
 Set-Location $bin
 if (@(Get-MailPlugin).Count -ne 0) { throw 'Expected a new account.' }
-& $agy plugin install $source
+'yes' | & $engine plugin install agy
 $current = Confirm-MailPlugin
 Write-Output "New installation of $name $current passed."
 
-& $agy plugin uninstall $name
+'yes' | & $engine plugin uninstall agy
 if (@(Get-MailPlugin).Count -ne 0) { throw 'The plugin was not removed.' }
 & $agy plugin install $previous
-$old = Confirm-MailPlugin
+$old = Confirm-MailPlugin $oldName
 if ($old -ne '1.1.1') { throw 'Expected the plugin from 0.11.0.' }
-& $agy plugin uninstall $name
-& $agy plugin install $source
+'yes' | & $engine plugin install agy
 if ((Confirm-MailPlugin) -ne $current -or $old -eq $current) {
-  throw 'Reinstallation did not get the public version.'
+  throw 'Reinstallation did not get the bundled version.'
 }
 Write-Output "Reinstallation from $old to $current passed with one active copy."

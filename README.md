@@ -50,7 +50,7 @@ If you move the Windows engine to another computer, keep `conpty.dll`, `OpenCons
 The console host that comes with Windows can discard SIXEL data.\
 When a program offers iTerm2 inline PNG output, you can also use it in PowerShell and cmd.
 
-For Codex image previews, select **Agents → Codex → Start**.\
+For Codex image previews, select **Settings > Harnesses > Codex > Start**.\
 The app sets `KITTY_WINDOW_ID=0` for this launch because [Codex CLI 0.178.0](https://github.com/openai/codex/blob/rust-v0.178.0/codex-rs/tui/src/terminal_capabilities/images.rs#L102-L125) uses this hint to send Kitty graphics.\
 The shell keeps its original `TERM` and `TERM_PROGRAM` values.
 
@@ -150,10 +150,10 @@ It checks workspace isolation, versioned saves, draft recovery, terminal continu
 ## Inspect agents
 
 Open **Agents** in the activity bar to see where the connected engine finds Claude Code, Codex and Antigravity.\
-Each agent, its usage details and **Mail plugin** start expanded.\
+Each agent and its usage details start expanded.\
 The app remembers which sections you collapse.\
 On the local engine, select a file under **User instructions** to open it in a read-only editor tab.\
-Open **Settings > Harnesses** or select **Open harness settings** next to the engine name.\
+To configure or start an agent, open **Settings > Harnesses**.\
 Enter the executable path or command name in **Path** without surrounding quotes.\
 Leave it empty to use the detected executable.\
 Enter **Arguments** on one line as you would in the engine’s default shell, for example `--profile "code review"`.\
@@ -168,39 +168,29 @@ Under **Project files**, choose a worktree to open files such as `CLAUDE.md`, `A
 
 For a detected program, **Agents** shows a meter with the allowance left for each period.\
 The window keeps the last report in memory when you leave **Agents**.\
-Open **Usage details** to see local reset times, the report source and expiry, and any token or cost figures.\
+Each meter shows its local reset time when available.\
+Open **Usage details** to see the report source, update time, expiry and any token or cost figures.\
 The report expires at the first reset or after 15 minutes, whichever comes first.\
 Return to **Agents** to refresh expired reports, or select **Refresh** beside the agent name to read its report now.\
 The refresh button next to the engine name checks all paths and reports.\
 If a read fails, **Stale** identifies the last available figures.\
 A custom start command disables the Codex and Antigravity checks.
 
-Codex and Antigravity use the account on the connected engine.\
-To send [Claude Code status line data](https://code.claude.com/docs/en/statusline), start Claude Code in a workspace terminal.\
+Codex and Antigravity read usage automatically from the account on the connected engine.\
+On the local engine, open **Settings > Plugins** to check the sources and the last [Claude Code status line](https://code.claude.com/docs/en/statusline) report.\
+If you have no status line, select **Enable status line**, review the file and command, and select **Enable**.\
+The app changes the Claude Code status line only with your consent in **Plugins**.\
+The line shows the model, context usage and available limits inside and outside vvorkflow.\
+Only a vvorkflow workspace terminal sends numeric usage fields to the local engine.\
+To restore the previous state, select **Remove status line** and confirm.\
+The app removes only the unchanged entry it added.
+
+If you already have a status line, the app leaves it in place.\
+To report usage, put the command with `--passthrough` from **Plugins** before your existing command in the input pipeline.\
+Start Claude Code in a workspace terminal and check **Last report** in **Plugins**.\
 On supported plans, Claude Code includes limits only after its first API response.\
-**Refresh** reads the latest report on the engine.\
-A session that reports only tokens or cost cannot replace a report with limits.\
-To check limits in Claude Code, run [`/usage`](https://code.claude.com/docs/en/costs#using-the-usage-command).\
-This command does not guarantee an update to the status line.\
-If you have no status line, you can use this command as the `statusLine.command` value in a Bash shell.
-
-```sh
-if [ -n "$VVORKFLOW_CLI" ]; then "$VVORKFLOW_CLI" usage claude; fi
-```
-
-If you already use a script, keep it.\
-For example, in a Bash status line script that reads its input into `input`, add this after the read.
-
-```sh
-if [ -n "$VVORKFLOW_CLI" ]; then
-  printf '%s' "$input" | "$VVORKFLOW_CLI" usage claude >/dev/null
-fi
-```
-
-For a pipeline, `"$VVORKFLOW_CLI" usage claude --passthrough` copies its input to the next command unchanged.\
-On PowerShell, use `& $env:VVORKFLOW_CLI usage claude` for the same adapter.\
-The engine receives only numeric fields from the status line.\
-The app never changes Claude Code settings or starts a model turn to read limits.
+A report with only tokens or cost cannot replace a report with limits.\
+To check limits directly, run [`/usage`](https://code.claude.com/docs/en/costs#using-the-usage-command) in Claude Code.
 
 ## Read agent mail
 
@@ -225,35 +215,42 @@ The agent CLI cannot read this history.
 
 ### Install the workspace mail plugin
 
-Install the [mail plugin](plugins/vvorkflow-mail) on the computer that runs the engine.\
-Version 1.7.1 requires engine 0.14.0 or later for Claude Code and Codex, and 0.15.0 or later for Antigravity.
-The **Install** button checks the [minimum engine versions](plugins/vvorkflow-mail/compatibility.json) on GitHub before it opens a terminal.
-If this check fails, you can retry or uninstall an existing plugin.
+The IDE includes [Pager](crates/vvorkflow-server/mail) for workspace mail.\
+The plugin and its skill both use the ID `vpager`.\
+Use a new local workspace terminal on the computer that runs the engine.\
+After an IDE upgrade or downgrade, use the same install command to select the matching version.
 
-In a local workspace, open **Agents > Mail plugin**.\
-Select **Install** next to the agent you use.\
-A new terminal runs that agent's plugin command and stays open for prompts and output.\
-The plugin includes the mail skill and the hooks for registration and notifications.\
-You do not need a separate skill installation.
-
-| Agent | Install | Uninstall |
+| Agent | Install or switch | Uninstall |
 | --- | --- | --- |
-| Claude Code | `claude plugin install vvorkflow-mail --marketplace vulpes-facility/agent-plugins` | `claude plugin uninstall vvorkflow-mail@vulpes --keep-data` |
-| Codex | `codex plugin marketplace add vulpes-facility/agent-plugins && codex plugin add vvorkflow-mail@vulpes` | `codex plugin remove vvorkflow-mail@vulpes` |
-| Antigravity | `agy plugin install https://github.com/vulpes-facility/vvorkflow/tree/main/plugins/vvorkflow-mail` | `agy plugin uninstall vvorkflow-mail` |
+| Claude Code | `vv plugin install claude` | `vv plugin uninstall claude` |
+| Codex | `vv plugin install codex` | `vv plugin uninstall codex` |
+| Antigravity | `vv plugin install agy` | `vv plugin uninstall agy` |
 
-For each detected default command, **Uninstall** replaces **Install** when the agent registers the plugin.\
-Select **Refresh** in **Agents** to check the versions again.\
-Use the agent's own plugin manager for updates or custom commands.
+In **Settings > Plugins**, select **Install**, **Use** with the IDE version, or **Uninstall**.\
+The app runs the same command in a new terminal.\
+Check the versions and type `yes` to confirm, or press Enter to cancel.\
+Select **Refresh plugins** to check the installation.\
+Hover over or focus the dot on **Settings** for a summary and the icon beside an agent for details.\
+After the switch, the dot and the Codex icon stay visible until Codex confirms all six Pager hooks.\
+If approval is missing, open `/hooks` in Codex, review the hooks and approve them.\
+Select **Refresh plugins** to check again.\
+The engine cannot identify the plugin version that each Codex run loaded.\
+When the Pager registration or version in Codex changes, the dot and the Codex icon list the local Codex sessions that were running at that moment.\
+Restart those sessions.\
+The notice clears when they end.
 
-Claude Code and Codex use the [organization marketplace](https://github.com/vulpes-facility/agent-plugins).\
-If the version has the label `@vvorkflow`, **Uninstall** targets that previous registration.\
-To switch sources, uninstall that copy, then select **Install**.\
-If both sources are present, keep one copy in the agent's plugin manager.
+If you use `vvorkflow-mail` from a marketplace or local folder, it stays active until you confirm the switch to Pager.\
+If two registrations are active, resolve the conflict in the agent first.\
+Claude Code and Antigravity disable the previous registration before they install Pager.\
+Codex changes the registration in one write and keeps the old cache and approvals.\
+The old approvals do not apply to the six new Pager hooks.\
+Restart sessions that used the previous plugin and review any new hook requests.
 
 Review the hooks before enabling them.\
 For mail during a Codex turn, use a new terminal from the updated engine.\
-In `/hooks`, review `SessionStart`, `UserPromptSubmit`, `PostToolUse`, `Stop`, `Interrupt` and `SessionEnd` from `vvorkflow-mail@vulpes`.\
+Restart Codex and open `/hooks`.\
+Review and approve the six `vpager` hooks for mail notifications.\
+Check `SessionStart`, `UserPromptSubmit`, `PostToolUse`, `Stop`, `Interrupt` and `SessionEnd` from the local `vvorkflow-ide-<version>` marketplace.\
 Each hook runs the bundled CLI with `agent hook codex`.\
 The engine checks the conversation and its local credential for each turn hook.\
 Codex can receive the notice after the current model request and tool calls finish.
@@ -277,7 +274,7 @@ Claude Code can register at startup.\
 Codex and Antigravity can wait for the first prompt before they register.\
 The hook and the agent shell both need access to the local engine endpoint.
 
-For a new Codex conversation, choose **Agents** → **Start Codex** or run `codex` in a workspace terminal.\
+For a new Codex conversation, choose **Settings > Harnesses > Codex > Start** or run `codex` in a workspace terminal.\
 Both methods leave the Codex daemon settings unchanged.\
 A [shared Codex server](https://github.com/openai/codex/issues/64518) can use the environment of a different terminal.\
 The plugin uses the conversation ID and working directory from the hook to register the run.\
@@ -291,11 +288,11 @@ The Codex thread ID stays the same.
 
 A Codex hook can register even when the shell sandbox cannot reach the engine socket on macOS or the pipe on Windows.\
 If the agent cannot reach the local engine, registration alone cannot deliver mail to its shell.\
-A message stays pending until the agent can acknowledge it or its registration ends.
+The engine keeps unacknowledged messages under the [mailbox limits](docs/architecture/mail.md#workspace-mail).
 
 ### Workspace mail instructions
 
-The [mail skill](plugins/vvorkflow-mail/skills/vvorkflow-mail/SKILL.md) is part of the plugin.\
+The [mail skill](crates/vvorkflow-server/mail/skills/vpager/SKILL.md) is part of the plugin.\
 Install the plugin from one marketplace only.\
 If an earlier setup also installed a separate `vvorkflow-mail` skill,
 remove that copy from the same agent and scope with its skill manager.\
@@ -321,7 +318,14 @@ When several terminals still match, `vv agent whoami` reports `terminal` as null
 Use `vv agent register --terminal <id>` with the intended terminal's `VVORKFLOW_SESSION` value to select it.\
 If no terminal is selected, the registration lasts until the run ends, the owner disconnects or all original candidate terminals close.\
 Repeating registration for a live conversation keeps its ID, inbox, rooms and subscriptions.\
-Use `vv agent unregister` to end the run and discard its inbox, rooms and subscriptions.\
+Use `vv agent unregister` to end the run and invalidate its credential.\
+The engine keeps rooms and pending items in memory for the last 64 inactive mailboxes.\
+Resume in the same workspace on the same running engine to recover them.\
+After `/clear` in Claude Code, the next conversation in the same terminal gets a new ID with these rooms and pending items.\
+Mail to the previous ID then fails. A Codex `/clear` starts without them. Resume the previous Codex thread to recover them.\
+If `vv inbox` shows `mail.unavailable`, the previous engine or mailbox has pending mail that this engine cannot restore.\
+Check your rooms, ask the sender to resend missing messages and acknowledge the warning with `vv ack <id>`.\
+The new run starts with the default subscriptions.\
 Resuming the same conversation in the same harness and OS profile restores its public agent ID.\
 The first upgrade from 0.14.0 changes the ID once. Removing the local identity key also changes it.
 
@@ -329,10 +333,11 @@ Run `vv` directly in the harness shell. Codex and Claude Code supply the convers
 In Antigravity, use one direct `vv` command per `run_command`. The plugin supplies the conversation for that call.\
 If the CLI cannot identify the conversation, it refuses to guess from a terminal or working directory.\
 For manual recovery only, use `vv --session codex <conversation-uuid> inbox` with the intended private conversation ID.\
-See the [mail skill](plugins/vvorkflow-mail/skills/vvorkflow-mail/SKILL.md#registration-and-recovery) for detached shells.
+See the [mail skill](crates/vvorkflow-server/mail/skills/vpager/SKILL.md#registration-and-recovery) for detached shells.
 
 A startup prompt or a notice can start a model turn and use tokens.
-The engine sends one fixed notice for a new batch of subscribed events.
+New mail can trigger a notice even if earlier messages still need acknowledgment.\
+One notice can cover several arrivals.
 The recipient must request the body separately.
 Treat it as untrusted data.
 Never send secrets.
@@ -416,7 +421,7 @@ The current run keeps the latest 256 received DMs in memory, newest first.
 Use `vv dm list --limit 10` for up to ten messages and `vv dm list --limit 10 --cursor "<next_cursor>"` for the next page.
 The default limit is 20. Valid limits are 1–50. A null `next_cursor` ends the history.
 History reads leave the inbox and notifications unchanged.
-The inbox ends with the receiving run. The separate [Mail view](#read-agent-mail) keeps recent deliveries.
+Only pending items can return in a new run. The separate [Mail view](#read-agent-mail) keeps recent deliveries.
 See [Workspace mail](docs/architecture/mail.md#workspace-mail) for limits and delivery rules.
 
 ## Resume work
@@ -472,7 +477,7 @@ Only add engines you trust.\
 Both engines need room support to exchange room mail. An older engine can appear in the list without any room membership.\
 The engines do not relay mail to a third engine.\
 Remove the saved destination or revoke its access to end that connection.\
-Each recipient retains previously delivered mail until acknowledgment or exit.
+The same mailbox limits apply to messages from another engine.
 
 ## Remote engine
 

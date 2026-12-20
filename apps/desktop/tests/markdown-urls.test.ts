@@ -7,6 +7,19 @@ import {
   pathInWorktree,
 } from '../src/pages/workbench/model/markdown-urls.ts'
 
+/** Forms that a browser reads in two ways: a link and an image block both. */
+const twoReadings = [
+  'https:picture.png',
+  'HTTP:picture.png',
+  'https:/picture.png',
+  'https:./picture.png',
+  'http:picture.png',
+  'https://user:pass@example.com/a.png',
+  'https://user@example.com/a.png',
+  'https://',
+  '%2F%2Fexample.com/a.png',
+]
+
 describe('classifyImageSource', () => {
   it.each([
     'https://example.com/a.png',
@@ -48,16 +61,7 @@ describe('classifyImageSource', () => {
     })
   })
 
-  it.each([
-    'https:picture.png',
-    'HTTP:picture.png',
-    'https:/picture.png',
-    'https:./picture.png',
-    'http:picture.png',
-    'https://user:pass@example.com/a.png',
-    'https://user@example.com/a.png',
-    'https://',
-  ])('blocks the form with two readings %j', (source) => {
+  it.each(twoReadings)('blocks the form with two readings %j', (source) => {
     expect(classifyImageSource(source).kind).toBe('blocked')
   })
 
@@ -127,13 +131,25 @@ describe('classifyLinkTarget', () => {
     expect(classifyLinkTarget(href)).toEqual({ kind: 'blocked' })
   })
 
+  it.each(twoReadings)('blocks the form with two readings %j', (href) => {
+    expect(classifyLinkTarget(href)).toEqual({ kind: 'blocked' })
+  })
+
+  it.each(['https://a.example/x', 'mailto:a@b.c', './b.md'])(
+    'opens %j',
+    (href) => {
+      expect(classifyLinkTarget(href)).toEqual({ kind: 'open', url: href })
+    },
+  )
+
   it.each([
-    'https://a.example/x',
-    'http://a.example',
-    'mailto:a@b.c',
-    './b.md',
-  ])('opens %j', (href) => {
-    expect(classifyLinkTarget(href)).toEqual({ kind: 'open', url: href })
+    ['http://a.example', 'http://a.example/'],
+    ['//a.example/x', 'https://a.example/x'],
+    ['HTTPS://A.example/A b', 'https://a.example/A%20b'],
+    ['\\\\a.example/x', 'https://a.example/x'],
+  ])('opens the remote link %j at the URL that an image loads', (href, url) => {
+    expect(classifyLinkTarget(href)).toEqual({ kind: 'open', url })
+    expect(classifyImageSource(href)).toMatchObject({ kind: 'remote', url })
   })
 
   it('decodes an anchor', () => {

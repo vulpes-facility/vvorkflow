@@ -31,6 +31,66 @@ export function focusTab(panel: IDockviewPanel) {
   document.addEventListener('keydown', stop, true)
 }
 
+/**
+ * A primary pointer press on a tab gives the keyboard focus to the content of
+ * the tab in the same event, as in VS Code and Windows Terminal: the text input
+ * of a terminal or an editor, or else the content area. The tab does not keep
+ * the focus.
+ *
+ * WebView2 decides whether the IME takes a key from the focus that the page
+ * reported last. While the tab, which is not editable, has the focus, the IME
+ * is off, and a busy page can give such a key to a text input later as a Latin
+ * letter. So the focus goes from one text input to the next in the event of
+ * the press, and the keys after it go through the IME.
+ */
+export function focusContentOnPress(
+  tab: HTMLElement,
+  panel: () => IDockviewPanel | undefined,
+  signal: AbortSignal,
+) {
+  let pressed = false
+  function give() {
+    pressed = false
+    const target = panel()
+    if (!target) return
+    // Dockview activates a pressed tab one frame later. The content must be
+    // visible now.
+    target.api.setActive()
+    focusContent(target)
+  }
+  tab.addEventListener(
+    'pointerdown',
+    (event) => {
+      // Shift makes a floating group, and the close icon closes the tab.
+      pressed =
+        event.button === 0 &&
+        !event.shiftKey &&
+        !(
+          event.target instanceof Element &&
+          event.target.closest('[data-pointer-target]')
+        )
+    },
+    { capture: true, signal },
+  )
+  // The press focuses the tab first.
+  tab.addEventListener(
+    'focus',
+    () => {
+      if (pressed) give()
+    },
+    { signal },
+  )
+  // A tab that already has the focus gets no focus event.
+  tab.addEventListener(
+    'click',
+    () => {
+      if (pressed && document.activeElement === tab) give()
+      pressed = false
+    },
+    { signal },
+  )
+}
+
 /** Hold focus in the panel until its content is ready. During a preview
  * request the button being replaced must not receive focus again. */
 export function focusContent(panel: IDockviewPanel, replacing?: HTMLElement) {

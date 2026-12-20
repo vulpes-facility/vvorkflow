@@ -6,12 +6,10 @@ export function SettingsSearch({
   subject,
   value,
   onChange,
-  tabFocus,
 }: {
   subject: 'settings' | 'hotkeys'
   value: string
   onChange: (value: string) => void
-  tabFocus?: boolean
 }) {
   const search = useRef<HTMLInputElement>(null)
   const label = 'Search ' + subject
@@ -29,7 +27,6 @@ export function SettingsSearch({
         ref={search}
         aria-label={label}
         placeholder={label}
-        data-tab-focus={tabFocus ? '' : undefined}
         className="px-8"
         value={value}
         onChange={(event) => onChange(event.target.value)}

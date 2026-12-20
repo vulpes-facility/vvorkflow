@@ -40,6 +40,8 @@ interface ExplorerTreeProps {
   onExpandedChange: (expanded: ReadonlySet<string>) => void
   /** Opens a file, on a click or on Enter. */
   onOpenFile?: (id: string) => void
+  /** Tells the id of each row that the user selects. */
+  onSelect?: (id: string) => void
   /**
    * The actions of the menu of a row, which shows each one that is there:
    * on a right click, Shift+F10, or the Menu key.
@@ -87,12 +89,18 @@ export function ExplorerTree({
   expanded,
   onExpandedChange,
   onOpenFile,
+  onSelect,
   actions = {},
 }: ExplorerTreeProps) {
   /** The place of the row of the open menu, and the id of that row. */
   // The row of the menu, with its place; a repository row has no place.
   const [menu, setMenu] = useState<{ id: string; place?: RowPlace }>()
   const [selectedId, setSelectedId] = useState<string | undefined>()
+  /** Selects the row that the user chose. */
+  function select(id: string) {
+    setSelectedId(id)
+    onSelect?.(id)
+  }
   const [focusedId, setFocusedId] = useState<string | undefined>()
   const items = useRef(new Map<string, HTMLLIElement>())
   // The item that has the focus, until the focus leaves the tree.
@@ -137,7 +145,7 @@ export function ExplorerTree({
 
   function focus(id: string) {
     setFocusedId(id)
-    setSelectedId(id)
+    select(id)
     items.current.get(id)?.focus()
   }
 
@@ -231,11 +239,11 @@ export function ExplorerTree({
         focus(rows[rows.length - 1].node.id)
         break
       case 'Enter':
-        setSelectedId(node.id)
+        select(node.id)
         activate(node)
         break
       case ' ':
-        setSelectedId(node.id)
+        select(node.id)
         break
       case 'ContextMenu':
       case 'F10': {

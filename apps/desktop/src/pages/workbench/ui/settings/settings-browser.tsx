@@ -5,6 +5,7 @@ import {
   Keyboard,
   ListFilter,
   Palette,
+  Plug,
   Server,
   SquareTerminal,
 } from 'lucide-react'
@@ -29,6 +30,7 @@ const groups = [
     icon: Bot,
     items: ['claude', 'codex', 'agy'],
   },
+  { id: 'plugins', name: 'Plugins', icon: Plug, items: ['mail', 'statusLine'] },
   { id: 'git', name: 'Source Control', icon: GitBranch, items: ['worktrees'] },
   { id: 'engine', name: 'Engine', icon: Server, items: ['access', 'idle'] },
   { id: 'hotkeys', name: 'Hotkeys', icon: Keyboard, items: ['hotkeys'] },
@@ -125,7 +127,6 @@ export function SettingsBrowser({
           </div>
           <SettingsSearch
             subject="settings"
-            tabFocus={!visible.has('theme')}
             value={query}
             onChange={(value) => {
               setQuery(value)
@@ -151,10 +152,17 @@ export function SettingsBrowser({
           </nav>
         </div>
         {/* Keep absolutely positioned hints inside the results scroller.
-            Otherwise they increase the scroll height of the entire tab group. */}
+            Otherwise they increase the scroll height of the entire tab group.
+            The scroller is the content area of the tab: it takes the focus
+            when the tab opens or the user presses it, and the arrow keys
+            scroll it, as in the Welcome tab. */}
         <div
           ref={results}
-          className="@container/content relative min-h-0 min-w-0 overflow-y-auto overscroll-contain px-1 pb-8 @3xl:pt-8"
+          role="region"
+          aria-label="Settings"
+          tabIndex={0}
+          data-tab-focus
+          className="@container/content relative min-h-0 min-w-0 overflow-y-auto overscroll-contain px-1 pb-8 outline-none focus-visible:ring-1 focus-visible:ring-ring focus-visible:ring-inset @3xl:pt-8"
         >
           {problem && (
             <p

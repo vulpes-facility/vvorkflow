@@ -7,6 +7,7 @@ mod engine_file;
 mod engines;
 mod external_entry;
 mod external_terminal;
+mod instance;
 mod links;
 mod media;
 mod media_listener;
@@ -14,7 +15,7 @@ mod menu;
 mod settings;
 mod workbenches;
 use std::sync::Arc;
-use tauri::Window;
+use tauri::{Webview, Window};
 use workbenches::{Workbench, Workbenches};
 
 use std::path::{Path, PathBuf};
@@ -117,7 +118,7 @@ async fn request(
     }
     let refresh = matches!(request, Request::Hello(_) | Request::CreateSession(_));
     let result = if let Some(id) = current {
-        drafts::Drafts::new(views.settings.with_file_name("peer-workspaces"), id)
+        drafts_of(&views, id)
             .request(request, |r| router.request(r))
             .await?
     } else {
@@ -156,19 +157,22 @@ fn ack(window: Window, views: State<'_, Workbenches>, bytes: u64) {
 }
 
 /// The folders to open at start: each argument of the command line, as an
-/// absolute path, for example `vvorkflow-desktop ~/workspaces/app`.
+/// absolute path, for example `vvorkflow-desktop ~/workspaces/app`. Another
+/// window opens the folders that a later start of the app handed to it, or
+/// none.
 #[tauri::command]
 fn startup_folders(
     window: Window,
     folders: State<'_, StartupFolders>,
     views: State<'_, Workbenches>,
 ) -> Option<Vec<String>> {
-    (window.label() == MAIN_WEBVIEW).then(|| {
-        if views.current(window.label()).is_none() {
-            folders.0.clone()
-        } else {
-            Vec::new()
-        }
+    if window.label() != MAIN_WEBVIEW {
+        return views.startup(window.label());
+    }
+    Some(if views.current(window.label()).is_none() {
+        folders.0.clone()
+    } else {
+        Vec::new()
     })
 }
 
@@ -290,8 +294,25 @@ async fn add_engine(
     Ok(added)
 }
 
-/// Removes a remote engine that the app does not use. See
-/// [`Engines::remove`].
+/// The local backups of the workspaces of a remote engine.
+pub(crate) fn drafts_of(views: &Workbenches, id: String) -> drafts::Drafts {
+    drafts::Drafts::new(views.settings.with_file_name("peer-workspaces"), id)
+}
+
+/// The unsaved drafts that removing an engine deletes, for the question
+/// before it. Deletes nothing.
+#[tauri::command]
+async fn engine_drafts(views: State<'_, Workbenches>, id: String) -> Result<usize, EngineError> {
+    let drafts = drafts_of(&views, id);
+    tauri::async_runtime::spawn_blocking(move || drafts.count())
+        .await
+        .map_err(|e| browser_error(e.to_string()))?
+        .map_err(browser_error)
+}
+
+/// Removes a remote engine that the app does not use, with its local
+/// backups and approved worktrees. See [`Engines::remove`] and
+/// [`drafts::Drafts::forget`].
 #[tauri::command]
 async fn remove_engine(
     app: AppHandle,
@@ -299,26 +320,35 @@ async fn remove_engine(
     id: String,
 ) -> Result<(), EngineError> {
     let _change = engines.change.lock().await;
-    if app.state::<Workbenches>().in_use(&id) {
+    let views = app.state::<Workbenches>();
+    if views.in_use(&id) {
         return Err(browser_error(
             "Switch the windows that use this engine to another engine first.".into(),
         ));
     }
-    if let Some(peer) = id.strip_prefix(engines::PEER) {
-        access::control(
-            &app,
-            vvorkflow_server::access::Action::Forget {
-                id: peer.to_owned(),
-            },
-        )
+    drafts_of(&views, id.clone())
+        .forget(|| async {
+            app.state::<SettingsFile>()
+                .forget_engine(&id)
+                .map_err(|e| e.message)?;
+            if let Some(peer) = id.strip_prefix(engines::PEER) {
+                access::control(
+                    &app,
+                    vvorkflow_server::access::Action::Forget {
+                        id: peer.to_owned(),
+                    },
+                )
+                .await
+                .map(drop)
+            } else {
+                if engines.list().current.as_deref() == Some(&id) {
+                    engines.select(None).map_err(|e| e.message)?;
+                }
+                engines.remove(&id).map_err(|e| e.message)
+            }
+        })
         .await
         .map_err(browser_error)?;
-    } else {
-        if engines.list().current.as_deref() == Some(&id) {
-            engines.select(None)?;
-        }
-        engines.remove(&id)?;
-    }
     access::changed(&app);
     sync_mail(app).await;
     Ok(())
@@ -402,12 +432,22 @@ fn address_error(message: String) -> EngineError {
 #[tauri::command]
 async fn browser_open(
     window: Window,
+    webview: Webview,
     id: String,
     address: String,
     bounds: browser::Bounds,
 ) -> Result<(), EngineError> {
-    browser::page_url(&address).map_err(address_error)?;
-    browser::open(&window, &id, &address, bounds).map_err(browser_error)
+    let app = web_ui(&webview)?;
+    browser::page_url(&address, &app).map_err(address_error)?;
+    browser::open(&window, &id, &address, &app, bounds).map_err(browser_error)
+}
+
+/// The address of the web UI that calls a command, which the pages of the
+/// browser panel do not open.
+fn web_ui(webview: &Webview) -> Result<tauri::Url, EngineError> {
+    webview
+        .url()
+        .map_err(|error| browser_error(error.to_string()))
 }
 
 /// Places the page of a browser tab over its area, and shows or hides it.
@@ -427,10 +467,11 @@ async fn browser_place(
 #[tauri::command]
 async fn browser_navigate(
     window: Window,
+    webview: Webview,
     id: String,
     address: String,
 ) -> Result<String, EngineError> {
-    let url = browser::page_url(&address).map_err(address_error)?;
+    let url = browser::page_url(&address, &web_ui(&webview)?).map_err(address_error)?;
     let page = browser::page(&window, &id).map_err(browser_error)?;
     page.navigate(url.clone())
         .map_err(|error| browser_error(error.to_string()))?;
@@ -636,6 +677,8 @@ pub fn run() {
             list_engines,
             device_certificate,
             agent_home::agent_home,
+            agent_home::pager_hooks,
+            agent_home::claude_status_line,
             agent_home::check_mail_plugin,
             agent_home::read_agent_instruction,
             access::local_access,
@@ -643,6 +686,7 @@ pub fn run() {
             access::pairing_decision,
             add_engine,
             authorize_engine,
+            engine_drafts,
             remove_engine,
             use_engine,
             read_settings,
@@ -657,7 +701,7 @@ pub fn run() {
         ])
         // The images, videos, and sounds of the worktrees, off the thread of
         // the web UI (`docs/architecture.md`, "Files", "Ranges").
-        .register_asynchronous_uri_scheme_protocol("vvfile", |context, request, responder| {
+        .register_asynchronous_uri_scheme_protocol(media::SCHEME, |context, request, responder| {
             // Only the web UI reads the files of the worktrees; a page of the
             // browser panel is another webview of the same app.
             if !context
@@ -678,6 +722,22 @@ pub fn run() {
             });
         })
         .setup(|app| {
+            let config = app.path().app_config_dir()?;
+            // One app process for each settings folder: a later start opens
+            // its window here, and stops before it changes anything.
+            let folders = app.state::<StartupFolders>().0.clone();
+            match instance::endpoint(&config).and_then(|endpoint| {
+                tauri::async_runtime::block_on(instance::start(&endpoint, &folders))
+            }) {
+                Ok(instance::Start::Handed) => std::process::exit(0),
+                Ok(instance::Start::First(first)) => {
+                    let handle = app.handle().clone();
+                    tauri::async_runtime::spawn(
+                        first.serve(move |folders| workbenches::open_handed(&handle, folders)),
+                    );
+                }
+                Err(error) => eprintln!("Each start of the app runs alone: {error}"),
+            }
             // The engines of the connection manager, in the config folder of
             // the app, pick the engine before the first request.
             // The updater needs the public key of the updates, which only
@@ -695,7 +755,6 @@ pub fn run() {
             {
                 engine_file::clean(&folder);
             }
-            let config = app.path().app_config_dir()?;
             app.manage(SettingsFile::load(config.join("settings.json")));
             let engines = Engines::load(config.join("engines.json"), Box::new(SystemSecrets));
             app.manage(engine_client(None, config.join("settings.json")));
@@ -708,7 +767,8 @@ pub fn run() {
                         .build(),
                 )?;
             }
-            workbenches::open(app.handle(), true).map_err(|e| std::io::Error::other(e.message))?;
+            workbenches::open(app.handle(), true, None)
+                .map_err(|e| std::io::Error::other(e.message))?;
             Ok(())
         })
         .run(tauri::generate_context!())

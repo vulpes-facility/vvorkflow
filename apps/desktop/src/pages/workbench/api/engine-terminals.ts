@@ -1,6 +1,7 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { TerminalStart } from '../model/harnesses'
+import { showsIn } from '../model/terminal-owner'
 import { parseTabs, terminalsOf } from '../model/workspace-tabs'
 import {
   createSession,
@@ -16,19 +17,29 @@ import {
 } from '@/shared/api'
 import { openEngineStream, sessionHub as hub } from './engine-stream'
 
-/** The worktree where a new terminal starts, or none for the projects root. */
-export type TerminalFolder = () => string | undefined
+/**
+ * The worktree where a new terminal starts: the worktree `viewed` that the
+ * user views, or another one of the current workspace, or none for the
+ * projects root in a window with no workspace. Rejects when no project of the
+ * workspace opened.
+ */
+export type TerminalFolder = (viewed?: string) => Promise<string | undefined>
+
+/**
+ * Holds the workspace that the window shows now. The returned function tells
+ * whether the window still shows it, with no change of the workspace since.
+ */
+export type WorkspaceHold = () => () => boolean
 
 /** The current workspace, for its terminals. */
 export interface TerminalWorkspace {
   key: string
-  /** The absolute paths of its projects. */
-  projects: string[]
   /** The state of its tabs that the engine kept. */
   state?: unknown
   /**
    * The keys of the workspaces that it continues, as a workspace of one
-   * project that got a workspace file: their sessions belong to it too.
+   * project that got a workspace file: the window owns them too, so their
+   * sessions show in it.
    */
   from?: string[]
 }
@@ -52,15 +63,6 @@ async function profileOf(
   if (named) return named
   const app = (await readSettings()).terminalProfile
   return terminalProfileFromSettings(...layers, app)
-}
-
-/** Whether `folder` is `project`, or in it. */
-function inside(folder: string, project: string): boolean {
-  return (
-    folder === project ||
-    folder.startsWith(project.endsWith('/') ? project : `${project}/`) ||
-    folder.startsWith(project.endsWith('\\') ? project : `${project}\\`)
-  )
 }
 
 // Replay only the events that arrived after the request started. A slow
@@ -87,7 +89,9 @@ export function useSessionList() {
         if (info) live.set(id, info)
         else live.delete(id)
       }
-      setSessions([...live.values()])
+      const next = [...live.values()]
+      setSessions(next)
+      return next
     } finally {
       if (loading.current === changes) loading.current = undefined
     }
@@ -102,10 +106,10 @@ export function useSessionList() {
 
 /**
  * The terminal sessions of the engine for the current workspace
- * (`docs/architecture.md`, "Workspaces", "Terminals of a workspace"): the
- * sessions with its key, those whose tabs its state keeps, and those with no
- * key whose folder is in one of its projects. The engine lists them again
- * each time the workspace changes.
+ * (`docs/architecture/workspaces.md`, "Terminals of a workspace"): the
+ * sessions whose key the window owns, the sessions with no key that its
+ * saved tabs name, and those that the user showed in it. The engine lists
+ * them again each time the workspace changes.
  *
  * @returns The sessions of the workspace; the sessions of no workspace, for
  *   the Welcome tab; the action that shows one of them in the workspace; the
@@ -119,6 +123,7 @@ export function useEngineTerminals(
   workspace: TerminalWorkspace | undefined,
   layerProfiles: LayerProfiles,
   { sessions, change }: ReturnType<typeof useSessionList>,
+  hold: WorkspaceHold,
 ) {
   const [problem, setProblem] = useState<string>()
   const [requestedTerminal, requestTerminal] = useState<string>()
@@ -136,18 +141,14 @@ export function useEngineTerminals(
     enabled: available,
   }).data
   const { terminals, otherTerminals } = useMemo(() => {
-    const adoptedIds = adopted.key === key ? adopted.ids : new Set<string>()
-    const named = new Set(terminalsOf(workspace?.state))
-    const projects = workspace?.projects ?? []
-    const from = workspace?.from ?? []
     const detached = new Set(parseTabs(workspace?.state)?.detached)
-    const belongs = (info: SessionInfo) =>
-      adoptedIds.has(info.id) ||
-      (!detached.has(info.id) &&
-        (named.has(info.id) ||
-          (info.workspace
-            ? info.workspace === key || from.includes(info.workspace)
-            : projects.some((project) => inside(info.folder, project)))))
+    const owner = {
+      keys: new Set(key ? [key, ...(workspace?.from ?? [])] : []),
+      named: new Set(terminalsOf(workspace?.state)),
+      detached,
+      shown: adopted.key === key ? adopted.ids : new Set<string>(),
+    }
+    const belongs = (info: SessionInfo) => showsIn(info, owner)
     return {
       terminals: sessions.filter(belongs).map((info) => hub.session(info)),
       otherTerminals: sessions
@@ -169,18 +170,28 @@ export function useEngineTerminals(
   )
   const cache = useQueryClient()
   const newTerminalWith = useCallback(
-    async (start?: TerminalStart) => {
+    async (start?: TerminalStart, viewed?: string) => {
+      // A terminal starts in the workspace that the window shows when the
+      // user asks for it, and only while the window still shows it.
+      const still = hold()
       try {
         // A project setting cannot choose the shell that receives a command.
         // Plugin management stays outside the worktree. Harnesses run in it.
         const run = typeof start === 'object' ? start : undefined
         const install = run && !run.inWorkspace
-        const cwd = install ? undefined : folder()
+        const cwd = install ? undefined : await folder(viewed)
         const profile =
           typeof start === 'object'
             ? undefined
             : await profileOf(start, layerProfiles(cwd))
+        if (!still()) return
         const info = await createSession(80, 24, cwd, profile, key)
+        if (!still()) {
+          // The terminal never showed: it does not stay in the workspace
+          // that the window left.
+          await killSession(info.id).catch(() => {})
+          return
+        }
         change(info.id, info)
         requestTerminal(info.id)
         setProblem(undefined)
@@ -197,9 +208,12 @@ export function useEngineTerminals(
         setProblem(String(error))
       }
     },
-    [folder, key, adopt, layerProfiles, change, cache],
+    [folder, key, adopt, layerProfiles, change, cache, hold],
   )
-  const newTerminal = useCallback(() => newTerminalWith(), [newTerminalWith])
+  const newTerminal = useCallback(
+    (viewed?: string) => newTerminalWith(undefined, viewed),
+    [newTerminalWith],
+  )
   const killTerminal = useCallback(
     async (session: string) => {
       await killSession(session)

@@ -13,6 +13,9 @@
 3. On Linux and macOS, the engine makes the folder with mode 0700.\
    It refuses a folder that is a symbolic link, that another user owns, or that other users can open.\
    It also refuses a folder above it that a user other than this user and root owns, or that other users can write without the sticky bit.\
+   If a folder fails these checks, use a new private folder under a safe parent.\
+   For example, run `mkdir -m 700 "$HOME/.vvorkflow-run" && export XDG_RUNTIME_DIR="$HOME/.vvorkflow-run"` and start the app and its engine from that shell.\
+   Keep the same runtime directory for all processes of this instance.\
    Each operation on the endpoint does these checks again on the canonical path, from `/` down, and does not follow a link.\
    A folder that passes cannot change under the next one, because no other user can rename an entry in it.\
    So no other user can replace the folder or lead an operation to another folder.

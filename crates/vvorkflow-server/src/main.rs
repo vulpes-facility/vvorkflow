@@ -37,6 +37,9 @@ fn run() -> Result<(), String> {
         println!("vvorkflow-server {}", vvorkflow_server::ENGINE_VERSION);
         return Ok(());
     }
+    if command.as_deref() == Some(std::ffi::OsStr::new("plugin")) {
+        return vvorkflow_server::agent_tools::mail_plugin(args.collect());
+    }
     if command.as_deref() == Some(std::ffi::OsStr::new("usage")) {
         return tokio::runtime::Builder::new_current_thread()
             .enable_all()

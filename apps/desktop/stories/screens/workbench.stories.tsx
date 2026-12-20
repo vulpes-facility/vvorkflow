@@ -24,6 +24,7 @@ import {
   defaultTerminalProfile,
   externalTerminals,
   lateSizeTerminal,
+  longTitleTerminal,
   openInTerminal,
   startProfile,
   terminalProfiles,
@@ -38,9 +39,14 @@ import {
   windowContext,
   windowControls,
 } from '../../fixtures/workbench'
-import { SampleWorkbench } from '../../fixtures/sample-workbench'
+import {
+  SampleWorkbench,
+  type SampleWorkbenchProps,
+} from '../../fixtures/sample-workbench'
 import {
   endTerminal,
+  longTabs,
+  manyTabs,
   otherTerminals,
   recentWorkspaces,
   removeProject,
@@ -221,10 +227,22 @@ export const EnginesLight: Story = {
   globals: { colorScheme: 'light' },
 }
 
-/** The screen tests open each dialog from Engine settings. */
-export const EnginesRemove: Story = { ...Engines }
-export const EnginesRemoveLight: Story = { ...EnginesLight }
-export const EnginesRemoveReflow320: Story = { ...Engines }
+/** The screen tests open each dialog from Engine settings. The engine to
+ * remove has unsaved drafts in the local backups. */
+const withDrafts = () =>
+  sampleEngines(sampleEngineList, true, undefined, { 1: 2 })
+export const EnginesRemove: Story = {
+  ...Engines,
+  args: { engines: withDrafts() },
+}
+export const EnginesRemoveLight: Story = {
+  ...EnginesLight,
+  args: { engines: withDrafts() },
+}
+export const EnginesRemoveReflow320: Story = {
+  ...Engines,
+  args: { engines: withDrafts() },
+}
 
 export const EnginesPermissions: Story = {
   ...Engines,
@@ -379,6 +397,25 @@ export const Files: Story = {
 export const Search: Story = { ...Files }
 
 export const QuickOpen: Story = { ...Files }
+function sampleStatusLine(custom = false) {
+  let managed = false
+  return async (enabled?: boolean) => {
+    if (enabled !== undefined) managed = enabled
+    return {
+      path: '~/.claude/settings.json',
+      command:
+        "'/Applications/vvorkflow.app/Contents/MacOS/vvorkflow-server' usage claude",
+      passthrough:
+        "'/Applications/vvorkflow.app/Contents/MacOS/vvorkflow-server' usage claude --passthrough",
+      state: custom
+        ? ('custom' as const)
+        : managed
+          ? ('managed' as const)
+          : ('off' as const),
+    }
+  }
+}
+
 export const Agents: Story = {
   ...Files,
   args: {
@@ -412,6 +449,8 @@ export const Agents: Story = {
     })),
     workspace: { key: '/code/vvorkflow', save: fn() },
     agentHome: {
+      pagerHooks: async () => 'approved',
+      statusLine: sampleStatusLine(),
       checkInstall: async () => {},
       list: async () => ({
         files: ['~/.claude/CLAUDE.md', '~/.codex/AGENTS.md'],
@@ -420,6 +459,8 @@ export const Agents: Story = {
             command: 'claude',
             installed: false,
             version: null,
+            reference: '1.8.1',
+            bundled: false,
             legacy: false,
             conflict: false,
           },
@@ -427,6 +468,8 @@ export const Agents: Story = {
             command: 'codex',
             installed: true,
             version: '1.2.1',
+            reference: '1.8.1',
+            bundled: false,
             legacy: false,
             conflict: false,
           },
@@ -434,6 +477,8 @@ export const Agents: Story = {
             command: 'agy',
             installed: true,
             version: '1.1.3',
+            reference: '1.8.1',
+            bundled: false,
             legacy: false,
             conflict: false,
           },
@@ -456,6 +501,9 @@ export const AgentsLight: Story = {
   ...Agents,
   globals: { colorScheme: 'light' },
 }
+export const SettingsPlugins: Story = { ...Agents }
+export const SettingsPluginsLight: Story = { ...AgentsLight }
+export const SettingsPluginsReflow320: Story = { ...AgentsLight }
 export const SettingsHarnesses: Story = { ...Agents }
 export const SettingsHarnessesLight: Story = { ...AgentsLight }
 export const SettingsHarnessesReflow320: Story = { ...AgentsLight }
@@ -470,11 +518,23 @@ export const AgentsUsage: Story = {
     ],
   },
 }
+export const AgentsCustomLine: Story = {
+  ...Agents,
+  args: {
+    ...Agents.args,
+    agentHome: {
+      ...Agents.args!.agentHome!,
+      statusLine: sampleStatusLine(true),
+    },
+  },
+}
 export const AgentsPlugins: Story = {
   ...AgentsUsage,
   args: {
     ...AgentsUsage.args,
     agentHome: {
+      pagerHooks: async () => 'approved',
+      statusLine: sampleStatusLine(),
       checkInstall: async () => {},
       list: async () => ({
         files: [],
@@ -483,15 +543,19 @@ export const AgentsPlugins: Story = {
             command: 'claude',
             installed: true,
             version: '1.1.0',
+            reference: '1.8.1',
+            bundled: false,
             legacy: true,
             conflict: false,
           },
           {
             command: 'codex',
-            installed: !!window.terminalInput?.some((line) =>
-              line.startsWith('codex plugin marketplace add '),
+            installed: !!window.terminalInput?.some(
+              (line) => line === 'vv plugin install codex',
             ),
             version: null,
+            reference: '1.8.1',
+            bundled: false,
             legacy: false,
             conflict: false,
           },
@@ -499,12 +563,106 @@ export const AgentsPlugins: Story = {
             command: 'agy',
             installed: false,
             version: null,
+            reference: '1.8.1',
+            bundled: false,
             legacy: false,
             conflict: false,
           },
         ],
       }),
       read: async () => '',
+    },
+  },
+}
+export const AgentsPager: Story = {
+  ...Agents,
+  args: {
+    ...Agents.args,
+    mail: {
+      ...sampleMail(),
+      read: async () => ({
+        machine: 'MacBook-Pro',
+        runs: [],
+        rooms: [],
+        messages: [],
+      }),
+    },
+    agentHome: {
+      ...Agents.args!.agentHome!,
+      pagerHooks: async () =>
+        document.documentElement.hasAttribute('data-approved')
+          ? 'approved'
+          : 'unapproved',
+      list: async () => ({
+        files: [],
+        plugins: [
+          {
+            command: 'codex',
+            installed: true,
+            bundled: true,
+            legacy: false,
+            conflict: false,
+            version: '1.8.1',
+            reference: '1.8.1',
+          },
+          {
+            command: 'claude',
+            installed: false,
+            bundled: false,
+            legacy: false,
+            conflict: false,
+            version: null,
+            reference: '1.8.1',
+          },
+        ],
+      }),
+    },
+  },
+}
+/** Each window reads Pager and the Codex runs from its attributes, so that a test can change them. */
+export const AgentsPagerRestart: Story = {
+  ...AgentsPager,
+  args: {
+    ...AgentsPager.args,
+    mail: {
+      ...sampleMail(),
+      read: async () => ({
+        machine: 'MacBook-Pro',
+        runs: (document.documentElement.dataset.runs ?? '')
+          .split(' ')
+          .filter(Boolean)
+          .map((id) => ({
+            id,
+            agent: 'codex' as const,
+            workspace: 'vvorkflow',
+            remote: null,
+          })),
+        rooms: [],
+        messages: [],
+      }),
+      // Like the engine, report each change of the runs to every window.
+      subscribe(changed) {
+        window.addEventListener('example-runs', changed)
+        return () => window.removeEventListener('example-runs', changed)
+      },
+    },
+    agentHome: {
+      ...AgentsPager.args!.agentHome!,
+      pagerHooks: async () => 'approved',
+      list: async () => ({
+        files: [],
+        plugins: [
+          {
+            command: 'codex',
+            installed: true,
+            bundled: true,
+            legacy: false,
+            conflict: false,
+            version: document.documentElement.dataset.pager ?? '1.8.1',
+            reference: '1.8.1',
+          },
+        ],
+      }),
     },
   },
 }
@@ -516,7 +674,7 @@ export const AgentsIncompatible: Story = {
       ...AgentsPlugins.args!.agentHome!,
       checkInstall: async () => {
         throw new Error(
-          'Mail plugin 1.7.1 requires engine 0.15.0 or later. Update vvorkflow (current engine 0.14.0).',
+          'Pager 1.7.1 requires engine 0.15.0 or later. Update vvorkflow (current engine 0.14.0).',
         )
       },
     },
@@ -749,3 +907,73 @@ export const Workspaces: Story = {
     )
   },
 }
+
+/** The workbench with the tabs of a sample workspace, its files and its pages. */
+function TabsWorkbench({
+  tabs,
+  ...args
+}: SampleWorkbenchProps & { tabs: () => WorkspaceTabs }) {
+  const [files] = useState(() => sampleFiles())
+  const [browser] = useState(() => sampleBrowser())
+  const [workspace] = useState(() => ({
+    key: '~/code/vvorkflow.terminal-tabs',
+    state: tabs(),
+    save: () => {},
+  }))
+  return (
+    <SampleWorkbench
+      {...args}
+      files={files}
+      changes={files.changes}
+      browser={browser}
+      workspace={workspace}
+    />
+  )
+}
+
+/**
+ * Tabs with long titles: each tab ends at `--vv-tab-max-w` with an ellipsis,
+ * and a file tab keeps its suffix. The screen capture shows the tooltip of a
+ * review, with its whole title and its path.
+ */
+export const LongTabNames: Story = {
+  args: {
+    repositories: fileRepositories,
+    expandedPaths,
+    terminals: [longTitleTerminal],
+    onOpenSettings: undefined,
+  },
+  render: (args) => <TabsWorkbench {...args} tabs={longTabs} />,
+}
+
+/** The same long tabs in the light theme. */
+export const LongTabNamesLight: Story = {
+  ...LongTabNames,
+  globals: { colorScheme: 'light' },
+}
+
+/** The same long tabs at 320 px, where one tab never passes its group. */
+export const LongTabNamesReflow320: Story = { ...LongTabNames }
+
+/**
+ * More tabs than a row shows, in two groups: the row scrolls, and the active
+ * tab shows.
+ */
+export const ManyTabs: Story = {
+  args: {
+    repositories: fileRepositories,
+    expandedPaths,
+    terminals,
+    onOpenSettings: undefined,
+  },
+  render: (args) => <TabsWorkbench {...args} tabs={manyTabs} />,
+}
+
+/** The same tabs in the light theme. */
+export const ManyTabsLight: Story = {
+  ...ManyTabs,
+  globals: { colorScheme: 'light' },
+}
+
+/** The same tabs at 320 px. */
+export const ManyTabsReflow320: Story = { ...ManyTabs }

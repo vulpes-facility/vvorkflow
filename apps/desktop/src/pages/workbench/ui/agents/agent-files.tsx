@@ -1,3 +1,4 @@
+import { InstructionAgent } from './instruction-agent'
 import { displayPath } from '../../model/display-path'
 import { useContext, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
@@ -139,6 +140,7 @@ function Folder({
               className="size-icon-sm shrink-0 text-muted-foreground"
             />
             {path}
+            <InstructionAgent path={path} />
           </button>
         )
       })}

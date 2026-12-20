@@ -39,6 +39,7 @@ The desktop app has its design tokens, its window shell, the Welcome tab, the te
 - `apps/desktop/src-tauri/gen/android/` - The Android Gradle project, activity and network permission request.
 - `apps/desktop/e2e-app/android.test.ts` - The debug WebView check with a disposable PC engine.
 - `apps/desktop/src-tauri/src/workbenches.rs` - Native workspace windows, routers and workspace claims.
+- `apps/desktop/src-tauri/src/instance.rs` - One app process for each settings folder, which opens the window of a later start.
 - `apps/desktop/src-tauri/src/drafts.rs` - Local backups of remote workspaces by device and workspace key.
 - `apps/desktop/scripts/build-server.mjs` - Builds the engine process `vvorkflow-server` before `tauri dev` and `tauri build`, and copies it as the sidecar of the bundle.
 - `apps/desktop/src/app/styles/tokens.css` - The design tokens, the only source of design values, for the light and the dark theme.
@@ -52,7 +53,8 @@ The desktop app has its design tokens, its window shell, the Welcome tab, the te
 - `apps/desktop/src/shared/api/worktrees.ts` - The watches of the worktrees on the connection of the app core, which watch each worktree before its first read and again after the connection ends.
 - `apps/desktop/src/shared/api/stream.ts` - The route of each message of the stream to the terminal sessions or to the watches of the worktrees.
 - `crates/vvorkflow-protocol/` - The protocol of the engine, as serde types, and its JSON Schema in `schema/`, the source of the TypeScript client.
-- `plugins/vvorkflow-mail/skills/vvorkflow-mail/SKILL.md` - The shared plugin instructions for workspace mail in Claude Code, Codex and Antigravity.
+- `crates/vvorkflow-server/mail/skills/vpager/SKILL.md` - The Pager instructions for workspace mail in Claude Code, Codex and Antigravity.
+- `crates/vvorkflow-server/src/agent_tools/bundle.rs` - The local installer of the mail plugin that ships with the IDE.
 - `crates/vvorkflow-server/src/agent_tools/plugin.rs` - The read-only inventory of mail plugin registrations and versions on this computer.
 - `crates/vvorkflow-server/` - The engine process, the app client and the primary engine that routes terminal requests to the earlier engines on the same computer.
 - `crates/vvorkflow-server/src/direct/access/primary.rs` - The local handover of the desktop listener and the recovery of the previous owner if the handover fails.

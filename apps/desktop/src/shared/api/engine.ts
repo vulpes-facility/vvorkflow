@@ -357,12 +357,19 @@ export function addEngine(
 }
 
 /**
- * Removes a remote engine and its token.
+ * Removes a remote engine with its token, its local workspace backups and its
+ * approved worktrees. The backups go first, so a failure keeps the engine.
  *
- * @throws {EngineRequestError} `failedPrecondition` for the engine in use.
+ * @throws {EngineRequestError} `failedPrecondition` for the engine in use, or
+ * for backups that stay.
  */
 export async function removeEngine(id: string): Promise<void> {
   await command('remove_engine', { id }, z.null())
+}
+
+/** The unsaved drafts that removing a remote engine deletes. Deletes nothing. */
+export async function engineDrafts(id: string): Promise<number> {
+  return command('engine_drafts', { id }, z.number().int().nonnegative())
 }
 
 /**
@@ -648,9 +655,24 @@ export async function startupFolders(): Promise<string[] | null> {
   return parsed.data
 }
 
-/** A duplicate request focuses the existing workspace window. */
-export function claimWorkspace(key: string | null): Promise<boolean> {
-  return command('claim_workspace', { key }, z.boolean())
+/**
+ * Gives this window the workspace `key`, or none, and the workspaces of
+ * `continues` that no other window owns (`docs/architecture/workspaces.md`,
+ * "Terminals of a workspace").
+ *
+ * @returns The keys of `continues` that the window owns now, or `undefined`
+ *   when another window owns `key`: that window gets the focus.
+ */
+export async function claimWorkspace(
+  key: string | null,
+  continues: readonly string[],
+): Promise<string[] | undefined> {
+  const kept = await command(
+    'claim_workspace',
+    { key, continues },
+    z.array(z.string()).nullable(),
+  )
+  return kept ?? undefined
 }
 
 /** A binary frame of a terminal session (docs/architecture.md, "Attach, output, and input"). */

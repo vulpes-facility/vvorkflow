@@ -1,3 +1,8 @@
+import type { Home, PluginNotices } from '../../model/plugin-notices'
+import type { UsageSource } from '../../model/agent-usage'
+import type { TerminalStart } from '../../model/harnesses'
+import { PluginSettings } from './plugin-settings'
+import { StatusLine } from './status-line'
 import { displayPath } from '../../model/display-path'
 import { SettingsSwitch } from './settings-switch'
 import { Check } from 'lucide-react'
@@ -91,6 +96,10 @@ export function SettingsView({
   source,
   request,
   harnesses,
+  home,
+  notices,
+  usage,
+  startTerminal,
   engines,
   engineVersion,
   profiles = [],
@@ -102,6 +111,10 @@ export function SettingsView({
   source: SettingsSource
   request?: SettingsRequest
   harnesses?: HarnessSource
+  home?: Home
+  notices?: PluginNotices
+  usage?: UsageSource
+  startTerminal?: (start: TerminalStart) => void
   engines?: EngineSource
   engineVersion?: string
   profiles?: string[]
@@ -142,6 +155,7 @@ export function SettingsView({
         <HarnessSettings
           key={key}
           command={command}
+          startTerminal={startTerminal}
           shell={defaultProfile ?? ''}
           path={path}
           value={value}
@@ -221,6 +235,7 @@ export function SettingsView({
       ) {
         await queryClient.invalidateQueries({ queryKey: ['engine', 'open'] })
       }
+      return true
     } catch (thrown) {
       setProblem(thrown instanceof Error ? thrown.message : String(thrown))
       setChanged(undefined)
@@ -285,9 +300,6 @@ export function SettingsView({
                     type="radio"
                     name={themeId}
                     value={value}
-                    data-tab-focus={
-                      settings.colorTheme === value ? '' : undefined
-                    }
                     checked={settings.colorTheme === value}
                     onChange={() =>
                       void change({ ...settings, colorTheme: value })
@@ -326,6 +338,34 @@ export function SettingsView({
             />
           ),
         },
+        mail:
+          home && harnesses && read
+            ? {
+                label: 'Pager settings',
+                hint: 'Manage Pager for workspace mail on this computer.',
+                terms:
+                  'Claude Code Codex Antigravity install remove uninstall update version compatibility restart refresh usage automatic',
+                section: true,
+                control: (
+                  <PluginSettings
+                    home={home}
+                    notices={notices ?? {}}
+                    settings={settings}
+                    harnesses={harnesses}
+                    startTerminal={startTerminal}
+                  />
+                ),
+              }
+            : undefined,
+        statusLine: home
+          ? {
+              label: 'Claude Code status line',
+              hint: 'Report usage from workspace terminals.',
+              terms: 'limits tokens statusLine',
+              section: true,
+              control: <StatusLine home={home} usage={usage} />,
+            }
+          : undefined,
         claude: harness('claude'),
         codex: harness('codex'),
         agy: harness('agy'),

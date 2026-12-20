@@ -9,7 +9,7 @@ impl Root {
         path: &str,
         staged: bool,
     ) -> Result<Patch, EngineError> {
-        check_path(path)?;
+        self.check_git_path(path)?;
         let mut args = vec![
             "diff",
             "--no-color",
