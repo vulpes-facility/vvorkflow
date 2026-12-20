@@ -327,6 +327,22 @@ fn an_absent_member_is_a_failed_delivery_that_changes_the_audit() {
     assert_eq!(entry.to[0].delivery, Delivery::Absent);
 }
 
+// An engine with a sender, a recipient, and a letter that the recipient keeps.
+fn letter_kept(root: &tempfile::TempDir) -> (Mail, (Agent, Uuid, Uuid), Uuid) {
+    let mail = engine(root);
+    let (_, a, _) = mail.join("one".into(), Agent::Claude);
+    let (second, _, _) = mail.join("two".into(), Agent::Codex);
+    data(&mail, a, dm(second, "kept"));
+    (mail, a, second)
+}
+
+// The gap count and the loss of a ledger in the index of the audit.
+fn gap(index: &MailHistory, address: Uuid) -> (u32, bool) {
+    let ledger = index.agents.iter().find(|l| l.id == address.to_string());
+    let ledger = ledger.expect("the ledger of the recipient");
+    (ledger.unsaved, ledger.lost)
+}
+
 // The gap of a change that the full queue drops, and the loss that it keeps
 // for an unacknowledged letter, after `earlier`: a job that the queue took
 // before the change. The recipient lost a letter before. The thread of the
@@ -334,10 +350,7 @@ fn an_absent_member_is_a_failed_delivery_that_changes_the_audit() {
 // reaches the end of the queue.
 fn gap_after(earlier: impl FnOnce(&Mail, Uuid)) -> (u32, bool) {
     let root = tempfile::tempdir().unwrap();
-    let mail = engine(&root);
-    let (_, a, _) = mail.join("one".into(), Agent::Claude);
-    let (second, _, _) = mail.join("two".into(), Agent::Codex);
-    data(&mail, a, dm(second, "kept"));
+    let (mail, a, second) = letter_kept(&root);
     mail.history.change(Vec::new(), move |archive| {
         archive.agent(second, |ledger| ledger.lost = true);
     });
@@ -347,10 +360,7 @@ fn gap_after(earlier: impl FnOnce(&Mail, Uuid)) -> (u32, bool) {
     data(&mail, a, dm(second, "lost"));
     drop(release);
     end.recv().expect("the thread reaches the end of the queue");
-    let index = read(&mail, None, None);
-    let ledger = index.agents.iter().find(|l| l.id == second.to_string());
-    let ledger = ledger.expect("the ledger of the recipient");
-    (ledger.unsaved, ledger.lost)
+    gap(&read(&mail, None, None), second)
 }
 
 // A gap takes its place after the jobs that the queue took before it: a clear
@@ -376,4 +386,36 @@ fn a_gap_comes_after_an_earlier_restore() {
         mail.history.restored(&owner, true);
     });
     assert_eq!(gap, (1, true));
+}
+
+// A clear that waits for a place in the full queue does not clear a gap that
+// comes after it.
+#[test]
+fn a_gap_comes_after_a_waiting_clear() {
+    let root = tempfile::tempdir().unwrap();
+    let (mail, a, second) = letter_kept(&root);
+    let release = mail.history.jam();
+    let cleared = mail.history.read(|archive| archive.clear(None));
+    data(&mail, a, dm(second, "lost"));
+    drop(release);
+    answer(cleared).unwrap().unwrap();
+    assert_eq!(gap(&read(&mail, None, None), second), (1, true));
+}
+
+// A read that waits for a place in the full queue sees each gap before it and
+// none after it.
+#[test]
+fn a_waiting_read_sees_only_the_gaps_before_it() {
+    let root = tempfile::tempdir().unwrap();
+    let (mail, a, second) = letter_kept(&root);
+    let release = mail.history.jam();
+    data(&mail, a, dm(second, "first"));
+    let audit = mail
+        .history
+        .read(|archive| archive.audit(&Default::default()));
+    data(&mail, a, dm(second, "second"));
+    drop(release);
+    let early = answer(audit).unwrap().unwrap();
+    assert_eq!(gap(&early, second).0, 1);
+    assert_eq!(gap(&read(&mail, None, None), second).0, 2);
 }
