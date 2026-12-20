@@ -319,4 +319,54 @@ mod tests {
         hand_over(&mut manager, &mut direct).await;
         assert!(granted(&trust) == [kept]);
     }
+
+    async fn settings(manager: &mut Manager, direct: &mut Option<DirectListener>, action: Action) {
+        let changed = manager.change(Change::Settings(action), direct).await;
+        assert!(matches!(changed, Ok(Reply::View(_))));
+    }
+
+    fn edit(entry: &Entry) -> Action {
+        Action::Update {
+            id: fingerprint(entry).unwrap(),
+            permissions: Permissions([Permission::Read, Permission::Write].into()),
+        }
+    }
+
+    // The device identifies an unconfirmed grant. An edit of its
+    // permissions does not confirm it.
+    #[tokio::test]
+    async fn an_edited_unconfirmed_grant_goes_at_a_handover_or_a_failed_exchange() {
+        let folder = tempfile::tempdir().unwrap();
+        let (mut manager, mut direct, trust) = primary(folder.path()).await;
+        let (failed, handed) = (peer("127.0.0.2:7879"), peer("127.0.0.3:7879"));
+        pair(&mut manager, &mut direct, &failed).await;
+        pair(&mut manager, &mut direct, &handed).await;
+        settings(&mut manager, &mut direct, edit(&failed)).await;
+        settings(&mut manager, &mut direct, edit(&handed)).await;
+        let undone = settle(&mut manager, &mut direct, &failed, false).await;
+        assert!(matches!(undone, Ok(Reply::Done)));
+        assert_eq!(granted(&trust).len(), 1);
+        hand_over(&mut manager, &mut direct).await;
+        assert!(granted(&trust).is_empty());
+    }
+
+    // A forgotten device can pair again. The end of its first exchange
+    // never removes the grant of the second.
+    #[tokio::test]
+    async fn the_end_of_an_earlier_exchange_keeps_a_new_pairing_of_the_device() {
+        let folder = tempfile::tempdir().unwrap();
+        let (mut manager, mut direct, trust) = primary(folder.path()).await;
+        let entry = peer("127.0.0.2:7879");
+        pair(&mut manager, &mut direct, &entry).await;
+        let forget = Action::Forget {
+            id: fingerprint(&entry).unwrap(),
+        };
+        settings(&mut manager, &mut direct, forget).await;
+        pair(&mut manager, &mut direct, &entry).await;
+        let done = settle(&mut manager, &mut direct, &entry, true).await;
+        assert!(matches!(done, Ok(Reply::Done)));
+        let stale = settle(&mut manager, &mut direct, &entry, false).await;
+        assert!(stale.is_ok());
+        assert!(granted(&trust) == [entry]);
+    }
 }
