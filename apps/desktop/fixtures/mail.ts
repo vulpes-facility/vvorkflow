@@ -258,6 +258,8 @@ export function sampleMail(): MailSource {
     ],
   }
   const records = sampleRecords()
+  // The engine could not save two changes of the ended agent.
+  const unsaved: Record<string, number> = { [ended]: 2 }
   const listeners = new Set<() => void>()
   const changed = () => listeners.forEach((notify) => notify())
   const index = (): MailHistory => ({
@@ -274,6 +276,7 @@ export function sampleMail(): MailSource {
           updatedMs: list[0]?.timeMs ?? 0,
           lost: false,
           messages: list.length,
+          unsaved: unsaved[id] ?? 0,
         }
       }),
     rooms: Object.entries(records)
@@ -282,6 +285,7 @@ export function sampleMail(): MailSource {
         id: key.slice('room:'.length),
         updatedMs: list[0]?.timeMs ?? 0,
         records: list.length,
+        unsaved: 0,
       })),
     records: [],
     nextCursor: null,
@@ -325,6 +329,9 @@ export function sampleMail(): MailSource {
       for (const key of Object.keys(records))
         if (!target || key === `${target.kind}:${target.id}`)
           records[key] = records[key].filter(unacknowledged)
+      // A clear drops the gaps of its records too.
+      for (const id of Object.keys(unsaved))
+        if (!target || target.id === id) delete unsaved[id]
       changed()
     },
     subscribe(notify) {

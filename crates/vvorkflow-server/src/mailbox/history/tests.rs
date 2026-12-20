@@ -64,6 +64,7 @@ fn shards_are_encrypted_and_a_new_engine_reads_them() {
         Some(&owner(sender)),
         Some(&owner(recipient)),
     );
+    history.flush();
     assert_eq!(shards(&folder).len(), 3);
     for name in shards(&folder) {
         let data = std::fs::read(folder.join(&name)).unwrap();
@@ -78,6 +79,7 @@ fn shards_are_encrypted_and_a_new_engine_reads_them() {
         }
     }
     // A new engine with the same key reads it.
+    drop(history);
     let next = History::at(folder.clone(), clock);
     assert_eq!(next.ledger(sender).entries[0].to, [accepted]);
     let restored = next.restore(recipient, Agent::Codex, WORKSPACE).unwrap();
@@ -88,17 +90,16 @@ fn shards_are_encrypted_and_a_new_engine_reads_them() {
             .is_none()
     );
     // A shard under the name of another shard cannot be read.
-    let store = next.store().unwrap();
-    let (theirs, mine) = (
-        store.path(Kind::Agent, &sender.to_string()),
-        store.path(Kind::Agent, &recipient.to_string()),
-    );
-    std::fs::copy(theirs, mine).unwrap();
-    assert!(
-        store
-            .get::<Ledger>(Kind::Agent, &recipient.to_string(), START)
-            .is_err()
-    );
+    let replaced = next.wait(move |archive| {
+        let store = archive.store().unwrap();
+        let (theirs, mine) = (
+            store.path(Kind::Agent, &sender.to_string()),
+            store.path(Kind::Agent, &recipient.to_string()),
+        );
+        std::fs::copy(theirs, mine).unwrap();
+        store.get::<Ledger>(Kind::Agent, &recipient.to_string(), START)
+    });
+    assert!(replaced.is_err());
 }
 
 #[test]
@@ -134,6 +135,7 @@ fn a_day_expires_at_the_next_read_or_write_without_a_timer() {
             .is_none()
     );
     // The room log is still on disk until an engine starts with the history.
+    drop(history);
     assert_eq!(shards(&folder).len(), 1);
     let next = History::at(folder.clone(), clock);
     assert!(next.room_log("team-room").records.is_empty());
@@ -216,6 +218,7 @@ fn a_room_log_and_the_number_of_rooms_have_limits() {
         };
         history.room_event(&format!("room-{number}"), join);
     }
+    history.flush();
     assert_eq!(shards(&folder).len(), ROOMS);
     assert_eq!(history.room_log(&format!("room-{ROOMS}")).records.len(), 1);
 }
@@ -348,4 +351,40 @@ fn the_history_key_is_never_read_when_exposed_or_linked() {
     std::fs::rename(&key, &target).unwrap();
     std::os::unix::fs::symlink(&target, &key).unwrap();
     assert!(store::secret(&endpoint, &folder).is_err());
+}
+
+// A read that meets a full queue, as when the disk does not answer, waits
+// after the queued changes instead of failing, and sees them.
+#[test]
+fn a_read_that_meets_a_full_queue_waits_after_the_queued_changes() {
+    let root = tempfile::tempdir().unwrap();
+    let (_, clock) = clock();
+    let history = History::at(root.path().join("history"), clock);
+    let address = Uuid::new_v4();
+    let release = history.hold();
+    history.change(Vec::new(), move |archive| {
+        archive.agent(address, |ledger| ledger.lost = true);
+    });
+    history.fill(QUEUE - 1);
+    let read = history.read(move |archive| archive.ledger(address));
+    drop(release);
+    let ledger = read.blocking_recv().expect("the read waits for a place");
+    assert!(ledger.lost);
+}
+
+// A gap at the end of the queue reaches its shard when the history stops.
+#[test]
+fn a_gap_at_the_end_of_the_queue_is_kept_when_the_history_stops() {
+    let root = tempfile::tempdir().unwrap();
+    let folder = root.path().join("history");
+    let (_, clock) = clock();
+    let history = History::at(folder.clone(), clock.clone());
+    let address = Uuid::new_v4();
+    let jam = history.jam();
+    history.acknowledge(Uuid::new_v4(), address, &[address], None);
+    drop(jam);
+    drop(history);
+    let history = History::at(folder, clock);
+    let unsaved = history.ledger(address).unsaved.map(|unsaved| unsaved.count);
+    assert_eq!(unsaved, Some(1));
 }

@@ -798,8 +798,9 @@ mod tests {
             .expect("the list and a saved credential never wait for the credential store")
     }
 
-    // The connection manager reads the list on the UI thread. A slow read,
-    // write or removal in the credential store MUST NOT hold it.
+    // The connection manager reads the list while another call waits for
+    // the credential store. A slow read, write or removal in the store MUST
+    // NOT hold the list or a saved credential.
     #[test]
     fn a_slow_credential_store_holds_neither_the_list_nor_a_saved_credential() {
         let folder = tempfile::tempdir().unwrap();

@@ -173,9 +173,11 @@ async fn a_failed_peer_receipt_changes_the_audit_of_the_sender() {
         panic!()
     };
     let out = delivery(left.outgoing.recv().await);
+    a.history.flush();
     let mut changes = a.updates();
     changes.borrow_and_update();
     left.finish(out, Delivery::Full);
+    a.history.flush();
     assert!(changes.has_changed().unwrap());
     let sent = a.history.ledger(from);
     assert_eq!(sent.entries[0].to[0].delivery, history::Delivery::Full);

@@ -25,6 +25,7 @@ import {
   PopoverTitle,
   PopoverTrigger,
 } from '@/shared/ui'
+import { counted, plural } from '@/shared/lib'
 import {
   deliveryState,
   type DeliveryState,
@@ -79,6 +80,7 @@ export function MessagesSection({
   problem,
   hint,
   empty,
+  unsaved,
   current,
   older,
 }: {
@@ -89,11 +91,23 @@ export function MessagesSection({
   hint?: string
   /** The text of a selection without records. */
   empty: string
+  /** The changes of the selection that the engine could not save. */
+  unsaved: number
   current: string
   older?: () => void
 }) {
   return (
     <>
+      {unsaved > 0 && !hint && !problem && (
+        <p className="flex items-center gap-2 px-3 py-1">
+          <CircleAlert
+            aria-hidden
+            className="size-icon shrink-0 text-destructive"
+          />
+          {counted(unsaved, 'record')} {plural(unsaved, 'was', 'were')} not
+          saved
+        </p>
+      )}
       {problem ? (
         <p role="alert" className="px-3 py-1 wrap-anywhere text-destructive">
           {problem}

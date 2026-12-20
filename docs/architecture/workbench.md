@@ -259,6 +259,7 @@ Closing the terminal or selecting **Refresh** also updates the inventory.
    The details button of a room row opens its full description and its members in a popover.\
    Selecting a room shows its room log in **Messages** and filters the agents by its members, without changing membership.\
    Selecting an agent shows its ledger. With a selected room, the view filters the room log by the agent.\
+   When the selected ledger or room log has changes that the engine could not save, **Messages** starts with their count, such as "2 records were not saved".\
    Selecting a room or an agent again clears the selection. Without a selection, **Messages** shows a hint.\
    **Show older** reads the next page, only on an action of the user.\
    A message opens a modal dialog with its full body and the delivery and the acknowledgment of each recipient.\
@@ -274,7 +275,7 @@ Closing the terminal or selecting **Refresh** also updates the inventory.
    The event contains no mail data.\
    The open view reads the next snapshot after a change or reconnection without polling.
 4. `mail.history` reads the [mail history](mail.md#history) of the engine for its owner.\
-   Without a target, it answers the index: each agent ledger and each room log, with no message body.\
+   Without a target, it answers the index: each agent ledger and each room log, with no message body, and the count of its changes that the engine could not save in the last day ([History](mail.md#history), rule 5).\
    With a target, an agent or a room, it answers one page of records, newest first, and the `nextCursor` of the next page.\
    A page has 1–100 records, 50 by default. An expired or unknown cursor returns an error.\
    A record of a message has the sender, each recipient with its delivery and its acknowledgment, the room, the reply reference and the body.\

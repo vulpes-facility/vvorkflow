@@ -607,9 +607,17 @@ export const protocol = z.object({
             lost: z
               .boolean()
               .describe(
-                'A limit or the end of the day dropped an unacknowledged letter.',
+                'A limit, the end of the day, or a full queue of the history dropped\nan unacknowledged letter.',
               ),
             messages: z.number().int().gte(0),
+            unsaved: z
+              .number()
+              .int()
+              .gte(0)
+              .describe(
+                'The changes of the ledger that the engine could not save in the last\nday, such as when the queue of its history was full. Earlier engines\nomit it.',
+              )
+              .default(0),
             updatedMs: z.number().int().gte(0),
             workspace: z.string(),
           })
@@ -707,6 +715,14 @@ export const protocol = z.object({
         z.object({
           id: z.string(),
           records: z.number().int().gte(0),
+          unsaved: z
+            .number()
+            .int()
+            .gte(0)
+            .describe(
+              'The changes of the room log that the engine could not save in the\nlast day. Earlier engines omit it.',
+            )
+            .default(0),
           updatedMs: z.number().int().gte(0),
         }),
       ),

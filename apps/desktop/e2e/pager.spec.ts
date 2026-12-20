@@ -217,6 +217,17 @@ test('a room shows its room log, its members, and the records of one member', as
   await expect(records(page)).toHaveCount(2)
 })
 
+test('a ledger with changes that the engine could not save says so above its records', async ({
+  page,
+}) => {
+  const messages = page.getByRole('region', { name: 'Messages' })
+  await agent(page, /^Codex/).click()
+  await expect(records(page)).toHaveCount(3)
+  await expect(messages.getByText(/not saved/)).toHaveCount(0)
+  await agent(page, /Ended/).click()
+  await expect(messages.getByText('2 records were not saved')).toBeVisible()
+})
+
 test('Clear history names its scope and keeps unacknowledged messages', async ({
   page,
 }) => {

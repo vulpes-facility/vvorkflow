@@ -584,9 +584,15 @@ pub struct MailHistoryAgent {
     pub agent: Option<MailAgent>,
     pub workspace: String,
     pub updated_ms: u64,
-    /// A limit or the end of the day dropped an unacknowledged letter.
+    /// A limit, the end of the day, or a full queue of the history dropped
+    /// an unacknowledged letter.
     pub lost: bool,
     pub messages: u32,
+    /// The changes of the ledger that the engine could not save in the last
+    /// day, such as when the queue of its history was full. Earlier engines
+    /// omit it.
+    #[serde(default)]
+    pub unsaved: u32,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -595,6 +601,10 @@ pub struct MailHistoryRoom {
     pub id: String,
     pub updated_ms: u64,
     pub records: u32,
+    /// The changes of the room log that the engine could not save in the
+    /// last day. Earlier engines omit it.
+    #[serde(default)]
+    pub unsaved: u32,
 }
 
 /// A sender, a recipient or the agent of a room change, as the engine saw

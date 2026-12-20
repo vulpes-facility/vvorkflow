@@ -283,6 +283,7 @@ These rules apply to each kind of tab in each group of the editor area: a file, 
    When both agents have the same name, each name has the first four characters of its ID.\
    Activating the row opens a modal dialog with the full text as selectable plain text and the delivery details: the sender, the room, the time, the message ID, the reply reference, and the delivery and the acknowledgment of each recipient.
 5. A join and a leave are plain rows with the time. A description change opens the new description in a popover.\
+   When the engine could not save changes of the selected ledger or room log, the first line of **Messages** shows their count with the mark of a failed delivery, such as "2 records were not saved".\
    **Show older** at the end of **Messages** adds the next page.
 6. **Clear history** opens a modal dialog, which names the scope and the engine and says that unacknowledged messages stay.\
    The scope is the selected room, the selected agent, or the whole history when the dialog opens (item 2 of [Side bar views](#side-bar-views)).
