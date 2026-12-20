@@ -34,7 +34,6 @@ use crate::connection::Shared;
 
 pub(crate) const PATH: &str = "/mailbox/v1";
 const MAX_PENDING: usize = 64;
-const MAX_HISTORY: usize = 256;
 const DEFAULT_PAGE: usize = 20;
 const MAX_PAGE: usize = 50;
 const MAX_SENT: usize = 1024;
@@ -81,6 +80,12 @@ enum Command {
     Whoami,
     List,
     History {
+        cursor: Option<Uuid>,
+        limit: usize,
+    },
+    // A new command, so that an earlier engine refuses it.
+    RoomHistory {
+        room: String,
         cursor: Option<Uuid>,
         limit: usize,
     },
@@ -160,13 +165,6 @@ struct Letter {
     group: Option<Uuid>,
 }
 
-#[derive(Serialize)]
-struct Received {
-    time_ms: u64,
-    #[serde(flatten)]
-    letter: Letter,
-}
-
 struct Receipt {
     room: Option<String>,
     // A lost response reserves the same message and destination across reconnects.
@@ -215,7 +213,6 @@ struct Member {
     pending: VecDeque<Letter>,
     marker: Option<resume::Marker>,
     unavailable: Option<Uuid>,
-    history: VecDeque<Received>,
     sent: HashMap<String, Receipt>,
     unconfirmed: std::collections::HashSet<(Uuid, Uuid)>,
     signal: watch::Sender<Signal>,
@@ -259,29 +256,6 @@ impl Mail {
 }
 
 impl Member {
-    fn history(&self, cursor: Option<Uuid>, limit: usize) -> Result<Value, &'static str> {
-        if !(1..=MAX_PAGE).contains(&limit) {
-            return Err("Use a limit between 1 and 50.");
-        }
-        let start = match cursor {
-            Some(id) => {
-                self.history
-                    .iter()
-                    .position(|item| item.letter.id == id)
-                    .ok_or("Unknown or expired cursor. Start again with dm list.")?
-                    + 1
-            }
-            None => 0,
-        };
-        let page: Vec<_> = self.history.iter().skip(start).take(limit).collect();
-        let next = if start + page.len() < self.history.len() {
-            page.last().map(|item| item.letter.id)
-        } else {
-            None
-        };
-        Ok(json!({"messages":page, "next_cursor":next}))
-    }
-
     fn enqueue(&mut self, mut letter: Letter, address: Uuid) -> Result<(), &'static str> {
         if self.pending.len() >= MAX_PENDING {
             return Err("The inbox is full.");
@@ -289,15 +263,6 @@ impl Member {
         self.protect_mail()?;
         letter.sender_run = Some(letter.from);
         letter.from = address;
-        if letter.room.is_none() {
-            if self.history.len() == MAX_HISTORY {
-                self.history.pop_back();
-            }
-            self.history.push_front(Received {
-                time_ms: activity::now_ms(),
-                letter: letter.clone(),
-            });
-        }
         let topic = if letter.room.is_some() {
             "room.message"
         } else {
@@ -385,7 +350,6 @@ impl Mail {
                 pending: VecDeque::new(),
                 marker,
                 unavailable: None,
-                history: VecDeque::new(),
                 sent: HashMap::new(),
                 unconfirmed: Default::default(),
                 signal,
@@ -473,7 +437,17 @@ impl Mail {
                 json!({"id":address,"agent":agent,"workspace":activity::label(&member.workspace),
                     "machine":self.peers.machine, "terminal":member.origin.as_ref().and_then(|o| o.terminal())})
             }
-            Command::History { cursor, limit } => member.history(cursor, limit)?,
+            Command::History { cursor, limit } => {
+                self.history.page(address, None, cursor, limit)?
+            }
+            Command::RoomHistory {
+                room,
+                cursor,
+                limit,
+            } => {
+                rooms::validate(&room)?;
+                self.history.page(address, Some(&room), cursor, limit)?
+            }
             Command::Rooms(None) => {
                 let joined = member.rooms.keys().collect::<Vec<_>>();
                 json!({"self":address,"joined":joined,"rooms":self.directory(&members)})

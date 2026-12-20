@@ -910,8 +910,14 @@ async fn exchange(left: &Terminal, right: &Terminal, address: String, credential
             .status
             .success()
     );
+    // The history of the recipient has its reply and the acknowledged DM.
     let history = read(&["dm", "list", "--limit", "1"]);
+    assert_eq!(history["messages"][0]["id"], response["id"]);
+    assert_eq!(history["messages"][0]["reply_to"], id);
+    let cursor = history["next_cursor"].as_str().unwrap();
+    let history = read(&["dm", "list", "--limit", "1", "--cursor", cursor]);
     assert_eq!(history["messages"][0]["id"], id);
+    assert!(history["messages"][0]["to"][0]["acked_ms"].is_u64());
     assert!(history["next_cursor"].is_null());
     run(&["ack", response["id"].as_str().unwrap()]);
     room_a(&["join", "cross-1", "Review"]);

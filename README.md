@@ -416,8 +416,9 @@ Each send or reply returns a retry key.\
 For a retry, use the original target and text and append `--key <key>`. Room retries keep the original recipients.\
 You can also set a key on the first attempt. Repeating a command without a key sends a new message.\
 A notice covers all messages and subscribed changes. A `drained` value of true means only muted messages remain.\
-For received DMs, including acknowledged messages, use `vv dm list`.
-The current run keeps the latest 256 received DMs in memory, newest first.
+For the DMs that you sent and received, including acknowledged messages, use `vv dm list`.
+For your own messages in a room, use `vv room messages <room>`.
+The engine keeps them for one day, newest first, with the delivery and the acknowledgment of each recipient.
 Use `vv dm list --limit 10` for up to ten messages and `vv dm list --limit 10 --cursor "<next_cursor>"` for the next page.
 The default limit is 20. Valid limits are 1–50. A null `next_cursor` ends the history.
 History reads leave the inbox and notifications unchanged.

@@ -21,6 +21,7 @@ const ROOM_RECORDS: usize = 512;
 const ROOM_BYTES: usize = 1024 * 1024;
 const ROOMS: usize = 64;
 const TOTAL_BYTES: u64 = 32 * 1024 * 1024;
+const UNAVAILABLE: &str = "The mail history is not available on this engine.";
 
 /// The time in milliseconds since the Unix epoch. Tests give their own.
 pub(super) type Clock = Arc<dyn Fn() -> u64 + Send + Sync>;
@@ -271,6 +272,54 @@ impl Shard for Ledger {
 
     fn is_empty(&self) -> bool {
         self.entries.is_empty() && self.rooms.is_empty() && !self.lost
+    }
+}
+
+/// What an agent sees of its own message: never the party details, the
+/// sender run or the room log.
+#[derive(Serialize)]
+struct View<'a> {
+    id: Uuid,
+    time_ms: u64,
+    from: Uuid,
+    to: Vec<Delivered>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    room: Option<&'a str>,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    broadcast: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    reply_to: Option<Uuid>,
+    body: &'a str,
+}
+
+#[derive(Serialize)]
+struct Delivered {
+    id: Uuid,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    message: Option<Uuid>,
+    delivery: Delivery,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    acked_ms: Option<u64>,
+}
+
+impl<'a> From<&'a Entry> for View<'a> {
+    fn from(entry: &'a Entry) -> Self {
+        let to = entry.to.iter().map(|recipient| Delivered {
+            id: recipient.party.id,
+            message: recipient.message,
+            delivery: recipient.delivery,
+            acked_ms: recipient.acked_ms,
+        });
+        Self {
+            id: entry.id,
+            time_ms: entry.time_ms,
+            from: entry.from.id,
+            to: to.collect(),
+            room: entry.room.as_deref(),
+            broadcast: entry.broadcast,
+            reply_to: entry.reply_to,
+            body: &entry.body,
+        }
     }
 }
 
@@ -554,6 +603,41 @@ impl History {
             })
         })
         .flatten()
+    }
+
+    /// A page of the messages that an address sent and received, newest
+    /// first: its DMs, or its messages in one room. A read changes nothing.
+    pub(super) fn page(
+        &self,
+        owner: Uuid,
+        room: Option<&str>,
+        cursor: Option<Uuid>,
+        limit: usize,
+    ) -> Result<Value, &'static str> {
+        if !(1..=MAX_PAGE).contains(&limit) {
+            return Err("Use a limit between 1 and 50.");
+        }
+        let store = self.store().ok_or(UNAVAILABLE)?;
+        let ledger: Ledger = store
+            .get(Kind::Agent, &owner.to_string(), self.now())
+            .map_err(|error| {
+                report(error);
+                UNAVAILABLE
+            })?;
+        let mut entries = ledger
+            .entries
+            .iter()
+            .rev()
+            .filter(|entry| entry.room.as_deref() == room);
+        if let Some(cursor) = cursor {
+            entries
+                .by_ref()
+                .find(|entry| entry.id == cursor)
+                .ok_or("Unknown or expired cursor. Start again without --cursor.")?;
+        }
+        let page: Vec<View> = entries.by_ref().take(limit).map(View::from).collect();
+        let next = entries.next().and(page.last()).map(|view| view.id);
+        Ok(json!({"self":owner, "messages":page, "next_cursor":next}))
     }
 
     #[cfg(test)]
