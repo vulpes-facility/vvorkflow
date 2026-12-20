@@ -18,7 +18,10 @@ export interface CloseRequest {
   titles: string[]
   /** The titles of the terminal panels, whose terminals end with the close. */
   terminals: string[]
-  /** Saves each of them, and closes the panels whose edits are on the disk. */
+  /**
+   * Saves each of them, and closes the panels whose edits are on the disk.
+   * It never rejects: a save that fails keeps its panel open.
+   */
   save: () => Promise<void>
   /** Closes the panels, and drops the edits. */
   discard: () => void
@@ -38,7 +41,9 @@ function sessionOf(panel: IDockviewPanel): string | undefined {
  * Each way to close a panel goes through {@link CloseGuard.close}, because
  * dockview closes a panel with no question: a panel with unsaved edits closes
  * only after the user saves them or drops them, and the close of a terminal
- * panel ends its terminal after the user agrees.
+ * panel ends its terminal after the user agrees. The guard asks one question
+ * at a time, and each question gets one answer: a new question cancels the
+ * open one.
  */
 export class CloseGuard {
   private readonly released = new WeakSet<IDockviewPanel>()
@@ -50,6 +55,8 @@ export class CloseGuard {
   private end: (sessionId: string) => void | Promise<void> = () => {}
   private checkpoint?: () => Promise<boolean>
   private failed: (error: unknown) => void = () => {}
+  /** The question that waits for its answer. */
+  private open?: CloseRequest
 
   constructor(ask: (request: CloseRequest) => void) {
     this.ask = ask
@@ -88,6 +95,45 @@ export class CloseGuard {
    */
   save(id: string): Promise<boolean> {
     return this.unsaved.get(id)?.save() ?? Promise.resolve(true)
+  }
+
+  /**
+   * Saves the edits of a panel for the answer Save: a panel whose edits
+   * reached the disk since the question counts as saved, and a save that
+   * throws did not go through, with its error as a notice.
+   */
+  private saveForAnswer(id: string): Promise<boolean> {
+    return Promise.resolve()
+      .then(() => this.save(id))
+      .catch((error: unknown) => {
+        this.failed(error)
+        return false
+      })
+  }
+
+  /** Asks `request`, after the open question gets the answer Cancel. */
+  private question(request: CloseRequest) {
+    this.open?.cancel()
+    const answered = () => {
+      if (this.open === asked) this.open = undefined
+    }
+    const asked: CloseRequest = {
+      ...request,
+      save: () => {
+        answered()
+        return request.save()
+      },
+      discard: () => {
+        answered()
+        request.discard()
+      },
+      cancel: () => {
+        answered()
+        request.cancel()
+      },
+    }
+    this.open = asked
+    this.ask(asked)
   }
 
   /** For `useSyncExternalStore`. */
@@ -142,12 +188,12 @@ export class CloseGuard {
       closeAll(panels)
       return
     }
-    this.ask({
+    this.question({
       titles: unsaved.map((panel) => this.unsaved.get(panel.id)!.title),
       terminals: terminals.map((panel) => panel.title ?? 'Terminal'),
       save: async () => {
         const saved = await Promise.all(
-          unsaved.map((panel) => this.unsaved.get(panel.id)!.save()),
+          unsaved.map((panel) => this.saveForAnswer(panel.id)),
         )
         // A panel whose save did not go through stays open, with its edits.
         closeAll(
@@ -174,16 +220,16 @@ export class CloseGuard {
   }
 
   confirmEdits(ids?: ReadonlySet<string>): Promise<boolean> {
-    const unsaved = [...this.unsaved].flatMap(([id, item]) =>
-      !ids || ids.has(id) ? [item] : [],
-    )
+    const unsaved = [...this.unsaved].filter(([id]) => !ids || ids.has(id))
     if (unsaved.length === 0) return Promise.resolve(true)
     return new Promise((resolve) => {
-      this.ask({
-        titles: unsaved.map((panel) => panel.title),
+      this.question({
+        titles: unsaved.map(([, panel]) => panel.title),
         terminals: [],
         save: async () => {
-          const saved = await Promise.all(unsaved.map((panel) => panel.save()))
+          const saved = await Promise.all(
+            unsaved.map(([id]) => this.saveForAnswer(id)),
+          )
           resolve(saved.every(Boolean))
         },
         discard: () => resolve(true),
