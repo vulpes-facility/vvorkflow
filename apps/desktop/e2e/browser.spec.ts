@@ -174,3 +174,24 @@ test('a page takes one request at a time, and its close comes after its open', a
     'close',
   ])
 })
+
+// A native dialog changes only its `open` attribute when it opens or closes,
+// and the page follows that change too.
+test('a native dialog hides the page while it is open', async ({ page }) => {
+  const address = await newBrowserTab(page)
+  await address.fill('example.com')
+  await address.press('Enter')
+  await expect.poll(async () => (await calls(page)).at(-1)).toBe('place true')
+  await page.evaluate(async () => {
+    const dialog = document.createElement('dialog')
+    dialog.id = 'native-dialog'
+    document.body.append(dialog)
+    await new Promise(requestAnimationFrame)
+    await new Promise(requestAnimationFrame)
+  })
+  const dialog = page.locator('#native-dialog')
+  await dialog.evaluate((element: HTMLDialogElement) => element.showModal())
+  await expect.poll(async () => (await calls(page)).at(-1)).toBe('place false')
+  await dialog.evaluate((element: HTMLDialogElement) => element.close())
+  await expect.poll(async () => (await calls(page)).at(-1)).toBe('place true')
+})
