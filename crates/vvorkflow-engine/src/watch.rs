@@ -5,7 +5,7 @@
 //!
 //! The watch leaves out the folders that git ignores and the `.git` entry,
 //! and follows no symbolic link. It watches the git data that git names:
-//! `HEAD`, the index, the references, and `packed-refs`, but not the objects.
+//! `HEAD`, the index, the references, `packed-refs`, and `info/exclude`.
 //! On Linux, each folder has a watch of its own, so that an ignored folder,
 //! such as `node_modules`, takes no watch of inotify; on macOS and Windows,
 //! one watch takes the whole worktree, and the engine leaves out the changes
@@ -227,7 +227,7 @@ fn start(spot: Spot, state: Weak<Mutex<State>>) -> notify::Result<Arc<Mutex<Reco
         move |event| {
             let _ = send.send(event);
         },
-        notify::Config::default(),
+        notify::Config::default().with_follow_symlinks(false),
     )?));
     let mut sight = Sight {
         ignored: ignored(&spot),
@@ -306,8 +306,9 @@ fn relative(path: &Path, folder: &Path) -> Option<String> {
 enum Seen {
     Nothing,
     Registry,
+    Info,
     Path(String),
-    /// Each path can be new; `folder` is a new folder, and `rules` an ignore
+    /// Each path can be new; `folder` is a changed folder, and `rules` an ignore
     /// rule that changed.
     All {
         folder: Option<PathBuf>,
@@ -343,8 +344,29 @@ impl Sight {
                 system.watch(&refs, RecursiveMode::Recursive)?;
             }
         }
+        self.watch_info(system, false);
         self.watch_registry(system);
         Ok(())
+    }
+
+    // Watch the parent so a replacement of the exclude file keeps the watch.
+    // The watch of the common directory reports a replacement of info itself.
+    fn watch_info(&self, system: &mut RecommendedWatcher, replace: bool) {
+        let Some((_, common)) = &self.spot.git else {
+            return;
+        };
+        let info = common.join("info");
+        if replace {
+            let _ = system.unwatch(&info);
+        }
+        if info.symlink_metadata().is_ok_and(|meta| meta.is_dir())
+            && let Err(error) = system.watch(&info, RecursiveMode::NonRecursive)
+        {
+            eprintln!(
+                "The system refuses the watch of {}: {error}.",
+                info.display()
+            );
+        }
     }
 
     // Git creates this folder with the first worktree and can remove it
@@ -372,8 +394,9 @@ impl Sight {
             return Ok(());
         }
         let path = self.spot.root.join(folder);
-        if self.watched.insert(path.clone()) {
+        if !self.watched.contains(&path) {
             system.watch(&path, RecursiveMode::NonRecursive)?;
+            self.watched.insert(path);
         }
         let entries = if folder.is_empty() {
             self.spot.dir.entries()
@@ -400,13 +423,61 @@ impl Sight {
         Ok(())
     }
 
-    fn see(&self, event: &Event) -> Vec<Seen> {
-        if event.need_rescan() {
-            return vec![Seen::All {
-                folder: None,
-                rules: true,
-            }];
+    // Inotify watches a directory by inode. A directory at the same path
+    // after a removal or a move needs its own watch, even in the same batch.
+    fn forget_folder(&mut self, system: &mut RecommendedWatcher, folder: &Path) {
+        let stale: Vec<_> = self
+            .watched
+            .range(folder.to_owned()..)
+            .take_while(|path| path.starts_with(folder))
+            .cloned()
+            .collect();
+        for path in stale {
+            self.watched.remove(&path);
+            // The kernel can already have removed the watch.
+            let _ = system.unwatch(&path);
         }
+    }
+
+    fn refresh_folders(
+        &mut self,
+        system: &mut RecommendedWatcher,
+        folders: &BTreeSet<PathBuf>,
+        rules: bool,
+    ) {
+        for folder in folders {
+            self.forget_folder(system, folder);
+        }
+        if rules {
+            let excluded: Vec<_> = self
+                .ignored
+                .iter()
+                .chain(&self.nested)
+                .map(|name| self.spot.root.join(name))
+                .collect();
+            for folder in excluded {
+                self.forget_folder(system, &folder);
+            }
+            if let Err(error) = self.watch_folders(system, "") {
+                eprintln!("The system refuses a folder watch: {error}.");
+            }
+        } else {
+            for folder in folders {
+                if let Some(name) = relative(folder, &self.spot.root)
+                    && self
+                        .spot
+                        .dir
+                        .symlink_metadata(&name)
+                        .is_ok_and(|meta| meta.is_dir())
+                    && let Err(error) = self.watch_folders(system, &name)
+                {
+                    eprintln!("The system refuses a folder watch: {error}.");
+                }
+            }
+        }
+    }
+
+    fn see(&self, event: &Event) -> Vec<Seen> {
         if matches!(event.kind, EventKind::Access(_)) {
             return Vec::new();
         }
@@ -446,6 +517,9 @@ impl Sight {
             {
                 return all(None, false);
             }
+            if named(&in_common, &["info"]) {
+                return Seen::Info;
+            }
             if named(&in_common, &["info/exclude"]) {
                 return all(None, true);
             }
@@ -467,14 +541,15 @@ impl Sight {
         }
         let is_folder = || std::fs::symlink_metadata(path).is_ok_and(|data| data.is_dir());
         match kind {
-            EventKind::Create(CreateKind::Folder) => all(Some(path.to_owned()), false),
-            EventKind::Remove(RemoveKind::Folder) => all(None, false),
+            EventKind::Create(CreateKind::Folder) | EventKind::Remove(RemoveKind::Folder) => {
+                all(Some(path.to_owned()), false)
+            }
             // A rename or an event of no kind of a folder, or of a path that
             // is gone and that can have been a folder.
             EventKind::Create(_)
             | EventKind::Remove(RemoveKind::Any | RemoveKind::Other)
             | EventKind::Modify(ModifyKind::Name(_)) => {
-                if is_folder() {
+                if self.watched.contains(path) || is_folder() {
                     all(Some(path.to_owned()), false)
                 } else if matches!(kind, EventKind::Create(_)) || path.exists() {
                     Seen::Path(name)
@@ -497,12 +572,15 @@ fn collect(
 ) {
     while let Ok(first) = events.recv() {
         let mut paths = Paths::default();
-        let mut folders = Vec::new();
+        let mut folders = BTreeSet::new();
+        let mut info = false;
         let mut rules = false;
         let mut registry = false;
         let mut take = |event: notify::Result<Event>| {
-            // A watch that lost events: each path can be new.
-            let Ok(event) = event else {
+            let Some(event) = event.ok().filter(|event| !event.need_rescan()) else {
+                // A lost event can hide a replacement at any watched path.
+                folders.insert(sight.spot.root.clone());
+                info = true;
                 registry = true;
                 paths.add(&Paths {
                     all: true,
@@ -513,8 +591,9 @@ fn collect(
             for seen in sight.see(&event) {
                 match seen {
                     Seen::Nothing => {}
-                    Seen::Registry => {
-                        registry = true;
+                    Seen::Registry | Seen::Info => {
+                        registry |= matches!(seen, Seen::Registry);
+                        info |= matches!(seen, Seen::Info);
                         paths.add(&Paths {
                             all: true,
                             ..Paths::default()
@@ -551,41 +630,29 @@ fn collect(
                 Err(RecvTimeoutError::Disconnected) => return,
             }
         }
-        if registry {
-            let Some(watcher) = watcher.upgrade() else {
-                return;
-            };
-            sight.watch_registry(&mut lock(&watcher));
-            sight.nested = nested(&sight.spot);
-            rules = true;
-        }
-        if rules {
-            sight.ignored = ignored(&sight.spot);
-        }
-        // New folders, and folders that git no longer ignores, get watches.
-        if cfg!(target_os = "linux") && (rules || !folders.is_empty()) {
-            let Some(watcher) = watcher.upgrade() else {
-                return;
-            };
-            let mut system = watcher
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner());
-            if rules {
-                let _ = sight.watch_folders(&mut system, "");
-            } else {
-                for folder in &folders {
-                    if let Some(name) = relative(folder, &sight.spot.root) {
-                        let _ = sight.watch_folders(&mut system, &name);
-                    }
-                }
-            }
-        }
         // A worktree whose path no longer leads to its handle can be another.
         if !same_folder(&sight.spot.dir, &sight.spot.root) {
             paths.add(&Paths {
                 all: true,
                 ..Paths::default()
             });
+        } else if info || registry || rules || !folders.is_empty() {
+            let Some(watcher) = watcher.upgrade() else {
+                return;
+            };
+            if info {
+                sight.watch_info(&mut lock(&watcher), true);
+            }
+            if registry {
+                sight.watch_registry(&mut lock(&watcher));
+                sight.nested = nested(&sight.spot);
+            }
+            // Git lists only existing ignored folders. A new folder can
+            // match a rule that was already in force before it appeared.
+            sight.ignored = ignored(&sight.spot);
+            if cfg!(target_os = "linux") {
+                sight.refresh_folders(&mut lock(&watcher), &folders, rules || info || registry);
+            }
         }
         if !paths.all && paths.paths.is_empty() {
             continue;

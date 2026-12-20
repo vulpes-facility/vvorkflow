@@ -120,12 +120,15 @@ M5 adds three error codes: `conflict`, the state is not the state that the clien
    The web UI watches a worktree before it reads it, so that no change is lost between the read and the watch, and watches again after `connection.closed`.
 2. The engine watches a worktree while a connection watches it, with one watch of the system for all its connections.\
    It does not watch the folders that git ignores.\
+   On Linux, the engine removes the watches of a folder and its children when the folder moves, disappears or becomes ignored.\
+   A new folder at the same path gets new watches.\
    It does not follow a symbolic link out of the worktree.
 3. The engine collects the changes of 100 ms, and sends each connection that watches the worktree the event `worktree.changed` with `{worktree, paths}`.\
    `paths` holds at most 256 changed paths, relative to the worktree.\
    `paths` is `null` when each path can be new: for more than 256 paths, when the system lost changes, when a folder was made, renamed, or deleted, when an ignore rule changed, and when the path of the worktree no longer leads to its handle.
 4. A connection has at most one event that waits for each worktree: the engine adds the new paths to it, up to the limit, and never waits for a client.
 5. The engine also watches the git data of the worktree, in the folders that git names: `HEAD`, the index, the references, and `packed-refs`, but not the objects.\
+   The engine watches `info/exclude` in the common Git directory and reads the ignore rules again when that file changes.\
    The engine watches the common Git directory for the first linked checkout and the `worktrees` directory for registrations, moves and removals.\
    A change there sends `worktree.changed` with `paths` as `null`.\
    This watch gives a client no way to read the git data.
