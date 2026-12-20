@@ -329,7 +329,8 @@ An agent runs its real TUI in it (value 3).
    The terminal raises the contrast of each color to 4.5:1 at run time (`minimumContrastRatio`), so the colors that a program picks also meet SC 1.4.3.\
    A selection has its own opaque background and foreground.
 3. The program takes each key that the terminal emulators of the system give to a program, also Tab, Escape, and the function keys, such as F6.\
-   `terminalKeyTarget` decides the exceptions, which are the keys that those terminal emulators keep for themselves:
+   `terminalKeyTarget` decides the exceptions, which are the keys that those terminal emulators keep for themselves.\
+   It reads each key by the [keyboard rule](../architecture/workbench.md#keyboard), so a letter below is the letter that the layout prints:
    - On macOS, use the copy and paste keys of Terminal.app before workbench shortcuts.\
      Command+C copies selected text. Command+V pastes the clipboard.\
      Shift+Command+V and the middle button paste the terminal selection.\

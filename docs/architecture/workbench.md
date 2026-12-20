@@ -37,8 +37,7 @@ The menus, the palette, the tooltips, the editor, and Hotkeys read their keys fr
 
 A control MUST keep the input it owns.
 A key that an input method or another control handled MUST NOT trigger an application command.
-AltGr makes text, never a shortcut, in the workbench and in the editor, also for each key binding of CodeMirror and of its search panel.
-On Windows, AltGr comes as Ctrl+Alt, and on macOS and Linux, CodeMirror reads a Ctrl+Alt letter by its key code.
+The [keyboard rule](#keyboard) gives the key of a keydown.
 Holding a key MAY repeat navigation or text input.
 It MUST NOT repeat a command that closes a tab or accepts a dialog.
 An editor, a terminal and the Explorer each have commands local to their focus and selection.
@@ -47,6 +46,37 @@ The end of a session, a file change and a workspace switch are separate events.
 They MUST NOT imply consent to discard edits or stop a running terminal.
 The API adapter sends requests to the engine.
 The engine MUST check the worktree boundary and the expected file revision independently of the UI.
+
+### Keyboard
+
+One rule gives the key of each keydown for the shortcuts of the workbench, the Hotkeys recorder and the keys of the terminal.\
+`shortcutKey` in `apps/desktop/src/pages/workbench/model/shortcuts.ts` has the rule.\
+CodeMirror reads its key bindings in the same order: the character first, and the position only when the character does not match.
+
+The W3C UI Events specification gives the attributes of the rule.\
+`key` is the character of the key in the current layout, and the specification uses it for shortcuts.\
+With Control held, `key` is the character without Control, with Shift and AltGr.\
+`code` is the physical position of the key, with the name of the key at that position on a US layout.\
+`getModifierState('AltGraph')` tells AltGr, and `isComposing` is true for the keys of an IME composition.
+
+A shortcut follows the character that the current layout prints, as the native menus of macOS, Windows and GTK and CodeMirror do.\
+The position is only the fallback.
+
+1. A key of an IME composition (`isComposing`, or the key code 229) MUST NOT run a command or reach a program as a key.\
+   The IME owns its keys until the composition ends, as in the editors of each system.
+2. AltGr makes text, never a shortcut: a key with `getModifierState('AltGraph')`.\
+   Windows can give AltGr as Ctrl+Alt, also without the AltGraph state.\
+   Thus on Windows with Ctrl+Alt, only an ASCII character in `key` gives a key, and the position gives no key.\
+   Each key binding of the editor and of its search panel also checks the AltGraph state, because CodeMirror reads a Ctrl+Alt letter by its key code on macOS and Linux.
+3. A key of the number row (`Digit0` to `Digit9`) is its digit, also on a layout that needs Shift for the digits, such as French AZERTY.
+4. A key with one ASCII character in `key` is that character, with a letter in lower case.\
+   Thus a shortcut follows the letter that the layout prints, such as Z on German QWERTZ, and A, Z, W and the comma on French AZERTY.
+5. Another writing key (a letter, digit or punctuation position, such as `KeyA`, `Comma` or `Backquote`) is the US character of its position.\
+   This applies to a character of a layout that is not Latin, such as Hangul or Cyrillic, and to a dead key.\
+   Thus a layout that is not Latin keeps the shortcuts in their places.
+6. Each other key is its name, such as `F1`, `Enter` or `Insert`.
+
+`apps/desktop/tests/keyboard-layouts.test.ts` checks the rule with one layout for each class: Korean (not Latin, with an IME), English (US), English (US, international) with dead keys, German (AltGr text), French AZERTY (moved Latin letters) and Russian (not Latin, with no Latin letters).
 
 ## Command palette
 

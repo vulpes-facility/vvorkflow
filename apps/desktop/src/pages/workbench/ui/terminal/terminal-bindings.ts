@@ -179,7 +179,7 @@ export function terminalBindings(
       if (platform === 'macos') return target !== 'workbench'
       if (platform === 'linux' && event.altKey) return true
       // Registered shortcuts have already run in the window capture phase.
-      const data = controlLetter(event)
+      const data = controlLetter(event, platform)
       if (data && !terminal.modes.win32InputMode) {
         event.preventDefault()
         terminal.input(data)
