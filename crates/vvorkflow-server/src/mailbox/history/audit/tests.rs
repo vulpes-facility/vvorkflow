@@ -227,6 +227,28 @@ fn a_clear_keeps_unacknowledged_mail_and_the_live_state_of_a_ledger() {
 }
 
 #[test]
+fn a_read_that_expires_nothing_does_not_change_the_audit() {
+    let root = tempfile::tempdir().unwrap();
+    let mail = engine(&root);
+    let mut changes = mail.updates();
+    changes.borrow_and_update();
+    read(&mail, None, None);
+    assert!(!changes.has_changed().unwrap());
+    // The next engine on the same root reads a fresh room for the first time.
+    let (_, a, _) = mail.join("one".into(), Agent::Claude);
+    data(&mail, a, join("ship"));
+    drop(mail);
+    let mail = engine(&root);
+    let mut changes = mail.updates();
+    changes.borrow_and_update();
+    read(&mail, None, None);
+    read(&mail, Some(room("ship")), None);
+    assert!(!changes.has_changed().unwrap());
+    mail.clear_history(None).unwrap();
+    assert!(changes.has_changed().unwrap());
+}
+
+#[test]
 fn an_acknowledgment_changes_the_audit() {
     let root = tempfile::tempdir().unwrap();
     let mail = engine(&root);

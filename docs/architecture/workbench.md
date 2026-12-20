@@ -269,7 +269,8 @@ Closing the terminal or selecting **Refresh** also updates the inventory.
    The response of `mail.read` has no message, and it MUST omit credentials, retry keys and native conversation IDs.\
    This interface has the same trust boundary as the app connection.
 3. A read of `mail.read` or `mail.history` arms one `mail.changed` event on the app connection.\
-   A registration, membership, description or peer roster change invalidates the snapshot, and so does each write of the history: a delivery, a failed delivery, an acknowledgment, a room record or a clear.\
+   A registration, membership, description or peer roster change invalidates the snapshot, and so does each change of a history shard: a delivery, a failed delivery, an acknowledgment, a room record, a clear or an expiry.\
+   A read that changes no shard sends no event, so a read after the event does not start a loop.\
    The event contains no mail data.\
    The open view reads the next snapshot after a change or reconnection without polling.
 4. `mail.history` reads the [mail history](mail.md#history) of the engine for its owner.\
