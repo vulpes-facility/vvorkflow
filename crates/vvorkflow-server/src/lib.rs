@@ -5,6 +5,8 @@
 
 mod client;
 mod direct;
+#[cfg(any(unix, feature = "host"))]
+mod secret;
 
 pub use client::{EngineClient, STREAM_LIMIT};
 pub use direct::{Device, DirectClient, Pair, Prompt, direct_address, validate_certificate};

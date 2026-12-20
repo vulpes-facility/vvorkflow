@@ -11,7 +11,7 @@ use std::{
     path::PathBuf,
 };
 
-fn directory(endpoint: &Endpoint) -> io::Result<PathBuf> {
+pub(super) fn directory(endpoint: &Endpoint) -> io::Result<PathBuf> {
     // Standalone endpoints (including isolated test engines) have their own
     // private profile. Unix runtime directories may be erased at logout.
     #[cfg(unix)]

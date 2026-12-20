@@ -4,6 +4,7 @@
 mod activity;
 mod cli;
 mod codex;
+mod history;
 mod identity;
 mod ids;
 pub(crate) mod peers;
@@ -153,6 +154,10 @@ struct Letter {
     #[serde(skip_serializing_if = "Option::is_none")]
     reply_to: Option<Uuid>,
     body: String,
+    // The room send of this letter, for the history. Only the peer packet
+    // carries it, never the inbox or the DM list of an agent.
+    #[serde(skip)]
+    group: Option<Uuid>,
 }
 
 #[derive(Serialize)]
@@ -226,6 +231,7 @@ pub(crate) struct Mail {
     registered: Notify,
     peers: peers::Peers,
     activity: activity::Activity,
+    history: history::History,
 }
 
 enum Answer {
@@ -243,6 +249,12 @@ impl Mail {
             device,
             ..Self::default()
         }
+    }
+
+    /// Keep the mail history in the private mail profile of this endpoint.
+    pub(crate) fn with_history(mut self, endpoint: &crate::Endpoint) -> Self {
+        self.history = history::History::new(endpoint);
+        self
     }
 }
 
@@ -502,8 +514,17 @@ impl Mail {
             }
             Command::Leave(room) => {
                 rooms::validate(&room)?;
-                let left = member.rooms.remove(&room).is_some();
+                let left = self.update_rooms(member, |rooms| {
+                    rooms.remove(&room);
+                });
                 if left {
+                    self.history.room_event(
+                        &room,
+                        history::Record::Leave {
+                            time_ms: self.history.now(),
+                            agent: history::Party::local(member),
+                        },
+                    );
                     self.refresh_subscriptions(&mut members, None);
                     self.peers.changed();
                     self.activity.changed();
@@ -546,7 +567,9 @@ impl Mail {
                 if member.unavailable == Some(message) {
                     member.unavailable = None;
                 } else if let Some(index) = member.pending.iter().position(|m| m.id == message) {
-                    member.pending.remove(index);
+                    if let Some(letter) = member.pending.remove(index) {
+                        self.acknowledged(id, member.address, &letter);
+                    }
                 } else if let Some(index) = member
                     .changes
                     .iter()
@@ -601,7 +624,7 @@ impl Mail {
         target: Target,
         key: String,
         body: String,
-        broadcast: Option<&str>,
+        broadcast: Option<(&str, Uuid)>,
     ) -> Result<Answer, &'static str> {
         let member = &members[&id];
         let digest: [u8; 32] = Sha256::digest(body.as_bytes()).into();
@@ -619,7 +642,7 @@ impl Mail {
             }
             let (to, room) = match target {
                 Target::Agent(to) => match broadcast {
-                    Some(name) => (to, Some(name.to_owned())),
+                    Some((name, _)) => (to, Some(name.to_owned())),
                     None => (self.destination(members, to)?, None),
                 },
                 Target::Reply(parent) | Target::RoomReply(parent) => {
@@ -660,6 +683,7 @@ impl Mail {
             from: id,
             reply_to,
             body,
+            group: broadcast.map(|(_, group)| group),
         };
         let mut receipt = Receipt {
             room,
@@ -671,8 +695,30 @@ impl Mail {
         let address = member.address;
         let sender = activity::local(member);
         let workspace = member.workspace.clone();
+        let entry = history::Entry::new(
+            &letter,
+            history::Party::local(member),
+            id,
+            self.history.now(),
+        );
+        let owner = member.owner();
+        let own = letter.group.map(|_| message);
         if !members.contains_key(&to) {
-            let (link, rx) = self.peers.forward(to, &key, letter, previous)?;
+            let recipient = self.peers.describe(to);
+            let forwarded = self.peers.forward(to, &key, letter, previous);
+            // A retry keeps the record of the first attempt.
+            if previous.is_none()
+                && let Some(run) = &recipient
+            {
+                let delivery = if forwarded.is_ok() {
+                    history::Delivery::Pending
+                } else {
+                    history::Delivery::Failed
+                };
+                let recipient = history::Recipient::new(history::Party::of(run), delivery, own);
+                self.history.record(&entry, &recipient, Some(&owner), None);
+            }
+            let (link, rx) = forwarded?;
             receipt.pending = Some((link, to));
             members.get_mut(&id).unwrap().sent.insert(key, receipt);
             return Ok(Answer::Forward(rx));
@@ -682,6 +728,16 @@ impl Mail {
             .filter(|_| previous.is_none() && id != to)
             .ok_or("No such peer or cannot send to yourself.")?;
         recipient.enqueue(letter.clone(), address)?;
+        self.history.record(
+            &entry,
+            &history::Recipient::new(
+                history::Party::local(recipient),
+                history::Delivery::Accepted,
+                own,
+            ),
+            Some(&owner),
+            Some(&recipient.owner()),
+        );
         self.activity.record(
             &workspace,
             Some(&recipient.workspace),

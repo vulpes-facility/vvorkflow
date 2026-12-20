@@ -342,6 +342,141 @@ mod tests {
         )
     }
 
+    fn inbox(mail: &Mail, access: (Agent, Uuid, Uuid)) -> Vec<Value> {
+        let Answer::Once(Value::Array(items)) = mail.call(access, Command::Inbox).unwrap() else {
+            panic!()
+        };
+        items
+    }
+
+    #[test]
+    fn the_history_keeps_unacknowledged_mail_and_rooms_across_a_restart_or_handover() {
+        for case in ["restart", "handover", "a day later"] {
+            let root = tempfile::tempdir().unwrap();
+            let endpoint = Endpoint::in_folder(root.path().join("private"));
+            endpoint.prepare().unwrap();
+            let start = 1_800_000_000_000;
+            let now = Arc::new(std::sync::atomic::AtomicU64::new(start));
+            let clock: history::Clock = {
+                let now = Arc::clone(&now);
+                Arc::new(move || now.load(std::sync::atomic::Ordering::SeqCst))
+            };
+            let engine = || Mail {
+                history: history::History::at(root.path().join("history"), clock.clone()),
+                ..Mail::default()
+            };
+            let native = Uuid::new_v4();
+            let mut mail = engine();
+            let (address, _, access, _) = register(&mail, &endpoint, native);
+            mail.call(
+                access,
+                Command::Join {
+                    room: "test-team".into(),
+                    description: None,
+                },
+            )
+            .unwrap();
+            send(&mail, address, "test").unwrap();
+            let next = if case == "handover" {
+                endpoint.of_version("9.0.0")
+            } else {
+                endpoint.clone()
+            };
+            if case == "a day later" {
+                now.store(
+                    start + history::DAY_MS + 1,
+                    std::sync::atomic::Ordering::SeqCst,
+                );
+            }
+            // The previous engine ends with its run and its marker.
+            mail = engine();
+            let (same, _, access, rx) = register(&mail, &next, native);
+            assert_eq!(same, address);
+            let items = inbox(&mail, access);
+            let Answer::Once(rooms) = mail.call(access, Command::Rooms(None)).unwrap() else {
+                panic!()
+            };
+            println!(
+                "{case}: notice={} first={} rooms={}",
+                rx.borrow().batch.is_some(),
+                items[0]["event"]
+                    .as_str()
+                    .or(items[0]["body"].as_str())
+                    .unwrap(),
+                rooms["joined"]
+            );
+            assert!(rx.borrow().batch.is_some());
+            if case == "a day later" {
+                assert_eq!(items[0]["event"], "mail.unavailable");
+                assert_eq!(items.len(), 1);
+                assert_eq!(rooms["joined"], json!([]));
+                continue;
+            }
+            assert_eq!(items.len(), 1);
+            assert_eq!(items[0]["body"], "private body");
+            assert_eq!(rooms["joined"], json!(["test-team"]));
+            mail.call(
+                access,
+                Command::Ack(items[0]["id"].as_str().unwrap().into()),
+            )
+            .unwrap();
+            mail = engine();
+            let (_, _, access, _) = register(&mail, &next, native);
+            assert!(inbox(&mail, access).is_empty());
+            let Answer::Once(rooms) = mail.call(access, Command::Rooms(None)).unwrap() else {
+                panic!()
+            };
+            assert_eq!(rooms["joined"], json!(["test-team"]));
+        }
+    }
+
+    // The rooms come back without pending mail too, and with the latest
+    // description.
+    #[test]
+    fn rooms_and_their_descriptions_come_back_after_a_restart() {
+        let root = tempfile::tempdir().unwrap();
+        let endpoint = Endpoint::in_folder(root.path().join("private"));
+        endpoint.prepare().unwrap();
+        let engine = || {
+            let clock: history::Clock = Arc::new(|| 1_800_000_000_000);
+            Mail {
+                history: history::History::at(root.path().join("history"), clock),
+                ..Mail::default()
+            }
+        };
+        for described in [false, true] {
+            let native = Uuid::new_v4();
+            let mail = engine();
+            let (address, _, access, _) = register(&mail, &endpoint, native);
+            let join = Command::Join {
+                room: "test-team".into(),
+                description: None,
+            };
+            mail.call(access, join).unwrap();
+            if described {
+                let describe = Command::Describe {
+                    room: "test-team".into(),
+                    description: "latest".into(),
+                };
+                mail.call(access, describe).unwrap();
+                send(&mail, address, "test").unwrap();
+            }
+            drop(mail);
+            let mail = engine();
+            let (_, _, access, _) = register(&mail, &endpoint, native);
+            let rooms = |room: Option<&str>| {
+                let list = Command::Rooms(room.map(str::to_owned));
+                let Answer::Once(rooms) = mail.call(access, list).unwrap() else {
+                    panic!()
+                };
+                rooms
+            };
+            assert_eq!(rooms(None)["joined"], json!(["test-team"]));
+            let description = if described { "latest" } else { "" };
+            assert_eq!(rooms(Some("test-team"))["description"], description);
+        }
+    }
+
     #[test]
     fn mail_is_accepted_while_another_engine_holds_the_marker() {
         let root = tempfile::tempdir().unwrap();

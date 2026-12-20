@@ -135,10 +135,43 @@ impl Mail {
             Some(Offer::Taken(saved)) => saved,
             refused => {
                 let member = members.get_mut(&id).unwrap();
-                if refused.is_some() || member.marker.as_mut().is_some_and(Marker::adopt) {
-                    member.warn_unavailable();
+                let recorded =
+                    refused.is_some() || member.marker.as_mut().is_some_and(Marker::adopt);
+                // Only a marker that another live engine holds keeps the
+                // mailbox there. Without a marker nothing waits elsewhere.
+                let free = refused.is_none()
+                    && (!recorded || member.marker.as_ref().is_none_or(Marker::held));
+                let restored = free
+                    .then(|| {
+                        self.history
+                            .restore(member.address, member.agent, &member.workspace)
+                    })
+                    .flatten();
+                let Some(restored) = restored else {
+                    if recorded {
+                        member.warn_unavailable();
+                    }
+                    return;
+                };
+                let mut pending: VecDeque<_> = restored.letters.into();
+                for letter in &mut pending {
+                    let topic = if letter.room.is_some() {
+                        "room.message"
+                    } else {
+                        "dm.received"
+                    };
+                    letter.muted = !member.subscriptions.contains(topic);
                 }
-                return;
+                if !pending.is_empty() {
+                    let _ = member.protect_mail();
+                }
+                Saved {
+                    rooms: restored.rooms,
+                    pending,
+                    marker: member.marker.take(),
+                    unavailable: restored.lost.then(Uuid::new_v4),
+                    changes: VecDeque::new(),
+                }
             }
         };
         // A visible room can have changed or been recreated in our absence.
@@ -149,7 +182,7 @@ impl Mail {
             }
         }
         let member = members.get_mut(&id).unwrap();
-        member.rooms = saved.rooms;
+        self.update_rooms(member, |rooms| *rooms = saved.rooms);
         member.pending = saved.pending;
         member.unavailable = saved.unavailable;
         member.changes = saved.changes;
@@ -227,6 +260,10 @@ impl Marker {
             self.held = Some(file);
         }
         true
+    }
+
+    fn held(&self) -> bool {
+        self.held.is_some()
     }
 
     fn clear(&mut self) {
