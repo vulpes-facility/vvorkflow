@@ -711,6 +711,43 @@ test('invalid input cannot open a file or close the current tab', async ({
   await expect(tab(page)).toHaveCount(0)
 })
 
+test('on French AZERTY, the printed Z undoes in the editor and the printed W closes the tab', async ({
+  page,
+}) => {
+  // The keyboard rule (docs/architecture/workbench.md, "Keyboard"): a
+  // shortcut follows the letter that the layout prints, not its position.
+  await page.goto(story + '&args=platform:windows')
+  await page.getByRole('treeitem', { name: /^scratch\.md/ }).press('Enter')
+  const editor = page.getByRole('textbox', { name: 'scratch.md' })
+  await expect(editor).toBeFocused()
+  await editor.press('End')
+  await page.keyboard.type(' draft')
+  await expect(editor).toContainText('draft')
+  // On AZERTY, Z is where US has W, and W is where US has Z.
+  const press = (key: string, code: string) =>
+    editor.evaluate(
+      (element, [key, code]) => {
+        element.dispatchEvent(
+          new KeyboardEvent('keydown', {
+            key,
+            code,
+            keyCode: key.toUpperCase().charCodeAt(0),
+            ctrlKey: true,
+            bubbles: true,
+            cancelable: true,
+          }),
+        )
+      },
+      [key, code] as const,
+    )
+  await press('z', 'KeyW')
+  await expect(editor).not.toContainText('draft')
+  await expect(tab(page)).toBeVisible()
+  await expect(editor).toBeFocused()
+  await press('w', 'KeyZ')
+  await expect(tab(page)).toHaveCount(0)
+})
+
 test('Office conversion leaves focus where the user moved it', async ({
   page,
 }) => {
