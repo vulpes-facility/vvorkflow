@@ -767,6 +767,95 @@ fn a_name_that_is_not_utf8_is_not_a_project() {
     assert_eq!(refused.code, ErrorCode::FailedPrecondition);
 }
 
+/// A name with no exact text as UTF-8: a byte that is not UTF-8 on Linux,
+/// and a surrogate with no pair on Windows. macOS refuses such a name.
+#[cfg(target_os = "linux")]
+fn not_utf8(name: &str) -> std::ffi::OsString {
+    use std::os::unix::ffi::OsStringExt;
+    let mut bytes = name.as_bytes().to_vec();
+    bytes.push(0xff);
+    std::ffi::OsString::from_vec(bytes)
+}
+
+#[cfg(windows)]
+fn not_utf8(name: &str) -> std::ffi::OsString {
+    use std::os::windows::ffi::OsStringExt;
+    let mut units: Vec<u16> = name.encode_utf16().collect();
+    units.push(0xd800);
+    std::ffi::OsString::from_wide(&units)
+}
+
+/// A listing leaves out a name that is not UTF-8, so that no two entries
+/// have one name in the protocol, and `folder.open` refuses a folder whose
+/// path is not UTF-8, also through a link with a UTF-8 name.
+#[cfg(any(target_os = "linux", windows))]
+#[test]
+fn a_name_that_is_not_utf8_never_reaches_the_protocol() {
+    let base = tempfile::tempdir().unwrap();
+    let folder = base.path().join("notes");
+    let bad = folder.join(not_utf8("bad"));
+    std::fs::create_dir_all(&bad).unwrap();
+    std::fs::create_dir(folder.join("bad\u{fffd}")).unwrap();
+    write(&folder.join("a.md"), "a\n");
+    let engine = engine();
+    engine
+        .open_folder(OpenFolder {
+            path: text(&folder),
+            ..Default::default()
+        })
+        .unwrap();
+    let names: Vec<String> = engine
+        .list_directory(ListDirectory {
+            worktree: text(&folder),
+            path: String::new(),
+        })
+        .unwrap()
+        .into_iter()
+        .map(|entry| entry.name)
+        .collect();
+    assert_eq!(names, ["bad\u{fffd}", "a.md"]);
+
+    let link = base.path().canonicalize().unwrap().join("link");
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(&bad, &link).unwrap();
+    #[cfg(windows)]
+    std::os::windows::fs::symlink_dir(&bad, &link).unwrap();
+    let refused = engine
+        .open_folder(OpenFolder {
+            path: link.to_str().unwrap().to_owned(),
+            ..Default::default()
+        })
+        .unwrap_err();
+    assert_eq!(refused.code, ErrorCode::InvalidArgument);
+}
+
+/// Git status leaves out a path that is not UTF-8. Git for Windows cannot
+/// write a surrogate with no pair as UTF-8, so only Linux checks it.
+#[cfg(target_os = "linux")]
+#[test]
+fn git_status_leaves_out_a_path_that_is_not_utf8() {
+    let base = tempfile::tempdir().unwrap();
+    let main = repository(base.path());
+    write(&main.join(not_utf8("bad")), "a\n");
+    write(&main.join("bad\u{fffd}"), "b\n");
+    let engine = engine();
+    engine
+        .open_folder(OpenFolder {
+            path: text(&main),
+            ..Default::default()
+        })
+        .unwrap();
+    let paths: Vec<String> = engine
+        .read_status(ReadStatus {
+            worktree: text(&main),
+        })
+        .unwrap()
+        .into_iter()
+        .map(|changed| changed.path)
+        .collect();
+    assert_eq!(paths, ["bad\u{fffd}"]);
+}
+
 #[test]
 fn linked_checkouts_are_separate_from_their_parent_and_git_data() {
     let base = tempfile::tempdir().unwrap();
