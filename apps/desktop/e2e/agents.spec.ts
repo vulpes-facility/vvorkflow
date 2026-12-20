@@ -5,6 +5,7 @@ import { tabToControl } from './keyboard.js'
 declare global {
   interface Window {
     usageReads?: string[]
+    startedIn?: (string | null)[]
   }
 }
 
@@ -94,6 +95,9 @@ test('Start combines the executable with a single line of shell arguments only o
   page,
 }) => {
   const commands = () => page.evaluate(() => window.terminalInput ?? [])
+  // A file tab of the current worktree makes it the viewed worktree.
+  await page.getByRole('button', { name: 'AGENTS.md', exact: true }).click()
+  await expect(page.getByRole('textbox', { name: 'AGENTS.md' })).toBeVisible()
   await harnesses(page)
   const form = page.getByRole('group', { name: 'Claude Code', exact: true })
   const args = form.getByLabel('Arguments', { exact: true })
@@ -114,6 +118,10 @@ test('Start combines the executable with a single line of shell arguments only o
   await start.click()
   expect(await commands()).toEqual([
     '/usr/local/bin/claude --model sonnet --name "review team"',
+  ])
+  // The terminal starts in the worktree that the user views.
+  expect(await page.evaluate(() => window.startedIn)).toEqual([
+    '~/code/vvorkflow.terminal-tabs',
   ])
   await form.getByLabel('Path', { exact: true }).fill('/custom path/claude')
   await form.getByRole('button', { name: 'Save', exact: true }).click()

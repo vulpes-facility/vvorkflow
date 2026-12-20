@@ -3,10 +3,11 @@ import type { WindowControls as Controls } from '@/shared/api'
 import { cn, type Platform } from '@/shared/lib'
 import { WindowControls } from './window-controls'
 
-/** The project and the worktree that the window shows. */
+/** The workspace and the worktree that the window shows. */
 export interface WindowContext {
+  /** The name of the workspace. */
   project: string
-  /** The branch of the active worktree. */
+  /** The branch of its project, when it has one project. */
   branch?: string
 }
 

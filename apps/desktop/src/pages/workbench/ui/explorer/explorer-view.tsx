@@ -47,6 +47,8 @@ interface ExplorerViewProps {
    */
   defaultExpanded?: string[]
   onOpenFile?: (id: string) => void
+  /** Tells the id of each row that the user selects. */
+  onSelect?: (id: string) => void
   /** Opens a folder in the external terminal, from the menu of its row. */
   onOpenInTerminal?: (folder: string) => void
   /** Takes a repository away from the workspace, from the menu of its row. */
@@ -97,6 +99,7 @@ export function ExplorerView({
   onMove,
   defaultExpanded,
   onOpenFile,
+  onSelect,
   onOpenInTerminal,
   onRemoveRepository,
 }: ExplorerViewProps) {
@@ -383,6 +386,7 @@ export function ExplorerView({
           expanded={expanded}
           onExpandedChange={setExpanded}
           onOpenFile={onOpenFile}
+          onSelect={onSelect}
           actions={actions}
         />
       </div>

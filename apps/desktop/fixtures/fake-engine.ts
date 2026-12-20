@@ -1,0 +1,274 @@
+// The engine of the tests runs in Node and in the stories, so it uses no
+// module of `src/`, and spells out the shapes of the protocol it answers.
+
+declare global {
+  interface Window {
+    /** The engine that the windows of a test share, which the test gives. */
+    vvEngine?: (
+      label: string,
+      command: string,
+      args: unknown,
+    ) => Promise<FakeAnswer>
+    /** The label of this window, which the test gives. */
+    vvWindow?: string
+  }
+}
+
+/** A terminal session, as `session.list` answers it. */
+export interface FakeSession {
+  id: string
+  title: string
+  folder: string
+  columns: number
+  rows: number
+  workspace?: string
+}
+
+/** The projects root of the fake engine. */
+export const fakeRoot = '/home/alex/projects'
+
+/** A refusal of the engine or of the app core, as the client parses it. */
+export interface FakeRefusal {
+  code: string
+  message: string
+}
+
+/** The answer of the fake engine to one call of the web UI. */
+export type FakeAnswer = { value: unknown } | { refusal: FakeRefusal }
+
+interface WorkspaceFile {
+  projects: string[]
+  settings: Record<string, unknown>
+  version: number
+}
+
+const name = (path: string) =>
+  path.slice(path.lastIndexOf('/') + 1).replace(/\.vvorkflow-workspace$/, '')
+
+/**
+ * A small engine and app core for the real workbench of `src/`, which the
+ * windows of a test share: the sessions, the workspace files and their
+ * state, and the workspaces that each window owns, as
+ * `src-tauri/src/workbenches.rs` keeps them for one engine.
+ */
+export class FakeEngine {
+  sessions: FakeSession[] = []
+  readonly states = new Map<string, unknown>()
+  readonly files = new Map<string, WorkspaceFile>()
+  /** The keys of the recent workspaces, the last one first. */
+  recent: string[] = []
+  /** The answer of `startup_folders` for each window. */
+  readonly startup = new Map<string, string[] | null>()
+  /** The keys that each window owns: its workspace first. */
+  readonly owners = new Map<string, string[]>()
+  /** The title of each window, as the system shows it. */
+  readonly titles = new Map<string, string>()
+  /** Each window that got the focus because it owns a workspace. */
+  readonly focused: string[] = []
+  /** The paths that the next dialogs of the app pick, in order. */
+  readonly picks: string[] = []
+  /** Each `session.create` waits for it, when the test sets it. */
+  hold?: Promise<void>
+  /** The number of sessions that `session.create` started. */
+  created = 0
+  /** The folders of the projects root. */
+  readonly projects: string[]
+  private next = 1
+
+  constructor(projects: string[], recent: string[] = []) {
+    this.projects = projects
+    this.recent = recent
+  }
+
+  /** Answers one call of the window `label`. */
+  async answer(
+    label: string,
+    command: string,
+    args: Record<string, unknown> | undefined,
+  ): Promise<FakeAnswer> {
+    try {
+      return { value: await this.call(label, command, args ?? {}) }
+    } catch (thrown) {
+      return {
+        refusal:
+          typeof thrown === 'object' && thrown && 'code' in thrown
+            ? (thrown as FakeRefusal)
+            : { code: 'internal', message: String(thrown) },
+      }
+    }
+  }
+
+  private workspace(path: string) {
+    const file = this.files.get(path)
+    return {
+      key: path,
+      name: name(path),
+      projects: file?.projects ?? [path],
+      settings: file?.settings ?? {},
+      file: file ? path : null,
+      version: file ? String(file.version) : undefined,
+      state: this.states.get(path) ?? null,
+    }
+  }
+
+  private visit(key: string) {
+    this.recent = [key, ...this.recent.filter((other) => other !== key)]
+  }
+
+  private claim(label: string, key: string | null, continues: string[]) {
+    if (key === null) {
+      this.owners.delete(label)
+      return []
+    }
+    const owner = (wanted: string) =>
+      [...this.owners].find(
+        ([other, keys]) => other !== label && keys.includes(wanted),
+      )?.[0]
+    const other = owner(key)
+    if (other) {
+      this.focused.push(other)
+      return null
+    }
+    const kept = [...new Set(continues)].filter(
+      (wanted) => wanted !== key && !owner(wanted),
+    )
+    this.owners.set(label, [key, ...kept])
+    return kept
+  }
+
+  private async request(method: string, params: Record<string, unknown>) {
+    switch (method) {
+      case 'hello':
+        return { protocol: 12, root: fakeRoot, engineVersion: '0.0.0' }
+      case 'project.list':
+        return this.projects.map((path) => ({
+          path,
+          name: name(path),
+          git: false,
+        }))
+      case 'folder.open': {
+        const path = String(params.path)
+        return {
+          git: false,
+          name: name(path),
+          worktrees: [{ path, current: true }],
+        }
+      }
+      case 'directory.list':
+      case 'git.status':
+      case 'agent.list':
+        return []
+      case 'worktree.watch':
+      case 'worktree.unwatch':
+      case 'session.detach':
+      case 'session.resize':
+      case 'session.write':
+        return {}
+      case 'workspace.recent':
+        return this.recent.map((key) => ({
+          key,
+          name: name(key),
+          file: this.files.has(key) ? key : null,
+        }))
+      case 'workspace.open': {
+        const path = String(params.path)
+        if (!params.watch) this.visit(path)
+        return this.workspace(path)
+      }
+      case 'workspace.write': {
+        const path = String(params.path)
+        const version = (this.files.get(path)?.version ?? 0) + 1
+        this.files.set(path, {
+          projects: params.projects as string[],
+          settings: (params.settings as Record<string, unknown>) ?? {},
+          version,
+        })
+        this.visit(path)
+        return this.workspace(path)
+      }
+      case 'workspace.saveState':
+        this.states.set(String(params.key), params.state)
+        return {}
+      case 'session.profiles':
+        return [
+          { name: 'zsh', program: '/bin/zsh', arguments: [], default: true },
+        ]
+      case 'session.create': {
+        await this.hold
+        const info: FakeSession = {
+          id: `session-${this.next}`,
+          title: `T${this.next++}`,
+          folder: (params.worktree as string | undefined) ?? fakeRoot,
+          columns: Number(params.columns),
+          rows: Number(params.rows),
+          workspace: params.workspace as string | undefined,
+        }
+        this.sessions.push(info)
+        this.created++
+        return info
+      }
+      case 'session.list':
+        return this.sessions
+      case 'session.attach': {
+        const info = this.sessions.find(({ id }) => id === params.session)
+        if (!info) throw { code: 'notFound', message: 'The session ended.' }
+        return info
+      }
+      case 'session.kill':
+        this.sessions = this.sessions.filter(({ id }) => id !== params.session)
+        return {}
+      default:
+        throw {
+          code: 'unavailable',
+          message: `No ${method} in the fake engine.`,
+        }
+    }
+  }
+
+  private async call(
+    label: string,
+    command: string,
+    args: Record<string, unknown>,
+  ): Promise<unknown> {
+    switch (command) {
+      case 'request': {
+        const { method, params } = args.request as {
+          method: string
+          params: Record<string, unknown>
+        }
+        return this.request(method, params)
+      }
+      case 'stream':
+      case 'ack':
+      case 'set_menus':
+        return null
+      case 'startup_folders':
+        return this.startup.get(label) ?? null
+      case 'claim_workspace':
+        return this.claim(
+          label,
+          args.key as string | null,
+          args.continues as string[],
+        )
+      case 'plugin:window|set_title':
+        this.titles.set(label, String(args.value))
+        return null
+      case 'read_settings':
+        return {
+          colorTheme: 'dark',
+          terminalScreenReader: false,
+          terminalProfile: null,
+          externalTerminal: null,
+        }
+      case 'list_engines':
+        return { engines: [], current: null }
+      case 'external_terminals':
+        return []
+      case 'plugin:dialog|open':
+      case 'plugin:dialog|save':
+        return this.picks.shift() ?? null
+      default:
+        throw { code: 'unavailable', message: `No ${command} in the fake app.` }
+    }
+  }
+}
