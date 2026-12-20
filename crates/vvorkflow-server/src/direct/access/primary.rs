@@ -38,7 +38,7 @@ impl Profile {
 
     // Only the current owner can release the port. A process with an older
     // release or a different root must leave that owner alone.
-    async fn request(&self) -> Option<(WebSocketStream<ClientStream>, bool)> {
+    async fn request(&self) -> Option<WebSocketStream<ClientStream>> {
         let release = self.endpoint.version()?.to_string();
         let mut others = self.endpoint.others().ok()?;
         others.retain(|ep| ep.earlier_than(&self.endpoint));
@@ -51,9 +51,9 @@ impl Profile {
                 protocol: vvorkflow_protocol::PROTOCOL_VERSION,
             });
             if let Ok(mut ws) = connect(&ep, request).await
-                && let Ok(active) = read(&mut ws).await
+                && read::<_, bool>(&mut ws).await.is_ok()
             {
-                return Some((ws, active));
+                return Some(ws);
             }
         }
         None
@@ -113,20 +113,13 @@ impl Manager {
             self.problem = Some(SECONDARY.into());
             return Ok(());
         }
+        // The new owner keeps the lock and its local work also when the
+        // address does not open. The connection manager shows the problem,
+        // and a busy address opens at a retry, also while the previous owner
+        // still frees the port as it drains.
         self.restore(direct).await;
-        if let Some((mut ws, was_listening)) = previous {
-            let success = !was_listening || direct.is_some();
-            if !success {
-                self.primary = None;
-                self.retry = None;
-            }
-            let _ = timeout(DEADLINE, send(&mut ws, &success)).await;
-            if !success {
-                return Err(self
-                    .problem
-                    .take()
-                    .unwrap_or_else(|| "Listener handover failed.".into()));
-            }
+        if let Some(mut ws) = previous {
+            let _ = timeout(DEADLINE, send(&mut ws, &true)).await;
         }
         profile.active.store(true, Ordering::Release);
         Ok(())

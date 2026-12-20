@@ -73,7 +73,9 @@ local workbench ─────► primary engine ◄───── paired work
    It removes each unconfirmed pairing grant before it releases the lock ([Desktop access and pairing](peers.md#desktop-access-and-pairing)).\
    It keeps its sessions and the permission checks on existing connections.\
    The new owner takes the lock and opens the saved address before it confirms the handover.\
-   If the new owner fails to open an active address or the connection closes before confirmation, the previous owner tries to take the lock and restore the listener.\
+   If the address does not open, the new owner keeps the lock and its local work, and confirms the handover.\
+   The connection manager shows the problem, and the new owner retries a busy or unavailable address as [Desktop access and pairing](peers.md#desktop-access-and-pairing) describes, also while the previous owner still frees the port as it drains.\
+   If the connection closes before confirmation, the previous owner tries to take the lock and restore the listener.\
    The previous owner waits at most four seconds for confirmation.\
    A handover MUST NOT write the connection preference.\
    A standalone engine or an explicit listener under operator control does not participate.
