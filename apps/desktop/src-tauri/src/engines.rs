@@ -235,7 +235,7 @@ impl Engines {
             )
         };
         let id = new_id()?;
-        let mut list = self.lock();
+        // No other engine has the new id, so the store needs no lock.
         self.secrets.set(&id, &value).map_err(|message| {
             error(
                 ErrorCode::FailedPrecondition,
@@ -247,17 +247,22 @@ impl Engines {
             name: name.to_owned(),
             address,
         };
-        let mut next = list.clone();
-        next.engines.push(engine.clone());
-        if let Err(failure) = self.save(&next) {
+        let saved = {
+            let mut list = self.lock();
+            let mut next = list.clone();
+            next.engines.push(engine.clone());
+            self.save(&next).map(|()| {
+                *list = next;
+                self.credentials
+                    .lock()
+                    .unwrap()
+                    .insert(engine.id.clone(), Some(credential));
+            })
+        };
+        if let Err(failure) = saved {
             let _ = self.secrets.delete(&engine.id);
             return Err(failure);
         }
-        *list = next;
-        self.credentials
-            .lock()
-            .unwrap()
-            .insert(engine.id.clone(), Some(credential));
         Ok(engine)
     }
 
@@ -266,24 +271,26 @@ impl Engines {
     /// Refuses the engine that the app uses (`failedPrecondition`): the user
     /// first picks another one. Refuses an unknown engine (`notFound`).
     pub fn remove(&self, id: &str) -> Result<(), EngineError> {
-        let mut list = self.lock();
-        if list.current.as_deref() == Some(id) {
-            return Err(error(
-                ErrorCode::FailedPrecondition,
-                "The app uses this engine: pick another engine first.".to_owned(),
-            ));
+        {
+            let mut list = self.lock();
+            if list.current.as_deref() == Some(id) {
+                return Err(error(
+                    ErrorCode::FailedPrecondition,
+                    "The app uses this engine: pick another engine first.".to_owned(),
+                ));
+            }
+            let mut next = list.clone();
+            next.engines.retain(|engine| engine.id != id);
+            if next.engines.len() == list.engines.len() {
+                return Err(error(
+                    ErrorCode::NotFound,
+                    format!("No engine has the id {id}."),
+                ));
+            }
+            self.save(&next)?;
+            *list = next;
+            self.credentials.lock().unwrap().remove(id);
         }
-        let mut next = list.clone();
-        next.engines.retain(|engine| engine.id != id);
-        if next.engines.len() == list.engines.len() {
-            return Err(error(
-                ErrorCode::NotFound,
-                format!("No engine has the id {id}."),
-            ));
-        }
-        self.save(&next)?;
-        *list = next;
-        self.credentials.lock().unwrap().remove(id);
         // A token that stays in the store is no risk: no later engine gets
         // this id.
         let _ = self.secrets.delete(id);
@@ -328,15 +335,17 @@ impl Engines {
                 .ok_or_else(|| missing("This device is no longer paired".into()))?;
             return Ok((address, Credential::Direct(peer.certificate)));
         }
-        let mut credentials = self.credentials.lock().unwrap();
-        if let Some(Some(saved)) = credentials.get(&engine.id) {
+        let saved = self.credentials.lock().unwrap().get(&engine.id).cloned();
+        if let Some(Some(saved)) = saved {
             if matches!(saved, Credential::Direct(_)) != address.starts_with("wss://") {
                 return Err(missing("The connection type changed".into()));
             }
-            return Ok((address, saved.clone()));
+            return Ok((address, saved));
         }
+        // The store can be slow or wait for the user, so the read holds no
+        // lock: the list and the other credentials stay free.
         let value = self.secrets.get(&engine.id, prompt).map_err(|message| {
-            credentials.insert(engine.id.clone(), None);
+            self.remember(&engine.id, None);
             error(ErrorCode::FailedPrecondition, format!(
                 "Cannot read the credential for {} ({message}). Retry access in Settings > Engine.",
                 engine.name
@@ -351,8 +360,20 @@ impl Engines {
         } else {
             Credential::Loopback(Token::new(&value).map_err(missing)?)
         };
-        credentials.insert(engine.id.clone(), Some(auth.clone()));
+        self.remember(&engine.id, Some(auth.clone()));
         Ok((address, auth))
+    }
+
+    // Keep a read only for an engine that is still in the list, so that a
+    // removal during the read leaves nothing behind.
+    fn remember(&self, id: &str, credential: Option<Credential>) {
+        let list = self.lock();
+        if list.engines.iter().any(|engine| engine.id == id) {
+            self.credentials
+                .lock()
+                .unwrap()
+                .insert(id.to_owned(), credential);
+        }
     }
 
     pub fn current(&self) -> Result<Option<(String, Credential)>, EngineError> {
@@ -364,7 +385,7 @@ impl Engines {
 
     /// A missing credential disables mail for that address only.
     pub(crate) fn mail_targets(&self) -> Vec<(String, Credential)> {
-        self.lock()
+        self.list()
             .engines
             .iter()
             .filter_map(|engine| self.target(engine, Prompt::Never).ok())
@@ -708,6 +729,124 @@ mod tests {
             }
         );
         assert!(engines.remove(&engine.id).is_err());
+    }
+
+    /// A credential store that blocks each operation that `slow` names,
+    /// such as a Keychain that waits for the user, until the test releases
+    /// it.
+    #[derive(Clone)]
+    struct SlowSecrets {
+        store: MemorySecrets,
+        slow: Arc<Mutex<Option<(&'static str, String)>>>,
+        started: Arc<Mutex<std::sync::mpsc::Sender<()>>>,
+        release: Arc<Mutex<std::sync::mpsc::Receiver<()>>>,
+    }
+
+    impl SlowSecrets {
+        fn new() -> (
+            Self,
+            std::sync::mpsc::Receiver<()>,
+            std::sync::mpsc::Sender<()>,
+        ) {
+            let (started, waiting) = std::sync::mpsc::channel();
+            let (release, released) = std::sync::mpsc::channel();
+            let secrets = SlowSecrets {
+                store: MemorySecrets::default(),
+                slow: Arc::default(),
+                started: Arc::new(Mutex::new(started)),
+                release: Arc::new(Mutex::new(released)),
+            };
+            (secrets, waiting, release)
+        }
+
+        // The id "*" names each id.
+        fn wait(&self, operation: &'static str, id: &str) {
+            let slow = self.slow.lock().unwrap().clone();
+            if slow.is_some_and(|(op, slow)| op == operation && (slow == "*" || slow == id)) {
+                let _ = self.started.lock().unwrap().send(());
+                let _ = self.release.lock().unwrap().recv();
+            }
+        }
+    }
+
+    impl Secrets for SlowSecrets {
+        fn set(&self, id: &str, token: &str) -> Result<(), String> {
+            self.wait("set", id);
+            self.store.set(id, token)
+        }
+
+        fn get(&self, id: &str, prompt: Prompt) -> Result<String, String> {
+            self.wait("get", id);
+            self.store.get(id, prompt)
+        }
+
+        fn delete(&self, id: &str) -> Result<(), String> {
+            self.wait("delete", id);
+            self.store.delete(id)
+        }
+    }
+
+    /// Runs `check` on another thread, and fails if it waits. The time limit
+    /// only stops a test that would wait forever.
+    fn goes_on<T: Send + 'static>(check: impl FnOnce() -> T + Send + 'static) -> T {
+        let (done, result) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let _ = done.send(check());
+        });
+        result
+            .recv_timeout(std::time::Duration::from_secs(10))
+            .expect("the list and a saved credential never wait for the credential store")
+    }
+
+    // The connection manager reads the list on the UI thread. A slow read,
+    // write or removal in the credential store MUST NOT hold it.
+    #[test]
+    fn a_slow_credential_store_holds_neither_the_list_nor_a_saved_credential() {
+        let folder = tempfile::tempdir().unwrap();
+        let (secrets, started, release) = SlowSecrets::new();
+        let file = folder.path().join("engines.json");
+        let engines = Arc::new(Engines::load(file, Box::new(secrets.clone())));
+        let slow = engines.add("Slow", "localhost:7878", TOKEN).unwrap();
+        let saved = engines.add("Saved", "localhost:7879", TOKEN).unwrap();
+        engines.clear_credentials();
+        engines.target(&saved, Prompt::Never).unwrap();
+        let check = |engines: &Arc<Engines>, saved: &super::RemoteEngine| {
+            let (engines, saved) = (Arc::clone(engines), saved.clone());
+            goes_on(move || {
+                assert_eq!(engines.list().engines.len(), 2);
+                assert!(engines.target(&saved, Prompt::Never).is_ok());
+            });
+        };
+
+        *secrets.slow.lock().unwrap() = Some(("get", slow.id.clone()));
+        let mail = {
+            let engines = Arc::clone(&engines);
+            std::thread::spawn(move || engines.mail_targets())
+        };
+        started.recv().unwrap();
+        check(&engines, &saved);
+        release.send(()).unwrap();
+        assert_eq!(mail.join().unwrap().len(), 2);
+
+        *secrets.slow.lock().unwrap() = Some(("set", "*".into()));
+        let added = {
+            let engines = Arc::clone(&engines);
+            std::thread::spawn(move || engines.add("New", "localhost:7880", TOKEN))
+        };
+        started.recv().unwrap();
+        check(&engines, &saved);
+        release.send(()).unwrap();
+        let added = added.join().unwrap().unwrap();
+
+        *secrets.slow.lock().unwrap() = Some(("delete", added.id.clone()));
+        let removed = {
+            let engines = Arc::clone(&engines);
+            std::thread::spawn(move || engines.remove(&added.id))
+        };
+        started.recv().unwrap();
+        check(&engines, &saved);
+        release.send(()).unwrap();
+        removed.join().unwrap().unwrap();
     }
 
     #[test]
