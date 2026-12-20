@@ -1,4 +1,5 @@
-import { useCallback, useMemo, useState } from 'react'
+import { useQueryClient } from '@tanstack/react-query'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import {
   agentHome,
   gitSource,
@@ -6,6 +7,7 @@ import {
   isTauri,
   openExternalEntry,
   openLink,
+  setWindowTitle,
   type WindowControls,
 } from '@/shared/api'
 import type { Platform } from '@/shared/lib'
@@ -13,10 +15,11 @@ import { appSettings } from '../api/app-settings'
 import { appUpdates } from '../api/app-updates'
 import { browserPages } from '../api/browser-pages'
 import { engineConnections } from '../api/engine-connections'
-import { useEngineExplorer } from '../api/engine-explorer'
+import { projectQuery, useEngineExplorer } from '../api/engine-explorer'
 import { engineFiles } from '../api/engine-files'
 import { useEngineProjects } from '../api/engine-projects'
 import { engineMail, engineUsage, worktreeWatch } from '../api/engine-stream'
+import { terminalWorktree } from '../model/terminal-owner'
 import { WorkspaceJournal } from '../model/workspace-journal'
 import { useEngineTerminals, useSessionList } from '../api/engine-terminals'
 import { useEngineWorkspace } from '../api/engine-workspace'
@@ -24,6 +27,7 @@ import { useExternalTerminals } from '../api/external-terminals'
 import { systemMenuBar } from '../api/menu-bar'
 import { useSettingsLayers } from '../api/settings-layers'
 import type { WorkspaceView } from '../model/workspace-tabs'
+import type { WindowContext } from './title-bar/title-bar'
 import { WorkbenchPage } from './workbench-page'
 
 interface WorkbenchProps {
@@ -67,11 +71,26 @@ export function Workbench({ platform, windowControls }: WorkbenchProps) {
     () => current && { ...current, from },
     [current, from],
   )
-  const terminalFolder = useCallback(() => {
-    const worktrees = repositories?.[0]?.worktrees ?? []
-    return (worktrees.find((worktree) => worktree.current) ?? worktrees[0])
-      ?.path
-  }, [repositories])
+  // A terminal of a workspace starts in one of its worktrees, also while its
+  // projects still open; a window with no workspace starts it in the root.
+  const queryClient = useQueryClient()
+  const projectsOfWorkspace = current?.projects
+  const terminalFolder = useCallback(
+    async (viewed?: string) => {
+      if (!projectsOfWorkspace?.length) return undefined
+      const opened = await Promise.all(
+        projectsOfWorkspace.map((project) =>
+          queryClient
+            .fetchQuery({ ...projectQuery(project), staleTime: Infinity })
+            .catch(() => undefined),
+        ),
+      )
+      const worktree = terminalWorktree(opened, viewed)
+      if (!worktree) throw new Error('No project of this workspace is open.')
+      return worktree
+    },
+    [projectsOfWorkspace, queryClient],
+  )
   const {
     terminals,
     otherTerminals,
@@ -83,12 +102,34 @@ export function Workbench({ platform, windowControls }: WorkbenchProps) {
     newTerminalWith,
     killTerminal,
     problem,
-  } = useEngineTerminals(terminalFolder, terminalWorkspace, profilesFor, list)
+  } = useEngineTerminals(
+    terminalFolder,
+    terminalWorkspace,
+    profilesFor,
+    list,
+    workspaces.hold,
+  )
   const externalTerminals = useExternalTerminals(terminalFolder)
+  // Each window shows the name of its workspace, also in the taskbar and the
+  // window switcher of the system.
+  const name = current?.name
+  useEffect(
+    () => setWindowTitle(name ? `${name} - vvorkflow` : 'vvorkflow'),
+    [name],
+  )
+  const branch =
+    current?.projects.length === 1
+      ? repositories[0]?.worktrees.find((worktree) => worktree.current)?.branch
+      : undefined
+  const context: WindowContext | undefined = useMemo(
+    () => (name ? { project: name, branch: branch ?? undefined } : undefined),
+    [name, branch],
+  )
 
   return (
     <WorkbenchPage
       platform={platform}
+      context={context}
       journal={journal}
       syncProblem={workspaces.syncProblem}
       terminalProblem={problem}

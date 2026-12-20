@@ -68,6 +68,12 @@ const screens = [
   'screens-workbench--settings-plugins-reflow-320',
   'screens-workbench--settings-harnesses',
   'screens-workbench--settings-harnesses-light',
+  'screens-workbench--notice',
+  'screens-workbench--notice-light',
+  'screens-workbench--notice-reflow-320',
+  'screens-workbench--file-notice',
+  'screens-workbench--file-notice-light',
+  'screens-workbench--file-notice-reflow-320',
   'screens-workbench--settings-harnesses-reflow-320',
   'screens-workbench--settings-hotkeys',
   'screens-workbench--settings-hotkeys-reflow-320',
@@ -150,6 +156,8 @@ const viewports: Record<string, { width: number; height: number }> = {
   'screens-workbench--root-error-reflow-320': { width: 320, height: 256 },
   'screens-workbench--long-tab-names-reflow-320': { width: 320, height: 640 },
   'screens-workbench--many-tabs-reflow-320': { width: 320, height: 640 },
+  'screens-workbench--notice-reflow-320': { width: 320, height: 256 },
+  'screens-workbench--file-notice-reflow-320': { width: 320, height: 256 },
   'screens-editor--reflow-320': { width: 320, height: 256 },
   'screens-editor--search-reflow-320': { width: 320, height: 320 },
   'screens-workbench--settings-reflow-320': { width: 320, height: 560 },
@@ -238,6 +246,39 @@ for (const id of screens) {
     }
     if (id.startsWith('screens-workbench--many-tabs'))
       await page.locator('.cm-content').first().waitFor()
+    // A notice waits for its actions and the tabs of its workspace.
+    if (id.startsWith('screens-workbench--notice')) {
+      await page
+        .locator('[data-slot="status-notice"]')
+        .getByRole('button', { name: 'Retry' })
+        .waitFor()
+      await page.getByRole('tab', { name: 'README.md', exact: true }).waitFor()
+    }
+
+    // A file notice: an edit, and a change of another program on the disk.
+    if (id.startsWith('screens-workbench--file-notice')) {
+      const row = page.getByRole('treeitem', { name: /^scratch\.md/ })
+      // In a narrow window the Explorer is in the drawer.
+      if (id.endsWith('-320')) {
+        await page.getByRole('tab', { name: 'Explorer' }).click()
+      }
+      await row.focus()
+      await page.keyboard.press('Enter')
+      const editor = page.getByRole('textbox', { name: 'scratch.md' })
+      await expect(editor).toContainText('# Job queue')
+      // Escape closes the drawer, so the editor takes the keys.
+      if (id.endsWith('-320')) await page.keyboard.press('Escape')
+      await editor.click()
+      await editor.press('Control+End')
+      await page.keyboard.type('Edit.')
+      await page.evaluate(() =>
+        window.sampleFiles!.change('scratch.md', 'Newer.\n'),
+      )
+      await page
+        .locator('[data-slot="status-notice"]')
+        .getByRole('button', { name: 'Use disk version' })
+        .waitFor()
+    }
 
     // The editor highlights a file after its language loads, and opens the
     // search panel on `mod+F`.

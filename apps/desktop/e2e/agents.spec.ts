@@ -5,6 +5,7 @@ import { tabToControl } from './keyboard.js'
 declare global {
   interface Window {
     usageReads?: string[]
+    startedIn?: (string | null)[]
   }
 }
 
@@ -70,7 +71,14 @@ test('agent paths can be configured and reset without starting a terminal', asyn
   await expect(page.getByText('/custom path/agy')).toBeVisible()
   await page.getByRole('tab', { name: 'Explorer' }).click()
   await page.getByRole('tab', { name: 'Agents' }).click()
-  await harnesses(page)
+  // The Settings tab that is open already gives its content the focus.
+  await page.getByRole('button', { name: 'Settings', exact: true }).click()
+  await expect(
+    page
+      .getByRole('tabpanel', { name: 'Settings', exact: true })
+      .getByRole('region', { name: 'Settings', exact: true }),
+  ).toBeFocused()
+  await page.getByRole('button', { name: 'Harnesses', exact: true }).click()
   await expect(args).toHaveValue('--agent "custom agent"')
   await program.fill('discard')
   await page.keyboard.press('Escape')
@@ -87,6 +95,9 @@ test('Start combines the executable with a single line of shell arguments only o
   page,
 }) => {
   const commands = () => page.evaluate(() => window.terminalInput ?? [])
+  // A file tab of the current worktree makes it the viewed worktree.
+  await page.getByRole('button', { name: 'AGENTS.md', exact: true }).click()
+  await expect(page.getByRole('textbox', { name: 'AGENTS.md' })).toBeVisible()
   await harnesses(page)
   const form = page.getByRole('group', { name: 'Claude Code', exact: true })
   const args = form.getByLabel('Arguments', { exact: true })
@@ -107,6 +118,10 @@ test('Start combines the executable with a single line of shell arguments only o
   await start.click()
   expect(await commands()).toEqual([
     '/usr/local/bin/claude --model sonnet --name "review team"',
+  ])
+  // The terminal starts in the worktree that the user views.
+  expect(await page.evaluate(() => window.startedIn)).toEqual([
+    '~/code/vvorkflow.terminal-tabs',
   ])
   await form.getByLabel('Path', { exact: true }).fill('/custom path/claude')
   await form.getByRole('button', { name: 'Save', exact: true }).click()

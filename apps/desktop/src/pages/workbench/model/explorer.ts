@@ -257,6 +257,24 @@ export function entryOfNodeId(
     : undefined
 }
 
+/**
+ * The worktree of a row: the worktree of its entry, the worktree itself, or
+ * the current worktree of a repository.
+ */
+export function worktreeOfNode(
+  id: string,
+  repositories: readonly ExplorerRepository[],
+): string | undefined {
+  const entry = entryOfNodeId(id)
+  if (entry) return entry.worktree
+  const [kind, path] = id.split('\0')
+  if (kind === 'worktree') return path
+  const trees =
+    repositories.find((repository) => repositoryNodeId(repository) === id)
+      ?.worktrees ?? []
+  return (trees.find((tree) => tree.current) ?? trees[0])?.path
+}
+
 /** A folder that the tree shows open, and that it has to read. */
 export interface FolderToRead {
   worktree: string

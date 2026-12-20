@@ -50,8 +50,11 @@ test('the status bar opens Engine in Settings and reuses the tab after a search'
   const { engine, connections } = await openEngines(page)
   const tab = page.getByRole('tab', { name: 'Settings', exact: true })
   const search = page.getByRole('textbox', { name: 'Search settings' })
+  const content = page
+    .getByRole('tabpanel', { name: 'Settings', exact: true })
+    .getByRole('region', { name: 'Settings', exact: true })
   await expect(tab).toHaveAttribute('aria-selected', 'true')
-  await expect(search).toBeFocused()
+  await expect(content).toBeFocused()
   await expect(page.getByRole('dialog')).toHaveCount(0)
   await expect(
     page.getByRole('button', { name: 'Manage engines' }),
@@ -89,7 +92,7 @@ test('the status bar opens Engine in Settings and reuses the tab after a search'
   await expect(tab).toHaveAttribute('aria-selected', 'true')
   await expect(search).toHaveValue('')
   await expect(connections).toBeVisible()
-  await expect(search).toBeFocused()
+  await expect(content).toBeFocused()
   await page.getByRole('button', { name: 'Appearance', exact: true }).click()
   await engine.click()
   await expect(connections).toBeVisible()

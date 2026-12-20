@@ -28,7 +28,13 @@ import type { WelcomeProject, WelcomeWorkspace } from './welcome/welcome'
 export interface WorkbenchPageProps {
   journal?: WorkspaceJournal
   terminalProblem?: string
-  syncProblem?: { message: string; retry?: () => void; dismiss?: () => void }
+  /** A problem with the workspace file; `info` is a notice, not an error. */
+  syncProblem?: {
+    message: string
+    tone?: 'error' | 'info'
+    retry?: () => void
+    dismiss?: () => void
+  }
   associations?: Record<string, string>
   hotkeys?: Record<string, string>
   platform: Platform
@@ -141,8 +147,11 @@ export interface WorkbenchPageProps {
   onCreateProject?: (name: string, signal: AbortSignal) => Promise<void>
   onOpenFolder?: () => void
   onAddWorktree?: () => void
-  /** Starts the shell of the user in a new terminal session. */
-  onNewTerminal?: () => void
+  /**
+   * Starts the shell of the user in a new terminal session, in the worktree
+   * that the user views (`viewed`) or another one of the workspace.
+   */
+  onNewTerminal?: (viewed?: string) => void
   /**
    * The names of the terminal profiles of the engine. The Settings tab
    * offers them, and with more than one, the command palette has New
@@ -154,8 +163,11 @@ export interface WorkbenchPageProps {
    * the user, which a new terminal starts with no setting.
    */
   defaultTerminalProfile?: string
-  /** Open a named profile, or run a user-selected command in a fresh default shell. */
-  onNewTerminalWith?: (start: TerminalStart) => void
+  /**
+   * Open a named profile, or run a user-selected command in a fresh default
+   * shell, in the worktree that the user views (`viewed`) or another one.
+   */
+  onNewTerminalWith?: (start: TerminalStart, viewed?: string) => void
   /**
    * The terminal apps of the computer. With them, the Settings tab has the
    * setting of the external terminal.

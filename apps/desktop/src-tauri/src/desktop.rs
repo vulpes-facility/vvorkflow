@@ -7,6 +7,7 @@ mod engine_file;
 mod engines;
 mod external_entry;
 mod external_terminal;
+mod instance;
 mod links;
 mod media;
 mod media_listener;
@@ -156,19 +157,22 @@ fn ack(window: Window, views: State<'_, Workbenches>, bytes: u64) {
 }
 
 /// The folders to open at start: each argument of the command line, as an
-/// absolute path, for example `vvorkflow-desktop ~/workspaces/app`.
+/// absolute path, for example `vvorkflow-desktop ~/workspaces/app`. Another
+/// window opens the folders that a later start of the app handed to it, or
+/// none.
 #[tauri::command]
 fn startup_folders(
     window: Window,
     folders: State<'_, StartupFolders>,
     views: State<'_, Workbenches>,
 ) -> Option<Vec<String>> {
-    (window.label() == MAIN_WEBVIEW).then(|| {
-        if views.current(window.label()).is_none() {
-            folders.0.clone()
-        } else {
-            Vec::new()
-        }
+    if window.label() != MAIN_WEBVIEW {
+        return views.startup(window.label());
+    }
+    Some(if views.current(window.label()).is_none() {
+        folders.0.clone()
+    } else {
+        Vec::new()
     })
 }
 
@@ -718,6 +722,22 @@ pub fn run() {
             });
         })
         .setup(|app| {
+            let config = app.path().app_config_dir()?;
+            // One app process for each settings folder: a later start opens
+            // its window here, and stops before it changes anything.
+            let folders = app.state::<StartupFolders>().0.clone();
+            match instance::endpoint(&config).and_then(|endpoint| {
+                tauri::async_runtime::block_on(instance::start(&endpoint, &folders))
+            }) {
+                Ok(instance::Start::Handed) => std::process::exit(0),
+                Ok(instance::Start::First(first)) => {
+                    let handle = app.handle().clone();
+                    tauri::async_runtime::spawn(
+                        first.serve(move |folders| workbenches::open_handed(&handle, folders)),
+                    );
+                }
+                Err(error) => eprintln!("Each start of the app runs alone: {error}"),
+            }
             // The engines of the connection manager, in the config folder of
             // the app, pick the engine before the first request.
             // The updater needs the public key of the updates, which only
@@ -735,7 +755,6 @@ pub fn run() {
             {
                 engine_file::clean(&folder);
             }
-            let config = app.path().app_config_dir()?;
             app.manage(SettingsFile::load(config.join("settings.json")));
             let engines = Engines::load(config.join("engines.json"), Box::new(SystemSecrets));
             app.manage(engine_client(None, config.join("settings.json")));
@@ -748,7 +767,8 @@ pub fn run() {
                         .build(),
                 )?;
             }
-            workbenches::open(app.handle(), true).map_err(|e| std::io::Error::other(e.message))?;
+            workbenches::open(app.handle(), true, None)
+                .map_err(|e| std::io::Error::other(e.message))?;
             Ok(())
         })
         .run(tauri::generate_context!())

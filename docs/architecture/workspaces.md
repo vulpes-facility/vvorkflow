@@ -146,7 +146,9 @@ The app MUST NOT delete the backups of an engine that an earlier version removed
 The window starts a backup 750 ms after the first change.\
 It waits for the last write before switching workspaces, closing the window, changing engines or installing an update.\
 If an edit arrives during a write, the window writes the new state before it leaves.\
-If the engine refuses a write, the window MUST stay open with the edits and show the error.\
+An open IME composition MUST NOT stop a backup: the backup takes the text as the screen shows it, and the change at the end of the composition starts the next backup.\
+A save still waits for the end of the composition.\
+If the engine refuses a write, the window MUST stay open with the edits and show the error as a [notice](../conventions/design.md#shell) in the status bar, with **Retry** and **Dismiss**.\
 An unexpected exit can lose changes since the last successful write.
 
 The engine keeps one JSON file per workspace in `.vvorkflow/state/` under the projects root.\
@@ -175,15 +177,29 @@ A failed terminal close shows the error and leaves the tab available.
 1. A session belongs to the workspace in which the user starts it.\
    `session.create` takes the key of the current workspace, and `session.list` answers the key of each session.\
    Both fields have been optional since protocol 5, as rule 6 of [Engine versions](engine.md#engine-versions) allows.
-2. When a workspace becomes current, each of its sessions has a tab.\
+2. One rule gives each session at most one window: a session shows only in the window that owns the workspace of its key.\
+   A window owns the workspace that it shows and the workspaces that it continues.\
+   On each engine, a workspace has at most one window.\
+   When the user opens a workspace that another window owns, that window gets the focus, and the workspace does not open again ([Workspace windows](workbench.md#workspace-windows)).
+3. A workspace continues another workspace when it keeps the terminals of that workspace.\
+   When the user adds a project to a workspace of one project and saves a workspace file, the new workspace continues the workspace of the project, and each workspace that the project continued.\
+   When a workspace opens, it continues the workspaces of the sessions that its saved tabs name.\
+   A window owns a workspace that it continues only when no other window owns it.\
+   If another window owns it, the sessions of that workspace show only in that window.
+4. When a workspace becomes current, each of its sessions has a tab.\
    The close of a terminal tab ends its session, after a question with two choices, End terminal and Cancel; the close of the window and a change of the workspace close no session ([Decisions](../core-values.md#decisions)).\
    A tab and its session are one: when the shell of a session ends, its tab closes with no question, and the session leaves the command palette and the list of terminals of the Welcome tab.\
-   The command palette has Show terminal for each session of the current workspace that has no tab.\
-   When the user adds a project and saves a workspace file, the new workspace also restores the sessions named in its saved tabs.
-3. A session with no key, such as a session of an engine of protocol 4, shows in the current workspace when a project of that workspace holds the folder of the session.\
-   A session with no key and no such project shows in the list of terminals of the Welcome tab, which shows it in the current workspace.
+   The command palette has Show terminal for each session of the current workspace that has no tab.
+5. A session with no key has no owner, such as a session of an engine of protocol 4 or of a window with no workspace.\
+   It shows in the list of terminals of the Welcome tab.\
+   It shows in a window only when the user shows it from that list, or when the saved tabs of the current workspace name it.
+6. New terminal starts in a worktree of the project that the user views: the project of the last tab or Explorer row that the user chose, else the first project of the workspace.\
+   It waits until the project opens, and it does not start in the projects root while the window shows a workspace.\
+   In a window with no workspace, it starts in the projects root.\
+   When the workspace of the window changes before the session shows, the window does not start the session, or ends it at once.
 
 Status: done (M9).\
 The engine part is in `crates/vvorkflow-engine/src/workspaces.rs`: the requests `workspace.open`, `workspace.write`, `workspace.recent`, and `workspace.saveState`, the state in `.vvorkflow/state/`, and the key of the workspace of each session.\
+The owner of each session is in `apps/desktop/src/pages/workbench/model/terminal-owner.ts` and `apps/desktop/src-tauri/src/workbenches.rs`, and `apps/desktop/e2e/engine-windows.spec.ts` checks these rules with the real workbench in two pages on one fake engine.\
 The web UI part is in `apps/desktop/src/pages/workbench/api/engine-workspace.ts` and `apps/desktop/src/pages/workbench/model/workspace-tabs.ts`: the dialogs of Open workspace and Add project to workspace are dialogs of the computer of the app, so they pick the paths of a remote engine only when the two computers have the same paths.\
 The `app` and `app-windows` jobs of CI check in the real app on Linux and Windows that a file tab and a terminal tab of a workspace come back when the app starts again, with the screen of the session.

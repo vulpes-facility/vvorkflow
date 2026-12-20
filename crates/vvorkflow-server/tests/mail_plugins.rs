@@ -4,9 +4,9 @@
 #[path = "mail_plugins/recovery.rs"]
 mod recovery;
 
+use futures_util::future::Either;
 use serde_json::{Value, json};
 use std::{
-    io::Write,
     process::{Command, Stdio},
     sync::Arc,
     time::Duration,
@@ -76,46 +76,177 @@ fn help_shows_groups_and_commands_without_a_registration() {
     assert!(show(&["help", "dm", "list"]).contains("next_cursor"));
 }
 
-fn execute(mut command: Command, args: &[&str], input: Option<Value>) -> Value {
-    let mut child = command
+/// What a hook process did before it ended or before its deadline.
+#[derive(Default)]
+struct Run {
+    what: String,
+    status: Option<std::process::ExitStatus>,
+    closed: bool,
+    stopped: bool,
+    stdout: Vec<u8>,
+    stderr: Vec<u8>,
+}
+
+impl std::fmt::Display for Run {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self.status {
+            Some(status) => write!(f, "{}: {status}", self.what)?,
+            None => write!(f, "{}: still running at the deadline", self.what)?,
+        }
+        if !self.closed {
+            write!(f, ", an output pipe still open")?;
+        }
+        if self.stopped {
+            write!(f, ", stopped by the test")?;
+        }
+        write!(
+            f,
+            "\nstdout: {}\nstderr: {}",
+            String::from_utf8_lossy(&self.stdout),
+            String::from_utf8_lossy(&self.stderr)
+        )
+    }
+}
+
+impl Run {
+    /// The JSON output of a hook that exited successfully and closed its
+    /// output pipes.
+    fn value(self) -> Value {
+        assert!(
+            self.closed && self.status.is_some_and(|status| status.success()),
+            "{self}"
+        );
+        if self.stdout.is_empty() {
+            Value::Null
+        } else {
+            serde_json::from_slice(&self.stdout).unwrap_or_else(|_| panic!("{self}"))
+        }
+    }
+}
+
+// macOS has no atomic pipe2(O_CLOEXEC). A spawn on another thread can copy
+// a new pipe of the test process before the pipe closes on exec, and a
+// waiting hook then holds the output pipe of another hook open. A host
+// gives a hook only its standard streams, and so does the test.
+#[cfg(unix)]
+fn only_standard_streams(command: &mut Command) {
+    use std::os::unix::process::CommandExt;
+    // SAFETY: sysconf has no preconditions.
+    let limit = unsafe { libc::sysconf(libc::_SC_OPEN_MAX) }.clamp(256, 65536) as libc::c_int;
+    // SAFETY: fcntl is async-signal-safe. The child has not yet called exec.
+    unsafe {
+        command.pre_exec(move || {
+            for fd in 3..limit {
+                libc::fcntl(fd, libc::F_SETFD, libc::FD_CLOEXEC);
+            }
+            Ok(())
+        });
+    }
+}
+
+// The standard library makes the handles of a Windows child inheritable and
+// creates the child under one lock, so a child gets only its own handles.
+#[cfg(windows)]
+fn only_standard_streams(_: &mut Command) {}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn hooks_get_only_their_standard_streams() {
+    use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
+
+    let null = std::fs::File::open("/dev/null").unwrap();
+    // SAFETY: F_DUPFD returns a new descriptor, which this test owns. The
+    // copy does not close on exec, as a new pipe on macOS before FD_CLOEXEC.
+    let copy = unsafe { OwnedFd::from_raw_fd(libc::fcntl(null.as_raw_fd(), libc::F_DUPFD, 100)) };
+    let listed = run(Command::new("/bin/ls"), &["/dev/fd/"], None).await;
+    assert!(listed.status.is_some_and(|s| s.success()), "{listed}");
+    let fds = String::from_utf8_lossy(&listed.stdout);
+    let copy = copy.as_raw_fd().to_string();
+    assert!(fds.split_whitespace().all(|fd| fd != copy), "{listed}");
+}
+
+// A host waits for the exit of a hook and for EOF on its output pipes. A
+// background registration must release the pipes while it is still alive,
+// so EOF has the same bound as the exit. The wait blocks no thread, and a
+// hook at the deadline is stopped, with its state kept for the report.
+fn run(
+    mut command: Command,
+    args: &[&str],
+    input: Option<Value>,
+) -> impl Future<Output = Run> + Send + use<> {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    let what = format!("{:?} {args:?}", command.get_program());
+    only_standard_streams(&mut command);
+    command
         .args(args)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .unwrap();
-    // A host can keep its copy of the input pipe while waiting for
-    // an asynchronous hook. The complete JSON object is the boundary.
-    let _held_input = input.and_then(|value| {
+        .stderr(Stdio::piped());
+    let mut command = tokio::process::Command::from(command);
+    command.kill_on_drop(true);
+    async move {
+        let mut child = command.spawn().unwrap();
         let mut stdin = child.stdin.take().unwrap();
-        write!(stdin, "{value}").unwrap();
-        (value["hook_event_name"] == "PostToolUse").then_some(stdin)
-    });
-    // A background registration must release the hook's output pipes
-    // while it is still alive. Bound the wait for EOF as well as exit.
-    let (tx, rx) = std::sync::mpsc::channel();
-    std::thread::spawn(move || {
-        let _ = tx.send(child.wait_with_output());
-    });
-    let result = rx
-        .recv_timeout(Duration::from_secs(15))
-        .unwrap_or_else(|_| {
-            panic!(
-                "Timed out waiting for {} output",
-                args.first().unwrap_or(&"hook")
-            )
-        })
-        .unwrap();
-    assert!(
-        result.status.success(),
-        "{}",
-        String::from_utf8_lossy(&result.stderr)
-    );
-    if result.stdout.is_empty() {
-        Value::Null
-    } else {
-        serde_json::from_slice(&result.stdout).unwrap()
+        let mut held = false;
+        if let Some(value) = input {
+            stdin.write_all(value.to_string().as_bytes()).await.unwrap();
+            held = value["hook_event_name"] == "PostToolUse";
+        }
+        // A host can keep its copy of the input pipe while waiting for
+        // an asynchronous hook. The complete JSON object is the boundary.
+        let _held_input = held.then_some(stdin);
+        let mut stdout = child.stdout.take().unwrap();
+        let mut stderr = child.stderr.take().unwrap();
+        let (mut out, mut err) = ([0; 4096], [0; 4096]);
+        let (mut out_open, mut err_open) = (true, true);
+        let mut run = Run {
+            what,
+            ..Run::default()
+        };
+        let deadline = tokio::time::sleep(Duration::from_secs(15));
+        tokio::pin!(deadline);
+        while run.status.is_none() || out_open || err_open {
+            tokio::select! {
+                status = child.wait(), if run.status.is_none() => run.status = Some(status.unwrap()),
+                read = stdout.read(&mut out), if out_open => match read.unwrap() {
+                    0 => out_open = false,
+                    n => run.stdout.extend_from_slice(&out[..n]),
+                },
+                read = stderr.read(&mut err), if err_open => match read.unwrap() {
+                    0 => err_open = false,
+                    n => run.stderr.extend_from_slice(&err[..n]),
+                },
+                () = &mut deadline => break,
+            }
+        }
+        run.closed = !out_open && !err_open;
+        if run.status.is_none() {
+            child.start_kill().unwrap();
+            child.wait().await.unwrap();
+            run.stopped = true;
+        }
+        run
     }
+}
+
+/// Runs a hook or a CLI command from synchronous code, on a runtime and a
+/// thread of its own.
+fn execute(command: Command, args: &[&str], input: Option<Value>) -> Value {
+    let run = run(command, args, input);
+    std::thread::scope(|scope| {
+        scope
+            .spawn(|| {
+                tokio::runtime::Builder::new_current_thread()
+                    .enable_all()
+                    .build()
+                    .unwrap()
+                    .block_on(run)
+            })
+            .join()
+            .unwrap_or_else(|panic| std::panic::resume_unwind(panic))
+    })
+    .value()
 }
 
 struct Terminal {
@@ -332,7 +463,7 @@ async fn codex_plugin_uses_the_host_hook_command_and_only_joins_workspace_termin
     let manifest: Value = serde_json::from_str(include_str!("../mail/codex.json")).unwrap();
     let id = Uuid::new_v4().to_string();
     let turn = Uuid::new_v4();
-    let hook = |event: &str, workspace: bool| {
+    let start = |event: &str, workspace: bool| {
         eprintln!("Checking Codex {event} with workspace={workspace}");
         let handler = &manifest["hooks"]["hooks"][event][0]["hooks"][0];
         #[cfg(windows)]
@@ -370,7 +501,7 @@ async fn codex_plugin_uses_the_host_hook_command_and_only_joins_workspace_termin
                 .parent()
                 .unwrap()
         };
-        execute(
+        run(
             process,
             &[handler[field].as_str().unwrap()],
             Some(json!({
@@ -379,8 +510,9 @@ async fn codex_plugin_uses_the_host_hook_command_and_only_joins_workspace_termin
             })),
         )
     };
-    assert!(hook("SessionStart", false).is_null());
-    let registered = hook("SessionStart", true);
+    let hook = async |event: &str, workspace: bool| start(event, workspace).await.value();
+    assert!(hook("SessionStart", false).await.is_null());
+    let registered = hook("SessionStart", true).await;
     assert_eq!(
         registered["hookSpecificOutput"]["hookEventName"],
         "SessionStart"
@@ -390,7 +522,7 @@ async fn codex_plugin_uses_the_host_hook_command_and_only_joins_workspace_termin
         .unwrap();
     assert!(notice.contains("vpager"));
     assert!(notice.contains("before vv ack"));
-    assert_eq!(registered, hook("SessionStart", true));
+    assert_eq!(registered, hook("SessionStart", true).await);
     let sender = Uuid::new_v4().to_string();
     terminal.hook(&sender, "SessionStart");
     let list = terminal.list("CLAUDE_CODE_SESSION_ID", &sender);
@@ -409,38 +541,45 @@ async fn codex_plugin_uses_the_host_hook_command_and_only_joins_workspace_termin
         );
         // One of two identical subscriptions must return immediately. This
         // gives us a readiness barrier without sleeps or a real Codex client.
-        std::thread::scope(|scope| {
-            let (tx, rx) = std::sync::mpsc::channel();
-            for _ in 0..2 {
-                let tx = tx.clone();
-                let hook = &hook;
-                scope.spawn(move || tx.send(hook(event, true)).unwrap());
-            }
-            let next = || rx.recv_timeout(Duration::from_secs(20)).unwrap();
-            assert!(next().is_null());
-            let sent = execute(
-                terminal.agent(&sender),
-                &["dm", "send", recipient, "private", "--key", event],
-                None,
-            );
-            assert_eq!(
-                next(),
-                json!({"hookSpecificOutput":{
-                    "hookEventName":event,"additionalContext":"vvorkflow: new mail."
-                }})
-            );
-            assert_eq!(command(&["inbox"])[0]["id"], sent["id"]);
-            assert_eq!(
-                command(&["ack", sent["id"].as_str().unwrap()]),
-                json!({"remaining":0})
-            );
-        });
+        let (returned, waiting) = match futures_util::future::select(
+            Box::pin(start(event, true)),
+            Box::pin(start(event, true)),
+        )
+        .await
+        {
+            Either::Left(first) | Either::Right(first) => first,
+        };
+        if !returned.status.is_some_and(|status| status.success())
+            || !returned.closed
+            || !returned.stdout.is_empty()
+        {
+            let waiting = waiting.await;
+            panic!("No subscription returned at once.\n{returned}\n{waiting}");
+        }
+        let sent = run(
+            terminal.agent(&sender),
+            &["dm", "send", recipient, "private", "--key", event],
+            None,
+        )
+        .await
+        .value();
+        assert_eq!(
+            waiting.await.value(),
+            json!({"hookSpecificOutput":{
+                "hookEventName":event,"additionalContext":"vvorkflow: new mail."
+            }})
+        );
+        assert_eq!(command(&["inbox"])[0]["id"], sent["id"]);
+        assert_eq!(
+            command(&["ack", sent["id"].as_str().unwrap()]),
+            json!({"remaining":0})
+        );
     }
-    assert!(hook("Stop", true).is_null());
-    assert!(hook("Interrupt", true).is_null());
-    assert!(hook("PostToolUse", true).is_null());
+    assert!(hook("Stop", true).await.is_null());
+    assert!(hook("Interrupt", true).await.is_null());
+    assert!(hook("PostToolUse", true).await.is_null());
     terminal.hook(&sender, "SessionEnd");
-    assert!(hook("SessionEnd", true).is_null());
+    assert!(hook("SessionEnd", true).await.is_null());
     assert!(
         !terminal
             .cli()
@@ -1256,7 +1395,7 @@ Move-Item -LiteralPath "$Out.tmp" -Destination $Out -Force
 #[cfg(unix)]
 #[test]
 fn detached_hook_fixture() {
-    use std::io::Seek;
+    use std::io::{Seek, Write};
     use std::os::unix::process::CommandExt;
 
     let Ok(args) = std::env::var("VVORKFLOW_TEST_HOOK") else {

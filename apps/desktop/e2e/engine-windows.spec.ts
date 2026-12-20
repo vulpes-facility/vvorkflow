@@ -1,0 +1,190 @@
+import { expect, test, type BrowserContext, type Page } from '@playwright/test'
+import { FakeEngine, fakeRoot } from '../fixtures/fake-engine.js'
+
+// The owner of each workspace and terminal across the windows of one app
+// (docs/architecture/workspaces.md, "Terminals of a workspace"): the real
+// workbench in two pages on one fake engine and app core.
+
+const story =
+  '/iframe.html?id=screens-engine-windows--windows&viewMode=story&globals=a11y.manual:!true'
+const api = `${fakeRoot}/atlas-api`
+const web = `${fakeRoot}/atlas-web`
+const file = `${fakeRoot}/atlas.vvorkflow-workspace`
+
+/** Opens the page of the window `label` on the shared engine. */
+async function openWindow(
+  context: BrowserContext,
+  engine: FakeEngine,
+  label: string,
+): Promise<Page> {
+  const page = await context.newPage()
+  await page.exposeFunction(
+    'vvEngine',
+    (window: string, command: string, args: Record<string, unknown>) =>
+      engine.answer(window, command, args),
+  )
+  await page.addInitScript((label) => {
+    window.vvWindow = label
+  }, label)
+  await page.goto(story)
+  return page
+}
+
+const terminalTab = (page: Page, title: string) =>
+  page.getByRole('tab', { name: new RegExp(`^${title}\\b`) })
+const project = (page: Page, name: string) =>
+  page.getByRole('treeitem', { name, exact: true })
+
+/** Runs a command of the palette by its name. */
+async function runCommand(page: Page, name: string) {
+  await page.keyboard.press('F1')
+  await page.getByRole('combobox', { name: 'Command' }).fill(name)
+  await page.keyboard.press('Enter')
+  await expect(page.getByRole('dialog')).toBeHidden()
+}
+
+/** Opens a recent workspace from the Welcome tab. */
+async function openRecent(page: Page, name: string) {
+  await page.getByRole('tab', { name: 'Welcome', exact: true }).click()
+  await page
+    .getByRole('region', { name: 'Recent' })
+    .getByRole('button', { name: new RegExp(`^${name}`) })
+    .click()
+}
+
+test('a project that became a workspace keeps its terminals in its window', async ({
+  context,
+}) => {
+  const engine = new FakeEngine([api, web], [api])
+  engine.startup.set('main', [])
+  const first = await openWindow(context, engine, 'main')
+  await expect(project(first, 'atlas-api')).toBeVisible()
+  await runCommand(first, 'New terminal')
+  await expect(terminalTab(first, 'T1')).toBeVisible()
+  engine.picks.push(web, file)
+  // The terminal keeps F1, so the File menu runs the command.
+  await first.getByRole('menuitem', { name: 'File' }).click()
+  await first
+    .getByRole('menuitem', { name: /^Add project to workspace/ })
+    .click()
+  await expect(project(first, 'atlas-web')).toBeVisible()
+
+  const second = await openWindow(context, engine, 'workbench-1')
+  await openRecent(second, 'atlas-api')
+  await expect
+    .poll(
+      async () =>
+        engine.focused.includes('main') ||
+        (await project(second, 'atlas-api').isVisible()),
+    )
+    .toBe(true)
+  await expect(terminalTab(first, 'T1')).toBeVisible()
+  await expect(terminalTab(second, 'T1')).toHaveCount(0)
+  expect(engine.focused).toEqual(['main'])
+
+  // Each window shows the name of its workspace, also to the system.
+  await expect(first.getByRole('navigation', { name: 'Location' })).toHaveText(
+    'atlas',
+  )
+  await expect(
+    second.getByRole('navigation', { name: 'Location' }),
+  ).toHaveCount(0)
+  expect(Object.fromEntries(engine.titles)).toEqual({
+    main: 'atlas - vvorkflow',
+    'workbench-1': 'vvorkflow',
+  })
+})
+
+test('a workspace file keeps the terminals of its saved tabs in its window', async ({
+  context,
+}) => {
+  const engine = new FakeEngine([api, web], [file])
+  engine.files.set(file, { projects: [api, web], settings: {}, version: 1 })
+  engine.sessions.push({
+    id: 'session-kept',
+    title: 'Kept',
+    folder: api,
+    columns: 80,
+    rows: 24,
+    workspace: api,
+  })
+  engine.states.set(file, {
+    groups: [{ tabs: [{ kind: 'terminal', sessionId: 'session-kept' }] }],
+  })
+  engine.startup.set('main', [])
+  const first = await openWindow(context, engine, 'main')
+  await expect(terminalTab(first, 'Kept')).toBeVisible()
+
+  const second = await openWindow(context, engine, 'workbench-1')
+  engine.recent.push(api)
+  await openRecent(second, 'atlas-api')
+  await expect
+    .poll(
+      async () =>
+        engine.focused.includes('main') ||
+        (await project(second, 'atlas-api').isVisible()),
+    )
+    .toBe(true)
+  await expect(terminalTab(first, 'Kept')).toBeVisible()
+  await expect(terminalTab(second, 'Kept')).toHaveCount(0)
+})
+
+test('a terminal of a window with no workspace stays in that window', async ({
+  context,
+}) => {
+  const engine = new FakeEngine([api, web])
+  const empty = await openWindow(context, engine, 'workbench-1')
+  await expect(
+    empty.getByRole('tab', { name: 'Welcome', exact: true }),
+  ).toBeVisible()
+  await runCommand(empty, 'New terminal')
+  await expect(terminalTab(empty, 'T1')).toBeVisible()
+  expect(engine.sessions.map(({ workspace }) => workspace)).toEqual([undefined])
+
+  // The projects root itself is the project of the other window.
+  engine.startup.set('main', [fakeRoot])
+  const other = await openWindow(context, engine, 'main')
+  await expect(project(other, 'projects')).toBeVisible()
+  await expect(terminalTab(other, 'T1')).toHaveCount(0)
+  await expect(terminalTab(empty, 'T1')).toBeVisible()
+})
+
+test('New terminal starts in the project that the user views', async ({
+  context,
+}) => {
+  const engine = new FakeEngine([api, web], [file])
+  engine.files.set(file, { projects: [api, web], settings: {}, version: 1 })
+  engine.startup.set('main', [])
+  const page = await openWindow(context, engine, 'main')
+  await expect(project(page, 'atlas-web')).toBeVisible()
+
+  await project(page, 'atlas-web').click()
+  await runCommand(page, 'New terminal')
+  await expect(terminalTab(page, 'T1')).toBeVisible()
+  await project(page, 'atlas-api').click()
+  await runCommand(page, 'New terminal')
+  await expect(terminalTab(page, 'T2')).toBeVisible()
+  expect(engine.sessions.map(({ folder }) => folder)).toEqual([web, api])
+})
+
+test('a change of the workspace during a slow start leaves no terminal in the previous one', async ({
+  context,
+}) => {
+  const engine = new FakeEngine([api, web], [api, web])
+  engine.startup.set('main', [])
+  const page = await openWindow(context, engine, 'main')
+  await expect(project(page, 'atlas-api')).toBeVisible()
+  let release = () => {}
+  engine.hold = new Promise<void>((resolve) => {
+    release = resolve
+  })
+  await runCommand(page, 'New terminal')
+  await openRecent(page, 'atlas-web')
+  await expect(project(page, 'atlas-web')).toBeVisible()
+  release()
+  await expect.poll(() => engine.created).toBe(1)
+  await expect
+    .poll(() => engine.sessions.filter(({ workspace }) => workspace === api))
+    .toEqual([])
+  await expect(terminalTab(page, 'T1')).toHaveCount(0)
+})

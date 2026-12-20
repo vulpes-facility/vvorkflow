@@ -2,6 +2,7 @@ import type { DockviewPanelApi } from 'dockview-react'
 import { FileX } from 'lucide-react'
 import type { EditorSnapshot } from '../../model/workspace-tabs'
 import { JournalContext } from '../../model/workspace-journal'
+import { PanelNoticesContext, type Notice } from '../../model/notices'
 import { useContext, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { Platform } from '@/shared/lib'
 import { Button, EmptyState } from '@/shared/ui'
@@ -101,6 +102,34 @@ export function FileView({
   }
 
   const recovering = initial?.draft !== undefined && file.failure !== undefined
+  // The notices of the file go to the status bar while its tab is the active
+  // one, so they never move the editor (`docs/conventions/design.md`,
+  // "Shell", item 8).
+  const notices = useContext(PanelNoticesContext)
+  const latestTakeDisk = useRef(takeDisk)
+  useLayoutEffect(() => {
+    latestTakeDisk.current = takeDisk
+  })
+  const problem = file.problem ?? (recovering ? file.failure : undefined)
+  useEffect(() => {
+    const list: Notice[] = []
+    // A failed save or read keeps the edits only in the editor.
+    if (problem) list.push({ message: problem, level: 'edits' })
+    if (changed)
+      list.push({
+        message: `${name} changed on the disk. A save asks before it overwrites it.`,
+        tone: 'info',
+        level: 'state',
+        // The editor takes the disk text as one step of its undo history.
+        action: {
+          label: 'Use disk version',
+          run: () => latestTakeDisk.current(),
+        },
+      })
+    notices.set(panel.id, list)
+  }, [notices, panel.id, problem, changed, name])
+  useEffect(() => () => notices.set(panel.id, []), [notices, panel.id])
+
   if (file.failure !== undefined && !recovering)
     return (
       <div className="flex h-full items-center justify-center bg-editor">
@@ -148,27 +177,6 @@ export function FileView({
 
   return (
     <div className="flex h-full min-h-0 flex-col bg-editor">
-      {changed && (
-        <div
-          role="status"
-          className="flex items-center gap-3 border-b border-hairline px-3 py-1.5 text-xs text-muted-foreground"
-        >
-          <span className="min-w-0 flex-1">
-            {name} changed on the disk. A save asks before it overwrites it.
-          </span>
-          <Button size="xs" variant="outline" onClick={takeDisk}>
-            Use disk version
-          </Button>
-        </div>
-      )}
-      {(file.problem || recovering) && (
-        <p
-          role="alert"
-          className="border-b border-hairline px-3 py-1.5 text-xs text-destructive"
-        >
-          {file.problem ?? file.failure}
-        </p>
-      )}
       <div className="min-h-0 flex-1">
         {diff ? (
           <DiffEditor {...editorProps} original={file.original ?? ''} />

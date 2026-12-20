@@ -66,6 +66,14 @@ const engineSource: ExplorerSource = {
   searchText,
 }
 
+/** The query of a project that the engine opened, which the windows share. */
+export function projectQuery(path: string) {
+  return {
+    queryKey: ['engine', 'open', path],
+    queryFn: () => openFolder(path),
+  }
+}
+
 /**
  * The projects of the current workspace, as the engine opened them.
  *
@@ -95,8 +103,7 @@ export function useEngineExplorer(projects: string[]) {
   }, [tauri, queryClient])
   const opened = useQueries({
     queries: projects.map((path) => ({
-      queryKey: ['engine', 'open', path],
-      queryFn: () => openFolder(path),
+      ...projectQuery(path),
       staleTime: Infinity,
       enabled: tauri,
     })),

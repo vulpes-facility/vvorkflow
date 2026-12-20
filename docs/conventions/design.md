@@ -45,10 +45,9 @@ The app MUST conform to WCAG 2.2 Level AA.
    Do not put an opacity modifier on a focus color, such as `ring-ring/50`.\
    When a change removes the focused element, hides it, or makes it inert, move the focus to a visible control, as `useFocusRescue` does for the side bar and its views.\
    When the user opens a new tab, its main control MUST receive keyboard focus inside the app.\
-   A primary pointer press on a tab of the editor area MUST give the focus to the same control in the same event, as in VS Code and Windows Terminal: the text input of a terminal or an editor, or the content area of a tab without a text input, such as the Welcome tab, a preview or a media file.\
+   A primary pointer press on a tab of the editor area MUST give the focus to the same control in the same event, as in VS Code and Windows Terminal: the text input of a terminal or an editor, or the content area of a tab without a text input, such as the Welcome tab, Settings, a preview or a media file.\
    The tab does not keep the focus ([Keyboard focus and the IME](../architecture/terminals.md#keyboard-focus-and-the-ime)).\
    The keyboard navigation of the tabs, the tab menu, the middle button and a drag do not change.\
-   The Settings tab keeps the focus on the tab for now, because its main control is the theme choice, which takes the arrow keys.\
    A diff gives focus to the changed text.\
    A slow read MUST NOT take focus back after the user moves it.\
    Workspace restoration and session list updates MUST NOT request focus or activate the window.\
@@ -95,7 +94,9 @@ The shell follows value 5 of the [core values](../core-values.md).
    The view title of the side bar is in the row below the strip, at the height of the editor tabs.
 2. On macOS the window has an overlay title bar, and the system window buttons are in the top-left corner.\
    On Windows and Linux the window has no decorations, and the title bar holds the window buttons of the platform.\
-   When the menus and the window buttons share a narrow title bar, hide the project and branch to keep the buttons in view.\
+   The title bar shows the name of the workspace of the window, and the branch when the workspace has one project.\
+   The title of the native window is the name of the workspace and `vvorkflow`, such as `atlas - vvorkflow`, or `vvorkflow` with no workspace, so that the taskbar and the window switcher tell the windows apart.\
+   When the menus and the window buttons share a narrow title bar, hide the workspace and branch to keep the buttons in view.\
    `src-tauri/tauri.macos.conf.json` repeats the whole window object of `tauri.conf.json`, because Tauri merges the platform file as a JSON Merge Patch, which replaces an array and does not merge it.
 3. The title bar and the top strip of the activity bar and the side bar drag the window (`data-tauri-drag-region`).
 4. When the side bar is closed on macOS, the window buttons reach into the title bar, so the title bar content starts after them.
@@ -137,6 +138,23 @@ The shell follows value 5 of the [core values](../core-values.md).
    The name, the icon, and the data, such as a path, are sufficient.\
    An error shows as a warning icon, with its message in a tooltip on hover and on keyboard focus, and in an alert for assistive technology.\
    The owner asked for this rule on 2026-11-09.
+8. A notice of the workbench, such as a failed workspace backup, a failed save, a file that changed on the disk, a problem with the workspace file, a failed action or a terminal problem, MUST NOT move or resize the editor area, the content of a tab or another region.\
+   It shows in the status bar (`Notice`), never as a row above or below a region.\
+   The status bar shows one notice at a time, by one rule (`firstNotice`).\
+   It shows first the notice that can lose edits, then the result of the last action, and then the state of a file, the workspace or a terminal.\
+   A notice of a tab, such as a change on the disk, shows only while its tab is active (`PanelNotices`).\
+   Until then it waits on the tab: the tab shows the icon of the notice in the place of the unsaved mark, and gives the message after "Unsaved changes" in its description.\
+   The notice takes only the free space after the start items, on their row, so it never adds a row to the status bar.\
+   With too little space, it covers the items before it on that row, so that its icon and its actions stay whole.\
+   Each covered item hides whole and keeps its place, so that no label shows cut, until the notice goes.\
+   The text stays on one line and ends with an ellipsis when it is cut.\
+   The icon and the text are one button, with the full message as its name and in a tooltip on hover and on keyboard focus, also when only the icon has room.\
+   An action with a name, such as **Use disk version**, is a text button, 24 CSS pixels high, before the icon buttons.\
+   **Retry** and **Dismiss** are icon buttons of 24 by 24 CSS pixels with a name and a tooltip.\
+   An error is in an alert, and information is in a status (WCAG 2.2 SC 4.1.3).\
+   These live regions stay in the page without a notice, so that a screen reader reads each new notice.\
+   The colors are the tokens of the status bar, with `--destructive` for an error.\
+   The owner asked for this rule on 2026-12-19, after a backup notice pushed the editor down.
 
 ## Editor tabs
 
@@ -167,7 +185,10 @@ These rules apply to each kind of tab in each group of the editor area: a file, 
    Show the full list only when the user selects **All settings**.\
    Keep short descriptions for consequences or choices that the label cannot explain.\
    A wide tab shows the categories on the left.\
-   A narrow tab uses the command palette to select a category and puts each control below its label when space is limited.
+   A narrow tab uses the command palette to select a category and puts each control below its label when space is limited.\
+   The list of the settings is the content area of the tab.\
+   When Settings opens, also on a category, and when the user presses its tab, the content area MUST take the focus, so that the arrow keys and Page Up and Page Down scroll it.\
+   No setting changes until the user moves to a control with Tab or the pointer, so an arrow key never changes the color theme.
 2. Search covers all categories that have controls in the current window.\
    A change of category clears the search.\
    Clearing the search restores the previous category.\

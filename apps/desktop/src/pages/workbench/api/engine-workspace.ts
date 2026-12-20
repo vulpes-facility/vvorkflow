@@ -4,6 +4,7 @@ import { displayPath } from '../model/display-path'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { open, save } from '@tauri-apps/plugin-dialog'
 import { useCallback, useEffect, useState, useRef } from 'react'
+import { continuedKeys } from '../model/terminal-owner'
 import type { WorkspaceJournal } from '../model/workspace-journal'
 import { parseTabs, type WorkspaceTabs } from '../model/workspace-tabs'
 import type { WelcomeWorkspace } from '../ui/welcome/welcome'
@@ -21,6 +22,7 @@ import {
   startupFolders,
   claimWorkspace,
   writeWorkspace,
+  type SessionInfo,
   type Workspace,
   type WorkspaceSettings,
 } from '@/shared/api'
@@ -119,15 +121,17 @@ async function existingTabs(
  *   open, and the actions: open a path, open a folder or a workspace file
  *   that the user picks, add a project that the user picks, remove a
  *   project of a workspace file, write the settings of a workspace file,
- *   and keep the state of the tabs. Outside
- *   Tauri, no workspace and no action.
+ *   keep the state of the tabs, and hold the current workspace while a
+ *   terminal starts. Outside Tauri, no workspace and no action.
  */
 export function useEngineWorkspace(
   journal: WorkspaceJournal,
-  refresh: () => Promise<void>,
+  refresh: () => Promise<readonly SessionInfo[] | undefined>,
 ) {
   const generation = useRef(0)
   const selected = useRef<string>(undefined)
+  /** The keys of the workspaces that the selected one continues. */
+  const continued = useRef<string[]>([])
   const tauri = isTauri()
   const queryClient = useQueryClient()
   const [current, setCurrent] = useState<{
@@ -137,8 +141,8 @@ export function useEngineWorkspace(
     conflict?: { message: string; settings: WorkspaceSettings }
     continues: boolean
     /**
-     * The keys of the workspaces that it continues: their sessions show in
-     * it, because their tabs stay.
+     * The keys of the workspaces that it continues, which the window owns
+     * too: their sessions show in it, because their tabs stay.
      */
     from: string[]
   }>()
@@ -215,7 +219,7 @@ export function useEngineWorkspace(
           (repository) => repository?.worktrees.map((tree) => tree.path) ?? [],
         ),
       )
-      const [state] = await Promise.all([
+      const [state, sessions] = await Promise.all([
         continues || same ? undefined : existingTabs(workspace.state, roots),
         continues || same ? undefined : refresh(),
       ])
@@ -225,16 +229,26 @@ export function useEngineWorkspace(
         request !== generation.current
       )
         return false
+      // A workspace continues the last one when it takes its tabs, and the
+      // workspaces of the sessions that its saved tabs name when it opens.
+      let from = continued.current
       if (!same) {
-        if (!(await claimWorkspace(workspace.key))) return false
+        const wanted =
+          continues && selected.current
+            ? [...continued.current, selected.current]
+            : continuedKeys(state, sessions ?? [], workspace.key)
+        const owned = await claimWorkspace(workspace.key, wanted)
+        if (!owned) return false
         if (request !== generation.current) {
-          await claimWorkspace(selected.current ?? null)
+          await claimWorkspace(selected.current ?? null, continued.current)
           return false
         }
+        from = owned
       }
       const kept = continues || same ? journal.snapshot() : undefined
       const keptDetached = detached ?? [...journal.detached]
       selected.current = workspace.key
+      continued.current = from
       setOpenError(undefined)
       setCurrent((last) => ({
         workspace: {
@@ -249,12 +263,7 @@ export function useEngineWorkspace(
               : state,
         },
         continues: continues || same,
-        from:
-          (continues || same) && last
-            ? [...last.from, last.workspace.key].filter(
-                (key) => key !== workspace.key,
-              )
-            : [],
+        from,
       }))
       void queryClient.invalidateQueries({
         queryKey: ['engine', 'workspaces', 'recent'],
@@ -382,6 +391,12 @@ export function useEngineWorkspace(
     }
   }
 
+  const hold = useCallback(() => {
+    const request = generation.current
+    const key = selected.current
+    return () => request === generation.current && key === selected.current
+  }, [])
+
   const saveState = useCallback((key: string, state: WorkspaceTabs) => {
     if (
       new TextEncoder().encode(JSON.stringify({ key, state })).byteLength >
@@ -403,7 +418,8 @@ export function useEngineWorkspace(
   )
 
   function syncProblem() {
-    if (legacy) return { message: legacyWorkspaceMessage }
+    if (legacy)
+      return { message: legacyWorkspaceMessage, tone: 'info' as const }
     if (current?.failure)
       return { message: current.failure, retry: workspaceWatch.changed }
     const conflict = current?.conflict
@@ -427,6 +443,7 @@ export function useEngineWorkspace(
     if (current?.notice)
       return {
         message: current.notice,
+        tone: 'info' as const,
         dismiss: () =>
           setCurrent((last) => last && { ...last, notice: undefined }),
       }
@@ -453,6 +470,7 @@ export function useEngineWorkspace(
         removeProject: current?.workspace.file ? removeProject : undefined,
         writeSettings: current?.workspace.file ? writeSettings : undefined,
         saveState,
+        hold,
       }
     : {
         syncProblem: undefined,
@@ -470,5 +488,6 @@ export function useEngineWorkspace(
         removeProject: undefined,
         writeSettings: undefined,
         saveState,
+        hold,
       }
 }

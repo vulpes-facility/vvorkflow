@@ -98,6 +98,17 @@ impl Endpoint {
         }
     }
 
+    /// The endpoint of the desktop apps of `key` in the same folder, which
+    /// keeps one app process for each settings folder of the app. Its names
+    /// start with `app-`, so [`Endpoint::others`] never lists it.
+    #[must_use]
+    pub fn app(&self, key: &str) -> Endpoint {
+        Endpoint {
+            folder: self.folder.clone(),
+            name: format!("app-{key}"),
+        }
+    }
+
     /// The endpoint of an engine from before the names with a version, in the
     /// same folder: `engine.lock`, `engine.sock`, and `engine.pipe`.
     #[must_use]
@@ -242,8 +253,15 @@ impl Endpoint {
     /// Returns the lock, which the process keeps until it stops. Refuses when
     /// another engine holds it.
     pub fn lock(&self) -> Result<File, String> {
-        self.try_lock(&format!("{}.lock", self.name))?
+        self.try_take()?
             .ok_or_else(|| format!("{BUSY} {}.", self.folder.display()))
+    }
+
+    /// Takes the lock of the endpoint, as [`Endpoint::lock`] does.
+    ///
+    /// Returns `None` while another process holds it.
+    pub fn try_take(&self) -> Result<Option<File>, String> {
+        self.try_lock(&format!("{}.lock", self.name))
     }
 
     /// Takes the turn of the folder, which the apps of all versions share, so
