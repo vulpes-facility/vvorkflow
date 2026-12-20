@@ -188,8 +188,10 @@ A failed terminal close shows the error and leaves the tab available.
    When the user opens a workspace that another window owns, that window gets the focus, and the workspace does not open again ([Workspace windows](workbench.md#workspace-windows)).\
    A switch claims its workspace before any other step, together with the workspaces that the window shows.\
    So a window that owns the workspace gets the focus at once, and while the switch runs the window owns both, so that no other window can edit either.\
-   The claims of a window go in the order of its switches.\
-   A switch that a newer one replaced, or that fails, gives the claim back to the workspaces that the window shows, unless a newer switch claimed since.
+   Each claim of a window goes in the order of its switches, also when the window opens the workspace that it shows already.\
+   The window lets go of a workspace only after it stops showing it: the claim that drops the last workspace comes after the window shows the new one.\
+   A switch that a newer one replaced, or that fails, gives the claim back to the workspaces that the window shows, unless a newer switch claimed since.\
+   A window shows only what it owns: when the app core refuses the workspace that the window shows, the window shows no workspace, and the owner gets the focus.
 3. A workspace continues another workspace when it keeps the terminals of that workspace.\
    When the user adds a project to a workspace of one project and saves a workspace file, the new workspace continues the workspace of the project, and each workspace that the project continued.\
    When a workspace opens, it continues the workspaces of the sessions that its saved tabs name.\

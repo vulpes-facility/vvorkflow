@@ -199,6 +199,7 @@ export function useEngineWorkspace(
             },
           }),
         changed: workspaceWatch.changed,
+        leave: () => setCurrent(undefined),
         show: ({ workspace, state, keeps, from, detached }) => {
           const kept = keeps ? journal.snapshot() : undefined
           const keptDetached = detached ?? [...journal.detached]
