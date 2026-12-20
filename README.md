@@ -50,7 +50,7 @@ If you move the Windows engine to another computer, keep `conpty.dll`, `OpenCons
 The console host that comes with Windows can discard SIXEL data.\
 When a program offers iTerm2 inline PNG output, you can also use it in PowerShell and cmd.
 
-For Codex image previews, select **Settings > Harnesses > Codex > Start**.\
+For Codex image previews, select **Settings > Agents > Codex > Start**.\
 The app sets `KITTY_WINDOW_ID=0` for this launch because [Codex CLI 0.178.0](https://github.com/openai/codex/blob/rust-v0.178.0/codex-rs/tui/src/terminal_capabilities/images.rs#L102-L125) uses this hint to send Kitty graphics.\
 The shell keeps its original `TERM` and `TERM_PROGRAM` values.
 
@@ -153,7 +153,7 @@ Open **Agents** in the activity bar to see where the connected engine finds Clau
 Each agent and its usage details start expanded.\
 The app remembers which sections you collapse.\
 On the local engine, select a file under **User instructions** to open it in a read-only editor tab.\
-To configure or start an agent, open **Settings > Harnesses**.\
+To configure or start an agent, open **Settings > Agents**.\
 Enter the executable path or command name in **Path** without surrounding quotes.\
 Leave it empty to use the detected executable.\
 Enter **Arguments** on one line as you would in the engine’s default shell, for example `--profile "code review"`.\
@@ -192,9 +192,9 @@ On supported plans, Claude Code includes limits only after its first API respons
 A report with only tokens or cost cannot replace a report with limits.\
 To check limits directly, run [`/usage`](https://code.claude.com/docs/en/costs#using-the-usage-command) in Claude Code.
 
-## Read agent mail
+## Read Pager activity
 
-Open **Mail** in the activity bar or run **Show Mail** from the command palette.\
+Open **Pager** in the activity bar or run **Show Pager** from the command palette.\
 The list shows registered runs in all local workspaces and on directly connected engines.\
 Each row shows the agent and its short ID above the machine and workspace.\
 Hover over a row for the complete ID.\
@@ -213,9 +213,9 @@ The agent CLI cannot read this history.
 
 ## Send messages between agents
 
-### Install the workspace mail plugin
+### Install the Pager plugin
 
-The IDE includes [Pager](crates/vvorkflow-server/mail) for workspace mail.\
+The IDE includes the [Pager](crates/vvorkflow-server/mail) plugin for messages between agents.\
 The plugin and its skill both use the ID `vpager`.\
 Use a new local workspace terminal on the computer that runs the engine.\
 After an IDE upgrade or downgrade, use the same install command to select the matching version.
@@ -247,9 +247,9 @@ The old approvals do not apply to the six new Pager hooks.\
 Restart sessions that used the previous plugin and review any new hook requests.
 
 Review the hooks before enabling them.\
-For mail during a Codex turn, use a new terminal from the updated engine.\
+For messages during a Codex turn, use a new terminal from the updated engine.\
 Restart Codex and open `/hooks`.\
-Review and approve the six `vpager` hooks for mail notifications.\
+Review and approve the six `vpager` hooks for Pager notifications.\
 Check `SessionStart`, `UserPromptSubmit`, `PostToolUse`, `Stop`, `Interrupt` and `SessionEnd` from the local `vvorkflow-ide-<version>` marketplace.\
 Each hook runs the bundled CLI with `agent hook codex`.\
 The engine checks the conversation and its local credential for each turn hook.\
@@ -269,30 +269,30 @@ If the inbox is empty, continue your work.
 Codex uses a PowerShell hook on Windows and a shell script on macOS and Linux.\
 Open a new vvorkflow workspace terminal for each agent and run `claude`, `codex` or `agy`.\
 The plugin uses the bundled CLI, with no MCP server.\
-Open the Mail view to check registration.\
+Open the Pager view to check registration.\
 Claude Code can register at startup.\
 Codex and Antigravity can wait for the first prompt before they register.\
 The hook and the agent shell both need access to the local engine endpoint.
 
-For a new Codex conversation, choose **Settings > Harnesses > Codex > Start** or run `codex` in a workspace terminal.\
+For a new Codex conversation, choose **Settings > Agents > Codex > Start** or run `codex` in a workspace terminal.\
 Both methods leave the Codex daemon settings unchanged.\
 A [shared Codex server](https://github.com/openai/codex/issues/64518) can use the environment of a different terminal.\
 The plugin uses the conversation ID and working directory from the hook to register the run.\
-Check **Mail** after the first prompt.
+Check **Pager** after the first prompt.
 
 To continue an existing conversation, close it in its original client first.\
 In a vvorkflow terminal in the same project, run `codex resume --last` or `codex resume <thread-id>`.\
 If Codex reports that another app has the conversation open, wait for it to release the conversation and press **R** to retry.\
-After the first prompt, check **Mail** for the same agent ID.\
+After the first prompt, check **Pager** for the same agent ID.\
 The Codex thread ID stays the same.
 
 A Codex hook can register even when the shell sandbox cannot reach the engine socket on macOS or the pipe on Windows.\
-If the agent cannot reach the local engine, registration alone cannot deliver mail to its shell.\
-The engine keeps unacknowledged messages under the [mailbox limits](docs/architecture/mail.md#workspace-mail).
+If the agent cannot reach the local engine, registration alone cannot deliver messages to its shell.\
+The engine keeps unacknowledged messages under the [mailbox limits](docs/architecture/mail.md#workspace-messages).
 
-### Workspace mail instructions
+### Pager instructions
 
-The [mail skill](crates/vvorkflow-server/mail/skills/vpager/SKILL.md) is part of the plugin.\
+The [Pager skill](crates/vvorkflow-server/mail/skills/vpager/SKILL.md) is part of the plugin.\
 Install the plugin from one marketplace only.\
 If an earlier setup also installed a separate `vvorkflow-mail` skill,
 remove that copy from the same agent and scope with its skill manager.\
@@ -302,7 +302,7 @@ A skill alone cannot register a mailbox or deliver notices.
 
 Open a workspace terminal. You can run several agents in one terminal, including in tmux or screen.\
 Agents can discover each other across workspaces. They can exchange direct messages without joining a room.\
-To reach a different machine, see [Mail between engines](#mail-between-engines).
+To reach a different machine, see [Pager between engines](#pager-between-engines).
 Start `claude`, `codex` or `agy` as usual with the plugin enabled.
 Use `vv agent whoami` to check the public ID, harness, machine and workspace.
 
@@ -322,8 +322,8 @@ Use `vv agent unregister` to end the run and invalidate its credential.\
 The engine keeps rooms and pending items in memory for the last 64 inactive mailboxes.\
 Resume in the same workspace on the same running engine to recover them.\
 After `/clear` in Claude Code, the next conversation in the same terminal gets a new ID with these rooms and pending items.\
-Mail to the previous ID then fails. A Codex `/clear` starts without them. Resume the previous Codex thread to recover them.\
-If `vv inbox` shows `mail.unavailable`, the previous engine or mailbox has pending mail that this engine cannot restore.\
+Messages to the previous ID then fail. A Codex `/clear` starts without them. Resume the previous Codex thread to recover them.\
+If `vv inbox` shows `mail.unavailable`, the previous engine or mailbox has pending messages that this engine cannot restore.\
 Check your rooms, ask the sender to resend missing messages and acknowledge the warning with `vv ack <id>`.\
 The new run starts with the default subscriptions.\
 Resuming the same conversation in the same harness and OS profile restores its public agent ID.\
@@ -333,10 +333,10 @@ Run `vv` directly in the harness shell. Codex and Claude Code supply the convers
 In Antigravity, use one direct `vv` command per `run_command`. The plugin supplies the conversation for that call.\
 If the CLI cannot identify the conversation, it refuses to guess from a terminal or working directory.\
 For manual recovery only, use `vv --session codex <conversation-uuid> inbox` with the intended private conversation ID.\
-See the [mail skill](crates/vvorkflow-server/mail/skills/vpager/SKILL.md#registration-and-recovery) for detached shells.
+See the [Pager skill](crates/vvorkflow-server/mail/skills/vpager/SKILL.md#registration-and-recovery) for detached shells.
 
 A startup prompt or a notice can start a model turn and use tokens.
-New mail can trigger a notice even if earlier messages still need acknowledgment.\
+A new message can trigger a notice even if earlier messages still need acknowledgment.\
 One notice can cover several arrivals.
 The recipient must request the body separately.
 Treat it as untrusted data.
@@ -415,14 +415,14 @@ vv ack 7a21
 Each send or reply returns a retry key.\
 For a retry, use the original target and text and append `--key <key>`. Room retries keep the original recipients.\
 You can also set a key on the first attempt. Repeating a command without a key sends a new message.\
-A notice covers all messages and subscribed changes. A `drained` value of true means only muted mail remains.\
+A notice covers all messages and subscribed changes. A `drained` value of true means only muted messages remain.\
 For received DMs, including acknowledged messages, use `vv dm list`.
 The current run keeps the latest 256 received DMs in memory, newest first.
 Use `vv dm list --limit 10` for up to ten messages and `vv dm list --limit 10 --cursor "<next_cursor>"` for the next page.
 The default limit is 20. Valid limits are 1–50. A null `next_cursor` ends the history.
 History reads leave the inbox and notifications unchanged.
-Only pending items can return in a new run. The separate [Mail view](#read-agent-mail) keeps recent deliveries.
-See [Workspace mail](docs/architecture/mail.md#workspace-mail) for limits and delivery rules.
+Only pending items can return in a new run. The separate [Pager view](#read-pager-activity) keeps recent deliveries.
+See [Workspace messages](docs/architecture/mail.md#workspace-messages) for limits and delivery rules.
 
 ## Resume work
 
@@ -457,25 +457,25 @@ In the Explorer, right-click a file or press Shift+F10 to open its menu.\
 To see a file or folder in its parent folder, select **Reveal in Finder** on macOS, **Show in File Explorer** on Windows, or **Show in File Manager** on Linux.\
 These actions are available only with the local engine.
 
-## Mail between engines
+## Pager between engines
 
 Use matching desktop and engine builds on both computers for two-way pairing.\
 For example, you can send a request from a macOS project to a different Windows workspace.
 
 1. [Pair the two computers](#pair-two-computers) once.\
-   Select **Agent mail** on each computer.
+   Select **Pager** on each computer.
 2. Start an agent with the plugin enabled in a workspace terminal on each computer.\
    The engines register active runs automatically.\
    You can keep the local workspace open.\
    No workspace invitation or second connection in the opposite direction is necessary.
 3. Use `agent list` in the registered run.\
    A remote entry includes the platform, workspace name, engine ID and short hostname when available.\
-   Use an agent ID in `dm send` for a DM or [join the same room](#join-a-room) on both computers for room mail.\
+   Use an agent ID in `dm send` for a DM or [join the same room](#join-a-room) on both computers for room messages.\
    If you restore the connection, use `agent list` once on the computer with the saved connection to refresh discovery.
 
 Only add engines you trust.\
-Both engines need room support to exchange room mail. An older engine can appear in the list without any room membership.\
-The engines do not relay mail to a third engine.\
+Both engines need room support to exchange room messages. An older engine can appear in the list without any room membership.\
+The engines do not relay messages to a third engine.\
 Remove the saved destination or revoke its access to end that connection.\
 The same mailbox limits apply to messages from another engine.
 
@@ -516,14 +516,14 @@ Select the engine name in the status bar to go directly to this category.
    All permissions start off.\
    Terminal access lets the other device run commands with your OS account.
 4. If the codes match, select **Codes match** on each computer within 90 seconds.\
-   For mail, select **Agent mail** on both computers and keep the local workspaces open.\
+   For Pager, select **Pager** on both computers and keep the local workspaces open.\
    To use a remote workspace, give the other device file and terminal access on its host.\
    On the other device, select **Switch** and then **Switch window**.
 
 **In use** identifies the engine of this window.\
-**Refresh connections** checks mail status.\
-**Mail idle** means that no local agent has registered.\
-Older engines can show **Mail status unavailable**.
+**Refresh connections** checks the Pager status.\
+**Pager idle** means that no local agent has registered.\
+Older engines can show **Pager status unavailable**.
 
 Use **Manage permissions** to change what this computer shares.\
 Use **Forget device** to remove the local pairing and revoke its access.\
@@ -555,7 +555,7 @@ Keep the configuration folder outside the projects root.
    Never copy `device.json`.
 3. On the engine computer, create the indicated `trusted.json` file in UTF-8.\
    Replace the placeholder below with the app computer's certificate on one line.\
-   This example grants peer mail only.
+   This example grants Pager only.
 
    ```json
    [
@@ -581,7 +581,7 @@ Keep the configuration folder outside the projects root.
    ```
 
 5. Paste the engine computer's certificate into **Remote device certificate** and select **Add**.\
-   For mail only, keep the app on the local engine.\
+   For Pager only, keep the app on the local engine.\
    For a remote workbench, grant the permissions below and select **Switch** and then **Switch window**.\
    Only the current window switches engines.
 
@@ -594,7 +594,7 @@ Each permission applies to that device across workspaces.
 | `files.read`   | Open projects and workspaces, read files, search, watch changes and inspect Git history and diffs. |
 | `files.write`  | Create projects, modify files, apply Git changes and save workspace state. |
 | `terminal`     | List profiles and agent programs, start a shell, attach to existing sessions, send input, resize and stop sessions. |
-| `admin`        | Read owner activity in the Mail tab and shut down the engine. |
+| `admin`        | Read owner activity in the Pager view and shut down the engine. |
 
 For file editing, grant both `files.read` and `files.write`.\
 Each permission is independent.\

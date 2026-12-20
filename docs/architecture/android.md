@@ -18,7 +18,7 @@ An explicit `VVORKFLOW_ROOT` still selects the projects root, including its work
 
 1. The Tauri app loads a mobile React entry in Android System WebView.\
    The native client uses the same protocol and certificate checks as the desktop app.\
-   It MUST NOT start a local engine, listen for peers or expose agent mail, administration or local OS commands.
+   It MUST NOT start a local engine, listen for peers or expose Pager messages, administration or local OS commands.
 2. Start [pairing](peers.md#desktop-access-and-pairing) on the PC.\
    The phone sends port zero to identify a client with no return route.\
    On [Android 17](https://developer.android.com/privacy-and-security/local-network-permission) the app requests nearby device access when the user connects to a private or link-local address.

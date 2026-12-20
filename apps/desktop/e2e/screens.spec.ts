@@ -82,8 +82,8 @@ const screens = [
   'screens-workbench--agents',
   'screens-workbench--agents-light',
   'screens-workbench--agents-usage',
-  'screens-workbench--mail',
-  'screens-workbench--mail-light',
+  'screens-workbench--pager',
+  'screens-workbench--pager-light',
   'screens-workbench--source-control',
   'screens-workbench--quick-open',
   'screens-workbench--search',
@@ -380,10 +380,10 @@ for (const id of screens) {
       if (id.includes('settings-harnesses')) {
         if (viewport) {
           await page.getByRole('button', { name: /Settings category/ }).click()
-          await page.getByRole('option', { name: 'Harnesses' }).click()
+          await page.getByRole('option', { name: 'Agents' }).click()
         } else {
           await page
-            .getByRole('button', { name: 'Harnesses', exact: true })
+            .getByRole('button', { name: 'Agents', exact: true })
             .click()
         }
         await page.getByPlaceholder('/Users/dev/.local/bin/codex').waitFor()
@@ -424,8 +424,8 @@ for (const id of screens) {
         ),
       )
     }
-    if (id.startsWith('screens-workbench--mail')) {
-      await page.getByRole('tab', { name: 'Mail' }).click()
+    if (id.startsWith('screens-workbench--pager')) {
+      await page.getByRole('tab', { name: 'Pager' }).click()
       await page.getByRole('button', { name: /All 18 checks/ }).waitFor()
     }
     if (id.startsWith('screens-workbench--agents')) {

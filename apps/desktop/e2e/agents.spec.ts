@@ -21,7 +21,7 @@ async function plugins(page: Page) {
 async function harnesses(page: Page) {
   await page.getByRole('button', { name: 'Settings', exact: true }).click()
   await expect(page.getByLabel('Search settings')).toBeVisible()
-  await page.getByRole('button', { name: 'Harnesses', exact: true }).click()
+  await page.getByRole('button', { name: 'Agents', exact: true }).click()
 }
 
 async function configureCodex(page: Page) {
@@ -41,7 +41,7 @@ test('agent paths can be configured and reset without starting a terminal', asyn
   page,
 }) => {
   await expect(
-    page.getByRole('button', { name: 'Open harness settings' }),
+    page.getByRole('button', { name: 'Open agent settings' }),
   ).toHaveCount(0)
   const form = page.getByRole('group', { name: 'Antigravity', exact: true })
   const program = form.getByLabel('Path', { exact: true })
@@ -78,7 +78,7 @@ test('agent paths can be configured and reset without starting a terminal', asyn
       .getByRole('tabpanel', { name: 'Settings', exact: true })
       .getByRole('region', { name: 'Settings', exact: true }),
   ).toBeFocused()
-  await page.getByRole('button', { name: 'Harnesses', exact: true }).click()
+  await page.getByRole('button', { name: 'Agents', exact: true }).click()
   await expect(args).toHaveValue('--agent "custom agent"')
   await program.fill('discard')
   await page.keyboard.press('Escape')
@@ -339,6 +339,11 @@ test('legacy uninstall and new installs use the bundled CLI', async ({
   )
   await page.getByRole('tab', { name: 'Agents' }).click()
   await plugins(page)
+  // An install under the old name shows only as an update.
+  await expect(
+    page.getByRole('button', { name: 'Claude Code Pager update needed' }),
+  ).toBeVisible()
+  await expect(page.getByText('1.1.0', { exact: true })).toBeVisible()
   await page
     .getByRole('button', { name: 'Uninstall Pager for Claude Code' })
     .click()

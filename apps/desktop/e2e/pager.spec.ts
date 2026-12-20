@@ -3,12 +3,12 @@ import AxeBuilder from '@axe-core/playwright'
 
 test.beforeEach(async ({ page }) => {
   await page.goto(
-    '/iframe.html?id=screens-workbench--mail&viewMode=story&globals=a11y.manual:!true',
+    '/iframe.html?id=screens-workbench--pager&viewMode=story&globals=a11y.manual:!true',
   )
-  await page.getByRole('tab', { name: 'Mail' }).click()
+  await page.getByRole('tab', { name: 'Pager' }).click()
 })
 
-test('Mail centers local and remote icons in each agent row', async ({
+test('Pager centers local and remote icons in each agent row', async ({
   page,
 }) => {
   const agents = page.getByRole('region', { name: 'Registered agents' })
@@ -33,7 +33,7 @@ test('Mail centers local and remote icons in each agent row', async ({
   }
 })
 
-test('Mail filters by run and reads the full delivery without removing it', async ({
+test('Pager filters by run and reads the full delivery without removing it', async ({
   page,
 }) => {
   const active = page.getByRole('region', { name: 'Registered agents' })
@@ -65,7 +65,7 @@ test('Mail filters by run and reads the full delivery without removing it', asyn
   ).toEqual([])
 })
 
-test('Mail updates the roster and shows new mail as plain text', async ({
+test('Pager updates the roster and shows a new message as plain text', async ({
   page,
 }) => {
   const messages = page.getByRole('region', { name: 'Messages' })
@@ -122,7 +122,7 @@ test('Rooms keeps a two-line preview and expands the description with members', 
   ).toHaveCount(3)
 })
 
-test('Mail filters the roster and deliveries by room without joining', async ({
+test('Pager filters the roster and deliveries by room without joining', async ({
   page,
 }) => {
   const rooms = page.getByRole('region', { name: 'Rooms' })

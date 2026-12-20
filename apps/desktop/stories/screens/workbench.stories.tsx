@@ -680,7 +680,18 @@ export const AgentsIncompatible: Story = {
     },
   },
 }
-export const Mail: Story = {
+/** Settings > Plugins before the engine answers the list of the plugins. */
+export const AgentsPluginsLoading: Story = {
+  ...AgentsPlugins,
+  args: {
+    ...AgentsPlugins.args,
+    agentHome: {
+      ...AgentsPlugins.args!.agentHome!,
+      list: () => new Promise(() => {}),
+    },
+  },
+}
+export const Pager: Story = {
   ...Files,
   args: {
     ...Files.args,
@@ -688,7 +699,18 @@ export const Mail: Story = {
     mail: sampleMail(),
   },
 }
-export const MailLight: Story = { ...Mail, globals: { colorScheme: 'light' } }
+export const PagerLight: Story = {
+  ...Pager,
+  globals: { colorScheme: 'light' },
+}
+/** The Pager before the engine answers the first snapshot. */
+export const PagerLoading: Story = {
+  ...Pager,
+  args: {
+    ...Pager.args,
+    mail: { read: () => new Promise(() => {}), subscribe: () => () => {} },
+  },
+}
 export const SourceControl: Story = {
   ...Files,
   args: { ...Files.args, git: sampleGit() },

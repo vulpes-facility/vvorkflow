@@ -26,7 +26,7 @@ const groups = [
   },
   {
     id: 'harnesses',
-    name: 'Harnesses',
+    name: 'Agents',
     icon: Bot,
     items: ['claude', 'codex', 'agy'],
   },

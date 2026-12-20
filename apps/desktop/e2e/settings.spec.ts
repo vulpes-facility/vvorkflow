@@ -465,14 +465,14 @@ test('peer connections start off, grant only selected permissions and can be rev
   await expect(
     connections.getByRole('button', { name: 'Pair a device' }),
   ).toHaveCount(0)
-  await expect(group.getByLabel('Agent mail')).not.toBeChecked()
-  await group.getByLabel('Agent mail').check()
+  await expect(group.getByLabel('Pager', { exact: true })).not.toBeChecked()
+  await group.getByLabel('Pager', { exact: true }).check()
   await expect(group.getByLabel('Run terminals')).not.toBeChecked()
   await group.getByRole('button', { name: 'Codes match' }).click()
   await connections.getByRole('button', { name: 'Manage permissions' }).click()
   await dialog.getByLabel('Read files').check()
   await dialog.getByRole('button', { name: 'Save permissions' }).click()
-  await expect(connections.getByText('Agent mail, Read files')).toBeVisible()
+  await expect(connections.getByText('Pager, Read files')).toBeVisible()
   await toggle.click()
   await expect(toggle).not.toBeChecked()
   await expect(

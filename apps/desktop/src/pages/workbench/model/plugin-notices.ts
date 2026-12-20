@@ -20,7 +20,7 @@ function approvalNotice(hooks: Hooks) {
   }[hooks]
   return (
     reason +
-    ' Open /hooks in Codex and review, enable and approve the six vpager hooks for mail notifications.'
+    ' Open /hooks in Codex and review, enable and approve the six vpager hooks for Pager notifications.'
   )
 }
 

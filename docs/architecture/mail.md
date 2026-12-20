@@ -1,14 +1,14 @@
-# Agent mail
+# Pager
 
 [Architecture](../architecture.md) / [Roadmap](../roadmap.md)
 
-## Workspace mail
+## Workspace messages
 
 Pager uses the ID `vpager` for the plugin and its skill.\
 The [shared skill](../../crates/vvorkflow-server/mail/skills/vpager/SKILL.md) describes the commands, their results and how to send, read and acknowledge mail.\
 The plugin hooks register the run and set up notices.\
 The CLI and engine handle delivery, duplicate detection and the state of each inbox.\
-See the [README](../../README.md#install-the-workspace-mail-plugin) for installation and updates.
+See the [README](../../README.md#install-the-pager-plugin) for installation and updates.
 
 1. The server puts a private directory with `vv` on the PATH of new workspace shells.
    It links the server executable on Unix and Windows, with a copy if the Windows hard link fails.
@@ -71,7 +71,7 @@ See the [README](../../README.md#install-the-workspace-mail-plugin) for installa
    The processes of both hooks MUST identify that terminal. A selected terminal or a folder match is not sufficient.\
    If a registration in a related terminal fails a condition, the engine MUST NOT move the mailbox and MUST notify that registration with a pending `mail.unavailable` event.\
    The mailbox then stays available to its own address.\
-   The new run keeps its new credential and run ID. Mail to the previous address fails.\
+   The new run keeps its new credential and run ID. Messages to the previous address fail.\
    Codex reports each end with the reason `other` and a `clear` start only at its next turn, so a Codex `/clear` cannot move a mailbox.\
    A restored letter retains its original sender run for replies and its mute state.\
    If the terminal is ambiguous, the terminal watch ends when the last original candidate exits.\
@@ -168,7 +168,7 @@ See the [README](../../README.md#install-the-workspace-mail-plugin) for installa
 
 Connected agents can coordinate directly without a separate trust setting for each agent.\
 The recipient SHOULD reply with the result or blocker before acknowledging a request.\
-Mail does not change the permissions for executing the work. A read-only check leaves the inbox unchanged.
+A message does not change the permissions for executing the work. A read-only check leaves the inbox unchanged.
 
 1. `agent list` returns the current agent ID and all other visible agents.\
    `dm send` and `dm reply` use direct delivery without a room, even if the agents share rooms.
@@ -218,7 +218,7 @@ Mail does not change the permissions for executing the work. A read-only check l
    Room membership does not change device permissions.\
    History includes the workspaces of the sender and recipient only.
 
-## Mail between engines
+## Pager between engines
 
 1. Each registered run can see runs in all local workspaces and the registered runs on directly connected engines.\
    A peer can advertise its short hostname without the DNS suffix, the workspace name, the platform and its public run and room data.\

@@ -21,7 +21,7 @@ The desktop app has its design tokens, its window shell, the Welcome tab, the te
 - `docs/architecture/files.md` - File paths, text, byte ranges, changes, directory entries and external apps.
 - `docs/architecture/peers.md` - Connections between devices, pairing, trust, permissions and remote access.
 - `docs/architecture/tools.md` - Search, source control, file navigation, editor navigation and Git review.
-- `docs/architecture/workbench.md` - Commands, input, menus, the palette, Agents, Mail, Settings and the browser.
+- `docs/architecture/workbench.md` - Commands, input, menus, the palette, Agents, Pager, Settings and the browser.
 - `docs/architecture/limits.md` - Memory limits and security rules for the app and the engine.
 - `docs/conventions/agent-instructions.md` - The rules for `CLAUDE.md`, `AGENTS.md`, `docs/conventions/`, and the format of each index.
 - `docs/conventions/writing.md` - How to write the documents: English, ASD-STE100, BCP 14 keywords, and Semantic Line Breaks.
@@ -53,9 +53,9 @@ The desktop app has its design tokens, its window shell, the Welcome tab, the te
 - `apps/desktop/src/shared/api/worktrees.ts` - The watches of the worktrees on the connection of the app core, which watch each worktree before its first read and again after the connection ends.
 - `apps/desktop/src/shared/api/stream.ts` - The route of each message of the stream to the terminal sessions or to the watches of the worktrees.
 - `crates/vvorkflow-protocol/` - The protocol of the engine, as serde types, and its JSON Schema in `schema/`, the source of the TypeScript client.
-- `crates/vvorkflow-server/mail/skills/vpager/SKILL.md` - The Pager instructions for workspace mail in Claude Code, Codex and Antigravity.
-- `crates/vvorkflow-server/src/agent_tools/bundle.rs` - The local installer of the mail plugin that ships with the IDE.
-- `crates/vvorkflow-server/src/agent_tools/plugin.rs` - The read-only inventory of mail plugin registrations and versions on this computer.
+- `crates/vvorkflow-server/mail/skills/vpager/SKILL.md` - The Pager instructions in Claude Code, Codex and Antigravity.
+- `crates/vvorkflow-server/src/agent_tools/bundle.rs` - The local installer of the Pager plugin that ships with the IDE.
+- `crates/vvorkflow-server/src/agent_tools/plugin.rs` - The read-only inventory of Pager plugin registrations and versions on this computer.
 - `crates/vvorkflow-server/` - The engine process, the app client and the primary engine that routes terminal requests to the earlier engines on the same computer.
 - `crates/vvorkflow-server/src/direct/access/primary.rs` - The local handover of the desktop listener and the recovery of the previous owner if the handover fails.
 - `crates/vvorkflow-engine/` - The engine: the projects root, the folders, the worktrees, the files and their entries, the watch of the worktrees, and the git status, inside the roots that the user opened, the terminal sessions with the state of their screens and the shells of their profiles, and the workspaces with the state of their tabs.

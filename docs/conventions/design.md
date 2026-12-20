@@ -234,10 +234,10 @@ Place a refresh button next to each report and keep the last figures visible dur
 Group the expiry time, account scope, tokens and cost under the update time.\
 Label stale and unavailable data in text.\
 Keep Agents read-only. Explain missing setup and link to **Settings > Plugins**.\
-For each harness, place **Path** above **Arguments** and align the input fields to the right of their labels.\
+For each agent, place **Path** above **Arguments** and align the input fields to the right of their labels.\
 Use a single-line input for each field.\
-Only **Start** in **Settings > Harnesses** runs the saved command.\
-Save and Reset apply only to that harness on the selected engine.\
+Only **Start** in **Settings > Agents** runs the saved command.\
+Save and Reset apply only to that agent on the selected engine.\
 Cancel and Escape MUST discard edits without changing the saved command.\
 Project files shows the selected worktree path and each file path relative to it.\
 The picker changes only the worktree shown in this view.\
@@ -259,7 +259,7 @@ Removal MUST restore the previous state only when the entry is unchanged.\
 For an existing command, show the one line to add and leave the command unchanged.\
 Opening the view and refreshing paths MUST NOT start a terminal or change a plugin.
 
-## Mail
+## Pager
 
 Center each agent icon across both lines.\
 Show the agent name and the first four characters of its run ID above the machine and workspace.\

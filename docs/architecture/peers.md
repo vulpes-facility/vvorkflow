@@ -29,7 +29,7 @@ app core ──WebSocket──► 127.0.0.1:7878 ══secure forwarding══�
    The engine compares it in constant time.\
    When the header is missing or the token is different, the engine refuses the handshake with the HTTP status 401.\
    No app request, including `hello` or `shutdown`, can run before the check.\
-   The separate [mail path](mail.md#mail-between-engines) uses mutual authentication and accepts no app requests.
+   The separate [Pager path](mail.md#pager-between-engines) uses mutual authentication and accepts no app requests.
 4. A remote client has the limits of a local client ([Engine process](engine.md#engine-process), rule 7), and the 32 clients are the clients of all listeners.
 5. A remote client can open and reach only the folders in the projects root, also after a symbolic link (`permissionDenied`).\
    For a path outside the projects root, also through a symbolic link, the answer is the same whether or not the path exists.\
@@ -82,7 +82,7 @@ vvorkflow MUST NOT open router ports, change firewall rules or require a specifi
    Store private keys in the OS credential store or a protected key file on a headless host.
 3. The engine MUST enforce device permissions on each request.\
    Separate mail, file reads, file writes, terminal control and administration.\
-   Mail access alone MUST NOT allow file access, shell input or engine shutdown.\
+   The `mail` permission alone MUST NOT allow file access, shell input or engine shutdown.\
    Terminal access can run commands with the OS user's permissions.\
    Revocation MUST close active connections and reject new ones.
 4. Keep existing loopback connections during migration.\

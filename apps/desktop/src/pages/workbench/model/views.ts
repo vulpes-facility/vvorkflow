@@ -27,7 +27,7 @@ export const views = [
   { id: 'search', label: 'Search', icon: Search },
   { id: 'source-control', label: 'Source Control', icon: GitBranch },
   { id: 'agents', label: 'Agents', icon: Bot },
-  { id: 'mail', label: 'Mail', icon: Mail },
+  { id: 'mail', label: 'Pager', icon: Mail },
 ] as const satisfies readonly Activity[]
 
 export type ViewId = (typeof views)[number]['id']

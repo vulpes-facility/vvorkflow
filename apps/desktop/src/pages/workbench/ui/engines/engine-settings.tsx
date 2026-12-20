@@ -46,11 +46,11 @@ function message(error: unknown) {
 }
 
 function mailStatus(mail: AccessState['mail'], address: string) {
-  if (!mail) return 'Mail status unavailable'
-  if (!mail.active) return 'Mail idle'
+  if (!mail) return 'Pager status unavailable'
+  if (!mail.active) return 'Pager idle'
   return mail.connected.includes(address.replace(/^localhost:/, '127.0.0.1:'))
-    ? 'Mail connected'
-    : 'Mail disconnected'
+    ? 'Pager connected'
+    : 'Pager disconnected'
 }
 
 export function EngineSettings({
@@ -386,7 +386,7 @@ export function EngineSettings({
                           (!device || device.permissions.includes('mail')) && (
                             <span className="text-xs text-muted-foreground">
                               {local.isFetching
-                                ? 'Checking mail…'
+                                ? 'Checking Pager…'
                                 : mailStatus(status, engine.address)}
                             </span>
                           )
@@ -462,7 +462,7 @@ export function EngineSettings({
           )}
           {ready && status && !status.active && rows.length > 1 && (
             <p className="text-xs text-muted-foreground">
-              Mail connects when a local agent registers.
+              Pager connects when a local agent registers.
             </p>
           )}
           {problem && (
