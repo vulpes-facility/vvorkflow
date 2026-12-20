@@ -103,13 +103,6 @@ pub async fn serve_configured(
             None
         }
     };
-    if let Err(error) = mail_cli_target(endpoint).and_then(|target| {
-        target.map_or(Ok(()), |(folder, program)| {
-            publish_mail_cli(&folder, &program)
-        })
-    }) {
-        eprintln!("Could not publish the workspace mail CLI path: {error}");
-    }
     let mut remote = match remote {
         Some(Remote { port, token }) => {
             let address = (Ipv4Addr::LOCALHOST, port);
@@ -127,6 +120,17 @@ pub async fn serve_configured(
         &mut direct,
     )
     .await?;
+    // Only the engine that takes new connections names the CLI for hooks, so
+    // an earlier release or a failed handover leaves the file as it is.
+    if !manager.secondary()
+        && let Err(error) = mail_cli_target(endpoint).and_then(|target| {
+            target.map_or(Ok(()), |(folder, program)| {
+                publish_mail_cli(&folder, &program)
+            })
+        })
+    {
+        eprintln!("Could not publish the workspace mail CLI path: {error}");
+    }
     let (access, mut commands) = tokio::sync::mpsc::channel(8);
     // The listeners go away when a client sends `shutdown`, so that no new
     // client reaches an engine that stops.
@@ -347,10 +351,13 @@ fn mail_cli_target(endpoint: &Endpoint) -> std::io::Result<Option<(PathBuf, Stri
 }
 
 /// Writes the path of `program` to the file `mail-cli` in `folder`, in place
-/// of the last one.
+/// of the last one. The path is not secret, but a hook runs the program that
+/// it names, so no other user can change the folder. On Windows the folder
+/// is the endpoint folder, in the profile of the user.
 fn publish_mail_cli(folder: &Path, program: &str) -> std::io::Result<()> {
     use std::io::Write;
-    std::fs::create_dir_all(folder)?;
+    #[cfg(unix)]
+    let folder = &crate::endpoint::owned_folder(folder)?;
     let mut file = tempfile::NamedTempFile::new_in(folder)?;
     writeln!(file, "{program}")?;
     file.persist(folder.join("mail-cli"))?;
