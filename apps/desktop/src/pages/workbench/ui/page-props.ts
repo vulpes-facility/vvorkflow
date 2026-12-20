@@ -191,17 +191,64 @@ export interface WorkbenchPageProps {
   onOpenSettings?: () => void
 }
 
+/** The props of the page that the panels of the editor area read. */
+type PanelProps = Pick<
+  WorkbenchPageProps,
+  | 'platform'
+  | 'projects'
+  | 'engineError'
+  | 'engineVersion'
+  | 'engines'
+  | 'repositories'
+  | 'files'
+  | 'git'
+  | 'browser'
+  | 'settings'
+  | 'settingsLayers'
+  | 'workspace'
+  | 'terminals'
+  | 'otherTerminals'
+  | 'onShowTerminal'
+  | 'onOpenLink'
+  | 'recentWorkspaces'
+  | 'agentHome'
+  | 'agentUsage'
+  | 'terminalProfiles'
+  | 'defaultTerminalProfile'
+  | 'externalTerminals'
+  | 'hotkeys'
+  | 'associations'
+  | 'onAddWorktree'
+>
+
 /**
- * The props of the page, and the action that opens the New project dialog,
- * for the panels of the editor area, which dockview renders.
+ * The props of the page that the panels of the editor area read, which
+ * dockview renders. It names each field, so that a panel renders again only
+ * when one of them changes, not at each render of the page.
  */
 export const PageProps = createContext<
-  | (WorkbenchPageProps & {
-      settingsRequest?: SettingsRequest
-      pluginNotices?: import('../model/plugin-notices').PluginNotices
-      harnesses?: HarnessSource
-      onNewProject?: () => void
-      terminalScreenReader: boolean
-    })
-  | null
+  (PanelProps & { terminalScreenReader: boolean }) | null
 >(null)
+
+/**
+ * The actions and the requests of the page that the Welcome and Settings
+ * tabs read: each action belongs to the active tab, so it changes with it,
+ * and the other panels do not read them.
+ */
+export const PageActions = createContext<
+  Pick<
+    WorkbenchPageProps,
+    | 'onOpenFolder'
+    | 'onOpenProject'
+    | 'onOpenWorkspace'
+    | 'onOpenRecentWorkspace'
+    | 'onNewTerminal'
+    | 'onNewTerminalWith'
+  > & {
+    /** Opens the New project dialog. */
+    onNewProject?: () => void
+    settingsRequest?: SettingsRequest
+    pluginNotices?: import('../model/plugin-notices').PluginNotices
+    harnesses?: HarnessSource
+  }
+>({})

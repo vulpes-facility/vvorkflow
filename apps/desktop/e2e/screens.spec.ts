@@ -95,6 +95,7 @@ const screens = [
   'screens-workbench--quick-open',
   'screens-workbench--search',
   'screens-workbench--search-light',
+  'screens-workbench--files-in-workspace',
   'screens-workbench--engines',
   'screens-workbench--engines-light',
   'screens-workbench--engines-remove',
