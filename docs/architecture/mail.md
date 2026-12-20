@@ -232,8 +232,10 @@ The history survives a restart, a handover, an update and a reboot within a day.
    Each message has the time, the sender, each recipient, the delivery result and the acknowledgment.\
    A failed delivery is also in it: a full inbox, a run that ended, an absent room member, or a peer engine that the engine could not reach.\
    A message without a receipt stays pending.\
+   A room send has one message ID for each recipient. The ledger of the sender keeps it as one entry, with the message ID of each recipient.\
    The ledger also keeps the rooms of the address. Its unacknowledged letters are the pending inbox after a restart.
 2. A room log keeps the messages of a room, with the delivery and the acknowledgment for each recipient.\
+   The engine of the sender keeps a room send as one entry. An engine that receives a room send from a peer keeps one entry for each letter that it accepted.\
    It also keeps the joins, leaves and description changes of the local runs.\
    The room log is for the person who audits the mail. An agent MUST NOT read it.
 3. An agent MUST NOT change or delete the history.

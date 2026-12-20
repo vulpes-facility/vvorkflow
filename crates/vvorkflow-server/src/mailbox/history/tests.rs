@@ -57,8 +57,13 @@ fn shards_are_encrypted_and_a_new_engine_reads_them() {
     let history = History::at(folder.clone(), clock.clone());
     let (sender, recipient) = (Uuid::new_v4(), Uuid::new_v4());
     let message = entry(sender, START, Some("plan-room"), "secret plan");
-    let accepted = Recipient::new(party(recipient), Delivery::Accepted);
-    history.record(&message, &accepted, &[owner(sender), owner(recipient)]);
+    let accepted = Recipient::new(party(recipient), Delivery::Accepted, None);
+    history.record(
+        &message,
+        &accepted,
+        Some(&owner(sender)),
+        Some(&owner(recipient)),
+    );
     assert_eq!(shards(&folder).len(), 3);
     for name in shards(&folder) {
         let data = std::fs::read(folder.join(&name)).unwrap();
@@ -104,8 +109,8 @@ fn a_day_expires_at_the_next_read_or_write_without_a_timer() {
     let history = History::at(folder.clone(), clock.clone());
     let (sender, recipient) = (Uuid::new_v4(), Uuid::new_v4());
     let letter = entry(sender, START, Some("team-room"), "old");
-    let accepted = Recipient::new(party(recipient), Delivery::Accepted);
-    history.record(&letter, &accepted, &[owner(recipient)]);
+    let accepted = Recipient::new(party(recipient), Delivery::Accepted, None);
+    history.record(&letter, &accepted, None, Some(&owner(recipient)));
     history.room_event(
         "team-room",
         Record::Join {
@@ -140,12 +145,12 @@ fn a_ledger_drops_the_oldest_messages_first_and_unacknowledged_letters_last() {
     let other = Uuid::new_v4();
     let received = |time_ms| {
         let mut letter = entry(other, time_ms, None, "waiting");
-        letter.to = vec![Recipient::new(party(me), Delivery::Accepted)];
+        letter.to = vec![Recipient::new(party(me), Delivery::Accepted, None)];
         letter
     };
     let sent = |time_ms, body: &str| {
         let mut message = entry(me, time_ms, None, body);
-        message.to = vec![Recipient::new(party(other), Delivery::Accepted)];
+        message.to = vec![Recipient::new(party(other), Delivery::Accepted, None)];
         message
     };
     let mut ledger = Ledger {
@@ -224,8 +229,8 @@ fn engines_of_one_profile_change_the_history_in_turn() {
             scope.spawn(move || {
                 for _ in 0..25 {
                     let message = entry(sender, START, None, "turn");
-                    let pending = Recipient::new(party(Uuid::new_v4()), Delivery::Pending);
-                    history.record(&message, &pending, &[owner(sender)]);
+                    let pending = Recipient::new(party(Uuid::new_v4()), Delivery::Pending, None);
+                    history.record(&message, &pending, Some(&owner(sender)), None);
                 }
             });
         }
@@ -241,8 +246,8 @@ fn an_acknowledgment_needs_the_delivery_and_reaches_the_room() {
     let history = History::at(root.path().join("history"), clock);
     let (sender, recipient, stranger) = (Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4());
     let message = entry(sender, START, Some("team-room"), "review");
-    let accepted = Recipient::new(party(recipient), Delivery::Accepted);
-    history.record(&message, &accepted, &[owner(sender)]);
+    let accepted = Recipient::new(party(recipient), Delivery::Accepted, None);
+    history.record(&message, &accepted, Some(&owner(sender)), None);
     now.store(START + 5, Ordering::SeqCst);
     // A peer names a recipient that did not get the message.
     history.acknowledge(message.id, stranger, &[sender], None);
@@ -259,4 +264,88 @@ fn an_acknowledgment_needs_the_delivery_and_reaches_the_room() {
         panic!()
     };
     assert_eq!(logged.to[0].acked_ms, Some(START + 5));
+}
+
+#[test]
+fn a_room_send_is_one_entry_with_a_delivery_for_each_member() {
+    let root = tempfile::tempdir().unwrap();
+    let (_, clock) = clock();
+    let mail = Mail {
+        history: History::at(root.path().join("history"), clock),
+        ..Mail::default()
+    };
+    let (sender, from, _) = mail.join("one".into(), Agent::Claude);
+    let (first, reader, _) = mail.join("two".into(), Agent::Codex);
+    let (second, other, _) = mail.join("three".into(), Agent::Agy);
+    for access in [from, reader, other] {
+        let join = Command::Join {
+            room: "team-room".into(),
+            description: None,
+        };
+        mail.call(access, join).unwrap();
+    }
+    let broadcast = Command::Broadcast {
+        room: "team-room".into(),
+        key: "plan".into(),
+        body: "ship it".into(),
+    };
+    let Ok(Answer::Broadcast(results)) = mail.call(from, broadcast) else {
+        panic!()
+    };
+    assert_eq!(results.len(), 2);
+    let message = |history: &History| {
+        let mut log = history.room_log("team-room");
+        let mut messages = log
+            .messages()
+            .map(|entry| entry.clone())
+            .collect::<Vec<_>>();
+        assert_eq!(messages.len(), 1);
+        messages.remove(0)
+    };
+    let sent = message(&mail.history);
+    assert_eq!(sent.to.len(), 2);
+    assert!(
+        sent.to
+            .iter()
+            .all(|r| r.message.is_some() && r.message != Some(sent.id))
+    );
+    assert_eq!(mail.history.ledger(sender).entries.len(), 1);
+    assert_eq!(mail.history.ledger(sender).entries[0].to.len(), 2);
+    // The first member acknowledges its own letter, and only its delivery changes.
+    let Answer::Once(inbox) = mail.call(reader, Command::Inbox).unwrap() else {
+        panic!()
+    };
+    let id = inbox[0]["id"].as_str().unwrap().to_owned();
+    mail.call(reader, Command::Ack(id.clone())).unwrap();
+    let acked = |entry: &Entry, member| {
+        let recipient = entry.to.iter().find(|r| r.party.id == member).unwrap();
+        recipient.acked_ms.is_some()
+    };
+    let logged = message(&mail.history);
+    assert!(acked(&logged, first) && !acked(&logged, second));
+    let ledger = mail.history.ledger(sender);
+    assert!(acked(&ledger.entries[0], first) && !acked(&ledger.entries[0], second));
+    let received = mail.history.ledger(first);
+    assert_eq!(received.entries[0].id.to_string(), id);
+    assert!(acked(&received.entries[0], first));
+}
+
+#[cfg(unix)]
+#[test]
+fn the_history_key_is_never_read_when_exposed_or_linked() {
+    use std::os::unix::fs::PermissionsExt;
+    let root = tempfile::tempdir().unwrap();
+    let endpoint = crate::Endpoint::in_folder(root.path().join("private"));
+    endpoint.prepare().unwrap();
+    let folder = root.path().join("history");
+    let first = store::secret(&endpoint, &folder).unwrap();
+    assert_eq!(store::secret(&endpoint, &folder).unwrap(), first);
+    let key = folder.join("history.key");
+    std::fs::set_permissions(&key, std::fs::Permissions::from_mode(0o644)).unwrap();
+    assert!(store::secret(&endpoint, &folder).is_err());
+    std::fs::set_permissions(&key, std::fs::Permissions::from_mode(0o600)).unwrap();
+    let target = root.path().join("elsewhere.key");
+    std::fs::rename(&key, &target).unwrap();
+    std::os::unix::fs::symlink(&target, &key).unwrap();
+    assert!(store::secret(&endpoint, &folder).is_err());
 }

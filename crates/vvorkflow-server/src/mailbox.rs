@@ -170,6 +170,8 @@ struct Receipt {
     id: Uuid,
     target: Target,
     digest: [u8; 32],
+    // The room send of this message, which the history keeps as one entry.
+    group: Option<Uuid>,
 }
 
 // The latest arrival identifies a wake, independently of earlier pending mail.
@@ -619,7 +621,7 @@ impl Mail {
         target: Target,
         key: String,
         body: String,
-        broadcast: Option<&str>,
+        broadcast: Option<(&str, Uuid)>,
     ) -> Result<Answer, &'static str> {
         let member = &members[&id];
         let digest: [u8; 32] = Sha256::digest(body.as_bytes()).into();
@@ -637,7 +639,7 @@ impl Mail {
             }
             let (to, room) = match target {
                 Target::Agent(to) => match broadcast {
-                    Some(name) => (to, Some(name.to_owned())),
+                    Some((name, _)) => (to, Some(name.to_owned())),
                     None => (self.destination(members, to)?, None),
                 },
                 Target::Reply(parent) | Target::RoomReply(parent) => {
@@ -679,12 +681,14 @@ impl Mail {
             reply_to,
             body,
         };
+        let group = broadcast.map(|(_, group)| group);
         let mut receipt = Receipt {
             room,
             id: message,
             target,
             digest,
             pending: None,
+            group,
         };
         let address = member.address;
         let sender = activity::local(member);
@@ -694,8 +698,10 @@ impl Mail {
             history::Party::local(member),
             id,
             self.history.now(),
+            group,
         );
         let owner = member.owner();
+        let own = group.map(|_| message);
         if !members.contains_key(&to) {
             let recipient = self.peers.describe(to);
             let forwarded = self.peers.forward(to, &key, letter, previous);
@@ -708,8 +714,8 @@ impl Mail {
                 } else {
                     history::Delivery::Failed
                 };
-                let recipient = history::Recipient::new(history::Party::of(run), delivery);
-                self.history.record(&entry, &recipient, &[owner]);
+                let recipient = history::Recipient::new(history::Party::of(run), delivery, own);
+                self.history.record(&entry, &recipient, Some(&owner), None);
             }
             let (link, rx) = forwarded?;
             receipt.pending = Some((link, to));
@@ -726,8 +732,10 @@ impl Mail {
             &history::Recipient::new(
                 history::Party::local(recipient),
                 history::Delivery::Accepted,
+                own,
             ),
-            &[owner, recipient.owner()],
+            Some(&owner),
+            Some(&recipient.owner()),
         );
         self.activity.record(
             &workspace,

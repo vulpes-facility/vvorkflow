@@ -84,27 +84,17 @@ impl Device {
     #[cfg(unix)]
     /// Load the identity in an isolated app sandbox.
     pub fn from_file(path: PathBuf) -> Result<Self, String> {
-        use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
-        if !path.try_exists().map_err(io_error)? {
-            let mut file =
-                tempfile::NamedTempFile::new_in(path.parent().unwrap()).map_err(io_error)?;
-            serde_json::to_writer(&mut file, &Self::generate()?.0).map_err(|e| e.to_string())?;
-            if let Err(e) = file.persist_noclobber(&path)
-                && e.error.kind() != std::io::ErrorKind::AlreadyExists
-            {
-                return Err(io_error(e.error));
+        let data = crate::secret::file(&path, || {
+            let device = Self::generate().map_err(std::io::Error::other)?;
+            serde_json::to_vec(&device.0).map_err(std::io::Error::other)
+        })
+        .map_err(|e| match e.kind() {
+            std::io::ErrorKind::PermissionDenied => {
+                "The device key must be private to this user.".into()
             }
-        }
-        let file = std::fs::OpenOptions::new()
-            .read(true)
-            .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
-            .open(path)
-            .map_err(io_error)?;
-        let info = file.metadata().map_err(io_error)?;
-        if !info.is_file() || info.mode() & 0o077 != 0 || info.uid() != unsafe { libc::geteuid() } {
-            return Err("The device key must be private to this user.".into());
-        }
-        serde_json::from_reader(file)
+            _ => io_error(e),
+        })?;
+        serde_json::from_slice(&data)
             .map(Self)
             .map_err(|_| "Invalid device identity.".into())
     }
@@ -112,28 +102,14 @@ impl Device {
     #[cfg(all(windows, feature = "host"))]
     pub fn load() -> Result<Self, String> {
         let lock = Self::trust_path()?.with_file_name("device.lock");
-        let file = std::fs::File::options()
-            .read(true)
-            .write(true)
-            .create(true)
-            .truncate(false)
-            .open(lock)
-            .map_err(io_error)?;
-        file.lock().map_err(io_error)?;
-        let entry =
-            keyring::Entry::new(crate::PROFILE_DIR, "direct-device").map_err(|e| e.to_string())?;
-        match entry.get_password() {
-            Ok(data) => serde_json::from_str(&data)
-                .map(Self)
-                .map_err(|_| "Invalid device identity.".into()),
-            Err(keyring::Error::NoEntry) => {
-                let device = Self::generate()?;
-                let data = serde_json::to_string(&device.0).map_err(|e| e.to_string())?;
-                entry.set_password(&data).map_err(|e| e.to_string())?;
-                Ok(device)
-            }
-            Err(e) => Err(e.to_string()),
-        }
+        let data = crate::secret::system(&lock, "direct-device", || {
+            let device = Self::generate().map_err(std::io::Error::other)?;
+            serde_json::to_string(&device.0).map_err(std::io::Error::other)
+        })
+        .map_err(io_error)?;
+        serde_json::from_str(&data)
+            .map(Self)
+            .map_err(|_| "Invalid device identity.".into())
     }
 }
 

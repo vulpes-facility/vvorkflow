@@ -806,12 +806,15 @@ impl<'a> Link<'a> {
                 history::Party::of(&from),
                 letter.from,
                 self.mail.history.now(),
+                None,
             ),
             &history::Recipient::new(
                 history::Party::local(recipient),
                 history::Delivery::Accepted,
+                None,
             ),
-            &[recipient.owner()],
+            None,
+            Some(&recipient.owner()),
         );
         self.mail.activity.record(
             &recipient.workspace,
@@ -858,10 +861,16 @@ impl<'a> Link<'a> {
             Delivery::Full => history::Delivery::Full,
             Delivery::Gone => history::Delivery::Gone,
         };
+        let (group, now) = (receipt.group, self.mail.history.now());
         self.mail.history.record(
-            &history::Entry::new(&out.letter, party, out.letter.from, self.mail.history.now()),
-            &history::Recipient::new(history::Party::of(&out.recipient), delivery),
-            &[owner],
+            &history::Entry::new(&out.letter, party, out.letter.from, now, group),
+            &history::Recipient::new(
+                history::Party::of(&out.recipient),
+                delivery,
+                group.map(|_| out.letter.id),
+            ),
+            Some(&owner),
+            None,
         );
         let reply = match result {
             Delivery::Accepted | Delivery::Duplicate => {

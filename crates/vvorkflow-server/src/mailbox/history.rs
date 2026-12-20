@@ -93,15 +93,20 @@ impl Delivery {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub(super) struct Recipient {
     pub(super) party: Party,
+    /// The message of this recipient in a room send, which has one message
+    /// for each recipient. Without it, the message is the entry.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) message: Option<Uuid>,
     pub(super) delivery: Delivery,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) acked_ms: Option<u64>,
 }
 
 impl Recipient {
-    pub(super) fn new(party: Party, delivery: Delivery) -> Self {
+    pub(super) fn new(party: Party, delivery: Delivery, message: Option<Uuid>) -> Self {
         Self {
             party,
+            message,
             delivery,
             acked_ms: None,
         }
@@ -127,9 +132,17 @@ pub(super) struct Entry {
 }
 
 impl Entry {
-    pub(super) fn new(letter: &Letter, from: Party, sender_run: Uuid, time_ms: u64) -> Self {
+    /// The record of a send. A room send keeps one `group` for all its
+    /// recipients.
+    pub(super) fn new(
+        letter: &Letter,
+        from: Party,
+        sender_run: Uuid,
+        time_ms: u64,
+        group: Option<Uuid>,
+    ) -> Self {
         Self {
-            id: letter.id,
+            id: group.unwrap_or(letter.id),
             time_ms,
             from,
             sender_run: Some(sender_run),
@@ -156,10 +169,20 @@ impl Entry {
         }
     }
 
-    fn acknowledge(&mut self, recipient: Uuid, now: u64) -> bool {
+    fn has(&self, message: Uuid) -> bool {
+        self.id == message || self.to.iter().any(|r| r.message == Some(message))
+    }
+
+    fn acknowledge(&mut self, recipient: Uuid, message: Uuid, now: u64) -> bool {
+        let own = self.id;
         self.to
             .iter_mut()
-            .find(|r| r.party.id == recipient && r.delivery.accepted() && r.acked_ms.is_none())
+            .find(|r| {
+                r.party.id == recipient
+                    && r.message.unwrap_or(own) == message
+                    && r.delivery.accepted()
+                    && r.acked_ms.is_none()
+            })
             .map(|r| r.acked_ms = Some(now))
             .is_some()
     }
@@ -430,10 +453,26 @@ impl History {
             .ok()
     }
 
-    /// A delivery or its result. The ledger of each local owner and the log
-    /// of the room keep it.
-    pub(super) fn record(&self, entry: &Entry, recipient: &Recipient, owners: &[Owner]) {
-        for owner in owners {
+    /// A delivery or its result. The ledger of a local sender and the log of
+    /// the room keep one entry for each send, with each recipient. The ledger
+    /// of a local recipient keeps the letter that it received.
+    pub(super) fn record(
+        &self,
+        entry: &Entry,
+        recipient: &Recipient,
+        sender: Option<&Owner>,
+        receiver: Option<&Owner>,
+    ) {
+        let mut received = entry.clone();
+        received.id = recipient.message.unwrap_or(entry.id);
+        let own = Recipient {
+            message: None,
+            ..recipient.clone()
+        };
+        for (owner, entry, recipient) in [(sender, entry, recipient), (receiver, &received, &own)] {
+            let Some(owner) = owner else {
+                continue;
+            };
             self.agent(owner.address, |ledger| {
                 ledger.agent = Some(owner.agent);
                 ledger.workspace.clone_from(&owner.workspace);
@@ -471,9 +510,9 @@ impl History {
                     .entries
                     .iter_mut()
                     .rev()
-                    .find(|entry| entry.id == id)?;
+                    .find(|entry| entry.has(id))?;
                 entry
-                    .acknowledge(recipient, now)
+                    .acknowledge(recipient, id, now)
                     .then(|| entry.room.clone())
             });
             if let Some(Some(found)) = found {
@@ -482,8 +521,8 @@ impl History {
         }
         if let Some(room) = room {
             self.room(&room, |log| {
-                if let Some(entry) = log.messages().find(|entry| entry.id == id) {
-                    entry.acknowledge(recipient, now);
+                if let Some(entry) = log.messages().find(|entry| entry.has(id)) {
+                    entry.acknowledge(recipient, id, now);
                 }
             });
         }

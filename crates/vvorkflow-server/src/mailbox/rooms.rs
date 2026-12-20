@@ -53,6 +53,8 @@ pub(super) struct Broadcast {
     digest: [u8; 32],
     // Never resolve a missing address to a new run on retry.
     recipients: Vec<(Uuid, Option<Uuid>)>,
+    // One entry of the history for the whole send.
+    group: Uuid,
 }
 
 impl Mail {
@@ -258,11 +260,11 @@ impl Mail {
             return Err("Join this room before broadcasting.");
         }
         let digest = Sha256::digest(body.as_bytes()).into();
-        let recipients = if let Some(batch) = sender.broadcasts.get(&key) {
+        let (group, recipients) = if let Some(batch) = sender.broadcasts.get(&key) {
             if batch.room != room || batch.digest != digest {
                 return Err("This key already names a different broadcast.");
             }
-            batch.recipients.clone()
+            (batch.group, batch.recipients.clone())
         } else {
             if sender.sent.contains_key(&key) {
                 return Err("This key already names a direct message.");
@@ -301,11 +303,11 @@ impl Mail {
                 .collect::<Result<Vec<_>, _>>()?;
             recipients.extend(absent.into_iter().map(|address| (address, None)));
             // The sender sends nothing to an absent member, and the history
-            // keeps that failed delivery once for the broadcast.
-            let sender = &members[&id];
+            // keeps that failed delivery once in the entry of the send.
+            let (group, sender) = (Uuid::new_v4(), &members[&id]);
             for (address, _) in recipients.iter().filter(|(_, run)| run.is_none()) {
                 let entry = history::Entry {
-                    id: Uuid::new_v4(),
+                    id: group,
                     time_ms: self.history.now(),
                     from: history::Party::local(sender),
                     sender_run: Some(id),
@@ -318,8 +320,10 @@ impl Mail {
                 let absent = history::Recipient::new(
                     history::Party::absent(*address),
                     history::Delivery::Absent,
+                    None,
                 );
-                self.history.record(&entry, &absent, &[sender.owner()]);
+                self.history
+                    .record(&entry, &absent, Some(&sender.owner()), None);
             }
             members.get_mut(&id).unwrap().broadcasts.insert(
                 key.clone(),
@@ -327,9 +331,10 @@ impl Mail {
                     room: room.clone(),
                     digest,
                     recipients: recipients.clone(),
+                    group,
                 },
             );
-            recipients
+            (group, recipients)
         };
         // Reserve a separate, unreachable key per recipient. Reuse the direct
         // delivery path, including duplicate receipts and the lost-link retry.
@@ -348,7 +353,7 @@ impl Mail {
                         Target::Agent(to),
                         child,
                         body.clone(),
-                        Some(&room),
+                        Some((&room, group)),
                     ),
                 )
             })

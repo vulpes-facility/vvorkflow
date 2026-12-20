@@ -256,14 +256,20 @@ impl Store {
 /// its own folder.
 pub(super) fn secret(endpoint: &crate::Endpoint, folder: &Path) -> io::Result<[u8; 32]> {
     private_folder(folder)?;
-    // Two engines can start at once. Both must use the key that wins.
-    let _lock = lock(folder, false)?;
+    let new = || generate().map(|key| STANDARD.encode(key));
     #[cfg(windows)]
     if crate::Endpoint::of_user().is_ok_and(|user| user.folder() == endpoint.folder()) {
-        return system_secret();
+        return decode(&crate::secret::system(
+            &folder.join("history.lock"),
+            "mail-history",
+            new,
+        )?);
     }
     let _ = endpoint;
-    file_secret(&folder.join("history.key"))
+    let data = crate::secret::file(&folder.join("history.key"), || {
+        new().map(String::into_bytes)
+    })?;
+    decode(std::str::from_utf8(&data).unwrap_or_default().trim())
 }
 
 fn generate() -> io::Result<[u8; 32]> {
@@ -274,52 +280,10 @@ fn generate() -> io::Result<[u8; 32]> {
     Ok(bytes)
 }
 
-#[cfg(windows)]
-fn system_secret() -> io::Result<[u8; 32]> {
-    let entry =
-        keyring::Entry::new(crate::PROFILE_DIR, "mail-history").map_err(io::Error::other)?;
-    let text = match entry.get_password() {
-        Ok(text) => text,
-        Err(keyring::Error::NoEntry) => {
-            let text = STANDARD.encode(generate()?);
-            entry.set_password(&text).map_err(io::Error::other)?;
-            text
-        }
-        Err(e) => return Err(io::Error::other(e)),
-    };
-    decode(&text)
-}
-
 fn decode(text: &str) -> io::Result<[u8; 32]> {
     STANDARD
         .decode(text)
         .ok()
         .and_then(|bytes| bytes.try_into().ok())
         .ok_or_else(|| io::Error::other("Invalid mail history key."))
-}
-
-// Never overwrite a key that exists: the shards need it.
-fn file_secret(path: &Path) -> io::Result<[u8; 32]> {
-    if !path.try_exists()? {
-        let mut file = tempfile::NamedTempFile::new_in(path.parent().unwrap_or(Path::new(".")))?;
-        file.write_all(STANDARD.encode(generate()?).as_bytes())?;
-        file.as_file().sync_all()?;
-        if let Err(err) = file.persist_noclobber(path)
-            && err.error.kind() != io::ErrorKind::AlreadyExists
-        {
-            return Err(err.error);
-        }
-    }
-    let metadata = fs::symlink_metadata(path)?;
-    if !metadata.is_file() {
-        return Err(io::Error::other("Invalid mail history key file."));
-    }
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        if metadata.permissions().mode() & 0o077 != 0 {
-            return Err(io::Error::other("The mail history key must be private."));
-        }
-    }
-    decode(fs::read_to_string(path)?.trim())
 }
