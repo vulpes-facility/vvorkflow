@@ -268,7 +268,7 @@ The history survives a restart, a handover, an update and a reboot within a day.
    Each ledger and room log that the change would write keeps a gap instead: the count of such changes, which ends a day after the latest one.\
    When the change keeps an unacknowledged letter, its ledger also keeps the loss of rule 7.\
    A request that waits for an answer, such as a read or `mail.clear`, is not lost when the queue is full: it waits, and the limits of the connections bound the requests that wait.\
-   A gap and a request that waits keep their place in the order.\
+   A gap and a request that waits keep their place in the order, also between them: a request that waits sees each gap that came before it, and no later gap.\
    The thread writes the gap and answers the request after each job that the queue took before them, and before each job that the queue takes after them.\
    When no job comes after them, the thread writes the gap and answers the request when the queue is empty, or before the engine stops.\
    `mail.history` shows the count of each ledger and room log ([Pager view](workbench.md#pager-view)), and `mail.clear` clears it with the records.

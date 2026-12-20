@@ -577,13 +577,17 @@ impl Gap {
     }
 }
 
-/// What came while the queue was full: the gaps of the lost changes, and
-/// the jobs that someone waits for, such as reads, which are never lost. It
-/// goes after each job that the queue took before it.
+/// What came while the queue was full, in its order: the gaps of the lost
+/// changes, and the jobs that someone waits for, such as reads, which are
+/// never lost. A job keeps the gaps that came before it, so that it sees
+/// each of them and no later one. It all goes after each job that the queue
+/// took before it.
 #[derive(Default)]
 struct Waiting {
+    /// Each job that someone waits for, after the gaps that came before it.
+    asked: Vec<(HashMap<ShardName, Gap>, u64, Job)>,
+    /// The gaps after the last of these jobs.
     gaps: HashMap<ShardName, Gap>,
-    asked: Vec<(u64, Job)>,
 }
 
 /// A job with the time when the mailbox queued it, so that a change keeps
@@ -674,7 +678,10 @@ impl Writer {
     /// Queues a job that someone waits for. When the queue is full, the job
     /// waits: the limits of the connections bound such jobs.
     fn ask(&self, time: u64, job: Job) {
-        self.queue(time, job, |waiting, job| waiting.asked.push((time, job)));
+        self.queue(time, job, |waiting, job| {
+            let gaps = std::mem::take(&mut waiting.gaps);
+            waiting.asked.push((gaps, time, job));
+        });
     }
 
     /// Queues a job with what waits. When the queue is full, it gives the job
@@ -967,21 +974,28 @@ impl Archive {
         self.time
     }
 
-    /// Runs what waited for a place in the queue: first the gaps, with each
-    /// gap that an earlier write could not keep, then the jobs that someone
-    /// waits for. A gap that cannot be written waits for the next time.
+    /// Runs what waited for a place in the queue, in its order: the gaps
+    /// before each job that someone waits for, that job, and then the gaps
+    /// after the last job.
     fn catch_up(&mut self, waited: Waiting, unwritten: &mut HashMap<ShardName, Gap>) {
-        for (target, gap) in waited.gaps {
+        for (gaps, time, job) in waited.asked {
+            self.write(gaps, unwritten);
+            self.time = time;
+            job(self);
+        }
+        self.write(waited.gaps, unwritten);
+    }
+
+    /// Writes gaps after each gap that an earlier write could not keep. A gap
+    /// that cannot be written waits for the next time.
+    fn write(&mut self, gaps: HashMap<ShardName, Gap>, unwritten: &mut HashMap<ShardName, Gap>) {
+        for (target, gap) in gaps {
             unwritten.entry(target).or_default().add(gap);
         }
         unwritten.retain(|target, gap| {
             self.time = gap.time_ms;
             self.keep(target, gap).is_none()
         });
-        for (time, job) in waited.asked {
-            self.time = time;
-            job(self);
-        }
     }
 
     /// Keeps a gap in its shard, or `None` when the shard cannot be written.
