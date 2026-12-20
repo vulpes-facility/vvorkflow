@@ -438,6 +438,38 @@ mod tests {
         }
     }
 
+    // A change that the full queue of the history cannot take, as when its
+    // disk does not answer, never holds the send. It leaves a gap that the
+    // audit shows, and a recipient that lost an unacknowledged letter that
+    // way hears of it at its next registration.
+    #[test]
+    fn a_change_that_the_history_cannot_queue_leaves_a_visible_gap() {
+        let root = tempfile::tempdir().unwrap();
+        let endpoint = Endpoint::in_folder(root.path().join("private"));
+        endpoint.prepare().unwrap();
+        let clock: history::Clock = Arc::new(|| 1_800_000_000_000);
+        let engine = || Mail::at(root.path().join("history"), clock.clone());
+        let native = Uuid::new_v4();
+        let mut mail = engine();
+        let (address, _, _, _) = register(&mail, &endpoint, native);
+        let jam = mail.history.jam();
+        send(&mail, address, "test").unwrap();
+        drop(jam);
+        let runtime = tokio::runtime::Builder::new_current_thread().build();
+        let everything = Default::default();
+        let index = runtime.unwrap().block_on(mail.read_history(&everything));
+        let index = index.unwrap();
+        let ledger = index.agents.iter().find(|l| l.id == address.to_string());
+        let ledger = ledger.expect("the ledger of the recipient keeps its gap");
+        assert!(ledger.lost);
+
+        mail = engine();
+        let (_, _, access, rx) = register(&mail, &endpoint, native);
+        assert!(rx.borrow().batch.is_some());
+        let items = inbox(&mail, access);
+        assert_eq!(items[0]["event"], "mail.unavailable");
+        assert_eq!(items.len(), 1);
+    }
     // The rooms come back without pending mail too, and with the latest
     // description.
     #[test]

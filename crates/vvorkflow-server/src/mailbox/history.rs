@@ -603,6 +603,23 @@ impl History {
         answered.recv().expect("the history answers")
     }
 
+    /// Holds the thread of the history and fills its queue, as a disk that
+    /// does not answer does. The thread goes on when the sender drops.
+    #[cfg(test)]
+    pub(super) fn jam(&self) -> std::sync::mpsc::Sender<()> {
+        let (release, held) = std::sync::mpsc::channel::<()>();
+        let (started, holding) = std::sync::mpsc::channel();
+        self.change(move |_| {
+            let _ = started.send(());
+            let _ = held.recv();
+        });
+        holding.recv().expect("the history holds");
+        for _ in 0..QUEUE {
+            self.change(|_| ());
+        }
+        release
+    }
+
     /// Waits until the queued changes are in the files.
     #[cfg(test)]
     pub(super) fn flush(&self) {
