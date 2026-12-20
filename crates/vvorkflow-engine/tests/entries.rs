@@ -171,6 +171,23 @@ fn a_rename_onto_a_hard_link_of_the_entry_is_a_conflict() {
     assert_eq!(place.names("docs"), ["c.txt", "guide.md"]);
 }
 
+/// On a file system that ignores the letter case, a new name in another case
+/// of a hard link is that other entry: a rename onto it refuses. A change of
+/// only the letter case of the entry itself still works.
+#[test]
+fn hard_link_case_alias() {
+    let place = Place::new();
+    place.put("a.txt", "a\n");
+    let a = place.worktree.join("a.txt");
+    std::fs::hard_link(a, place.worktree.join("b.txt")).unwrap();
+    if place.worktree.join("B.txt").exists() {
+        assert_eq!(code(place.rename("a.txt", "B.txt")), ErrorCode::Conflict);
+        assert_eq!(place.names(""), ["a.txt", "b.txt"]);
+    }
+    place.rename("a.txt", "A.txt").unwrap();
+    assert_eq!(place.names(""), ["A.txt", "b.txt"]);
+}
+
 /// A symbolic link at `link` to `target`, a file or a folder.
 fn link(target: &Path, link: &Path) {
     #[cfg(unix)]
