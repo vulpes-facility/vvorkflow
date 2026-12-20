@@ -1,0 +1,594 @@
+0 40 10 47
+7
+
+
+
+
+
+
+
+
+[1;1H[20l[?12l[?25h[0m
+2 40 10 56
+7a
+
+
+
+
+
+
+
+
+[1;2H[20l[?12l[?25h[0m[1;1Ha
+3 40 10 57
+7a
+
+
+
+
+
+
+
+
+[1;2H[20l[?12l[?25h[0m[1;1Ha[
+4 40 10 58
+7a
+
+
+
+
+
+
+
+
+[1;2H[20l[?12l[?25h[0m[1;1Ha[5
+6 40 10 53
+7aaaaaa
+
+
+
+
+
+
+
+
+[1;1H[20l[?12l[?25h[0m
+9 40 10 62
+7aaaaaa
+b
+
+
+
+
+
+
+
+[2;2H[20l[?12l[?25h[0m[2;1Hb
+10 40 10 63
+7aaaaaa
+b
+
+
+
+
+
+
+
+[2;2H[20l[?12l[?25h[0m[2;1Hb[
+11 40 10 64
+7aaaaaa
+b
+
+
+
+
+
+
+
+[2;2H[20l[?12l[?25h[0m[2;1Hb[3
+12 40 10 65
+7aaaaaa
+b
+
+
+
+
+
+
+
+[2;2H[20l[?12l[?25h[0m[2;1Hb[39
+14 40 10 96
+7aaaaaa
+bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+
+
+
+
+
+
+
+[2;40Hb[20l[?12l[?25h[0m
+15 40 10 97
+7aaaaaa
+bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+
+
+
+
+
+
+
+[2;40Hb[20l[?12l[?25h[0m[
+16 40 10 98
+7aaaaaa
+bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+
+
+
+
+
+
+
+[2;40Hb[20l[?12l[?25h[0m[4
+18 40 10 95
+7aaaaaa
+bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+
+
+
+
+
+
+
+[2;40Hb[20l[?12l[?25h[0m
+21 40 10 101
+7aaaaaa
+bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+c
+
+
+
+
+
+
+[3;2H[20l[?12l[?25h[0m[3;1Hc
+22 40 10 102
+7aaaaaa
+bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+c
+
+
+
+
+
+
+[3;2H[20l[?12l[?25h[0m[3;1Hc
+23 40 10 103
+7aaaaaa
+bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+c
+
+
+
+
+
+
+[3;2H[20l[?12l[?25h[0m[3;1Hc[
+24 40 10 104
+7aaaaaa
+bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+c
+
+
+
+
+
+
+[3;2H[20l[?12l[?25h[0m[3;1Hc[4
+27 40 10 132
+7aaaaaa
+bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+ccccccccccccccccccccccccccccccccccccccccc
+
+
+
+
+
+[4;1H[20l[?12l[?25h[0m
+29 40 10 133
+7aaaaaa
+bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+ccccccccccccccccccccccccccccccccccccccccc
+
+
+
+
+
+[5;1H[20l[?12l[?25h[0m�
+30 40 10 134
+7aaaaaa
+bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+ccccccccccccccccccccccccccccccccccccccccc
+
+
+
+
+
+[5;1H[20l[?12l[?25h[0m�
+32 40 10 145
+7aaaaaa
+bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+ccccccccccccccccccccccccccccccccccccccccc
+가
+
+
+
+
+[5;3H[20l[?12l[?25h[0m[5;1H가
+33 40 10 146
+7aaaaaa
+bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+ccccccccccccccccccccccccccccccccccccccccc
+가
+
+
+
+
+[5;3H[20l[?12l[?25h[0m[5;1H가[
+34 40 10 147
+7aaaaaa
+bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+ccccccccccccccccccccccccccccccccccccccccc
+가
+
+
+
+
+[5;3H[20l[?12l[?25h[0m[5;1H가[3
+36 40 10 224
+7aaaaaa
+bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+ccccccccccccccccccccccccccccccccccccccccc
+가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가
+
+
+
+[6;23H[20l[?12l[?25h[0m
+39 40 10 231
+7aaaaaa
+bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+ccccccccccccccccccccccccccccccccccccccccc
+가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가
+e
+
+
+[7;2H[20l[?12l[?25h[0m[7;1He
+40 40 10 232
+7aaaaaa
+bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+ccccccccccccccccccccccccccccccccccccccccc
+가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가
+e
+
+
+[7;2H[20l[?12l[?25h[0m[7;1He�
+41 40 10 235
+7aaaaaa
+bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+ccccccccccccccccccccccccccccccccccccccccc
+가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가
+é
+
+
+[7;2H[20l[?12l[?25h[0m[7;1Hé
+42 40 10 236
+7aaaaaa
+bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+ccccccccccccccccccccccccccccccccccccccccc
+가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가
+é
+
+
+[7;2H[20l[?12l[?25h[0m[7;1Hé
+43 40 10 237
+7aaaaaa
+bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+ccccccccccccccccccccccccccccccccccccccccc
+가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가
+é
+
+
+[7;2H[20l[?12l[?25h[0m[7;1Hé[
+44 40 10 238
+7aaaaaa
+bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+ccccccccccccccccccccccccccccccccccccccccc
+가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가
+é
+
+
+[7;2H[20l[?12l[?25h[0m[7;1Hé[1
+45 40 10 239
+7aaaaaa
+bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+ccccccccccccccccccccccccccccccccccccccccc
+가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가
+é
+
+
+[7;2H[20l[?12l[?25h[0m[7;1Hé[10
+48 40 10 344
+7aaaaaa
+bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+ccccccccccccccccccccccccccccccccccccccccc
+가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가
+ééééééééééééééééééééééééééééééééééééééééé
+
+[8;1H[20l[?12l[?25h[0m
+51 40 10 353
+7aaaaaa
+bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+ccccccccccccccccccccccccccccccccccccccccc
+가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가
+ééééééééééééééééééééééééééééééééééééééééé
+x
+[9;2H[20l[?12l[?25h[0m[9;1Hx
+52 40 10 354
+7aaaaaa
+bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+ccccccccccccccccccccccccccccccccccccccccc
+가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가
+ééééééééééééééééééééééééééééééééééééééééé
+x
+[9;2H[20l[?12l[?25h[0m[9;1Hx[
+53 40 10 355
+7aaaaaa
+bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+ccccccccccccccccccccccccccccccccccccccccc
+가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가
+ééééééééééééééééééééééééééééééééééééééééé
+x
+[9;2H[20l[?12l[?25h[0m[9;1Hx[2
+54 40 10 356
+7aaaaaa
+bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+ccccccccccccccccccccccccccccccccccccccccc
+가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가
+ééééééééééééééééééééééééééééééééééééééééé
+x
+[9;2H[20l[?12l[?25h[0m[9;1Hx[21
+57 40 10 359
+7aaaaaa
+bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+ccccccccccccccccccccccccccccccccccccccccc
+가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가
+ééééééééééééééééééééééééééééééééééééééééé
+x
+[9;2H[20l[?12l[?25h[0m[9;1Hx[21474
+60 40 10 362
+7aaaaaa
+bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+ccccccccccccccccccccccccccccccccccccccccc
+가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가
+ééééééééééééééééééééééééééééééééééééééééé
+x
+[9;2H[20l[?12l[?25h[0m[9;1Hx[21474836
+63 40 10 384
+7aaaaaa
+bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+ccccccccccccccccccccccccccccccccccccccccc
+가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가
+ééééééééééééééééééééééééééééééééééééééééé
+xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx[10;2H[20l[?12l[?25h[0m
+66 40 10 387
+7aaaaaa
+bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+ccccccccccccccccccccccccccccccccccccccccc
+가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가
+ééééééééééééééééééééééééééééééééééééééééé
+xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
+[10;1H[20l[?12l[?25h[0m
+67 40 10 388
+7aaaaaa
+bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+ccccccccccccccccccccccccccccccccccccccccc
+가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가
+ééééééééééééééééééééééééééééééééééééééééé
+xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
+[10;1H[20l[?12l[?25h[0m[
+68 40 10 389
+7aaaaaa
+bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+ccccccccccccccccccccccccccccccccccccccccc
+가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가
+ééééééééééééééééééééééééééééééééééééééééé
+xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
+[10;1H[20l[?12l[?25h[0m[?
+69 40 10 390
+7aaaaaa
+bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+ccccccccccccccccccccccccccccccccccccccccc
+가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가
+ééééééééééééééééééééééééééééééééééééééééé
+xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
+[10;1H[20l[?12l[?25h[0m[?7
+72 40 10 401
+7aaaaaa
+bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+ccccccccccccccccccccccccccccccccccccccccc
+가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가
+ééééééééééééééééééééééééééééééééééééééééé
+xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
+y[10;2H[?7l[20l[?12l[?25h[0m[10;1Hy
+73 40 10 402
+7aaaaaa
+bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+ccccccccccccccccccccccccccccccccccccccccc
+가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가
+ééééééééééééééééééééééééééééééééééééééééé
+xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
+y[10;2H[?7l[20l[?12l[?25h[0m[10;1Hy[
+74 40 10 403
+7aaaaaa
+bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+ccccccccccccccccccccccccccccccccccccccccc
+가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가
+ééééééééééééééééééééééééééééééééééééééééé
+xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
+y[10;2H[?7l[20l[?12l[?25h[0m[10;1Hy[1
+75 40 10 404
+7aaaaaa
+bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+ccccccccccccccccccccccccccccccccccccccccc
+가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가
+ééééééééééééééééééééééééééééééééééééééééé
+xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
+y[10;2H[?7l[20l[?12l[?25h[0m[10;1Hy[10
+78 40 10 433
+7aaaaaa
+bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+ccccccccccccccccccccccccccccccccccccccccc
+가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가
+ééééééééééééééééééééééééééééééééééééééééé
+xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
+yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy[10;40Hy[?7l[20l[?12l[?25h[0m
+79 40 10 434
+7aaaaaa
+bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+ccccccccccccccccccccccccccccccccccccccccc
+가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가
+ééééééééééééééééééééééééééééééééééééééééé
+xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
+yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy[10;40Hy[?7l[20l[?12l[?25h[0m
+80 40 10 435
+7aaaaaa
+bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+ccccccccccccccccccccccccccccccccccccccccc
+가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가
+ééééééééééééééééééééééééééééééééééééééééé
+xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
+yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy[10;40Hy[?7l[20l[?12l[?25h[0m[
+81 40 10 436
+7aaaaaa
+bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+ccccccccccccccccccccccccccccccccccccccccc
+가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가
+ééééééééééééééééééééééééééééééééééééééééé
+xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
+yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy[10;40Hy[?7l[20l[?12l[?25h[0m[?
+84 40 10 426
+7aaaaaa
+bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+ccccccccccccccccccccccccccccccccccccccccc
+가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가
+ééééééééééééééééééééééééééééééééééééééééé
+xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
+yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy[10;1H[20l[?12l[?25h[0m
+86 40 10 429
+7aaaaaa
+bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+ccccccccccccccccccccccccccccccccccccccccc
+가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가
+ééééééééééééééééééééééééééééééééééééééééé
+xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
+yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy
+[10;1H[20l[?12l[?25h[0m
+87 40 10 430
+7aaaaaa
+bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+ccccccccccccccccccccccccccccccccccccccccc
+가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가
+ééééééééééééééééééééééééééééééééééééééééé
+xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
+yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy
+[10;1H[20l[?12l[?25h[0m[
+88 40 10 431
+7aaaaaa
+bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+ccccccccccccccccccccccccccccccccccccccccc
+가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가
+ééééééééééééééééééééééééééééééééééééééééé
+xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
+yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy
+[10;1H[20l[?12l[?25h[0m[3
+90 40 10 431
+7aaaaaa
+bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+ccccccccccccccccccccccccccccccccccccccccc
+가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가
+ééééééééééééééééééééééééééééééééééééééééé
+xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
+yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy
+[10;1H[20l[?12l[?25h[0;31m
+92 40 10 448
+7aaaaaa
+bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+ccccccccccccccccccccccccccccccccccccccccc
+가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가
+ééééééééééééééééééééééééééééééééééééééééé
+xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
+yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy
+[0;31mz[10;2H[20l[?12l[?25h[0;31m[10;1Hz
+93 40 10 449
+7aaaaaa
+bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+ccccccccccccccccccccccccccccccccccccccccc
+가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가
+ééééééééééééééééééééééééééééééééééééééééé
+xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
+yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy
+[0;31mz[10;2H[20l[?12l[?25h[0;31m[10;1Hz[
+94 40 10 440
+7aaaaaa
+bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+ccccccccccccccccccccccccccccccccccccccccc
+가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가
+ééééééééééééééééééééééééééééééééééééééééé
+xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
+yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy
+[0;31mzz[10;3H[20l[?12l[?25h[0;31m
+96 40 10 442
+7aaaaaa
+bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+ccccccccccccccccccccccccccccccccccccccccc
+가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가
+ééééééééééééééééééééééééééééééééééééééééé
+xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
+yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy
+[0;31mzz[10;3H[20l[?12l[?25h[0;31m[
+99 40 10 442
+7aaaaaa
+bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+ccccccccccccccccccccccccccccccccccccccccc
+가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가
+ééééééééééééééééééééééééééééééééééééééééé
+xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
+yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy
+[0;31mzz[10;3H[20l[?12l[?25h[0;31m[
+102 40 10 450
+7aaaaaa
+bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+ccccccccccccccccccccccccccccccccccccccccc
+가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가
+ééééééééééééééééééééééééééééééééééééééééé
+xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
+yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy
+[0;31mzz[0m [10;4H[20l[?12l[?25h[0m[10;3H 
+105 40 10 453
+7aaaaaa
+bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+ccccccccccccccccccccccccccccccccccccccccc
+가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가
+ééééééééééééééééééééééééééééééééééééééééé
+xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
+yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy
+[0;31mzz[0m don[10;7H[20l[?12l[?25h[0m[10;6Hn
+106 40 10 454
+7aaaaaa
+bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+ccccccccccccccccccccccccccccccccccccccccc
+가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가
+ééééééééééééééééééééééééééééééééééééééééé
+xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
+yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy
+[0;31mzz[0m done[10;8H[20l[?12l[?25h[0m[10;7He

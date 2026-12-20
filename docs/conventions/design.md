@@ -80,7 +80,8 @@ The app MUST conform to WCAG 2.2 Level AA.
    Only menus, popovers, and the command palette move, for 120 to 160 ms.
 10. `pnpm screens` checks each screen story with axe-core, for the rules of WCAG 2.0, 2.1, and 2.2 at Level A and AA.\
     It also measures each pointer target, and finds horizontal scroll in the page and in each scroll area.\
-    A screen MUST pass all of these checks.
+    A screen MUST pass all of these checks.\
+    The checks leave out the focus guards of Base UI (`[data-base-ui-focus-guard]`), visually hidden spans of 1 by 1 CSS pixels that keep the focus order of a popup, because they are not controls: in WebKit on macOS, Base UI gives them `role="button"` only so that its focus trap catches the cursor of VoiceOver (`e2e/screen-checks.ts`).
 
 ## Shell
 
@@ -138,6 +139,23 @@ The shell follows value 5 of the [core values](../core-values.md).
    The name, the icon, and the data, such as a path, are sufficient.\
    An error shows as a warning icon, with its message in a tooltip on hover and on keyboard focus, and in an alert for assistive technology.\
    The owner asked for this rule on 2026-11-09.
+8. A notice of the workbench, such as a failed workspace backup, a failed save, a file that changed on the disk, a problem with the workspace file, a failed action or a terminal problem, MUST NOT move or resize the editor area, the content of a tab or another region.\
+   It shows in the status bar (`Notice`), never as a row above or below a region.\
+   The status bar shows one notice at a time, by one rule (`firstNotice`).\
+   It shows first the notice that can lose edits, then the result of the last action, and then the state of a file, the workspace or a terminal.\
+   A notice of a tab, such as a change on the disk, shows only while its tab is active (`PanelNotices`).\
+   Until then it waits on the tab: the tab shows the icon of the notice in the place of the unsaved mark, and gives the message after "Unsaved changes" in its description.\
+   The notice takes only the free space after the start items, on their row, so it never adds a row to the status bar.\
+   With too little space, it covers the items before it on that row, so that its icon and its actions stay whole.\
+   Each covered item hides whole and keeps its place, so that no label shows cut, until the notice goes.\
+   The text stays on one line and ends with an ellipsis when it is cut.\
+   The icon and the text are one button, with the full message as its name and in a tooltip on hover and on keyboard focus, also when only the icon has room.\
+   An action with a name, such as **Use disk version**, is a text button, 24 CSS pixels high, before the icon buttons.\
+   **Retry** and **Dismiss** are icon buttons of 24 by 24 CSS pixels with a name and a tooltip.\
+   An error is in an alert, and information is in a status (WCAG 2.2 SC 4.1.3).\
+   These live regions stay in the page without a notice, so that a screen reader reads each new notice.\
+   The colors are the tokens of the status bar, with `--destructive` for an error.\
+   The owner asked for this rule on 2026-12-19, after a backup notice pushed the editor down.
 
 ## Side bar views
 

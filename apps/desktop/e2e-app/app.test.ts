@@ -378,6 +378,39 @@ test(
   },
 )
 
+test(
+  'a terminal that closes during large output leaves the stream of the window going',
+  { skip: !app, timeout },
+  async () => {
+    const folder = project('flood')
+    const session = await Session.start(driver, app!, [folder], environment())
+    const input = '.dv-active-group textarea[aria-label="Terminal input"]'
+    try {
+      // A file tab stays open when the terminal tabs close.
+      await openFile(session, 'notes.md')
+      // Each shell prints 16 MiB and ends, so that its tab closes while its
+      // terminal has output that it did not take yet.
+      for (let round = 1; round <= 2; round++) {
+        await ready(session)
+        await session.keys([Key.control, Key.shift, 't'])
+        await typeInTerminal(
+          session,
+          `node -e "const b=Buffer.alloc(1<<20,120);for(let i=0;i<16;i++)process.stdout.write(b)" && exit`,
+        )
+        await until(
+          async () => !(await session.find(input)),
+          `the terminal of round ${round} closes`,
+          60_000,
+        )
+      }
+      // The stream still brings the answers and the output of a terminal.
+      await runInNewTerminal(session, printLine('-after'), '42-after')
+    } finally {
+      await session.close()
+    }
+  },
+)
+
 /** Waits for the media of the active tab, and tells how it loaded. */
 const loaded = (session: Session, tag: 'img' | 'video') =>
   session.runAsync<{ ok: boolean; detail: string }>(

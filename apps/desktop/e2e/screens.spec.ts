@@ -1,6 +1,6 @@
-import AxeBuilder from '@axe-core/playwright'
 import { expect, test, type Page } from '@playwright/test'
 import { tabToControl } from './keyboard.js'
+import { screenProblems } from './screen-checks.js'
 
 /**
  * Waits until the open tooltip shows at full opacity. It fades in after it
@@ -68,6 +68,12 @@ const screens = [
   'screens-workbench--settings-plugins-reflow-320',
   'screens-workbench--settings-harnesses',
   'screens-workbench--settings-harnesses-light',
+  'screens-workbench--notice',
+  'screens-workbench--notice-light',
+  'screens-workbench--notice-reflow-320',
+  'screens-workbench--file-notice',
+  'screens-workbench--file-notice-light',
+  'screens-workbench--file-notice-reflow-320',
   'screens-workbench--settings-harnesses-reflow-320',
   'screens-workbench--settings-hotkeys',
   'screens-workbench--settings-hotkeys-reflow-320',
@@ -153,6 +159,8 @@ const viewports: Record<string, { width: number; height: number }> = {
   'screens-workbench--root-error-reflow-320': { width: 320, height: 256 },
   'screens-workbench--long-tab-names-reflow-320': { width: 320, height: 640 },
   'screens-workbench--many-tabs-reflow-320': { width: 320, height: 640 },
+  'screens-workbench--notice-reflow-320': { width: 320, height: 256 },
+  'screens-workbench--file-notice-reflow-320': { width: 320, height: 256 },
   'screens-editor--reflow-320': { width: 320, height: 256 },
   'screens-editor--search-reflow-320': { width: 320, height: 320 },
   'screens-workbench--settings-reflow-320': { width: 320, height: 560 },
@@ -242,6 +250,39 @@ for (const id of screens) {
     }
     if (id.startsWith('screens-workbench--many-tabs'))
       await page.locator('.cm-content').first().waitFor()
+    // A notice waits for its actions and the tabs of its workspace.
+    if (id.startsWith('screens-workbench--notice')) {
+      await page
+        .locator('[data-slot="status-notice"]')
+        .getByRole('button', { name: 'Retry' })
+        .waitFor()
+      await page.getByRole('tab', { name: 'README.md', exact: true }).waitFor()
+    }
+
+    // A file notice: an edit, and a change of another program on the disk.
+    if (id.startsWith('screens-workbench--file-notice')) {
+      const row = page.getByRole('treeitem', { name: /^scratch\.md/ })
+      // In a narrow window the Explorer is in the drawer.
+      if (id.endsWith('-320')) {
+        await page.getByRole('tab', { name: 'Explorer' }).click()
+      }
+      await row.focus()
+      await page.keyboard.press('Enter')
+      const editor = page.getByRole('textbox', { name: 'scratch.md' })
+      await expect(editor).toContainText('# Job queue')
+      // Escape closes the drawer, so the editor takes the keys.
+      if (id.endsWith('-320')) await page.keyboard.press('Escape')
+      await editor.click()
+      await editor.press('Control+End')
+      await page.keyboard.type('Edit.')
+      await page.evaluate(() =>
+        window.sampleFiles!.change('scratch.md', 'Newer.\n'),
+      )
+      await page
+        .locator('[data-slot="status-notice"]')
+        .getByRole('button', { name: 'Use disk version' })
+        .waitFor()
+    }
 
     // The editor highlights a file after its language loads, and opens the
     // search panel on `mod+F`.
@@ -495,80 +536,12 @@ for (const id of screens) {
       )
     }
 
-    // WCAG 2.2 Level A and AA rules, as axe-core implements them.
-    // An open tooltip, popover or dialog is in a portal outside the root of
-    // the story.
-    const results = await new AxeBuilder({ page })
-      .include('#storybook-root')
-      .include('[data-slot="tooltip-content"]')
-      .include('[data-slot="popover-content"]')
-      .include('[data-slot="dialog-content"]')
-      .withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa'])
-      .analyze()
-    expect(
-      results.violations.map(({ id: rule, nodes }) => ({
-        rule,
-        targets: nodes.map((node) => node.target),
-      })),
-    ).toEqual([])
-
-    // WCAG 2.2 SC 2.5.8: each pointer target is 24 by 24 CSS pixels or more.
-    // A separator is left out: it is a 1 px line that passes by the spacing
-    // exception of the criterion, and the arrow keys also move it. The input
-    // of a terminal is left out too: it is invisible and takes the keys and
-    // the IME, and the pointer target is the whole terminal screen.
-    const smallTargets = await page.evaluate(() => {
-      const selector = [
-        'button',
-        'a[href]',
-        'input',
-        'select',
-        'textarea',
-        '[role="tab"]',
-        '[role="button"]',
-        '[role="link"]',
-        '[data-pointer-target]',
-      ].join(', ')
-      return [
-        ...document.querySelectorAll<HTMLElement>(
-          `:is(#storybook-root, [data-slot="dialog-content"], [data-slot="popover-content"]) :is(${selector})`,
-        ),
-      ]
-        .filter(
-          (element) =>
-            element.getClientRects().length > 0 &&
-            !element.matches('.xterm-helper-textarea') &&
-            // A link in a sentence is exempt (SC 2.5.8, inline).
-            !element.hasAttribute('data-inline-link'),
-        )
-        .map((element) => {
-          const { width, height } = element.getBoundingClientRect()
-          const name = element.getAttribute('aria-label') ?? element.title ?? ''
-          return {
-            target: `${element.tagName.toLowerCase()} ${name || element.textContent?.trim()}`,
-            width,
-            height,
-          }
-        })
-        .filter(({ width, height }) => width < 24 || height < 24)
+    // WCAG 2.2 Level A and AA, the target sizes, and no horizontal scroll.
+    expect(await screenProblems(page)).toEqual({
+      violations: [],
+      smallTargets: [],
+      overflowing: [],
     })
-    expect(smallTargets).toEqual([])
-
-    // WCAG 2.2 SC 1.4.10: no horizontal scroll, in the page or in a scroll area.
-    const overflowing = await page.evaluate(() =>
-      [
-        document.documentElement,
-        ...document.querySelectorAll<HTMLElement>(
-          '[role="region"], [data-slot="dialog-content"], [data-slot="popover-content"]',
-        ),
-      ]
-        .filter((element) => element.scrollWidth > element.clientWidth + 1)
-        .map(
-          (element) =>
-            element.getAttribute('aria-label') ?? element.tagName.toLowerCase(),
-        ),
-    )
-    expect(overflowing).toEqual([])
 
     // The Explorer screens show one row in its hover state.
     if (id.startsWith('screens-workbench--explorer')) {

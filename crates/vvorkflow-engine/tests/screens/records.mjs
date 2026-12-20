@@ -307,5 +307,19 @@ const add = (name, columns, rows, text) => {
   add("agent", 60, 16, s);
 }
 
+// 14. REP within one line, at one line, and above it, which prints one line
+// of characters in the engine and in the terminal of the web UI.
+{
+  let s = `a${C("5b")}\r\n`;
+  s += `b${C("39b")}${C("40b")}\r\n`;
+  s += `c${C("41b")}\r\n`;
+  s += `가${C("30b")}\r\n`;
+  s += `e\u0301${C("100b")}\r\n`;
+  s += `x${C("2147483647b")}\r\n`;
+  s += `${C("?7l")}y${C("1000b")}${C("?7h")}\r\n`;
+  s += `${C("31m")}z${C("b")}${C("b")}${C("0m")} done`;
+  add("repeat", 40, 10, s);
+}
+
 records.push("vim 80 24", "less 80 24");
 writeFileSync(`${dir}records.txt`, records.join("\n") + "\n");
