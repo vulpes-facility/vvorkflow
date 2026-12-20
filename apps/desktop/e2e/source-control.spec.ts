@@ -9,6 +9,61 @@ declare global {
 const story =
   '/iframe.html?id=screens-workbench--source-control&viewMode=story&globals=a11y.manual:!true'
 
+// Each section of the side bar folds as a whole, with one header
+// (docs/conventions/design.md, "Side bar views").
+test('the sections of Source Control fold as a whole, and Graph opens the history', async ({
+  page,
+}) => {
+  await page.goto(story)
+  await page.getByRole('tab', { name: 'Source Control' }).click()
+  const side = page.getByRole('tabpanel', { name: 'Source Control' })
+  const staged = side.getByRole('button', { name: /^Staged Changes/ })
+  const changes = side.getByRole('button', { name: /^Changes/ })
+  const history = side.getByRole('button', { name: 'Recent Commits' })
+  const diff = side.getByRole('button', { name: 'Working diff scratch.md' })
+  const commit = side.getByRole('button', { name: /Add the job queue/ })
+  await expect(staged).toContainText('0')
+  await expect(changes).toContainText('1')
+  await changes.click()
+  await expect(changes).toHaveAttribute('aria-expanded', 'false')
+  await expect(diff).toHaveCount(0)
+  await expect(staged).toHaveAttribute('aria-expanded', 'true')
+  await changes.press('Enter')
+  await expect(diff).toBeVisible()
+  await history.click()
+  await expect(history).toHaveAttribute('aria-expanded', 'false')
+  await expect(commit).toHaveCount(0)
+  await side.getByRole('button', { name: 'Graph', exact: true }).click()
+  const graph = side.getByRole('button', { name: 'Commit graph' })
+  await expect(graph).toHaveAttribute('aria-expanded', 'true')
+  await expect(commit).toBeVisible()
+})
+
+test('a section header of Source Control is the same as one of Agents', async ({
+  page,
+}) => {
+  const header = (name: string | RegExp) =>
+    page.getByRole('button', { name }).evaluate((button) => {
+      const style = getComputedStyle(button)
+      return {
+        height: button.getBoundingClientRect().height,
+        weight: style.fontWeight,
+        padding: style.paddingLeft,
+        size: style.fontSize,
+      }
+    })
+  await page.goto(
+    '/iframe.html?id=screens-workbench--agents&viewMode=story&globals=a11y.manual:!true',
+  )
+  await page.getByRole('tab', { name: 'Agents' }).click()
+  const agents = await header('Allowance')
+  await page.goto(story)
+  await page.getByRole('tab', { name: 'Source Control' }).click()
+  expect(await header(/^Staged Changes/)).toEqual(agents)
+  expect(await header(/^Changes/)).toEqual(agents)
+  expect(await header('Recent Commits')).toEqual(agents)
+})
+
 test('Source Control separates staged changes and requires a confirmed commit', async ({
   page,
 }) => {

@@ -1,15 +1,7 @@
 import { displayPath } from '../../model/display-path'
 import { ChoiceButton } from '../command-palette/command-palette'
 import { useState } from 'react'
-import {
-  GitBranch,
-  Minus,
-  Plus,
-  RefreshCw,
-  FileCode,
-  ChevronRight,
-  ChevronDown,
-} from 'lucide-react'
+import { GitBranch, Minus, Plus, RefreshCw, FileCode } from 'lucide-react'
 import {
   Button,
   IconButton,
@@ -26,6 +18,7 @@ import {
   type GitCommand,
   type GitSource,
 } from '../../model/source-control'
+import { SideBarSection } from '../side-bar/side-bar-section'
 import { History } from './history'
 
 interface Props {
@@ -43,17 +36,19 @@ export function SourceControl({ trees, active, ...props }: Props) {
     trees.find((t) => t.current)?.path ??
     trees[0]!.path
   return (
-    <div className="grid grid-cols-[minmax(0,1fr)] gap-2 px-3 py-2 text-ui">
+    <div className="grid grid-cols-[minmax(0,1fr)] gap-2 pt-2 text-ui">
       {trees.length > 1 && (
-        <ChoiceButton
-          label="Git worktree"
-          value={selected}
-          choose={select}
-          options={trees.map(({ path }) => ({
-            id: path,
-            name: displayPath(path),
-          }))}
-        />
+        <div className="px-3">
+          <ChoiceButton
+            label="Git worktree"
+            value={selected}
+            choose={select}
+            options={trees.map(({ path }) => ({
+              id: path,
+              name: displayPath(path),
+            }))}
+          />
+        </div>
       )}
       <Changes key={selected} {...props} tree={selected} />
     </div>
@@ -81,7 +76,6 @@ function Changes({
   const { git, run, busy, problem } = useSourceControl(source, tree, dirty)
   const [message, write] = useState('')
   const [review, confirm] = useState<GitCommand>()
-  const [collapsed, collapse] = useState({ working: false, staged: false })
   const state = git.data
   const refresh = (
     <IconButton
@@ -93,7 +87,7 @@ function Changes({
   )
   if (!state)
     return (
-      <div className="flex items-center justify-between gap-1">
+      <div className="flex items-center justify-between gap-1 px-3">
         <p role="status">{git.error?.message ?? 'Reading changes…'}</p>
         {refresh}
       </div>
@@ -109,27 +103,13 @@ function Changes({
   const working = state.changes.filter((c) => c.working)
   const list = (index: boolean, items: typeof staged) => {
     const group = index ? 'staged' : 'working'
-    const Arrow = collapsed[group] ? ChevronRight : ChevronDown
     return (
-      <section className="min-w-0">
-        <h3>
-          <button
-            type="button"
-            aria-expanded={!collapsed[group]}
-            className="mb-1 flex min-h-6 w-full items-center gap-1 font-semibold focus-visible:outline-ring"
-            onClick={() =>
-              collapse({ ...collapsed, [group]: !collapsed[group] })
-            }
-          >
-            <Arrow aria-hidden className="size-icon-sm" />
-            {index ? 'Staged Changes' : 'Changes'}
-            <span className="ml-auto text-xs text-muted-foreground tabular-nums">
-              {items.length}
-            </span>
-          </button>
-        </h3>
-        {!collapsed[group] &&
-          items.map((item) => {
+      <SideBarSection
+        title={index ? 'Staged Changes' : 'Changes'}
+        count={items.length}
+      >
+        <div className="px-3">
+          {items.map((item) => {
             const { path } = item
             const code = index ? item.index : item.working
             const action = index ? 'unstage' : 'stage'
@@ -171,12 +151,13 @@ function Changes({
               </div>
             )
           })}
-      </section>
+        </div>
+      </SideBarSection>
     )
   }
   return (
     <>
-      <div className="flex min-w-0 items-center gap-1">
+      <div className="flex min-w-0 items-center gap-1 px-3">
         <GitBranch aria-hidden className="size-icon-sm shrink-0" />
         <span className="sr-only">Current branch</span>
         <span className="min-w-0 flex-1 truncate font-medium" title={branch}>
@@ -191,22 +172,23 @@ function Changes({
         disabled={busy}
         value={message}
         onChange={(e) => write(e.target.value)}
-        className="min-w-0 resize-y rounded-md border border-input bg-editor px-2 py-1 focus-visible:outline-ring"
+        className="mx-3 min-w-0 resize-y rounded-md border border-input bg-editor px-2 py-1 focus-visible:outline-ring"
       />
       <Button
         size="sm"
+        className="mx-3"
         disabled={busy || !canRun(state, commit)}
         onClick={() => confirm(commit)}
       >
         Commit staged ({staged.length})
       </Button>
       {(problem || git.error) && (
-        <p role="alert" className="text-xs wrap-anywhere text-destructive">
+        <p role="alert" className="px-3 text-xs wrap-anywhere text-destructive">
           {problem || git.error?.message}
         </p>
       )}
       {state.changes.length === 0 ? (
-        <p className="py-2 text-xs text-muted-foreground">No changes</p>
+        <p className="px-3 py-2 text-xs text-muted-foreground">No changes</p>
       ) : (
         <>
           {list(true, staged)}

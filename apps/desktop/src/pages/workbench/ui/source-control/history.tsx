@@ -12,13 +12,9 @@ import {
 } from '@/shared/ui'
 import { useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import {
-  ChevronDown,
-  ChevronRight,
-  FileDiff,
-  GitCommitHorizontal,
-} from 'lucide-react'
+import { FileDiff, GitCommitHorizontal } from 'lucide-react'
 import type { GitSource } from '../../model/source-control'
+import { SideBarSection } from '../side-bar/side-bar-section'
 
 type Commit = Awaited<ReturnType<GitSource['history']>>[number]
 type Lane = ReturnType<typeof lanes>[number]
@@ -54,26 +50,22 @@ export function History({ source, tree, head, open, note, file }: Props) {
     queryFn: () => source.history(tree, filter),
   })
   const rows = lanes(history.data ?? [])
-  const Arrow = expanded ? ChevronDown : ChevronRight
   return (
-    <section className="min-w-0 border-t border-hairline pt-1">
-      <h3 className="flex items-center justify-between gap-1">
-        <button
-          className="flex min-h-7 w-full items-center gap-1 font-semibold focus-visible:outline-ring"
-          type="button"
-          aria-expanded={expanded}
-          onClick={() => expand(!expanded)}
-        >
-          <Arrow aria-hidden className="size-icon-sm" />{' '}
-          {note
-            ? 'Line history'
-            : file
-              ? 'File revisions'
-              : graph
-                ? 'Commit graph'
-                : 'Recent Commits'}
-        </button>
-        {!file && !note && (
+    <SideBarSection
+      title={
+        note
+          ? 'Line history'
+          : file
+            ? 'File revisions'
+            : graph
+              ? 'Commit graph'
+              : 'Recent Commits'
+      }
+      open={expanded}
+      onOpenChange={expand}
+      actions={
+        !file &&
+        !note && (
           <button
             type="button"
             className="min-h-7 px-1 text-xs hover:bg-hover focus-visible:outline-ring"
@@ -86,19 +78,20 @@ export function History({ source, tree, head, open, note, file }: Props) {
           >
             {graph ? 'List' : 'Graph'}
           </button>
+        )
+      }
+    >
+      <div className="px-3">
+        {base && (
+          <button
+            type="button"
+            className="py-1 text-xs text-muted-foreground hover:underline"
+            onClick={() => pick('')}
+          >
+            Clear comparison base {base.slice(0, 8)}
+          </button>
         )}
-      </h3>
-      {base && (
-        <button
-          type="button"
-          className="py-1 text-xs text-muted-foreground hover:underline"
-          onClick={() => pick('')}
-        >
-          Clear comparison base {base.slice(0, 8)}
-        </button>
-      )}
-      {expanded &&
-        (!head ? (
+        {!head ? (
           <p className="py-2 text-xs text-muted-foreground">No commits yet</p>
         ) : history.error ? (
           <p role="alert">{history.error.message}</p>
@@ -118,8 +111,9 @@ export function History({ source, tree, head, open, note, file }: Props) {
               open={open}
             />
           ))
-        ))}
-    </section>
+        )}
+      </div>
+    </SideBarSection>
   )
 }
 

@@ -160,7 +160,9 @@ The shell follows value 5 of the [core values](../core-values.md).
 ## Side bar views
 
 1. A view of the side bar MUST NOT fold out an item in its content.\
-   Only these parts fold: a whole section, the Explorer tree, the file groups of the Search results, which are a tree, and the Replace and Filters rows of the Search view, which are tools of the view and fold in their row.
+   Only these parts fold: a whole section, the Explorer tree, the file groups of the Search results, which are a tree, and the Replace and Filters rows of the Search view, which are tools of the view and fold in their row.\
+   Each section that folds as a whole uses `SideBarSection` (`src/pages/workbench/ui/side-bar/side-bar-section.tsx`): one header with the title, an optional count, and optional controls at its end.\
+   A section is open each time its view opens, and the app MUST NOT keep its state.
 2. Details MUST open with no change of the layout.\
    A summary and a direct link stay in the row.\
    Short details open in a popover at their control (`Popover` in `src/shared/ui/popover.tsx`).\
@@ -230,9 +232,7 @@ These rules apply to each kind of tab in each group of the editor area: a file, 
 
 ## Agents
 
-1. The Agents view has three sections: **Allowance**, **Workspace**, and **User**.\
-   Each section folds as a whole, and each section is open when the view opens.\
-   The app MUST NOT keep the state of a section.\
+1. The Agents view has three sections that fold as a whole: **Allowance**, **Workspace**, and **User** (item 1 of [Side bar views](#side-bar-views)).\
    **Refresh** in the header of the side bar reads the programs, the user files, and the usage reports again.
 2. **Allowance** has one flat row for each supported agent.\
    The row shows the agent name and the freshness of its report: **Updated** or **Stale as of** with a local time, **Checking**, **Waiting for limits**, **Usage unavailable**, or **Not installed**.\
