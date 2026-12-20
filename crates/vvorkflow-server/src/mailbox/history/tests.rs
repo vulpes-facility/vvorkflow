@@ -114,6 +114,7 @@ fn a_day_expires_at_the_next_read_or_write_without_a_timer() {
     history.room_event(
         "team-room",
         Record::Join {
+            id: Uuid::new_v4(),
             time_ms: START,
             agent: party(sender),
         },
@@ -195,6 +196,7 @@ fn a_room_log_and_the_number_of_rooms_have_limits() {
     let agent = party(Uuid::new_v4());
     log.records
         .extend((0..=ROOM_RECORDS as u64).map(|i| Record::Leave {
+            id: Uuid::new_v4(),
             time_ms: START + i,
             agent: agent.clone(),
         }));
@@ -208,6 +210,7 @@ fn a_room_log_and_the_number_of_rooms_have_limits() {
     let history = History::at(folder.clone(), clock);
     for number in 0..=ROOMS {
         let join = Record::Join {
+            id: Uuid::new_v4(),
             time_ms: START,
             agent: agent.clone(),
         };
@@ -270,10 +273,7 @@ fn an_acknowledgment_needs_the_delivery_and_reaches_the_room() {
 fn a_room_send_is_one_entry_with_a_delivery_for_each_member() {
     let root = tempfile::tempdir().unwrap();
     let (_, clock) = clock();
-    let mail = Mail {
-        history: History::at(root.path().join("history"), clock),
-        ..Mail::default()
-    };
+    let mail = Mail::at(root.path().join("history"), clock);
     let (sender, from, _) = mail.join("one".into(), Agent::Claude);
     let (first, reader, _) = mail.join("two".into(), Agent::Codex);
     let (second, other, _) = mail.join("three".into(), Agent::Agy);

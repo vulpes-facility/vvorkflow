@@ -7,7 +7,7 @@ import { protocol } from './protocol.gen.ts'
 const types = protocol.shape
 
 /** The protocol version of this client, which `hello` sends to the engine. */
-export const PROTOCOL_VERSION = 12
+export const PROTOCOL_VERSION = 13
 
 /**
  * The params and the value of each method of the engine. The generator types
@@ -55,6 +55,11 @@ export const methods = {
     params: types.read_mail,
     result: types.mail_snapshot,
   },
+  'mail.history': {
+    params: types.read_mail_history,
+    result: types.mail_history,
+  },
+  'mail.clear': { params: types.clear_mail_history, result: types.done },
   'agent.usage': {
     params: types.read_agent_usage,
     result: types.agent_usage,

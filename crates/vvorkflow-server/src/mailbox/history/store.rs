@@ -43,10 +43,23 @@ pub(in super::super) struct Store {
     folder: PathBuf,
     key: aead::LessSafeKey,
     names: hmac::Key,
+    /// The notice of the mail of the engine, which each change of a shard
+    /// sends.
+    changes: Option<watch::Sender<()>>,
 }
 
 fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// The plain content of a shard as its file keeps it, or none for no file.
+fn content<T: Shard>(value: &T) -> io::Result<Option<Vec<u8>>> {
+    if value.is_empty() {
+        return Ok(None);
+    }
+    serde_json::to_vec(value)
+        .map(Some)
+        .map_err(io::Error::other)
 }
 
 fn lock(folder: &Path, shared: bool) -> io::Result<fs::File> {
@@ -77,7 +90,11 @@ fn private_folder(folder: &Path) -> io::Result<()> {
 }
 
 impl Store {
-    pub(super) fn open(folder: PathBuf, secret: &[u8; 32]) -> io::Result<Self> {
+    pub(super) fn open(
+        folder: PathBuf,
+        secret: &[u8; 32],
+        changes: Option<watch::Sender<()>>,
+    ) -> io::Result<Self> {
         private_folder(&folder)?;
         let derive = |label: &[u8]| hmac::sign(&hmac::Key::new(hmac::HMAC_SHA256, secret), label);
         let key = aead::UnboundKey::new(
@@ -92,7 +109,16 @@ impl Store {
                 derive(b"vvorkflow/history/names/v1").as_ref(),
             ),
             folder,
+            changes,
         })
+    }
+
+    // Each change of a shard goes through `update` or `each`, and the open
+    // audit of the owner reads the history again.
+    fn changed(&self) {
+        if let Some(changes) = &self.changes {
+            changes.send_replace(());
+        }
     }
 
     /// The name of a shard reveals neither the address nor the room.
@@ -129,18 +155,17 @@ impl Store {
             .map_err(io::Error::other)
     }
 
-    fn write<T: Shard>(&self, path: &Path, value: &T) -> io::Result<()> {
-        if value.is_empty() {
+    fn write(&self, path: &Path, plain: Option<Vec<u8>>) -> io::Result<()> {
+        let Some(mut body) = plain else {
             return match fs::remove_file(path) {
                 Err(e) if e.kind() != io::ErrorKind::NotFound => Err(e),
                 _ => Ok(()),
             };
-        }
+        };
         let mut nonce = [0u8; NONCE];
         SystemRandom::new()
             .fill(&mut nonce)
             .map_err(|_| io::Error::other("Cannot encrypt the mail history."))?;
-        let mut body = serde_json::to_vec(value).map_err(io::Error::other)?;
         let name = path.file_name().unwrap_or_default().as_encoded_bytes();
         self.key
             .seal_in_place_append_tag(
@@ -159,7 +184,6 @@ impl Store {
     }
 
     /// Reads a shard as it is now, without its expired part.
-    /// Read a shard without a change.
     pub(super) fn get<T: Shard>(&self, kind: Kind, id: &str, now: u64) -> io::Result<T> {
         let _lock = self.lock(true)?;
         let mut value: T = self.read(&self.path(kind, id))?.unwrap_or_default();
@@ -167,8 +191,36 @@ impl Store {
         Ok(value)
     }
 
-    /// One change of a shard under the lock: read, expire, change, limit and
-    /// write. A shard that cannot be read starts again empty.
+    /// Reads, expires and changes a shard, and writes it only when its
+    /// content changed. A shard that cannot be read starts again empty.
+    /// Also says whether the file changed.
+    fn rewrite<T: Shard, R>(
+        &self,
+        path: &Path,
+        now: u64,
+        change: impl FnOnce(&mut T) -> R,
+    ) -> io::Result<(R, bool)> {
+        let (mut value, before) = match self.read::<T>(path) {
+            Ok(found) => {
+                let value = found.unwrap_or_default();
+                let before = content(&value)?;
+                (value, Some(before))
+            }
+            Err(_) => (T::default(), None),
+        };
+        value.prune(now);
+        let result = change(&mut value);
+        value.prune(now);
+        let after = content(&value)?;
+        let changed = before.as_ref() != Some(&after);
+        if changed {
+            self.write(path, after)?;
+        }
+        Ok((result, changed))
+    }
+
+    /// One change of a shard under the lock: read, expire, change, and if
+    /// its content changed, write and limit.
     pub(super) fn update<T: Shard, R>(
         &self,
         kind: Kind,
@@ -178,13 +230,11 @@ impl Store {
     ) -> io::Result<R> {
         let _lock = self.lock(false)?;
         let path = self.path(kind, id);
-        let mut value: T = self.read(&path).ok().flatten().unwrap_or_default();
-        value.prune(now);
-        let result = change(&mut value);
-        value.prune(now);
-        self.write(&path, &value)?;
-        if !value.is_empty() {
-            self.limit(&path)?;
+        let (result, changed) = self.rewrite(&path, now, change)?;
+        if changed {
+            let limited = self.limit(&path);
+            self.changed();
+            limited?;
         }
         Ok(result)
     }
@@ -231,22 +281,47 @@ impl Store {
         Ok(())
     }
 
-    /// Expires each shard once when the engine starts to use the history.
-    pub(super) fn sweep(&self, now: u64) -> io::Result<()> {
-        let _lock = self.lock(false)?;
-        for (kind, path, _, _) in self.shards()? {
-            match kind {
-                Kind::Agent => self.expire::<Ledger>(&path, now),
-                Kind::Room => self.expire::<RoomLog>(&path, now),
-            }?;
+    /// Reads each readable shard of a kind as it is now.
+    pub(super) fn all<T: Shard>(&self, kind: Kind, now: u64) -> io::Result<Vec<T>> {
+        let _lock = self.lock(true)?;
+        let mut values = Vec::new();
+        for (_, path, _, _) in self.shards()?.into_iter().filter(|s| s.0 == kind) {
+            if let Ok(Some(mut value)) = self.read::<T>(&path) {
+                value.prune(now);
+                values.push(value);
+            }
         }
-        Ok(())
+        Ok(values)
     }
 
-    fn expire<T: Shard>(&self, path: &Path, now: u64) -> io::Result<()> {
-        let mut value: T = self.read(path).ok().flatten().unwrap_or_default();
-        value.prune(now);
-        self.write(path, &value)
+    /// Changes each shard of a kind under the lock, and writes only the
+    /// shards whose content changed. A shard that cannot be read goes away.
+    pub(super) fn each<T: Shard>(
+        &self,
+        kind: Kind,
+        now: u64,
+        mut change: impl FnMut(&mut T),
+    ) -> io::Result<()> {
+        let _lock = self.lock(false)?;
+        let mut changed = false;
+        let result = self.shards().and_then(|shards| {
+            let mut shards = shards.into_iter().filter(|s| s.0 == kind);
+            shards.try_for_each(|(_, path, _, _)| {
+                changed |= self.rewrite(&path, now, &mut change)?.1;
+                Ok(())
+            })
+        });
+        if changed {
+            self.changed();
+        }
+        result
+    }
+
+    /// Expires each shard once when the engine starts to use the history.
+    /// A shard with no expired part stays as it is.
+    pub(super) fn sweep(&self, now: u64) -> io::Result<()> {
+        self.each(Kind::Agent, now, |_: &mut Ledger| ())?;
+        self.each(Kind::Room, now, |_: &mut RoomLog| ())
     }
 }
 

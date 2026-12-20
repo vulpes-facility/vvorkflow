@@ -238,14 +238,21 @@ impl Mail {
         let (time_ms, agent) = (self.history.now(), history::Party::local(member));
         if joined {
             let agent = agent.clone();
-            self.history
-                .room_event(&room, history::Record::Join { time_ms, agent });
+            self.history.room_event(
+                &room,
+                history::Record::Join {
+                    id: Uuid::new_v4(),
+                    time_ms,
+                    agent,
+                },
+            );
         }
         if described {
             let description = value.text.clone();
             self.history.room_event(
                 &room,
                 history::Record::Describe {
+                    id: Uuid::new_v4(),
                     time_ms,
                     agent,
                     description,

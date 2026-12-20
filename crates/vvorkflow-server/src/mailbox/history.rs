@@ -6,6 +6,7 @@
 //! address. Its unacknowledged letters are the pending inbox after a restart.
 //! A room log keeps the messages, joins, leaves and description changes of a
 //! room for the person who audits the mail, never for an agent.
+mod audit;
 mod store;
 #[cfg(test)]
 mod tests;
@@ -22,6 +23,23 @@ const ROOM_BYTES: usize = 1024 * 1024;
 const ROOMS: usize = 64;
 const TOTAL_BYTES: u64 = 32 * 1024 * 1024;
 const UNAVAILABLE: &str = "The mail history is not available on this engine.";
+
+/// The items after the cursor, newest first, at most `limit`, and the ID of
+/// the last one when more follow. An unknown cursor gives none.
+fn paged<'a, T: 'a>(
+    newest: impl Iterator<Item = &'a T>,
+    id: impl Fn(&T) -> Uuid,
+    cursor: Option<Uuid>,
+    limit: usize,
+) -> Option<(Vec<&'a T>, Option<Uuid>)> {
+    let mut newest = newest.peekable();
+    if let Some(cursor) = cursor {
+        newest.by_ref().find(|item| id(item) == cursor)?;
+    }
+    let items: Vec<_> = newest.by_ref().take(limit).collect();
+    let next = newest.peek().and(items.last()).map(|item| id(item));
+    Some((items, next))
+}
 
 /// The time in milliseconds since the Unix epoch. Tests give their own.
 pub(super) type Clock = Arc<dyn Fn() -> u64 + Send + Sync>;
@@ -162,6 +180,14 @@ impl Entry {
             }
             None => self.to.push(recipient.clone()),
         }
+    }
+
+    /// A recipient has not acknowledged it yet, or its receipt is pending.
+    /// A clear keeps it.
+    fn unacknowledged(&self) -> bool {
+        self.to.iter().any(|r| {
+            r.delivery == Delivery::Pending || r.delivery.accepted() && r.acked_ms.is_none()
+        })
     }
 
     fn has(&self, message: Uuid) -> bool {
@@ -328,14 +354,20 @@ impl<'a> From<&'a Entry> for View<'a> {
 pub(super) enum Record {
     Message(Entry),
     Join {
+        #[serde(default)]
+        id: Uuid,
         time_ms: u64,
         agent: Party,
     },
     Leave {
+        #[serde(default)]
+        id: Uuid,
         time_ms: u64,
         agent: Party,
     },
     Describe {
+        #[serde(default)]
+        id: Uuid,
         time_ms: u64,
         agent: Party,
         description: String,
@@ -343,6 +375,13 @@ pub(super) enum Record {
 }
 
 impl Record {
+    fn id(&self) -> Uuid {
+        match self {
+            Self::Message(entry) => entry.id,
+            Self::Join { id, .. } | Self::Leave { id, .. } | Self::Describe { id, .. } => *id,
+        }
+    }
+
     fn time_ms(&self) -> u64 {
         match self {
             Self::Message(entry) => entry.time_ms,
@@ -355,6 +394,9 @@ impl Record {
 
 #[derive(Default, Serialize, Deserialize)]
 pub(super) struct RoomLog {
+    /// The room, for the index: the file name does not show it.
+    #[serde(default)]
+    pub(super) room: String,
     #[serde(default)]
     pub(super) records: VecDeque<Record>,
 }
@@ -427,6 +469,7 @@ pub(super) struct History {
     source: Option<Source>,
     clock: Option<Clock>,
     store: OnceLock<Option<Store>>,
+    changes: Option<watch::Sender<()>>,
 }
 
 fn report(error: std::io::Error) {
@@ -434,9 +477,11 @@ fn report(error: std::io::Error) {
 }
 
 impl History {
-    pub(super) fn new(endpoint: &crate::Endpoint) -> Self {
+    /// The history of an endpoint. Each write sends `changes`.
+    pub(super) fn new(endpoint: &crate::Endpoint, changes: watch::Sender<()>) -> Self {
         Self {
             source: Some(Source::Profile(endpoint.clone())),
+            changes: Some(changes),
             ..Self::default()
         }
     }
@@ -446,7 +491,7 @@ impl History {
         Self {
             source: Some(Source::Folder(folder, [7; 32])),
             clock: Some(clock),
-            store: OnceLock::new(),
+            ..Self::default()
         }
     }
 
@@ -464,10 +509,12 @@ impl History {
                     Source::Profile(endpoint) => identity::directory(endpoint).and_then(|base| {
                         let folder = base.join("history");
                         store::secret(endpoint, &folder)
-                            .and_then(|secret| Store::open(folder, &secret))
+                            .and_then(|secret| Store::open(folder, &secret, self.changes.clone()))
                     }),
                     #[cfg(test)]
-                    Source::Folder(folder, secret) => Store::open(folder.clone(), secret),
+                    Source::Folder(folder, secret) => {
+                        Store::open(folder.clone(), secret, self.changes.clone())
+                    }
                 };
                 let store = opened.map_err(report).ok()?;
                 let _ = store.sweep(self.now()).map_err(report);
@@ -492,7 +539,11 @@ impl History {
     fn room<R>(&self, room: &str, change: impl FnOnce(&mut RoomLog) -> R) -> Option<R> {
         let store = self.store()?;
         store
-            .update(Kind::Room, room, self.now(), change)
+            .update(Kind::Room, room, self.now(), |log: &mut RoomLog| {
+                log.room.clear();
+                log.room.push_str(room);
+                change(log)
+            })
             .map_err(report)
             .ok()
     }
@@ -605,8 +656,17 @@ impl History {
         .flatten()
     }
 
+    /// Reads a shard as it is now. A read changes nothing.
+    fn shard<T: Shard>(&self, kind: Kind, id: &str) -> Result<T, &'static str> {
+        let store = self.store().ok_or(UNAVAILABLE)?;
+        store.get(kind, id, self.now()).map_err(|error| {
+            report(error);
+            UNAVAILABLE
+        })
+    }
+
     /// A page of the messages that an address sent and received, newest
-    /// first: its DMs, or its messages in one room. A read changes nothing.
+    /// first: its DMs, or its messages in one room.
     pub(super) fn page(
         &self,
         owner: Uuid,
@@ -617,26 +677,12 @@ impl History {
         if !(1..=MAX_PAGE).contains(&limit) {
             return Err("Use a limit between 1 and 50.");
         }
-        let store = self.store().ok_or(UNAVAILABLE)?;
-        let ledger: Ledger = store
-            .get(Kind::Agent, &owner.to_string(), self.now())
-            .map_err(|error| {
-                report(error);
-                UNAVAILABLE
-            })?;
-        let mut entries = ledger
-            .entries
-            .iter()
-            .rev()
-            .filter(|entry| entry.room.as_deref() == room);
-        if let Some(cursor) = cursor {
-            entries
-                .by_ref()
-                .find(|entry| entry.id == cursor)
-                .ok_or("Unknown or expired cursor. Start again without --cursor.")?;
-        }
-        let page: Vec<View> = entries.by_ref().take(limit).map(View::from).collect();
-        let next = entries.next().and(page.last()).map(|view| view.id);
+        let ledger: Ledger = self.shard(Kind::Agent, &owner.to_string())?;
+        let entries = ledger.entries.iter().rev();
+        let mine = entries.filter(|entry| entry.room.as_deref() == room);
+        let (entries, next) = paged(mine, |entry| entry.id, cursor, limit)
+            .ok_or("Unknown or expired cursor. Start again without --cursor.")?;
+        let page: Vec<View> = entries.into_iter().map(View::from).collect();
         Ok(json!({"self":owner, "messages":page, "next_cursor":next}))
     }
 
@@ -670,5 +716,17 @@ impl Mail {
         }
         self.history
             .acknowledge(letter.id, address, &ledgers, letter.room.as_deref());
+    }
+
+    /// An engine with its history in a folder, which sends the notice of
+    /// this engine at each write.
+    #[cfg(test)]
+    pub(super) fn at(folder: std::path::PathBuf, clock: Clock) -> Self {
+        let mut mail = Self::default();
+        mail.history = History {
+            changes: Some(mail.activity.notifier()),
+            ..History::at(folder, clock)
+        };
+        mail
     }
 }

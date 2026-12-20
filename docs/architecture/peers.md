@@ -160,7 +160,7 @@ The engine MUST NOT accept CLI requests over a direct WebSocket.
 For workbench requests, [the permission map](../../crates/vvorkflow-server/src/direct/permissions.rs) matches every Rust `Request` variant before dispatch.\
 The JSON file lists grants, with no expressions or shell command rules.\
 A new request variant MUST specify its required permission.\
-For example, `file.write` requires `files.write`, `session.write` and `agent.usage` require `terminal`, and `mail.read` and `shutdown` require `admin`.\
+For example, `file.write` requires `files.write`, `session.write` and `agent.usage` require `terminal`, and `mail.read`, `mail.history`, `mail.clear` and `shutdown` require `admin`.\
 The permissions do not imply one another.\
 The OS checks file access by a shell under the engine user's account.\
 A terminal can use all privileges of that account, including local services.\

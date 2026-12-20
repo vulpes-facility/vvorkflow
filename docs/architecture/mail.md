@@ -245,17 +245,20 @@ The history survives a restart, a handover, an update and a reboot within a day.
    A room send is one entry, with a delivery for each recipient, on each engine that it crosses.\
    It also keeps the joins, leaves and description changes of the local runs.\
    The room log is for the person who audits the mail. An agent MUST NOT read it.
-3. An agent MUST NOT change or delete the history.
+3. An agent MUST NOT change or delete the history.\
+   Only the owner reads the whole history and clears it, in the app, with `mail.history` and `mail.clear` ([Pager view](workbench.md#pager-view)).
 4. The history is in encrypted shards in the `history` folder of the profile: one shard for each ledger and one for each room.\
    Each shard uses ChaCha20-Poly1305 with a random nonce, and its file name as associated data, so that a shard cannot take the place of another.\
    A file name is an HMAC of the address or the room, so it does not show them.\
    The key follows the rule of the device identity: Windows Credential Manager, and on macOS and Linux the private file `history/history.key` in a folder with mode 0700.\
    Thus a headless engine has the key too. An isolated endpoint keeps its key in its own folder.\
    The engine MUST NOT write a message body, a room name or an address to disk outside the encrypted shards.
-5. Each change takes the exclusive lock of `history/history.lock`, reads the shard, changes it and writes it again.\
-   Thus each engine of the profile can change the history, also during a handover.
+5. Each change takes the exclusive lock of `history/history.lock`, reads the shard and changes it.\
+   Thus each engine of the profile can change the history, also during a handover.\
+   The engine writes the shard again only when its content changed, and only then does it send `mail.changed` ([Pager view](workbench.md#pager-view), rule 4).
 6. Each read and each change drops the part of a shard that is older than a day, with no timer.\
    An engine does this for each shard when it starts to use the history.\
+   It writes only the shards that lost a part.\
    The rooms of a ledger end a day after its last change.
 7. The [limits](limits.md#memory-limits) drop the oldest messages first and unacknowledged letters last.\
    When the profile reaches a limit, the engine drops whole shards, the room logs before the agent ledgers.\
