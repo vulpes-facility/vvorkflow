@@ -147,6 +147,10 @@ impl Manager {
         {
             return Err(SECONDARY.into());
         }
+        // Remove the unconfirmed grants while this engine holds the lock, so
+        // the next owner never loads them.
+        revoke(&self.unconfirmed, direct.as_ref())?;
+        self.unconfirmed.clear();
         let listening = direct.is_some();
         if let Some(current) = direct.as_ref() {
             let path = self.file.clone().ok_or(SECONDARY)?;
@@ -229,6 +233,7 @@ mod tests {
             generation: Uuid::new_v4(),
             problem: None,
             root: folder.to_owned(),
+            unconfirmed: Vec::new(),
         };
         (manager, Some(direct.unwrap()), trust)
     }
@@ -237,34 +242,81 @@ mod tests {
         serde_json::from_slice(&std::fs::read(trust).unwrap()).unwrap()
     }
 
-    #[tokio::test]
-    async fn a_handover_removes_the_grant_of_an_unfinished_pairing() {
-        let folder = tempfile::tempdir().unwrap();
-        let (mut manager, mut direct, trust) = primary(folder.path()).await;
-        let entry = Entry {
+    fn peer(address: &str) -> Entry {
+        Entry {
             client_only: false,
             name: "peer".into(),
             certificate: Device::generate().unwrap().certificate().into(),
-            address: Some("127.0.0.2:7879".parse().unwrap()),
+            address: Some(address.parse().unwrap()),
             permissions: Permissions([Permission::Read].into()),
-        };
+        }
+    }
+
+    async fn pair(manager: &mut Manager, direct: &mut Option<DirectListener>, entry: &Entry) {
         let generation = manager.generation;
         let pair = Change::Pair {
             generation,
             entry: entry.clone(),
         };
-        assert!(manager.change(pair, &mut direct).await.is_ok());
-        assert!(granted(&trust).contains(&entry));
-        // The other engine has not confirmed its save yet.
+        assert!(manager.change(pair, direct).await.is_ok());
+    }
+
+    async fn hand_over(manager: &mut Manager, direct: &mut Option<DirectListener>) {
         let claim = Handover {
             profile: manager.profile.as_ref().unwrap().key.clone(),
             release: "999.0.0".into(),
             first: vvorkflow_protocol::FIRST_SESSION_PROTOCOL,
             protocol: vvorkflow_protocol::PROTOCOL_VERSION,
         };
-        let released = manager.change(Change::Handover(claim), &mut direct).await;
+        let released = manager.change(Change::Handover(claim), direct).await;
         assert!(matches!(released, Ok(Reply::Released(true))));
         assert!(manager.secondary());
+    }
+
+    async fn settle(
+        manager: &mut Manager,
+        direct: &mut Option<DirectListener>,
+        entry: &Entry,
+        saved: bool,
+    ) -> Result<Reply, String> {
+        let entry = entry.clone();
+        manager
+            .change(Change::Settle { entry, saved }, direct)
+            .await
+    }
+
+    #[tokio::test]
+    async fn a_handover_removes_the_grant_of_an_unfinished_pairing() {
+        let folder = tempfile::tempdir().unwrap();
+        let (mut manager, mut direct, trust) = primary(folder.path()).await;
+        let entry = peer("127.0.0.2:7879");
+        pair(&mut manager, &mut direct, &entry).await;
+        assert!(granted(&trust).contains(&entry));
+        // The other engine has not confirmed its save yet.
+        hand_over(&mut manager, &mut direct).await;
         assert!(!granted(&trust).contains(&entry));
+        // The secondary never writes the file, and never reports a success.
+        let written = std::fs::read(&trust).unwrap();
+        let failed = settle(&mut manager, &mut direct, &entry, false).await;
+        assert!(matches!(failed, Ok(Reply::Done)));
+        let saved = settle(&mut manager, &mut direct, &entry, true).await;
+        assert_eq!(saved.err().as_deref(), Some(EXPIRED));
+        assert_eq!(std::fs::read(&trust).unwrap(), written);
+    }
+
+    #[tokio::test]
+    async fn a_pairing_settles_once_and_a_saved_grant_survives_a_handover() {
+        let folder = tempfile::tempdir().unwrap();
+        let (mut manager, mut direct, trust) = primary(folder.path()).await;
+        let (kept, failed) = (peer("127.0.0.2:7879"), peer("127.0.0.3:7879"));
+        pair(&mut manager, &mut direct, &kept).await;
+        pair(&mut manager, &mut direct, &failed).await;
+        let done = settle(&mut manager, &mut direct, &kept, true).await;
+        assert!(matches!(done, Ok(Reply::Done)));
+        let undone = settle(&mut manager, &mut direct, &failed, false).await;
+        assert!(matches!(undone, Ok(Reply::Done)));
+        assert!(granted(&trust) == [kept.clone()]);
+        hand_over(&mut manager, &mut direct).await;
+        assert!(granted(&trust) == [kept]);
     }
 }

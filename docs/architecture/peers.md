@@ -126,6 +126,9 @@ The `VVP2` handshake sends the listening port over TLS.\
 The receiving engine uses the source IP it observed on the connection for the return route.\
 Both peers MUST confirm the code before either can save a new grant and return route.\
 A failed exchange MUST roll back the new pairing on the side that detected the failure.\
+A grant stays unconfirmed until the other engine confirms that it saved its own grant.\
+An unconfirmed grant MUST NOT survive a [handover](engine.md#engine-versions): the previous owner removes it before it releases the lock, so the new owner never loads it.\
+After a handover, the pairing has expired on that side, and the earlier engine MUST NOT write `trusted.json` for it.\
 A computer can keep its route with no local grants.\
 Forgetting the peer removes its local route and grants.\
 An older grant without a return address continues to work in its original direction.\

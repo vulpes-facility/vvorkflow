@@ -112,7 +112,7 @@ enum Change {
     Begin { listen: bool },
     Check { generation: Uuid, entry: Entry },
     Pair { generation: Uuid, entry: Entry },
-    Undo(Entry),
+    Settle { entry: Entry, saved: bool },
 }
 struct Waiting {
     device: Arc<Device>,
@@ -274,6 +274,9 @@ pub(crate) struct Manager {
     generation: Uuid,
     problem: Option<String>,
     root: PathBuf,
+    // The grants of the pairings whose other engine has not confirmed its
+    // save. An unconfirmed grant never survives a handover.
+    unconfirmed: Vec<Entry>,
 }
 impl Manager {
     pub async fn start(
@@ -300,6 +303,7 @@ impl Manager {
             generation: Uuid::new_v4(),
             problem: None,
             root: root.to_owned(),
+            unconfirmed: Vec::new(),
         };
         manager.start_primary(direct).await?;
         Ok(manager)
@@ -399,6 +403,7 @@ impl Manager {
         match change {
             Change::Handover(claim) => return self.release(claim, direct),
             Change::Finish(success) => return self.finish(success, direct).await,
+            Change::Settle { entry, saved } => return self.settle(entry, saved, direct.as_ref()),
             Change::Settings(Action::Read) => {}
             _ if self.secondary() => return Err(primary::SECONDARY.into()),
             _ => {}
@@ -408,7 +413,7 @@ impl Manager {
         }
         let persist = matches!(change, Change::Pair { .. });
         match change {
-            Change::Handover(_) | Change::Finish(_) => unreachable!(),
+            Change::Handover(_) | Change::Finish(_) | Change::Settle { .. } => unreachable!(),
             Change::Settings(Action::Read) => {}
             Change::Settings(Action::Bind { address }) => {
                 let next = address.as_deref().map(direct_address).transpose()?;
@@ -504,16 +509,9 @@ impl Manager {
                     return Err("This device or address is already paired. Remove the previous pairing first.".into());
                 }
                 if persist {
-                    all.push(entry);
+                    all.push(entry.clone());
                     save(all, direct.as_ref())?;
-                }
-                return Ok(Reply::Done);
-            }
-            Change::Undo(entry) => {
-                let mut all = entries(direct.as_ref())?;
-                if let Some(index) = all.iter().position(|e| *e == entry) {
-                    all.remove(index);
-                    save(all, direct.as_ref())?;
+                    self.unconfirmed.push(entry);
                 }
                 return Ok(Reply::Done);
             }
@@ -555,6 +553,43 @@ impl Manager {
             problem,
         }))
     }
+
+    // Each pairing settles once: the other engine saved its grant, or the
+    // exchange failed. Only an unconfirmed grant of this engine goes. After
+    // a handover there is none, and the pairing has expired.
+    fn settle(
+        &mut self,
+        entry: Entry,
+        saved: bool,
+        direct: Option<&DirectListener>,
+    ) -> Result<Reply, String> {
+        let Some(index) = self.unconfirmed.iter().position(|e| *e == entry) else {
+            return if saved {
+                Err(EXPIRED.into())
+            } else {
+                Ok(Reply::Done)
+            };
+        };
+        if !saved {
+            revoke(std::slice::from_ref(&entry), direct)?;
+        }
+        self.unconfirmed.remove(index);
+        Ok(Reply::Done)
+    }
+}
+
+// Remove exactly these grants. Never remove a later edit.
+fn revoke(grants: &[Entry], direct: Option<&DirectListener>) -> Result<(), String> {
+    if grants.is_empty() {
+        return Ok(());
+    }
+    let mut all = entries(direct)?;
+    let count = all.len();
+    all.retain(|entry| !grants.contains(entry));
+    if all.len() == count {
+        return Ok(());
+    }
+    save(all, direct)
 }
 
 fn save(all: Vec<Entry>, direct: Option<&DirectListener>) -> Result<(), String> {
@@ -687,7 +722,7 @@ async fn pair_device<S: AsyncRead + AsyncWrite + Unpin>(
         result=establish=>result?,
     };
     // The commit point is after both owners accepted. Roll back exactly this
-    // grant if the other engine fails to save. Never remove a later edit.
+    // grant if the other engine fails to save.
     dispatch(
         tx,
         Change::Pair {
@@ -701,9 +736,8 @@ async fn pair_device<S: AsyncRead + AsyncWrite + Unpin>(
         _=closed.changed()=>Err(EXPIRED.to_string()),
         result=timeout(Duration::from_secs(5),connection.saved())=>result.unwrap_or_else(|_|Err(EXPIRED.into())),
     };
-    if result.is_err() {
-        dispatch(tx, Change::Undo(entry)).await?;
-    }
+    let saved = result.is_ok();
+    dispatch(tx, Change::Settle { entry, saved }).await?;
     result
 }
 pub(crate) async fn serve<S: AsyncRead + AsyncWrite + Unpin>(
