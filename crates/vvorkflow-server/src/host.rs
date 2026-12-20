@@ -123,7 +123,7 @@ pub async fn serve_configured(
     // Only the engine that takes new connections names the CLI for hooks, so
     // an earlier release or a failed handover leaves the file as it is.
     if !manager.secondary()
-        && let Err(error) = mail_cli_target(endpoint).and_then(|target| {
+        && let Err(error) = mail_cli_target().and_then(|target| {
             target.map_or(Ok(()), |(folder, program)| {
                 publish_mail_cli(&folder, &program)
             })
@@ -324,8 +324,8 @@ impl Drop for Client {
 }
 
 // Only the standalone server provides the CLI. Embedded engines do not
-// replace it with their own binary. The hooks read the file at this path.
-fn mail_cli_target(endpoint: &Endpoint) -> std::io::Result<Option<(PathBuf, String)>> {
+// replace it with their own binary.
+fn mail_cli_target() -> std::io::Result<Option<(PathBuf, String)>> {
     let exe = std::env::current_exe()?;
     if exe.file_stem().and_then(|s| s.to_str()) != Some("vvorkflow-server")
         || PROFILE_DIR != "vvorkflow"
@@ -335,25 +335,27 @@ fn mail_cli_target(endpoint: &Endpoint) -> std::io::Result<Option<(PathBuf, Stri
     let Some(program) = exe.to_str().filter(|path| !path.contains(['\n', '\r'])) else {
         return Ok(None);
     };
+    Ok(mail_cli_folder().map(|folder| (folder, program.to_owned())))
+}
+
+/// The folder of `mail-cli` as the shell commands of the hooks name it:
+/// `${XDG_RUNTIME_DIR:-$HOME/.local/share}/vvorkflow` on macOS and Linux, and
+/// `%LOCALAPPDATA%\vvorkflow`, the endpoint folder of the user, on Windows.
+fn mail_cli_folder() -> Option<PathBuf> {
     #[cfg(unix)]
-    let folder = match std::env::var_os("XDG_RUNTIME_DIR").filter(|s| !s.is_empty()) {
-        Some(dir) => PathBuf::from(dir).join(PROFILE_DIR),
-        None => {
-            let Some(home) = std::env::home_dir() else {
-                return Ok(None);
-            };
-            home.join(".local/share").join(PROFILE_DIR)
-        }
+    let base = match std::env::var_os("XDG_RUNTIME_DIR").filter(|dir| !dir.is_empty()) {
+        Some(dir) => PathBuf::from(dir),
+        None => std::env::home_dir()?.join(".local/share"),
     };
     #[cfg(windows)]
-    let folder = endpoint.folder().to_owned();
-    Ok(folder.is_absolute().then(|| (folder, program.to_owned())))
+    let base = PathBuf::from(std::env::var_os("LOCALAPPDATA")?);
+    Some(base.join(PROFILE_DIR)).filter(|folder| folder.is_absolute())
 }
 
 /// Writes the path of `program` to the file `mail-cli` in `folder`, in place
 /// of the last one. The path is not secret, but a hook runs the program that
 /// it names, so no other user can change the folder. On Windows the folder
-/// is the endpoint folder, in the profile of the user.
+/// is in the profile of the user.
 fn publish_mail_cli(folder: &Path, program: &str) -> std::io::Result<()> {
     use std::io::Write;
     #[cfg(unix)]
