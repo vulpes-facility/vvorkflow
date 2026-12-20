@@ -276,7 +276,14 @@ pub fn status(git_dir: &Path, worktree: &Path) -> Result<Vec<ChangedPath>, Engin
     let mut list = Vec::new();
     let mut fields = output.split(|byte| *byte == 0);
     while let Some(field) = fields.next() {
-        let field = String::from_utf8_lossy(field);
+        // A path that is not UTF-8 has no exact text in the protocol. The
+        // original path of a rename, in the next field, is never read.
+        let Ok(field) = std::str::from_utf8(field) else {
+            if field.starts_with(b"2 ") {
+                fields.next();
+            }
+            continue;
+        };
         let mut parts = field.splitn(2, ' ');
         let (Some(kind), Some(rest)) = (parts.next(), parts.next()) else {
             continue;

@@ -699,6 +699,7 @@ impl Engine {
         let folder = path
             .canonicalize()
             .map_err(|error| io_error(error, &request.path))?;
+        utf8(&folder)?;
         if !folder.is_dir() {
             return Err(error(
                 ErrorCode::NotFound,
@@ -725,25 +726,33 @@ impl Engine {
                 let main = entries.first().map_or(&top, |entry| &entry.0);
                 let common = git::common_dir(&git::git_dir(&top)?, &top)?;
                 let mut repository = Repository {
-                    repository_id: Some(files::version(display(&common).as_bytes())),
-                    name: name_of(if remote && !main.starts_with(&self.projects.canonical) {
-                        &top
-                    } else {
-                        main
-                    }),
+                    repository_id: Some(files::version(common.as_os_str().as_encoded_bytes())),
+                    name: name_of(
+                        if (remote && !main.starts_with(&self.projects.canonical))
+                            || main.to_str().is_none()
+                        {
+                            &top
+                        } else {
+                            main
+                        },
+                    ),
                     git: true,
                     worktrees: Vec::new(),
                     pending: Vec::new(),
                 };
                 let mut roots = Vec::new();
                 for (path, branch) in entries {
+                    // A worktree whose path is not UTF-8 has no exact text in
+                    // the protocol.
+                    let Ok(shown) = utf8(&path) else {
+                        continue;
+                    };
                     if (remote && self.remote_project(&path, &request.path).is_err())
-                        || files::refuse_git_name(&path, &display(&path)).is_err()
+                        || files::refuse_git_name(&path, &shown).is_err()
                         || !path.is_dir()
                     {
                         continue;
                     }
-                    let shown = display(&path);
                     if !path.starts_with(&top)
                         && !(managed.is_absolute() && path.starts_with(&managed))
                         && !request.approved.contains(&shown)
@@ -854,12 +863,12 @@ impl Engine {
             .map_err(|error| io_error(error, &request.path))?;
         let mut list: Vec<DirectoryEntry> = entries
             .filter_map(Result::ok)
-            .filter(|entry| {
-                !files::is_git_name(&entry.file_name())
-                    && !root.in_nested_tree(&relative.join(entry.file_name()))
+            // A name that is not UTF-8 has no exact text in the protocol.
+            .filter_map(|entry| entry.file_name().into_string().ok())
+            .filter(|name| {
+                !files::is_git_name(name.as_ref()) && !root.in_nested_tree(&relative.join(name))
             })
-            .map(|entry| {
-                let name = entry.file_name();
+            .map(|name| {
                 // A link to a folder in the root opens as a folder, also when
                 // it leads up and back down, as `src/link -> ../shared`. The
                 // root handle does not follow a link out of the root.
@@ -868,7 +877,7 @@ impl Engine {
                     .metadata(relative.join(&name))
                     .is_ok_and(|metadata| metadata.is_dir());
                 DirectoryEntry {
-                    name: name.to_string_lossy().into_owned(),
+                    name,
                     kind: if is_folder {
                         EntryKind::Folder
                     } else {
@@ -1476,6 +1485,18 @@ fn name_of(path: &Path) -> String {
 
 fn display(path: &Path) -> String {
     path.to_string_lossy().into_owned()
+}
+
+/// The text of a path, which the protocol sends as UTF-8. The engine never
+/// puts a replacement character in a path or a name, so it refuses a path
+/// that is not UTF-8 (`invalidArgument`).
+fn utf8(path: &Path) -> Result<String, EngineError> {
+    path.to_str().map(str::to_owned).ok_or_else(|| {
+        error(
+            ErrorCode::InvalidArgument,
+            format!("{} is not a valid UTF-8 path.", path.display()),
+        )
+    })
 }
 
 pub(crate) fn error(code: ErrorCode, message: String) -> EngineError {

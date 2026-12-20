@@ -33,7 +33,8 @@ M5 adds three error codes: `conflict`, the state is not the state that the clien
    Each other path is a plain relative path in that worktree, as [`conventions/engine.md`](../conventions/engine.md) says, and it MUST NOT be empty.\
    The engine does each request through the handle of the worktree, and never opens a path of the request as an absolute path.
 2. Each path and each name in the protocol is the exact name, as UTF-8.\
-   A listing leaves out a name that is not valid UTF-8, and `folder.open` refuses a folder whose path is not valid UTF-8 (`invalidArgument`).\
+   A listing and the git status leave out a name that is not valid UTF-8.\
+   `folder.open` refuses a folder whose path is not valid UTF-8 (`invalidArgument`), and leaves out a worktree of its repository whose path is not valid UTF-8.\
    The engine never puts a replacement character in a name, so two entries never have one name in the protocol.
 3. The engine refuses each request of this section for a `.git` entry at any depth of a worktree, and for each path in it (`permissionDenied`).\
    This rule also applies to a `.git` name that does not exist yet, so no request can make a `.git` entry, and to a folder with no repository.\
