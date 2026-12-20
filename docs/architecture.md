@@ -13,7 +13,7 @@ Workbench windows  ── Tauri IPC ──  App core
 
 - The React workbench shows a workspace and sends requests to the native app.
 - The Tauri app manages windows, native commands, credentials and engine connections.
-- The Rust engine owns workspaces, file access, terminal sessions and agent mail.\
+- The Rust engine owns workspaces, file access, terminal sessions and Pager messages.\
   Running terminal sessions keep the engine alive when the app closes.
 - The Rust protocol types define the JSON Schema for the TypeScript client.
 
@@ -43,7 +43,7 @@ Process startup, shutdown and the handover between engine versions.\
 Sessions, profiles, terminal screens, input, output and session shutdown.\
 [Terminal sessions](architecture/terminals.md#terminal-sessions), [Session](architecture/terminals.md#session), [Profiles](architecture/terminals.md#profiles), [Screen state](architecture/terminals.md#screen-state), [Attach, output, and input](architecture/terminals.md#attach-output-and-input), [Engine stop with sessions](architecture/terminals.md#engine-stop-with-sessions).
 
-### [Agent mail](architecture/mail.md)
+### [Pager](architecture/mail.md)
 
 Agent registration, notification hooks and message delivery on one or more engines.\
 [Workspace messages](architecture/mail.md#workspace-messages), [Pager between engines](architecture/mail.md#pager-between-engines).

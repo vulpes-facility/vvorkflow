@@ -89,7 +89,7 @@ They covered pairing from either side, separate permissions, one mail route, rev
 Engines on a Mac and a Windows PC exchanged workspace mail before the protocol 12 update.\
 The end-to-end check with protocol 12 on both computers is still open for M31 and M35.
 
-For this check, [pair the Mac and Windows PC](../README.md#pair-two-computers) with only **Agent mail** on both sides.\
+For this check, [pair the Mac and Windows PC](../README.md#pair-two-computers) with only **Pager** on both sides.\
 Send one message in each direction from different workspaces.\
 Confirm that each message arrives once and that neither peer can use the other computer's files or terminals.\
 Turn **Remote connections** off and on again on one computer.\
