@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { deviceAccess } from '../src/shared/api/access.ts'
 import { onPageNavigated } from '../src/shared/api/browser.ts'
 import { onMenuCommand } from '../src/shared/api/menu.ts'
+import { onWindowEvent } from '../src/shared/api/window.ts'
 
 // The events that the app core sends to one window (`menu.rs`, `browser.rs`,
 // `access.rs`). A fake of the event system of Tauri 2 delivers them as
@@ -21,6 +22,9 @@ interface Listener {
 let listeners: Listener[] = []
 let callbacks = new Map<number, Listener['handler']>()
 let currentWindow = 'main'
+/** While set, a registration answers only when it resolves. */
+let held: Promise<void> | undefined
+let unlistened = 0
 
 function emitTo(label: string, event: string, payload: unknown) {
   for (const listener of listeners)
@@ -34,6 +38,8 @@ function emitTo(label: string, event: string, payload: unknown) {
 beforeEach(() => {
   listeners = []
   callbacks = new Map()
+  held = undefined
+  unlistened = 0
   vi.stubGlobal('window', {
     __TAURI_INTERNALS__: {
       metadata: {
@@ -50,13 +56,16 @@ beforeEach(() => {
         return id
       },
       invoke: (command: string, args: Record<string, unknown>) => {
+        if (command === 'plugin:event|unlisten') unlistened += 1
         if (command !== 'plugin:event|listen') return Promise.resolve()
+        // The app core registers the listener before its answer arrives.
         listeners.push({
           event: args.event as string,
           target: args.target as Target,
           handler: callbacks.get(args.handler as number)!,
         })
-        return Promise.resolve(listeners.length)
+        const id = listeners.length
+        return held ? held.then(() => id) : Promise.resolve(id)
       },
     },
     __TAURI_EVENT_PLUGIN_INTERNALS__: { unregisterListener: () => {} },
@@ -105,5 +114,27 @@ describe('an event of the app core to one window', () => {
 
     expect(first).toEqual([])
     expect(second).toHaveLength(1)
+  })
+})
+
+describe('the end of a subscription to a window event', () => {
+  it('forwards no event after the end, also before the registration answers, and stops the listener once', async () => {
+    let answer!: () => void
+    held = new Promise((resolve) => {
+      answer = resolve
+    })
+    const heard: unknown[] = []
+    const stop = await inWindow('main', () =>
+      onWindowEvent('menu-command', (payload) => heard.push(payload)),
+    )
+
+    stop()
+    emitTo('main', 'menu-command', 'close-tab')
+    expect(heard).toEqual([])
+
+    answer()
+    await held
+    await Promise.resolve()
+    expect(unlistened).toBe(1)
   })
 })
