@@ -7,7 +7,9 @@ import type {
 
 /**
  * Keep only one write in flight. A change during a write needs another
- * snapshot before the window can leave. Never drop an editor on a refusal.
+ * snapshot before the window can leave. Each write is of the workspace that
+ * is current when it starts, so that a switch during a write gets its own
+ * write after it. Never drop an editor on a refusal.
  */
 export class WorkspaceJournal {
   private workspace?: WorkspaceView
@@ -89,11 +91,11 @@ export class WorkspaceJournal {
     clearTimeout(this.timer)
     this.timer = undefined
     if (!this.workspace || !this.capture) return Promise.resolve(true)
-    const workspace = this.workspace
-    const capture = this.capture
     this.pending ??= Promise.resolve().then(async () => {
       try {
         for (;;) {
+          const { workspace, capture } = this
+          if (!workspace || !capture) break
           const revision = this.revision
           const state = capture()
           if (this.unavailable?.length) state.unavailable = this.unavailable
@@ -101,7 +103,7 @@ export class WorkspaceJournal {
           if (this.search) state.search = this.search
           if (this.detached.size) state.detached = [...this.detached]
           await workspace.save(workspace.key, state)
-          if (revision === this.revision || this.workspace !== workspace) break
+          if (revision === this.revision) break
         }
         this.report()
         return true
