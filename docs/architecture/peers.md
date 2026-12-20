@@ -127,6 +127,7 @@ The receiving engine uses the source IP it observed on the connection for the re
 Both peers MUST confirm the code before either can save a new grant and return route.\
 A failed exchange MUST roll back the new pairing on the side that detected the failure.\
 A grant stays unconfirmed until the other engine confirms that it saved its own grant.\
+The device and the pairing identify an unconfirmed grant: an edit of its permissions does not confirm it, and the end of an earlier exchange does not change a new pairing of the same device.\
 An unconfirmed grant MUST NOT survive a [handover](engine.md#engine-versions): the previous owner removes it before it releases the lock, so the new owner never loads it.\
 After a handover, the pairing has expired on that side, and the earlier engine MUST NOT write `trusted.json` for it.\
 A computer can keep its route with no local grants.\

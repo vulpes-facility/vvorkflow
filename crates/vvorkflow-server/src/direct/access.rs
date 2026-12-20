@@ -109,10 +109,29 @@ enum Change {
     Settings(Action),
     Handover(Handover),
     Finish(bool),
-    Begin { listen: bool },
-    Check { generation: Uuid, entry: Entry },
-    Pair { generation: Uuid, entry: Entry },
-    Settle { entry: Entry, saved: bool },
+    Begin {
+        listen: bool,
+    },
+    Check {
+        generation: Uuid,
+        entry: Entry,
+    },
+    Pair {
+        generation: Uuid,
+        pairing: Uuid,
+        entry: Entry,
+    },
+    Settle {
+        pairing: Uuid,
+        saved: bool,
+    },
+}
+// A saved grant whose other engine has not confirmed its own save. The
+// device and the pairing identify it, so an edit keeps it unconfirmed, and
+// the end of an earlier exchange never names a new pairing of the device.
+struct Unconfirmed {
+    pairing: Uuid,
+    device: String,
 }
 struct Waiting {
     device: Arc<Device>,
@@ -274,9 +293,8 @@ pub(crate) struct Manager {
     generation: Uuid,
     problem: Option<String>,
     root: PathBuf,
-    // The grants of the pairings whose other engine has not confirmed its
-    // save. An unconfirmed grant never survives a handover.
-    unconfirmed: Vec<Entry>,
+    // An unconfirmed grant never survives a handover.
+    unconfirmed: Vec<Unconfirmed>,
 }
 impl Manager {
     pub async fn start(
@@ -403,7 +421,9 @@ impl Manager {
         match change {
             Change::Handover(claim) => return self.release(claim, direct),
             Change::Finish(success) => return self.finish(success, direct).await,
-            Change::Settle { entry, saved } => return self.settle(entry, saved, direct.as_ref()),
+            Change::Settle { pairing, saved } => {
+                return self.settle(pairing, saved, direct.as_ref());
+            }
             Change::Settings(Action::Read) => {}
             _ if self.secondary() => return Err(primary::SECONDARY.into()),
             _ => {}
@@ -411,7 +431,10 @@ impl Manager {
         if !managed && !matches!(change, Change::Settings(Action::Read)) {
             return Err("This engine is managed outside the app.".into());
         }
-        let persist = matches!(change, Change::Pair { .. });
+        let persist = match &change {
+            Change::Pair { pairing, .. } => Some(*pairing),
+            _ => None,
+        };
         match change {
             Change::Handover(_) | Change::Finish(_) | Change::Settle { .. } => unreachable!(),
             Change::Settings(Action::Read) => {}
@@ -475,17 +498,23 @@ impl Manager {
                 {
                     permissions.check_client()?;
                 }
-                match update {
+                let removed = match update {
                     Some(permissions)
                         if !permissions.is_empty() || all[index].address.is_some() =>
                     {
-                        all[index].permissions = permissions
+                        all[index].permissions = permissions;
+                        false
                     }
                     _ => {
                         all.remove(index);
+                        true
                     }
-                }
+                };
                 save(all, direct.as_ref())?;
+                // A removed grant has nothing left to confirm.
+                if removed {
+                    self.unconfirmed.retain(|grant| grant.device != id);
+                }
             }
             Change::Begin { listen } => {
                 let d = direct.as_ref().ok_or("Turn on remote connections first.")?;
@@ -497,7 +526,10 @@ impl Manager {
                     closed: d.lifetime.subscribe(),
                 }));
             }
-            Change::Check { generation, entry } | Change::Pair { generation, entry } => {
+            Change::Check { generation, entry }
+            | Change::Pair {
+                generation, entry, ..
+            } => {
                 if self.generation != generation || direct.is_none() {
                     return Err(EXPIRED.into());
                 }
@@ -508,10 +540,11 @@ impl Manager {
                 }) {
                     return Err("This device or address is already paired. Remove the previous pairing first.".into());
                 }
-                if persist {
-                    all.push(entry.clone());
+                if let Some(pairing) = persist {
+                    let device = fingerprint(&entry)?;
+                    all.push(entry);
                     save(all, direct.as_ref())?;
-                    self.unconfirmed.push(entry);
+                    self.unconfirmed.push(Unconfirmed { pairing, device });
                 }
                 return Ok(Reply::Done);
             }
@@ -559,11 +592,11 @@ impl Manager {
     // a handover there is none, and the pairing has expired.
     fn settle(
         &mut self,
-        entry: Entry,
+        pairing: Uuid,
         saved: bool,
         direct: Option<&DirectListener>,
     ) -> Result<Reply, String> {
-        let Some(index) = self.unconfirmed.iter().position(|e| *e == entry) else {
+        let Some(index) = self.unconfirmed.iter().position(|g| g.pairing == pairing) else {
             return if saved {
                 Err(EXPIRED.into())
             } else {
@@ -571,21 +604,33 @@ impl Manager {
             };
         };
         if !saved {
-            revoke(std::slice::from_ref(&entry), direct)?;
+            revoke(&[self.unconfirmed[index].device.as_str()], direct)?;
         }
         self.unconfirmed.remove(index);
         Ok(Reply::Done)
     }
+
+    // Remove every unconfirmed grant, whatever edit it got.
+    fn revoke_unconfirmed(&mut self, direct: Option<&DirectListener>) -> Result<(), String> {
+        let devices: Vec<&str> = self.unconfirmed.iter().map(|g| g.device.as_str()).collect();
+        revoke(&devices, direct)?;
+        self.unconfirmed.clear();
+        Ok(())
+    }
 }
 
-// Remove exactly these grants. Never remove a later edit.
-fn revoke(grants: &[Entry], direct: Option<&DirectListener>) -> Result<(), String> {
-    if grants.is_empty() {
+// Remove the grants of these devices.
+fn revoke(devices: &[&str], direct: Option<&DirectListener>) -> Result<(), String> {
+    if devices.is_empty() {
         return Ok(());
     }
     let mut all = entries(direct)?;
     let count = all.len();
-    all.retain(|entry| !grants.contains(entry));
+    all.retain(|entry| {
+        fingerprint(entry)
+            .ok()
+            .is_none_or(|id| !devices.contains(&id.as_str()))
+    });
     if all.len() == count {
         return Ok(());
     }
@@ -721,13 +766,15 @@ async fn pair_device<S: AsyncRead + AsyncWrite + Unpin>(
         _=closed.changed()=>return Err(EXPIRED.into()),
         result=establish=>result?,
     };
-    // The commit point is after both owners accepted. Roll back exactly this
-    // grant if the other engine fails to save.
+    // The commit point is after both owners accepted. Roll back this grant
+    // if the other engine fails to save.
+    let pairing = Uuid::new_v4();
     dispatch(
         tx,
         Change::Pair {
             generation,
-            entry: entry.clone(),
+            pairing,
+            entry,
         },
     )
     .await?;
@@ -737,7 +784,7 @@ async fn pair_device<S: AsyncRead + AsyncWrite + Unpin>(
         result=timeout(Duration::from_secs(5),connection.saved())=>result.unwrap_or_else(|_|Err(EXPIRED.into())),
     };
     let saved = result.is_ok();
-    dispatch(tx, Change::Settle { entry, saved }).await?;
+    dispatch(tx, Change::Settle { pairing, saved }).await?;
     result
 }
 pub(crate) async fn serve<S: AsyncRead + AsyncWrite + Unpin>(

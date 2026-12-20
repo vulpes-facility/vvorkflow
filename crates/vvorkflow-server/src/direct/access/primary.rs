@@ -137,7 +137,7 @@ impl Manager {
         claim: Handover,
         direct: &mut Option<DirectListener>,
     ) -> Result<Reply, String> {
-        let profile = self.profile.as_ref().ok_or(SECONDARY)?;
+        let profile = self.profile.clone().ok_or(SECONDARY)?;
         if !profile.active()
             || claim.profile != profile.key
             || !(claim.first..=claim.protocol).contains(&vvorkflow_protocol::PROTOCOL_VERSION)
@@ -149,8 +149,7 @@ impl Manager {
         }
         // Remove the unconfirmed grants while this engine holds the lock, so
         // the next owner never loads them.
-        revoke(&self.unconfirmed, direct.as_ref())?;
-        self.unconfirmed.clear();
+        self.revoke_unconfirmed(direct.as_ref())?;
         let listening = direct.is_some();
         if let Some(current) = direct.as_ref() {
             let path = self.file.clone().ok_or(SECONDARY)?;
@@ -252,13 +251,19 @@ mod tests {
         }
     }
 
-    async fn pair(manager: &mut Manager, direct: &mut Option<DirectListener>, entry: &Entry) {
-        let generation = manager.generation;
+    async fn pair(
+        manager: &mut Manager,
+        direct: &mut Option<DirectListener>,
+        entry: &Entry,
+    ) -> Uuid {
+        let (generation, pairing) = (manager.generation, Uuid::new_v4());
         let pair = Change::Pair {
             generation,
+            pairing,
             entry: entry.clone(),
         };
         assert!(manager.change(pair, direct).await.is_ok());
+        pairing
     }
 
     async fn hand_over(manager: &mut Manager, direct: &mut Option<DirectListener>) {
@@ -276,12 +281,11 @@ mod tests {
     async fn settle(
         manager: &mut Manager,
         direct: &mut Option<DirectListener>,
-        entry: &Entry,
+        pairing: Uuid,
         saved: bool,
     ) -> Result<Reply, String> {
-        let entry = entry.clone();
         manager
-            .change(Change::Settle { entry, saved }, direct)
+            .change(Change::Settle { pairing, saved }, direct)
             .await
     }
 
@@ -290,16 +294,16 @@ mod tests {
         let folder = tempfile::tempdir().unwrap();
         let (mut manager, mut direct, trust) = primary(folder.path()).await;
         let entry = peer("127.0.0.2:7879");
-        pair(&mut manager, &mut direct, &entry).await;
+        let pairing = pair(&mut manager, &mut direct, &entry).await;
         assert!(granted(&trust).contains(&entry));
         // The other engine has not confirmed its save yet.
         hand_over(&mut manager, &mut direct).await;
         assert!(!granted(&trust).contains(&entry));
         // The secondary never writes the file, and never reports a success.
         let written = std::fs::read(&trust).unwrap();
-        let failed = settle(&mut manager, &mut direct, &entry, false).await;
+        let failed = settle(&mut manager, &mut direct, pairing, false).await;
         assert!(matches!(failed, Ok(Reply::Done)));
-        let saved = settle(&mut manager, &mut direct, &entry, true).await;
+        let saved = settle(&mut manager, &mut direct, pairing, true).await;
         assert_eq!(saved.err().as_deref(), Some(EXPIRED));
         assert_eq!(std::fs::read(&trust).unwrap(), written);
     }
@@ -309,11 +313,11 @@ mod tests {
         let folder = tempfile::tempdir().unwrap();
         let (mut manager, mut direct, trust) = primary(folder.path()).await;
         let (kept, failed) = (peer("127.0.0.2:7879"), peer("127.0.0.3:7879"));
-        pair(&mut manager, &mut direct, &kept).await;
-        pair(&mut manager, &mut direct, &failed).await;
-        let done = settle(&mut manager, &mut direct, &kept, true).await;
+        let first = pair(&mut manager, &mut direct, &kept).await;
+        let second = pair(&mut manager, &mut direct, &failed).await;
+        let done = settle(&mut manager, &mut direct, first, true).await;
         assert!(matches!(done, Ok(Reply::Done)));
-        let undone = settle(&mut manager, &mut direct, &failed, false).await;
+        let undone = settle(&mut manager, &mut direct, second, false).await;
         assert!(matches!(undone, Ok(Reply::Done)));
         assert!(granted(&trust) == [kept.clone()]);
         hand_over(&mut manager, &mut direct).await;
@@ -339,11 +343,11 @@ mod tests {
         let folder = tempfile::tempdir().unwrap();
         let (mut manager, mut direct, trust) = primary(folder.path()).await;
         let (failed, handed) = (peer("127.0.0.2:7879"), peer("127.0.0.3:7879"));
-        pair(&mut manager, &mut direct, &failed).await;
+        let pairing = pair(&mut manager, &mut direct, &failed).await;
         pair(&mut manager, &mut direct, &handed).await;
         settings(&mut manager, &mut direct, edit(&failed)).await;
         settings(&mut manager, &mut direct, edit(&handed)).await;
-        let undone = settle(&mut manager, &mut direct, &failed, false).await;
+        let undone = settle(&mut manager, &mut direct, pairing, false).await;
         assert!(matches!(undone, Ok(Reply::Done)));
         assert_eq!(granted(&trust).len(), 1);
         hand_over(&mut manager, &mut direct).await;
@@ -357,15 +361,15 @@ mod tests {
         let folder = tempfile::tempdir().unwrap();
         let (mut manager, mut direct, trust) = primary(folder.path()).await;
         let entry = peer("127.0.0.2:7879");
-        pair(&mut manager, &mut direct, &entry).await;
+        let earlier = pair(&mut manager, &mut direct, &entry).await;
         let forget = Action::Forget {
             id: fingerprint(&entry).unwrap(),
         };
         settings(&mut manager, &mut direct, forget).await;
-        pair(&mut manager, &mut direct, &entry).await;
-        let done = settle(&mut manager, &mut direct, &entry, true).await;
+        let later = pair(&mut manager, &mut direct, &entry).await;
+        let done = settle(&mut manager, &mut direct, later, true).await;
         assert!(matches!(done, Ok(Reply::Done)));
-        let stale = settle(&mut manager, &mut direct, &entry, false).await;
+        let stale = settle(&mut manager, &mut direct, earlier, false).await;
         assert!(stale.is_ok());
         assert!(granted(&trust) == [entry]);
     }
