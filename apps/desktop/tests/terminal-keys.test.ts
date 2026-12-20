@@ -122,12 +122,19 @@ describe('terminalKeyTarget', () => {
       )
     }
     const alt = key('v', { ctrlKey: true, altKey: true })
-    expect(controlLetter({ ...alt, code: 'KeyV' })).toBe('\x1b\x16')
+    expect(controlLetter({ ...alt, code: 'KeyV' }, 'windows')).toBe('\x1b\x16')
     expect(
-      controlLetter({ ...alt, code: 'KeyV', getModifierState: () => true }),
+      controlLetter(
+        { ...alt, code: 'KeyV', getModifierState: () => true },
+        'windows',
+      ),
     ).toBeUndefined()
-    expect(controlLetter({ ...alt, code: 'KeyQ', key: '@' })).toBeUndefined()
-    expect(controlLetter({ ...alt, code: 'KeyQ', key: 'Dead' })).toBeUndefined()
+    expect(
+      controlLetter({ ...alt, code: 'KeyQ', key: '@' }, 'windows'),
+    ).toBeUndefined()
+    expect(
+      controlLetter({ ...alt, code: 'KeyQ', key: 'Dead' }, 'windows'),
+    ).toBeUndefined()
   })
 
   it('gives the shortcut of the Explorer to the workbench, which is the way out of a terminal', () => {

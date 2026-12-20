@@ -41,6 +41,7 @@ fn route(mail: &Mail, peer: Uuid) -> Link<'_> {
             owner: None,
             acks: true,
             tx,
+            replaced: VecDeque::new(),
             runs: HashMap::from([(
                 peer,
                 Run {
@@ -336,6 +337,145 @@ async fn large_room_rosters_arrive_as_one_update() {
             assert!(rooms.iter().all(|room| room.members.len() == 20));
         } => {}
     }
+}
+
+type Accepted<'a> = Result<(Link<'a>, wire::Channel<tokio::io::DuplexStream>), ()>;
+
+// Play the remote engine of a paired device: authenticate and greet.
+async fn try_accept_engine(
+    mail: &Mail,
+    engine: Uuid,
+    saved: SocketAddr,
+) -> (Accepted<'_>, wire::Channel<tokio::io::DuplexStream>) {
+    let (left, right) = tokio::io::duplex(65536);
+    let client = WebSocketStream::from_raw_socket(left, Role::Client, None).await;
+    let server = WebSocketStream::from_raw_socket(right, Role::Server, None).await;
+    let remote = async {
+        let mut channel = wire::Channel::open(client, &[1; 32], true).await.unwrap();
+        let hello = Packet::Hello {
+            engine,
+            platform: "macos".into(),
+            machine: None,
+            acks: true,
+        };
+        channel.send(&hello).await.unwrap();
+        assert!(matches!(
+            channel.read().await.unwrap(),
+            Packet::Hello { .. }
+        ));
+        channel
+    };
+    tokio::join!(
+        Link::open(mail, server, &[1; 32], None, Some(saved)),
+        remote
+    )
+}
+
+async fn accept_engine(
+    mail: &Mail,
+    engine: Uuid,
+    saved: SocketAddr,
+) -> (
+    Link<'_>,
+    wire::Channel<tokio::io::DuplexStream>,
+    wire::Channel<tokio::io::DuplexStream>,
+) {
+    let (local, remote) = try_accept_engine(mail, engine, saved).await;
+    let (link, channel) = local.unwrap();
+    (link, channel, remote)
+}
+
+#[tokio::test]
+async fn a_restarted_engine_replaces_the_runs_of_its_previous_instance() {
+    let mail = Mail::default();
+    let (_, access, _) = mail.join("local".into(), Agent::Claude);
+    let saved = "192.0.2.7:7879".parse().unwrap();
+    // A resumed agent keeps its public address with a new run.
+    let agent = Uuid::new_v4();
+    let roster = |run| {
+        HashMap::from([(
+            run,
+            Run {
+                address: Some(agent),
+                rooms: rooms::Rooms::new(),
+                agent: Agent::Claude,
+                workspace: "remote".into(),
+            },
+        )])
+    };
+    // The previous instance never closes its socket: a half-open link.
+    let (link, channel, mut previous) = accept_engine(&mail, Uuid::new_v4(), saved).await;
+    let (ready, mut arrived) = watch::channel(false);
+    let stale = link.exchange(channel, Some(&ready));
+    tokio::pin!(stale);
+    tokio::select! {
+        result = &mut stale => panic!("{result:?}"),
+        () = async {
+            previous.send_roster(roster(Uuid::new_v4())).await.unwrap();
+            arrived.changed().await.unwrap();
+        } => {}
+    }
+    let run = Uuid::new_v4();
+    let (link, channel, mut restarted) = accept_engine(&mail, Uuid::new_v4(), saved).await;
+    let (ready, mut arrived) = watch::channel(false);
+    let live = link.exchange(channel, Some(&ready));
+    tokio::pin!(live);
+    tokio::select! {
+        result = &mut live => panic!("{result:?}"),
+        () = async {
+            restarted.send_roster(roster(run)).await.unwrap();
+            arrived.changed().await.unwrap();
+        } => {}
+    }
+    let send = mail.call(
+        access,
+        Command::Send {
+            target: Target::Agent(agent.to_string()),
+            key: "after restart".into(),
+            body: "hello".into(),
+        },
+    );
+    let _receipt = match send {
+        Ok(Answer::Forward(receipt)) => receipt,
+        other => panic!("{:?}", other.err()),
+    };
+    tokio::select! {
+        result = &mut live => panic!("{result:?}"),
+        to = async {
+            loop {
+                if let Packet::Deliver { to, .. } = restarted.read().await.unwrap() {
+                    break to;
+                }
+            }
+        } => assert_eq!(to, run),
+    }
+    // The replaced route took its sender with it, so its link ends too.
+    assert!(stale.await.is_err());
+    assert_eq!(mail.peers.visible_runs().len(), 1);
+}
+
+// An engine outside app management can run next to the desktop engine with
+// the same device identity. The newest one keeps the address, and the
+// other one cannot take it back while that route lives.
+#[tokio::test]
+async fn a_replaced_instance_cannot_take_the_address_back_while_its_replacement_lives() {
+    let mail = Mail::default();
+    let saved = "192.0.2.7:7879".parse().unwrap();
+    let (first, second) = (Uuid::new_v4(), Uuid::new_v4());
+    let _previous = accept_engine(&mail, first, saved).await;
+    let newer = accept_engine(&mail, second, saved).await;
+    for _ in 0..2 {
+        assert!(try_accept_engine(&mail, first, saved).await.0.is_err());
+    }
+    // The same instance can still replace a half-open socket of its own.
+    let newer_again = accept_engine(&mail, second, saved).await;
+    drop(newer);
+    assert!(try_accept_engine(&mail, first, saved).await.0.is_err());
+    // A failed handover: the replacement ends, and the previous engine takes
+    // the address back.
+    drop(newer_again);
+    assert!(mail.peers.routes().is_empty());
+    assert!(try_accept_engine(&mail, first, saved).await.0.is_ok());
 }
 
 #[tokio::test]

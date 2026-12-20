@@ -67,11 +67,13 @@ export type Bindings = Record<string, string>
 export const shortcutOf = (id: string, changes?: Bindings) =>
   changes?.[id] ?? bindings[id]?.key
 
-type KeyPress = Pick<
+export type KeyPress = Pick<
   KeyboardEvent,
-  'metaKey' | 'ctrlKey' | 'altKey' | 'shiftKey' | 'key' | 'code'
+  'metaKey' | 'ctrlKey' | 'altKey' | 'shiftKey' | 'key'
 > &
-  Partial<Pick<KeyboardEvent, 'getModifierState'>>
+  Partial<
+    Pick<KeyboardEvent, 'code' | 'isComposing' | 'keyCode' | 'getModifierState'>
+  >
 
 /**
  * AltGr makes text, never a shortcut. On Windows it comes as Ctrl+Alt, so a
@@ -80,11 +82,51 @@ type KeyPress = Pick<
 export const isAltGraph = (event: KeyPress) =>
   event.getModifierState?.('AltGraph') === true
 
+/** The character of each writing key of a US layout, by its `code`. */
+const usCharacters: Record<string, string> = {
+  ...Object.fromEntries(
+    [...'abcdefghijklmnopqrstuvwxyz'].map((c) => ['Key' + c.toUpperCase(), c]),
+  ),
+  ...Object.fromEntries([...'0123456789'].map((c) => ['Digit' + c, c])),
+  Backquote: '`',
+  Minus: '-',
+  Equal: '=',
+  BracketLeft: '[',
+  BracketRight: ']',
+  Backslash: '\\',
+  Semicolon: ';',
+  Quote: "'",
+  Comma: ',',
+  Period: '.',
+  Slash: '/',
+}
+
+/**
+ * The key of a keydown for a shortcut, by the keyboard rule
+ * (docs/architecture/workbench.md, "Keyboard"): the character that the
+ * layout prints, and the US character of the position only as a fallback.
+ * No key for a key of an IME composition or for the text of AltGr.
+ */
+export function shortcutKey(
+  event: KeyPress,
+  platform: Platform,
+): string | undefined {
+  if (event.isComposing || event.keyCode === 229 || isAltGraph(event)) return
+  // Windows can give AltGr as Ctrl+Alt: there the character decides.
+  const altGraph = platform === 'windows' && event.ctrlKey && event.altKey
+  const code = event.code ?? ''
+  if (!altGraph && /^Digit[0-9]$/.test(code)) return code.slice(5)
+  if (/^[\x20-\x7e]$/.test(event.key)) return event.key.toLowerCase()
+  const position = usCharacters[code]
+  if (position) return altGraph ? undefined : position
+  return event.key
+}
+
 export function chord(event: KeyPress, platform: Platform) {
-  const key = /^Key[A-Z]$/.test(event.code) ? event.code.slice(3) : event.key
+  const key = shortcutKey(event, platform)
   if (
-    isAltGraph(event) ||
-    !/^[a-z0-9,]$/i.test(key) ||
+    !key ||
+    !/^[a-z0-9,]$/.test(key) ||
     (!event.ctrlKey && !event.metaKey) ||
     (event.metaKey && platform !== 'macos')
   )
@@ -94,7 +136,7 @@ export function chord(event: KeyPress, platform: Platform) {
     event.ctrlKey && (platform === 'macos' ? 'ctrl' : 'mod'),
     event.altKey && 'alt',
     event.shiftKey && 'shift',
-    key.toLowerCase(),
+    key,
   ]
     .filter(Boolean)
     .join('+')

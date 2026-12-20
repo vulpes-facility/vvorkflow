@@ -147,7 +147,7 @@ function HotkeyRow({
                 ['Control', 'Alt', 'Meta', 'Shift'].includes(event.key)
               )
                 return
-              const next = chord(event, platform)
+              const next = chord(event.nativeEvent, platform)
               if (!next) {
                 report(
                   platform === 'macos'

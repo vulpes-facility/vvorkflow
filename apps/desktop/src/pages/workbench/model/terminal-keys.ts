@@ -1,12 +1,5 @@
 import type { Platform } from '@/shared/lib'
-
-type KeyPress = Pick<
-  KeyboardEvent,
-  'key' | 'ctrlKey' | 'metaKey' | 'shiftKey' | 'altKey'
-> &
-  Partial<
-    Pick<KeyboardEvent, 'code' | 'isComposing' | 'keyCode' | 'getModifierState'>
-  >
+import { shortcutKey, type KeyPress } from './shortcuts'
 
 /**
  * The window sees keydown before xterm. Only a matching workbench command
@@ -15,7 +8,8 @@ type KeyPress = Pick<
 export function terminalKeyTarget(event: KeyPress, platform: Platform) {
   if (event.isComposing || event.keyCode === 229) return 'ime'
   const { ctrlKey, shiftKey, metaKey, altKey } = event
-  const key = event.key.toLowerCase()
+  // The text of AltGr has no key here, so it reaches the program as text.
+  const key = shortcutKey(event, platform)?.toLowerCase() ?? ''
   if (platform === 'macos') {
     if (!metaKey) return 'terminal'
     if (!ctrlKey && !altKey) {
@@ -49,17 +43,18 @@ export function terminalKeyTarget(event: KeyPress, platform: Platform) {
 }
 
 /** xterm leaves Ctrl+Shift letters to the host and treats Ctrl+Alt on
- * Windows as AltGr. Keep layout characters and dead keys in the browser. */
-export function controlLetter(event: KeyPress) {
+ * Windows as AltGr. The keyboard rule keeps the text of AltGr and dead keys
+ * in the browser, and gives the letter that the layout prints. */
+export function controlLetter(event: KeyPress, platform: Platform) {
+  const key = shortcutKey(event, platform)
   if (
     !event.ctrlKey ||
     event.metaKey ||
     event.altKey === event.shiftKey ||
-    event.getModifierState?.('AltGraph') ||
-    !/^[a-z]$/i.test(event.key) ||
-    (event.altKey && event.code !== 'Key' + event.key.toUpperCase())
+    !key ||
+    !/^[a-z]$/.test(key)
   )
     return
-  const code = event.key.toUpperCase().charCodeAt(0) - 64
+  const code = key.charCodeAt(0) - 96
   return (event.altKey ? '\x1b' : '') + String.fromCharCode(code)
 }
