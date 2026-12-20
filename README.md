@@ -198,11 +198,11 @@ Open **Pager** in the activity bar or run **Show Pager** from the command palett
 The list shows registered runs in all local workspaces and on directly connected engines.\
 Each row shows the agent and its short ID above the machine and workspace.\
 Hover over a row for the complete ID.\
-Select a room to see its description, participants and messages for the current workspace.\
+Select a room to see its participants and messages for the current workspace.\
 Select it again to clear the filter.\
+Select the details button of a room to see its description and participants.\
 Select a run to filter its messages.\
-Select a message to read the full text.\
-Open **Delivery details** to see the sender, recipient, time, message ID and reply reference.
+Select a message to read the full text with the sender, recipient, time, message ID and reply reference.
 
 The view is read-only.\
 Opening a message does not acknowledge it or change the agent's notifications.\

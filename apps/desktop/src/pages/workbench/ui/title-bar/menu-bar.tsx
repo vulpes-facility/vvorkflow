@@ -2,6 +2,7 @@ import { useEffect, useRef } from 'react'
 import type { Menu } from '@/shared/api'
 import { formatShortcut, type Platform } from '@/shared/lib'
 import {
+  focusOrigin,
   Menubar,
   MenubarContent,
   MenubarItem,
@@ -29,7 +30,7 @@ export function MenuBar({ menus, platform, onCommand }: MenuBarProps) {
   const before = useRef<Element | null>(null)
   const escape = useRef(false)
   const remember = () => {
-    const active = document.activeElement
+    const active = focusOrigin()
     // The popup is in a portal outside the menu bar.
     if (
       !root.current?.contains(active) &&

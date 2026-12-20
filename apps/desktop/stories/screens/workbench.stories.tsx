@@ -703,6 +703,12 @@ export const PagerLight: Story = {
   ...Pager,
   globals: { colorScheme: 'light' },
 }
+/** The screen test opens the details of a room. */
+export const PagerRoom: Story = { ...Pager }
+/** The screen test opens a message. */
+export const PagerMessage: Story = { ...PagerLight }
+/** The screen test opens the details of a room at 320 by 640 CSS pixels. */
+export const PagerReflow320: Story = { ...Pager }
 /** The Pager before the engine answers the first snapshot. */
 export const PagerLoading: Story = {
   ...Pager,

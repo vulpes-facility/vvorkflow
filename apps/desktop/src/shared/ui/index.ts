@@ -33,6 +33,7 @@ export { Input } from './input'
 export { Kbd, KbdGroup } from './kbd'
 export { LogoMark } from './logo'
 export {
+  focusOrigin,
   Popover,
   PopoverContent,
   PopoverDescription,
