@@ -300,6 +300,25 @@ mod tests {
         assert!(previous.await.unwrap(), "the previous owner drains");
     }
 
+    // Only the owner answers. An earlier engine that takes the request and
+    // never answers must not use up the deadline of the handover.
+    #[tokio::test]
+    async fn a_stuck_earlier_engine_does_not_delay_the_handover_of_the_owner() {
+        let folder = folder();
+        let mut manager = engine(folder.path());
+        let profile = manager.profile.clone().unwrap();
+        let mut stuck = profile.endpoint.of_version("0.0.2").bind().unwrap();
+        let _stuck = tokio::spawn(async move {
+            let _taken = request(&mut stuck).await;
+            std::future::pending::<()>().await;
+        });
+        let previous = owner(&manager, "0.0.1");
+        let mut direct = None;
+        assert_eq!(manager.start_primary(&mut direct).await, Ok(()));
+        assert!(manager.primary.is_some(), "{:?}", manager.problem);
+        assert!(previous.await.unwrap());
+    }
+
     fn granted(trust: &Path) -> Vec<Entry> {
         serde_json::from_slice(&std::fs::read(trust).unwrap()).unwrap()
     }
