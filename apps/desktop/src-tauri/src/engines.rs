@@ -710,6 +710,124 @@ mod tests {
         assert!(engines.remove(&engine.id).is_err());
     }
 
+    /// A credential store that blocks each operation that `slow` names,
+    /// such as a Keychain that waits for the user, until the test releases
+    /// it.
+    #[derive(Clone)]
+    struct SlowSecrets {
+        store: MemorySecrets,
+        slow: Arc<Mutex<Option<(&'static str, String)>>>,
+        started: Arc<Mutex<std::sync::mpsc::Sender<()>>>,
+        release: Arc<Mutex<std::sync::mpsc::Receiver<()>>>,
+    }
+
+    impl SlowSecrets {
+        fn new() -> (
+            Self,
+            std::sync::mpsc::Receiver<()>,
+            std::sync::mpsc::Sender<()>,
+        ) {
+            let (started, waiting) = std::sync::mpsc::channel();
+            let (release, released) = std::sync::mpsc::channel();
+            let secrets = SlowSecrets {
+                store: MemorySecrets::default(),
+                slow: Arc::default(),
+                started: Arc::new(Mutex::new(started)),
+                release: Arc::new(Mutex::new(released)),
+            };
+            (secrets, waiting, release)
+        }
+
+        // The id "*" names each id.
+        fn wait(&self, operation: &'static str, id: &str) {
+            let slow = self.slow.lock().unwrap().clone();
+            if slow.is_some_and(|(op, slow)| op == operation && (slow == "*" || slow == id)) {
+                let _ = self.started.lock().unwrap().send(());
+                let _ = self.release.lock().unwrap().recv();
+            }
+        }
+    }
+
+    impl Secrets for SlowSecrets {
+        fn set(&self, id: &str, token: &str) -> Result<(), String> {
+            self.wait("set", id);
+            self.store.set(id, token)
+        }
+
+        fn get(&self, id: &str, prompt: Prompt) -> Result<String, String> {
+            self.wait("get", id);
+            self.store.get(id, prompt)
+        }
+
+        fn delete(&self, id: &str) -> Result<(), String> {
+            self.wait("delete", id);
+            self.store.delete(id)
+        }
+    }
+
+    /// Runs `check` on another thread, and fails if it waits. The time limit
+    /// only stops a test that would wait forever.
+    fn goes_on<T: Send + 'static>(check: impl FnOnce() -> T + Send + 'static) -> T {
+        let (done, result) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let _ = done.send(check());
+        });
+        result
+            .recv_timeout(std::time::Duration::from_secs(10))
+            .expect("the list and a saved credential never wait for the credential store")
+    }
+
+    // The connection manager reads the list on the UI thread. A slow read,
+    // write or removal in the credential store MUST NOT hold it.
+    #[test]
+    fn a_slow_credential_store_holds_neither_the_list_nor_a_saved_credential() {
+        let folder = tempfile::tempdir().unwrap();
+        let (secrets, started, release) = SlowSecrets::new();
+        let file = folder.path().join("engines.json");
+        let engines = Arc::new(Engines::load(file, Box::new(secrets.clone())));
+        let slow = engines.add("Slow", "localhost:7878", TOKEN).unwrap();
+        let saved = engines.add("Saved", "localhost:7879", TOKEN).unwrap();
+        engines.clear_credentials();
+        engines.target(&saved, Prompt::Never).unwrap();
+        let check = |engines: &Arc<Engines>, saved: &super::RemoteEngine| {
+            let (engines, saved) = (Arc::clone(engines), saved.clone());
+            goes_on(move || {
+                assert_eq!(engines.list().engines.len(), 2);
+                assert!(engines.target(&saved, Prompt::Never).is_ok());
+            });
+        };
+
+        *secrets.slow.lock().unwrap() = Some(("get", slow.id.clone()));
+        let mail = {
+            let engines = Arc::clone(&engines);
+            std::thread::spawn(move || engines.mail_targets())
+        };
+        started.recv().unwrap();
+        check(&engines, &saved);
+        release.send(()).unwrap();
+        assert_eq!(mail.join().unwrap().len(), 2);
+
+        *secrets.slow.lock().unwrap() = Some(("set", "*".into()));
+        let added = {
+            let engines = Arc::clone(&engines);
+            std::thread::spawn(move || engines.add("New", "localhost:7880", TOKEN))
+        };
+        started.recv().unwrap();
+        check(&engines, &saved);
+        release.send(()).unwrap();
+        let added = added.join().unwrap().unwrap();
+
+        *secrets.slow.lock().unwrap() = Some(("delete", added.id.clone()));
+        let removed = {
+            let engines = Arc::clone(&engines);
+            std::thread::spawn(move || engines.remove(&added.id))
+        };
+        started.recv().unwrap();
+        check(&engines, &saved);
+        release.send(()).unwrap();
+        removed.join().unwrap().unwrap();
+    }
+
     #[test]
     fn a_wrong_name_address_or_token_is_refused() {
         let folder = tempfile::tempdir().unwrap();
