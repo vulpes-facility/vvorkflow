@@ -82,8 +82,11 @@ const screens = [
   'screens-workbench--agents',
   'screens-workbench--agents-light',
   'screens-workbench--agents-usage',
-  'screens-workbench--mail',
-  'screens-workbench--mail-light',
+  'screens-workbench--pager',
+  'screens-workbench--pager-light',
+  'screens-workbench--pager-room',
+  'screens-workbench--pager-message',
+  'screens-workbench--pager-reflow-320',
   'screens-workbench--source-control',
   'screens-workbench--quick-open',
   'screens-workbench--search',
@@ -189,6 +192,7 @@ const viewports: Record<string, { width: number; height: number }> = {
   'screens-markdownpreview--long-lines-320': { width: 320, height: 640 },
   'screens-mediaviewer--reflow-320': { width: 320, height: 480 },
   'screens-details--reflow-320': { width: 320, height: 640 },
+  'screens-workbench--pager-reflow-320': { width: 320, height: 640 },
 }
 
 for (const id of screens) {
@@ -424,9 +428,26 @@ for (const id of screens) {
         ),
       )
     }
-    if (id.startsWith('screens-workbench--mail')) {
+    if (id.startsWith('screens-workbench--pager')) {
       await page.getByRole('tab', { name: 'Pager' }).click()
       await page.getByRole('button', { name: /All 18 checks/ }).waitFor()
+      if (id.endsWith('-room') || id.endsWith('-reflow-320')) {
+        await page.getByRole('button', { name: 'win-tests details' }).click()
+        await page.getByRole('dialog', { name: 'win-tests' }).waitFor()
+      }
+      if (id.endsWith('-message')) {
+        await page.getByRole('button', { name: /All 18 checks/ }).click()
+        await page
+          .getByRole('dialog', { name: /Antigravity to Codex/ })
+          .waitFor()
+      }
+      await page.mouse.move(0, 0)
+      await expect(page.locator('[data-slot="tooltip-content"]')).toHaveCount(0)
+      await page.evaluate(() =>
+        Promise.allSettled(
+          document.getAnimations().map((animation) => animation.finished),
+        ),
+      )
     }
     if (id.startsWith('screens-workbench--agents')) {
       await page.getByRole('tab', { name: 'Agents' }).click()

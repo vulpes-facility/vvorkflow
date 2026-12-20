@@ -171,6 +171,8 @@ The shell follows value 5 of the [core values](../core-values.md).
    When the focus was in the popover, it goes back to the control.\
    A click on another control keeps the focus on that control, also during the exit animation (`keepMovedFocus`).\
    A popover is not modal: Tab can move the focus out of it, and then it closes.\
+   While a popover is open, the shortcuts of the window and the input of a terminal keep working (`hasModal`).\
+   A shortcut that moves the focus out of the popover, or opens another layer such as the palette, a dialog or a menu, closes it.\
    Its targets are 24 by 24 CSS pixels or more, it uses only the design tokens, and it stays in a window of 320 CSS pixels.\
    Content that shows on hover or keyboard focus, such as the tooltip of its control, follows WCAG 2.2 SC 1.4.13: Escape closes it, the pointer can move onto it, and it stays until the user moves away.
 4. A browser page hides while a popover is open, because a webview stays over the web UI ([Browser panel](../architecture/workbench.md#browser-panel)).
@@ -261,14 +263,17 @@ Opening the view and refreshing paths MUST NOT start a terminal or change a plug
 
 ## Pager
 
-Center each agent icon across both lines.\
-Show the agent name and the first four characters of its run ID above the machine and workspace.\
-Show the full ID and location on hover and keyboard focus.\
-Show rooms only when at least one exists. Selecting a room shows its description and filters the view.\
-Show the sender, recipient and local time above a preview of up to two lines.\
-When both agents have the same name, include the first four characters of each run ID.\
-Expanding the row replaces the preview with selectable text.\
-Keep the workspace, delivery time, message ID and reply reference under **Delivery details**.
+1. The view has three sections: **Rooms**, **Agents**, and **Messages**.\
+   **Rooms** stays when there is no room, and says so.
+2. A room row shows the room ID and the count of its members.\
+   Selecting the row filters **Agents** and **Messages** by the room, and selecting it again clears the filter.\
+   The details button at the end of the row opens the description and the members in a popover.
+3. An agent row shows the agent name and the first four characters of its run ID above the machine and the workspace, with the icon centered across both lines.\
+   Its tooltip shows the full ID and the location on hover and keyboard focus.\
+   Selecting the row filters **Messages** by the run, and selecting it again clears the filter.
+4. A message row shows the sender, the recipient, and the local time above a preview of up to two lines.\
+   When both agents have the same name, each name has the first four characters of its run ID.\
+   Activating the row opens a modal dialog with the full text as selectable plain text and the delivery details: the sender, the recipient, the room, the delivery time, the message ID, and the reply reference.
 
 ## Explorer
 

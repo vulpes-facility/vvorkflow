@@ -1,17 +1,18 @@
-import { useEffect, useState } from 'react'
-import { Collapsible } from '@base-ui/react/collapsible'
-import {
-  ArrowRight,
-  Bot,
-  ChevronRight,
-  Globe,
-  Hash,
-  Inbox,
-  X,
-} from 'lucide-react'
+import { useEffect, useState, type ReactNode } from 'react'
+import { ArrowRight, Bot, Globe, Hash, Inbox, Info, X } from 'lucide-react'
 import {
   Button,
+  Dialog,
+  DialogContent,
+  DialogTitle,
+  DialogTrigger,
   IconButton,
+  Popover,
+  PopoverContent,
+  PopoverDescription,
+  PopoverHeader,
+  PopoverTitle,
+  PopoverTrigger,
   Tooltip,
   TooltipContent,
   TooltipTrigger,
@@ -34,6 +35,10 @@ const clock = new Intl.DateTimeFormat(undefined, {
   minute: '2-digit',
 })
 
+/** A row of a list of the view: a button of at least 24 px, with the focus ring inside. */
+const row =
+  'hover:bg-hover focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring aria-pressed:bg-accent aria-pressed:font-medium aria-pressed:text-accent-foreground'
+
 function location(run: MailRun, current: string, workspace: string) {
   const remote = run.remote
   const machine = remote
@@ -53,6 +58,12 @@ function identity(run: MailRun) {
   return [names[run.agent], run.id.slice(0, 8)].join(' ')
 }
 
+/**
+ * The Pager: the rooms, the registered agents and the messages of the
+ * workspace, read only (docs/architecture/workbench.md, "Pager view"). A row
+ * selects or filters; its details open in a popover or a modal, and no row
+ * expands in place (docs/conventions/design.md, "Side bar views").
+ */
 export function MailView({
   source,
   engineName,
@@ -117,128 +128,86 @@ export function MailView({
   if (!snapshot)
     return (
       <p role="status" className="px-3 py-2 text-ui text-muted-foreground">
-        Loading mail…
+        Loading Pager…
       </p>
     )
   const placeOf = (run: MailRun) =>
     location(run, snapshot.machine || engineName, workspace)
   const rooms = snapshot.rooms ?? []
   const room = rooms.find((item) => item.id === roomId)
-  const runs = room
-    ? snapshot.runs.filter((run) => room.members.includes(run.id))
-    : snapshot.runs
+  const membersOf = (members: string[]) =>
+    snapshot.runs.filter((run) => members.includes(run.id))
+  const runs = room ? membersOf(room.members) : snapshot.runs
   const messages = snapshot.messages.filter(
     ({ from, to, room: id }) =>
       (!room || room.id === id) &&
       (!filter || from.id === filter.id || to.id === filter.id),
   )
-  const roster = (
-    <section aria-label="Registered agents" className="pb-2">
-      <h3 className="flex min-h-8 items-center justify-between gap-2 px-3 font-medium">
-        {room ? 'Members' : 'Agents'}{' '}
-        <span className="text-xs text-muted-foreground">{runs.length}</span>
-      </h3>
-      {runs.length === 0 && (
-        <p className="px-3 text-muted-foreground">No agents registered</p>
-      )}
-      {runs.map((run) => {
-        const active = filter?.id === run.id
-        const Icon = run.remote ? Globe : Bot
-        const place = placeOf(run)
-        return (
-          <Tooltip key={run.id}>
-            <TooltipTrigger
-              render={<button type="button" />}
-              aria-pressed={active}
-              onClick={() => select(active ? undefined : run)}
-              className="grid w-full grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-x-2 px-3 py-1 text-left hover:bg-accent focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring aria-pressed:bg-accent aria-pressed:font-medium aria-pressed:text-accent-foreground"
-            >
-              <Icon
-                aria-hidden
-                className="row-span-2 size-icon text-muted-foreground"
-              />
-              <span className="truncate">{names[run.agent]}</span>
-              <span className="font-mono text-xs text-muted-foreground">
-                {run.id.slice(0, 4)}
-              </span>
-              <span className="col-span-2 truncate text-xs text-muted-foreground">
-                {place}
-              </span>
-            </TooltipTrigger>
-            <TooltipContent
-              role="tooltip"
-              side="right"
-              className="grid gap-1 wrap-anywhere"
-            >
-              <span className="font-mono">{run.id}</span>
-              <span>{place}</span>
-            </TooltipContent>
-          </Tooltip>
-        )
-      })}
-    </section>
-  )
   return (
     <div className="min-w-0 text-ui">
-      <section aria-label="Rooms" className="border-b border-hairline pb-2">
-        <h3 className="flex min-h-8 items-center justify-between gap-2 px-3 font-medium">
-          Rooms{' '}
-          <span className="text-xs text-muted-foreground">{rooms.length}</span>
-        </h3>
-        {rooms.length === 0 && (
+      <Section label="Rooms" title="Rooms" count={rooms.length}>
+        {rooms.length ? (
+          <ul>
+            {rooms.map(({ id, description, members }) => (
+              <RoomRow
+                key={id}
+                id={id}
+                description={description}
+                members={membersOf(members)}
+                selected={room?.id === id}
+                placeOf={placeOf}
+                onSelect={() => {
+                  chooseRoom(room?.id === id ? undefined : id)
+                  select(undefined)
+                }}
+              />
+            ))}
+          </ul>
+        ) : (
           <p className="px-3 text-muted-foreground">No rooms</p>
         )}
-        {rooms.map(({ id, description, members }) => {
-          const open = room?.id === id
+      </Section>
+      <Section label="Registered agents" title="Agents" count={runs.length}>
+        {runs.length === 0 && (
+          <p className="px-3 text-muted-foreground">No agents registered</p>
+        )}
+        {runs.map((run) => {
+          const active = filter?.id === run.id
+          const Icon = run.remote ? Globe : Bot
+          const place = placeOf(run)
           return (
-            <Collapsible.Root
-              key={id}
-              open={open}
-              onOpenChange={(expanded) => {
-                chooseRoom(expanded ? id : undefined)
-                select(undefined)
-              }}
-            >
-              <Collapsible.Trigger className="group grid w-full grid-cols-[auto_minmax(0,1fr)_auto_auto] items-center gap-x-2 px-3 py-1 text-left hover:bg-hover focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring aria-expanded:bg-accent aria-expanded:text-accent-foreground">
-                <Hash aria-hidden className="size-icon text-muted-foreground" />
-                <span className="min-w-0">
-                  <span className="block truncate group-aria-expanded:font-medium">
-                    {id}
-                  </span>
-                  <span
-                    className={
-                      open
-                        ? 'block text-xs wrap-anywhere whitespace-pre-wrap text-muted-foreground'
-                        : 'block truncate text-xs text-muted-foreground'
-                    }
-                  >
-                    {description || 'No description'}
-                  </span>
-                </span>
-                <span className="text-xs text-muted-foreground">
-                  {members.length}
-                  <span className="sr-only"> members</span>
-                </span>
-                <ChevronRight
+            <Tooltip key={run.id}>
+              <TooltipTrigger
+                render={<button type="button" />}
+                aria-pressed={active}
+                onClick={() => select(active ? undefined : run)}
+                className={`grid w-full grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-x-2 px-3 py-1 text-left ${row}`}
+              >
+                <Icon
                   aria-hidden
-                  className="size-icon-sm text-muted-foreground group-aria-expanded:rotate-90"
+                  className="row-span-2 size-icon text-muted-foreground"
                 />
-              </Collapsible.Trigger>
-              <Collapsible.Panel className="ml-3 border-l border-hairline">
-                {open && roster}
-              </Collapsible.Panel>
-            </Collapsible.Root>
+                <span className="truncate">{names[run.agent]}</span>
+                <span className="font-mono text-xs text-muted-foreground">
+                  {run.id.slice(0, 4)}
+                </span>
+                <span className="col-span-2 truncate text-xs text-muted-foreground">
+                  {place}
+                </span>
+              </TooltipTrigger>
+              <TooltipContent
+                role="tooltip"
+                side="right"
+                className="grid gap-1 wrap-anywhere"
+              >
+                <span className="font-mono">{run.id}</span>
+                <span>{place}</span>
+              </TooltipContent>
+            </Tooltip>
           )
         })}
-      </section>
-      {!room && roster}
-      <section aria-label="Messages" className="border-t border-hairline">
-        <h3 className="flex min-h-8 items-center justify-between gap-2 px-3 font-medium">
-          Messages{' '}
-          <span className="text-xs text-muted-foreground">
-            {messages.length}
-          </span>
-        </h3>
+      </Section>
+      <Section label="Messages" title="Messages" count={messages.length}>
         {filter && (
           <div className="flex items-center justify-between gap-1 px-3 pb-1">
             <span className="truncate text-xs">{identity(filter)}</span>
@@ -265,11 +234,108 @@ export function MailView({
             {filter ? 'No messages for this agent' : 'No messages yet'}
           </div>
         )}
-      </section>
+      </Section>
     </div>
   )
 }
 
+/** A section of the view, with its title and the count of its items. */
+function Section({
+  label,
+  title,
+  count,
+  children,
+}: {
+  label: string
+  title: string
+  count: number
+  children: ReactNode
+}) {
+  return (
+    <section
+      aria-label={label}
+      className="border-b border-hairline pb-2 last:border-b-0"
+    >
+      <h3 className="flex min-h-8 items-center justify-between gap-2 px-3 font-medium">
+        {title} <span className="text-xs text-muted-foreground">{count}</span>
+      </h3>
+      {children}
+    </section>
+  )
+}
+
+/**
+ * A room: the row filters the agents and the messages, and its details
+ * button opens the description and the members in a popover.
+ */
+function RoomRow({
+  id,
+  description,
+  members,
+  selected,
+  placeOf,
+  onSelect,
+}: {
+  id: string
+  description: string
+  members: MailRun[]
+  selected: boolean
+  placeOf: (run: MailRun) => string
+  onSelect: () => void
+}) {
+  return (
+    <li className="flex items-center pr-2">
+      <button
+        type="button"
+        aria-pressed={selected}
+        onClick={onSelect}
+        className={`flex min-h-6 min-w-0 flex-1 items-center gap-2 px-3 py-1 text-left ${row}`}
+      >
+        <Hash
+          aria-hidden
+          className="size-icon shrink-0 text-muted-foreground"
+        />
+        <span className="flex-1 truncate">{id}</span>
+        <span className="text-xs text-muted-foreground">
+          {members.length}
+          <span className="sr-only"> members</span>
+        </span>
+      </button>
+      <Popover>
+        <PopoverTrigger
+          render={<IconButton icon={Info} label={`${id} details`} />}
+        />
+        <PopoverContent align="end">
+          <PopoverHeader>
+            <PopoverTitle>{id}</PopoverTitle>
+            <PopoverDescription className="whitespace-pre-wrap select-text">
+              {description || 'No description'}
+            </PopoverDescription>
+          </PopoverHeader>
+          {members.length ? (
+            <ul aria-label="Members" className="grid gap-1">
+              {members.map((run) => (
+                <li key={run.id}>
+                  <span className="block">{identity(run)}</span>
+                  <span className="text-xs text-muted-foreground">
+                    {placeOf(run)}
+                  </span>
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <p className="text-muted-foreground">No members registered</p>
+          )}
+        </PopoverContent>
+      </Popover>
+    </li>
+  )
+}
+
+/**
+ * A message: the row shows the sender, the recipient, the time and a
+ * preview, and opens the full text and the delivery details in a modal.
+ */
 function MessageRow({
   message,
   placeOf,
@@ -278,78 +344,78 @@ function MessageRow({
   placeOf: (run: MailRun) => string
 }) {
   const { from, to } = message
-  const [expanded, setExpanded] = useState(false)
   const date = new Date(message.timeMs)
   const sameAgent = from.agent === to.agent
+  const sender =
+    names[from.agent] + (sameAgent ? ' ' + from.id.slice(0, 4) : '')
+  const recipient = names[to.agent] + (sameAgent ? ' ' + to.id.slice(0, 4) : '')
   return (
-    <Collapsible.Root
-      render={<li />}
-      open={expanded}
-      onOpenChange={setExpanded}
-      className="data-open:bg-accent"
-    >
-      <Collapsible.Trigger className="grid w-full gap-1 px-3 py-2 text-left hover:bg-hover focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring">
-        <span className="flex items-start justify-between gap-2 text-xs text-muted-foreground">
-          <span className="flex flex-wrap items-center gap-x-1">
-            <span>
-              {names[from.agent]}
-              {sameAgent && ' ' + from.id.slice(0, 4)}
+    <li>
+      <Dialog>
+        <DialogTrigger
+          className={`grid w-full gap-1 px-3 py-2 text-left ${row}`}
+        >
+          <span className="flex items-start justify-between gap-2 text-xs text-muted-foreground">
+            <span className="flex flex-wrap items-center gap-x-1">
+              <span>{sender}</span>
+              <span className="flex items-center gap-1">
+                <ArrowRight aria-hidden className="size-icon-sm" />
+                <span className="sr-only">to</span>
+                {recipient}
+              </span>
             </span>
-            <span className="flex items-center gap-1">
-              <ArrowRight aria-hidden className="size-icon-sm" />
-              <span className="sr-only">to</span>
-              {names[to.agent]}
-              {sameAgent && ' ' + to.id.slice(0, 4)}
-            </span>
+            <time
+              dateTime={date.toISOString()}
+              title={date.toLocaleString()}
+              className="whitespace-nowrap tabular-nums"
+            >
+              {clock.format(date)}
+            </time>
           </span>
-          <time
-            dateTime={date.toISOString()}
-            title={date.toLocaleString()}
-            className="whitespace-nowrap tabular-nums"
-          >
-            {clock.format(date)}
-          </time>
-        </span>
-        {!expanded && (
           <span className="line-clamp-2 wrap-anywhere">{message.body}</span>
-        )}
-      </Collapsible.Trigger>
-      <Collapsible.Panel className="px-3 pb-2 wrap-anywhere select-text">
-        <p className="whitespace-pre-wrap">{message.body}</p>
-        <details className="mt-1 text-xs text-muted-foreground">
-          <summary className="min-h-6 cursor-pointer content-center hover:text-foreground focus-visible:outline-ring">
-            Delivery details
-          </summary>
-          <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-2 pt-2">
-            <dt>From</dt>
-            <dd>
-              <span className="block text-foreground">{identity(from)}</span>
-              {placeOf(from)}
-            </dd>
-            <dt>To</dt>
-            <dd>
-              <span className="block text-foreground">{identity(to)}</span>
-              {placeOf(to)}
-            </dd>
-            {message.room && (
-              <>
-                <dt>{message.broadcast ? 'Broadcast' : 'Room'}</dt>
-                <dd>{message.room}</dd>
-              </>
-            )}
-            <dt>Delivered</dt>
-            <dd>{date.toLocaleString()}</dd>
-            <dt>Message ID</dt>
-            <dd className="font-mono">{message.id}</dd>
-            {message.replyTo && (
-              <>
-                <dt>In reply to</dt>
-                <dd className="font-mono">{message.replyTo}</dd>
-              </>
-            )}
-          </dl>
-        </details>
-      </Collapsible.Panel>
-    </Collapsible.Root>
+        </DialogTrigger>
+        <DialogContent className="sm:max-w-lg">
+          <DialogTitle className="pr-6 wrap-anywhere">
+            {sender} to {recipient}
+          </DialogTitle>
+          <p className="wrap-anywhere whitespace-pre-wrap select-text">
+            {message.body}
+          </p>
+          <section className="grid gap-2">
+            <h3 className="text-xs font-medium text-muted-foreground">
+              Delivery details
+            </h3>
+            <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-2 text-xs text-muted-foreground select-text">
+              <dt>From</dt>
+              <dd>
+                <span className="block text-foreground">{identity(from)}</span>
+                {placeOf(from)}
+              </dd>
+              <dt>To</dt>
+              <dd>
+                <span className="block text-foreground">{identity(to)}</span>
+                {placeOf(to)}
+              </dd>
+              {message.room && (
+                <>
+                  <dt>{message.broadcast ? 'Broadcast' : 'Room'}</dt>
+                  <dd>{message.room}</dd>
+                </>
+              )}
+              <dt>Delivered</dt>
+              <dd>{date.toLocaleString()}</dd>
+              <dt>Message ID</dt>
+              <dd className="font-mono wrap-anywhere">{message.id}</dd>
+              {message.replyTo && (
+                <>
+                  <dt>In reply to</dt>
+                  <dd className="font-mono wrap-anywhere">{message.replyTo}</dd>
+                </>
+              )}
+            </dl>
+          </section>
+        </DialogContent>
+      </Dialog>
+    </li>
   )
 }

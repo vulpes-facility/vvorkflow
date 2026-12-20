@@ -1,0 +1,194 @@
+import { expect, test, type Page } from '@playwright/test'
+import AxeBuilder from '@axe-core/playwright'
+
+// The Pager view: a row selects or filters, and its details open in a
+// popover or a modal without moving the view (docs/conventions/design.md,
+// "Side bar views" and "Pager").
+test.beforeEach(async ({ page }) => {
+  await page.goto(
+    '/iframe.html?id=screens-workbench--pager&viewMode=story&globals=a11y.manual:!true',
+  )
+  await page.getByRole('tab', { name: 'Pager' }).click()
+  await expect(
+    page.getByRole('button', { name: /All 18 checks/ }),
+  ).toBeVisible()
+})
+
+/** The boxes of the headings, the rows and the buttons of the side bar. */
+const layout = (page: Page) =>
+  page.locator('[data-region="side-bar"]').evaluate((bar) =>
+    [...bar.querySelectorAll('h3, li, button')].map((element) => {
+      const { x, y, width, height } = element.getBoundingClientRect()
+      return [x, y, width, height]
+    }),
+  )
+const agents = (page: Page) =>
+  page.getByRole('region', { name: 'Registered agents' }).getByRole('button')
+const messages = (page: Page) =>
+  page.getByRole('region', { name: 'Messages' }).getByRole('listitem')
+
+test('Pager centers local and remote icons in each agent row', async ({
+  page,
+}) => {
+  const list = page.getByRole('region', { name: 'Registered agents' })
+  await expect(agents(page)).toHaveCount(3)
+  const codex = list.getByRole('button', { name: /Codex/ })
+  await expect(codex.getByText('MacBook-Pro / vvorkflow')).toBeVisible()
+  await expect(list.getByText('MacBook-Pro / design')).toBeVisible()
+  await codex.getByText('843d', { exact: true }).hover()
+  await expect(page.getByRole('tooltip')).toContainText(
+    '843de0c5-5138-4785-affd-fcb12ce5b757',
+  )
+  await page.keyboard.press('Escape')
+  for (const row of await agents(page).all()) {
+    const offset = await row.evaluate((button) => {
+      const bounds = button.getBoundingClientRect()
+      const icon = button.querySelector('svg')!.getBoundingClientRect()
+      return (icon.top + icon.bottom - bounds.top - bounds.bottom) / 2
+    })
+    expect(Math.abs(offset)).toBeLessThanOrEqual(1)
+  }
+})
+
+test('Pager filters by run and opens the full delivery in a modal', async ({
+  page,
+}) => {
+  const agent = page
+    .getByRole('region', { name: 'Registered agents' })
+    .getByRole('button', { name: /Antigravity/ })
+  await expect(
+    agent.getByText('Studio-PC / desktop-tests', { exact: true }),
+  ).toBeVisible()
+  await agent.click()
+  await expect(agent).toHaveAttribute('aria-pressed', 'true')
+  await expect(messages(page)).toHaveCount(2)
+  const before = await layout(page)
+  const reply = page.getByRole('button', { name: /All 18 checks/ })
+  await reply.press('Enter')
+  const dialog = page.getByRole('dialog', { name: 'Antigravity to Codex' })
+  await expect(dialog).toContainText(
+    'All 18 checks passed on Windows.\nThe terminal reattached',
+    { useInnerText: true },
+  )
+  await expect(dialog.getByText('In reply to')).toBeVisible()
+  await expect(
+    dialog.getByText('18f94934-7db8-488b-8fd9-db5f63e689e2'),
+  ).toBeVisible()
+  expect(await layout(page)).toEqual(before)
+  await page.keyboard.press('Escape')
+  await expect(dialog).toBeHidden()
+  await expect(reply).toBeFocused()
+  await page.getByRole('button', { name: 'Clear agent filter' }).click()
+  await expect(messages(page)).toHaveCount(3)
+  await expect(
+    (
+      await new AxeBuilder({ page })
+        .include('[data-region="side-bar"]')
+        .analyze()
+    ).violations,
+  ).toEqual([])
+})
+
+test('Pager updates the roster and shows a new message as plain text', async ({
+  page,
+}) => {
+  await expect(messages(page)).toHaveCount(3)
+  await page.evaluate(() => window.dispatchEvent(new Event('sample-mail')))
+  await expect(messages(page)).toHaveCount(4)
+  const delivery = page.getByRole('button', {
+    name: /Codex 843d to Codex ca5a/,
+  })
+  await expect(delivery.getByText('<b>Results</b> are ready.')).toBeVisible()
+  await delivery.press('Space')
+  const dialog = page.getByRole('dialog', { name: 'Codex 843d to Codex ca5a' })
+  await expect(dialog.getByText('<b>Results</b> are ready.')).toBeVisible()
+  await expect(dialog.getByText('Codex ca5acdc2')).toBeVisible()
+  await page.keyboard.press('Escape')
+  await expect(dialog).toBeHidden()
+  await expect(agents(page)).toHaveCount(2)
+  await expect(
+    page.getByRole('button', { name: /All 18 checks/ }),
+  ).toBeVisible()
+})
+
+test('a room row keeps one line, and its details open in a popover without moving the view', async ({
+  page,
+}) => {
+  const rooms = page.getByRole('region', { name: 'Rooms' })
+  await expect(
+    rooms.getByRole('button', { name: 'win-tests 2 members' }),
+  ).toHaveText('win-tests2 members')
+  await expect(rooms.getByText(/Windows installer checks/)).toHaveCount(0)
+  const before = await layout(page)
+  const details = rooms.getByRole('button', { name: 'win-tests details' })
+  await details.press('Enter')
+  const popover = page.getByRole('dialog', { name: 'win-tests' })
+  await expect(popover).toContainText(/before and after the update\./)
+  const members = popover.getByRole('list', { name: 'Members' })
+  await expect(members.getByRole('listitem')).toHaveCount(2)
+  await expect(members.getByText('Studio-PC / desktop-tests')).toBeVisible()
+  await expect(members.getByText('MacBook-Pro / vvorkflow')).toBeVisible()
+  await expect(members.getByText(/Claude Code/)).toHaveCount(0)
+  expect(await layout(page)).toEqual(before)
+  await page.keyboard.press('Escape')
+  await expect(popover).toBeHidden()
+  await expect(details).toBeFocused()
+  // The focus that came back shows the tooltip of the button; Escape closes it.
+  await page.keyboard.press('Escape')
+  await rooms.getByRole('button', { name: 'release details' }).click()
+  await expect(
+    page.getByRole('dialog', { name: 'release' }).getByText('No description'),
+  ).toBeVisible()
+})
+
+test('Pager filters the roster and deliveries by room without joining', async ({
+  page,
+}) => {
+  const rooms = page.getByRole('region', { name: 'Rooms' })
+  const win = rooms.getByRole('button', { name: 'win-tests 2 members' })
+  const release = rooms.getByRole('button', { name: 'release 2 members' })
+  await win.click()
+  await expect(win).toHaveAttribute('aria-pressed', 'true')
+  await expect(agents(page)).toHaveCount(2)
+  await expect(messages(page)).toHaveCount(2)
+  await release.press('Space')
+  await expect(win).toHaveAttribute('aria-pressed', 'false')
+  await expect(release).toHaveAttribute('aria-pressed', 'true')
+  await expect(messages(page)).toHaveCount(1)
+  await page.getByRole('button', { name: /update is ready/ }).click()
+  await expect(page.getByRole('dialog').getByText('Broadcast')).toBeVisible()
+  await page.keyboard.press('Escape')
+  await release.click()
+  await expect(release).toHaveAttribute('aria-pressed', 'false')
+  await expect(agents(page)).toHaveCount(3)
+  await expect(messages(page)).toHaveCount(3)
+  await release.click()
+  await page.evaluate(() => window.dispatchEvent(new Event('sample-mail')))
+  await expect(messages(page)).toHaveCount(4)
+  await expect(rooms.getByRole('heading', { name: 'Rooms 0' })).toBeVisible()
+  await expect(rooms.getByText('No rooms')).toBeVisible()
+  await expect(rooms.getByRole('button')).toHaveCount(0)
+  await expect(agents(page)).toHaveCount(2)
+})
+
+test('window shortcuts work while a popover is open, and a shortcut that opens another layer or moves the focus closes it', async ({
+  page,
+}) => {
+  const details = page.getByRole('button', { name: 'win-tests details' })
+  const popover = page.getByRole('dialog', { name: 'win-tests' })
+  await details.click()
+  await expect(popover).toBeVisible()
+  await page.keyboard.press('Meta+Shift+P')
+  await expect(
+    page.getByRole('option', { name: /Show Explorer/ }),
+  ).toBeVisible()
+  await expect(popover).toBeHidden()
+  await page.keyboard.press('Escape')
+
+  await details.click()
+  await expect(popover).toBeVisible()
+  await page.keyboard.press('Meta+Shift+E')
+  await expect(page.getByRole('tabpanel', { name: 'Explorer' })).toBeVisible()
+  await expect(page.locator('[data-region="side-bar"] :focus')).toHaveCount(1)
+  await expect(popover).toBeHidden()
+})

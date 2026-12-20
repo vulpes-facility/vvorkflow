@@ -680,7 +680,7 @@ export const AgentsIncompatible: Story = {
     },
   },
 }
-export const Mail: Story = {
+export const Pager: Story = {
   ...Files,
   args: {
     ...Files.args,
@@ -688,7 +688,16 @@ export const Mail: Story = {
     mail: sampleMail(),
   },
 }
-export const MailLight: Story = { ...Mail, globals: { colorScheme: 'light' } }
+export const PagerLight: Story = {
+  ...Pager,
+  globals: { colorScheme: 'light' },
+}
+/** The screen test opens the details of a room. */
+export const PagerRoom: Story = { ...Pager }
+/** The screen test opens a message. */
+export const PagerMessage: Story = { ...PagerLight }
+/** The screen test opens the details of a room at 320 by 640 CSS pixels. */
+export const PagerReflow320: Story = { ...Pager }
 export const SourceControl: Story = {
   ...Files,
   args: { ...Files.args, git: sampleGit() },

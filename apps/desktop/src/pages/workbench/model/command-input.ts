@@ -22,8 +22,13 @@ export function localKey(event: KeyboardEvent, shift = false) {
   )
 }
 
+/**
+ * Whether a modal dialog is open. A popover is a dialog that is not modal: it
+ * never blocks the shortcuts of the window or the input of a terminal
+ * (docs/conventions/design.md, "Side bar views").
+ */
 export function hasModal() {
   return !!document.querySelector(
-    '[role="dialog"]:not([data-closed], [hidden]), [role="alertdialog"]:not([data-closed], [hidden]), dialog[open]',
+    '[role="dialog"]:not([data-closed], [hidden], [data-slot="popover-content"]), [role="alertdialog"]:not([data-closed], [hidden]), dialog[open]',
   )
 }

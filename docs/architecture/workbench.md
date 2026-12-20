@@ -218,10 +218,11 @@ Closing the terminal or selecting **Refresh** also updates the inventory.
 1. **Pager** in the activity bar and **Show Pager** in the command palette open a read-only view.\
    The view shows runs in all local workspaces and the runs advertised by direct peers.\
    The **Rooms** section stays visible when there are no rooms.\
-   Each row shows the room ID and a one-line description with an ellipsis if it overflows.\
-   Expanding a room shows the full description and its members, and filters the messages without changing membership.\
-   Collapsing the room restores the full roster and message list.\
+   Each room row shows the room ID and the count of its members.\
+   Selecting a room filters the agents and the messages without changing membership, and selecting it again clears the filter.\
+   The details button of a room row opens its full description and its members in a popover.\
    Selecting a run filters the messages by its public ID.\
+   A message opens a modal dialog with its full body and its delivery details.\
    The view MUST show message bodies as plain text and MUST NOT acknowledge messages.
 2. The workbench uses `mail.read` with the workspace key on the app connection.\
    Neither the agent CLI nor the engine-to-engine mail protocol provides this request.\
