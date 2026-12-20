@@ -259,6 +259,7 @@ Closing the terminal or selecting **Refresh** also updates the inventory.
    The details button of a room row opens its full description and its members in a popover.\
    Selecting a room shows its room log in **Messages** and filters the agents by its members, without changing membership.\
    Selecting an agent shows its ledger. With a selected room, the view filters the room log by the agent.\
+   When the selected ledger or room log has changes that the engine could not save, **Messages** starts with their count, such as "2 records were not saved".\
    Selecting a room or an agent again clears the selection. Without a selection, **Messages** shows a hint.\
    **Show older** reads the next page, only on an action of the user.\
    A message opens a modal dialog with its full body and the delivery and the acknowledgment of each recipient.\
@@ -274,7 +275,7 @@ Closing the terminal or selecting **Refresh** also updates the inventory.
    The event contains no mail data.\
    The open view reads the next snapshot after a change or reconnection without polling.
 4. `mail.history` reads the [mail history](mail.md#history) of the engine for its owner.\
-   Without a target, it answers the index: each agent ledger and each room log, with no message body.\
+   Without a target, it answers the index: each agent ledger and each room log, with no message body, and the count of its changes that the engine could not save in the last day ([History](mail.md#history), rule 5).\
    With a target, an agent or a room, it answers one page of records, newest first, and the `nextCursor` of the next page.\
    A page has 1–100 records, 50 by default. An expired or unknown cursor returns an error.\
    A record of a message has the sender, each recipient with its delivery and its acknowledgment, the room, the reply reference and the body.\
@@ -356,7 +357,9 @@ The browser panel is a child webview of Tauri 2 multiwebview, with the `unstable
 
 1. A browser tab is a tab of the editor area, which the command New browser tab opens.\
    It has an address bar, with the address, Back, Forward, and Reload, and under it the page: a child webview of the window, which the app core places over the area of the tab.
-2. A webview stays over the web UI, so the app core hides the page while its tab does not show, and while a dialog, a menu, a popover or a tooltip of the window is open.
+2. A webview stays over the web UI, so the app core hides the page while its tab does not show, and while a layer of the window is open over the editor area: a dialog, a menu, a list, a popover, a tooltip, or the drawer of a narrow window.\
+   A tab that does not show reads no layout of its area and watches nothing until it shows again.\
+   The tab that shows reads its area at most once a frame after the web UI changes.
 3. The address is a URL with `http` or `https`.\
    A text with no scheme gets `http` for `localhost`, `127.0.0.1`, and `[::1]`, and `https` for each other host.\
    One navigation boundary applies to the first address of a page, the address bar, a link, a redirect, and a new window: a web page with `http` or `https` and a host, outside the app.\
@@ -367,6 +370,10 @@ The browser panel is a child webview of Tauri 2 multiwebview, with the `unstable
    The scheme `vvfile` answers only the webview `main`, so a page cannot read a file of a worktree.
 5. The app core tells the web UI each new address of a page, and the address bar shows it.\
    The close of a tab closes its page.
+6. A tab that comes back with its workspace opens its page when the tab first shows, as a browser restores its tabs.\
+   Thus a tab that does not show loads no page.\
+   The requests of a page go to the app core one after another, so the close of a tab closes its page also after an open that has not ended.\
+   While a request has not ended, Enter in the address bar does nothing.
 
 Status: the search (`crates/vvorkflow-engine/src/search.rs`, `apps/desktop/src/pages/workbench/ui/search/`) the command palette (`apps/desktop/src/pages/workbench/ui/command-palette/`), the settings (`apps/desktop/src-tauri/src/settings.rs`, `apps/desktop/src/pages/workbench/ui/settings/`), and the browser panel (`apps/desktop/src-tauri/src/browser.rs`, `apps/desktop/src/pages/workbench/ui/browser/`) are done (M7).\
 The `app` and `app-windows` jobs of CI check on Linux and Windows that a page of the browser panel has the size of the area of its tab, and hides while the command palette is open; on Linux, Tauri 2.13 places the pages at their bounds.\

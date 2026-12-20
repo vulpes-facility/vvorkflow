@@ -26,7 +26,7 @@ use futures_util::stream::{SplitSink, SplitStream};
 use futures_util::{SinkExt, StreamExt};
 use serde::Deserialize;
 use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
-use tokio::sync::{Notify, Semaphore, mpsc};
+use tokio::sync::{Notify, OwnedSemaphorePermit, Semaphore, mpsc};
 use tokio::task::JoinSet;
 use tokio_tungstenite::WebSocketStream;
 use tokio_tungstenite::tungstenite::Message;
@@ -103,6 +103,7 @@ pub(crate) struct Shared {
     pub(crate) engine: Arc<Engine>,
     /// The blocking threads of all clients.
     pub(crate) workers: Arc<Semaphore>,
+    pub(crate) places: Places,
     pub(crate) hello: Duration,
     pub(crate) stop: Arc<Stop>,
 }
@@ -274,11 +275,46 @@ impl<S: AsyncWrite + Unpin> AsyncWrite for Tracked<S> {
     }
 }
 
+/// The places of the clients after their handshake, in the pool of their
+/// path. The mail of agents and of other engines has a pool of its own, so
+/// that the lasting mail connections of many agents never take the place of
+/// a workbench or of the vv CLI.
+pub(crate) struct Places {
+    clients: Arc<Semaphore>,
+    mail: Arc<Semaphore>,
+}
+
+impl Places {
+    pub(crate) fn new(limits: &crate::Limits) -> Self {
+        Self {
+            clients: Arc::new(Semaphore::new(limits.clients)),
+            mail: Arc::new(Semaphore::new(limits.mail)),
+        }
+    }
+
+    /// A place in the pool of `path`, or the reason when the pool is full.
+    fn take(&self, path: &str) -> Result<OwnedSemaphorePermit, &'static str> {
+        let (pool, full) = if path == crate::mailbox::PATH || path == crate::mailbox::peers::PATH {
+            (&self.mail, "Too many mail connections.")
+        } else {
+            (&self.clients, "Too many clients.")
+        };
+        Arc::clone(pool).try_acquire_owned().map_err(|_| full)
+    }
+}
+
+/// A handshake that the engine refuses, with its status and the reason.
+fn refused(status: StatusCode, reason: &str) -> ErrorResponse {
+    let mut refusal = ErrorResponse::new(Some(reason.to_owned()));
+    *refusal.status_mut() = status;
+    refusal
+}
+
 /// Serves one client until it leaves, until `hello` fails or does not come
 /// in the `hello` time, until the client takes no byte for [`WRITE_TIME`],
 /// or until it sends `shutdown`, which then stops the engine after the
 /// answer. Then the connection detaches from its sessions, which continue.
-pub(crate) async fn serve<S>(stream: S, shared: Arc<Shared>, _client: Client, origin: Origin)
+pub(crate) async fn serve<S>(stream: S, shared: Arc<Shared>, mut client: Client, origin: Origin)
 where
     S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
 {
@@ -295,67 +331,73 @@ where
     let mut workbench = matches!(origin, Origin::Direct { .. }) && shared.profile.is_some();
     let mut mailbox = false;
     let mut peer = None;
+    let mut place = None;
     // A remote client shows its token in the handshake, before any message.
     #[allow(
         clippy::result_large_err,
         reason = "the handshake callback of tungstenite has this error type"
     )]
-    let admit = |request: &HandshakeRequest, mut response: HandshakeResponse| match &origin {
-        // This path authenticates both engines with the mail key before
-        // exchanging any data. It cannot reach app or local CLI requests.
-        Origin::Remote(token) if request.uri().path() == crate::mailbox::peers::PATH => {
-            peer = Some((token.mail_key(), None));
-            Ok(response)
-        }
-        Origin::Remote(token)
-            if !token.admits(
-                request
-                    .headers()
-                    .get(AUTHORIZATION)
-                    .map(|value| value.as_bytes()),
-            ) =>
-        {
-            let mut refusal = ErrorResponse::new(Some("The token is missing or wrong.".to_owned()));
-            *refusal.status_mut() = StatusCode::UNAUTHORIZED;
-            Err(refusal)
-        }
-        Origin::Direct {
-            permissions,
-            mail_key,
-            address,
-            ..
-        } if request.uri().path() == crate::mailbox::peers::PATH && permissions.mail() => {
-            peer = Some((*mail_key, *address));
-            Ok(response)
-        }
-        Origin::Direct { permissions, .. } if request.uri().path() == "/" && permissions.app() => {
-            Ok(response)
-        }
-        Origin::Direct { .. } => {
-            let mut refusal = ErrorResponse::new(Some("Device access denied.".to_owned()));
-            *refusal.status_mut() = StatusCode::FORBIDDEN;
-            Err(refusal)
-        }
-        Origin::Local if request.uri().path() == crate::access::PATH => {
-            access = true;
-            Ok(response)
-        }
-        Origin::Local if request.uri().path() == crate::mailbox::PATH => {
-            mailbox = true;
-            Ok(response)
-        }
-        Origin::Local => {
-            workbench = request.uri().path() == crate::router::WORKBENCH;
-            let scope = shared
-                .profile
-                .as_ref()
-                .map_or(crate::router::STANDALONE, |profile| profile.key.as_str());
-            if let Ok(key) = scope.parse() {
-                response.headers_mut().insert(crate::router::PROFILE, key);
+    let admit = |request: &HandshakeRequest, mut response: HandshakeResponse| {
+        let response = match &origin {
+            // This path authenticates both engines with the mail key before
+            // exchanging any data. It cannot reach app or local CLI requests.
+            Origin::Remote(token) if request.uri().path() == crate::mailbox::peers::PATH => {
+                peer = Some((token.mail_key(), None));
+                Ok(response)
             }
-            Ok(response)
-        }
-        _ => Ok(response),
+            Origin::Remote(token)
+                if !token.admits(
+                    request
+                        .headers()
+                        .get(AUTHORIZATION)
+                        .map(|value| value.as_bytes()),
+                ) =>
+            {
+                Err(refused(
+                    StatusCode::UNAUTHORIZED,
+                    "The token is missing or wrong.",
+                ))
+            }
+            Origin::Direct {
+                permissions,
+                mail_key,
+                address,
+                ..
+            } if request.uri().path() == crate::mailbox::peers::PATH && permissions.mail() => {
+                peer = Some((*mail_key, *address));
+                Ok(response)
+            }
+            Origin::Direct { permissions, .. }
+                if request.uri().path() == "/" && permissions.app() =>
+            {
+                Ok(response)
+            }
+            Origin::Direct { .. } => Err(refused(StatusCode::FORBIDDEN, "Device access denied.")),
+            Origin::Local if request.uri().path() == crate::access::PATH => {
+                access = true;
+                Ok(response)
+            }
+            Origin::Local if request.uri().path() == crate::mailbox::PATH => {
+                mailbox = true;
+                Ok(response)
+            }
+            Origin::Local => {
+                workbench = request.uri().path() == crate::router::WORKBENCH;
+                let scope = shared
+                    .profile
+                    .as_ref()
+                    .map_or(crate::router::STANDALONE, |profile| profile.key.as_str());
+                if let Ok(key) = scope.parse() {
+                    response.headers_mut().insert(crate::router::PROFILE, key);
+                }
+                Ok(response)
+            }
+            _ => Ok(response),
+        }?;
+        // The pool of the path has a place for the connection until it ends.
+        let taken = shared.places.take(request.uri().path());
+        place = Some(taken.map_err(|full| refused(StatusCode::SERVICE_UNAVAILABLE, full))?);
+        Ok(response)
     };
     let handshake = tokio_tungstenite::accept_hdr_async_with_config(stream, admit, Some(config));
     let result = tokio::select! {
@@ -366,6 +408,8 @@ where
     let Ok(Ok(socket)) = result else {
         return;
     };
+    let _place = place;
+    client.shook_hands();
     if let Some((key, address)) = peer {
         tokio::select! {
             biased;
@@ -715,33 +759,20 @@ async fn read<S>(
                         mail.borrow_and_update();
                         watching_mail = true;
                     }
-                    // The history is in encrypted files: read it on a worker.
-                    let (history, workers) =
-                        (Arc::clone(&shared.mail), Arc::clone(&shared.workers));
+                    // The thread of the history reads its encrypted files.
+                    let history = Arc::clone(&shared.mail);
                     let send = send.clone();
                     requests.spawn(async move {
-                        let Ok(worker) = workers.acquire_owned().await else {
-                            return;
-                        };
-                        let value = tokio::task::spawn_blocking(move || {
-                            let _worker = worker;
-                            match request {
-                                Request::ReadMailHistory(read) => {
-                                    history.read_history(&read).map(Response::MailHistory)
-                                }
-                                Request::ClearMailHistory(clear) => history
-                                    .clear_history(clear.target.as_ref())
-                                    .map(|()| Response::Done(Done {})),
-                                _ => unreachable!(),
+                        let value = match request {
+                            Request::ReadMailHistory(read) => {
+                                history.read_history(&read).await.map(Response::MailHistory)
                             }
-                        })
-                        .await
-                        .unwrap_or_else(|_| {
-                            Err(refusal(
-                                ErrorCode::FailedPrecondition,
-                                "The mail history request failed.".into(),
-                            ))
-                        });
+                            Request::ClearMailHistory(clear) => history
+                                .clear_history(clear.target.as_ref())
+                                .await
+                                .map(|()| Response::Done(Done {})),
+                            _ => unreachable!(),
+                        };
                         answer(&send, id, value).await;
                     });
                     continue;

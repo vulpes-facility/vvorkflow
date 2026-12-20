@@ -1015,12 +1015,19 @@
                 "type": "string"
               },
               "lost": {
-                "description": "A limit or the end of the day dropped an unacknowledged letter.",
+                "description": "A limit, the end of the day, or a full queue of the history dropped\nan unacknowledged letter.",
                 "type": "boolean"
               },
               "messages": {
                 "type": "integer",
                 "format": "uint32",
+                "minimum": 0
+              },
+              "unsaved": {
+                "description": "The changes of the ledger that the engine could not save in the last\nday, such as when the queue of its history was full. Earlier engines\nomit it.",
+                "type": "integer",
+                "format": "uint32",
+                "default": 0,
                 "minimum": 0
               },
               "updatedMs": {
@@ -1228,6 +1235,13 @@
               "records": {
                 "type": "integer",
                 "format": "uint32",
+                "minimum": 0
+              },
+              "unsaved": {
+                "description": "The changes of the room log that the engine could not save in the\nlast day. Earlier engines omit it.",
+                "type": "integer",
+                "format": "uint32",
+                "default": 0,
                 "minimum": 0
               },
               "updatedMs": {

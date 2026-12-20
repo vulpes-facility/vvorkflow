@@ -30,7 +30,7 @@ app core ──WebSocket──► 127.0.0.1:7878 ══secure forwarding══�
    When the header is missing or the token is different, the engine refuses the handshake with the HTTP status 401.\
    No app request, including `hello` or `shutdown`, can run before the check.\
    The separate [Pager path](mail.md#pager-between-engines) uses mutual authentication and accepts no app requests.
-4. A remote client has the limits of a local client ([Engine process](engine.md#engine-process), rule 7), and the 32 clients are the clients of all listeners.
+4. A remote client has the limits of a local client ([Engine process](engine.md#engine-process), rule 7), and the pools of the clients and of the mail connections are for all listeners.
 5. A remote client can open and reach only the folders in the projects root, also after a symbolic link (`permissionDenied`).\
    For a path outside the projects root, also through a symbolic link, the answer is the same whether or not the path exists.\
    The engine tells that a path is missing only when the part of it that exists is in the projects root.\
@@ -104,6 +104,7 @@ The engine reads an existing listener address as an enabled preference.\
 Only the local native client uses the private `/access/v1` endpoint to configure its engine.\
 The engine MUST bind the selected address before saving it in `listener.json` beside the app settings.\
 If it cannot restore that address, local work MUST remain available.\
+While the engine changes the direct listener, also while it waits for an earlier release, the local and loopback listeners MUST take new connections.\
 The switch shows the saved choice, and the connection address shows only an active listener.\
 If the address is busy or unavailable, the engine MUST keep the choice and retry with a delay of 1 to 15 seconds.\
 It reads the preference again before each attempt.\

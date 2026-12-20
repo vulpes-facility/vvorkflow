@@ -304,28 +304,100 @@ async fn a_client_that_does_not_say_hello_in_time_is_closed() {
     assert_eq!(closed, Ok(None));
 }
 
+/// A lasting mail connection, as each agent keeps while it runs.
+async fn mail_connection(endpoint: &Endpoint) -> Socket {
+    let stream = endpoint.connect().await.unwrap();
+    let (socket, _) = tokio_tungstenite::client_async("ws://localhost/mailbox/v1", stream)
+        .await
+        .expect("a mail connection has a place");
+    socket
+}
+
+/// The status and the reason of a handshake that the engine refuses.
+async fn refusal(endpoint: &Endpoint, path: &str) -> (u16, String) {
+    let stream = endpoint.connect().await.unwrap();
+    match tokio_tungstenite::client_async(format!("ws://localhost{path}"), stream).await {
+        Err(tokio_tungstenite::tungstenite::Error::Http(response)) => (
+            response.status().as_u16(),
+            String::from_utf8_lossy(response.body().as_deref().unwrap_or_default()).into_owned(),
+        ),
+        Err(error) => panic!("the engine closes the connection without a reason: {error}"),
+        Ok(_) => panic!("the engine takes a client after the limit"),
+    }
+}
+
 #[tokio::test]
-async fn a_client_after_the_limit_is_closed_at_once() {
+async fn a_client_after_the_limit_is_refused_with_a_reason() {
     let place = place();
     let _server = start(
         &place,
         Limits {
             clients: 2,
+            mail: 1,
             ..limits()
         },
     );
     let mut first = connect(&place.endpoint).await;
     let _second = connect(&place.endpoint).await;
-    let stream = place.endpoint.connect().await.unwrap();
-    assert!(
-        tokio_tungstenite::client_async("ws://localhost/", stream)
-            .await
-            .is_err()
+    assert_eq!(
+        refusal(&place.endpoint, "/").await,
+        (503, "Too many clients.".to_owned())
+    );
+    // The mail connections have places of their own.
+    let _mail = mail_connection(&place.endpoint).await;
+    assert_eq!(
+        refusal(&place.endpoint, "/mailbox/v1").await,
+        (503, "Too many mail connections.".to_owned())
     );
 
     // The clients in the limit still work.
     let welcome = hello(&mut first, PROTOCOL_VERSION).await;
     assert_eq!(welcome["result"]["protocol"], PROTOCOL_VERSION);
+}
+
+/// Each agent keeps lasting mail connections. Many of them leave the places
+/// of the other clients free: a new workbench and the vv CLI still connect.
+#[tokio::test]
+async fn many_mail_connections_leave_the_places_of_the_clients() {
+    let place = place();
+    let _server = start(&place, limits());
+    drop(connect(&place.endpoint).await);
+    let mut mail = Vec::new();
+    for _ in 0..40 {
+        mail.push(mail_connection(&place.endpoint).await);
+    }
+
+    let mut workbench = connect(&place.endpoint).await;
+    let welcome = hello(&mut workbench, PROTOCOL_VERSION).await;
+    assert_eq!(welcome["result"]["protocol"], PROTOCOL_VERSION);
+}
+
+/// The requests of all workers can hold their blocking threads, as slow file
+/// requests do. A blocking job of the engine, such as the workspace check of
+/// a mail registration, still gets a thread at once.
+#[test]
+fn engine_work_gets_a_blocking_thread_while_every_worker_is_busy() {
+    let limits = Limits::default();
+    let runtime = limits.runtime().unwrap();
+    let busy = Arc::new(std::sync::Barrier::new(limits.workers + 1));
+    runtime.block_on(async {
+        let (started, running) = std::sync::mpsc::channel();
+        for _ in 0..limits.workers {
+            let (busy, started) = (Arc::clone(&busy), started.clone());
+            tokio::task::spawn_blocking(move || {
+                started.send(()).unwrap();
+                busy.wait();
+            });
+        }
+        for _ in 0..limits.workers {
+            running.recv().unwrap();
+        }
+        // The time limit only stops a test that would wait forever.
+        let engine = tokio::task::spawn_blocking(|| ());
+        let ran = tokio::time::timeout(Duration::from_secs(10), engine).await;
+        busy.wait();
+        assert!(ran.is_ok(), "the work of the engine waited for a worker");
+    });
 }
 
 #[cfg(unix)]
@@ -1321,4 +1393,118 @@ async fn an_isolated_engine_leaves_the_mail_cli_of_the_user() {
     .await;
     assert_eq!(receive(&mut socket).await.unwrap()["id"], 2);
     assert!(child.0.wait().unwrap().success());
+}
+
+/// An engine of an earlier release, as the manager of the listener sees it:
+/// it listens on `address` with the same projects root, and it holds the
+/// request to stop listening until the test releases it.
+fn legacy_engine(
+    endpoint: &Endpoint,
+    root: &std::path::Path,
+    address: std::net::SocketAddr,
+) -> (
+    JoinHandle<()>,
+    tokio::sync::mpsc::UnboundedReceiver<()>,
+    tokio::sync::watch::Sender<bool>,
+) {
+    endpoint.prepare().unwrap();
+    let lock = endpoint.lock().unwrap();
+    let mut listener = endpoint.bind().unwrap();
+    let (held, holding) = tokio::sync::mpsc::unbounded_channel();
+    let (release, released) = tokio::sync::watch::channel(false);
+    let root = root.to_string_lossy().into_owned();
+    // An earlier release reports no saved choice, only its address.
+    let state = json!({"Ok": {
+        "address": address.to_string(), "addresses": [], "devices": [],
+        "managed": true, "problem": null,
+    }});
+    let engine = tokio::spawn(async move {
+        let _lock = lock;
+        loop {
+            let stream = listener.accept().await.unwrap();
+            let (held, mut released) = (held.clone(), released.clone());
+            let (root, state) = (root.clone(), state.clone());
+            tokio::spawn(async move {
+                let Ok(mut socket) = tokio_tungstenite::accept_async(stream).await else {
+                    return;
+                };
+                while let Some(Ok(Message::Text(text))) = socket.next().await {
+                    let message: Value = serde_json::from_str(&text).unwrap();
+                    let answer = match &message["Settings"]["action"] {
+                        Value::Null => {
+                            let result = match message["method"].as_str() {
+                                Some("hello") => {
+                                    json!({"protocol": message["params"]["protocol"], "root": root})
+                                }
+                                _ => json!({}),
+                            };
+                            json!({"id": message["id"], "result": result})
+                        }
+                        action => {
+                            if action == "bind" {
+                                let _ = held.send(());
+                                let _ = released.wait_for(|free| *free).await;
+                            }
+                            state.clone()
+                        }
+                    };
+                    if socket
+                        .send(Message::text(answer.to_string()))
+                        .await
+                        .is_err()
+                    {
+                        return;
+                    }
+                }
+            });
+        }
+    });
+    (engine, holding, release)
+}
+
+/// The manager of the listener can wait for an engine of an earlier release,
+/// as when it asks that engine to stop listening. A local client still
+/// connects and gets its answer.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_local_client_connects_while_the_listener_manager_waits() {
+    let place = place();
+    // The saved address is in use, so the manager asks the earlier engine.
+    let busy = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = busy.local_addr().unwrap();
+    let settings = place.root.with_file_name("app").join("settings.json");
+    std::fs::create_dir(settings.parent().unwrap()).unwrap();
+    std::fs::write(
+        settings.with_file_name("listener.json"),
+        json!({"enabled": true, "address": address}).to_string(),
+    )
+    .unwrap();
+    let (legacy, mut held, release) =
+        legacy_engine(&place.endpoint.of_version("0.0.1"), &place.root, address);
+    let engine = Arc::new(Engine::new(&place.root).unwrap());
+    let endpoint = place.endpoint.clone();
+    let server = tokio::spawn(async move {
+        vvorkflow_server::serve_configured(&endpoint, engine, limits(), None, None, Some(settings))
+            .await
+    });
+    drop(connect(&place.endpoint).await);
+    let endpoint = place.endpoint.clone();
+    let turn_off = tokio::spawn(async move {
+        let off = vvorkflow_server::access::Action::Bind { address: None };
+        vvorkflow_server::access::settings(&endpoint, off).await
+    });
+    held.recv().await.unwrap();
+
+    // The time limit only stops a test that would wait forever.
+    let welcome = tokio::time::timeout(Duration::from_secs(10), async {
+        let mut client = connect(&place.endpoint).await;
+        hello(&mut client, PROTOCOL_VERSION).await
+    })
+    .await;
+    release.send(true).unwrap();
+    let welcome = welcome.expect("a local client waited for the manager of the listener");
+    assert_eq!(welcome["result"]["protocol"], PROTOCOL_VERSION);
+    turn_off.await.unwrap().unwrap();
+    drop(busy);
+    legacy.abort();
+    server.abort();
 }

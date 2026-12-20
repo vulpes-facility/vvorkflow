@@ -243,6 +243,7 @@ export function MailView({
                 ? 'No messages for this agent in this room'
                 : 'No messages in this room'
           }
+          unsaved={room ? room.unsaved : (agent?.unsaved ?? 0)}
           current={current}
           older={history.older}
         />

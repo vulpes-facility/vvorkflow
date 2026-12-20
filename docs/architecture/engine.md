@@ -28,10 +28,14 @@
    A client reads that file, and refuses a pipe whose server is not that process, or does not run as this user.
 6. Only one engine of each version listens on an endpoint.\
    The engine locks `engine-<version>.lock`, then removes a socket that an old engine of its version left, and then listens.
-7. The engine serves at most 32 clients, and closes the connection of a client after them at once.\
+7. The engine serves at most 32 clients, and apart from them at most 128 mail connections: the hooks and commands of agents, two for each agent that runs, and the mail links of other engines ([Mail](mail.md)).\
+   So the lasting mail connections of many agents never take the place of a workbench or of the vv CLI.\
+   The handshake of a connection after the limit of its path gets the HTTP status 503 with the reason, `Too many clients.` or `Too many mail connections.`\
+   At most 32 connections wait for their handshake, and the engine closes a connection after them at once.\
    A client has 10 seconds for the WebSocket handshake and `hello`.\
    The engine reads a message of at most 1 MiB, and from M5 of at most 32 MiB.\
    It runs each request on a blocking thread, at most 8 requests of all clients at a time, and reads the next message also while a request waits.\
+   It keeps 8 more blocking threads for its own work, such as a mail registration, so that the requests of the clients never take all of them.\
    The requests of a terminal session that keep their order are the exception: the engine does them on the connection, and they never wait.\
    A client that takes no byte for 30 seconds loses its connection; a large frame that moves is not a reason.\
    When a connection ends, its queued requests end too, and a request on a blocking thread keeps its place until it finishes.

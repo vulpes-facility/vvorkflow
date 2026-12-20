@@ -82,11 +82,8 @@ fn run() -> Result<(), String> {
     let endpoint = Endpoint::of_user()?;
     let remote = Remote::from_env()?;
     let limits = Limits::default();
-    tokio::runtime::Builder::new_multi_thread()
-        .worker_threads(2)
-        .max_blocking_threads(limits.workers)
-        .enable_all()
-        .build()
+    limits
+        .runtime()
         .map_err(|error| format!("The engine cannot start its runtime: {error}."))?
         .block_on(async {
             let direct = DirectListener::from_env(&root).await?;

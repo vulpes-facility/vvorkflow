@@ -115,7 +115,15 @@ impl Resumes {
 }
 
 impl Mail {
-    pub(super) fn restore(&self, members: &mut HashMap<Uuid, Member>, id: Uuid) {
+    /// Gives a new run the mailbox of its address: from the memory, from the
+    /// run before it in the same terminal, or `saved` from the history,
+    /// which the registration read before it took the lock.
+    pub(super) fn restore(
+        &self,
+        members: &mut HashMap<Uuid, Member>,
+        id: Uuid,
+        saved: Option<history::Restored>,
+    ) {
         let member = &members[&id];
         let mut resumes = self.resumes.lock().unwrap();
         let mut found = resumes
@@ -141,12 +149,11 @@ impl Mail {
                 // mailbox there. Without a marker nothing waits elsewhere.
                 let free = refused.is_none()
                     && (!recorded || member.marker.as_ref().is_none_or(Marker::held));
-                let restored = free
-                    .then(|| {
-                        self.history
-                            .restore(member.address, member.agent, &member.workspace)
-                    })
-                    .flatten();
+                let restored = free.then_some(saved).flatten();
+                if free {
+                    let lost = restored.as_ref().is_some_and(|saved| saved.lost);
+                    self.history.restored(&member.owner(), lost);
+                }
                 let Some(restored) = restored else {
                     if recorded {
                         member.warn_unavailable();

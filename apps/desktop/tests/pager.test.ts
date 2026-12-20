@@ -24,6 +24,7 @@ const index: MailHistory = {
       updatedMs: 2,
       lost: false,
       messages: 3,
+      unsaved: 1,
     },
     {
       id: ended,
@@ -32,11 +33,12 @@ const index: MailHistory = {
       updatedMs: 1,
       lost: false,
       messages: 1,
+      unsaved: 0,
     },
   ],
   rooms: [
-    { id: 'release', updatedMs: 2, records: 4 },
-    { id: 'old-plan', updatedMs: 1, records: 2 },
+    { id: 'release', updatedMs: 2, records: 4, unsaved: 0 },
+    { id: 'old-plan', updatedMs: 1, records: 2, unsaved: 2 },
   ],
   records: [],
   nextCursor: null,
@@ -45,18 +47,26 @@ const index: MailHistory = {
 // The Pager shows who is there now and who keeps a history
 // (docs/architecture/workbench.md, "Pager view").
 describe('the Pager merges the live state with the index of the history', () => {
+  // Each keeps the count of its changes that the engine could not save,
+  // also a live run with a ledger.
   it('lists each live run once, then the agents that ended', () => {
     expect(pagerAgents(snapshot, index)).toEqual([
-      { id: live, agent: 'claude', run: snapshot.runs[0] },
-      { id: ended, agent: null, workspace: 'docs' },
+      { id: live, agent: 'claude', run: snapshot.runs[0], unsaved: 1 },
+      { id: ended, agent: null, workspace: 'docs', unsaved: 0 },
     ])
     expect(pagerAgents(snapshot)).toHaveLength(1)
   })
 
   it('lists each live room once, then the rooms that ended', () => {
     expect(pagerRooms(snapshot, index)).toEqual([
-      { id: 'release', description: 'Ship it', members: [live], live: true },
-      { id: 'old-plan', description: '', members: [], live: false },
+      {
+        id: 'release',
+        description: 'Ship it',
+        members: [live],
+        live: true,
+        unsaved: 0,
+      },
+      { id: 'old-plan', description: '', members: [], live: false, unsaved: 2 },
     ])
   })
 })
