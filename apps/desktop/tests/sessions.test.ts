@@ -404,6 +404,29 @@ describe('the session hub', () => {
     expect(hub.session(other)).not.toBe(hidden)
   })
 
+  it('forgets at the restore each session that no terminal shows and the new list does not name', async () => {
+    const { requests, sent } = recorder()
+    const hub = new SessionHub(requests)
+    const at = (id: string) => ({ ...info, id })
+    // Shown, and not listed: it stays, and its attach tells if it ended.
+    const shown = hub.session(info)
+    shown.subscribe(terminal().sink)
+    // Not shown: one ended in the loss with no end event, one still runs.
+    const gone = hub.session(at('0123456789abcdef'))
+    const running = hub.session(at('fedcba9876543210'))
+    await flush()
+    sent.length = 0
+
+    hub.closed()
+    hub.restored([at('fedcba9876543210')])
+    await flush()
+
+    expect(sent).toEqual([`attach ${info.id}`])
+    expect(hub.session(info)).toBe(shown)
+    expect(hub.session(at('fedcba9876543210'))).toBe(running)
+    expect(hub.session(at('0123456789abcdef'))).not.toBe(gone)
+  })
+
   it('ends a terminal whose session ended while no terminal showed it', async () => {
     const { requests, refuse } = recorder()
     refuse(new EngineRequestError('notFound', 'The session ended.'))

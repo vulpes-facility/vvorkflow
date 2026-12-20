@@ -132,14 +132,16 @@ describe('the restore after a loss of the connection', () => {
     ).toEqual([])
   })
 
-  it('lists the sessions again, so that a session that ended or started in the loss shows', async () => {
+  it('lists the sessions again, so that a session that ended or started in the loss shows and an ended one leaves nothing', async () => {
     const core = appCore()
-    const { openEngineStream, sessionList } = await desktop()
+    const { openEngineStream, sessionList, sessionHub } = await desktop()
     await openEngineStream()
     await sessionList.refresh()
     expect(sessionList.get().map((each) => each.id)).toEqual([
       '5f0c2a9e41b7d386',
     ])
+    // A session in the list that no terminal shows.
+    const ended = sessionHub.session(core.state.sessions[0])
 
     core.drop()
     core.state.sessions = [shell('a1b2c3d4e5f60718')]
@@ -150,6 +152,8 @@ describe('the restore after a loss of the connection', () => {
     expect(sessionList.get().map((each) => each.id)).toEqual([
       'a1b2c3d4e5f60718',
     ])
+    // It ended in the loss with no end event: the hub forgot it.
+    expect(sessionHub.session(shell('5f0c2a9e41b7d386'))).not.toBe(ended)
   })
 
   it('reads the mail and the workspace again only when the network returns', async () => {
