@@ -896,6 +896,78 @@ async fn direct_authentication_permissions_revocation_and_reattachment() {
     server.await.unwrap().unwrap();
 }
 
+/// A device keeps one workspace state across its connections. Each TLS
+/// session has a new exporter key, so the state follows the certificate.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_direct_device_reads_its_workspace_state_after_it_reconnects() {
+    use vvorkflow_protocol::{OpenWorkspace, SaveWorkspaceState};
+    use vvorkflow_server::{Device, DirectClient, DirectListener, serve_with_direct};
+    let place = place();
+    std::fs::create_dir(place.root.join("demo")).unwrap();
+    let engine = Arc::new(Engine::new(&place.root).unwrap());
+    let endpoint = endpoint(&place);
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let host = Device::generate().unwrap();
+    let cert = host.certificate().to_owned();
+    let laptop = Device::generate().unwrap();
+    let phone = Device::generate().unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("trusted.json");
+    let grants = json!([
+        {"certificate": laptop.certificate(), "permissions":["files.read", "files.write", "admin"]},
+        {"certificate": phone.certificate(), "permissions":["files.read", "files.write"]}
+    ]);
+    std::fs::write(&file, grants.to_string()).unwrap();
+    let direct = DirectListener::new(listener, host, file).unwrap();
+    let server = tokio::spawn(async move {
+        serve_with_direct(&endpoint, engine, Limits::default(), None, Some(direct)).await
+    });
+    let connect =
+        |device: &Device| EngineClient::direct(DirectClient::new(device, address, &cert).unwrap());
+    let open = || {
+        Request::OpenWorkspace(OpenWorkspace {
+            path: place.root.join("demo").display().to_string(),
+            watch: None,
+        })
+    };
+    let state = |workspace: &Value| workspace["state"].clone();
+    let save = |key: &Value, text: &str| {
+        Request::SaveWorkspaceState(SaveWorkspaceState {
+            key: key.as_str().unwrap().to_owned(),
+            state: json!({ "tabs": [text] }),
+        })
+    };
+    let remote_files = || {
+        std::fs::read_dir(place.root.join(".vvorkflow/state"))
+            .unwrap()
+            .filter(|entry| {
+                let name = entry.as_ref().unwrap().file_name();
+                name.to_string_lossy().starts_with("remote-")
+            })
+            .count()
+    };
+
+    let first = connect(&laptop);
+    let workspace = first.request(open()).await.unwrap();
+    let key = workspace["key"].clone();
+    first.request(save(&key, "first")).await.unwrap();
+    drop(first);
+    let second = connect(&laptop);
+    let workspace = second.request(open()).await.unwrap();
+    assert_eq!(state(&workspace), json!({ "tabs": ["first"] }));
+    second.request(save(&key, "second")).await.unwrap();
+    assert_eq!(remote_files(), 1);
+    let other = connect(&phone);
+    assert_eq!(state(&other.request(open()).await.unwrap()), Value::Null);
+
+    second
+        .request(Request::Shutdown(Shutdown { force: Some(true) }))
+        .await
+        .unwrap();
+    server.await.unwrap().unwrap();
+}
+
 /// The desktop sends the command as input to the freshly created shell.
 /// It can arrive before the terminal component attaches to the new session.
 #[cfg(unix)]
