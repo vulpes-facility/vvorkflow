@@ -27,6 +27,11 @@ import type { WelcomeProject, WelcomeWorkspace } from './welcome/welcome'
 
 export interface WorkbenchPageProps {
   journal?: WorkspaceJournal
+  /**
+   * The window restores its connection to the engine, after a probe that
+   * did not reach it.
+   */
+  reconnecting?: boolean
   terminalProblem?: string
   /** A problem with the workspace file; `info` is a notice, not an error. */
   syncProblem?: {

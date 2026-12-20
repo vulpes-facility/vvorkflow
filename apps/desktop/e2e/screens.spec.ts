@@ -71,6 +71,7 @@ const screens = [
   'screens-workbench--notice',
   'screens-workbench--notice-light',
   'screens-workbench--notice-reflow-320',
+  'screens-workbench--reconnecting',
   'screens-workbench--file-notice',
   'screens-workbench--file-notice-light',
   'screens-workbench--file-notice-reflow-320',
@@ -263,6 +264,14 @@ for (const id of screens) {
       await page
         .locator('[data-slot="status-notice"]')
         .getByRole('button', { name: 'Retry' })
+        .waitFor()
+      await page.getByRole('tab', { name: 'README.md', exact: true }).waitFor()
+    }
+
+    if (id === 'screens-workbench--reconnecting') {
+      await page
+        .locator('[data-slot="status-notice"]')
+        .getByRole('button', { name: 'Reconnecting…' })
         .waitFor()
       await page.getByRole('tab', { name: 'README.md', exact: true }).waitFor()
     }

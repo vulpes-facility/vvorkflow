@@ -20,7 +20,10 @@ Before writing a workspace file or backup, the app MUST reject a request for a w
 This check also applies when **Add project to workspace** opens a save dialog before the new workspace has a claim.\
 Closing a window releases its claim and connections.\
 The engine keeps the running terminals.\
-The title bar and the title of the native window, which the taskbar and the window switcher show, MUST show the name of the workspace of the window.
+The title bar and the title of the native window, which the taskbar and the window switcher show, MUST show the name of the workspace of the window.\
+While the window restores its connection to the engine ([Protocol](protocol.md#protocol), rule 14), the status bar shows one notice, "Reconnecting…", from the first probe that does not reach the engine until a probe reaches it.\
+A first probe that reaches the engine shows no notice.\
+The notice follows the rule of the notices ([Design](../conventions/design.md), "Shell", item 8), so it never moves the layout.
 
 ## Commands and input
 

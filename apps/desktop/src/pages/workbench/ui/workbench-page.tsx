@@ -341,6 +341,9 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
           level: 'action',
           dismiss: () => setActionError(undefined),
         },
+    props.reconnecting
+      ? { message: 'Reconnecting…', tone: 'info', level: 'state' }
+      : undefined,
     props.syncProblem && { ...props.syncProblem, level: 'state' },
     props.terminalProblem
       ? { message: props.terminalProblem, level: 'state' }

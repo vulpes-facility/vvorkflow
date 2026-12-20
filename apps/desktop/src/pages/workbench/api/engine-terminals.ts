@@ -1,5 +1,11 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useState,
+  useSyncExternalStore,
+} from 'react'
 import type { TerminalStart } from '../model/harnesses'
 import { showsIn } from '../model/terminal-owner'
 import { parseTabs, terminalsOf } from '../model/workspace-tabs'
@@ -8,14 +14,13 @@ import {
   isTauri,
   killSession,
   listProfiles,
-  listSessions,
   readSettings,
   terminalProfileFromSettings,
   writeSession,
   type SessionInfo,
   type TerminalSession,
 } from '@/shared/api'
-import { openEngineStream, sessionHub as hub } from './engine-stream'
+import { sessionHub as hub, sessionList } from './engine-stream'
 
 /**
  * The worktree where a new terminal starts: the worktree `viewed` that the
@@ -65,43 +70,16 @@ async function profileOf(
   return terminalProfileFromSettings(...layers, app)
 }
 
-// Replay only the events that arrived after the request started. A slow
-// session.list must neither detach a new terminal nor revive a dead one.
+/**
+ * The terminal sessions of the engine. The list is read at the start of the
+ * workbench, and again when the engine answers after the connection ends.
+ */
 export function useSessionList() {
-  const [sessions, setSessions] = useState<SessionInfo[]>([])
-  const loading = useRef<Map<string, SessionInfo | null>>(undefined)
-  const change = useCallback((id: string, info: SessionInfo | null) => {
-    loading.current?.set(id, info)
-    setSessions((previous) => {
-      const rest = previous.filter((item) => item.id !== id)
-      return info ? [...rest, info] : rest
-    })
-  }, [])
-  const refresh = useCallback(async () => {
-    const changes = new Map<string, SessionInfo | null>()
-    loading.current = changes
-    try {
-      await openEngineStream()
-      const listed = await listSessions()
-      if (loading.current !== changes) return
-      const live = new Map(listed.map((item) => [item.id, item]))
-      for (const [id, info] of changes) {
-        if (info) live.set(id, info)
-        else live.delete(id)
-      }
-      const next = [...live.values()]
-      setSessions(next)
-      return next
-    } finally {
-      if (loading.current === changes) loading.current = undefined
-    }
-  }, [])
+  const sessions = useSyncExternalStore(sessionList.subscribe, sessionList.get)
   useEffect(() => {
-    if (!isTauri()) return
-    void refresh().catch(() => {})
-    return hub.onEnd((id) => change(id, null))
-  }, [refresh, change])
-  return { sessions, change, refresh }
+    if (isTauri()) void sessionList.refresh().catch(() => {})
+  }, [])
+  return { sessions, change: sessionList.change, refresh: sessionList.refresh }
 }
 
 /**

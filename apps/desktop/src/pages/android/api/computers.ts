@@ -1,7 +1,9 @@
 import { Channel, invoke } from '@tauri-apps/api/core'
 import { z } from 'zod'
 import {
+  hello,
   openStream,
+  Recovery,
   routeStream,
   SessionHub,
   WorktreeWatch,
@@ -53,14 +55,18 @@ export async function connect(computer: Computer) {
   const hub = new SessionHub()
   const watch = new WorktreeWatch()
   const workspaceWatch = new WorkspaceWatch()
-  const route = routeStream(
+  // `hello` is the probe, as it is the check of the connection of the app.
+  const recovery = new Recovery(hello, [
+    watch,
+    hub,
+    { restored: workspaceWatch.changed },
+  ])
+  const route = routeStream({
     hub,
     watch,
-    undefined,
-    undefined,
-    undefined,
-    workspaceWatch.changed,
-  )
+    recovery,
+    workspaceChanged: workspaceWatch.changed,
+  })
   const events = new EventTarget()
   try {
     const welcome = welcomeSchema.parse(reply)

@@ -115,7 +115,7 @@ local workbench ─────► primary engine ◄───── paired work
    - `session.create` and each request that names no session go to its own engine.
    - The frames and the events of all its connections go to the one channel of the web UI, each in the order of its connection.\
      The limit of 1 MiB of the channel ([Protocol](protocol.md#protocol), rule 12) applies to the bytes of all its connections together, because the web UI tells the bytes that it took and not their connection.
-   - When one of its connections ends, the app core sends `connection.closed`, and the web UI attaches each terminal again ([Protocol](protocol.md#protocol), rule 13).\
+   - When one of its connections ends, the app core sends `connection.closed`, and the web UI attaches each terminal again ([Protocol](protocol.md#protocol), rules 13 and 14).\
      The connection to an engine with no session closes with no such event, because no terminal of the web UI is on it.\
      An earlier engine that does not answer a request in 10 seconds loses its connection with `connection.closed`, so that the web UI attaches its terminals again.
    - When two engines have a session with the same id, the primary shows only its own session.

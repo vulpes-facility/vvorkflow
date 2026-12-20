@@ -67,10 +67,19 @@ The receiver checks each message against the schema, at run time.
     One frame can take the count above 1 MiB, and a frame has at most 32 MiB and 21 bytes, so the count stays below 33 MiB and 21 bytes.
 13. When the connection of the app core to the engine ends, each open request fails, and the app core sends the event `connection.closed` on the channel:\
     after the last frame of that connection, and before the first frame of the next connection.\
-    The attachments of that connection are gone: the web UI attaches again, and the next request opens a new connection.\
+    The attachments and the watches of that connection are gone: the web UI attaches and watches again (rule 14), and the next request opens a new connection.\
     An attach is safe to repeat, so an event that the web UI reads late only brings the screen again.\
     The app core never sends a request again by itself.\
     The engine never sends this event.
+14. After `connection.closed`, the web UI restores its parts in one place (`apps/desktop/src/shared/api/recovery.ts`).\
+    At once, each part forgets what the connection held, and sends no request.\
+    Then the web UI sends a probe: on the desktop it lists the sessions, so that the list shows the sessions of the engine again, and on Android it sends `hello`.\
+    The first probe goes at once.\
+    After a probe that does not reach the engine, the next one waits, first 0.5 seconds, and then twice the last wait, up to 10 seconds ([Limits](limits.md#memory-limits)).\
+    A probe reaches the engine when the engine answers it, also with a refusal; the app core gives `failedPrecondition` when it cannot reach the engine.\
+    When a probe reaches the engine, each part asks again for what the connection held: the web UI watches each worktree again ([Changes](files.md#changes)), attaches each terminal that shows, and reads the mail and the workspace again.\
+    A new `connection.closed` starts again from the first probe.\
+    So no part sends its requests while the network is down, and each part comes back without an action of the user.
 
 Status: the methods, the version check, `shutdown`, and the envelope with the `id` are done (M3).\
 The events and the binary frames of the engine, the channel of the Tauri IPC with its limit of 1 MiB, and the event `connection.closed` of the app core are done (M4).

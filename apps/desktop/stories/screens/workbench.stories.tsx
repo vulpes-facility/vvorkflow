@@ -1041,6 +1041,16 @@ export const NoticeLight: Story = {
 export const NoticeReflow320: Story = { ...Notice }
 
 /**
+ * The notice while the window restores its connection to the engine, after
+ * a probe that did not reach it. It has no action: it goes when the engine
+ * answers.
+ */
+export const Reconnecting: Story = {
+  ...Workspaces,
+  args: { ...Workspaces.args, reconnecting: true },
+}
+
+/**
  * The notice of a file tab: the screen test edits scratch.md, and another
  * program changes it on the disk. The notice is in the status bar, and the
  * tab shows that it has one.

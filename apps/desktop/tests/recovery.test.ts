@@ -124,9 +124,9 @@ describe('the restore after a loss of the connection', () => {
     expect(core.of('session.attach', 2_000).some((r) => r.reached)).toBe(true)
     expect(changes).toEqual([{ worktree: '/code/a', paths: null }])
     // While the network is down, only the probe goes.
-    expect(
-      core.sent.filter((r) => !r.reached).map((r) => r.method),
-    ).toEqual(expect.arrayContaining(['session.list']))
+    expect(core.sent.filter((r) => !r.reached).map((r) => r.method)).toEqual(
+      expect.arrayContaining(['session.list']),
+    )
     expect(
       core.sent.filter((r) => !r.reached && r.method !== 'session.list'),
     ).toEqual([])
