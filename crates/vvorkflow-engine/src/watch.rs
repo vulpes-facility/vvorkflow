@@ -51,15 +51,27 @@ struct Paths {
 }
 
 impl Paths {
+    fn invalidate(&mut self) {
+        self.all = true;
+        self.paths.clear();
+    }
+
+    fn insert(&mut self, path: String) {
+        if !self.all {
+            self.paths.insert(path);
+            if self.paths.len() > MAX_PATHS {
+                self.invalidate();
+            }
+        }
+    }
+
     fn add(&mut self, other: &Paths) {
         if other.all {
-            self.all = true;
-        } else {
-            self.paths.extend(other.paths.iter().cloned());
-        }
-        if self.all || self.paths.len() > MAX_PATHS {
-            self.all = true;
-            self.paths.clear();
+            self.invalidate();
+        } else if !self.all {
+            for path in &other.paths {
+                self.insert(path.clone());
+            }
         }
     }
 }
@@ -292,14 +304,17 @@ fn ignored(spot: &Spot) -> BTreeSet<String> {
 /// a path outside it.
 fn relative(path: &Path, folder: &Path) -> Option<String> {
     let rest = path.strip_prefix(folder).ok()?;
-    let names: Option<Vec<&str>> = rest
-        .components()
-        .map(|part| match part {
-            Component::Normal(name) => name.to_str(),
-            _ => None,
-        })
-        .collect();
-    Some(names?.join("/"))
+    let mut name = String::with_capacity(rest.as_os_str().len());
+    for part in rest.components() {
+        let Component::Normal(part) = part else {
+            return None;
+        };
+        if !name.is_empty() {
+            name.push('/');
+        }
+        name.push_str(part.to_str()?);
+    }
+    Some(name)
 }
 
 /// What one event of the system tells.
@@ -318,13 +333,16 @@ enum Seen {
 
 impl Sight {
     fn is_ignored(&self, path: &str) -> bool {
-        path == ".git"
-            || path.starts_with(".git/")
-            || self
-                .ignored
-                .iter()
-                .chain(&self.nested)
-                .any(|folder| path == folder || path.starts_with(&format!("{folder}/")))
+        let mut name = path;
+        loop {
+            if name == ".git" || self.ignored.contains(name) || self.nested.contains(name) {
+                return true;
+            }
+            let Some((parent, _)) = name.rsplit_once('/') else {
+                return false;
+            };
+            name = parent;
+        }
     }
 
     /// Starts the watches of the worktree and of its git data.
@@ -477,17 +495,6 @@ impl Sight {
         }
     }
 
-    fn see(&self, event: &Event) -> Vec<Seen> {
-        if matches!(event.kind, EventKind::Access(_)) {
-            return Vec::new();
-        }
-        event
-            .paths
-            .iter()
-            .map(|path| self.see_path(&event.kind, path))
-            .collect()
-    }
-
     fn see_path(&self, kind: &EventKind, path: &Path) -> Seen {
         let all = |folder, rules| Seen::All { folder, rules };
         // The git data that git names: a change there can change each status.
@@ -582,42 +589,37 @@ fn collect(
                 folders.insert(sight.spot.root.clone());
                 info = true;
                 registry = true;
-                paths.add(&Paths {
-                    all: true,
-                    ..Paths::default()
-                });
-                return;
+                paths.invalidate();
+                return true;
             };
-            for seen in sight.see(&event) {
-                match seen {
-                    Seen::Nothing => {}
-                    Seen::Registry | Seen::Info => {
-                        registry |= matches!(seen, Seen::Registry);
-                        info |= matches!(seen, Seen::Info);
-                        paths.add(&Paths {
-                            all: true,
-                            ..Paths::default()
-                        });
+            if matches!(event.kind, EventKind::Access(_)) {
+                return false;
+            }
+            for path in &event.paths {
+                match sight.see_path(&event.kind, path) {
+                    Seen::Nothing => continue,
+                    Seen::Registry => registry = true,
+                    Seen::Info => info = true,
+                    Seen::Path(path) => {
+                        paths.insert(path);
+                        continue;
                     }
-                    Seen::Path(path) => paths.add(&Paths {
-                        paths: BTreeSet::from([path]),
-                        all: false,
-                    }),
                     Seen::All {
                         folder,
                         rules: changed,
                     } => {
-                        paths.add(&Paths {
-                            all: true,
-                            ..Paths::default()
-                        });
                         folders.extend(folder);
                         rules |= changed;
                     }
                 }
+                paths.invalidate();
             }
+            paths.all || !paths.paths.is_empty()
         };
-        take(first);
+        // Only a change that clients can see starts the collection period.
+        if !take(first) {
+            continue;
+        }
         let deadline = Instant::now() + COLLECT;
         loop {
             let left = deadline.saturating_duration_since(Instant::now());
@@ -625,17 +627,16 @@ fn collect(
                 break;
             }
             match events.recv_timeout(left) {
-                Ok(event) => take(event),
+                Ok(event) => {
+                    take(event);
+                }
                 Err(RecvTimeoutError::Timeout) => break,
                 Err(RecvTimeoutError::Disconnected) => return,
             }
         }
         // A worktree whose path no longer leads to its handle can be another.
         if !same_folder(&sight.spot.dir, &sight.spot.root) {
-            paths.add(&Paths {
-                all: true,
-                ..Paths::default()
-            });
+            paths.invalidate();
         } else if info || registry || rules || !folders.is_empty() {
             let Some(watcher) = watcher.upgrade() else {
                 return;
@@ -653,9 +654,6 @@ fn collect(
             if cfg!(target_os = "linux") {
                 sight.refresh_folders(&mut lock(&watcher), &folders, rules || info || registry);
             }
-        }
-        if !paths.all && paths.paths.is_empty() {
-            continue;
         }
         let Some(state) = state.upgrade() else {
             return;
