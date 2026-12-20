@@ -165,7 +165,9 @@ test('a restored draft keeps its original disk version', async ({ page }) => {
   await openRecent(page, 'vvorkflow')
   await readme(page).click()
   await expect(editor).toContainText('Keep this edit.')
-  await expect(page.getByText(/README.md changed on the disk/)).toBeVisible()
+  await expect(notice(page).getByRole('status')).toHaveText(
+    /^README.md changed on the disk/,
+  )
   await editor.press('Meta+s')
   await expect(
     page.getByRole('dialog', { name: /README.md changed/ }),
