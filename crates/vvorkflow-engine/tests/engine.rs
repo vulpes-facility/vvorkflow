@@ -934,6 +934,43 @@ fn linked_checkouts_are_separate_from_their_parent_and_git_data() {
     );
 }
 
+/// A worktree keeps each registered worktree inside it out of its requests,
+/// also after a sibling opens with the main worktree approved and that
+/// nested worktree still pending.
+#[test]
+fn a_sibling_open_keeps_the_nested_worktrees_of_the_main_worktree() {
+    let base = tempfile::tempdir().unwrap();
+    let main = repository(base.path());
+    let nested = main.join("wt/task");
+    assert!(git(
+        &main,
+        &["worktree", "add", "--detach", nested.to_str().unwrap()]
+    ));
+    let engine = engine();
+    let read = || {
+        engine.read_file(vvorkflow_protocol::ReadFile {
+            worktree: text(&main),
+            path: "wt/task/README.md".into(),
+        })
+    };
+    engine
+        .open_folder(OpenFolder {
+            path: text(&main),
+            ..Default::default()
+        })
+        .unwrap();
+    assert_eq!(read().unwrap_err().code, ErrorCode::PermissionDenied);
+    let sibling = engine
+        .open_folder(OpenFolder {
+            path: text(&base.path().join("app.feature")),
+            approved: vec![text(&main)],
+            ..Default::default()
+        })
+        .unwrap();
+    assert_eq!(sibling.pending, [text(&nested)]);
+    assert_eq!(read().unwrap_err().code, ErrorCode::PermissionDenied);
+}
+
 #[test]
 fn remote_discovery_omits_even_approved_paths_outside_the_projects_root() {
     let base = tempfile::tempdir().unwrap();
