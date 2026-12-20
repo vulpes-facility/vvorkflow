@@ -37,11 +37,16 @@ export function useWorkbenchCommands(
     const state = current.current
     if (state) dispatchCommand(state.table, id, state.blocked || hasModal())
   }, [])
-  const action = (id: string) => () => {
-    const state = current.current
-    if (state && state.panel === panel && state.workspace === workspace)
-      runCommand(id)
-  }
+  // An action keeps its identity while the active panel and the workspace
+  // stay, so that a tab that reads it renders again only when they change.
+  const action = useCallback(
+    (id: string) => () => {
+      const state = current.current
+      if (state && state.panel === panel && state.workspace === workspace)
+        runCommand(id)
+    },
+    [panel, workspace, runCommand],
+  )
   const commands: Command[] = table.flatMap((entry) =>
     entry.run ? [{ ...entry, run: action(entry.id) }] : [],
   )

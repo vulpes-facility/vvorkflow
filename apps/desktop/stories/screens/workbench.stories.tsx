@@ -396,6 +396,20 @@ export const Files: Story = {
  */
 export const Search: Story = { ...Files }
 
+/**
+ * The sample files in a workspace that keeps no open folders yet: the
+ * Explorer and the Search view keep their state in the workspace while
+ * another view of the side bar shows.
+ */
+export const FilesInWorkspace: Story = {
+  ...Files,
+  args: {
+    ...Files.args,
+    expandedPaths: undefined,
+    workspace: { key: '/code/vvorkflow', save: fn() },
+  },
+}
+
 export const QuickOpen: Story = { ...Files }
 function sampleStatusLine(custom = false) {
   let managed = false

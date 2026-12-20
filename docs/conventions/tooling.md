@@ -75,3 +75,8 @@ This file gives only the rules that are different from that plugin, or that it d
     Use a maintained library when it covers the required behavior, especially when several platforms need the same operation.\
     Check platform support, permissions, license, maintenance and the cost of new dependencies.\
     If a platform needs custom code, isolate that code and test the behavior that the library does not cover.
+20. The React Compiler memoizes the components and the hooks of `apps/desktop/src`.\
+    `tests/react-compiler.test.ts` compiles each file, and fails when the compiler skips a function in a file that is not on its list of known files.\
+    The list only shrinks: remove a file from it when the file compiles.\
+    A component MUST NOT read a value that changes outside React, such as a field of a class or of a dockview panel, during render, because the compiler keeps the first value.\
+    Read such a value in an event handler, in an effect, or in the state initializer of a child when it mounts.
