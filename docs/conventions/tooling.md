@@ -4,7 +4,9 @@ The project uses the tools of the `vulpes-conventions` plugin.\
 This file gives only the rules that are different from that plugin, or that it does not give.
 
 1. Lint TypeScript with oxlint, not ESLint.\
-   create-vite 9 makes oxlint the linter of the `react-compiler-ts` template.
+   create-vite 9 makes oxlint the linter of the `react-compiler-ts` template.\
+   In `apps/desktop/src`, the rule `no-restricted-imports` refuses `listen` and `once` of `@tauri-apps/api/event`, because a global listener also hears the events that the app core sends to the other windows.\
+   `onWindowEvent` of `src/shared/api/window.ts` listens on the current window.
 2. Keep the shadcn components in `apps/desktop/src/shared/ui/`.\
    `components.json` points shadcn at the `shared` segments of Feature-Sliced Design.\
    You MAY change their classes to fit the design, but keep their structure and their exports, so that the diff of a later `shadcn add` stays small.\

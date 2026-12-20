@@ -15,6 +15,7 @@ The running app listens beside the engine endpoint of the user, with the same ch
 The window owns its router, terminal stream, media listener, child browser views and workspace claim.\
 The claim holds the workspace of the window and the workspaces that it continues ([Terminals of a workspace](workspaces.md#terminals-of-a-workspace)).\
 The operating system menu sends actions to the focused window.\
+Each window hears only the events that the app core sends to it, such as a menu command, a new address of one of its browser pages and a change of the peers, and not the events of the other windows.\
 A second claim for the same engine and canonical workspace key MUST focus the first window.\
 Before writing a workspace file or backup, the app MUST reject a request for a workspace that another window owns on that engine.\
 This check also applies when **Add project to workspace** opens a save dialog before the new workspace has a claim.\
