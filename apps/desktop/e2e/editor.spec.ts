@@ -352,6 +352,21 @@ test('a key with AltGr types its character and runs no binding of the editor', a
   await expect(page.locator('.cm-goto-line input[name=line]')).toBeFocused()
 })
 
+test('a binding that prevents a key and does not take it leaves the key to the next binding', async ({
+  page,
+}) => {
+  // On macOS, Mod-Shift-z finds Mod-z first. With no more to undo, Mod-z
+  // prevents the key and does not take it, so Mod-Shift-z redoes.
+  await open(page, 'harness', '&args=platform:macos')
+  await content(page).click()
+  await page.keyboard.press('Meta+End')
+  await page.keyboard.insertText('Keep this edit.')
+  await page.keyboard.press('Meta+z')
+  await expect(content(page)).not.toContainText('Keep this edit.')
+  await page.keyboard.press('Meta+Shift+z')
+  await expect(content(page)).toContainText('Keep this edit.')
+})
+
 test('AltGr+U leaves the collapsed regions of a diff, and Ctrl+Alt+U opens them', async ({
   page,
 }) => {

@@ -259,18 +259,18 @@ export interface KitOptions {
 }
 
 /**
- * Whether the key that each editor handles came with AltGr: the last keydown
- * in its content or in one of its panels, such as the search.
+ * The key that each editor handles: the last keydown in its content or in one
+ * of its panels, such as the search.
  */
-const altGraph = new WeakMap<EditorView, boolean>()
+const lastKey = new WeakMap<EditorView, KeyboardEvent>()
 
 /**
- * Records the AltGr state of each keydown of the editor before a keymap runs:
- * in the capture phase on the root of the editor, so that it also sees a key
- * in a panel, which runs the keymaps with `runScopeHandlers`.
+ * Records each keydown of the editor before a keymap runs: in the capture
+ * phase on the root of the editor, so that it also sees a key in a panel,
+ * which runs the keymaps with `runScopeHandlers`.
  */
-const altGraphRecord = ViewPlugin.define((view) => {
-  const record = (event: KeyboardEvent) => altGraph.set(view, isAltGraph(event))
+const keyRecord = ViewPlugin.define((view) => {
+  const record = (event: KeyboardEvent) => lastKey.set(view, event)
   view.dom.addEventListener('keydown', record, true)
   return {
     destroy: () => view.dom.removeEventListener('keydown', record, true),
@@ -281,9 +281,14 @@ const altGraphRecord = ViewPlugin.define((view) => {
  * A binding that runs only for a key without AltGr. AltGr makes text, never a
  * shortcut, as in the workbench: on Windows AltGr comes as Ctrl+Alt, and on
  * macOS and Linux CodeMirror reads a Ctrl+Alt letter by its key code, so that
- * AltGr+G of a German layout would run Mod-Alt-g. The `preventDefault` of the
- * binding moves into its commands, so that it applies only to a key without
- * AltGr, and the character of a key with AltGr reaches the text.
+ * AltGr+G of a German layout would run Mod-Alt-g.
+ *
+ * The `preventDefault` of the binding applies only to a key without AltGr,
+ * so that the character of a key with AltGr reaches the text. As in
+ * CodeMirror, it prevents the default of a key that the commands of the
+ * binding do not take, and the next binding of the key still runs: on macOS,
+ * Mod-Shift-z finds Mod-z first, which prevents and does not undo, and then
+ * redoes.
  */
 function textOnAltGraph({
   run,
@@ -292,15 +297,24 @@ function textOnAltGraph({
   preventDefault,
   ...binding
 }: KeyBinding): KeyBinding {
-  const guard =
+  const guard = (event: KeyboardEvent | undefined, command: () => boolean) => {
+    if (event && isAltGraph(event)) return false
+    if (command()) return true
+    if (preventDefault) {
+      event?.preventDefault()
+      if (binding.stopPropagation) event?.stopPropagation()
+    }
+    return false
+  }
+  const guarded =
     (command: Command = () => false): Command =>
     (view) =>
-      !altGraph.get(view) && (command(view) || preventDefault === true)
+      guard(lastKey.get(view), () => command(view))
   return {
     ...binding,
-    run: guard(run),
-    shift: shift && guard(shift),
-    any: any && ((view, event) => guard(() => any(view, event))(view)),
+    run: guarded(run),
+    shift: shift && guarded(shift),
+    any: any && ((view, event) => guard(event, () => any(view, event))),
   }
 }
 
@@ -328,7 +342,7 @@ function keysExtension(
   options: KitOptions,
 ): Extension {
   return [
-    altGraphRecord,
+    keyRecord,
     Prec.highest(
       editorKeymap([
         tableBinding('save', platform, (view) => hooks.save(view)),
