@@ -1,6 +1,6 @@
-import AxeBuilder from '@axe-core/playwright'
 import { expect, test, type Page } from '@playwright/test'
 import { tabToControl } from './keyboard.js'
+import { screenProblems } from './screen-checks.js'
 
 /**
  * Waits until the open tooltip shows at full opacity. It fades in after it
@@ -137,6 +137,9 @@ const screens = [
   'screens-mediaviewer--video',
   'screens-mediaviewer--audio',
   'screens-mediaviewer--reflow-320',
+  'screens-details--dark',
+  'screens-details--light',
+  'screens-details--reflow-320',
   'foundations-tokens--dark',
   'foundations-tokens--light',
 ]
@@ -185,6 +188,7 @@ const viewports: Record<string, { width: number; height: number }> = {
   'screens-markdownpreview--reflow-320': { width: 320, height: 640 },
   'screens-markdownpreview--long-lines-320': { width: 320, height: 640 },
   'screens-mediaviewer--reflow-320': { width: 320, height: 480 },
+  'screens-details--reflow-320': { width: 320, height: 640 },
 }
 
 for (const id of screens) {
@@ -519,78 +523,25 @@ for (const id of screens) {
       )
     }
 
-    // WCAG 2.2 Level A and AA rules, as axe-core implements them.
-    // An open tooltip or dialog is in a portal outside the root of the story.
-    const results = await new AxeBuilder({ page })
-      .include('#storybook-root')
-      .include('[data-slot="tooltip-content"]')
-      .include('[data-slot="dialog-content"]')
-      .withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa'])
-      .analyze()
-    expect(
-      results.violations.map(({ id: rule, nodes }) => ({
-        rule,
-        targets: nodes.map((node) => node.target),
-      })),
-    ).toEqual([])
-
-    // WCAG 2.2 SC 2.5.8: each pointer target is 24 by 24 CSS pixels or more.
-    // A separator is left out: it is a 1 px line that passes by the spacing
-    // exception of the criterion, and the arrow keys also move it. The input
-    // of a terminal is left out too: it is invisible and takes the keys and
-    // the IME, and the pointer target is the whole terminal screen.
-    const smallTargets = await page.evaluate(() => {
-      const selector = [
-        'button',
-        'a[href]',
-        'input',
-        'select',
-        'textarea',
-        '[role="tab"]',
-        '[role="button"]',
-        '[role="link"]',
-        '[data-pointer-target]',
-      ].join(', ')
-      return [
-        ...document.querySelectorAll<HTMLElement>(
-          `:is(#storybook-root, [data-slot="dialog-content"]) :is(${selector})`,
+    // The details screens show the popover of a room.
+    if (id.startsWith('screens-details--')) {
+      await page.getByRole('button', { name: 'win-tests details' }).click()
+      await page.getByRole('dialog', { name: 'win-tests' }).waitFor()
+      await page.mouse.move(0, 0)
+      await expect(page.locator('[data-slot="tooltip-content"]')).toHaveCount(0)
+      await page.evaluate(() =>
+        Promise.allSettled(
+          document.getAnimations().map((animation) => animation.finished),
         ),
-      ]
-        .filter(
-          (element) =>
-            element.getClientRects().length > 0 &&
-            !element.matches('.xterm-helper-textarea') &&
-            // A link in a sentence is exempt (SC 2.5.8, inline).
-            !element.hasAttribute('data-inline-link'),
-        )
-        .map((element) => {
-          const { width, height } = element.getBoundingClientRect()
-          const name = element.getAttribute('aria-label') ?? element.title ?? ''
-          return {
-            target: `${element.tagName.toLowerCase()} ${name || element.textContent?.trim()}`,
-            width,
-            height,
-          }
-        })
-        .filter(({ width, height }) => width < 24 || height < 24)
+      )
+    }
+
+    // WCAG 2.2 Level A and AA, the target sizes, and no horizontal scroll.
+    expect(await screenProblems(page)).toEqual({
+      violations: [],
+      smallTargets: [],
+      overflowing: [],
     })
-    expect(smallTargets).toEqual([])
-
-    // WCAG 2.2 SC 1.4.10: no horizontal scroll, in the page or in a scroll area.
-    const overflowing = await page.evaluate(() =>
-      [
-        document.documentElement,
-        ...document.querySelectorAll<HTMLElement>(
-          '[role="region"], [data-slot="dialog-content"]',
-        ),
-      ]
-        .filter((element) => element.scrollWidth > element.clientWidth + 1)
-        .map(
-          (element) =>
-            element.getAttribute('aria-label') ?? element.tagName.toLowerCase(),
-        ),
-    )
-    expect(overflowing).toEqual([])
 
     // The Explorer screens show one row in its hover state.
     if (id.startsWith('screens-workbench--explorer')) {

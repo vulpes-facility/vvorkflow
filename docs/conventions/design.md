@@ -80,7 +80,8 @@ The app MUST conform to WCAG 2.2 Level AA.
    Only menus, popovers, and the command palette move, for 120 to 160 ms.
 10. `pnpm screens` checks each screen story with axe-core, for the rules of WCAG 2.0, 2.1, and 2.2 at Level A and AA.\
     It also measures each pointer target, and finds horizontal scroll in the page and in each scroll area.\
-    A screen MUST pass all of these checks.
+    A screen MUST pass all of these checks.\
+    The checks leave out the focus guards of Base UI (`[data-base-ui-focus-guard]`), visually hidden spans of 1 by 1 CSS pixels that keep the focus order of a popup, because they are not controls: in WebKit on macOS, Base UI gives them `role="button"` only so that its focus trap catches the cursor of VoiceOver (`e2e/screen-checks.ts`).
 
 ## Shell
 
@@ -155,6 +156,25 @@ The shell follows value 5 of the [core values](../core-values.md).
    These live regions stay in the page without a notice, so that a screen reader reads each new notice.\
    The colors are the tokens of the status bar, with `--destructive` for an error.\
    The owner asked for this rule on 2026-12-19, after a backup notice pushed the editor down.
+
+## Side bar views
+
+1. A view of the side bar MUST NOT fold out an item in its content.\
+   Only these parts fold: a whole section, the Explorer tree, the file groups of the Search results, which are a tree, and the Replace and Filters rows of the Search view, which are tools of the view and fold in their row.
+2. Details MUST open with no change of the layout.\
+   A summary and a direct link stay in the row.\
+   Short details open in a popover at their control (`Popover` in `src/shared/ui/popover.tsx`).\
+   Long text, a long list, and a confirmation open in a modal dialog, with the `Dialog` of `src/shared/ui/dialog.tsx`, as in Settings.\
+   A modal dialog is not only for a question (item 6 of [Shell](#shell)).
+3. A popover opens from its control with a click, Enter, or Space, and not on hover.\
+   Escape, a click outside, and the control close it.\
+   When the focus was in the popover, it goes back to the control.\
+   A click on another control keeps the focus on that control, also during the exit animation (`keepMovedFocus`).\
+   A popover is not modal: Tab can move the focus out of it, and then it closes.\
+   Its targets are 24 by 24 CSS pixels or more, it uses only the design tokens, and it stays in a window of 320 CSS pixels.\
+   Content that shows on hover or keyboard focus, such as the tooltip of its control, follows WCAG 2.2 SC 1.4.13: Escape closes it, the pointer can move onto it, and it stays until the user moves away.
+4. A browser page hides while a popover is open, because a webview stays over the web UI ([Browser panel](../architecture/workbench.md#browser-panel)).
+5. `e2e/details.spec.ts` checks these rules on the `Screens/Details` stories: the place of each row before and after a popover or a dialog opens, the keyboard, the focus, the window of 320 CSS pixels, and the browser page.
 
 ## Editor tabs
 

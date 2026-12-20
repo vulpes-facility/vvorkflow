@@ -18,19 +18,19 @@ interface BrowserViewProps {
 }
 
 /**
- * Whether a dialog, a menu or a tooltip of the window is open, which a page
- * would cover.
+ * Whether a dialog, a menu, a popover or a tooltip of the window is open,
+ * which a page would cover.
  */
 const covered = () =>
   document.querySelector(
-    '[role="dialog"], [role="menu"], [role="listbox"], [data-slot="tooltip-content"]',
+    '[role="dialog"], [role="menu"], [role="listbox"], [data-slot="popover-content"], [data-slot="tooltip-content"]',
   ) !== null
 
 /**
  * A browser tab: the address bar, and the area that the page covers. The
  * page opens at the first address; it shows only while the tab shows and
- * no dialog, menu or tooltip is open, because a webview stays over the web UI. The
- * parameters of the panel keep the address of the page.
+ * no dialog, menu, popover or tooltip is open, because a webview stays over
+ * the web UI. The parameters of the panel keep the address of the page.
  */
 export function BrowserView({ id, url, source, panel }: BrowserViewProps) {
   const [address, setAddress] = useState(url ?? '')
@@ -65,8 +65,8 @@ export function BrowserView({ id, url, source, panel }: BrowserViewProps) {
     [source, id, panel],
   )
 
-  // The page follows its area, the visibility of the tab, and the dialogs
-  // and the menus of the window.
+  // The page follows its area, the visibility of the tab, and the layers of
+  // the window.
   useEffect(() => {
     const element = area.current
     if (!opened || !element) return
