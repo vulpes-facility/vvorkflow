@@ -206,35 +206,105 @@ impl Manager {
 mod tests {
     use super::*;
 
-    // An engine with a listener, its own trust file and the primary lock, in
-    // a temporary folder. It never reads the trust file of this user.
-    async fn primary(folder: &Path) -> (Manager, Option<DirectListener>, PathBuf) {
-        let trust = folder.join("direct/trusted.json");
-        std::fs::create_dir_all(trust.parent().unwrap()).unwrap();
-        std::fs::write(&trust, "[]").unwrap();
+    // An engine in a temporary folder before its start. It never reads the
+    // trust file of this user.
+    fn engine(folder: &Path) -> Manager {
         std::fs::create_dir_all(folder.join("config")).unwrap();
         let endpoint = Endpoint::in_folder(folder.join("run"));
         endpoint.prepare().unwrap();
-        let profile = Arc::new(Profile::new(&endpoint, folder, &folder.join("config/x")));
-        profile.active.store(true, Ordering::Release);
-        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let direct = DirectListener::new(listener, Device::generate().unwrap(), trust.clone());
-        let manager = Manager {
-            primary: profile.claim().unwrap(),
-            profile: Some(profile),
+        Manager {
+            primary: None,
+            profile: Some(Arc::new(Profile::new(
+                &endpoint,
+                folder,
+                &folder.join("config/x"),
+            ))),
             transferring: false,
             retired: None,
             file: Some(folder.join("config/listener.json")),
             preferred: None,
-            enabled: true,
+            enabled: false,
             retry: None,
             delay: 1,
             generation: Uuid::new_v4(),
             problem: None,
             root: folder.to_owned(),
             unconfirmed: Vec::new(),
-        };
+        }
+    }
+
+    // An engine with a listener, its own trust file and the primary lock, in
+    // a temporary folder.
+    async fn primary(folder: &Path) -> (Manager, Option<DirectListener>, PathBuf) {
+        let trust = folder.join("direct/trusted.json");
+        std::fs::create_dir_all(trust.parent().unwrap()).unwrap();
+        std::fs::write(&trust, "[]").unwrap();
+        let mut manager = engine(folder);
+        let profile = manager.profile.clone().unwrap();
+        profile.active.store(true, Ordering::Release);
+        manager.primary = profile.claim().unwrap();
+        manager.enabled = true;
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let direct = DirectListener::new(listener, Device::generate().unwrap(), trust.clone());
         (manager, Some(direct.unwrap()), trust)
+    }
+
+    // A Unix socket path has a short limit, and the macOS TMPDIR is long.
+    fn folder() -> tempfile::TempDir {
+        #[cfg(unix)]
+        return tempfile::tempdir_in("/tmp").unwrap();
+        #[cfg(windows)]
+        return tempfile::tempdir().unwrap();
+    }
+
+    // The access connection that an engine of an earlier release takes
+    // first, with its request.
+    async fn request(
+        listener: &mut crate::Listener,
+    ) -> (WebSocketStream<crate::ServerStream>, Local) {
+        let stream = listener.accept().await.unwrap();
+        let mut ws = tokio_tungstenite::accept_async(stream).await.unwrap();
+        let local = read(&mut ws).await.unwrap();
+        (ws, local)
+    }
+
+    // The current owner on an earlier endpoint: it holds the lock until the
+    // request of the new release, releases its listener, and tells the
+    // answer of the new owner.
+    fn owner(manager: &Manager, release: &str) -> tokio::task::JoinHandle<bool> {
+        let profile = manager.profile.as_ref().unwrap();
+        let lock = profile.claim().unwrap().unwrap();
+        let mut listener = profile.endpoint.of_version(release).bind().unwrap();
+        tokio::spawn(async move {
+            let (mut ws, local) = request(&mut listener).await;
+            assert!(matches!(local, Local::Handover(_)));
+            drop(lock);
+            send(&mut ws, &true).await.unwrap();
+            read(&mut ws).await.unwrap()
+        })
+    }
+
+    // The previous owner can still hold the port for a moment as it
+    // drains. The new owner keeps its local work and tries again.
+    #[tokio::test]
+    async fn a_new_owner_stays_primary_and_retries_when_the_handed_address_is_busy() {
+        let folder = folder();
+        let mut manager = engine(folder.path());
+        let busy = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = busy.local_addr().unwrap();
+        let preference = Preference::Remote {
+            enabled: true,
+            address: Some(address),
+        };
+        write(manager.file.as_ref().unwrap(), &preference).unwrap();
+        let previous = owner(&manager, "0.0.1");
+        let mut direct = None;
+        assert_eq!(manager.start_primary(&mut direct).await, Ok(()));
+        assert!(manager.primary.is_some() && !manager.secondary());
+        assert!(direct.is_none() && manager.pending());
+        let busy = format!("Another process is using {address}.");
+        assert_eq!(manager.problem.as_ref(), Some(&busy));
+        assert!(previous.await.unwrap(), "the previous owner drains");
     }
 
     fn granted(trust: &Path) -> Vec<Entry> {
