@@ -152,8 +152,13 @@ pub(super) fn write(path: &Path, value: &impl Serialize) -> Result<(), String> {
     file.persist(path).map_err(error)?;
     Ok(())
 }
-fn entries() -> Result<Vec<Entry>, String> {
-    match std::fs::read(Device::trust_path()?) {
+// A listener keeps its grants in its own file. Without a listener, the
+// grants are in the trust file of this user.
+fn trust_file(direct: Option<&DirectListener>) -> Result<PathBuf, String> {
+    direct.map_or_else(Device::trust_path, |d| Ok(d.path.clone()))
+}
+fn entries(direct: Option<&DirectListener>) -> Result<Vec<Entry>, String> {
+    match std::fs::read(trust_file(direct)?) {
         Ok(data) => serde_json::from_slice(&data).map_err(error),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Vec::new()),
         Err(e) => Err(error(e)),
@@ -172,7 +177,7 @@ pub struct Peer {
 }
 
 pub fn peers() -> Result<Vec<Peer>, String> {
-    routes(&entries()?)
+    routes(&entries(None)?)
 }
 
 pub(super) fn routes(entries: &[Entry]) -> Result<Vec<Peer>, String> {
@@ -455,7 +460,7 @@ impl Manager {
                     Action::Forget { id } => (id, None),
                     _ => unreachable!(),
                 };
-                let mut all = entries()?;
+                let mut all = entries(direct.as_ref())?;
                 let index = all
                     .iter()
                     .position(|e| fingerprint(e).as_ref() == Ok(&id))
@@ -491,7 +496,7 @@ impl Manager {
                 if self.generation != generation || direct.is_none() {
                     return Err(EXPIRED.into());
                 }
-                let mut all = entries()?;
+                let mut all = entries(direct.as_ref())?;
                 if all.iter().any(|e| {
                     e.certificate == entry.certificate
                         || (entry.address.is_some() && e.address == entry.address)
@@ -505,7 +510,7 @@ impl Manager {
                 return Ok(Reply::Done);
             }
             Change::Undo(entry) => {
-                let mut all = entries()?;
+                let mut all = entries(direct.as_ref())?;
                 if let Some(index) = all.iter().position(|e| *e == entry) {
                     all.remove(index);
                     save(all, direct.as_ref())?;
@@ -513,7 +518,7 @@ impl Manager {
                 return Ok(Reply::Done);
             }
         }
-        let devices = entries().and_then(|items| {
+        let devices = entries(direct.as_ref()).and_then(|items| {
             items
                 .into_iter()
                 .map(|entry| {
@@ -553,7 +558,7 @@ impl Manager {
 }
 
 fn save(all: Vec<Entry>, direct: Option<&DirectListener>) -> Result<(), String> {
-    let path = Device::trust_path()?;
+    let path = trust_file(direct)?;
     if let Some(d) = direct {
         let mut active = d.trust.lock().unwrap();
         let next = if all.is_empty() {

@@ -223,6 +223,8 @@ impl Trust {
 pub struct DirectListener {
     listener: TcpListener,
     trust: Arc<Mutex<Trust>>,
+    // The listener reads its grants from this file and never from another.
+    path: PathBuf,
     pub(crate) device: Arc<Device>,
     _watch: RecommendedWatcher,
     changed: Arc<tokio::sync::Notify>,
@@ -304,6 +306,7 @@ impl DirectListener {
         Ok(Self {
             listener,
             trust,
+            path,
             device,
             _watch: watcher,
             changed,
