@@ -167,6 +167,8 @@ The shell follows value 5 of the [core values](../core-values.md).
    A summary and a direct link stay in the row.\
    Short details open in a popover at their control (`Popover` in `src/shared/ui/popover.tsx`).\
    Long text, a long list, and a confirmation open in a modal dialog, with the `Dialog` of `src/shared/ui/dialog.tsx`, as in Settings.\
+   A confirmation acts only on the scope that it names when it opens: it binds the engine and the target at that time.\
+   When that engine or that target is no longer valid, the confirmation MUST close without an action, and it MUST NOT act on a different scope.\
    A modal dialog is not only for a question (item 6 of [Shell](#shell)).
 3. A popover opens from its control with a click, Enter, or Space, and not on hover.\
    Escape, a click outside, and the control close it.\
@@ -268,17 +270,22 @@ These rules apply to each kind of tab in each group of the editor area: a file, 
 ## Pager
 
 1. The view has three sections that fold as a whole: **Rooms**, **Agents**, and **Messages** (item 1 of [Side bar views](#side-bar-views)).\
-   Each header shows the count of its items.\
+   Each header shows the count of its items, and the header of **Messages** ends with **Clear history**.\
    **Rooms** stays when there is no room, and says so.
-2. A room row shows the room ID and the count of its members.\
-   Selecting the row filters **Agents** and **Messages** by the room, and selecting it again clears the filter.\
+2. A room row shows the room ID and the count of its members, or **Ended** for a room that only the history keeps.\
+   Selecting the row shows its records in **Messages** and filters **Agents** by its members, and selecting it again clears the selection.\
    The details button at the end of the row opens the description and the members in a popover.
-3. An agent row shows the agent name and the first four characters of its run ID above the machine and the workspace, with the icon centered across both lines.\
+3. An agent row shows the agent name and the first four characters of its ID above the machine and the workspace, with the icon centered across both lines.\
+   An agent that ended has its own icon, and **Ended** after its place.\
    Its tooltip shows the full ID and the location on hover and keyboard focus.\
-   Selecting the row filters **Messages** by the run, and selecting it again clears the filter.
-4. A message row shows the sender, the recipient, and the local time above a preview of up to two lines.\
-   When both agents have the same name, each name has the first four characters of its run ID.\
-   Activating the row opens a modal dialog with the full text as selectable plain text and the delivery details: the sender, the recipient, the room, the delivery time, the message ID, and the reply reference.
+   Selecting the row shows its records, also in a selected room, and selecting it again clears the selection.
+4. A message row shows the sender, the recipient or the room of a room send, the local time, and a mark for the state of its delivery, above a preview of up to two lines.\
+   When both agents have the same name, each name has the first four characters of its ID.\
+   Activating the row opens a modal dialog with the full text as selectable plain text and the delivery details: the sender, the room, the time, the message ID, the reply reference, and the delivery and the acknowledgment of each recipient.
+5. A join and a leave are plain rows with the time. A description change opens the new description in a popover.\
+   **Show older** at the end of **Messages** adds the next page.
+6. **Clear history** opens a modal dialog, which names the scope and the engine and says that unacknowledged messages stay.\
+   The scope is the selected room, the selected agent, or the whole history when the dialog opens (item 2 of [Side bar views](#side-bar-views)).
 
 ## Explorer
 

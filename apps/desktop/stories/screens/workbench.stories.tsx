@@ -591,7 +591,6 @@ export const AgentsPager: Story = {
         machine: 'MacBook-Pro',
         runs: [],
         rooms: [],
-        messages: [],
       }),
     },
     agentHome: {
@@ -645,7 +644,6 @@ export const AgentsPagerRestart: Story = {
             remote: null,
           })),
         rooms: [],
-        messages: [],
       }),
       // Like the engine, report each change of the runs to every window.
       subscribe(changed) {
@@ -721,7 +719,7 @@ export const PagerLoading: Story = {
   ...Pager,
   args: {
     ...Pager.args,
-    mail: { read: () => new Promise(() => {}), subscribe: () => () => {} },
+    mail: { ...sampleMail(), read: () => new Promise(() => {}) },
   },
 }
 export const SourceControl: Story = {

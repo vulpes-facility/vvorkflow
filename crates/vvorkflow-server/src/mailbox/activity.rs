@@ -1,10 +1,9 @@
-//! Read-only workbench history. This is separate from the run-owned inbox
-//! and is never part of the local CLI or the peer protocol.
+//! The live state of the mail for the workbench: the runs, the rooms and a
+//! notice of each change. The messages are in the history. This is never
+//! part of the local CLI or the peer protocol.
 use super::*;
 use std::time::{SystemTime, UNIX_EPOCH};
-use vvorkflow_protocol::{MailMessage, MailSnapshot};
-
-const LIMIT: usize = 256;
+use vvorkflow_protocol::MailSnapshot;
 
 pub(super) fn now_ms() -> u64 {
     SystemTime::now()
@@ -14,14 +13,12 @@ pub(super) fn now_ms() -> u64 {
 }
 
 pub(super) struct Activity {
-    recent: Mutex<VecDeque<(String, Option<String>, MailMessage)>>,
     changes: watch::Sender<()>,
 }
 
 impl Default for Activity {
     fn default() -> Self {
         Self {
-            recent: Mutex::default(),
             changes: watch::channel(()).0,
         }
     }
@@ -47,6 +44,7 @@ pub(super) fn local(member: &Member) -> MailRun {
 }
 
 impl Activity {
+    /// A registration, a room, a peer roster or the history changed.
     pub(super) fn changed(&self) {
         self.changes.send_replace(());
     }
@@ -55,35 +53,6 @@ impl Activity {
     pub(super) fn notifier(&self) -> watch::Sender<()> {
         self.changes.clone()
     }
-
-    pub(super) fn record(
-        &self,
-        workspace: &str,
-        other: Option<&str>,
-        from: MailRun,
-        to: MailRun,
-        letter: &Letter,
-    ) {
-        let mut recent = self.recent.lock().unwrap_or_else(|p| p.into_inner());
-        if recent.len() == LIMIT {
-            recent.pop_back();
-        }
-        recent.push_front((
-            workspace.to_owned(),
-            other.filter(|name| *name != workspace).map(str::to_owned),
-            MailMessage {
-                room: letter.room.clone(),
-                broadcast: letter.broadcast.then_some(true),
-                id: letter.id.to_string(),
-                from,
-                to,
-                body: letter.body.clone(),
-                reply_to: letter.reply_to.map(|id| id.to_string()),
-                time_ms: now_ms(),
-            },
-        ));
-        self.changed();
-    }
 }
 
 impl Mail {
@@ -91,25 +60,15 @@ impl Mail {
         self.activity.changes.subscribe()
     }
 
-    pub(crate) fn snapshot(&self, workspace: &str) -> MailSnapshot {
+    pub(crate) fn snapshot(&self) -> MailSnapshot {
         let members = self.members();
         let mut runs: Vec<_> = members.values().map(local).collect();
         runs.extend(self.peers.visible_runs());
         runs.sort_by(|a, b| (a.remote.is_some(), &a.id).cmp(&(b.remote.is_some(), &b.id)));
-        let messages = self
-            .activity
-            .recent
-            .lock()
-            .unwrap_or_else(|p| p.into_inner())
-            .iter()
-            .filter(|(key, other, _)| key == workspace || other.as_deref() == Some(workspace))
-            .map(|(_, _, letter)| letter.clone())
-            .collect();
         MailSnapshot {
             machine: self.peers.machine.clone(),
             rooms: Some(self.directory(&members)),
             runs,
-            messages,
         }
     }
 }

@@ -214,7 +214,7 @@ See [the launch instructions](../README.md#install-the-pager-plugin) for this ca
   Removing a saved engine MUST prevent further deliveries through that connection.\
   Delivery MUST preserve run IDs, retry keys, acknowledgments and event notifications.\
   A retry MUST NOT redirect a message to a replacement run.\
-  The [Pager view](architecture/workbench.md#pager-view) MUST let the owner inspect current registrations and recent deliveries without consuming an agent's messages.
+  The [Pager view](architecture/workbench.md#pager-view) MUST let the owner inspect current registrations and the history of each agent and room without consuming an agent's messages.
 
 The Agents tab does not include enable switches, session management or task coordination.\
 The [terminal session](architecture/terminals.md#terminal-sessions) determines how long an agent can run.

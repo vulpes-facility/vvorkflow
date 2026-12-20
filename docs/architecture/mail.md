@@ -255,7 +255,7 @@ The history survives a restart, a handover, an update and a reboot within a day.
    The engine MUST NOT write a message body, a room name or an address to disk outside the encrypted shards.
 5. Each change takes the exclusive lock of `history/history.lock`, reads the shard and changes it.\
    Thus each engine of the profile can change the history, also during a handover.\
-   The engine writes the shard again only when its content changed, and only then does it send `mail.changed` ([Pager view](workbench.md#pager-view), rule 4).
+   The engine writes the shard again only when its content changed, and only then does it send `mail.changed` ([Pager view](workbench.md#pager-view), rule 3).
 6. Each read and each change drops the part of a shard that is older than a day, with no timer.\
    An engine does this for each shard when it starts to use the history.\
    It writes only the shards that lost a part.\

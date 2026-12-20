@@ -161,7 +161,8 @@ impl History {
                 history.agents.push(MailHistoryAgent {
                     id: ledger.address.to_string(),
                     agent: ledger.agent,
-                    workspace: ledger.workspace,
+                    // The name of the workspace, as in the records.
+                    workspace: activity::label(&ledger.workspace),
                     updated_ms: ledger.updated_ms,
                     lost: ledger.lost,
                     messages: ledger.entries.len() as u32,

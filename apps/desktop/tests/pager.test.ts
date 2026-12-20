@@ -1,0 +1,101 @@
+import { describe, expect, it } from 'vitest'
+import {
+  deliveryState,
+  pagerAgents,
+  pagerRooms,
+  type MailHistory,
+  type MailRecord,
+  type MailSnapshot,
+} from '../src/pages/workbench/model/mail'
+
+const live = 'cf4bac21-f537-4fe1-a85d-82427ad771ab'
+const ended = 'b8a1f0e2-6c3d-4e9a-9f21-0d7c5b4a3e18'
+const snapshot: MailSnapshot = {
+  machine: 'MacBook-Pro',
+  runs: [{ id: live, agent: 'claude', workspace: 'design' }],
+  rooms: [{ id: 'release', description: 'Ship it', members: [live] }],
+}
+const index: MailHistory = {
+  agents: [
+    {
+      id: live,
+      agent: 'claude',
+      workspace: 'design',
+      updatedMs: 2,
+      lost: false,
+      messages: 3,
+    },
+    {
+      id: ended,
+      agent: null,
+      workspace: 'docs',
+      updatedMs: 1,
+      lost: false,
+      messages: 1,
+    },
+  ],
+  rooms: [
+    { id: 'release', updatedMs: 2, records: 4 },
+    { id: 'old-plan', updatedMs: 1, records: 2 },
+  ],
+  records: [],
+  nextCursor: null,
+}
+
+// The Pager shows who is there now and who keeps a history
+// (docs/architecture/workbench.md, "Pager view").
+describe('the Pager merges the live state with the index of the history', () => {
+  it('lists each live run once, then the agents that ended', () => {
+    expect(pagerAgents(snapshot, index)).toEqual([
+      { id: live, agent: 'claude', run: snapshot.runs[0] },
+      { id: ended, agent: null, workspace: 'docs' },
+    ])
+    expect(pagerAgents(snapshot)).toHaveLength(1)
+  })
+
+  it('lists each live room once, then the rooms that ended', () => {
+    expect(pagerRooms(snapshot, index)).toEqual([
+      { id: 'release', description: 'Ship it', members: [live], live: true },
+      { id: 'old-plan', description: '', members: [], live: false },
+    ])
+  })
+})
+
+describe('the state of the deliveries of a message is the worst one', () => {
+  const to = (
+    delivery: MailRecord['to'][number]['delivery'],
+    ackedMs: number | null = null,
+  ): MailRecord['to'][number] => ({
+    party: { id: live, agent: 'claude', workspace: 'design', machine: null },
+    message: null,
+    delivery,
+    ackedMs,
+  })
+  const record = (...deliveries: MailRecord['to']): MailRecord => ({
+    kind: 'message',
+    id: 'm',
+    timeMs: 1,
+    from: deliveries[0]?.party ?? to('accepted').party,
+    to: deliveries,
+    room: null,
+    broadcast: false,
+    replyTo: null,
+    body: 'text',
+    description: null,
+  })
+
+  it('orders a failure, a pending receipt and a missing acknowledgment', () => {
+    expect(deliveryState(record(to('accepted', 5), to('gone')))).toBe('failed')
+    expect(deliveryState(record(to('accepted', 5), to('pending')))).toBe(
+      'pending',
+    )
+    expect(deliveryState(record(to('duplicate', 5), to('accepted')))).toBe(
+      'delivered',
+    )
+    expect(deliveryState(record(to('accepted', 5), to('duplicate', 6)))).toBe(
+      'acknowledged',
+    )
+    for (const delivery of ['full', 'absent', 'failed'] as const)
+      expect(deliveryState(record(to(delivery)))).toBe('failed')
+  })
+})

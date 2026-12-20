@@ -61,7 +61,6 @@ fn discovery_is_global_but_a_new_run_gets_no_previous_membership() {
     assert!(mail.call(a, send(first, "self")).is_err());
     data(&mail, a, send(third, "other"));
     assert_eq!(data(&mail, c, Command::Inbox)[0]["from"], json!(first));
-    assert!(mail.snapshot("two").messages[0].room.is_none());
     mail.members().remove(&second);
     let (new, access, _) = mail.join("one".into(), Agent::Claude);
     assert_ne!(new, second);
@@ -207,44 +206,24 @@ fn full_inboxes_refuse_delivery_without_spending_the_retry_key() {
     assert_eq!(data(&mail, a, send(second, "later"))["duplicate"], false);
 }
 
+// The workbench reads the live state only, and each change notifies it. The
+// messages are in the history.
 #[test]
-fn workbench_history_is_scoped_bounded_and_independent_of_inbox_state() {
-    let mail = Mail::default();
+fn the_workbench_snapshot_has_live_state_and_each_delivery_changes_it() {
+    let (mail, _root) = recorded();
     let mut changes = mail.updates();
-    let (first, a, _) = mail.join("one".into(), Agent::Claude);
-    let (second, b, _) = mail.join("one".into(), Agent::Agy);
+    let (_, a, _) = mail.join("one".into(), Agent::Claude);
+    let (second, _, _) = mail.join("one".into(), Agent::Agy);
     let (_, c, _) = mail.join("two".into(), Agent::Claude);
     assert!(changes.has_changed().unwrap());
     changes.borrow_and_update();
     assert!(mail.call(c, send(Uuid::new_v4(), "refused")).is_err());
     assert!(!changes.has_changed().unwrap());
-    let sent = data(&mail, a, send(second, "private-key"));
     data(&mail, a, send(second, "private-key"));
     assert!(changes.has_changed().unwrap());
-    let view = mail.snapshot("one");
+    let view = mail.snapshot();
     assert_eq!(view.runs.len(), 3);
-    assert_eq!(view.messages.len(), 1);
-    let message = &view.messages[0];
-    assert_eq!(message.from.id, first.to_string());
-    assert_eq!(message.to.id, second.to_string());
-    assert_eq!(message.id, sent["id"]);
     assert!(!json!(view).to_string().contains("private-key"));
-    assert_eq!(mail.snapshot("two").runs, view.runs);
-    assert!(mail.snapshot("two").messages.is_empty());
-    assert_eq!(data(&mail, b, Command::Inbox)[0]["id"], message.id);
-    data(&mail, b, Command::Ack(message.id.parse().unwrap()));
-    assert_eq!(mail.snapshot("one"), view);
-    for n in 0..256 {
-        let sent = data(&mail, a, send(second, &n.to_string()));
-        data(
-            &mail,
-            b,
-            Command::Ack(serde_json::from_value(sent["id"].clone()).unwrap()),
-        );
-    }
-    let recent = mail.snapshot("one");
-    assert_eq!(recent.messages.len(), 256);
-    assert!(!recent.messages.contains(message));
 }
 
 #[test]
@@ -614,15 +593,7 @@ fn broadcasts_snapshot_recipients_and_replies_stay_in_their_room() {
     assert_eq!(received[0]["from"], json!(from));
     assert_eq!(received[0]["broadcast"], true);
     assert_eq!(received[0]["room"], "ship");
-    assert_eq!(mail.snapshot("/work/a").messages.len(), 2);
-    assert_eq!(mail.snapshot("/work/b").messages.len(), 1);
-    assert_eq!(mail.snapshot("/work/c").messages.len(), 1);
-    assert!(mail.snapshot("/work/d").messages.is_empty());
-    assert!(
-        !json!(mail.snapshot("/work/d"))
-            .to_string()
-            .contains("/work/")
-    );
+    assert!(!json!(mail.snapshot()).to_string().contains("/work/"));
     data(&mail, d, join_room("ship"));
     data(&mail, c, Command::Leave("ship".into()));
     let Ok(Answer::Broadcast(retry)) = mail.call(a, cast("one")) else {

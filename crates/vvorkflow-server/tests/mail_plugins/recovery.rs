@@ -68,9 +68,7 @@ async fn idle_engine_recovers_after_loss_and_restart_without_discovery() {
         timeout(Duration::from_secs(3), async {
             loop {
                 let value = viewer
-                    .request(Request::ReadMail(ReadMail {
-                        workspace: "local".into(),
-                    }))
+                    .request(Request::ReadMail(ReadMail {}))
                     .await
                     .unwrap();
                 if value["runs"].as_array().unwrap().len() == count {

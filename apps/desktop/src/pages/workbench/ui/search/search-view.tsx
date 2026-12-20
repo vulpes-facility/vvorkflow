@@ -19,7 +19,7 @@ import {
   useState,
   type KeyboardEvent,
 } from 'react'
-import { cn } from '@/shared/lib'
+import { cn, counted } from '@/shared/lib'
 import {
   Button,
   Dialog,
@@ -552,7 +552,7 @@ export function SearchView({
           : state === 'done'
             ? count === 0
               ? 'No results.'
-              : `${count} ${count === 1 ? 'result' : 'results'} in ${files.length} ${files.length === 1 ? 'file' : 'files'}.${truncated ? ' The search stops at its limit.' : ''}`
+              : `${counted(count, 'result')} in ${counted(files.length, 'file')}.${truncated ? ' The search stops at its limit.' : ''}`
             : ''}
       </p>
       {rows.length > 0 && (

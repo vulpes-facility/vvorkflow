@@ -847,13 +847,6 @@ impl<'a> Link<'a> {
             None,
             Some(&recipient.owner()),
         );
-        self.mail.activity.record(
-            &recipient.workspace,
-            None,
-            route.describe(letter.from, sender),
-            activity::local(recipient),
-            &letter,
-        );
         Ok(Delivery::Accepted)
     }
 
@@ -907,13 +900,6 @@ impl<'a> Link<'a> {
             Delivery::Accepted | Delivery::Duplicate => {
                 receipt.pending = None;
                 let id = receipt.id;
-                self.mail.activity.record(
-                    &sender.workspace,
-                    None,
-                    activity::local(sender),
-                    out.recipient,
-                    &out.letter,
-                );
                 Ok(json!({"id":id,"duplicate":matches!(result,Delivery::Duplicate)}))
             }
             Delivery::Gone | Delivery::Full => {

@@ -40,7 +40,7 @@ export function usePluginNotices(
     queryKey: ['plugin-sessions', workspace],
     queryFn: enabled
       ? async () => {
-          const { runs } = await mail.read(workspace)
+          const { runs } = await mail.read()
           return runs
             .filter((run) => !run.remote && run.agent === 'codex')
             .map((run) => run.id)

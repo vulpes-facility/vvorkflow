@@ -1,11 +1,7 @@
 import { useEffect, useState } from 'react'
-import { ArrowRight, Bot, Globe, Hash, Inbox, Info, X } from 'lucide-react'
+import { Bot, BotOff, Globe, Hash, Info, X } from 'lucide-react'
 import {
   Button,
-  Dialog,
-  DialogContent,
-  DialogTitle,
-  DialogTrigger,
   IconButton,
   Popover,
   PopoverContent,
@@ -17,53 +13,38 @@ import {
   TooltipContent,
   TooltipTrigger,
 } from '@/shared/ui'
-import type {
-  MailMessage,
-  MailRun,
-  MailSnapshot,
-  MailSource,
+import { plural } from '@/shared/lib'
+import {
+  pagerAgents,
+  pagerRooms,
+  type MailHistory,
+  type MailHistoryTarget,
+  type MailSnapshot,
+  type MailSource,
+  type PagerAgent,
+  type PagerRoom,
 } from '../../model/mail'
 import { SideBarSection } from '../side-bar/side-bar-section'
+import { identity, nameOf, place, row, runPlace } from './mail-labels'
+import { ClearHistory, MessagesSection } from './mail-records'
+import { useMailHistory } from './use-mail-history'
 
-const names = { claude: 'Claude Code', codex: 'Codex', agy: 'Antigravity' }
-const platforms: Record<string, string> = {
-  windows: 'Windows',
-  macos: 'macOS',
-  linux: 'Linux',
-}
-const clock = new Intl.DateTimeFormat(undefined, {
-  hour: 'numeric',
-  minute: '2-digit',
-})
-
-/** A row of a list of the view: a button of at least 24 px, with the focus ring inside. */
-const row =
-  'hover:bg-hover focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring aria-pressed:bg-accent aria-pressed:font-medium aria-pressed:text-accent-foreground'
-
-function location(run: MailRun, current: string, workspace: string) {
-  const remote = run.remote
-  const machine = remote
-    ? remote.machine ||
-      (platforms[remote.platform] ?? remote.platform) +
-        ' ' +
-        remote.engine.slice(0, 4)
-    : current
-  const name =
-    remote?.workspace ?? run.workspace ?? workspace.split(/[\\/]/).at(-1)
-  return [machine, name?.replace(/\.vvorkflow-workspace$/, '')]
-    .filter(Boolean)
-    .join(' / ')
+interface Read {
+  snapshot: MailSnapshot
+  /** The index of the history, or why the engine has none. */
+  index?: MailHistory
+  unavailable: string
 }
 
-function identity(run: MailRun) {
-  return [names[run.agent], run.id.slice(0, 8)].join(' ')
-}
+const messageOf = (error: unknown) =>
+  error instanceof Error ? error.message : String(error)
 
 /**
- * The Pager: the rooms, the registered agents and the messages of the
- * workspace, read only (docs/architecture/workbench.md, "Pager view"). A row
- * selects or filters; its details open in a popover or a modal, and no row
- * expands in place (docs/conventions/design.md, "Side bar views").
+ * The Pager: the rooms and the agents of the engine now and in its history,
+ * and the records of the selected room or agent, read only
+ * (docs/architecture/workbench.md, "Pager view"). A row selects; its details
+ * open in a popover or a modal, and no row expands in place
+ * (docs/conventions/design.md, "Side bar views").
  */
 export function MailView({
   source,
@@ -74,10 +55,12 @@ export function MailView({
   engineName: string
   workspace: string
 }) {
-  const [snapshot, setSnapshot] = useState<MailSnapshot>()
+  const [read, setRead] = useState<Read>()
   const [problem, report] = useState('')
   const [retry, refresh] = useState(0)
-  const [filter, select] = useState<MailRun>()
+  // Each read of the live state reads the shown records again.
+  const [revision, setRevision] = useState(0)
+  const [agentId, chooseAgent] = useState<string>()
   const [roomId, chooseRoom] = useState<string>()
 
   useEffect(() => {
@@ -95,14 +78,23 @@ export function MailView({
       do {
         dirty = false
         try {
-          const next = await source.read(workspace)
+          const [snapshot, index] = await Promise.all([
+            source.read(),
+            source.history({}).then(
+              (index) => ({ index, unavailable: '' }),
+              (error: unknown) => ({
+                index: undefined,
+                unavailable: messageOf(error),
+              }),
+            ),
+          ])
           if (!closed) {
-            setSnapshot(next)
+            setRead({ snapshot, ...index })
+            setRevision((value) => value + 1)
             report('')
           }
         } catch (error) {
-          if (!closed)
-            report(error instanceof Error ? error.message : String(error))
+          if (!closed) report(messageOf(error))
         }
       } while (dirty && !closed)
       reading = false
@@ -113,7 +105,22 @@ export function MailView({
       closed = true
       stop()
     }
-  }, [source, workspace, retry])
+  }, [source, retry])
+
+  const rooms = read ? pagerRooms(read.snapshot, read.index) : []
+  const agents = read ? pagerAgents(read.snapshot, read.index) : []
+  const room = rooms.find((item) => item.id === roomId)
+  const agent = agents.find((item) => item.id === agentId)
+  // A room reads its room log, which also has the agents of other
+  // engines; an agent alone reads its ledger.
+  const target: MailHistoryTarget | undefined = room
+    ? { kind: 'room', id: room.id }
+    : agent && { kind: 'agent', id: agent.id }
+  const history = useMailHistory(
+    source,
+    read?.index ? target : undefined,
+    revision,
+  )
 
   if (problem)
     return (
@@ -126,40 +133,53 @@ export function MailView({
         </Button>
       </div>
     )
-  if (!snapshot)
+  if (!read)
     return (
       <p role="status" className="px-3 py-2 text-ui text-muted-foreground">
         Loading Pager…
       </p>
     )
-  const placeOf = (run: MailRun) =>
-    location(run, snapshot.machine || engineName, workspace)
-  const rooms = snapshot.rooms ?? []
-  const room = rooms.find((item) => item.id === roomId)
-  const membersOf = (members: string[]) =>
-    snapshot.runs.filter((run) => members.includes(run.id))
-  const runs = room ? membersOf(room.members) : snapshot.runs
-  const messages = snapshot.messages.filter(
-    ({ from, to, room: id }) =>
-      (!room || room.id === id) &&
-      (!filter || from.id === filter.id || to.id === filter.id),
-  )
+  const current = read.snapshot.machine || engineName
+  const placeOf = (item: PagerAgent) =>
+    item.run
+      ? runPlace(item.run, current, workspace)
+      : place(current, item.workspace)
+  const shown = room
+    ? agents.filter((item) => room.members.includes(item.id))
+    : agents
+  // An agent in a room: its own records of that room.
+  const records =
+    agent && room
+      ? history.records?.filter(
+          ({ from, to }) =>
+            from.id === agent.id ||
+            to.some(({ party }) => party.id === agent.id),
+        )
+      : history.records
+  const scope = {
+    engine: engineName,
+    target,
+    label: room
+      ? `the history of the room ${room.id}`
+      : agent
+        ? `the history of ${identity(agent.agent, agent.id)}`
+        : 'the whole history',
+  }
   return (
     <div className="min-w-0 text-ui">
       <SideBarSection title="Rooms" count={rooms.length}>
         {rooms.length ? (
           <ul>
-            {rooms.map(({ id, description, members }) => (
+            {rooms.map((item) => (
               <RoomRow
-                key={id}
-                id={id}
-                description={description}
-                members={membersOf(members)}
-                selected={room?.id === id}
+                key={item.id}
+                room={item}
+                members={agents.filter((a) => item.members.includes(a.id))}
+                selected={room?.id === item.id}
                 placeOf={placeOf}
                 onSelect={() => {
-                  chooseRoom(room?.id === id ? undefined : id)
-                  select(undefined)
+                  chooseRoom(room?.id === item.id ? undefined : item.id)
+                  chooseAgent(undefined)
                 }}
               />
             ))}
@@ -168,95 +188,132 @@ export function MailView({
           <p className="px-3 text-muted-foreground">No rooms</p>
         )}
       </SideBarSection>
-      <SideBarSection title="Agents" count={runs.length}>
-        {runs.length === 0 && (
-          <p className="px-3 text-muted-foreground">No agents registered</p>
+      <SideBarSection title="Agents" count={shown.length}>
+        {shown.length === 0 && (
+          <p className="px-3 text-muted-foreground">
+            {room ? 'No members now' : 'No agents registered'}
+          </p>
         )}
-        {runs.map((run) => {
-          const active = filter?.id === run.id
-          const Icon = run.remote ? Globe : Bot
-          const place = placeOf(run)
-          return (
-            <Tooltip key={run.id}>
-              <TooltipTrigger
-                render={<button type="button" />}
-                aria-pressed={active}
-                onClick={() => select(active ? undefined : run)}
-                className={`grid w-full grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-x-2 px-3 py-1 text-left ${row}`}
-              >
-                <Icon
-                  aria-hidden
-                  className="row-span-2 size-icon text-muted-foreground"
-                />
-                <span className="truncate">{names[run.agent]}</span>
-                <span className="font-mono text-xs text-muted-foreground">
-                  {run.id.slice(0, 4)}
-                </span>
-                <span className="col-span-2 truncate text-xs text-muted-foreground">
-                  {place}
-                </span>
-              </TooltipTrigger>
-              <TooltipContent
-                role="tooltip"
-                side="right"
-                className="grid gap-1 wrap-anywhere"
-              >
-                <span className="font-mono">{run.id}</span>
-                <span>{place}</span>
-              </TooltipContent>
-            </Tooltip>
-          )
-        })}
+        {shown.map((item) => (
+          <AgentRow
+            key={item.id}
+            agent={item}
+            place={placeOf(item)}
+            selected={agent?.id === item.id}
+            onSelect={() =>
+              chooseAgent(agent?.id === item.id ? undefined : item.id)
+            }
+          />
+        ))}
       </SideBarSection>
-      <SideBarSection title="Messages" count={messages.length}>
-        {filter && (
+      <SideBarSection
+        title="Messages"
+        count={target ? (records?.length ?? 0) : 0}
+        actions={
+          read.index && (
+            <ClearHistory
+              scope={scope}
+              clear={(named) => source.clear(named)}
+            />
+          )
+        }
+      >
+        {agent && (
           <div className="flex items-center justify-between gap-1 px-3 pb-1">
-            <span className="truncate text-xs">{identity(filter)}</span>
+            <span className="truncate text-xs">
+              {identity(agent.agent, agent.id)}
+            </span>
             <IconButton
               icon={X}
-              label="Clear agent filter"
-              onClick={() => select(undefined)}
+              label="Clear agent selection"
+              onClick={() => chooseAgent(undefined)}
             />
           </div>
         )}
-        {messages.length ? (
-          <ol>
-            {messages.map((message) => (
-              <MessageRow
-                key={message.id}
-                message={message}
-                placeOf={placeOf}
-              />
-            ))}
-          </ol>
-        ) : (
-          <div className="flex items-center gap-2 px-3 py-2 text-muted-foreground">
-            <Inbox aria-hidden className="size-icon shrink-0" />
-            {filter ? 'No messages for this agent' : 'No messages yet'}
-          </div>
-        )}
+        <MessagesSection
+          records={records}
+          problem={read.unavailable || history.problem}
+          hint={
+            target ? undefined : 'Select a room or an agent to see its messages'
+          }
+          empty={
+            !room
+              ? 'No messages for this agent on this engine'
+              : agent
+                ? 'No messages for this agent in this room'
+                : 'No messages in this room'
+          }
+          current={current}
+          older={history.older}
+        />
       </SideBarSection>
     </div>
   )
 }
 
 /**
- * A room: the row filters the agents and the messages, and its details
- * button opens the description and the members in a popover.
+ * An agent: a live run, or an agent that ended and keeps a ledger. The row
+ * selects its records.
+ */
+function AgentRow({
+  agent,
+  place,
+  selected,
+  onSelect,
+}: {
+  agent: PagerAgent
+  place: string
+  selected: boolean
+  onSelect: () => void
+}) {
+  const Icon = !agent.run ? BotOff : agent.run.remote ? Globe : Bot
+  return (
+    <Tooltip>
+      <TooltipTrigger
+        render={<button type="button" />}
+        aria-pressed={selected}
+        onClick={onSelect}
+        className={`grid w-full grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-x-2 px-3 py-1 text-left ${row}`}
+      >
+        <Icon
+          aria-hidden
+          className="row-span-2 size-icon text-muted-foreground"
+        />
+        <span className="truncate">{nameOf(agent.agent)}</span>
+        <span className="font-mono text-xs text-muted-foreground">
+          {agent.id.slice(0, 4)}
+        </span>
+        <span className="col-span-2 truncate text-xs text-muted-foreground">
+          {agent.run ? place : `${place} · Ended`}
+        </span>
+      </TooltipTrigger>
+      <TooltipContent
+        role="tooltip"
+        side="right"
+        className="grid gap-1 wrap-anywhere"
+      >
+        <span className="font-mono">{agent.id}</span>
+        <span>{place}</span>
+      </TooltipContent>
+    </Tooltip>
+  )
+}
+
+/**
+ * A room: the row selects its records and filters the agents, and its
+ * details button opens the description and the members in a popover.
  */
 function RoomRow({
-  id,
-  description,
+  room,
   members,
   selected,
   placeOf,
   onSelect,
 }: {
-  id: string
-  description: string
-  members: MailRun[]
+  room: PagerRoom
+  members: PagerAgent[]
   selected: boolean
-  placeOf: (run: MailRun) => string
+  placeOf: (agent: PagerAgent) => string
   onSelect: () => void
 }) {
   return (
@@ -271,127 +328,47 @@ function RoomRow({
           aria-hidden
           className="size-icon shrink-0 text-muted-foreground"
         />
-        <span className="flex-1 truncate">{id}</span>
+        <span className="flex-1 truncate">{room.id}</span>
         <span className="text-xs text-muted-foreground">
-          {members.length}
-          <span className="sr-only"> members</span>
+          {room.live ? (
+            <>
+              {members.length}
+              <span className="sr-only">{` ${plural(members.length, 'member')}`}</span>
+            </>
+          ) : (
+            'Ended'
+          )}
         </span>
       </button>
       <Popover>
         <PopoverTrigger
-          render={<IconButton icon={Info} label={`${id} details`} />}
+          render={<IconButton icon={Info} label={`${room.id} details`} />}
         />
         <PopoverContent align="end">
           <PopoverHeader>
-            <PopoverTitle>{id}</PopoverTitle>
+            <PopoverTitle>{room.id}</PopoverTitle>
             <PopoverDescription className="whitespace-pre-wrap select-text">
-              {description || 'No description'}
+              {room.description || 'No description'}
             </PopoverDescription>
           </PopoverHeader>
           {members.length ? (
             <ul aria-label="Members" className="grid gap-1">
-              {members.map((run) => (
-                <li key={run.id}>
-                  <span className="block">{identity(run)}</span>
+              {members.map((member) => (
+                <li key={member.id}>
+                  <span className="block">
+                    {identity(member.agent, member.id)}
+                  </span>
                   <span className="text-xs text-muted-foreground">
-                    {placeOf(run)}
+                    {placeOf(member)}
                   </span>
                 </li>
               ))}
             </ul>
           ) : (
-            <p className="text-muted-foreground">No members registered</p>
+            <p className="text-muted-foreground">No members now</p>
           )}
         </PopoverContent>
       </Popover>
-    </li>
-  )
-}
-
-/**
- * A message: the row shows the sender, the recipient, the time and a
- * preview, and opens the full text and the delivery details in a modal.
- */
-function MessageRow({
-  message,
-  placeOf,
-}: {
-  message: MailMessage
-  placeOf: (run: MailRun) => string
-}) {
-  const { from, to } = message
-  const date = new Date(message.timeMs)
-  const sameAgent = from.agent === to.agent
-  const sender =
-    names[from.agent] + (sameAgent ? ' ' + from.id.slice(0, 4) : '')
-  const recipient = names[to.agent] + (sameAgent ? ' ' + to.id.slice(0, 4) : '')
-  return (
-    <li>
-      <Dialog>
-        <DialogTrigger
-          className={`grid w-full gap-1 px-3 py-2 text-left ${row}`}
-        >
-          <span className="flex items-start justify-between gap-2 text-xs text-muted-foreground">
-            <span className="flex flex-wrap items-center gap-x-1">
-              <span>{sender}</span>
-              <span className="flex items-center gap-1">
-                <ArrowRight aria-hidden className="size-icon-sm" />
-                <span className="sr-only">to</span>
-                {recipient}
-              </span>
-            </span>
-            <time
-              dateTime={date.toISOString()}
-              title={date.toLocaleString()}
-              className="whitespace-nowrap tabular-nums"
-            >
-              {clock.format(date)}
-            </time>
-          </span>
-          <span className="line-clamp-2 wrap-anywhere">{message.body}</span>
-        </DialogTrigger>
-        <DialogContent className="sm:max-w-lg">
-          <DialogTitle className="pr-6 wrap-anywhere">
-            {sender} to {recipient}
-          </DialogTitle>
-          <p className="wrap-anywhere whitespace-pre-wrap select-text">
-            {message.body}
-          </p>
-          <section className="grid gap-2">
-            <h3 className="text-xs font-medium text-muted-foreground">
-              Delivery details
-            </h3>
-            <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-2 text-xs text-muted-foreground select-text">
-              <dt>From</dt>
-              <dd>
-                <span className="block text-foreground">{identity(from)}</span>
-                {placeOf(from)}
-              </dd>
-              <dt>To</dt>
-              <dd>
-                <span className="block text-foreground">{identity(to)}</span>
-                {placeOf(to)}
-              </dd>
-              {message.room && (
-                <>
-                  <dt>{message.broadcast ? 'Broadcast' : 'Room'}</dt>
-                  <dd>{message.room}</dd>
-                </>
-              )}
-              <dt>Delivered</dt>
-              <dd>{date.toLocaleString()}</dd>
-              <dt>Message ID</dt>
-              <dd className="font-mono wrap-anywhere">{message.id}</dd>
-              {message.replyTo && (
-                <>
-                  <dt>In reply to</dt>
-                  <dd className="font-mono wrap-anywhere">{message.replyTo}</dd>
-                </>
-              )}
-            </dl>
-          </section>
-        </DialogContent>
-      </Dialog>
     </li>
   )
 }

@@ -13,7 +13,9 @@ use std::{
 };
 use uuid::Uuid;
 use vvorkflow_engine::Engine;
-use vvorkflow_protocol::{CreateSession, ReadMail, Request};
+use vvorkflow_protocol::{
+    CreateSession, MailHistoryKind, MailHistoryTarget, ReadMail, ReadMailHistory, Request,
+};
 use vvorkflow_server::EngineClient;
 use vvorkflow_server::{
     Credential, Device, DirectListener, Endpoint, Limits, Remote, Token, configure_connections,
@@ -784,9 +786,15 @@ async fn exchange(left: &Terminal, right: &Terminal, address: String, credential
     };
     let mac = viewer(left);
     let windows = viewer(right);
-    let view = |workspace: &str| {
-        Request::ReadMail(ReadMail {
-            workspace: workspace.to_owned(),
+    let view = || Request::ReadMail(ReadMail {});
+    // The audit of the ledger of an agent on one engine.
+    let ledger = |id: &str| {
+        Request::ReadMailHistory(ReadMailHistory {
+            target: Some(MailHistoryTarget {
+                kind: MailHistoryKind::Agent,
+                id: id.to_owned(),
+            }),
+            ..ReadMailHistory::default()
         })
     };
     let a = Uuid::new_v4().to_string();
@@ -826,10 +834,13 @@ async fn exchange(left: &Terminal, right: &Terminal, address: String, credential
     mac.stream(move |bytes| {
         let _ = tx.send(bytes);
     });
-    let before = mac.request(view("code")).await.unwrap();
+    let before = mac.request(view()).await.unwrap();
     assert_eq!(before["runs"].as_array().unwrap().len(), 2);
-    assert_eq!(before["messages"], json!([]));
+    assert!(before.get("messages").is_none());
     assert_eq!(before["runs"][1]["remote"]["machine"], before["machine"]);
+    let own = list["self"].as_str().unwrap();
+    let records = |page: Value| page["records"].clone();
+    assert_eq!(records(mac.request(ledger(own)).await.unwrap()), json!([]));
     let sent = send();
     let event = tokio::time::timeout(Duration::from_secs(3), rx.recv())
         .await
@@ -840,22 +851,13 @@ async fn exchange(left: &Terminal, right: &Terminal, address: String, credential
         json!({"event":"mail.changed","params":{}})
     );
     mac.ack(event.len());
-    let received = windows.request(view("checks")).await.unwrap();
-    assert_eq!(
-        received["messages"][0]["from"]["remote"]["workspace"],
-        "code"
-    );
-    assert_eq!(received["messages"][0]["body"], "check build");
-    let delivered = mac.request(view("code")).await.unwrap();
-    assert_eq!(
-        delivered["messages"][0]["to"]["remote"]["workspace"],
-        "checks"
-    );
-    assert_eq!(delivered["messages"][0]["id"], sent["id"]);
-    assert_eq!(
-        mac.request(view("other")).await.unwrap()["messages"],
-        json!([])
-    );
+    // Each engine keeps the part that crossed it.
+    let received = records(windows.request(ledger(to)).await.unwrap());
+    assert_eq!(received[0]["from"]["workspace"], "code");
+    assert_eq!(received[0]["body"], "check build");
+    let delivered = records(mac.request(ledger(own)).await.unwrap());
+    assert_eq!(delivered[0]["to"][0]["party"]["workspace"], "checks");
+    assert_eq!(delivered[0]["id"], sent["id"]);
     let id = sent["id"].as_str().unwrap();
     let mut listener = right
         .event(&b)
@@ -895,11 +897,11 @@ async fn exchange(left: &Terminal, right: &Terminal, address: String, credential
     left.peers(&a, 1).await;
     assert_eq!(send(), json!({"id":id,"duplicate":true, "key":"key"}));
     assert_eq!(read(&["inbox"]), json!([]));
-    for (client, workspace) in [(&mac, "code"), (&windows, "checks")] {
-        let snapshot = client.request(view(workspace)).await.unwrap();
-        assert_eq!(snapshot["messages"].as_array().unwrap().len(), 2);
-        assert_eq!(snapshot["messages"][0]["replyTo"], id);
-        assert_eq!(snapshot["messages"][1]["body"], "check build");
+    for (client, agent) in [(&mac, own), (&windows, to)] {
+        let records = records(client.request(ledger(agent)).await.unwrap());
+        assert_eq!(records.as_array().unwrap().len(), 2);
+        assert_eq!(records[0]["replyTo"], id);
+        assert_eq!(records[1]["body"], "check build");
     }
     assert!(
         !left

@@ -1,16 +1,17 @@
 import { expect, test, type Page } from '@playwright/test'
 import AxeBuilder from '@axe-core/playwright'
 
-// The Pager view: a row selects or filters, and its details open in a
-// popover or a modal without moving the view (docs/conventions/design.md,
-// "Side bar views" and "Pager").
+// The Pager view: the live rooms and agents with those of the history, and
+// the records of the selected room or agent. A row selects, and its details
+// open in a popover or a modal without moving the view
+// (docs/conventions/design.md, "Side bar views" and "Pager").
 test.beforeEach(async ({ page }) => {
   await page.goto(
     '/iframe.html?id=screens-workbench--pager&viewMode=story&globals=a11y.manual:!true',
   )
   await page.getByRole('tab', { name: 'Pager' }).click()
   await expect(
-    page.getByRole('button', { name: /All 18 checks/ }),
+    page.getByText('Select a room or an agent to see its messages'),
   ).toBeVisible()
 })
 
@@ -22,20 +23,24 @@ const layout = (page: Page) =>
       return [x, y, width, height]
     }),
   )
-/** The rows of the agents, which select a filter. */
+/** The rows of the agents, which select their records. */
 const agents = (page: Page) =>
   page.getByRole('region', { name: 'Agents' }).locator('button[aria-pressed]')
-const messages = (page: Page) =>
+const agent = (page: Page, name: RegExp) =>
+  page.getByRole('region', { name: 'Agents' }).getByRole('button', { name })
+const records = (page: Page) =>
   page.getByRole('region', { name: 'Messages' }).getByRole('listitem')
+const room = (page: Page, name: string) =>
+  page.getByRole('region', { name: 'Rooms' }).getByRole('button', { name })
 
-test('Pager centers local and remote icons in each agent row', async ({
+test('Pager lists live and ended agents with their icons centered', async ({
   page,
 }) => {
-  const list = page.getByRole('region', { name: 'Agents' })
-  await expect(agents(page)).toHaveCount(3)
-  const codex = list.getByRole('button', { name: /Codex/ })
+  await expect(agents(page)).toHaveCount(4)
+  const codex = agent(page, /^Codex/)
   await expect(codex.getByText('MacBook-Pro / vvorkflow')).toBeVisible()
-  await expect(list.getByText('MacBook-Pro / design')).toBeVisible()
+  await expect(agent(page, /Studio-PC \/ desktop-tests/)).toBeVisible()
+  await expect(agent(page, /MacBook-Pro \/ docs · Ended/)).toBeVisible()
   await codex.getByText('843d', { exact: true }).hover()
   await expect(page.getByRole('tooltip')).toContainText(
     '843de0c5-5138-4785-affd-fcb12ce5b757',
@@ -51,20 +56,23 @@ test('Pager centers local and remote icons in each agent row', async ({
   }
 })
 
-test('Pager filters by run and opens the full delivery in a modal', async ({
+test('an agent shows its ledger, older pages on request, and each delivery in a modal', async ({
   page,
 }) => {
-  const agent = page
-    .getByRole('region', { name: 'Agents' })
-    .getByRole('button', { name: /Antigravity/ })
+  const codex = agent(page, /^Codex/)
+  await codex.click()
+  await expect(codex).toHaveAttribute('aria-pressed', 'true')
+  await expect(records(page)).toHaveCount(3)
+  await page.getByRole('button', { name: 'Show older' }).click()
+  await expect(records(page)).toHaveCount(5)
+  await expect(page.getByRole('button', { name: 'Show older' })).toHaveCount(0)
   await expect(
-    agent.getByText('Studio-PC / desktop-tests', { exact: true }),
+    page.getByRole('button', { name: /Not delivered.*notes for the docs/ }),
   ).toBeVisible()
-  await agent.click()
-  await expect(agent).toHaveAttribute('aria-pressed', 'true')
-  await expect(messages(page)).toHaveCount(2)
   const before = await layout(page)
-  const reply = page.getByRole('button', { name: /All 18 checks/ })
+  const reply = page.getByRole('button', {
+    name: /Acknowledged.*All 18 checks/,
+  })
   await reply.press('Enter')
   const dialog = page.getByRole('dialog', { name: 'Antigravity to Codex' })
   await expect(dialog).toContainText(
@@ -75,12 +83,17 @@ test('Pager filters by run and opens the full delivery in a modal', async ({
   await expect(
     dialog.getByText('18f94934-7db8-488b-8fd9-db5f63e689e2'),
   ).toBeVisible()
+  const recipients = dialog.getByRole('list', { name: 'Recipients' })
+  await expect(recipients).toContainText('Codex 843de0c5')
+  await expect(recipients).toContainText(/Acknowledged/)
   expect(await layout(page)).toEqual(before)
   await page.keyboard.press('Escape')
   await expect(dialog).toBeHidden()
   await expect(reply).toBeFocused()
-  await page.getByRole('button', { name: 'Clear agent filter' }).click()
-  await expect(messages(page)).toHaveCount(3)
+  await page.getByRole('button', { name: 'Clear agent selection' }).click()
+  await expect(
+    page.getByText('Select a room or an agent to see its messages'),
+  ).toBeVisible()
   await expect(
     (
       await new AxeBuilder({ page })
@@ -90,49 +103,53 @@ test('Pager filters by run and opens the full delivery in a modal', async ({
   ).toEqual([])
 })
 
-test('Pager updates the roster and shows a new message as plain text', async ({
+test('Pager reads the records again after a change and shows a new message as plain text', async ({
   page,
 }) => {
-  await expect(messages(page)).toHaveCount(3)
+  await agent(page, /^Codex/).click()
+  await expect(records(page)).toHaveCount(3)
   await page.evaluate(() => window.dispatchEvent(new Event('sample-mail')))
-  await expect(messages(page)).toHaveCount(4)
+  await expect(records(page)).toHaveCount(3)
   const delivery = page.getByRole('button', {
-    name: /Codex 843d to Codex ca5a/,
+    name: /^Codex to Claude Code Delivery pending/,
   })
   await expect(delivery.getByText('<b>Results</b> are ready.')).toBeVisible()
   await delivery.press('Space')
-  const dialog = page.getByRole('dialog', { name: 'Codex 843d to Codex ca5a' })
+  const dialog = page.getByRole('dialog', { name: 'Codex to Claude Code' })
   await expect(dialog.getByText('<b>Results</b> are ready.')).toBeVisible()
-  await expect(dialog.getByText('Codex ca5acdc2')).toBeVisible()
+  await expect(dialog.getByRole('list', { name: 'Recipients' })).toContainText(
+    'Pending',
+  )
   await page.keyboard.press('Escape')
   await expect(dialog).toBeHidden()
-  await expect(agents(page)).toHaveCount(2)
-  await expect(
-    page.getByRole('button', { name: /All 18 checks/ }),
-  ).toBeVisible()
+  // The run of the other engine ended, and this engine keeps no ledger of it.
+  await expect(agents(page)).toHaveCount(3)
 })
 
 test('the sections of the Pager fold as a whole and keep their counts', async ({
   page,
 }) => {
   const header = (name: RegExp) => page.getByRole('button', { name })
-  await expect(header(/^Rooms/)).toContainText('2')
+  await expect(header(/^Rooms/)).toContainText('3')
+  await expect(header(/^Agents/)).toContainText('4')
+  await agent(page, /^Codex/).click()
   await expect(header(/^Messages/)).toContainText('3')
   await header(/^Messages/).click()
   await expect(header(/^Messages/)).toHaveAttribute('aria-expanded', 'false')
-  await expect(messages(page)).toHaveCount(0)
-  await expect(agents(page)).toHaveCount(3)
+  await expect(records(page)).toHaveCount(0)
+  await expect(agents(page)).toHaveCount(4)
   await header(/^Messages/).press('Enter')
-  await expect(messages(page)).toHaveCount(3)
+  await expect(records(page)).toHaveCount(3)
 })
 
 test('a room row keeps one line, and its details open in a popover without moving the view', async ({
   page,
 }) => {
   const rooms = page.getByRole('region', { name: 'Rooms' })
-  await expect(
-    rooms.getByRole('button', { name: 'win-tests 2 members' }),
-  ).toHaveText('win-tests2 members')
+  await expect(room(page, 'win-tests 2 members')).toHaveText(
+    'win-tests2 members',
+  )
+  await expect(room(page, 'old-plan Ended')).toBeVisible()
   await expect(rooms.getByText(/Windows installer checks/)).toHaveCount(0)
   const before = await layout(page)
   const details = rooms.getByRole('button', { name: 'win-tests details' })
@@ -156,34 +173,101 @@ test('a room row keeps one line, and its details open in a popover without movin
   ).toBeVisible()
 })
 
-test('Pager filters the roster and deliveries by room without joining', async ({
+test('a room shows its room log, its members, and the records of one member', async ({
   page,
 }) => {
-  const rooms = page.getByRole('region', { name: 'Rooms' })
-  const win = rooms.getByRole('button', { name: 'win-tests 2 members' })
-  const release = rooms.getByRole('button', { name: 'release 2 members' })
+  const win = room(page, 'win-tests 2 members')
   await win.click()
   await expect(win).toHaveAttribute('aria-pressed', 'true')
   await expect(agents(page)).toHaveCount(2)
-  await expect(messages(page)).toHaveCount(2)
-  await release.press('Space')
+  await expect(records(page)).toHaveCount(3)
+  const before = await layout(page)
+  const change = page.getByRole('button', {
+    name: /Antigravity 3125 changed the description/,
+  })
+  await change.click()
+  await expect(
+    page.getByRole('dialog', { name: 'New description' }),
+  ).toContainText(/before and after the update\./)
+  expect(await layout(page)).toEqual(before)
+  await page.keyboard.press('Escape')
+  await page.getByRole('button', { name: 'Show older' }).click()
+  await expect(records(page)).toHaveCount(5)
+  await expect(
+    page
+      .getByRole('region', { name: 'Messages' })
+      .getByText('Codex 843d joined'),
+  ).toBeVisible()
+  await agent(page, /^Codex/).click()
+  await expect(records(page)).toHaveCount(3)
+  await expect(
+    page.getByRole('button', { name: /changed the description/ }),
+  ).toHaveCount(0)
+  await room(page, 'release 2 members').press('Space')
   await expect(win).toHaveAttribute('aria-pressed', 'false')
-  await expect(release).toHaveAttribute('aria-pressed', 'true')
-  await expect(messages(page)).toHaveCount(1)
+  await expect(records(page)).toHaveCount(3)
   await page.getByRole('button', { name: /update is ready/ }).click()
   await expect(page.getByRole('dialog').getByText('Broadcast')).toBeVisible()
   await page.keyboard.press('Escape')
-  await release.click()
-  await expect(release).toHaveAttribute('aria-pressed', 'false')
-  await expect(agents(page)).toHaveCount(3)
-  await expect(messages(page)).toHaveCount(3)
-  await release.click()
+  await room(page, 'old-plan Ended').click()
+  await expect(agents(page)).toHaveCount(0)
+  await expect(
+    page.getByRole('region', { name: 'Agents' }).getByText('No members now'),
+  ).toBeVisible()
+  await expect(records(page)).toHaveCount(2)
+})
+
+test('Clear history names its scope and keeps unacknowledged messages', async ({
+  page,
+}) => {
+  await agent(page, /^Codex/).click()
+  await page.getByRole('button', { name: 'Show older' }).click()
+  await expect(records(page)).toHaveCount(5)
+  await page.getByRole('button', { name: 'Clear history' }).click()
+  const dialog = page.getByRole('dialog', { name: 'Clear history?' })
+  await expect(dialog).toContainText(
+    /This clears the history of Codex 843de0c5 on .+\. Messages that a recipient has not acknowledged stay\./,
+  )
+  await dialog.getByRole('button', { name: 'Cancel' }).click()
+  await expect(dialog).toBeHidden()
+  await expect(records(page)).toHaveCount(5)
+  await page.getByRole('button', { name: 'Clear history' }).click()
+  await dialog.getByRole('button', { name: 'Clear history' }).click()
+  await expect(dialog).toBeHidden()
+  await expect(records(page)).toHaveCount(1)
+  await expect(
+    page.getByRole('button', { name: /update is ready/ }),
+  ).toBeVisible()
+  await page.getByRole('button', { name: 'Clear agent selection' }).click()
+  await page.getByRole('button', { name: 'Clear history' }).click()
+  await expect(dialog).toContainText(/This clears the whole history on /)
+})
+
+test('a Clear history confirmation closes when its agent ends, and clears nothing', async ({
+  page,
+}) => {
+  await agent(page, /Studio-PC \/ desktop-tests/).click()
+  await page.getByRole('button', { name: 'Clear history' }).click()
+  const dialog = page.getByRole('dialog', { name: 'Clear history?' })
+  await expect(dialog).toContainText(
+    /This clears the history of Antigravity 3125ed36 on /,
+  )
+  // The run of the Windows PC ends, and its agent has no history here.
   await page.evaluate(() => window.dispatchEvent(new Event('sample-mail')))
-  await expect(messages(page)).toHaveCount(4)
-  await expect(rooms.getByRole('heading', { name: 'Rooms 0' })).toBeVisible()
-  await expect(rooms.getByText('No rooms')).toBeVisible()
-  await expect(rooms.getByRole('listitem')).toHaveCount(0)
-  await expect(agents(page)).toHaveCount(2)
+  await expect(agent(page, /Studio-PC/)).toHaveCount(0)
+  await expect(dialog).toBeHidden()
+  await expect(
+    page.getByRole('button', { name: 'Clear history' }),
+  ).toBeFocused()
+  // No history changed: the ledger of Codex has its five records and the new
+  // message.
+  await agent(page, /^Codex/).click()
+  await page.getByRole('button', { name: 'Show older' }).click()
+  await expect(records(page)).toHaveCount(6)
+  const win = room(page, 'win-tests 1 member')
+  await expect(win).toHaveText('win-tests1 member')
+  await win.click()
+  await expect(records(page)).toHaveCount(3)
 })
 
 test('window shortcuts work while a popover is open', async ({ page }) => {
