@@ -380,3 +380,57 @@ fn workspace_cli(endpoint: &Endpoint) -> std::io::Result<Option<tempfile::TempDi
     }
     Ok(Some(dir))
 }
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::publish_mail_cli;
+    use std::os::unix::fs::PermissionsExt;
+    use std::path::Path;
+
+    fn mode(path: &Path) -> u32 {
+        std::fs::symlink_metadata(path)
+            .unwrap()
+            .permissions()
+            .mode()
+            & 0o777
+    }
+
+    fn set_mode(path: &Path, mode: u32) {
+        std::fs::create_dir(path).unwrap();
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode)).unwrap();
+    }
+
+    fn published(folder: &Path) -> Option<String> {
+        std::fs::read_to_string(folder.join("mail-cli")).ok()
+    }
+
+    // The path is not secret. Who can replace the file is what matters.
+    #[test]
+    fn only_this_user_can_replace_the_published_mail_cli_path() {
+        let base = tempfile::tempdir().unwrap();
+        let base = base.path().canonicalize().unwrap();
+        let new = base.join("data/vvorkflow");
+        publish_mail_cli(&new, "/opt/vv").unwrap();
+        assert_eq!(published(&new).as_deref(), Some("/opt/vv\n"));
+        assert_eq!(mode(&new), 0o700);
+
+        // An earlier release made the folder that other users can read.
+        let readable = base.join("readable");
+        set_mode(&readable, 0o755);
+        publish_mail_cli(&readable, "/opt/vv").unwrap();
+        assert_eq!(published(&readable).as_deref(), Some("/opt/vv\n"));
+        assert_eq!(mode(&readable), 0o755);
+
+        let writable = base.join("writable");
+        set_mode(&writable, 0o775);
+        assert!(publish_mail_cli(&writable, "/opt/vv").is_err());
+        assert_eq!(published(&writable), None);
+
+        // A link is refused, even to a private folder of this user.
+        let target = base.join("target");
+        set_mode(&target, 0o700);
+        std::os::unix::fs::symlink(&target, base.join("link")).unwrap();
+        assert!(publish_mail_cli(&base.join("link"), "/opt/vv").is_err());
+        assert_eq!(published(&target), None);
+    }
+}
