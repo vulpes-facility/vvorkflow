@@ -155,6 +155,7 @@ M5 adds three error codes: `conflict`, the state is not the state that the clien
    When the trash cannot take the entry, the engine refuses (`failedPrecondition`), and deletes nothing.\
    It never deletes for good.
 4. A rename and a delete act on the entry itself: for a symbolic link, on the link and not on its target.\
+   So the engine checks a link through its folder and its own name, and not through its target, which can be outside the worktree.\
    No request renames or deletes the worktree itself.
 5. `entry.copy` copies a saved file or folder inside one worktree.
    The engine MUST refuse links, special files, Git data, nested worktrees, and a destination inside the source folder.
