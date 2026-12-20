@@ -68,6 +68,9 @@ const screens = [
   'screens-workbench--settings-plugins-reflow-320',
   'screens-workbench--settings-harnesses',
   'screens-workbench--settings-harnesses-light',
+  'screens-workbench--notice',
+  'screens-workbench--notice-light',
+  'screens-workbench--notice-reflow-320',
   'screens-workbench--settings-harnesses-reflow-320',
   'screens-workbench--settings-hotkeys',
   'screens-workbench--settings-hotkeys-reflow-320',
@@ -150,6 +153,7 @@ const viewports: Record<string, { width: number; height: number }> = {
   'screens-workbench--root-error-reflow-320': { width: 320, height: 256 },
   'screens-workbench--long-tab-names-reflow-320': { width: 320, height: 640 },
   'screens-workbench--many-tabs-reflow-320': { width: 320, height: 640 },
+  'screens-workbench--notice-reflow-320': { width: 320, height: 256 },
   'screens-editor--reflow-320': { width: 320, height: 256 },
   'screens-editor--search-reflow-320': { width: 320, height: 320 },
   'screens-workbench--settings-reflow-320': { width: 320, height: 560 },
@@ -238,6 +242,14 @@ for (const id of screens) {
     }
     if (id.startsWith('screens-workbench--many-tabs'))
       await page.locator('.cm-content').first().waitFor()
+    // A notice waits for its actions and the tabs of its workspace.
+    if (id.startsWith('screens-workbench--notice')) {
+      await page
+        .locator('[data-slot="status-notice"]')
+        .getByRole('button', { name: 'Retry' })
+        .waitFor()
+      await page.getByRole('tab', { name: 'README.md', exact: true }).waitFor()
+    }
 
     // The editor highlights a file after its language loads, and opens the
     // search panel on `mod+F`.

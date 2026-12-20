@@ -146,7 +146,9 @@ The app MUST NOT delete the backups of an engine that an earlier version removed
 The window starts a backup 750 ms after the first change.\
 It waits for the last write before switching workspaces, closing the window, changing engines or installing an update.\
 If an edit arrives during a write, the window writes the new state before it leaves.\
-If the engine refuses a write, the window MUST stay open with the edits and show the error.\
+An open IME composition MUST NOT stop a backup: the backup takes the text as the screen shows it, and the change at the end of the composition starts the next backup.\
+A save still waits for the end of the composition.\
+If the engine refuses a write, the window MUST stay open with the edits and show the error as a [notice](../conventions/design.md#shell) in the status bar, with **Retry** and **Dismiss**.\
 An unexpected exit can lose changes since the last successful write.
 
 The engine keeps one JSON file per workspace in `.vvorkflow/state/` under the projects root.\

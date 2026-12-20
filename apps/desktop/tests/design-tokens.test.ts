@@ -232,7 +232,8 @@ const textPairs: [string, string[]][] = [
   ['sidebar-foreground', ['sidebar', 'sidebar-accent']],
   ['primary-foreground', ['primary', 'primary-hover']],
   ['link', ['editor', 'chrome', 'sidebar', 'popover']],
-  ['destructive', ['editor', 'popover']],
+  // An error notice in the status bar, also under the pointer.
+  ['destructive', ['editor', 'popover', 'chrome', 'hover']],
   ['git-added', ['sidebar', 'editor', 'hover', 'selection']],
   ['git-modified', ['sidebar', 'editor', 'hover', 'selection']],
   ['git-deleted', ['sidebar', 'editor', 'hover', 'selection']],

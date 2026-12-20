@@ -28,7 +28,13 @@ import type { WelcomeProject, WelcomeWorkspace } from './welcome/welcome'
 export interface WorkbenchPageProps {
   journal?: WorkspaceJournal
   terminalProblem?: string
-  syncProblem?: { message: string; retry?: () => void; dismiss?: () => void }
+  /** A problem with the workspace file; `info` is a notice, not an error. */
+  syncProblem?: {
+    message: string
+    tone?: 'error' | 'info'
+    retry?: () => void
+    dismiss?: () => void
+  }
   associations?: Record<string, string>
   hotkeys?: Record<string, string>
   platform: Platform
