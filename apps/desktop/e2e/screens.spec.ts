@@ -220,16 +220,6 @@ for (const id of screens) {
         })
         .first()
         .waitFor()
-      if (id === 'screens-android--computers-forget') {
-        // The draft count enables the button before its opacity transition
-        // ends. Check the contrast of the enabled button at full opacity.
-        const forget = page.getByRole('button', {
-          name: 'Forget PC',
-          exact: true,
-        })
-        await expect(forget).toBeEnabled()
-        await expect(forget).toHaveCSS('opacity', '1')
-      }
       if (id.endsWith('--editor') || id.endsWith('--read-only')) {
         await page.locator('.cm-line span[class]').first().waitFor()
         await expect(

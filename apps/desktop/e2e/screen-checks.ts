@@ -18,6 +18,18 @@ export const FOCUS_GUARD = '[data-base-ui-focus-guard]'
  * pointer targets under 24 by 24 CSS pixels, and the horizontal scroll.
  */
 export async function screenProblems(page: Page) {
+  // A control can be ready while its opacity or size is still changing.
+  // The editor cursor blinks forever, so only wait for effects that end.
+  await page.waitForFunction(() =>
+    document
+      .getAnimations()
+      .every(
+        (animation) =>
+          animation.playState !== 'running' ||
+          animation.effect?.getComputedTiming().endTime === Infinity,
+      ),
+  )
+
   // An open tooltip, popover or dialog is in a portal outside the root of
   // the story.
   const results = await new AxeBuilder({ page })
