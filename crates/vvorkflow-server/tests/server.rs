@@ -1236,3 +1236,89 @@ async fn idle_preference_never_stops_an_engine_that_accepts_remote_connections()
         server.await.unwrap().unwrap();
     }
 }
+
+/// The engine of `VVORKFLOW_TEST_ENDPOINT`, for a test that runs this binary
+/// as a separate process.
+#[tokio::test]
+async fn isolated_engine_fixture() {
+    let Some(folder) = std::env::var_os("VVORKFLOW_TEST_ENDPOINT") else {
+        return;
+    };
+    let folder = std::path::PathBuf::from(folder);
+    let engine = Arc::new(Engine::new(&folder.join("projects")).unwrap());
+    let endpoint = Endpoint::in_folder(folder.join("run"));
+    serve(&endpoint, engine, limits(), None).await.unwrap();
+}
+
+/// A process that the test stops when it ends, also when it fails.
+struct Child(std::process::Child);
+
+impl Drop for Child {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+// The hooks of the user read one `mail-cli`. An engine on an isolated
+// endpoint, such as a check, MUST NOT write it, even as `vvorkflow-server`.
+#[tokio::test]
+async fn an_isolated_engine_leaves_the_mail_cli_of_the_user() {
+    let base = tempfile::tempdir().unwrap();
+    let base = base.path().canonicalize().unwrap();
+    let user = base.join("user");
+    let published = user.join(vvorkflow_server::PROFILE_DIR).join("mail-cli");
+    std::fs::create_dir_all(published.parent().unwrap()).unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        for folder in [&user, &published.parent().unwrap().to_path_buf()] {
+            std::fs::set_permissions(folder, std::fs::Permissions::from_mode(0o700)).unwrap();
+        }
+    }
+    std::fs::write(&published, "the user's server\n").unwrap();
+    let isolated = base.join("isolated");
+    std::fs::create_dir_all(isolated.join("projects")).unwrap();
+    let program = base
+        .join("bin")
+        .join(format!("vvorkflow-server{}", std::env::consts::EXE_SUFFIX));
+    std::fs::create_dir(program.parent().unwrap()).unwrap();
+    std::fs::copy(std::env::current_exe().unwrap(), &program).unwrap();
+    let mut command = std::process::Command::new(&program);
+    command
+        .args(["--exact", "isolated_engine_fixture"])
+        .env("VVORKFLOW_TEST_ENDPOINT", &isolated);
+    #[cfg(unix)]
+    command.env("XDG_RUNTIME_DIR", &user).env("HOME", &user);
+    #[cfg(windows)]
+    command.env("LOCALAPPDATA", &user);
+    let mut child = Child(command.spawn().unwrap());
+
+    // A new program can take long to start under a virus scan.
+    let endpoint = Endpoint::in_folder(isolated.join("run"));
+    let mut socket = tokio::time::timeout(Duration::from_secs(60), async {
+        loop {
+            if let Ok(stream) = endpoint.connect().await
+                && let Ok((socket, _)) =
+                    tokio_tungstenite::client_async("ws://localhost/", stream).await
+            {
+                return socket;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await
+    .expect("the isolated engine listens");
+    assert_eq!(hello(&mut socket, PROTOCOL_VERSION).await["id"], 1);
+    assert_eq!(
+        std::fs::read_to_string(&published).unwrap(),
+        "the user's server\n"
+    );
+    send(
+        &mut socket,
+        json!({"id": 2, "method": "shutdown", "params": {}}),
+    )
+    .await;
+    assert_eq!(receive(&mut socket).await.unwrap()["id"], 2);
+    assert!(child.0.wait().unwrap().success());
+}

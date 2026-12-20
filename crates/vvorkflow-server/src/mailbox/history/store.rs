@@ -333,7 +333,7 @@ pub(super) fn secret(endpoint: &crate::Endpoint, folder: &Path) -> io::Result<[u
     private_folder(folder)?;
     let new = || generate().map(|key| STANDARD.encode(key));
     #[cfg(windows)]
-    if crate::Endpoint::of_user().is_ok_and(|user| user.folder() == endpoint.folder()) {
+    if endpoint.is_of_user() {
         return decode(&crate::secret::system(
             &folder.join("history.lock"),
             "mail-history",

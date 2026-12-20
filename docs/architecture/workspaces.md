@@ -157,7 +157,10 @@ The file contains plain text, including drafts, and only its owner has access on
 The remote workspace list omits entries outside the projects root and the private engine folder.\
 The engine also filters the project paths in a remote workspace.\
 Older clients that send backups to the engine use separate files keyed by device and workspace.\
+The device key is the SHA-256 hash of the device certificate, so a device reads the same backup on each connection.\
 Legacy token connections share one remote scope.\
+Earlier engines keyed these files by the TLS session, so each connection wrote a new file.\
+The engine does not read those files again and does not delete them.\
 A remote backup MUST NOT replace the local backup.
 
 A file or diff tab records its selection and scroll position.\

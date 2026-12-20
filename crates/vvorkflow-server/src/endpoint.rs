@@ -124,6 +124,14 @@ impl Endpoint {
         &self.folder
     }
 
+    /// Whether the endpoint is in the folder of [`Endpoint::of_user`], which
+    /// the engines of all versions of the user share. A test or an isolated
+    /// engine has a folder of its own, and never changes the files of the
+    /// user's profile.
+    pub(crate) fn is_of_user(&self) -> bool {
+        Endpoint::of_user().is_ok_and(|user| user.folder() == self.folder())
+    }
+
     /// The start of the names of the files of the engine, which tells the
     /// engines of a folder apart.
     pub fn name(&self) -> &str {
@@ -225,19 +233,8 @@ impl Endpoint {
     pub fn check(&self) -> io::Result<PathBuf> {
         #[cfg(unix)]
         {
-            let refused =
-                |message: String| io::Error::new(io::ErrorKind::PermissionDenied, message);
-            let parent = self
-                .folder
-                .parent()
-                .ok_or_else(|| refused(format!("{} has no parent folder.", self.folder.display())))?
-                .canonicalize()?;
-            let name = self
-                .folder
-                .file_name()
-                .ok_or_else(|| refused(format!("{} has no name.", self.folder.display())))?;
-            let canonical = parent.join(name);
-            walk(&canonical, effective_user())?;
+            let canonical = resolved(&self.folder)?;
+            walk(&canonical, effective_user(), Others::Nothing)?;
             Ok(canonical)
         }
         #[cfg(windows)]
@@ -420,19 +417,71 @@ impl Drop for Listener {
     }
 }
 
+/// Makes `folder` with mode 0700 when it does not exist, with the folders
+/// above it, and returns its path through the canonical path of its parent.
+///
+/// Refuses (`PermissionDenied`) a folder that is a symbolic link, that
+/// another user owns, or that other users can write, and a folder above it
+/// that other users can replace, as [`Endpoint::check`] does. Other users can
+/// read the folder, so it MUST hold no secret.
+#[cfg(unix)]
+pub(crate) fn owned_folder(folder: &Path) -> io::Result<PathBuf> {
+    use std::os::unix::fs::DirBuilderExt;
+    if let Some(parent) = folder.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    if let Err(error) = std::fs::DirBuilder::new().mode(0o700).create(folder)
+        && error.kind() != io::ErrorKind::AlreadyExists
+    {
+        return Err(error);
+    }
+    let canonical = resolved(folder)?;
+    walk(&canonical, effective_user(), Others::Read)?;
+    Ok(canonical)
+}
+
+/// The path of `folder` through the canonical path of its parent. Its last
+/// part stays as it is, so that [`walk`] sees a link there.
+#[cfg(unix)]
+fn resolved(folder: &Path) -> io::Result<PathBuf> {
+    let refused = |message: String| io::Error::new(io::ErrorKind::PermissionDenied, message);
+    let parent = folder
+        .parent()
+        .ok_or_else(|| refused(format!("{} has no parent folder.", folder.display())))?
+        .canonicalize()?;
+    let name = folder
+        .file_name()
+        .ok_or_else(|| refused(format!("{} has no name.", folder.display())))?;
+    Ok(parent.join(name))
+}
+
+/// What other users can do in the last folder of a [`walk`].
+#[cfg(unix)]
+#[derive(Clone, Copy)]
+enum Others {
+    /// They cannot open it.
+    Nothing,
+    /// They can read it, but cannot change it.
+    Read,
+}
+
 /// Checks each folder of a canonical path from `/` down, without following
 /// a link: each one MUST be a real folder that this user or root owns, and
 /// that other users cannot write without the sticky bit; the last one MUST be
-/// a folder of this user that other users cannot open.
+/// a folder of this user in which `others` gives what other users can do.
 ///
 /// A folder checked so cannot change under the next one, because no other
 /// user can rename an entry in it. So a link that another user puts in the
 /// path at any time makes the walk fail, and does not lead it elsewhere.
 #[cfg(unix)]
-fn walk(canonical: &Path, user: u32) -> io::Result<()> {
+fn walk(canonical: &Path, user: u32, others: Others) -> io::Result<()> {
     use std::os::unix::fs::MetadataExt;
     let refused = |message: String| io::Error::new(io::ErrorKind::PermissionDenied, message);
     const HELP: &str = r#"Use a short, private runtime directory owned by this user. For example, run `mkdir -m 700 "$HOME/.vvorkflow-run" && export XDG_RUNTIME_DIR="$HOME/.vvorkflow-run"` and start vvorkflow from that shell."#;
+    let (closed, verb) = match others {
+        Others::Nothing => (0o077, "open"),
+        Others::Read => (0o022, "change"),
+    };
     let mut path = PathBuf::new();
     let mut parts = canonical.components().peekable();
     while let Some(part) = parts.next() {
@@ -449,9 +498,9 @@ fn walk(canonical: &Path, user: u32) -> io::Result<()> {
                 path.display()
             )));
         }
-        if last && (metadata.uid() != user || metadata.mode() & 0o077 != 0) {
+        if last && (metadata.uid() != user || metadata.mode() & closed != 0) {
             return Err(refused(format!(
-                "{} MUST be a folder of this user that other users cannot open. {HELP}",
+                "{} MUST be a folder of this user that other users cannot {verb}. {HELP}",
                 canonical.display()
             )));
         }
@@ -717,12 +766,13 @@ mod tests {
         std::fs::set_permissions(safe.join("run"), std::fs::Permissions::from_mode(0o700)).unwrap();
         // SAFETY: geteuid has no preconditions and cannot fail.
         let user = unsafe { libc::geteuid() };
-        super::walk(&safe.join("run"), user).unwrap();
+        super::walk(&safe.join("run"), user, super::Others::Nothing).unwrap();
 
         // A link in place of a folder, as another user could put it after the
         // path became canonical, makes the walk fail.
         std::os::unix::fs::symlink(&safe, base.join("link")).unwrap();
-        let refused = super::walk(&base.join("link").join("run"), user).unwrap_err();
+        let refused =
+            super::walk(&base.join("link").join("run"), user, super::Others::Nothing).unwrap_err();
         assert_eq!(refused.kind(), std::io::ErrorKind::PermissionDenied);
     }
 

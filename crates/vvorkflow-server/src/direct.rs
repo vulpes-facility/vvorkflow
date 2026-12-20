@@ -24,6 +24,8 @@ use std::sync::Mutex;
 use notify::{EventKind, RecommendedWatcher, RecursiveMode, Watcher};
 use serde::{Deserialize, Serialize};
 #[cfg(feature = "host")]
+use sha2::{Digest, Sha256};
+#[cfg(feature = "host")]
 use tokio::net::TcpListener;
 use tokio::net::TcpStream;
 #[cfg(feature = "host")]
@@ -223,6 +225,8 @@ impl Trust {
 pub struct DirectListener {
     listener: TcpListener,
     trust: Arc<Mutex<Trust>>,
+    // The listener reads its grants from this file and never from another.
+    path: PathBuf,
     pub(crate) device: Arc<Device>,
     _watch: RecommendedWatcher,
     changed: Arc<tokio::sync::Notify>,
@@ -304,6 +308,7 @@ impl DirectListener {
         Ok(Self {
             listener,
             trust,
+            path,
             device,
             _watch: watcher,
             changed,
@@ -367,9 +372,10 @@ impl Incoming {
         let Some(leaf) = session.peer_certificates().and_then(|chain| chain.first()) else {
             return;
         };
-        let Ok(key) = session.export_keying_material([0; 32], MAIL_LABEL, None) else {
+        let Ok(mail_key) = session.export_keying_material([0; 32], MAIL_LABEL, None) else {
             return;
         };
+        let device = Sha256::digest(leaf).into();
         // Recheck the current grant after the handshake, including resumed TLS.
         let origin = {
             let trust = self.trust.lock().unwrap();
@@ -379,12 +385,13 @@ impl Incoming {
             let Some(grant) = trust.grants.get(leaf) else {
                 return;
             };
-            crate::connection::Origin::Direct(
-                grant.permissions.clone(),
-                key,
-                grant.active.subscribe(),
-                grant.address,
-            )
+            crate::connection::Origin::Direct {
+                permissions: grant.permissions.clone(),
+                mail_key,
+                device,
+                active: grant.active.subscribe(),
+                address: grant.address,
+            }
         };
         crate::connection::serve(stream, shared, client, origin).await;
     }

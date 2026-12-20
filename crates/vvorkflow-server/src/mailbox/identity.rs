@@ -15,7 +15,7 @@ pub(super) fn directory(endpoint: &Endpoint) -> io::Result<PathBuf> {
     // Standalone endpoints (including isolated test engines) have their own
     // private profile. Unix runtime directories may be erased at logout.
     #[cfg(unix)]
-    if Endpoint::of_user().is_ok_and(|user| user.folder() == endpoint.folder()) {
+    if endpoint.is_of_user() {
         let base = dirs::data_local_dir()
             .ok_or_else(|| io::Error::other("Missing local data directory."))?;
         let parent = base.join(crate::PROFILE_DIR);

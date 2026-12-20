@@ -2,6 +2,7 @@
 use super::*;
 use crate::connection::Origin;
 use std::net::Ipv4Addr;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -102,9 +103,6 @@ pub async fn serve_configured(
             None
         }
     };
-    if let Err(error) = publish_mail_cli(endpoint) {
-        eprintln!("Could not publish the workspace mail CLI path: {error}");
-    }
     let mut remote = match remote {
         Some(Remote { port, token }) => {
             let address = (Ipv4Addr::LOCALHOST, port);
@@ -122,6 +120,19 @@ pub async fn serve_configured(
         &mut direct,
     )
     .await?;
+    // Only the engine of the user's endpoint that takes new connections names
+    // the CLI for hooks. An isolated endpoint, an earlier release or a failed
+    // handover leaves the file of the user as it is.
+    if endpoint.is_of_user()
+        && !manager.secondary()
+        && let Err(error) = mail_cli_target().and_then(|target| {
+            target.map_or(Ok(()), |(folder, program)| {
+                publish_mail_cli(&folder, &program)
+            })
+        })
+    {
+        eprintln!("Could not publish the workspace mail CLI path: {error}");
+    }
     let (access, mut commands) = tokio::sync::mpsc::channel(8);
     // The listeners go away when a client sends `shutdown`, so that no new
     // client reaches an engine that stops.
@@ -316,36 +327,42 @@ impl Drop for Client {
 
 // Only the standalone server provides the CLI. Embedded engines do not
 // replace it with their own binary.
-fn publish_mail_cli(endpoint: &Endpoint) -> std::io::Result<()> {
-    use std::io::Write;
+fn mail_cli_target() -> std::io::Result<Option<(PathBuf, String)>> {
     let exe = std::env::current_exe()?;
     if exe.file_stem().and_then(|s| s.to_str()) != Some("vvorkflow-server")
         || PROFILE_DIR != "vvorkflow"
     {
-        return Ok(());
+        return Ok(None);
     }
     let Some(program) = exe.to_str().filter(|path| !path.contains(['\n', '\r'])) else {
-        return Ok(());
+        return Ok(None);
     };
+    Ok(mail_cli_folder().map(|folder| (folder, program.to_owned())))
+}
+
+/// The folder of `mail-cli` as the shell commands of the hooks name it:
+/// `${XDG_RUNTIME_DIR:-$HOME/.local/share}/vvorkflow` on macOS and Linux, and
+/// `%LOCALAPPDATA%\vvorkflow`, the endpoint folder of the user, on Windows.
+fn mail_cli_folder() -> Option<PathBuf> {
     #[cfg(unix)]
-    let folder = match std::env::var_os("XDG_RUNTIME_DIR").filter(|s| !s.is_empty()) {
-        Some(dir) => std::path::PathBuf::from(dir).join(PROFILE_DIR),
-        None => {
-            let Some(home) = std::env::home_dir() else {
-                return Ok(());
-            };
-            home.join(".local/share").join(PROFILE_DIR)
-        }
+    let base = match std::env::var_os("XDG_RUNTIME_DIR").filter(|dir| !dir.is_empty()) {
+        Some(dir) => PathBuf::from(dir),
+        None => std::env::home_dir()?.join(".local/share"),
     };
     #[cfg(windows)]
-    let folder = endpoint.folder().to_owned();
-    if !folder.is_absolute() {
-        return Ok(());
-    }
-    if folder != endpoint.folder() {
-        std::fs::create_dir_all(&folder)?;
-    }
-    let mut file = tempfile::NamedTempFile::new_in(&folder)?;
+    let base = PathBuf::from(std::env::var_os("LOCALAPPDATA")?);
+    Some(base.join(PROFILE_DIR)).filter(|folder| folder.is_absolute())
+}
+
+/// Writes the path of `program` to the file `mail-cli` in `folder`, in place
+/// of the last one. The path is not secret, but a hook runs the program that
+/// it names, so no other user can change the folder. On Windows the folder
+/// is in the profile of the user.
+fn publish_mail_cli(folder: &Path, program: &str) -> std::io::Result<()> {
+    use std::io::Write;
+    #[cfg(unix)]
+    let folder = &crate::endpoint::owned_folder(folder)?;
+    let mut file = tempfile::NamedTempFile::new_in(folder)?;
     writeln!(file, "{program}")?;
     file.persist(folder.join("mail-cli"))?;
     Ok(())
@@ -373,4 +390,58 @@ fn workspace_cli(endpoint: &Endpoint) -> std::io::Result<Option<tempfile::TempDi
         }
     }
     Ok(Some(dir))
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::publish_mail_cli;
+    use std::os::unix::fs::PermissionsExt;
+    use std::path::Path;
+
+    fn mode(path: &Path) -> u32 {
+        std::fs::symlink_metadata(path)
+            .unwrap()
+            .permissions()
+            .mode()
+            & 0o777
+    }
+
+    fn set_mode(path: &Path, mode: u32) {
+        std::fs::create_dir(path).unwrap();
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode)).unwrap();
+    }
+
+    fn published(folder: &Path) -> Option<String> {
+        std::fs::read_to_string(folder.join("mail-cli")).ok()
+    }
+
+    // The path is not secret. Who can replace the file is what matters.
+    #[test]
+    fn only_this_user_can_replace_the_published_mail_cli_path() {
+        let base = tempfile::tempdir().unwrap();
+        let base = base.path().canonicalize().unwrap();
+        let new = base.join("data/vvorkflow");
+        publish_mail_cli(&new, "/opt/vv").unwrap();
+        assert_eq!(published(&new).as_deref(), Some("/opt/vv\n"));
+        assert_eq!(mode(&new), 0o700);
+
+        // An earlier release made the folder that other users can read.
+        let readable = base.join("readable");
+        set_mode(&readable, 0o755);
+        publish_mail_cli(&readable, "/opt/vv").unwrap();
+        assert_eq!(published(&readable).as_deref(), Some("/opt/vv\n"));
+        assert_eq!(mode(&readable), 0o755);
+
+        let writable = base.join("writable");
+        set_mode(&writable, 0o775);
+        assert!(publish_mail_cli(&writable, "/opt/vv").is_err());
+        assert_eq!(published(&writable), None);
+
+        // A link is refused, even to a private folder of this user.
+        let target = base.join("target");
+        set_mode(&target, 0o700);
+        std::os::unix::fs::symlink(&target, base.join("link")).unwrap();
+        assert!(publish_mail_cli(&base.join("link"), "/opt/vv").is_err());
+        assert_eq!(published(&target), None);
+    }
 }

@@ -66,6 +66,7 @@ local workbench ─────► primary engine ◄───── paired work
    A private file lock gives one engine at a time the right to listen and start sessions.\
    A later release uses the local `/access/v1` connection to ask the current primary to release the listener and the lock.\
    The previous owner stops accepting new connections and cancels pairing.\
+   It removes each unconfirmed pairing grant before it releases the lock ([Desktop access and pairing](peers.md#desktop-access-and-pairing)).\
    It keeps its sessions and the permission checks on existing connections.\
    The new owner takes the lock and opens the saved address before it confirms the handover.\
    If the new owner fails to open an active address or the connection closes before confirmation, the previous owner tries to take the lock and restore the listener.\

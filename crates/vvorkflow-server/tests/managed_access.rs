@@ -301,10 +301,19 @@ async fn release_fixture() {
     .unwrap();
 }
 
+// The fixture runs from a copy with the name of the server, so it publishes
+// the mail CLI path as an installed release does.
+fn release_program(home: &Path, release: &str) -> PathBuf {
+    home.join(release).join("vvorkflow-server")
+}
+
 async fn upgrade(pc: &mut Machine, release: &str) -> (Endpoint, Server) {
     let home = pc._home.path();
+    let program = release_program(home, release);
+    std::fs::create_dir(program.parent().unwrap()).unwrap();
+    std::fs::copy(std::env::current_exe().unwrap(), &program).unwrap();
     let server = Server(
-        Command::new(std::env::current_exe().unwrap())
+        Command::new(&program)
             .args(["--exact", "release_fixture"])
             .env_clear()
             .env("VVORKFLOW_TEST_RELEASE", release)
@@ -393,7 +402,13 @@ async fn a_lower_release_cannot_take_back_a_newer_engines_listener() {
     let mut pc = Machine::start().await;
     let (_, mut first) = upgrade(&mut pc, "1.10.0-d12").await;
     retired(&mut first).await;
+    let mail_cli = pc.ep.folder().join("mail-cli");
+    let primary = release_program(pc._home.path(), "1.10.0-d12");
+    let published = || PathBuf::from(std::fs::read_to_string(&mail_cli).unwrap().trim_end());
+    assert_eq!(published(), primary);
     let (active, _newer) = upgrade(&mut pc, "1.9.0-d12").await;
+    // Only the primary engine names the CLI for the hooks.
+    assert_eq!(published(), primary);
     assert!(!read(&pc.ep).await.managed);
     assert!(read(&pc.ep).await.address.is_none());
     assert!(
