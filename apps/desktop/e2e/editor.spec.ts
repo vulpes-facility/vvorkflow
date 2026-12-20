@@ -272,6 +272,137 @@ test('mod+Alt+U opens the collapsed regions of a diff', async ({ page }) => {
   await expect(regions).toHaveCount(0)
 })
 
+/** The letters that a German XKB layout types with AltGr, and their characters. */
+const altGraphKeys = [
+  ['g', 'ŋ'],
+  ['b', '“'],
+  ['q', '@'],
+  ['e', '€'],
+  ['u', '↓'],
+] as const
+
+/**
+ * Gives CodeMirror the system of WebKitGTK. It reads the system from
+ * `navigator.platform`, and on Linux and macOS it reads a Ctrl+Alt letter by
+ * its key code, so that AltGr+G matches Mod-Alt-g there.
+ */
+const asLinux = (page: Page) =>
+  page.addInitScript(() =>
+    Object.defineProperty(Navigator.prototype, 'platform', {
+      get: () => 'Linux x86_64',
+    }),
+  )
+
+/**
+ * Dispatches the keydown of AltGr on a letter in the editor, as WebKit gives
+ * it: Ctrl+Alt with AltGraph, the key code of the letter, and its character.
+ * Returns whether a handler took the key.
+ */
+const pressAltGraph = (page: Page, letter: string, text: string) =>
+  content(page).evaluate(
+    (element, [letter, text]) => {
+      const event = new KeyboardEvent('keydown', {
+        key: text,
+        code: `Key${letter.toUpperCase()}`,
+        keyCode: letter.toUpperCase().charCodeAt(0),
+        ctrlKey: true,
+        altKey: true,
+        modifierAltGraph: true,
+        bubbles: true,
+        cancelable: true,
+      } as KeyboardEventInit)
+      element.dispatchEvent(event)
+      return {
+        altGraph: event.getModifierState('AltGraph'),
+        keyCode: event.keyCode,
+        taken: event.defaultPrevented,
+      }
+    },
+    [letter, text] as const,
+  )
+
+/** The answer of `pressAltGraph` for a key that no handler took. */
+const untaken = (letter: string) => ({
+  altGraph: true,
+  keyCode: letter.toUpperCase().charCodeAt(0),
+  taken: false,
+})
+
+test('a key with AltGr types its character and runs no binding of the editor', async ({
+  page,
+}) => {
+  await asLinux(page)
+  await open(page, 'harness', '&args=platform:linux')
+  await content(page).click()
+  await page.keyboard.press('Control+End')
+  for (const [letter, text] of altGraphKeys) {
+    expect(await pressAltGraph(page, letter, text), letter).toEqual(
+      untaken(letter),
+    )
+    // The key runs no command, such as Go to line on G, so the character
+    // that the browser inserts for it reaches the document.
+    await page.keyboard.insertText(text)
+  }
+  await expect(page.locator('.cm-goto-line')).toHaveCount(0)
+  await expect(content(page)).toContainText('ŋ“@€↓')
+  await expect(content(page)).toBeFocused()
+
+  // The same letter without AltGr keeps its binding.
+  await page.keyboard.press('Control+Alt+g')
+  await expect(page.locator('.cm-goto-line input[name=line]')).toBeFocused()
+})
+
+test('a binding that prevents a key and does not take it leaves the key to the next binding', async ({
+  page,
+}) => {
+  // On macOS, Mod-Shift-z finds Mod-z first. With no more to undo, Mod-z
+  // prevents the key and does not take it, so Mod-Shift-z redoes.
+  await open(page, 'harness', '&args=platform:macos')
+  await content(page).click()
+  await page.keyboard.press('Meta+End')
+  await page.keyboard.insertText('Keep this edit.')
+  await page.keyboard.press('Meta+z')
+  await expect(content(page)).not.toContainText('Keep this edit.')
+  await page.keyboard.press('Meta+Shift+z')
+  await expect(content(page)).toContainText('Keep this edit.')
+})
+
+test('AltGr+U leaves the collapsed regions of a diff, and Ctrl+Alt+U opens them', async ({
+  page,
+}) => {
+  await asLinux(page)
+  await page.setViewportSize({ width: 1200, height: 700 })
+  await open(page, 'diff-harness', '&args=platform:linux')
+  const regions = page.locator('.cm-collapsedLines')
+  await expect(regions.first()).toBeVisible()
+  const count = await regions.count()
+  await content(page).focus()
+  expect(await pressAltGraph(page, 'u', '↓')).toEqual(untaken('u'))
+  await expect(regions).toHaveCount(count)
+  await page.keyboard.press('Control+Alt+u')
+  await expect(regions).toHaveCount(0)
+})
+
+test('a key of the search panel runs its binding after a key with AltGr in the text', async ({
+  page,
+}) => {
+  await asLinux(page)
+  await open(page, 'harness', '&args=platform:linux')
+  await content(page).click()
+  await page.keyboard.press('Control+f')
+  const field = page.getByRole('textbox', { name: 'Find' })
+  await field.fill('job')
+  const count = page.locator('.cm-vv-search [aria-live="polite"]')
+  await content(page).click()
+  await expect(count).toHaveText(/^\d+$/)
+  // The last key of the text has AltGr; the panel then gets the focus with
+  // no key, and its Mod-G finds the next match.
+  expect(await pressAltGraph(page, 'q', '@')).toEqual(untaken('q'))
+  await field.click()
+  await page.keyboard.press('Control+g')
+  await expect(count).toHaveText(/^\d+ of \d+$/)
+})
+
 /**
  * Finds what the user sees at a point of the page: the topmost element with a
  * background that is not transparent, and that background.

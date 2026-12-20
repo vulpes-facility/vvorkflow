@@ -8,9 +8,6 @@ export interface Command {
   run: () => void
 }
 
-/** The shortcut that opens the command palette; `F1` opens it too. */
-export const COMMAND_PALETTE_SHORTCUT = 'mod+shift+p'
-
 const wordsOf = (text: string) =>
   text
     .toLowerCase()

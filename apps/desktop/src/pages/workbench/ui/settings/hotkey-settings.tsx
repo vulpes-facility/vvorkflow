@@ -6,9 +6,13 @@ import { commandKey } from '../../model/command-input'
 import { bindings, chord, conflict, type Bindings } from '../../model/shortcuts'
 import { SettingsSearch } from './settings-search'
 
-const commands = Object.entries(bindings).sort(([, a], [, b]) =>
-  a.name.localeCompare(b.name),
-)
+// The commands that take a key from the user: those with a name.
+const commands = Object.entries(bindings)
+  .flatMap(([id, { name, key }]) =>
+    name ? [[id, { name, key }] as const] : [],
+  )
+  .sort(([, a], [, b]) => a.name.localeCompare(b.name))
+const names = Object.fromEntries(commands)
 
 interface HotkeyProps {
   platform: Platform
@@ -108,7 +112,7 @@ function HotkeyRow({
   const field = useRef<HTMLInputElement>(null)
   const fieldId = useId()
   const [problem, report] = useState('')
-  const { name, key: defaultKey } = bindings[id]
+  const { name, key: defaultKey } = names[id]
   const key = changes[id] ?? defaultKey
   return (
     <tr className="focus-within:bg-hover hover:bg-hover">
