@@ -2,6 +2,7 @@
 use super::*;
 use crate::connection::Origin;
 use std::net::Ipv4Addr;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -102,7 +103,11 @@ pub async fn serve_configured(
             None
         }
     };
-    if let Err(error) = publish_mail_cli(endpoint) {
+    if let Err(error) = mail_cli_target(endpoint).and_then(|target| {
+        target.map_or(Ok(()), |(folder, program)| {
+            publish_mail_cli(&folder, &program)
+        })
+    }) {
         eprintln!("Could not publish the workspace mail CLI path: {error}");
     }
     let mut remote = match remote {
@@ -315,37 +320,38 @@ impl Drop for Client {
 }
 
 // Only the standalone server provides the CLI. Embedded engines do not
-// replace it with their own binary.
-fn publish_mail_cli(endpoint: &Endpoint) -> std::io::Result<()> {
-    use std::io::Write;
+// replace it with their own binary. The hooks read the file at this path.
+fn mail_cli_target(endpoint: &Endpoint) -> std::io::Result<Option<(PathBuf, String)>> {
     let exe = std::env::current_exe()?;
     if exe.file_stem().and_then(|s| s.to_str()) != Some("vvorkflow-server")
         || PROFILE_DIR != "vvorkflow"
     {
-        return Ok(());
+        return Ok(None);
     }
     let Some(program) = exe.to_str().filter(|path| !path.contains(['\n', '\r'])) else {
-        return Ok(());
+        return Ok(None);
     };
     #[cfg(unix)]
     let folder = match std::env::var_os("XDG_RUNTIME_DIR").filter(|s| !s.is_empty()) {
-        Some(dir) => std::path::PathBuf::from(dir).join(PROFILE_DIR),
+        Some(dir) => PathBuf::from(dir).join(PROFILE_DIR),
         None => {
             let Some(home) = std::env::home_dir() else {
-                return Ok(());
+                return Ok(None);
             };
             home.join(".local/share").join(PROFILE_DIR)
         }
     };
     #[cfg(windows)]
     let folder = endpoint.folder().to_owned();
-    if !folder.is_absolute() {
-        return Ok(());
-    }
-    if folder != endpoint.folder() {
-        std::fs::create_dir_all(&folder)?;
-    }
-    let mut file = tempfile::NamedTempFile::new_in(&folder)?;
+    Ok(folder.is_absolute().then(|| (folder, program.to_owned())))
+}
+
+/// Writes the path of `program` to the file `mail-cli` in `folder`, in place
+/// of the last one.
+fn publish_mail_cli(folder: &Path, program: &str) -> std::io::Result<()> {
+    use std::io::Write;
+    std::fs::create_dir_all(folder)?;
+    let mut file = tempfile::NamedTempFile::new_in(folder)?;
     writeln!(file, "{program}")?;
     file.persist(folder.join("mail-cli"))?;
     Ok(())
