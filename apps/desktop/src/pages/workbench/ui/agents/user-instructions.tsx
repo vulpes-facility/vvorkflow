@@ -5,6 +5,10 @@ import type { agentHome } from '@/shared/api'
 import type { Platform } from '@/shared/lib'
 import { CodeEditor } from '../editor/code-editor'
 
+/**
+ * The instruction files in the home folder and the configuration folders of
+ * the agents on the local engine. They open in read-only editor tabs.
+ */
 export function UserInstructions({
   files,
   open,
@@ -12,10 +16,10 @@ export function UserInstructions({
   files: string[]
   open: (path: string) => void
 }) {
-  if (!files.length) return null
+  if (!files.length)
+    return <p className="px-3 text-muted-foreground">No user instructions</p>
   return (
-    <section className="grid min-w-0 gap-1 border-t border-hairline px-3 py-3">
-      <h3 className="mb-1 font-medium">User instructions</h3>
+    <div className="grid min-w-0 gap-1 px-3">
       {files.map((path) => (
         <button
           type="button"
@@ -31,7 +35,7 @@ export function UserInstructions({
           <InstructionAgent path={path} />
         </button>
       ))}
-    </section>
+    </div>
   )
 }
 

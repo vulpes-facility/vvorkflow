@@ -77,8 +77,7 @@ import { ExplorerView } from './explorer/explorer-view'
 import { SideBar } from './side-bar/side-bar'
 import { NameDialog } from './name-dialog/name-dialog'
 import type { SettingsRequest } from '../model/settings'
-import { AgentFiles } from './agents/agent-files'
-import { Agents } from './agents/agents'
+import { Agents, AgentsRefresh } from './agents/agents'
 import { MailView } from './mail/mail-view'
 import { SourceControl } from './source-control/source-control'
 import { SearchView } from './search/search-view'
@@ -859,6 +858,9 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
     if (drawer) setSideBarOpen(false)
     openFile(editor.current, tree, path)
   }
+  // The Agents view needs the settings and, with engines, the current engine.
+  const agentsReady =
+    !!props.settings && !!settings.data && (!engines || !!engineList.data)
   const sideBarContent = (
     <>
       {view === 'explorer' && projectErrors.length > 0 && (
@@ -937,35 +939,27 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
         ))}
       {view === 'agents' &&
         sideBarOpen &&
-        (props.listAgents &&
-        props.settings &&
-        settings.data &&
-        (!engines || engineList.data) ? (
-          <>
-            <Agents
-              key={engine}
-              engine={engine}
-              name={currentEngineName(engineList.data)}
-              list={props.listAgents}
-              usage={props.agentUsage}
-              home={local ? props.agentHome : undefined}
-              openInstruction={(path) => openAgentFile(undefined, path)}
-              openPlugins={() => {
-                if (drawer) setSideBarOpen(false)
-                setSettingsAsked({ category: 'plugins' })
-              }}
-              settings={settings.data}
-            />
-            {explorer && props.files && (
-              <AgentFiles
-                key={scope}
-                source={explorer}
-                repositories={repositories ?? []}
-                active={code?.worktree}
-                open={openAgentFile}
-              />
-            )}
-          </>
+        (props.listAgents && settings.data && agentsReady ? (
+          <Agents
+            key={engine}
+            engine={engine}
+            name={currentEngineName(engineList.data)}
+            list={props.listAgents}
+            usage={props.agentUsage}
+            home={local ? props.agentHome : undefined}
+            openInstruction={(path) => openAgentFile(undefined, path)}
+            settings={settings.data}
+            workspace={
+              explorer && props.files
+                ? {
+                    source: explorer,
+                    repositories: repositories ?? [],
+                    active: code?.worktree,
+                    open: openAgentFile,
+                  }
+                : undefined
+            }
+          />
         ) : (
           <p role="status" className="px-3 py-2 text-ui text-muted-foreground">
             Agent settings unavailable
@@ -1071,6 +1065,9 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
   const menuBar = !menuBarSource && platform !== 'macos' && (
     <MenuBar menus={menus} platform={platform} onCommand={runCommand} />
   )
+  const sideBarActions = view === 'agents' &&
+    props.listAgents &&
+    agentsReady && <AgentsRefresh engine={engine} />
   const sideBar = (
     <SideBar
       besideWindowButtons={windowButtons}
@@ -1079,6 +1076,7 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
       open={sideBarOpen}
       id={sideBarId}
       title={activeView.label}
+      actions={sideBarActions}
       contentFocusable={contentFocusable}
       onWidth={(width) =>
         sideBarPanel.current?.resize(
@@ -1101,6 +1099,7 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
       withTopStrip={false}
       id={sideBarId}
       title={activeView.label}
+      actions={sideBarActions}
       contentFocusable={contentFocusable}
     >
       {sideBarContent}

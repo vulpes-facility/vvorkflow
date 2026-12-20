@@ -90,14 +90,14 @@ The engine MUST check the worktree boundary and the expected file revision indep
 ## Agents
 
 The Agents view and Settings share the result of `agent.list` for the connected engine.\
-Refresh in the Agents view requests the paths again.\
+**Refresh** in the header of the Agents view requests the programs, the user files and the usage reports again.\
 The engine checks absolute folders from PATH and common installation folders for `claude`, `codex` and `agy`.\
 It does not start a shell or run an agent to detect it.\
-The Agents view shows paths, instructions and usage.\
+The Agents view shows the allowance of each agent and the instruction files that the agents read.\
 The user configures and starts agents in **Settings > Agents**.\
 The app stores the program and its arguments by engine and agent.\
 The app stores the argument line as entered and can read older lists of separate arguments.\
-Saving or resetting a command updates the Agents view without starting a terminal.\
+Saving or resetting a command updates the Agents view and Settings without starting a terminal.\
 A project file cannot change these commands.
 
 For each detected agent with its default command, the view also calls `agent.usage` on the active engine.\
@@ -108,7 +108,7 @@ A failed read keeps the previous in-memory result and marks it stale.\
 The window keeps each report in memory by engine and agent after the user leaves **Agents**.\
 The client marks the report stale at the first reset or after 15 minutes.\
 Returning to the view or the window refreshes expired reports.\
-The user can refresh one report or all paths and reports at any time.
+The user can refresh all reports at any time.
 
 - Codex reads [account limits](https://developers.openai.com/codex/app-server/) and optional lifetime tokens from a short-lived app server over standard input and output.\
   The app server MUST run with plugins disabled so that a usage check cannot update a marketplace or replace a cached plugin.\
@@ -141,22 +141,22 @@ The app MUST NOT override the Codex daemon settings.\
 [Pager](mail.md) can register after the first prompt.\
 The engine uses the calling console when available and the conversation's working directory for detached hooks.
 
-The project files picker selects one open worktree.\
+The picker of the **Workspace** section selects one open worktree.\
 The view uses the watched Explorer directories for root instructions and known configuration folders.\
 It opens a selected file in the existing editor and keeps its unsaved edits.
 
-On the local engine, **User instructions** shows known Markdown files in the home folder and the Claude Code, Codex and Antigravity configuration folders.\
+On the local engine, the **User** section shows known Markdown files in the home folder and the Claude Code, Codex and Antigravity configuration folders.\
 These are candidates. The agent decides which files it loads.\
 The main webview opens a listed file of up to 1 MiB in a read-only editor tab.\
 The tab has no worktree and MUST stay out of saved workspace state.\
 The app MUST resolve the label against the current inventory and MUST NOT grant workspace access to the home folder.\
 Neither operation is available on the remote protocol.
 
-Each agent and its usage details start expanded.\
+The **Allowance**, **Workspace** and **User** sections fold as a whole.\
+Each section is open when the view opens, and the app keeps no section state.\
 The meter for each period shows the percentage left and the local reset time.\
-Usage details show the source, update time, token counts and cost when available.\
-The view explains missing setup and links to **Settings > Plugins**.\
-The app stores section visibility in local webview storage.
+The row of an agent opens its usage details in a popover: the status, the source, the engine, the update time, the token counts and the cost when available.\
+The view shows no setup text: **Settings > Plugins** shows the state of the usage sources and of Pager.
 
 On the local engine, **Settings > Plugins** shows the usage sources and the latest Claude Code report.\
 The app MUST change the Claude Code status line only with the user's consent in this section.\

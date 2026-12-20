@@ -230,37 +230,40 @@ These rules apply to each kind of tab in each group of the editor area: a file, 
 
 ## Agents
 
-The Agents view shows the current engine and one row per supported program.\
-Each row shows the program path or its detection status.\
-For a detected default command, show the remaining percentage beside its period and the local reset time at the end of the row.\
-Place a refresh button next to each report and keep the last figures visible during a refresh.\
-Group the expiry time, account scope, tokens and cost under the update time.\
-Label stale and unavailable data in text.\
-Keep Agents read-only. Explain missing setup and link to **Settings > Plugins**.\
-For each agent, place **Path** above **Arguments** and align the input fields to the right of their labels.\
-Use a single-line input for each field.\
-Only **Start** in **Settings > Agents** runs the saved command.\
-Save and Reset apply only to that agent on the selected engine.\
-Cancel and Escape MUST discard edits without changing the saved command.\
-Project files shows the selected worktree path and each file path relative to it.\
-The picker changes only the worktree shown in this view.\
-Open **User instructions** in read-only editor tabs and keep them separate from **Project files**.\
-Expand each agent, its usage details and **Pager** by default.\
-Remember the last state of each section.\
-Put **Pager** in **Settings > Plugins** on the local engine.\
-Show **Install** or **Uninstall** beside the version and **Use** with the IDE version when a switch is available.\
-Show a dot on **Settings** and an icon beside each agent that needs attention.\
-On hover and keyboard focus, show a summary on the dot and the agent, versions, session information and action on the icon.\
-For Pager in Codex, show the `/hooks` action until Codex confirms approval of all six hooks.\
-Explain any failure to read the approval state.\
-Clear both indicators when the issue is resolved.\
-Show the usage source and the last Claude Code report in **Plugins**.\
-The app MUST change the Claude Code status line only after consent in a Settings dialog in **Plugins**.\
-Use the same modal dialog as the other confirmations in Settings.\
-Show the file and command, support Escape and restore focus on cancel.\
-Removal MUST restore the previous state only when the entry is unchanged.\
-For an existing command, show the one line to add and leave the command unchanged.\
-Opening the view and refreshing paths MUST NOT start a terminal or change a plugin.
+1. The Agents view has three sections: **Allowance**, **Workspace**, and **User**.\
+   Each section folds as a whole, and each section is open when the view opens.\
+   The app MUST NOT keep the state of a section.\
+   **Refresh** in the header of the side bar reads the programs, the user files, and the usage reports again.
+2. **Allowance** has one flat row for each supported agent.\
+   The row shows the agent name and the freshness of its report: **Updated** or **Stale as of** with a local time, **Checking**, **Waiting for limits**, **Usage unavailable**, or **Not installed**.\
+   Under the name, each limit window shows its period, a meter of the allowance left, the percentage left, and its local reset time when it is available.\
+   A refresh keeps the last figures visible.
+3. Activating the row of an agent opens its usage details in a popover at the side of the row: the status, the source, the engine, the update time, and the token and cost figures.\
+   A click anywhere on the row opens the popover.
+4. **Workspace** shows the instruction files of one worktree of the workspace, each with its path relative to the worktree.\
+   The picker changes only the worktree that this section shows.
+5. **User** shows the instruction files in the home folder and in the configuration folders of the agents on the local engine.\
+   They open in read-only editor tabs, apart from the files of the workspace.
+6. The Agents view is read-only.\
+   It shows no executable path, no custom command, no Pager state, and no setup text: **Settings > Agents** and **Settings > Plugins** show them.\
+   Opening the view and refreshing it MUST NOT start a terminal or change a plugin.
+7. In **Settings > Agents**, each agent has **Path** above **Arguments**, with the input fields to the right of their labels.\
+   Each field is a single-line input.\
+   Only **Start** runs the saved command.\
+   **Save** and **Reset** apply only to that agent on the selected engine.\
+   Cancel and Escape MUST discard edits without a change to the saved command.
+8. **Settings > Plugins** shows **Pager** on the local engine.\
+   It shows **Install** or **Uninstall** beside the version, and **Use** with the IDE version when a switch is available.\
+   A dot on **Settings** and an icon beside each agent show what needs attention.\
+   On hover and keyboard focus, the dot shows a summary, and the icon shows the agent, the versions, the session information, and the action.\
+   For Pager in Codex, the `/hooks` action stays until Codex confirms the approval of all six hooks.\
+   A failure to read the approval state shows its reason.\
+   Both marks go away when the problem is solved.
+9. **Settings > Plugins** shows the usage source and the last Claude Code report.\
+   The app MUST change the Claude Code status line only after consent in a modal dialog in **Plugins**, the same dialog as the other confirmations in Settings.\
+   The dialog shows the file and the command, closes on Escape, and gives the focus back on cancel.\
+   Removal MUST restore the previous state only when the entry is unchanged.\
+   For an existing command, **Plugins** shows the one line to add and leaves the command unchanged.
 
 ## Pager
 

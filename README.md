@@ -149,11 +149,13 @@ It checks workspace isolation, versioned saves, draft recovery, terminal continu
 
 ## Inspect agents
 
-Open **Agents** in the activity bar to see where the connected engine finds Claude Code, Codex and Antigravity.\
-Each agent and its usage details start expanded.\
-The app remembers which sections you collapse.\
-On the local engine, select a file under **User instructions** to open it in a read-only editor tab.\
-To configure or start an agent, open **Settings > Agents**.\
+Open **Agents** in the activity bar to see the allowance of Claude Code, Codex and Antigravity and the instruction files that they read.\
+The view has the sections **Allowance**, **Workspace** and **User**.\
+Each section folds as a whole and is open each time you open the view.\
+Under **Workspace**, choose a worktree to open files such as `CLAUDE.md`, `AGENTS.md` or `.codex/config.toml` in the editor.\
+On the local engine, select a file under **User** to open it in a read-only editor tab.
+
+To see where the engine finds an agent, or to configure or start it, open **Settings > Agents**.\
 Enter the executable path or command name in **Path** without surrounding quotes.\
 Leave it empty to use the detected executable.\
 Enter **Arguments** on one line as you would in the engine’s default shell, for example `--profile "code review"`.\
@@ -161,19 +163,17 @@ Select **Save** to keep the values for that engine or **Reset** to use the detec
 In an open workspace, select **Start** next to the agent to run the command in a new terminal.\
 The app quotes the executable path and passes the argument line to the shell as written.\
 The shell interprets quotes, variables and operators in that line.\
-The app adds no flags to the command.\
-Under **Project files**, choose a worktree to open files such as `CLAUDE.md`, `AGENTS.md` or `.codex/config.toml` in the editor.
+The app adds no flags to the command.
 
 ### Account usage
 
-For a detected program, **Agents** shows a meter with the allowance left for each period.\
+For a detected program, **Allowance** shows a meter with the allowance left for each period.\
 The window keeps the last report in memory when you leave **Agents**.\
 Each meter shows its local reset time when available.\
-Open **Usage details** to see the report source, update time, expiry and any token or cost figures.\
+Select the row of an agent to see the status, source, engine, update time and any token or cost figures.\
 The report expires at the first reset or after 15 minutes, whichever comes first.\
-Return to **Agents** to refresh expired reports, or select **Refresh** beside the agent name to read its report now.\
-The refresh button next to the engine name checks all paths and reports.\
-If a read fails, **Stale** identifies the last available figures.\
+Return to **Agents** to refresh expired reports, or select **Refresh** in the header of **Agents** to read all reports now.\
+If a read fails, **Stale as of** identifies the last available figures.\
 A custom start command disables the Codex and Antigravity checks.
 
 Codex and Antigravity read usage automatically from the account on the connected engine.\
