@@ -87,7 +87,7 @@ Refresh in the Agents view requests the paths again.\
 The engine checks absolute folders from PATH and common installation folders for `claude`, `codex` and `agy`.\
 It does not start a shell or run an agent to detect it.\
 The Agents view shows paths, instructions and usage.\
-The user configures and starts agents in **Settings > Harnesses**.\
+The user configures and starts agents in **Settings > Agents**.\
 The app stores the program and its arguments by engine and agent.\
 The app stores the argument line as entered and can read older lists of separate arguments.\
 Saving or resetting a command updates the Agents view without starting a terminal.\
@@ -126,7 +126,7 @@ The app quotes the configured or detected executable for that shell, appends the
 The shell interprets the argument line.\
 Project files and workspace settings cannot supply that line or select the shell for this action.
 
-Codex uses the same **Start** action as the other harnesses.\
+Codex uses the same **Start** action as the other agents.\
 Until Codex detects vvorkflow directly, **Start** supplies `KITTY_WINDOW_ID=0` to the Codex process and its children for [inline images](terminals.md#inline-images).\
 The shell MUST keep its previous environment after Codex exits.
 Commands that the user types and plugin management commands do not get this hint.\
@@ -192,7 +192,7 @@ Without a change, running sessions cause no notice.
 **Pager** shows the registration and the version for each local agent.\
 A cache alone does not establish registration.\
 If two sources are active, resolve the conflict in the agent.\
-Only a detected default command in a local workspace can run the [install or uninstall command](../../README.md#install-the-workspace-mail-plugin).\
+Only a detected default command in a local workspace can run the [install or uninstall command](../../README.md#install-the-pager-plugin).\
 Before installation, the desktop checks the [requirements in the IDE](../../crates/vvorkflow-server/mail/compatibility.json).\
 If the check fails, the app shows the error on hover and keyboard focus and keeps the terminal closed.\
 Uninstall does not require this check.
@@ -213,9 +213,9 @@ The app MUST NOT approve hooks or accept an installation source from a project.\
 While the view is open it checks for a change for up to 30 seconds.\
 Closing the terminal or selecting **Refresh** also updates the inventory.
 
-## Mail view
+## Pager view
 
-1. **Mail** in the activity bar and **Show Mail** in the command palette open a read-only view.\
+1. **Pager** in the activity bar and **Show Pager** in the command palette open a read-only view.\
    The view shows runs in all local workspaces and the runs advertised by direct peers.\
    The **Rooms** section stays visible when there are no rooms.\
    Each row shows the room ID and a one-line description with an ellipsis if it overflows.\

@@ -266,7 +266,7 @@ test('a pairing saves a direct engine only after explicit confirmation', async (
   page,
 }) => {
   const { connections } = await openEngines(page)
-  await expect(connections.getByText('Mail connected')).toBeVisible()
+  await expect(connections.getByText('Pager connected')).toBeVisible()
   await connections.getByRole('button', { name: 'Pair a device' }).click()
   await expect(
     connections.getByRole('button', { name: 'Pair', exact: true }),
@@ -286,12 +286,14 @@ test('a pairing saves a direct engine only after explicit confirmation', async (
   await connections.getByRole('button', { name: 'Reject' }).click()
   await expect(use).toHaveCount(0)
   await pair.click()
-  await expect(connections.getByLabel('Agent mail')).not.toBeChecked()
+  await expect(
+    connections.getByLabel('Pager', { exact: true }),
+  ).not.toBeChecked()
   await connections.getByLabel('Read files').check()
   await connections.getByRole('button', { name: 'Codes match' }).click()
   await expect(use).toBeVisible()
   await expect(connections.getByText('Read files')).toBeVisible()
-  await expect(connections.getByText('Mail disconnected')).toHaveCount(0)
+  await expect(connections.getByText('Pager disconnected')).toHaveCount(0)
   const manage = connections.getByRole('button', { name: 'Manage permissions' })
   await manage.click()
   const dialog = page.getByRole('dialog', {
@@ -480,10 +482,10 @@ test('incoming devices need a grant and a phone needs Read files', async ({
     await dialog.getByLabel('Read files').uncheck()
     if (name === 'Studio') {
       await expect(save).toBeEnabled()
-      await dialog.getByLabel('Agent mail').uncheck()
+      await dialog.getByLabel('Pager', { exact: true }).uncheck()
     } else {
       await expect(dialog.getByLabel('Run terminals')).toBeChecked()
-      await expect(dialog.getByLabel('Agent mail')).toHaveCount(0)
+      await expect(dialog.getByLabel('Pager', { exact: true })).toHaveCount(0)
     }
     await expect(save).toBeDisabled()
     await dialog.getByRole('button', { name: 'Cancel' }).click()

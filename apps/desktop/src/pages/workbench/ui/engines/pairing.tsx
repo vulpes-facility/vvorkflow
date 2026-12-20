@@ -9,11 +9,11 @@ import type {
 import { Button } from '@/shared/ui'
 
 const choices: [Permission, string][] = [
-  ['mail', 'Agent mail'],
+  ['mail', 'Pager'],
   ['files.read', 'Read files'],
   ['files.write', 'Change files'],
   ['terminal', 'Run terminals'],
-  ['admin', 'View mail and stop the engine'],
+  ['admin', 'View Pager and stop the engine'],
 ]
 export function PermissionNames({ value }: { value: Permission[] }) {
   if (!value.length) return 'Nothing shared'

@@ -46,7 +46,7 @@ Sessions, profiles, terminal screens, input, output and session shutdown.\
 ### [Agent mail](architecture/mail.md)
 
 Agent registration, notification hooks and message delivery on one or more engines.\
-[Workspace mail](architecture/mail.md#workspace-mail), [Mail between engines](architecture/mail.md#mail-between-engines).
+[Workspace messages](architecture/mail.md#workspace-messages), [Pager between engines](architecture/mail.md#pager-between-engines).
 
 ### [File access](architecture/files.md)
 
@@ -65,8 +65,8 @@ Search, source control, file navigation, editor navigation and Git review.\
 
 ### [Workbench](architecture/workbench.md)
 
-Commands, input, menus, the palette, Agents, Mail, Settings and the browser.\
-[Commands and input](architecture/workbench.md#commands-and-input), [Command palette](architecture/workbench.md#command-palette), [Menus](architecture/workbench.md#menus), [Agents](architecture/workbench.md#agents), [Mail view](architecture/workbench.md#mail-view), [Settings](architecture/workbench.md#settings), [External terminal](architecture/workbench.md#external-terminal), [Browser panel](architecture/workbench.md#browser-panel).
+Commands, input, menus, the palette, Agents, Pager, Settings and the browser.\
+[Commands and input](architecture/workbench.md#commands-and-input), [Command palette](architecture/workbench.md#command-palette), [Menus](architecture/workbench.md#menus), [Agents](architecture/workbench.md#agents), [Pager view](architecture/workbench.md#pager-view), [Settings](architecture/workbench.md#settings), [External terminal](architecture/workbench.md#external-terminal), [Browser panel](architecture/workbench.md#browser-panel).
 
 ### [Resource and security rules](architecture/limits.md)
 

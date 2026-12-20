@@ -131,7 +131,7 @@ export function PluginSettings({
         >
           <ul className="grid gap-2 pt-2 pl-4">
             {inventory.data.plugins.map((plugin) => {
-              const { command, installed, version, legacy, conflict } = plugin
+              const { command, installed, version, conflict } = plugin
               const program = programs.data?.find(
                 (agent) => agent.command === command,
               )
@@ -202,8 +202,7 @@ export function PluginSettings({
                       {conflict
                         ? 'Two installations found. Keep one in your agent.'
                         : installed
-                          ? (version ?? 'Installed') +
-                            (legacy ? ' (vvorkflow-mail)' : '')
+                          ? (version ?? 'Installed')
                           : 'Not installed'}
                     </span>
                     <span className="text-xs wrap-anywhere text-muted-foreground">

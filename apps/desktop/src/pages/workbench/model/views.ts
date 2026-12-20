@@ -35,7 +35,7 @@ export const views = [
     shortcut: 'ctrl+shift+g',
   },
   { id: 'agents', label: 'Agents', icon: Bot, shortcut: undefined },
-  { id: 'mail', label: 'Mail', icon: Mail, shortcut: undefined },
+  { id: 'mail', label: 'Pager', icon: Mail, shortcut: undefined },
 ] as const satisfies readonly Activity[]
 
 export type ViewId = (typeof views)[number]['id']

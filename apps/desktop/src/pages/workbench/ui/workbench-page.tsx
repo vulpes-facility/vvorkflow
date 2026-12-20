@@ -899,7 +899,7 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
           <EmptyState
             icon={FolderOpen}
             title={
-              workspace ? 'Mail unavailable' : 'Open a workspace to see mail'
+              workspace ? 'Pager unavailable' : 'Open a workspace to see Pager'
             }
           />
         ))}

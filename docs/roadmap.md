@@ -15,7 +15,7 @@ The Android client is a developer preview.
 | [M30 Cross-engine mail](#settings-and-agent-requirements) | Exchange mail across workspaces on trusted engines. | Done |
 | [M31 Direct access](architecture/peers.md#direct-remote-access-m31) | Connect over WSS with device authentication and permissions on a network the owner controls. | In testing |
 | [M32 Agent usage](#agent-usage-m32) | Show the remaining allowance and the next reset for each supported agent in the Agents tab. | Done |
-| [M33 Mail distribution](#m33-mail-distribution) | Use the organization marketplace and keep one skill for all three agents. | Published, in testing |
+| [M33 Pager distribution](#m33-pager-distribution) | Use the organization marketplace and keep one skill for all three agents. | Published, in testing |
 | [M34 Workspace windows](#m34-workspace-windows) | Open more than one workspace in separate native windows. | Done |
 | [M35 Peer connections](#m35-peer-connections) | Control all remote connections with one switch and grant access independently. | In testing |
 | [M36 Android](#m36-android) | Use PC workspaces, files and terminals from Android. | Preview, in testing |
@@ -31,13 +31,13 @@ On macOS, the engines from the published apps kept the terminal tab, session ID 
 The macOS check also passed for a direct update from 0.11.0 to 0.12.1.\
 Use a new workspace terminal to start a run on the updated engine.
 
-### M33 Mail distribution
+### M33 Pager distribution
 
 - Each IDE package MUST include its own mail plugin.\
   Each agent MUST load a single copy of the skill.\
   Limit the shared skill to commands, arguments, results and the steps to use them.\
-  Keep [installation and updates](../README.md#install-the-workspace-mail-plugin) in the app and README.\
-  See [workspace mail](architecture/mail.md#workspace-mail) for registration and delivery.
+  Keep [installation and updates](../README.md#install-the-pager-plugin) in the app and README.\
+  See [workspace messages](architecture/mail.md#workspace-messages) for registration and delivery.
 - **Agents** MUST show the installed version and the actions to install, switch or remove the plugin.\
   Each action MUST run the bundled CLI in a new local terminal.\
   The app MUST NOT approve hooks, install a separate skill or automatically replace a previous registration.
@@ -144,7 +144,7 @@ Before a mobile release, repeat the connection, keyboard and recovery checks on 
 | M24 Linked worktrees | Detect linked checkouts, group approved paths in Explorer and keep nested checkouts separate in Search and file watches. | Done |
 | M25 Workspace mail | Deliver messages between active Claude Code, Codex and Antigravity runs in one workspace on one engine. | Done |
 | M26 Settings layout | Group settings by category, search across categories and show which terminal profile each layer inherits. | Done |
-| M27 Agents tab | Find Claude Code, Codex and Antigravity on the active engine and configure them in Settings > Harnesses. | Done |
+| M27 Agents tab | Find Claude Code, Codex and Antigravity on the active engine and configure them in Settings > Agents. | Done |
 | M28 Agent files | Find and edit agent instructions and configuration files in the active workspace. | Done |
 
 ## Agent usage (M32)
@@ -170,7 +170,7 @@ The browser checks include an empty allowance, missing data, a stale snapshot an
 
 ## Settings and agent requirements
 
-Version 0.8.0 includes [workspace mail](architecture/mail.md#workspace-mail) through the CLI (M25).\
+Version 0.8.0 includes [workspace messages](architecture/mail.md#workspace-messages) through the CLI (M25).\
 Version 0.9.0 includes M26 through M28.
 
 The following checks used separate profiles and local test models.
@@ -192,13 +192,13 @@ Before plugin 1.5.0, Codex on the tested Mac registered with `--no-daemon` and f
 A [shared Codex server](https://github.com/openai/codex/issues/64518) can use the environment of a different terminal.\
 The 1.6.0 integration tests cover missing and stale terminal variables, three runs in two terminals in the same folder, ID prefixes, generated retry keys and the shared inbox.\
 Check the new registration flow on macOS and Windows with the default daemon and Remote Control.\
-See [the launch instructions](../README.md#install-the-workspace-mail-plugin) for this case.
+See [the launch instructions](../README.md#install-the-pager-plugin) for this case.
 
 - **M26** The [Settings tab](architecture/workbench.md#settings) MUST support category selection and search in both wide and narrow layouts.\
   Filtering MUST preserve unfinished input.\
   Each workspace or project that inherits a terminal profile MUST show the profile and its source.
 - **M27** The Agents tab in the activity bar MUST show which supported programs the active engine can find.\
-  The user MUST be able to change the command and arguments for each program in **Settings > Harnesses**.\
+  The user MUST be able to change the command and arguments for each program in **Settings > Agents**.\
   Opening the tab MUST NOT start an agent.
 - **M28** The user MUST be able to see the project and path of each agent file, including `CLAUDE.md` and `AGENTS.md`.\
   Selecting a project file MUST open it in the existing editor with the usual save and draft recovery rules.
@@ -208,13 +208,13 @@ See [the launch instructions](../README.md#install-the-workspace-mail-plugin) fo
   A catalog MUST reference this source. It MUST NOT install another copy alongside the plugin.\
   Ending the run or its bound terminal MUST remove its registration without disrupting agents in other terminals.\
   Launch from the Agents tab is optional. The mail CLI MUST NOT launch a harness.
-- **M30** The engine MUST automatically register active mail listeners on [trusted engines](architecture/mail.md#mail-between-engines) without a workspace invitation.\
+- **M30** The engine MUST automatically register active mail listeners on [trusted engines](architecture/mail.md#pager-between-engines) without a workspace invitation.\
   For example, an agent in a macOS workspace can send mail to a Windows workspace on a registered engine for testing.\
   Matching workspace names, paths or Git remotes MUST NOT grant access.\
   Removing a saved engine MUST prevent further deliveries through that connection.\
   Delivery MUST preserve run IDs, retry keys, acknowledgments and event notifications.\
   A retry MUST NOT redirect a message to a replacement run.\
-  The [Mail view](architecture/workbench.md#mail-view) MUST let the owner inspect current registrations and recent deliveries without consuming an agent's mail.
+  The [Pager view](architecture/workbench.md#pager-view) MUST let the owner inspect current registrations and recent deliveries without consuming an agent's messages.
 
 The Agents tab does not include enable switches, session management or task coordination.\
 The [terminal session](architecture/terminals.md#terminal-sessions) determines how long an agent can run.

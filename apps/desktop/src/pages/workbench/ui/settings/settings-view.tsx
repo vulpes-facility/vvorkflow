@@ -342,7 +342,7 @@ export function SettingsView({
           home && harnesses && read
             ? {
                 label: 'Pager settings',
-                hint: 'Manage Pager for workspace mail on this computer.',
+                hint: 'Manage Pager on this computer.',
                 terms:
                   'Claude Code Codex Antigravity install remove uninstall update version compatibility restart refresh usage automatic',
                 section: true,
@@ -476,7 +476,7 @@ export function SettingsView({
               section: true,
               hint: 'Turn remote connections on or off and choose what to share with each device.',
               terms:
-                'remote access IP address port certificates pairing permissions devices mail token local forward',
+                'remote access IP address port certificates pairing permissions devices pager token local forward',
               control: (
                 <EngineSettings source={engines} version={engineVersion} />
               ),
