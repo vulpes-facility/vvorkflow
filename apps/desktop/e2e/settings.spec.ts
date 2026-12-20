@@ -1,5 +1,6 @@
 import AxeBuilder from '@axe-core/playwright'
 import { expect, test, type Page } from '@playwright/test'
+import { tabToControl } from './keyboard.js'
 
 // The settings (docs/architecture.md, "Tools", "Settings").
 declare global {
@@ -720,7 +721,7 @@ test('plugin notices work with hover and focus and status line changes need cons
   await settings.hover()
   await expect(tip).toContainText('Pager update needed')
   await page.mouse.move(800, 400)
-  await page.keyboard.press('Tab')
+  await tabToControl(page)
   await settings.focus()
   await expect(tip).toContainText('Pager update needed')
   await settingsPlugins(page)
@@ -728,7 +729,7 @@ test('plugin notices work with hover and focus and status line changes need cons
   await update.hover()
   await expect(tip).toContainText('Installed 1.2.1')
   await page.mouse.move(800, 400)
-  await page.keyboard.press('Tab')
+  await tabToControl(page)
   await update.focus()
   await expect(tip).toContainText('IDE Pager 1.8.1')
   const enable = page.getByRole('button', { name: 'Enable status line' })
@@ -862,7 +863,7 @@ test('an incompatible plugin cannot launch an installer or block removal', async
   await expect(tooltip).toHaveText(message)
   await page.mouse.move(800, 400)
   await page.getByRole('button', { name: 'Refresh plugins' }).focus()
-  await page.keyboard.press('Shift+Tab')
+  await tabToControl(page, true)
   await expect(warning).toBeFocused()
   await expect(tooltip).toHaveText(message)
   await page.keyboard.press('Escape')
@@ -906,7 +907,7 @@ test('Pager keeps the Codex approval notice until hooks/list confirms approval',
   await settings.hover()
   await expect(tip).toContainText('/hooks in Codex')
   await page.mouse.move(800, 400)
-  await page.keyboard.press('Tab')
+  await tabToControl(page)
   await settings.focus()
   await expect(tip).toContainText('six vpager hooks')
   await settingsPlugins(page)
@@ -914,7 +915,7 @@ test('Pager keeps the Codex approval notice until hooks/list confirms approval',
   await icon.hover()
   await expect(tip).toContainText('/hooks in Codex')
   await page.mouse.move(800, 400)
-  await page.keyboard.press('Tab')
+  await tabToControl(page)
   await icon.focus()
   await expect(tip).toContainText('six vpager hooks')
   await page.evaluate(() =>
