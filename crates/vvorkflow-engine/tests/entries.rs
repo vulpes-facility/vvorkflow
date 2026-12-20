@@ -152,6 +152,25 @@ fn a_rename_moves_a_link_itself() {
     );
 }
 
+/// Another name of the same file (a hard link) is another entry: a rename
+/// onto it refuses and changes nothing, in the same folder and in another.
+#[test]
+fn a_rename_onto_a_hard_link_of_the_entry_is_a_conflict() {
+    let place = Place::new();
+    place.put("a.txt", "a\n");
+    place.put("docs/guide.md", "g\n");
+    let entry = place.worktree.join("a.txt");
+    std::fs::hard_link(&entry, place.worktree.join("b.txt")).unwrap();
+    std::fs::hard_link(&entry, place.worktree.join("docs/c.txt")).unwrap();
+    assert_eq!(code(place.rename("a.txt", "b.txt")), ErrorCode::Conflict);
+    assert_eq!(
+        code(place.rename("a.txt", "docs/c.txt")),
+        ErrorCode::Conflict
+    );
+    assert_eq!(place.names(""), ["a.txt", "b.txt", "docs"]);
+    assert_eq!(place.names("docs"), ["c.txt", "guide.md"]);
+}
+
 /// A symbolic link at `link` to `target`, a file or a folder.
 fn link(target: &Path, link: &Path) {
     #[cfg(unix)]
