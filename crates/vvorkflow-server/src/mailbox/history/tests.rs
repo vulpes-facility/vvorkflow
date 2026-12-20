@@ -273,10 +273,7 @@ fn an_acknowledgment_needs_the_delivery_and_reaches_the_room() {
 fn a_room_send_is_one_entry_with_a_delivery_for_each_member() {
     let root = tempfile::tempdir().unwrap();
     let (_, clock) = clock();
-    let mail = Mail {
-        history: History::at(root.path().join("history"), clock),
-        ..Mail::default()
-    };
+    let mail = Mail::at(root.path().join("history"), clock);
     let (sender, from, _) = mail.join("one".into(), Agent::Claude);
     let (first, reader, _) = mail.join("two".into(), Agent::Codex);
     let (second, other, _) = mail.join("three".into(), Agent::Agy);

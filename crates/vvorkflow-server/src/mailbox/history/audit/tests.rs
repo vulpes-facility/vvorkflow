@@ -7,10 +7,7 @@ const START: u64 = 1_800_000_000_000;
 fn engine(root: &tempfile::TempDir) -> Mail {
     let now = Arc::new(AtomicU64::new(START));
     let clock: Clock = Arc::new(move || now.fetch_add(1, Ordering::SeqCst));
-    Mail {
-        history: History::at(root.path().join("history"), clock),
-        ..Mail::default()
-    }
+    Mail::at(root.path().join("history"), clock)
 }
 
 fn data(mail: &Mail, access: (Agent, Uuid, Uuid), command: Command) -> Value {
@@ -251,7 +248,11 @@ fn a_full_inbox_is_a_failed_delivery_in_the_history() {
     for n in 0..MAX_PENDING {
         data(&mail, a, dm(second, &n.to_string()));
     }
+    // The failure reaches an open audit too.
+    let mut changes = mail.updates();
+    changes.borrow_and_update();
     assert!(mail.call(a, dm(second, "full")).is_err());
+    assert!(changes.has_changed().unwrap());
     let sent = mail.history.ledger(first);
     let last = sent.entries.back().unwrap();
     assert_eq!(
@@ -261,4 +262,32 @@ fn a_full_inbox_is_a_failed_delivery_in_the_history() {
     let received = mail.history.ledger(second);
     assert_eq!(received.entries.len(), MAX_PENDING);
     assert!(received.entries.iter().all(|entry| entry.body != "full"));
+}
+
+// A member that left the roster without a leave, such as the run of a lost
+// peer, is a failed delivery of the room send, and the audit shows it.
+#[test]
+fn an_absent_member_is_a_failed_delivery_that_changes_the_audit() {
+    let root = tempfile::tempdir().unwrap();
+    let mail = engine(&root);
+    let (first, a, _) = mail.join("one".into(), Agent::Claude);
+    data(&mail, a, join("ship"));
+    let lost = Uuid::new_v4();
+    let mut members = mail.members();
+    let known = &mut members.get_mut(&first).unwrap().subscriptions.known;
+    known.entry("ship".into()).or_default().insert(lost, true);
+    drop(members);
+    let mut changes = mail.updates();
+    changes.borrow_and_update();
+    let cast = Command::Broadcast {
+        room: "ship".into(),
+        key: "cast".into(),
+        body: "news".into(),
+    };
+    data(&mail, a, cast);
+    assert!(changes.has_changed().unwrap());
+    let sent = mail.history.ledger(first);
+    let entry = sent.entries.back().unwrap();
+    assert_eq!(entry.to[0].party.id, lost);
+    assert_eq!(entry.to[0].delivery, Delivery::Absent);
 }

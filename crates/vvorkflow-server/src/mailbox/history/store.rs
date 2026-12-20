@@ -43,6 +43,8 @@ pub(in super::super) struct Store {
     folder: PathBuf,
     key: aead::LessSafeKey,
     names: hmac::Key,
+    /// The notice of the mail of the engine, which each write sends.
+    changes: Option<watch::Sender<()>>,
 }
 
 fn hex(bytes: &[u8]) -> String {
@@ -77,7 +79,11 @@ fn private_folder(folder: &Path) -> io::Result<()> {
 }
 
 impl Store {
-    pub(super) fn open(folder: PathBuf, secret: &[u8; 32]) -> io::Result<Self> {
+    pub(super) fn open(
+        folder: PathBuf,
+        secret: &[u8; 32],
+        changes: Option<watch::Sender<()>>,
+    ) -> io::Result<Self> {
         private_folder(&folder)?;
         let derive = |label: &[u8]| hmac::sign(&hmac::Key::new(hmac::HMAC_SHA256, secret), label);
         let key = aead::UnboundKey::new(
@@ -92,7 +98,16 @@ impl Store {
                 derive(b"vvorkflow/history/names/v1").as_ref(),
             ),
             folder,
+            changes,
         })
+    }
+
+    // Each write of the history goes through `update` or `each`, and the
+    // open audit of the owner reads the history again.
+    fn changed(&self) {
+        if let Some(changes) = &self.changes {
+            changes.send_replace(());
+        }
     }
 
     /// The name of a shard reveals neither the address nor the room.
@@ -185,6 +200,7 @@ impl Store {
         if !value.is_empty() {
             self.limit(&path)?;
         }
+        self.changed();
         Ok(result)
     }
 
@@ -258,6 +274,7 @@ impl Store {
             change(&mut value);
             self.write(&path, &value)?;
         }
+        self.changed();
         Ok(())
     }
 

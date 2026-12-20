@@ -847,7 +847,6 @@ impl<'a> Link<'a> {
             None,
             Some(&recipient.owner()),
         );
-        self.mail.activity.changed();
         Ok(Delivery::Accepted)
     }
 
@@ -866,7 +865,6 @@ impl<'a> Link<'a> {
         self.mail
             .history
             .acknowledge(id, recipient, &[sender], None);
-        self.mail.activity.changed();
     }
 
     fn finish(&self, out: Outgoing, result: Delivery) {
@@ -898,7 +896,6 @@ impl<'a> Link<'a> {
             Some(&owner),
             None,
         );
-        self.mail.activity.changed();
         let reply = match result {
             Delivery::Accepted | Delivery::Duplicate => {
                 receipt.pending = None;

@@ -210,7 +210,7 @@ fn full_inboxes_refuse_delivery_without_spending_the_retry_key() {
 // messages are in the history.
 #[test]
 fn the_workbench_snapshot_has_live_state_and_each_delivery_changes_it() {
-    let mail = Mail::default();
+    let (mail, _root) = recorded();
     let mut changes = mail.updates();
     let (_, a, _) = mail.join("one".into(), Agent::Claude);
     let (second, _, _) = mail.join("one".into(), Agent::Agy);
@@ -636,10 +636,18 @@ fn broadcasts_snapshot_recipients_and_replies_stay_in_their_room() {
     assert!(mail.call(a, cast("two")).is_err());
 }
 
+// A mail with a history in a temporary folder.
+fn recorded() -> (Mail, tempfile::TempDir) {
+    let root = tempfile::tempdir().unwrap();
+    let clock: history::Clock = Arc::new(|| 1_800_000_000_000);
+    let mail = Mail::at(root.path().join("history"), clock);
+    (mail, root)
+}
+
 #[test]
-fn direct_history_paginates_without_acknowledging_or_leaking_other_mail() {
-    let mail = Mail::default();
-    let (_, a, _) = mail.join("one".into(), Agent::Claude);
+fn direct_history_shows_sent_and_received_mail_without_acknowledging_it() {
+    let (mail, _root) = recorded();
+    let (from, a, _) = mail.join("one".into(), Agent::Claude);
     let (to, b, mut signal) = mail.join("two".into(), Agent::Agy);
     let history = |cursor, limit| Command::History { cursor, limit };
     let send_one = |n: usize| -> Uuid {
@@ -649,29 +657,140 @@ fn direct_history_paginates_without_acknowledging_or_leaking_other_mail() {
     let second = send_one(2);
     let third = send_one(3);
     let page = data(&mail, b, history(None, 2));
+    assert_eq!(page["self"], json!(to));
     assert_eq!(page["messages"][0]["id"], json!(third));
+    assert_eq!(page["messages"][0]["from"], json!(from));
+    assert_eq!(page["messages"][0]["body"], "private body");
+    let delivered = json!([{"id": to, "delivery": "accepted"}]);
+    assert_eq!(page["messages"][0]["to"], delivered);
     assert_eq!(page["next_cursor"], json!(second));
     assert_eq!(data(&mail, b, Command::Inbox).as_array().unwrap().len(), 3);
     assert_eq!(signal.borrow_and_update().batch, Some(third));
-    for id in [first, second, third] {
-        data(&mail, b, Command::Ack(id.to_string()));
-    }
-    let fourth = send_one(4);
+    data(&mail, b, Command::Ack(first.to_string()));
     let older = data(&mail, b, history(Some(second), 2));
     assert_eq!(older["messages"].as_array().unwrap().len(), 1);
     assert_eq!(older["messages"][0]["id"], json!(first));
+    assert!(older["messages"][0]["to"][0]["acked_ms"].is_u64());
     assert!(older["next_cursor"].is_null());
-    assert_eq!(data(&mail, a, history(None, 2))["messages"], json!([]));
-    assert!(mail.call(a, history(Some(second), 1)).is_err());
+    // The sender sees what it sent, with the acknowledgment of the recipient.
+    let sent = data(&mail, a, history(None, MAX_PAGE));
+    let sent: Vec<_> = sent["messages"].as_array().unwrap().iter().collect();
+    assert_eq!(sent.len(), 3);
+    assert_eq!(sent[0]["to"], delivered);
+    assert_eq!(sent[2]["id"], json!(first));
+    assert!(sent[2]["to"][0]["acked_ms"].is_u64());
+    let reply = Command::Send {
+        target: Target::Reply(second.to_string()),
+        key: "reply".into(),
+        body: "done".into(),
+    };
+    data(&mail, b, reply);
+    let answer = &data(&mail, a, history(None, 1))["messages"][0];
+    assert_eq!(
+        (answer["from"].clone(), answer["reply_to"].clone()),
+        (json!(to), json!(second))
+    );
+    assert!(mail.call(b, history(Some(Uuid::new_v4()), 1)).is_err());
     for limit in [0, MAX_PAGE + 1] {
         assert!(mail.call(b, history(None, limit)).is_err());
     }
-    data(&mail, b, Command::Ack(fourth.to_string()));
-    for n in 5..=MAX_HISTORY + 2 {
-        data(&mail, b, Command::Ack(send_one(n).to_string()));
+    // An engine without a history says so, instead of an empty page.
+    let bare = Mail::default();
+    let (_, c, _) = bare.join("three".into(), Agent::Codex);
+    assert!(bare.call(c, history(None, 1)).is_err());
+}
+
+#[test]
+fn room_history_shows_only_the_messages_of_the_agent() {
+    let (mail, _root) = recorded();
+    let (first, a, _) = mail.join("one".into(), Agent::Claude);
+    let (second, b, _) = mail.join("two".into(), Agent::Agy);
+    let (third, c, _) = mail.join("three".into(), Agent::Codex);
+    let cast = |access, body: &str| {
+        let send = Command::Broadcast {
+            room: "ship".into(),
+            key: body.into(),
+            body: body.into(),
+        };
+        let Ok(Answer::Broadcast(results)) = mail.call(access, send) else {
+            panic!()
+        };
+        results
+    };
+    let messages = |access, room: &str, cursor| {
+        let command = Command::RoomHistory {
+            room: room.into(),
+            cursor,
+            limit: 1,
+        };
+        data(&mail, access, command)
+    };
+    data(&mail, a, join_room("ship"));
+    data(&mail, b, join_room("ship"));
+    cast(b, "before");
+    data(&mail, c, join_room("ship"));
+    let describe = Command::Describe {
+        room: "ship".into(),
+        description: "release".into(),
+    };
+    data(&mail, b, describe);
+    let receipts: HashMap<_, _> = cast(a, "after")
+        .into_iter()
+        .map(|(to, answer)| {
+            let Ok(Answer::Once(receipt)) = answer else {
+                panic!()
+            };
+            (to, receipt["id"].clone())
+        })
+        .collect();
+    // The sender has one entry, with the message of each recipient.
+    let page = messages(a, "ship", None);
+    let sent = &page["messages"][0];
+    assert_eq!(
+        (sent["from"].clone(), sent["body"].clone()),
+        (json!(first), json!("after"))
+    );
+    let to = sent["to"].as_array().unwrap();
+    assert_eq!(to.len(), 2);
+    for recipient in to {
+        let id: Uuid = serde_json::from_value(recipient["id"].clone()).unwrap();
+        assert!(id == second || id == third);
+        assert_eq!(recipient["message"], receipts[&id]);
     }
-    assert!(mail.call(b, history(Some(second), 1)).is_err());
-    assert_eq!(mail.members()[&to].history.len(), MAX_HISTORY);
+    let older = messages(
+        a,
+        "ship",
+        serde_json::from_value(page["next_cursor"].clone()).unwrap(),
+    );
+    assert_eq!(older["messages"][0]["body"], "before");
+    assert!(older["next_cursor"].is_null());
+    // A later member sees only what reached it: no earlier message or record.
+    let page = messages(c, "ship", None);
+    assert_eq!(page["messages"][0]["id"], receipts[&third]);
+    assert!(page["next_cursor"].is_null());
+    assert_eq!(messages(c, "other", None)["messages"], json!([]));
+    assert_eq!(
+        data(
+            &mail,
+            c,
+            Command::History {
+                cursor: None,
+                limit: 5
+            }
+        )["messages"],
+        json!([])
+    );
+    assert!(
+        mail.call(
+            c,
+            Command::RoomHistory {
+                room: "-bad".into(),
+                cursor: None,
+                limit: 1
+            }
+        )
+        .is_err()
+    );
 }
 
 #[test]

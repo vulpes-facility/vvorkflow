@@ -114,10 +114,7 @@ async fn lost_receipt_after_ack_retries_the_same_id_without_waking_twice() {
 async fn a_peer_acknowledgment_reaches_the_history_of_the_sender() {
     let root = tempfile::tempdir().unwrap();
     let clock: history::Clock = Arc::new(|| 1_800_000_000_000);
-    let engine = |name: &str| Mail {
-        history: history::History::at(root.path().join(name), clock.clone()),
-        ..Mail::default()
-    };
+    let engine = |name: &str| Mail::at(root.path().join(name), clock.clone());
     let (a, b) = (engine("a"), engine("b"));
     let (from, access, _) = a.join("first".into(), Agent::Claude);
     let (to, reader, _) = b.join("other".into(), Agent::Claude);
@@ -157,16 +154,40 @@ async fn a_peer_acknowledgment_reaches_the_history_of_the_sender() {
     assert!(a.history.ledger(from).entries[0].to[0].acked_ms.is_some());
 }
 
+// A peer that refuses a letter is a failed delivery, and the audit of the
+// sender shows it.
+#[tokio::test]
+async fn a_failed_peer_receipt_changes_the_audit_of_the_sender() {
+    let root = tempfile::tempdir().unwrap();
+    let clock: history::Clock = Arc::new(|| 1_800_000_000_000);
+    let a = Mail::at(root.path().join("a"), clock);
+    let (from, access, _) = a.join("first".into(), Agent::Claude);
+    let to = Uuid::new_v4();
+    let mut left = route(&a, to);
+    let send = Command::Send {
+        target: Target::Agent(to.to_string()),
+        key: "review".into(),
+        body: "ready".into(),
+    };
+    let Ok(Answer::Forward(_receipt)) = a.call(access, send) else {
+        panic!()
+    };
+    let out = delivery(left.outgoing.recv().await);
+    let mut changes = a.updates();
+    changes.borrow_and_update();
+    left.finish(out, Delivery::Full);
+    assert!(changes.has_changed().unwrap());
+    let sent = a.history.ledger(from);
+    assert_eq!(sent.entries[0].to[0].delivery, history::Delivery::Full);
+}
+
 // The receiving engine keeps a room send of a peer as one entry too. Only
 // the peer packet carries the group, never the inbox of an agent.
 #[tokio::test]
 async fn a_peer_room_send_is_one_entry_on_the_receiving_engine() {
     let root = tempfile::tempdir().unwrap();
     let clock: history::Clock = Arc::new(|| 1_800_000_000_000);
-    let b = Mail {
-        history: history::History::at(root.path().join("b"), clock),
-        ..Mail::default()
-    };
+    let b = Mail::at(root.path().join("b"), clock);
     let (first, reader, _) = b.join("two".into(), Agent::Codex);
     let (second, other, _) = b.join("three".into(), Agent::Agy);
     for access in [reader, other] {
