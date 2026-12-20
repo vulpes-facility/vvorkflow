@@ -2,7 +2,65 @@
 //! program (`docs/architecture.md`, "Screen state"). `tests/screens.rs` and
 //! its Vitest test compare the state itself with xterm.js.
 
+use std::alloc::{GlobalAlloc, Layout, System};
+use std::cell::Cell;
 use vvorkflow_engine::terminal::{SCREEN_LIMIT, Terminal};
+
+/// Counts the bytes that each thread holds, and the most that it held.
+struct Counting;
+
+thread_local! {
+    static HELD: Cell<isize> = const { Cell::new(0) };
+    static MOST: Cell<isize> = const { Cell::new(0) };
+}
+
+fn count(change: isize) {
+    let _ = HELD.try_with(|held| {
+        held.set(held.get() + change);
+        let _ = MOST.try_with(|most| most.set(most.get().max(held.get())));
+    });
+}
+
+// SAFETY: each call passes its arguments to the system allocator unchanged.
+unsafe impl GlobalAlloc for Counting {
+    unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
+        let block = unsafe { System.alloc(layout) };
+        if !block.is_null() {
+            count(layout.size() as isize);
+        }
+        block
+    }
+
+    unsafe fn dealloc(&self, block: *mut u8, layout: Layout) {
+        unsafe { System.dealloc(block, layout) };
+        count(-(layout.size() as isize));
+    }
+
+    unsafe fn realloc(&self, block: *mut u8, layout: Layout, size: usize) -> *mut u8 {
+        let moved = unsafe { System.realloc(block, layout, size) };
+        if !moved.is_null() {
+            count(size as isize - layout.size() as isize);
+        }
+        moved
+    }
+}
+
+#[global_allocator]
+static COUNTING: Counting = Counting;
+
+/// The bytes that `f` allocates on this thread and frees again before it
+/// returns, at the most, and the bytes that it keeps.
+fn allocations(f: impl FnOnce()) -> (usize, usize) {
+    let before = HELD.with(Cell::get);
+    MOST.with(|most| most.set(before));
+    f();
+    let after = HELD.with(Cell::get);
+    let most = MOST.with(Cell::get);
+    (
+        (most - before.max(after)) as usize,
+        (after - before).max(0) as usize,
+    )
+}
 
 /// The two screens of the largest size, with each style on each cell, and
 /// the most text in each cell, fit in the screen bytes.
@@ -94,4 +152,95 @@ fn the_size_stays_in_the_limits() {
     let mut terminal = Terminal::new(80, 24);
     terminal.resize(1000, 1000);
     assert_eq!((terminal.columns(), terminal.rows()), (500, 200));
+}
+
+/// REP repeats the character before it as printing it again does, as
+/// xterm.js does, up to one line of characters: a larger count prints as many
+/// characters as the terminal has columns (`docs/architecture/terminals.md`,
+/// "Screen state").
+#[test]
+fn a_repeat_prints_the_character_again_up_to_one_line() {
+    for (columns, rows) in [(80u16, 3u16), (79, 3)] {
+        for text in ["a", "가", "a\u{20D0}\u{0301}"] {
+            for mode in ["", "\x1b[?7l"] {
+                for n in [1, 7, 78, 79, 80, 81, 1000, 2_147_483_647] {
+                    // A sequence after the characters ends the preceding
+                    // character in both, which the screen bytes keep.
+                    let mut repeated = Terminal::new(columns, rows);
+                    repeated.write(format!("{mode}{text}\x1b[{n}b\x1b[m").as_bytes());
+                    let copies = n.min(usize::from(columns)) + 1;
+                    let mut printed = Terminal::new(columns, rows);
+                    printed.write(format!("{mode}{}\x1b[m", text.repeat(copies)).as_bytes());
+                    let case = format!("{columns}x{rows} {text:?} {mode:?} {n}");
+                    assert_eq!(repeated.screen(), printed.screen(), "{case}");
+                }
+            }
+        }
+    }
+}
+
+/// The largest repeat of a cell with many characters allocates no copy of the
+/// characters that it prints, which the engine would hold under the lock of
+/// the session.
+#[test]
+fn a_repeat_allocates_no_copy_of_its_characters() {
+    let mut terminal = Terminal::new(80, 24);
+    // A base and 15 combining characters: 31 bytes, 16 characters.
+    terminal.write(format!("a{}", "\u{0301}".repeat(15)).as_bytes());
+    let (freed, _) = allocations(|| {
+        terminal.write(b"\x1b[2147483647b");
+    });
+    assert!(freed < 64 * 1024, "{freed} bytes");
+}
+
+/// The screen bytes of a terminal, and a terminal that gets them and then
+/// `after`, as the web UI does when it attaches.
+fn restored(terminal: &Terminal, after: &[u8]) -> Vec<u8> {
+    let mut restored = Terminal::new(terminal.columns(), terminal.rows());
+    restored.write(&terminal.screen());
+    restored.write(after);
+    restored.screen()
+}
+
+/// The parser keeps at most 4 bytes of the prefix and the intermediates of a
+/// sequence. xterm.js runs no sequence with more than 3 of them, so a longer
+/// one does nothing in either, and the screen bytes stay in their limit.
+#[test]
+fn a_sequence_with_many_intermediates_keeps_few_of_them() {
+    let mut terminal = Terminal::new(80, 24);
+    terminal.write(b"\x1b[?");
+    // 40 MiB in reads of 64 KiB, as the engine reads the pseudo-terminal.
+    let chunk = vec![b'$'; 64 * 1024];
+    let (_, kept) = allocations(|| {
+        for _ in 0..640 {
+            terminal.write(&chunk);
+        }
+    });
+    assert!(kept < 1024 * 1024, "{kept} bytes");
+    let screen = terminal.screen();
+    assert!(screen.len() < 64 * 1024, "{} bytes", screen.len());
+    assert!(screen.ends_with(b"\x1b[?$$$"));
+    let mut plain = Terminal::new(80, 24);
+    plain.write(b"text");
+    assert_eq!(restored(&terminal, b"ptext"), plain.screen());
+    terminal.write(b"ptext");
+    assert_eq!(terminal.screen(), plain.screen());
+}
+
+/// The part of a sequence at the end of the screen bytes has at most 4 KiB,
+/// also for a string of characters of 3 bytes that the parser ignores, and a
+/// terminal reads the rest of the string as a string.
+#[test]
+fn the_part_that_is_not_complete_has_at_most_4_kib() {
+    let empty = Terminal::new(80, 24).screen().len();
+    let mut terminal = Terminal::new(80, 24);
+    terminal.write(format!("\x1bP<<{}", "가".repeat(5000)).as_bytes());
+    let part = terminal.screen().len() - empty;
+    assert!(part <= 4096, "{part} bytes");
+    let mut plain = Terminal::new(80, 24);
+    plain.write(b"text");
+    assert_eq!(
+        restored(&terminal, "가\x1b\\text".as_bytes()),
+        plain.screen()
+    );
 }

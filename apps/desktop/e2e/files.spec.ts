@@ -1,5 +1,6 @@
 import AxeBuilder from '@axe-core/playwright'
 import { expect, test, type Page } from '@playwright/test'
+import { tabToControl } from './keyboard.js'
 
 // A text file of the Explorer in a tab of the editor area: the edits, the
 // saves, the conflicts, and the close with unsaved edits
@@ -10,6 +11,7 @@ declare global {
     sampleFiles?: {
       document: (worktree: string, path: string) => Promise<Uint8Array>
       read: (worktree: string, path: string) => Promise<{ text: string }>
+      write: (...args: string[]) => Promise<unknown>
       change: (path: string, text: string, watched?: boolean) => void
     }
     /** The links that the previews opened outside the app. */
@@ -321,9 +323,13 @@ for (const choice of ['Use disk version', 'Overwrite']) {
         Promise.reject(new Error('File unavailable'))
     })
     await dialog.getByRole('button', { name: choice }).click()
-    await expect(page.getByText('File unavailable')).toBeVisible()
+    await expect(
+      page.locator('[data-slot="status-notice"]').getByRole('alert'),
+    ).toHaveText('File unavailable')
     await expect(editor).toContainText('Keep.')
-    await expect(tab(page)).toHaveAccessibleDescription('Unsaved changes')
+    await expect(tab(page)).toHaveAccessibleDescription(
+      'Unsaved changes. File unavailable',
+    )
     await editor.press('Meta+w')
     await expect(
       page.getByRole('dialog', { name: 'Save the changes to scratch.md?' }),
@@ -846,4 +852,102 @@ test('a move leaves an unsaved file and its draft in place', async ({
   await page.keyboard.press('Escape')
   await expect(editor).toContainText('x# Job queue')
   await expect(file).toHaveAttribute('aria-level', '3')
+})
+
+// The notices of a file tab are in the status bar while the tab shows
+// (docs/conventions/design.md, "Shell", item 8).
+const notice = (page: Page) => page.locator('[data-slot="status-notice"]')
+const changedOnDisk =
+  'scratch.md changed on the disk. A save asks before it overwrites it.'
+/** The editor area and the file editor, which a notice never moves. */
+const layout = (page: Page) =>
+  Promise.all(
+    [
+      page.getByRole('main', { name: 'Editor' }),
+      page.locator('.cm-editor').filter({ visible: true }),
+    ].map((region) => region.boundingBox()),
+  )
+
+test('a change on the disk shows in the status bar for its tab, waits on the tab, and never moves the editor', async ({
+  page,
+}) => {
+  const editor = await openScratch(page)
+  const before = await layout(page)
+  await editor.press('Control+End')
+  await page.keyboard.type('Edit.')
+  await page.evaluate(() =>
+    window.sampleFiles!.change('scratch.md', 'Newer.\n'),
+  )
+  await expect(notice(page).getByRole('status')).toHaveText(changedOnDisk)
+  const use = notice(page).getByRole('button', { name: 'Use disk version' })
+  await expect(use).toBeVisible()
+  expect(await layout(page)).toEqual(before)
+
+  // Another tab shows its own notices: none here. The change waits on its tab.
+  await page.getByRole('tab', { name: 'Welcome' }).click()
+  await expect(notice(page).getByRole('button')).toHaveCount(0)
+  await expect(notice(page).getByRole('status')).toHaveText('')
+  await expect(tab(page)).toHaveAccessibleDescription(
+    `Unsaved changes. ${changedOnDisk}`,
+  )
+  await tab(page).click()
+  await expect(notice(page).getByRole('status')).toHaveText(changedOnDisk)
+  expect(await layout(page)).toEqual(before)
+
+  // The keyboard takes the disk text, as one step of the undo history.
+  await notice(page).getByRole('button', { name: changedOnDisk }).focus()
+  await tabToControl(page)
+  await expect(use).toBeFocused()
+  await page.keyboard.press('Enter')
+  await expect(editor).toHaveText('Newer.')
+  await expect(notice(page).getByRole('button')).toHaveCount(0)
+  await expect(tab(page)).not.toHaveAttribute('aria-description')
+  await editor.press('Meta+z')
+  await expect(editor).toContainText('Edit.')
+  expect(await layout(page)).toEqual(before)
+})
+
+test('a failed save shows in the status bar before a change on the disk, and never moves the editor', async ({
+  page,
+}) => {
+  const editor = await openScratch(page)
+  const before = await layout(page)
+  await editor.press('Control+End')
+  await page.keyboard.type('Edit.')
+  await page.evaluate(() => {
+    window.sampleFiles!.write = () => Promise.reject(new Error('Disk full'))
+  })
+  await editor.press('Meta+s')
+  await expect(notice(page).getByRole('alert')).toHaveText('Disk full')
+  expect(await layout(page)).toEqual(before)
+  // A notice that can lose edits comes first.
+  await page.evaluate(() =>
+    window.sampleFiles!.change('scratch.md', 'Newer.\n'),
+  )
+  await expect(tab(page)).toHaveAccessibleDescription(
+    'Unsaved changes. Disk full',
+  )
+  await expect(notice(page).getByRole('alert')).toHaveText('Disk full')
+  await expect(notice(page).getByRole('status')).toHaveText('')
+  expect(await layout(page)).toEqual(before)
+})
+
+test('in a narrow window a change on the disk shows its action and never moves the editor', async ({
+  page,
+}) => {
+  const editor = await openScratch(page)
+  await page.setViewportSize({ width: 320, height: 480 })
+  await editor.click()
+  await editor.press('Control+End')
+  const before = await layout(page)
+  await page.keyboard.type('Edit.')
+  await page.evaluate(() =>
+    window.sampleFiles!.change('scratch.md', 'Newer.\n'),
+  )
+  const use = notice(page).getByRole('button', { name: 'Use disk version' })
+  await expect(use).toBeVisible()
+  const box = (await use.boundingBox())!
+  expect(box.x + box.width).toBeLessThanOrEqual(320)
+  expect(box.height).toBeGreaterThanOrEqual(24)
+  expect(await layout(page)).toEqual(before)
 })

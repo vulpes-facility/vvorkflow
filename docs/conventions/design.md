@@ -138,6 +138,23 @@ The shell follows value 5 of the [core values](../core-values.md).
    The name, the icon, and the data, such as a path, are sufficient.\
    An error shows as a warning icon, with its message in a tooltip on hover and on keyboard focus, and in an alert for assistive technology.\
    The owner asked for this rule on 2026-11-09.
+8. A notice of the workbench, such as a failed workspace backup, a failed save, a file that changed on the disk, a problem with the workspace file, a failed action or a terminal problem, MUST NOT move or resize the editor area, the content of a tab or another region.\
+   It shows in the status bar (`Notice`), never as a row above or below a region.\
+   The status bar shows one notice at a time, by one rule (`firstNotice`).\
+   It shows first the notice that can lose edits, then the result of the last action, and then the state of a file, the workspace or a terminal.\
+   A notice of a tab, such as a change on the disk, shows only while its tab is active (`PanelNotices`).\
+   Until then it waits on the tab: the tab shows the icon of the notice in the place of the unsaved mark, and gives the message after "Unsaved changes" in its description.\
+   The notice takes only the free space after the start items, on their row, so it never adds a row to the status bar.\
+   With too little space, it covers the items before it on that row, so that its icon and its actions stay whole.\
+   Each covered item hides whole and keeps its place, so that no label shows cut, until the notice goes.\
+   The text stays on one line and ends with an ellipsis when it is cut.\
+   The icon and the text are one button, with the full message as its name and in a tooltip on hover and on keyboard focus, also when only the icon has room.\
+   An action with a name, such as **Use disk version**, is a text button, 24 CSS pixels high, before the icon buttons.\
+   **Retry** and **Dismiss** are icon buttons of 24 by 24 CSS pixels with a name and a tooltip.\
+   An error is in an alert, and information is in a status (WCAG 2.2 SC 4.1.3).\
+   These live regions stay in the page without a notice, so that a screen reader reads each new notice.\
+   The colors are the tokens of the status bar, with `--destructive` for an error.\
+   The owner asked for this rule on 2026-12-19, after a backup notice pushed the editor down.
 
 ## Side bar views
 

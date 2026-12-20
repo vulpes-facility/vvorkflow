@@ -418,7 +418,8 @@ export function useEngineWorkspace(
   )
 
   function syncProblem() {
-    if (legacy) return { message: legacyWorkspaceMessage }
+    if (legacy)
+      return { message: legacyWorkspaceMessage, tone: 'info' as const }
     if (current?.failure)
       return { message: current.failure, retry: workspaceWatch.changed }
     const conflict = current?.conflict
@@ -442,6 +443,7 @@ export function useEngineWorkspace(
     if (current?.notice)
       return {
         message: current.notice,
+        tone: 'info' as const,
         dismiss: () =>
           setCurrent((last) => last && { ...last, notice: undefined }),
       }

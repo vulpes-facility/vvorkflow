@@ -60,6 +60,7 @@ The receiver checks each message against the schema, at run time.
 11. Over Tauri IPC, the web UI gives the app core one channel.\
     On it, the app core sends each event as JSON and each binary frame as bytes, in the order of the connection.
 12. The web UI writes the frames to its terminal in their order, one after the end of the other, and tells the app core the bytes that the terminal took.\
+    When a terminal closes, the web UI MUST tell at once the bytes of each frame that the terminal did not take yet, so that a closed terminal never stops the channel.\
     It tells the bytes of an event when it has noted what the event asks for, before the requests that follow from it.\
     The app core counts the bytes of the frames and the events that the web UI did not take yet, also those that are on their way to it.\
     When the count is 1 MiB or more, it stops to read the connection, so that the limits of the engine apply, and no queue of the app grows without a limit.\
