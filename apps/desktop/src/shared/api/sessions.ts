@@ -106,7 +106,7 @@ const engineRequests: SessionRequests = {
  * detaches when none does. Each session sends input in order, independently
  * of size changes. The sessions attach again when the engine answers after
  * the connection ends. The hub forgets a session that ended once no terminal
- * shows it.
+ * shows it, also one that ended during a loss of the connection.
  */
 export class SessionHub implements RecoveryPart {
   private readonly encoder = new TextEncoder()
@@ -257,10 +257,21 @@ export class SessionHub implements RecoveryPart {
       if (!entry.ended && entry.pendingBytes) this.pauseInput(entry)
   }
 
-  /** The engine answers again: each session that shows attaches again. */
-  restored(): void {
-    for (const entry of this.entries.values())
-      if (entry.sinks.size > 0 && !entry.ended) this.attach(entry)
+  /**
+   * The engine answers again: each session that shows attaches again, and
+   * its attach tells if it ended. A session that no terminal shows and that
+   * the new list does not name ended during the loss, with no end event: the
+   * hub forgets it.
+   *
+   * @param listed The sessions of the engine now, when the probe read them.
+   */
+  restored(listed?: readonly SessionInfo[]): void {
+    const live = listed && new Set(listed.map((each) => each.id))
+    for (const entry of this.entries.values()) {
+      const shown = entry.sinks.size > 0
+      if (shown && !entry.ended) this.attach(entry)
+      else if (!shown && live && !live.has(entry.session.id)) this.forget(entry)
+    }
   }
 
   private attach(entry: Entry) {

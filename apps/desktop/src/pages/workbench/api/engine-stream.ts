@@ -90,7 +90,10 @@ sessionHub.onEnd((id) => sessionList.change(id, null))
  */
 export const recovery = new Recovery(sessionList.refresh, [
   worktreeWatch,
-  sessionHub,
+  {
+    closed: () => sessionHub.closed(),
+    restored: () => sessionHub.restored(sessionList.get()),
+  },
   { restored: mailChanged },
   { restored: workspaceWatch.changed },
 ])
