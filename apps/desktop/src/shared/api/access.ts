@@ -1,6 +1,6 @@
 import { Channel, invoke } from '@tauri-apps/api/core'
-import { listen } from '@tauri-apps/api/event'
 import { z } from 'zod'
+import { onWindowEvent } from './window'
 
 const permission = z.enum([
   'mail',
@@ -59,12 +59,7 @@ export interface DeviceAccess {
 }
 
 export const deviceAccess: DeviceAccess = {
-  subscribe: (changed) => {
-    const unlisten = listen('peers-changed', changed)
-    return () => {
-      void unlisten.then((stop) => stop())
-    }
-  },
+  subscribe: (changed) => onWindowEvent('peers-changed', () => changed()),
   change: async (action) =>
     state.parse(await invoke('local_access', { action })),
   pair: async (id, target, show) => {

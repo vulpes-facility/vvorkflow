@@ -34,6 +34,32 @@ export interface WindowControls {
   guardClose: (canClose: () => Promise<boolean>) => () => void
 }
 
+/**
+ * Calls `listener` with the payload of each event `name` that the app core
+ * sends to this window. The global `listen` of `@tauri-apps/api/event` also
+ * hears the events of the other windows, because Tauri gives an event for
+ * one window to each listener with the target `Any`.
+ *
+ * @returns The end of the subscription, also before the listener is ready.
+ */
+export function onWindowEvent(
+  name: string,
+  listener: (payload: unknown) => void,
+): () => void {
+  let ended = false
+  let stop: (() => void) | undefined
+  void getCurrentWindow()
+    .listen(name, ({ payload }) => listener(payload))
+    .then((unlisten) => {
+      if (ended) unlisten()
+      else stop = unlisten
+    })
+  return () => {
+    ended = true
+    stop?.()
+  }
+}
+
 /** Whether the web UI runs in a Tauri window, and not in a browser. */
 export function isTauri(): boolean {
   return '__TAURI_INTERNALS__' in window
