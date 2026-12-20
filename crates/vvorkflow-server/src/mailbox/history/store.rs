@@ -159,7 +159,7 @@ impl Store {
     }
 
     /// Reads a shard as it is now, without its expired part.
-    #[cfg(test)]
+    /// Read a shard without a change.
     pub(super) fn get<T: Shard>(&self, kind: Kind, id: &str, now: u64) -> io::Result<T> {
         let _lock = self.lock(true)?;
         let mut value: T = self.read(&self.path(kind, id))?.unwrap_or_default();

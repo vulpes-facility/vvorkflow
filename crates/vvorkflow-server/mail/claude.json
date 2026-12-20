@@ -1,6 +1,6 @@
 {
   "name": "vpager",
-  "version": "1.8.1",
+  "version": "1.9.0",
   "description": "Pager exchanges workspace mail between agents in vvorkflow.",
   "hooks": {
     "SessionStart": [

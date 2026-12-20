@@ -910,8 +910,14 @@ async fn exchange(left: &Terminal, right: &Terminal, address: String, credential
             .status
             .success()
     );
+    // The history of the recipient has its reply and the acknowledged DM.
     let history = read(&["dm", "list", "--limit", "1"]);
+    assert_eq!(history["messages"][0]["id"], response["id"]);
+    assert_eq!(history["messages"][0]["reply_to"], id);
+    let cursor = history["next_cursor"].as_str().unwrap();
+    let history = read(&["dm", "list", "--limit", "1", "--cursor", cursor]);
     assert_eq!(history["messages"][0]["id"], id);
+    assert!(history["messages"][0]["to"][0]["acked_ms"].is_u64());
     assert!(history["next_cursor"].is_null());
     run(&["ack", response["id"].as_str().unwrap()]);
     room_a(&["join", "cross-1", "Review"]);
@@ -981,9 +987,10 @@ async fn exchange(left: &Terminal, right: &Terminal, address: String, credential
     assert_eq!(inbox[0]["room"], "cross-1");
     assert_eq!(inbox.as_array().unwrap().len(), 1);
     assert_eq!(run(&["inbox"]).as_array().unwrap().len(), 1);
+    // The history of the sender has the received reply and its sent DM.
     assert_eq!(
-        run(&["dm", "list"])["messages"].as_array().unwrap().len(),
-        1
+        ids(&run(&["dm", "list"])),
+        [response["id"].clone(), json!(id)]
     );
     let parent = inbox[0]["id"].as_str().unwrap();
     room_a(&["reply", &parent[..8], "thanks"]);
@@ -1697,7 +1704,18 @@ async fn short_commands_share_one_inbox_and_return_reusable_keys() {
         );
     }
     assert_eq!(read(&["inbox"]), json!([]));
-    assert_eq!(read(&["dm", "list"])["messages"][0]["id"], dm["id"]);
+    let history = read(&["dm", "list"]);
+    assert_eq!(ids(&history), [reply["id"].clone(), dm["id"].clone()]);
+    assert!(history["messages"][1]["to"][0]["acked_ms"].is_u64());
+}
+
+/// The message IDs of a history page, newest first.
+fn ids(page: &Value) -> Vec<Value> {
+    let messages = page["messages"].as_array().unwrap();
+    messages
+        .iter()
+        .map(|message| message["id"].clone())
+        .collect()
 }
 
 // Antigravity passes one command to sh or cmd.exe. Keep vv off PATH to
@@ -1893,7 +1911,11 @@ async fn resumed_agent_keeps_pending_mail_but_never_retargets_old_replies() {
     bob(&["agent", "unregister"]);
     assert_eq!(bob(&["agent", "register"]), first);
     assert_eq!(bob(&["room", "list"])["joined"], json!(["project-test"]));
-    assert_eq!(bob(&["dm", "list"])["messages"], json!([]));
+    // The history stays with the public agent across the resume.
+    assert_eq!(
+        ids(&bob(&["dm", "list"])),
+        [before["id"].clone(), old["id"].clone()]
+    );
     let restored = bob(&["inbox"]);
     assert_eq!(restored[0]["id"], before["id"]);
     assert_eq!(restored[1]["id"], group["deliveries"][0]["receipt"]["id"]);
