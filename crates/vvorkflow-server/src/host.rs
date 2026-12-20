@@ -140,9 +140,9 @@ pub async fn serve_configured(
         access,
         greeted: Default::default(),
         usage: Arc::default(),
-        mail: Arc::new(mailbox::Mail::new(
-            direct.as_ref().map(|d| d.device.clone()),
-        )),
+        mail: Arc::new(
+            mailbox::Mail::new(direct.as_ref().map(|d| d.device.clone())).with_history(endpoint),
+        ),
         engine,
         workers: Arc::new(Semaphore::new(limits.workers)),
         hello: limits.hello,

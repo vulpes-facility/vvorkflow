@@ -20,6 +20,13 @@ async fn mismatched_keys_and_self_connections_publish_nothing() {
     }
 }
 
+fn delivery(queued: Option<Queued>) -> Outgoing {
+    match queued {
+        Some(Queued::Deliver(out)) => *out,
+        _ => panic!("expected a delivery"),
+    }
+}
+
 fn route(mail: &Mail, peer: Uuid) -> Link<'_> {
     let id = Uuid::new_v4();
     let (tx, outgoing) = mpsc::channel(1);
@@ -32,6 +39,7 @@ fn route(mail: &Mail, peer: Uuid) -> Link<'_> {
             platform: "windows".into(),
             machine: Some("build-pc".into()),
             owner: None,
+            acks: true,
             tx,
             runs: HashMap::from([(
                 peer,
@@ -68,7 +76,7 @@ async fn lost_receipt_after_ack_retries_the_same_id_without_waking_twice() {
     let Ok(Answer::Forward(rx)) = send(to) else {
         panic!()
     };
-    let out = left.outgoing.recv().await.unwrap();
+    let out = delivery(left.outgoing.recv().await);
     let id = out.letter.id;
     assert!(matches!(
         right.deliver(to, out.letter),
@@ -89,7 +97,7 @@ async fn lost_receipt_after_ack_retries_the_same_id_without_waking_twice() {
     let Ok(Answer::Forward(rx)) = send(to) else {
         panic!()
     };
-    let out = left.outgoing.recv().await.unwrap();
+    let out = delivery(left.outgoing.recv().await);
     assert_eq!(out.letter.id, id);
     let result = right.deliver(to, out.letter.clone()).unwrap();
     left.finish(out, result);
@@ -99,6 +107,53 @@ async fn lost_receipt_after_ack_retries_the_same_id_without_waking_twice() {
     );
     assert!(!signal.has_changed().unwrap());
     assert!(b.members()[&to].pending.is_empty());
+}
+
+#[tokio::test]
+async fn a_peer_acknowledgment_reaches_the_history_of_the_sender() {
+    let root = tempfile::tempdir().unwrap();
+    let clock: history::Clock = Arc::new(|| 1_800_000_000_000);
+    let engine = |name: &str| Mail {
+        history: history::History::at(root.path().join(name), clock.clone()),
+        ..Mail::default()
+    };
+    let (a, b) = (engine("a"), engine("b"));
+    let (from, access, _) = a.join("first".into(), Agent::Claude);
+    let (to, reader, _) = b.join("other".into(), Agent::Claude);
+    let mut left = route(&a, to);
+    let mut right = route(&b, from);
+    let send = Command::Send {
+        target: Target::Agent(to.to_string()),
+        key: "review".into(),
+        body: "ready".into(),
+    };
+    let Ok(Answer::Forward(_receipt)) = a.call(access, send) else {
+        panic!()
+    };
+    let pending = a.history.ledger(from);
+    assert_eq!(
+        pending.entries[0].to[0].delivery,
+        history::Delivery::Pending
+    );
+    let out = delivery(left.outgoing.recv().await);
+    let id = out.letter.id;
+    let result = right.deliver(to, out.letter.clone()).unwrap();
+    left.finish(out, result);
+    let sent = a.history.ledger(from);
+    assert_eq!(sent.entries[0].to[0].delivery, history::Delivery::Accepted);
+    b.call(reader, Command::Ack(id.to_string())).unwrap();
+    let Some(Queued::Acknowledged {
+        to: sender,
+        from: recipient,
+        id: acked,
+    }) = right.outgoing.recv().await
+    else {
+        panic!()
+    };
+    assert_eq!((sender, recipient, acked), (from, to, id));
+    assert!(b.history.ledger(to).entries[0].to[0].acked_ms.is_some());
+    left.acknowledged(sender, recipient, acked);
+    assert!(a.history.ledger(from).entries[0].to[0].acked_ms.is_some());
 }
 
 #[test]
@@ -141,7 +196,14 @@ fn machine_labels_are_optional_and_do_not_include_the_domain() {
         "Hello": {"engine":Uuid::new_v4(), "platform":"windows"}
     }))
     .unwrap();
-    assert!(matches!(old, Packet::Hello { machine: None, .. }));
+    assert!(matches!(
+        old,
+        Packet::Hello {
+            machine: None,
+            acks: false,
+            ..
+        }
+    ));
     assert_eq!(
         machine_name("build-pc.office.example").as_deref(),
         Some("build-pc")
@@ -233,7 +295,7 @@ async fn ambiguous_addresses_and_replaced_runs_cannot_redirect_a_send() {
     let Ok(Answer::Forward(_)) = send("original") else {
         panic!()
     };
-    assert_eq!(original.outgoing.recv().await.unwrap().to, old);
+    assert_eq!(delivery(original.outgoing.recv().await).to, old);
     let new = Uuid::new_v4();
     let mut replacement = connect(new);
     assert!(matches!(
@@ -244,5 +306,5 @@ async fn ambiguous_addresses_and_replaced_runs_cannot_redirect_a_send() {
     assert!(send("original").is_err());
     assert!(replacement.outgoing.try_recv().is_err());
     assert!(matches!(send("new"), Ok(Answer::Forward(_))));
-    assert_eq!(replacement.outgoing.recv().await.unwrap().to, new);
+    assert_eq!(delivery(replacement.outgoing.recv().await).to, new);
 }

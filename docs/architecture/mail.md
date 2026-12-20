@@ -62,6 +62,7 @@ See the [README](../../README.md#install-the-pager-plugin) for installation and 
    Explicit removal, owner disconnect or the end of the bound terminal MUST invalidate the credential and run ID.\
    The engine MUST discard the subscriptions, DM history, receipts and turn state.\
    It keeps rooms and pending messages and changes in memory for up to 64 inactive mailboxes.\
+   The [history](#history) also keeps the rooms and the unacknowledged letters of each address for a day.\
    When the limit is reached, the next saved mailbox replaces the oldest one.\
    An inactive mailbox has no route and cannot accept mail.\
    The engine MUST restore a mailbox only after it verifies a new registration for the same public address, harness and full workspace key.\
@@ -77,12 +78,15 @@ See the [README](../../README.md#install-the-pager-plugin) for installation and 
    If the terminal is ambiguous, the terminal watch ends when the last original candidate exits.\
    At startup, the engine holds its endpoint lock while it removes stale credential files for its own version.\
    Switching workspaces or closing the window leaves a live terminal registered.\
-   Restarting the engine invalidates all registrations and clears the saved mailboxes.\
+   Restarting the engine invalidates all registrations and clears the saved mailboxes in memory.\
+   A new registration for the same public address, harness and full workspace key then gets its rooms and unacknowledged letters from the history.\
+   It MUST NOT get them while another live engine holds the file of rule 3.\
    Before it accepts the first pending letter, the engine MUST create or own a locked, empty file in the private profile, or find that another live engine holds it.\
    The file name uses a separate HMAC domain for the address and workspace key.\
    The engine MUST NOT save message contents, room names or credentials in this file.\
-   If the file exists without a matching in-memory mailbox, the engine MUST notify the recipient with a pending `mail.unavailable` event.\
-   This can occur after a restart, a version change or eviction of an inactive mailbox.\
+   If the file exists and neither the memory nor the history has the mailbox, the engine MUST notify the recipient with a pending `mail.unavailable` event.\
+   It MUST do the same when the history dropped an unacknowledged letter of the address.\
+   This can occur after a limit or the end of the day, when the history cannot be read, or while another live engine holds the file.\
    Another live engine can still hold the lock. That file already records pending mail, so the engine accepts new mail without the lock.\
    Only the owner MAY clear the file, after acknowledgment of all letters and the warning.
 4. The engine accepts at most 64 pending messages per recipient and 1,024 distinct sends per sender run.
@@ -218,6 +222,36 @@ A message does not change the permissions for executing the work. A read-only ch
    Room membership does not change device permissions.\
    History includes the workspaces of the sender and recipient only.
 
+## History
+
+Each engine keeps a history of the mail that crossed it, in the private mail profile with `agent-identity.key`.\
+The engines MUST NOT synchronize their histories. Each history has only the part of its engine.\
+The history survives a restart, a handover, an update and a reboot within a day.
+
+1. An agent ledger keeps the DMs and room messages that one public address sent and received.\
+   Each message has the time, the sender, each recipient, the delivery result and the acknowledgment.\
+   A failed delivery is also in it: a full inbox, a run that ended, an absent room member, or a peer engine that the engine could not reach.\
+   A message without a receipt stays pending.\
+   The ledger also keeps the rooms of the address. Its unacknowledged letters are the pending inbox after a restart.
+2. A room log keeps the messages of a room, with the delivery and the acknowledgment for each recipient.\
+   It also keeps the joins, leaves and description changes of the local runs.\
+   The room log is for the person who audits the mail. An agent MUST NOT read it.
+3. An agent MUST NOT change or delete the history.
+4. The history is in encrypted shards in the `history` folder of the profile: one shard for each ledger and one for each room.\
+   Each shard uses ChaCha20-Poly1305 with a random nonce, and its file name as associated data, so that a shard cannot take the place of another.\
+   A file name is an HMAC of the address or the room, so it does not show them.\
+   The key follows the rule of the device identity: Windows Credential Manager, and on macOS and Linux the private file `history/history.key` in a folder with mode 0700.\
+   Thus a headless engine has the key too. An isolated endpoint keeps its key in its own folder.\
+   The engine MUST NOT write a message body, a room name or an address to disk outside the encrypted shards.
+5. Each change takes the exclusive lock of `history/history.lock`, reads the shard, changes it and writes it again.\
+   Thus each engine of the profile can change the history, also during a handover.
+6. Each read and each change drops the part of a shard that is older than a day, with no timer.\
+   An engine does this for each shard when it starts to use the history.\
+   The rooms of a ledger end a day after its last change.
+7. The [limits](limits.md#memory-limits) drop the oldest messages first and unacknowledged letters last.\
+   When the profile reaches a limit, the engine drops whole shards, the room logs before the agent ledgers.\
+   An address that lost an unacknowledged letter gets `mail.unavailable` at its next registration.
+
 ## Pager between engines
 
 1. Each registered run can see runs in all local workspaces and the registered runs on directly connected engines.\
@@ -253,3 +287,7 @@ A message does not change the permissions for executing the work. A read-only ch
    Until the sender confirms that receipt, the recipient remembers the sender and message IDs even after the user acknowledges the message.\
    A repeated delivery MUST NOT enqueue the message or send a second notice.\
    The sender keeps the retry key on its own engine.
+6. When a local recipient acknowledges a remote letter, the engine sends `Acknowledged` with the sender run, the recipient run and the message ID.\
+   It sends this notice only to an engine whose `Hello` says that it reads it. An earlier engine leaves that field out.\
+   The sender engine MUST check that the recipient run belongs to the connection and that the ledger of the sender has an accepted delivery to it.\
+   A full queue drops the notice. The history of the sender then shows no acknowledgment.

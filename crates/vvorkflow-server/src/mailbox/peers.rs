@@ -95,6 +95,9 @@ enum Packet {
         platform: String,
         #[serde(skip_serializing_if = "Option::is_none")]
         machine: Option<String>,
+        // The engine reads Acknowledged. Earlier engines leave it out.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        acks: bool,
     },
     RosterPart(HashMap<Uuid, Run>),
     Roster(HashMap<Uuid, Run>),
@@ -111,6 +114,12 @@ enum Packet {
         from: Uuid,
         id: Uuid,
     },
+    /// The recipient `from` acknowledged the letter `id` of the run `to`.
+    Acknowledged {
+        to: Uuid,
+        from: Uuid,
+        id: Uuid,
+    },
 }
 
 #[derive(Serialize, Deserialize)]
@@ -119,6 +128,11 @@ enum Delivery {
     Duplicate,
     Full,
     Gone,
+}
+
+enum Queued {
+    Deliver(Box<Outgoing>),
+    Acknowledged { to: Uuid, from: Uuid, id: Uuid },
 }
 
 struct Outgoing {
@@ -137,8 +151,9 @@ struct Route {
     platform: String,
     machine: Option<String>,
     runs: HashMap<Uuid, Run>,
-    tx: mpsc::Sender<Outgoing>,
+    tx: mpsc::Sender<Queued>,
     owner: Option<Uuid>,
+    acks: bool,
 }
 
 impl Route {
@@ -290,6 +305,27 @@ impl Peers {
         }
     }
 
+    pub(super) fn describe(&self, run: Uuid) -> Option<MailRun> {
+        let routes = self.routes();
+        routes
+            .values()
+            .find_map(|route| Some(route.describe(run, route.runs.get(&run)?)))
+    }
+
+    /// Sends an acknowledgment to the engine of a remote sender, if that
+    /// engine reads it. Whether the sender is remote.
+    pub(super) fn acknowledge(&self, to: Uuid, from: Uuid, id: Uuid) -> bool {
+        let routes = self.routes();
+        let Some(route) = routes.values().find(|route| route.runs.contains_key(&to)) else {
+            return false;
+        };
+        if route.acks {
+            // A full queue loses only this record of the acknowledgment.
+            let _ = route.tx.try_send(Queued::Acknowledged { to, from, id });
+        }
+        true
+    }
+
     pub(super) fn visible_runs(&self) -> Vec<MailRun> {
         let mut peers = Vec::new();
         let mut seen = std::collections::HashSet::new();
@@ -337,14 +373,14 @@ impl Peers {
         let (reply, response) = oneshot::channel();
         route
             .tx
-            .try_send(Outgoing {
+            .try_send(Queued::Deliver(Box::new(Outgoing {
                 recipient: route.describe(to, &route.runs[&to]),
                 to,
                 key: key.into(),
                 letter,
                 reply,
                 expires: Instant::now() + DEADLINE,
-            })
+            })))
             .map_err(|_| "Peer engine unavailable or busy.")?;
         Ok((link, response))
     }
@@ -553,7 +589,7 @@ fn append_roster(runs: &mut HashMap<Uuid, Run>, batch: HashMap<Uuid, Run>) -> Re
 struct Link<'a> {
     mail: &'a Mail,
     id: Uuid,
-    outgoing: mpsc::Receiver<Outgoing>,
+    outgoing: mpsc::Receiver<Queued>,
 }
 
 impl Drop for Link<'_> {
@@ -586,12 +622,14 @@ impl<'a> Link<'a> {
                 engine: mail.peers.instance,
                 machine: mail.peers.machine.clone(),
                 platform: std::env::consts::OS.into(),
+                acks: true,
             })
             .await?;
         let Packet::Hello {
             engine,
             platform,
             machine,
+            acks,
         } = channel.read().await?
         else {
             return Err(());
@@ -632,6 +670,7 @@ impl<'a> Link<'a> {
                 runs: HashMap::new(),
                 tx,
                 owner,
+                acks,
             },
         );
         Ok((Self { mail, id, outgoing }, channel))
@@ -654,8 +693,14 @@ impl<'a> Link<'a> {
                 _ = &mut changed => return Err(()),
                 _ = tokio::time::sleep_until(expiry.unwrap_or_else(Instant::now)), if expiry.is_some() => return Err(()),
                 _ = roster.changed() => channel.send_roster(self.mail.roster()).await?,
-                out = self.outgoing.recv(), if pending.len() < MAX_PENDING => {
-                    let out = out.ok_or(())?;
+                queued = self.outgoing.recv(), if pending.len() < MAX_PENDING => {
+                    let out = match queued.ok_or(())? {
+                        Queued::Deliver(out) => *out,
+                        Queued::Acknowledged { to, from, id } => {
+                            channel.send(&Packet::Acknowledged { to, from, id }).await?;
+                            continue;
+                        }
+                    };
                     if roster.has_changed().unwrap_or(false) {
                         roster.borrow_and_update();
                         channel.send_roster(self.mail.roster()).await?;
@@ -709,6 +754,7 @@ impl<'a> Link<'a> {
                             recipient.unconfirmed.remove(&(from, id));
                         }
                     }
+                    Packet::Acknowledged { to, from, id } => self.acknowledged(to, from, id),
                 }
             }
         }
@@ -728,7 +774,10 @@ impl<'a> Link<'a> {
             return Ok(Delivery::Gone);
         };
         let stamp = (letter.from, letter.id);
-        if recipient.unconfirmed.contains(&stamp) {
+        // A letter that the history restored after a restart is also known.
+        if recipient.unconfirmed.contains(&stamp)
+            || recipient.pending.iter().any(|known| known.id == letter.id)
+        {
             return Ok(Delivery::Duplicate);
         }
         let Some(sender) = route.runs.get(&letter.from) else {
@@ -750,6 +799,20 @@ impl<'a> Link<'a> {
             return Ok(Delivery::Full);
         }
         recipient.unconfirmed.insert(stamp);
+        let from = route.describe(letter.from, sender);
+        self.mail.history.record(
+            &history::Entry::new(
+                &letter,
+                history::Party::of(&from),
+                letter.from,
+                self.mail.history.now(),
+            ),
+            &history::Recipient::new(
+                history::Party::local(recipient),
+                history::Delivery::Accepted,
+            ),
+            &[recipient.owner()],
+        );
         self.mail.activity.record(
             &recipient.workspace,
             None,
@@ -760,17 +823,46 @@ impl<'a> Link<'a> {
         Ok(Delivery::Accepted)
     }
 
+    // Only a sender on this engine and a recipient on this link count.
+    fn acknowledged(&self, to: Uuid, from: Uuid, id: Uuid) {
+        let recipient = {
+            let routes = self.mail.peers.routes();
+            let Some(run) = routes.get(&self.id).and_then(|route| route.runs.get(&from)) else {
+                return;
+            };
+            run.address.unwrap_or(from)
+        };
+        let Some(sender) = self.mail.members().get(&to).map(|member| member.address) else {
+            return;
+        };
+        self.mail
+            .history
+            .acknowledge(id, recipient, &[sender], None);
+    }
+
     fn finish(&self, out: Outgoing, result: Delivery) {
         let mut members = self.mail.members();
         let Some(sender) = members.get_mut(&out.letter.from) else {
             return;
         };
+        let (party, owner) = (history::Party::local(sender), sender.owner());
         let Some(receipt) = sender.sent.get_mut(&out.key) else {
             return;
         };
         if receipt.pending != Some((self.id, out.to)) || receipt.id != out.letter.id {
             return;
         }
+        let delivery = match result {
+            Delivery::Accepted => history::Delivery::Accepted,
+            Delivery::Duplicate => history::Delivery::Duplicate,
+            Delivery::Full => history::Delivery::Full,
+            Delivery::Gone => history::Delivery::Gone,
+        };
+        self.mail.history.record(
+            &history::Entry::new(&out.letter, party, out.letter.from, self.mail.history.now()),
+            &history::Recipient::new(history::Party::of(&out.recipient), delivery),
+            &[owner],
+        );
         let reply = match result {
             Delivery::Accepted | Delivery::Duplicate => {
                 receipt.pending = None;

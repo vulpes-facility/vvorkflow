@@ -195,10 +195,12 @@ impl Mail {
         if text.len() > MAX_DESCRIPTION {
             return Err("Use a room description of up to 256 UTF-8 bytes.");
         }
+        let joined = !mine.contains_key(&room);
         let existing = self.room_members(members).remove(&room);
         let create = existing.is_none();
         let mut value = existing.map(|(value, _)| value).unwrap_or_default();
-        if (edit || create) && text != value.text {
+        let described = (edit || create) && text != value.text;
+        if described {
             value.revision = value
                 .revision
                 .checked_add(1)
@@ -213,6 +215,25 @@ impl Mail {
                 member.rooms.insert(room.clone(), value.clone());
                 changed = true;
             }
+        }
+        let member = &members[&id];
+        let (time_ms, agent) = (self.history.now(), history::Party::local(member));
+        if joined {
+            let agent = agent.clone();
+            self.history
+                .room_event(&room, history::Record::Join { time_ms, agent });
+            self.history.keep_rooms(&member.owner(), &member.rooms);
+        }
+        if described {
+            let description = value.text.clone();
+            self.history.room_event(
+                &room,
+                history::Record::Describe {
+                    time_ms,
+                    agent,
+                    description,
+                },
+            );
         }
         if changed {
             self.refresh_subscriptions(members, edit.then_some(id));
@@ -279,6 +300,27 @@ impl Mail {
                 })
                 .collect::<Result<Vec<_>, _>>()?;
             recipients.extend(absent.into_iter().map(|address| (address, None)));
+            // The sender sends nothing to an absent member, and the history
+            // keeps that failed delivery once for the broadcast.
+            let sender = &members[&id];
+            for (address, _) in recipients.iter().filter(|(_, run)| run.is_none()) {
+                let entry = history::Entry {
+                    id: Uuid::new_v4(),
+                    time_ms: self.history.now(),
+                    from: history::Party::local(sender),
+                    sender_run: Some(id),
+                    to: Vec::new(),
+                    room: Some(room.clone()),
+                    broadcast: true,
+                    reply_to: None,
+                    body: body.clone(),
+                };
+                let absent = history::Recipient::new(
+                    history::Party::absent(*address),
+                    history::Delivery::Absent,
+                );
+                self.history.record(&entry, &absent, &[sender.owner()]);
+            }
             members.get_mut(&id).unwrap().broadcasts.insert(
                 key.clone(),
                 Broadcast {
