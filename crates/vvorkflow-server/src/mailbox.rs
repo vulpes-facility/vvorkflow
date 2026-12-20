@@ -154,6 +154,10 @@ struct Letter {
     #[serde(skip_serializing_if = "Option::is_none")]
     reply_to: Option<Uuid>,
     body: String,
+    // The room send of this letter, for the history. Only the peer packet
+    // carries it, never the inbox or the DM list of an agent.
+    #[serde(skip)]
+    group: Option<Uuid>,
 }
 
 #[derive(Serialize)]
@@ -170,8 +174,6 @@ struct Receipt {
     id: Uuid,
     target: Target,
     digest: [u8; 32],
-    // The room send of this message, which the history keeps as one entry.
-    group: Option<Uuid>,
 }
 
 // The latest arrival identifies a wake, independently of earlier pending mail.
@@ -680,15 +682,14 @@ impl Mail {
             from: id,
             reply_to,
             body,
+            group: broadcast.map(|(_, group)| group),
         };
-        let group = broadcast.map(|(_, group)| group);
         let mut receipt = Receipt {
             room,
             id: message,
             target,
             digest,
             pending: None,
-            group,
         };
         let address = member.address;
         let sender = activity::local(member);
@@ -698,10 +699,9 @@ impl Mail {
             history::Party::local(member),
             id,
             self.history.now(),
-            group,
         );
         let owner = member.owner();
-        let own = group.map(|_| message);
+        let own = letter.group.map(|_| message);
         if !members.contains_key(&to) {
             let recipient = self.peers.describe(to);
             let forwarded = self.peers.forward(to, &key, letter, previous);

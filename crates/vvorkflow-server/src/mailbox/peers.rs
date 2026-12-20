@@ -104,6 +104,9 @@ enum Packet {
     Deliver {
         to: Uuid,
         letter: Letter,
+        // The room send of the letter. Earlier engines leave it out.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        group: Option<Uuid>,
     },
     Receipt {
         id: Uuid,
@@ -706,7 +709,11 @@ impl<'a> Link<'a> {
                         channel.send_roster(self.mail.roster()).await?;
                     }
                     let id = out.letter.id;
-                    let packet = Packet::Deliver { to: out.to, letter: out.letter.clone() };
+                    let packet = Packet::Deliver {
+                        to: out.to,
+                        letter: out.letter.clone(),
+                        group: out.letter.group,
+                    };
                     channel.send(&packet).await?;
                     pending.insert(id, out);
                 }
@@ -738,7 +745,8 @@ impl<'a> Link<'a> {
                             notify.send_replace(true);
                         }
                     }
-                    Packet::Deliver { to, letter } => {
+                    Packet::Deliver { to, mut letter, group } => {
+                        letter.group = group;
                         let id = letter.id;
                         let result = self.deliver(to,letter)?;
                         channel.send(&Packet::Receipt { id, result }).await?;
@@ -806,12 +814,11 @@ impl<'a> Link<'a> {
                 history::Party::of(&from),
                 letter.from,
                 self.mail.history.now(),
-                None,
             ),
             &history::Recipient::new(
                 history::Party::local(recipient),
                 history::Delivery::Accepted,
-                None,
+                letter.group.map(|_| letter.id),
             ),
             None,
             Some(&recipient.owner()),
@@ -861,13 +868,13 @@ impl<'a> Link<'a> {
             Delivery::Full => history::Delivery::Full,
             Delivery::Gone => history::Delivery::Gone,
         };
-        let (group, now) = (receipt.group, self.mail.history.now());
+        let now = self.mail.history.now();
         self.mail.history.record(
-            &history::Entry::new(&out.letter, party, out.letter.from, now, group),
+            &history::Entry::new(&out.letter, party, out.letter.from, now),
             &history::Recipient::new(
                 history::Party::of(&out.recipient),
                 delivery,
-                group.map(|_| out.letter.id),
+                out.letter.group.map(|_| out.letter.id),
             ),
             Some(&owner),
             None,

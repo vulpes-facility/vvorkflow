@@ -235,7 +235,7 @@ The history survives a restart, a handover, an update and a reboot within a day.
    A room send has one message ID for each recipient. The ledger of the sender keeps it as one entry, with the message ID of each recipient.\
    The ledger also keeps the rooms of the address. Its unacknowledged letters are the pending inbox after a restart.
 2. A room log keeps the messages of a room, with the delivery and the acknowledgment for each recipient.\
-   The engine of the sender keeps a room send as one entry. An engine that receives a room send from a peer keeps one entry for each letter that it accepted.\
+   A room send is one entry, with a delivery for each recipient, on each engine that it crosses.\
    It also keeps the joins, leaves and description changes of the local runs.\
    The room log is for the person who audits the mail. An agent MUST NOT read it.
 3. An agent MUST NOT change or delete the history.
@@ -288,7 +288,9 @@ The history survives a restart, a handover, an update and a reboot within a day.
    It returns a receipt after it accepts the message.\
    Until the sender confirms that receipt, the recipient remembers the sender and message IDs even after the user acknowledges the message.\
    A repeated delivery MUST NOT enqueue the message or send a second notice.\
-   The sender keeps the retry key on its own engine.
+   The sender keeps the retry key on its own engine.\
+   A letter of a room send also carries the ID of the send in an optional field of `Deliver`, for the history. An earlier engine ignores it.\
+   An agent never sees this ID: the inbox, the DM list and the notices keep their fields.
 6. When a local recipient acknowledges a remote letter, the engine sends `Acknowledged` with the sender run, the recipient run and the message ID.\
    It sends this notice only to an engine whose `Hello` says that it reads it. An earlier engine leaves that field out.\
    The sender engine MUST check that the recipient run belongs to the connection and that the ledger of the sender has an accepted delivery to it.\

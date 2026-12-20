@@ -156,6 +156,80 @@ async fn a_peer_acknowledgment_reaches_the_history_of_the_sender() {
     assert!(a.history.ledger(from).entries[0].to[0].acked_ms.is_some());
 }
 
+// The receiving engine keeps a room send of a peer as one entry too. Only
+// the peer packet carries the group, never the inbox of an agent.
+#[tokio::test]
+async fn a_peer_room_send_is_one_entry_on_the_receiving_engine() {
+    let root = tempfile::tempdir().unwrap();
+    let clock: history::Clock = Arc::new(|| 1_800_000_000_000);
+    let b = Mail {
+        history: history::History::at(root.path().join("b"), clock),
+        ..Mail::default()
+    };
+    let (first, reader, _) = b.join("two".into(), Agent::Codex);
+    let (second, other, _) = b.join("three".into(), Agent::Agy);
+    for access in [reader, other] {
+        let join = Command::Join {
+            room: "test".into(),
+            description: None,
+        };
+        b.call(access, join).unwrap();
+    }
+    let (from, group) = (Uuid::new_v4(), Uuid::new_v4());
+    let (left, right) = tokio::io::duplex(65536);
+    let client = WebSocketStream::from_raw_socket(left, Role::Client, None).await;
+    let server = WebSocketStream::from_raw_socket(right, Role::Server, None).await;
+    let (tx, rx) = tokio::join!(
+        wire::Channel::open(client, &[1; 32], true),
+        wire::Channel::open(server, &[1; 32], false)
+    );
+    let mut tx = tx.unwrap();
+    let link = route(&b, from);
+    tokio::select! {
+        result = link.exchange(rx.unwrap(), None) => panic!("{result:?}"),
+        () = async {
+            for to in [first, second] {
+                let letter = Letter {
+                    muted: false,
+                    sender_run: None,
+                    room: Some("test".into()),
+                    broadcast: true,
+                    from,
+                    id: Uuid::new_v4(),
+                    reply_to: None,
+                    body: "ship it".into(),
+                    group: Some(group),
+                };
+                let packet = Packet::Deliver { to, group: letter.group, letter };
+                let wire = serde_json::to_value(&packet).unwrap();
+                assert_eq!(wire["Deliver"]["group"], json!(group));
+                assert!(wire["Deliver"]["letter"].get("group").is_none());
+                tx.send(&packet).await.unwrap();
+                while !matches!(
+                    tx.read().await.unwrap(),
+                    Packet::Receipt { result: Delivery::Accepted, .. }
+                ) {}
+            }
+        } => {}
+    }
+    let mut log = b.history.room_log("test");
+    let entries: Vec<_> = log.messages().map(|entry| entry.clone()).collect();
+    assert_eq!(entries.len(), 1);
+    assert_eq!(entries[0].id, group);
+    let members: Vec<_> = entries[0].to.iter().map(|r| r.party.id).collect();
+    assert_eq!(members.len(), 2);
+    assert!(members.contains(&first) && members.contains(&second));
+    let Answer::Once(inbox) = b.call(reader, Command::Inbox).unwrap() else {
+        panic!()
+    };
+    assert_eq!(inbox[0]["body"], "ship it");
+    assert!(inbox[0].get("group").is_none());
+    assert_eq!(
+        b.history.ledger(first).entries[0].id.to_string(),
+        inbox[0]["id"].as_str().unwrap()
+    );
+}
+
 #[test]
 fn direct_peers_cannot_relay_to_another_engine_or_a_revoked_link() {
     let b = Mail::default();
@@ -175,6 +249,7 @@ fn direct_peers_cannot_relay_to_another_engine_or_a_revoked_link() {
         id: Uuid::new_v4(),
         reply_to: None,
         body: "hello".into(),
+        group: None,
     };
     assert!(matches!(
         left.deliver(other, letter.clone()),

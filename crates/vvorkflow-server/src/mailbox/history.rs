@@ -132,17 +132,11 @@ pub(super) struct Entry {
 }
 
 impl Entry {
-    /// The record of a send. A room send keeps one `group` for all its
-    /// recipients.
-    pub(super) fn new(
-        letter: &Letter,
-        from: Party,
-        sender_run: Uuid,
-        time_ms: u64,
-        group: Option<Uuid>,
-    ) -> Self {
+    /// The record of a send. A room send keeps one entry, its group, for
+    /// all its recipients.
+    pub(super) fn new(letter: &Letter, from: Party, sender_run: Uuid, time_ms: u64) -> Self {
         Self {
-            id: group.unwrap_or(letter.id),
+            id: letter.group.unwrap_or(letter.id),
             time_ms,
             from,
             sender_run: Some(sender_run),
@@ -197,6 +191,7 @@ impl Entry {
             from: self.from.id,
             reply_to: self.reply_to,
             body: self.body.clone(),
+            group: None,
         }
     }
 
@@ -316,7 +311,7 @@ pub(super) struct RoomLog {
 }
 
 impl RoomLog {
-    fn messages(&mut self) -> impl Iterator<Item = &mut Entry> {
+    pub(super) fn messages(&mut self) -> impl Iterator<Item = &mut Entry> {
         self.records
             .iter_mut()
             .rev()
