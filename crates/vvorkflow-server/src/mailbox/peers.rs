@@ -9,6 +9,7 @@ use tokio::sync::{mpsc, oneshot};
 
 pub(crate) const PATH: &str = "/mailbox/peers/v1";
 const DEADLINE: Duration = Duration::from_secs(10);
+const MAX_REPLACED: usize = 16;
 type Reply = Result<Value, &'static str>;
 
 #[derive(Debug, Clone)]
@@ -139,6 +140,9 @@ struct Route {
     runs: HashMap<Uuid, Run>,
     tx: mpsc::Sender<Outgoing>,
     owner: Option<Uuid>,
+    // The instances that this route and its predecessors at the same
+    // address replaced, newest last.
+    replaced: VecDeque<Uuid>,
 }
 
 impl Route {
@@ -606,15 +610,19 @@ impl<'a> Link<'a> {
             return Err(());
         }
         let mut routes = mail.peers.routes();
+        let mut replaced = VecDeque::new();
         if let Some(peer) = address {
             // Keep one full-duplex link. For simultaneous dials between the
-            // same instances both ends prefer the same direction.
+            // same instances both ends prefer the same direction. A replaced
+            // instance cannot take the address back while its replacement
+            // lives, so two engines with one device identity cannot loop.
             let prefer_dial = mail.peers.instance < engine;
             if routes.values().any(|r| {
                 r.address == Some(peer)
-                    && r.engine == engine
-                    && r.owner.is_some() != owner.is_some()
-                    && owner.is_some() != prefer_dial
+                    && (r.replaced.contains(&engine)
+                        || r.engine == engine
+                            && r.owner.is_some() != owner.is_some()
+                            && owner.is_some() != prefer_dial)
             }) {
                 return Err(());
             }
@@ -623,7 +631,18 @@ impl<'a> Link<'a> {
             // socket after the peer wakes, or the runs of an instance that
             // restarted or handed over without a close. Dropping a route
             // drops its sender, which also ends its link.
-            routes.retain(|_, r| r.address != Some(peer));
+            routes.retain(|_, r| {
+                if r.address != Some(peer) {
+                    return true;
+                }
+                replaced.append(&mut r.replaced);
+                replaced.push_back(r.engine);
+                false
+            });
+            replaced.retain(|id| *id != engine);
+            while replaced.len() > MAX_REPLACED {
+                replaced.pop_front();
+            }
         }
         routes.insert(
             id,
@@ -636,6 +655,7 @@ impl<'a> Link<'a> {
                 runs: HashMap::new(),
                 tx,
                 owner,
+                replaced,
             },
         );
         Ok((Self { mail, id, outgoing }, channel))

@@ -33,6 +33,7 @@ fn route(mail: &Mail, peer: Uuid) -> Link<'_> {
             machine: Some("build-pc".into()),
             owner: None,
             tx,
+            replaced: VecDeque::new(),
             runs: HashMap::from([(
                 peer,
                 Run {
@@ -201,16 +202,14 @@ async fn large_room_rosters_arrive_as_one_update() {
     }
 }
 
+type Accepted<'a> = Result<(Link<'a>, wire::Channel<tokio::io::DuplexStream>), ()>;
+
 // Play the remote engine of a paired device: authenticate and greet.
-async fn accept_engine(
+async fn try_accept_engine(
     mail: &Mail,
     engine: Uuid,
     saved: SocketAddr,
-) -> (
-    Link<'_>,
-    wire::Channel<tokio::io::DuplexStream>,
-    wire::Channel<tokio::io::DuplexStream>,
-) {
+) -> (Accepted<'_>, wire::Channel<tokio::io::DuplexStream>) {
     let (left, right) = tokio::io::duplex(65536);
     let client = WebSocketStream::from_raw_socket(left, Role::Client, None).await;
     let server = WebSocketStream::from_raw_socket(right, Role::Server, None).await;
@@ -228,10 +227,22 @@ async fn accept_engine(
         ));
         channel
     };
-    let (local, remote) = tokio::join!(
+    tokio::join!(
         Link::open(mail, server, &[1; 32], None, Some(saved)),
         remote
-    );
+    )
+}
+
+async fn accept_engine(
+    mail: &Mail,
+    engine: Uuid,
+    saved: SocketAddr,
+) -> (
+    Link<'_>,
+    wire::Channel<tokio::io::DuplexStream>,
+    wire::Channel<tokio::io::DuplexStream>,
+) {
+    let (local, remote) = try_accept_engine(mail, engine, saved).await;
     let (link, channel) = local.unwrap();
     (link, channel, remote)
 }
@@ -303,6 +314,30 @@ async fn a_restarted_engine_replaces_the_runs_of_its_previous_instance() {
     // The replaced route took its sender with it, so its link ends too.
     assert!(stale.await.is_err());
     assert_eq!(mail.peers.visible_runs().len(), 1);
+}
+
+// An engine outside app management can run next to the desktop engine with
+// the same device identity. The newest one keeps the address, and the
+// other one cannot take it back while that route lives.
+#[tokio::test]
+async fn a_replaced_instance_cannot_take_the_address_back_while_its_replacement_lives() {
+    let mail = Mail::default();
+    let saved = "192.0.2.7:7879".parse().unwrap();
+    let (first, second) = (Uuid::new_v4(), Uuid::new_v4());
+    let _previous = accept_engine(&mail, first, saved).await;
+    let newer = accept_engine(&mail, second, saved).await;
+    for _ in 0..2 {
+        assert!(try_accept_engine(&mail, first, saved).await.0.is_err());
+    }
+    // The same instance can still replace a half-open socket of its own.
+    let newer_again = accept_engine(&mail, second, saved).await;
+    drop(newer);
+    assert!(try_accept_engine(&mail, first, saved).await.0.is_err());
+    // A failed handover: the replacement ends, and the previous engine takes
+    // the address back.
+    drop(newer_again);
+    assert!(mail.peers.routes().is_empty());
+    assert!(try_accept_engine(&mail, first, saved).await.0.is_ok());
 }
 
 #[tokio::test]
