@@ -198,3 +198,73 @@ impl Manager {
         Ok(Reply::Done)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // An engine with a listener, its own trust file and the primary lock, in
+    // a temporary folder. It never reads the trust file of this user.
+    async fn primary(folder: &Path) -> (Manager, Option<DirectListener>, PathBuf) {
+        let trust = folder.join("direct/trusted.json");
+        std::fs::create_dir_all(trust.parent().unwrap()).unwrap();
+        std::fs::write(&trust, "[]").unwrap();
+        std::fs::create_dir_all(folder.join("config")).unwrap();
+        let endpoint = Endpoint::in_folder(folder.join("run"));
+        endpoint.prepare().unwrap();
+        let profile = Arc::new(Profile::new(&endpoint, folder, &folder.join("config/x")));
+        profile.active.store(true, Ordering::Release);
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let direct = DirectListener::new(listener, Device::generate().unwrap(), trust.clone());
+        let manager = Manager {
+            primary: profile.claim().unwrap(),
+            profile: Some(profile),
+            transferring: false,
+            retired: None,
+            file: Some(folder.join("config/listener.json")),
+            preferred: None,
+            enabled: true,
+            retry: None,
+            delay: 1,
+            generation: Uuid::new_v4(),
+            problem: None,
+            root: folder.to_owned(),
+        };
+        (manager, Some(direct.unwrap()), trust)
+    }
+
+    fn granted(trust: &Path) -> Vec<Entry> {
+        serde_json::from_slice(&std::fs::read(trust).unwrap()).unwrap()
+    }
+
+    #[tokio::test]
+    async fn a_handover_removes_the_grant_of_an_unfinished_pairing() {
+        let folder = tempfile::tempdir().unwrap();
+        let (mut manager, mut direct, trust) = primary(folder.path()).await;
+        let entry = Entry {
+            client_only: false,
+            name: "peer".into(),
+            certificate: Device::generate().unwrap().certificate().into(),
+            address: Some("127.0.0.2:7879".parse().unwrap()),
+            permissions: Permissions([Permission::Read].into()),
+        };
+        let generation = manager.generation;
+        let pair = Change::Pair {
+            generation,
+            entry: entry.clone(),
+        };
+        assert!(manager.change(pair, &mut direct).await.is_ok());
+        assert!(granted(&trust).contains(&entry));
+        // The other engine has not confirmed its save yet.
+        let claim = Handover {
+            profile: manager.profile.as_ref().unwrap().key.clone(),
+            release: "999.0.0".into(),
+            first: vvorkflow_protocol::FIRST_SESSION_PROTOCOL,
+            protocol: vvorkflow_protocol::PROTOCOL_VERSION,
+        };
+        let released = manager.change(Change::Handover(claim), &mut direct).await;
+        assert!(matches!(released, Ok(Reply::Released(true))));
+        assert!(manager.secondary());
+        assert!(!granted(&trust).contains(&entry));
+    }
+}
