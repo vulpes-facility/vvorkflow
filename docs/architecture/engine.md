@@ -32,6 +32,7 @@
    A client has 10 seconds for the WebSocket handshake and `hello`.\
    The engine reads a message of at most 1 MiB, and from M5 of at most 32 MiB.\
    It runs each request on a blocking thread, at most 8 requests of all clients at a time, and reads the next message also while a request waits.\
+   It keeps 8 more blocking threads for its own work, such as a mail registration, so that the requests of the clients never take all of them.\
    The requests of a terminal session that keep their order are the exception: the engine does them on the connection, and they never wait.\
    A client that takes no byte for 30 seconds loses its connection; a large frame that moves is not a reason.\
    When a connection ends, its queued requests end too, and a request on a blocking thread keeps its place until it finishes.

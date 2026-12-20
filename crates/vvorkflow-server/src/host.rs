@@ -39,13 +39,19 @@ impl Default for Limits {
     }
 }
 
+/// The blocking threads that the engine keeps for its own work, such as the
+/// workspace check of a mail registration or the device identity of a mail
+/// link, so that the requests of the workers never take all of them.
+const ENGINE_THREADS: usize = 8;
+
 impl Limits {
     /// The runtime of an engine process: two threads for the connections,
-    /// and the blocking threads for the requests of the workers.
+    /// the blocking threads for the requests of the workers, and
+    /// [`ENGINE_THREADS`] more for the work of the engine.
     pub fn runtime(&self) -> std::io::Result<tokio::runtime::Runtime> {
         tokio::runtime::Builder::new_multi_thread()
             .worker_threads(2)
-            .max_blocking_threads(self.workers)
+            .max_blocking_threads(self.workers + ENGINE_THREADS)
             .enable_all()
             .build()
     }
