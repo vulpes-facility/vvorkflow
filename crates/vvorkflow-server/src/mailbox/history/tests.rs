@@ -352,3 +352,22 @@ fn the_history_key_is_never_read_when_exposed_or_linked() {
     std::os::unix::fs::symlink(&target, &key).unwrap();
     assert!(store::secret(&endpoint, &folder).is_err());
 }
+
+// A read that meets a full queue, as when the disk does not answer, waits
+// after the queued changes instead of failing, and sees them.
+#[test]
+fn a_read_that_meets_a_full_queue_waits_after_the_queued_changes() {
+    let root = tempfile::tempdir().unwrap();
+    let (_, clock) = clock();
+    let history = History::at(root.path().join("history"), clock);
+    let address = Uuid::new_v4();
+    let release = history.hold();
+    history.change(Vec::new(), move |archive| {
+        archive.agent(address, |ledger| ledger.lost = true);
+    });
+    history.fill(QUEUE - 1);
+    let read = history.read(move |archive| archive.ledger(address));
+    drop(release);
+    let ledger = read.blocking_recv().expect("the read waits for a place");
+    assert!(ledger.lost);
+}

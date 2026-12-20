@@ -326,3 +326,54 @@ fn an_absent_member_is_a_failed_delivery_that_changes_the_audit() {
     assert_eq!(entry.to[0].party.id, lost);
     assert_eq!(entry.to[0].delivery, Delivery::Absent);
 }
+
+// The gap of a change that the full queue drops, and the loss that it keeps
+// for an unacknowledged letter, after `earlier`: a job that the queue took
+// before the change. The recipient lost a letter before. The thread of the
+// history is held behind `earlier` and the rest of its queue, and then
+// reaches the end of the queue.
+fn gap_after(earlier: impl FnOnce(&Mail, Uuid)) -> (u32, bool) {
+    let root = tempfile::tempdir().unwrap();
+    let mail = engine(&root);
+    let (_, a, _) = mail.join("one".into(), Agent::Claude);
+    let (second, _, _) = mail.join("two".into(), Agent::Codex);
+    data(&mail, a, dm(second, "kept"));
+    mail.history.change(Vec::new(), move |archive| {
+        archive.agent(second, |ledger| ledger.lost = true);
+    });
+    let release = mail.history.hold();
+    earlier(&mail, second);
+    let end = mail.history.fill(QUEUE - 1);
+    data(&mail, a, dm(second, "lost"));
+    drop(release);
+    end.recv().expect("the thread reaches the end of the queue");
+    let index = read(&mail, None, None);
+    let ledger = index.agents.iter().find(|l| l.id == second.to_string());
+    let ledger = ledger.expect("the ledger of the recipient");
+    (ledger.unsaved, ledger.lost)
+}
+
+// A gap takes its place after the jobs that the queue took before it: a clear
+// that was queued earlier does not clear it.
+#[test]
+fn a_gap_comes_after_an_earlier_clear() {
+    let gap = gap_after(|mail, _| {
+        drop(mail.history.read(|archive| archive.clear(None)));
+    });
+    assert_eq!(gap, (1, true));
+}
+
+// A restore that was queued earlier and cleared a reported loss does not clear
+// the loss of a later gap, so that the next registration hears of it.
+#[test]
+fn a_gap_comes_after_an_earlier_restore() {
+    let gap = gap_after(|mail, address| {
+        let owner = Owner {
+            address,
+            agent: Agent::Codex,
+            workspace: "two".into(),
+        };
+        mail.history.restored(&owner, true);
+    });
+    assert_eq!(gap, (1, true));
+}

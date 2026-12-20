@@ -726,10 +726,10 @@ impl History {
         answered.recv().expect("the history answers")
     }
 
-    /// Holds the thread of the history and fills its queue, as a disk that
-    /// does not answer does. The thread goes on when the sender drops.
+    /// Holds the thread of the history after the earlier changes, as a disk
+    /// that does not answer does. The thread goes on when the sender drops.
     #[cfg(test)]
-    pub(super) fn jam(&self) -> std::sync::mpsc::Sender<()> {
+    pub(super) fn hold(&self) -> std::sync::mpsc::Sender<()> {
         let (release, held) = std::sync::mpsc::channel::<()>();
         let (started, holding) = std::sync::mpsc::channel();
         self.change(Vec::new(), move |_| {
@@ -737,9 +737,28 @@ impl History {
             let _ = held.recv();
         });
         holding.recv().expect("the history holds");
-        for _ in 0..QUEUE {
+        release
+    }
+
+    /// Fills the places of the queue that are free while the thread is held,
+    /// the last one with a job that answers when the thread reaches it.
+    #[cfg(test)]
+    pub(super) fn fill(&self, places: usize) -> std::sync::mpsc::Receiver<()> {
+        for _ in 1..places {
             self.change(Vec::new(), |_| ());
         }
+        let (reached, end) = std::sync::mpsc::channel();
+        self.change(Vec::new(), move |_| {
+            let _ = reached.send(());
+        });
+        end
+    }
+
+    /// Holds the thread of the history and fills its queue.
+    #[cfg(test)]
+    pub(super) fn jam(&self) -> std::sync::mpsc::Sender<()> {
+        let release = self.hold();
+        self.fill(QUEUE);
         release
     }
 
