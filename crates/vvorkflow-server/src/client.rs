@@ -402,6 +402,13 @@ impl EngineClient {
         }
     }
 
+    /// Closes the connection with `connection.closed` on the stream, so that
+    /// the web UI attaches the sessions of that connection again.
+    #[cfg(feature = "host")]
+    async fn close(&self) {
+        drop(self.connection.lock().await.current.take());
+    }
+
     /// Closes the connection with no `connection.closed` on the stream, for
     /// an engine that has no session of the web UI.
     #[cfg(feature = "host")]
@@ -490,7 +497,7 @@ impl EngineClient {
             return match tokio::time::timeout(ANSWER, result).await {
                 Ok(answer) => answer,
                 Err(_) => {
-                    self.close_quietly().await;
+                    self.close().await;
                     Err(refused("The earlier engine did not answer in time.".into()))
                 }
             };
