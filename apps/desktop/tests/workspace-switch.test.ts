@@ -88,6 +88,8 @@ function windowOf(
       return core.claim(label)(key, continues)
     },
     show: ({ workspace }) => void shown.push(workspace.key),
+    watch: () => () => {},
+    changed: () => {},
     ...steps,
   })
   /** Shows `target` with a new request, and lets each answer go. */

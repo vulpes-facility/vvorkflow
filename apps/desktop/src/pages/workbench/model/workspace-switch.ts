@@ -44,12 +44,29 @@ export interface SwitchSteps {
   ) => Promise<string[] | undefined>
   /** Shows the workspace in the window. */
   show: (shown: Shown) => void
+  /**
+   * Watches the workspace file of `key`, as `WorkspaceWatch` does.
+   *
+   * @returns The end of the watch.
+   */
+  watch: (key: string) => () => void
+  /** The window wrote its workspace: a read of it on its way is old. */
+  changed: () => void
 }
 
 /**
  * The switches of the workspace of a window (`docs/architecture/workspaces.md`,
- * "Workspace windows"): each request replaces the earlier ones, and only the
- * last one shows its workspace.
+ * "Terminals of a workspace", rule 2): each request replaces the earlier
+ * ones, and only the last one shows its workspace.
+ *
+ * The claims of the window go one at a time, in the order of the requests.
+ * A switch claims its workspace first, with the workspaces that the window
+ * shows, before any other step: a window that owns the workspace gets the
+ * focus at once, and no other window takes either workspace while the switch
+ * runs. A switch that a newer one replaced, or that fails, gives the claim
+ * back to the workspaces that the window shows, unless a newer switch claimed
+ * since. The window watches the workspace file of the workspace that it
+ * shows, once for each key.
  */
 export class WorkspaceSwitch {
   private readonly steps: SwitchSteps
@@ -58,6 +75,13 @@ export class WorkspaceSwitch {
   private selected?: string
   /** The keys of the workspaces that it continues. */
   private continued: string[] = []
+  /** The claims, one at a time, in their order. */
+  private claims: Promise<unknown> = Promise.resolve()
+  /** The request whose claim the app core holds, until it shows or gives it back. */
+  private claimedBy?: number
+  /** The key whose workspace file the window watches. */
+  private watched?: string
+  private unwatch?: () => void
 
   constructor(steps: SwitchSteps) {
     this.steps = steps
@@ -95,15 +119,45 @@ export class WorkspaceSwitch {
     request: number,
     detached?: string[],
   ): Promise<boolean> {
+    if (!this.isCurrent(request)) return false
+    const same = workspace.key === this.selected
+    if (same) return this.open(workspace, continues, request, same, detached)
+    let shown = false
+    try {
+      const claimed = await this.claim(request, workspace.key, [
+        ...(this.selected ? [this.selected] : []),
+        ...this.continued,
+      ])
+      shown =
+        !!claimed &&
+        (await this.open(workspace, continues, request, same, detached))
+      return shown
+    } finally {
+      if (!shown) await this.giveBack(request)
+    }
+  }
+
+  /** Stops the watch of the workspace file, when the window goes. */
+  close(): void {
+    this.unwatch?.()
+    this.unwatch = undefined
+    this.watched = undefined
+  }
+
+  private async open(
+    workspace: Workspace,
+    continues: boolean,
+    request: number,
+    same: boolean,
+    detached: string[] | undefined,
+  ): Promise<boolean> {
     const { steps } = this
     // The projects open first, so that the Explorer has them at once, and
     // so that the engine can list the folders of the file tabs.
-    if (!this.isCurrent(request)) return false
     const repositories = await Promise.all(
       workspace.projects.map((project) => steps.open(project)),
     )
     if (!this.isCurrent(request)) return false
-    const same = workspace.key === this.selected
     const roots = new Set(
       repositories.flatMap(
         (repository) => repository?.worktrees.map((tree) => tree.path) ?? [],
@@ -127,17 +181,62 @@ export class WorkspaceSwitch {
         continues && this.selected
           ? [...this.continued, this.selected]
           : continuedKeys(state, sessions ?? [], workspace.key)
-      const owned = await steps.claim(workspace.key, wanted)
-      if (!owned) return false
-      if (!this.isCurrent(request)) {
-        await steps.claim(this.selected ?? null, this.continued)
-        return false
-      }
+      const owned = await this.claim(request, workspace.key, wanted)
+      if (!owned || !this.isCurrent(request)) return false
       from = owned
     }
     this.selected = workspace.key
     this.continued = from
+    if (this.claimedBy === request) this.claimedBy = undefined
     steps.show({ workspace, state, keeps: continues || same, from, detached })
+    this.follow(workspace)
     return true
+  }
+
+  /**
+   * Claims `key` and `continues` for `request`, after the claims before it.
+   *
+   * @returns What the app core answers, or none when a newer request
+   *   replaced this one.
+   */
+  private claim(request: number, key: string, continues: readonly string[]) {
+    return this.inOrder(async () => {
+      if (!this.isCurrent(request)) return undefined
+      const owned = await this.steps.claim(key, continues)
+      if (owned) this.claimedBy = request
+      return owned
+    })
+  }
+
+  /** Gives the claim of `request` back, unless a newer request claimed since. */
+  private giveBack(request: number) {
+    return this.inOrder(async () => {
+      if (this.claimedBy !== request) return
+      this.claimedBy = undefined
+      await this.steps.claim(this.selected ?? null, this.continued)
+    })
+  }
+
+  private inOrder<T>(claim: () => Promise<T>): Promise<T> {
+    const next = this.claims.then(claim)
+    this.claims = next.catch(() => {})
+    return next
+  }
+
+  /**
+   * Watches the workspace file of the workspace that the window shows, once
+   * for each key; after a write of the window to the same workspace, a read
+   * on its way is old. An earlier engine has no watch of the file.
+   */
+  private follow(workspace: Workspace) {
+    const legacy = !!workspace.file && workspace.version === undefined
+    const key = legacy ? undefined : workspace.key
+    if (key === this.watched) {
+      if (key !== undefined) this.steps.changed()
+      return
+    }
+    this.close()
+    this.watched = key
+    if (key !== undefined) this.unwatch = this.steps.watch(key)
   }
 }

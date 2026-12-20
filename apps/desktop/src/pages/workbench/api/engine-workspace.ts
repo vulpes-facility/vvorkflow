@@ -150,41 +150,8 @@ export function useEngineWorkspace(
     enabled: tauri,
   })
 
-  const key = current?.workspace.key
-  const version = current?.workspace.version
-  const legacy = !!current?.workspace.file && version === undefined
-  useEffect(() => {
-    if (!key || !tauri || legacy) return
-    return workspaceWatch.subscribe({
-      key,
-      update(next) {
-        setCurrent((last) => {
-          if (last?.workspace.key !== key || last.workspace.version !== version)
-            return last
-          const before = last.workspace
-          if (before.file !== next.file)
-            return {
-              ...last,
-              failure: 'The workspace file was replaced with a folder.',
-            }
-          if (!last.failure && sameDefinition(before, next)) return last
-          return {
-            ...last,
-            workspace: { ...next, state: before.state },
-            notice: removalMessage(before, next) ?? last.notice,
-            failure: undefined,
-          }
-        })
-      },
-      failed(error) {
-        setCurrent((last) =>
-          last?.workspace.key === key
-            ? { ...last, failure: workspaceFailure(key, error) }
-            : last,
-        )
-      },
-    })
-  }, [key, version, tauri, legacy])
+  const legacy =
+    !!current?.workspace.file && current.workspace.version === undefined
 
   const [switcher] = useState(
     () =>
@@ -202,6 +169,36 @@ export function useEngineWorkspace(
         sessions: refresh,
         flush: journal.flush,
         claim: claimWorkspace,
+        watch: (key) =>
+          workspaceWatch.subscribe({
+            key,
+            update(next) {
+              setCurrent((last) => {
+                if (last?.workspace.key !== key) return last
+                const before = last.workspace
+                if (before.file !== next.file)
+                  return {
+                    ...last,
+                    failure: 'The workspace file was replaced with a folder.',
+                  }
+                if (!last.failure && sameDefinition(before, next)) return last
+                return {
+                  ...last,
+                  workspace: { ...next, state: before.state },
+                  notice: removalMessage(before, next) ?? last.notice,
+                  failure: undefined,
+                }
+              })
+            },
+            failed(error) {
+              setCurrent((last) =>
+                last?.workspace.key === key
+                  ? { ...last, failure: workspaceFailure(key, error) }
+                  : last,
+              )
+            },
+          }),
+        changed: workspaceWatch.changed,
         show: ({ workspace, state, keeps, from, detached }) => {
           const kept = keeps ? journal.snapshot() : undefined
           const keptDetached = detached ?? [...journal.detached]
@@ -226,6 +223,8 @@ export function useEngineWorkspace(
         },
       }),
   )
+
+  useEffect(() => () => switcher.close(), [switcher])
 
   const openPath = useCallback(
     async (path: string) => {
