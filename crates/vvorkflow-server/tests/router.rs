@@ -495,6 +495,52 @@ async fn an_earlier_engine_that_does_not_answer_holds_no_request_of_this_engine(
     own_engine.abort();
 }
 
+/// Fast input to a terminal of an earlier engine that stalls stays in the
+/// limit of open requests: the web UI keeps one write of a terminal open, and
+/// the client keeps at most 16 requests open. So even 40 writes at once keep
+/// the connection, and a request of this engine answers once the earlier
+/// engine answers.
+#[tokio::test(flavor = "multi_thread")]
+async fn many_writes_to_a_stalled_earlier_terminal_keep_the_connection() {
+    const OLD: &str = "earlier-session0";
+    let place = place();
+    let (earlier, mut held, release) = holding_engine(&own(&place).of_version("0.0.1"), OLD);
+    let own_engine = engine(&place, own(&place));
+    listening(&own(&place)).await;
+    let router = Arc::new(router(&place));
+    let mut stream = stream_of(&router);
+    assert_eq!(ids(&router.request(list()).await.unwrap()), [OLD]);
+    let writes: Vec<_> = (0..40)
+        .map(|_| {
+            let router = Arc::clone(&router);
+            tokio::spawn(async move { router.request(write(OLD, "YQ==")).await })
+        })
+        .collect();
+    // The time limit only stops a test that would wait forever.
+    tokio::time::timeout(Duration::from_secs(30), async {
+        assert_eq!(held.recv().await.unwrap()["method"], "session.write");
+        let projects = {
+            let router = Arc::clone(&router);
+            tokio::spawn(async move {
+                let list = Request::ListProjects(vvorkflow_protocol::ListProjects {});
+                router.request(list).await
+            })
+        };
+        release.send(true).unwrap();
+        for write in writes {
+            write.await.unwrap().unwrap();
+        }
+        projects.await.unwrap().unwrap();
+    })
+    .await
+    .expect("each write and the request of this engine end");
+    while let Ok(bytes) = stream.try_recv() {
+        assert!(!String::from_utf8_lossy(&bytes).contains("connection.closed"));
+    }
+    earlier.abort();
+    own_engine.abort();
+}
+
 /// A socket that no engine holds is left from an engine that stopped.
 #[cfg(unix)]
 #[tokio::test(flavor = "multi_thread")]
