@@ -69,6 +69,8 @@ local workbench ─────► primary engine ◄───── paired work
    The newest compatible desktop engine is the primary for its settings file, projects root and build type.\
    A private file lock gives one engine at a time the right to listen and start sessions.\
    A later release uses the local `/access/v1` connection to ask the current primary to release the listener and the lock.\
+   It asks all earlier engines at the same time, and waits at most four seconds for the first release.\
+   Only the current primary releases, so an earlier engine that does not answer cannot use up that time.\
    The previous owner stops accepting new connections and cancels pairing.\
    It removes each unconfirmed pairing grant before it releases the lock ([Desktop access and pairing](peers.md#desktop-access-and-pairing)).\
    It keeps its sessions and the permission checks on existing connections.\

@@ -37,23 +37,32 @@ impl Profile {
     }
 
     // Only the current owner can release the port. A process with an older
-    // release or a different root must leave that owner alone.
+    // release or a different root must leave that owner alone. Ask every
+    // earlier engine at once, so that one that does not answer never uses up
+    // the deadline of the owner.
     async fn request(&self) -> Option<WebSocketStream<ClientStream>> {
         let release = self.endpoint.version()?.to_string();
         let mut others = self.endpoint.others().ok()?;
         others.retain(|ep| ep.earlier_than(&self.endpoint));
-        others.sort_by_key(|ep| std::cmp::Reverse(ep.version()));
-        for ep in others {
-            let request = Local::Handover(Handover {
-                profile: self.key.clone(),
-                release: release.clone(),
-                first: vvorkflow_protocol::FIRST_SESSION_PROTOCOL,
-                protocol: vvorkflow_protocol::PROTOCOL_VERSION,
-            });
-            if let Ok(mut ws) = connect(&ep, request).await
-                && read::<_, bool>(&mut ws).await.is_ok()
-            {
-                return Some(ws);
+        let mut asked = others
+            .into_iter()
+            .map(|ep| {
+                let request = Local::Handover(Handover {
+                    profile: self.key.clone(),
+                    release: release.clone(),
+                    first: vvorkflow_protocol::FIRST_SESSION_PROTOCOL,
+                    protocol: vvorkflow_protocol::PROTOCOL_VERSION,
+                });
+                async move {
+                    let mut ws = connect(&ep, request).await.ok()?;
+                    read::<_, bool>(&mut ws).await.ok()?;
+                    Some(ws)
+                }
+            })
+            .collect::<futures_util::stream::FuturesUnordered<_>>();
+        while let Some(answer) = asked.next().await {
+            if answer.is_some() {
+                return answer;
             }
         }
         None
