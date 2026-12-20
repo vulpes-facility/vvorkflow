@@ -152,8 +152,7 @@ The tab has no worktree and MUST stay out of saved workspace state.\
 The app MUST resolve the label against the current inventory and MUST NOT grant workspace access to the home folder.\
 Neither operation is available on the remote protocol.
 
-The **Allowance**, **Workspace** and **User** sections fold as a whole.\
-Each section is open when the view opens, and the app keeps no section state.\
+The **Allowance**, **Workspace** and **User** sections fold as a whole ([Side bar views](../conventions/design.md#side-bar-views)).\
 The meter for each period shows the percentage left and the local reset time.\
 The row of an agent opens its usage details in a popover: the status, the source, the engine, the update time, the token counts and the cost when available.\
 The view shows no setup text: **Settings > Plugins** shows the state of the usage sources and of Pager.

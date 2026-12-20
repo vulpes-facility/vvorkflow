@@ -22,15 +22,16 @@ const layout = (page: Page) =>
       return [x, y, width, height]
     }),
   )
+/** The rows of the agents, which select a filter. */
 const agents = (page: Page) =>
-  page.getByRole('region', { name: 'Registered agents' }).getByRole('button')
+  page.getByRole('region', { name: 'Agents' }).locator('button[aria-pressed]')
 const messages = (page: Page) =>
   page.getByRole('region', { name: 'Messages' }).getByRole('listitem')
 
 test('Pager centers local and remote icons in each agent row', async ({
   page,
 }) => {
-  const list = page.getByRole('region', { name: 'Registered agents' })
+  const list = page.getByRole('region', { name: 'Agents' })
   await expect(agents(page)).toHaveCount(3)
   const codex = list.getByRole('button', { name: /Codex/ })
   await expect(codex.getByText('MacBook-Pro / vvorkflow')).toBeVisible()
@@ -54,7 +55,7 @@ test('Pager filters by run and opens the full delivery in a modal', async ({
   page,
 }) => {
   const agent = page
-    .getByRole('region', { name: 'Registered agents' })
+    .getByRole('region', { name: 'Agents' })
     .getByRole('button', { name: /Antigravity/ })
   await expect(
     agent.getByText('Studio-PC / desktop-tests', { exact: true }),
@@ -109,6 +110,20 @@ test('Pager updates the roster and shows a new message as plain text', async ({
   await expect(
     page.getByRole('button', { name: /All 18 checks/ }),
   ).toBeVisible()
+})
+
+test('the sections of the Pager fold as a whole and keep their counts', async ({
+  page,
+}) => {
+  const header = (name: RegExp) => page.getByRole('button', { name })
+  await expect(header(/^Rooms/)).toContainText('2')
+  await expect(header(/^Messages/)).toContainText('3')
+  await header(/^Messages/).click()
+  await expect(header(/^Messages/)).toHaveAttribute('aria-expanded', 'false')
+  await expect(messages(page)).toHaveCount(0)
+  await expect(agents(page)).toHaveCount(3)
+  await header(/^Messages/).press('Enter')
+  await expect(messages(page)).toHaveCount(3)
 })
 
 test('a room row keeps one line, and its details open in a popover without moving the view', async ({
@@ -167,7 +182,7 @@ test('Pager filters the roster and deliveries by room without joining', async ({
   await expect(messages(page)).toHaveCount(4)
   await expect(rooms.getByRole('heading', { name: 'Rooms 0' })).toBeVisible()
   await expect(rooms.getByText('No rooms')).toBeVisible()
-  await expect(rooms.getByRole('button')).toHaveCount(0)
+  await expect(rooms.getByRole('listitem')).toHaveCount(0)
   await expect(agents(page)).toHaveCount(2)
 })
 
