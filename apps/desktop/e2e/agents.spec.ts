@@ -70,7 +70,14 @@ test('agent paths can be configured and reset without starting a terminal', asyn
   await expect(page.getByText('/custom path/agy')).toBeVisible()
   await page.getByRole('tab', { name: 'Explorer' }).click()
   await page.getByRole('tab', { name: 'Agents' }).click()
-  await harnesses(page)
+  // The Settings tab that is open already gives its content the focus.
+  await page.getByRole('button', { name: 'Settings', exact: true }).click()
+  await expect(
+    page
+      .getByRole('tabpanel', { name: 'Settings', exact: true })
+      .getByRole('region', { name: 'Settings', exact: true }),
+  ).toBeFocused()
+  await page.getByRole('button', { name: 'Harnesses', exact: true }).click()
   await expect(args).toHaveValue('--agent "custom agent"')
   await program.fill('discard')
   await page.keyboard.press('Escape')
