@@ -40,7 +40,8 @@ export interface WindowControls {
  * hears the events of the other windows, because Tauri gives an event for
  * one window to each listener with the target `Any`.
  *
- * @returns The end of the subscription, also before the listener is ready.
+ * @returns The end of the subscription, also before the listener is ready:
+ *   no event reaches `listener` after it.
  */
 export function onWindowEvent(
   name: string,
@@ -49,7 +50,11 @@ export function onWindowEvent(
   let ended = false
   let stop: (() => void) | undefined
   void getCurrentWindow()
-    .listen(name, ({ payload }) => listener(payload))
+    // The app core can send an event after the end and before the answer
+    // of the registration.
+    .listen(name, ({ payload }) => {
+      if (!ended) listener(payload)
+    })
     .then((unlisten) => {
       if (ended) unlisten()
       else stop = unlisten

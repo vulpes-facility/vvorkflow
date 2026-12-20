@@ -133,8 +133,7 @@ describe('the end of a subscription to a window event', () => {
     expect(heard).toEqual([])
 
     answer()
-    await held
-    await Promise.resolve()
+    await new Promise((resolve) => setTimeout(resolve, 0))
     expect(unlistened).toBe(1)
   })
 })
