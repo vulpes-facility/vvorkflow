@@ -18,7 +18,6 @@ import {
 } from '../../model/harnesses'
 import type { Settings } from '../../model/settings'
 import type { Home, Plugin, PluginNotices } from '../../model/plugin-notices'
-import { AgentDetails } from '../agents/agent-details'
 
 function pluginCommand({ command, installed }: Plugin) {
   return 'vv plugin ' + (installed ? 'uninstall ' : 'install ') + command
@@ -93,12 +92,22 @@ export function PluginSettings({
         </p>
       )}
       {inventory.data ? (
-        <AgentDetails
-          section="mail-plugin"
-          label={<span className="font-medium">Pager</span>}
-          actions={
+        <div className="pb-4">
+          <div className="flex min-h-7 items-center gap-1">
+            <span className="font-medium">Pager</span>
+            {incompatible && (
+              <ErrorMark
+                label={names[incompatible.command] + ' Pager warning'}
+                message={
+                  compatibility.error instanceof Error
+                    ? compatibility.error.message
+                    : String(compatibility.error)
+                }
+              />
+            )}
             <IconButton
               icon={RefreshCw}
+              className="ml-auto"
               label="Refresh plugins"
               disabled={inventory.isFetching || programs.isFetching}
               onClick={() => {
@@ -114,22 +123,8 @@ export function PluginSettings({
                 })
               }}
             />
-          }
-          afterLabel={
-            incompatible && (
-              <ErrorMark
-                label={names[incompatible.command] + ' Pager warning'}
-                message={
-                  compatibility.error instanceof Error
-                    ? compatibility.error.message
-                    : String(compatibility.error)
-                }
-              />
-            )
-          }
-          className="pb-4"
-        >
-          <ul className="grid gap-2 pt-2 pl-4">
+          </div>
+          <ul className="grid gap-2 pt-2">
             {inventory.data.plugins.map((plugin) => {
               const { command, installed, version, conflict } = plugin
               const program = programs.data?.find(
@@ -261,11 +256,11 @@ export function PluginSettings({
             })}
           </ul>
           {!startTerminal && (
-            <p className="pt-2 pl-4 text-xs text-muted-foreground">
+            <p className="pt-2 text-xs text-muted-foreground">
               Open a workspace to manage plugins.
             </p>
           )}
-        </AgentDetails>
+        </div>
       ) : (
         <Button
           size="sm"

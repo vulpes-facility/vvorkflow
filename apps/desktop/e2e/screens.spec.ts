@@ -82,6 +82,8 @@ const screens = [
   'screens-workbench--agents',
   'screens-workbench--agents-light',
   'screens-workbench--agents-usage',
+  'screens-workbench--agents-usage-details',
+  'screens-workbench--agents-reflow-320',
   'screens-workbench--pager',
   'screens-workbench--pager-light',
   'screens-workbench--pager-room',
@@ -193,6 +195,7 @@ const viewports: Record<string, { width: number; height: number }> = {
   'screens-markdownpreview--long-lines-320': { width: 320, height: 640 },
   'screens-mediaviewer--reflow-320': { width: 320, height: 480 },
   'screens-details--reflow-320': { width: 320, height: 640 },
+  'screens-workbench--agents-reflow-320': { width: 320, height: 640 },
   'screens-workbench--pager-reflow-320': { width: 320, height: 640 },
 }
 
@@ -452,9 +455,17 @@ for (const id of screens) {
     }
     if (id.startsWith('screens-workbench--agents')) {
       await page.getByRole('tab', { name: 'Agents' }).click()
-      await page
-        .getByRole('button', { name: 'Claude Code', exact: true })
-        .waitFor()
+      const codex = page.getByRole('button', { name: /^Codex Updated/ })
+      await codex.waitFor()
+      if (id.endsWith('-usage-details') || id.endsWith('-reflow-320')) {
+        await codex.click()
+        await page.getByRole('dialog', { name: 'Codex usage' }).waitFor()
+        await page.evaluate(() =>
+          Promise.allSettled(
+            document.getAnimations().map((animation) => animation.finished),
+          ),
+        )
+      }
     }
     if (id === 'screens-workbench--source-control') {
       await page.getByRole('treeitem', { name: /^scratch\.md/ }).press('Enter')

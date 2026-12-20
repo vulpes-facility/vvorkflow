@@ -518,6 +518,13 @@ export const AgentsUsage: Story = {
     ],
   },
 }
+/** The screen test opens the usage details of Codex. */
+export const AgentsUsageDetails: Story = { ...AgentsUsage }
+/** The screen test opens the usage details of Codex at 320 by 640 CSS pixels. */
+export const AgentsReflow320: Story = {
+  ...AgentsUsage,
+  globals: { colorScheme: 'light' },
+}
 export const AgentsCustomLine: Story = {
   ...Agents,
   args: {
