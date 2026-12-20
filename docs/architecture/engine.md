@@ -69,11 +69,15 @@ local workbench ─────► primary engine ◄───── paired work
    The newest compatible desktop engine is the primary for its settings file, projects root and build type.\
    A private file lock gives one engine at a time the right to listen and start sessions.\
    A later release uses the local `/access/v1` connection to ask the current primary to release the listener and the lock.\
+   It asks all earlier engines at the same time, and waits at most four seconds for the first release.\
+   Only the current primary releases, so an earlier engine that does not answer cannot use up that time.\
    The previous owner stops accepting new connections and cancels pairing.\
    It removes each unconfirmed pairing grant before it releases the lock ([Desktop access and pairing](peers.md#desktop-access-and-pairing)).\
    It keeps its sessions and the permission checks on existing connections.\
    The new owner takes the lock and opens the saved address before it confirms the handover.\
-   If the new owner fails to open an active address or the connection closes before confirmation, the previous owner tries to take the lock and restore the listener.\
+   If the address does not open, the new owner keeps the lock and its local work, and confirms the handover.\
+   The connection manager shows the problem, and the new owner retries a busy or unavailable address as [Desktop access and pairing](peers.md#desktop-access-and-pairing) describes, also while the previous owner still frees the port as it drains.\
+   If the connection closes before confirmation, the previous owner tries to take the lock and restore the listener.\
    The previous owner waits at most four seconds for confirmation.\
    A handover MUST NOT write the connection preference.\
    A standalone engine or an explicit listener under operator control does not participate.
@@ -101,7 +105,9 @@ local workbench ─────► primary engine ◄───── paired work
    After a refusal the router requests the live sessions once to watch their ends.\
    An engine that has handed over the listener can also retire after its last session ends with no workbench open.\
    A legacy engine that still owns the configured address keeps it while its sessions run.\
-   Before a retry the primary can request a non-forced shutdown of a desktop-managed earlier release on the same address and projects root.
+   Before a retry the primary can request a non-forced shutdown of a desktop-managed earlier release on the same address and projects root.\
+   An explicit change of the connection settings first asks such a release to stop listening, and then opens the selected address.\
+   If the change fails, the primary asks the release to listen on its address again, so a failed change removes no listener.
 6. The session requests keep their shape from protocol 4: `session.list`, `session.attach`, `session.detach`, `session.write`, `session.resize`, and `session.kill`, with their params and their results, the binary frames, and the events `session.resized` and `session.ended`.\
    A later protocol MAY add a request or an optional field, and MUST NOT change or remove one, so that an app can use the sessions of an engine of an earlier version.
 7. Each workbench sees one engine.

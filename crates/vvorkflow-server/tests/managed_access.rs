@@ -4,6 +4,7 @@
 use std::{
     path::{Path, PathBuf},
     process::{Child, Command},
+    sync::{Arc, Mutex},
     time::Duration,
 };
 use tokio::{
@@ -419,6 +420,118 @@ async fn a_lower_release_cannot_take_back_a_newer_engines_listener() {
     assert_eq!(read(&active).await.address.as_ref(), Some(&pc.address));
     retired(pc.server.as_mut().unwrap()).await;
     assert_eq!(read(&active).await.address.as_ref(), Some(&pc.address));
+}
+
+// A desktop engine of a release from before the saved choice: it reports
+// only the address where it listens, and stops or starts to listen when the
+// app asks. It refuses each other request, as an engine with sessions does.
+struct Legacy {
+    port: Arc<Mutex<Option<std::net::TcpListener>>>,
+    asked: Arc<Mutex<Vec<Option<String>>>>,
+}
+
+impl Legacy {
+    fn start(pc: &Machine) -> Legacy {
+        use futures_util::{SinkExt, StreamExt};
+        use tokio_tungstenite::{accept_async, tungstenite::Message};
+        let held = std::net::TcpListener::bind(&pc.address).unwrap();
+        let legacy = Legacy {
+            port: Arc::new(Mutex::new(Some(held))),
+            asked: Arc::default(),
+        };
+        let root = pc._home.path().join("projects").canonicalize().unwrap();
+        let mut listener = pc.ep.of_version("0.0.1").bind().unwrap();
+        let (port, asked) = (legacy.port.clone(), legacy.asked.clone());
+        tokio::spawn(async move {
+            while let Ok(stream) = listener.accept().await {
+                let (port, asked, root) = (port.clone(), asked.clone(), root.clone());
+                tokio::spawn(async move {
+                    let Ok(mut ws) = accept_async(stream).await else {
+                        return;
+                    };
+                    while let Some(Ok(Message::Text(text))) = ws.next().await {
+                        let message: serde_json::Value = serde_json::from_str(&text).unwrap();
+                        let answer = if let Some(action) = message.get("Settings") {
+                            let mut held = port.lock().unwrap();
+                            if action["action"] == "bind" {
+                                let address = action["address"].as_str().map(str::to_owned);
+                                asked.lock().unwrap().push(address.clone());
+                                held.take();
+                                *held = address.map(|a| std::net::TcpListener::bind(a).unwrap());
+                            }
+                            let address = held
+                                .as_ref()
+                                .map(|port| port.local_addr().unwrap().to_string());
+                            serde_json::json!({"Ok": {"address": address, "addresses": [],
+                                "devices": [], "managed": true, "problem": null}})
+                        } else if message["method"] == "hello" {
+                            let welcome =
+                                serde_json::json!({"protocol": PROTOCOL_VERSION, "root": root});
+                            serde_json::json!({"id": message["id"], "result": welcome})
+                        } else {
+                            let refused = serde_json::json!({"code": "failedPrecondition",
+                                "message": "A session is still running."});
+                            serde_json::json!({"id": message["id"], "error": refused})
+                        };
+                        if ws.send(Message::text(answer.to_string())).await.is_err() {
+                            return;
+                        }
+                    }
+                });
+            }
+        });
+        legacy
+    }
+
+    fn asked(&self) -> Vec<Option<String>> {
+        self.asked.lock().unwrap().clone()
+    }
+
+    fn listening(&self) -> bool {
+        self.port.lock().unwrap().is_some()
+    }
+}
+
+// The engine of a new release waits while a legacy engine keeps the saved
+// address. An explicit change of the owner takes it at once.
+async fn waiting_for_a_legacy_engine() -> (Machine, Legacy) {
+    let mut pc = Machine::start().await;
+    pc.server.take();
+    let legacy = Legacy::start(&pc);
+    pc.restart().await;
+    let state = read(&pc.ep).await;
+    assert!(state.retrying && state.address.is_none());
+    (pc, legacy)
+}
+
+#[tokio::test]
+async fn an_explicit_change_takes_the_address_of_a_legacy_engine() {
+    let (pc, legacy) = waiting_for_a_legacy_engine().await;
+    let address = Some(pc.address.clone());
+    let state = access::settings(&pc.ep, Action::Bind { address })
+        .await
+        .unwrap();
+    assert_eq!(state.address.as_ref(), Some(&pc.address));
+    assert!(!state.retrying && state.problem.is_none());
+    assert_eq!(legacy.asked(), [None]);
+    assert!(!legacy.listening());
+}
+
+#[tokio::test]
+async fn a_failed_change_gives_the_address_back_to_the_legacy_engine() {
+    let (pc, legacy) = waiting_for_a_legacy_engine().await;
+    // No computer has an address of TEST-NET-1 (RFC 5737).
+    let address = Some("192.0.2.1:7879".to_owned());
+    assert!(
+        access::settings(&pc.ep, Action::Bind { address })
+            .await
+            .is_err()
+    );
+    assert_eq!(legacy.asked(), [None, Some(pc.address.clone())]);
+    assert!(legacy.listening());
+    let state = read(&pc.ep).await;
+    assert!(state.retrying && state.address.is_none());
+    assert_eq!(state.preferred_address.as_ref(), Some(&pc.address));
 }
 
 #[tokio::test]
