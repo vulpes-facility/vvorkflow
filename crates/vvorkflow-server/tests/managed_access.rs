@@ -726,9 +726,9 @@ async fn pairing_configures_one_mail_link_and_both_owners_can_stop_it() {
                 sleep(Duration::from_millis(20)).await;
             }
         }
-        for (client, key) in [(&left.0, "development"), (&right.0, "review")] {
+        for client in [&left.0, &right.0] {
             assert_eq!(
-                client.request(runs(key)).await.unwrap()["runs"]
+                client.request(runs()).await.unwrap()["runs"]
                     .as_array()
                     .unwrap()
                     .len(),
