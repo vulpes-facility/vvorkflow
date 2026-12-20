@@ -461,7 +461,8 @@ mod tests {
         let index = index.unwrap();
         let ledger = index.agents.iter().find(|l| l.id == address.to_string());
         let ledger = ledger.expect("the ledger of the recipient keeps its gap");
-        assert!(ledger.lost);
+        assert_eq!((ledger.unsaved, ledger.lost), (1, true));
+        assert!(index.agents.iter().all(|ledger| ledger.unsaved > 0));
 
         mail = engine();
         let (_, _, access, rx) = register(&mail, &endpoint, native);

@@ -152,7 +152,7 @@ impl Mail {
                 let restored = free.then_some(saved).flatten();
                 if free {
                     let lost = restored.as_ref().is_some_and(|saved| saved.lost);
-                    self.history.restored(member.address, lost);
+                    self.history.restored(&member.owner(), lost);
                 }
                 let Some(restored) = restored else {
                     if recorded {

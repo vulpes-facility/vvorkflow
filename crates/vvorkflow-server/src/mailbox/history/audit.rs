@@ -163,6 +163,7 @@ impl Archive {
                     updated_ms: ledger.updated_ms,
                     lost: ledger.lost,
                     messages: ledger.entries.len() as u32,
+                    unsaved: ledger.unsaved.map_or(0, |unsaved| unsaved.count),
                 });
             }
             for log in store.all::<RoomLog>(Kind::Room, now).map_err(unavailable)? {
@@ -172,6 +173,7 @@ impl Archive {
                 history.rooms.push(MailHistoryRoom {
                     updated_ms: log.records.back().map_or(0, Record::time_ms),
                     records: log.records.len() as u32,
+                    unsaved: log.unsaved.map_or(0, |unsaved| unsaved.count),
                     id: log.room,
                 });
             }
@@ -201,18 +203,24 @@ impl Archive {
         Ok(history)
     }
 
-    /// Clears one ledger or room log, or the whole history. A message that a
-    /// recipient has not acknowledged stays, and so do the rooms and the loss
-    /// notice of a ledger: they are live state, not records.
+    /// Clears one ledger or room log, or the whole history, with the gaps of
+    /// its records. A message that a recipient has not acknowledged stays,
+    /// and so do the rooms and the loss notice of a ledger: they are live
+    /// state, not records.
     fn clear(&self, target: Option<&MailHistoryTarget>) -> Result<(), EngineError> {
         let store = self
             .store()
             .ok_or_else(|| refusal(ErrorCode::FailedPrecondition, UNAVAILABLE))?;
         let now = self.now();
-        let ledger = |ledger: &mut Ledger| ledger.entries.retain(Entry::unacknowledged);
+        let ledger = |ledger: &mut Ledger| {
+            ledger.entries.retain(Entry::unacknowledged);
+            ledger.unsaved = None;
+        };
         let log = |log: &mut RoomLog| {
-            log.records
-                .retain(|record| matches!(record, Record::Message(entry) if entry.unacknowledged()))
+            log.records.retain(
+                |record| matches!(record, Record::Message(entry) if entry.unacknowledged()),
+            );
+            log.unsaved = None;
         };
         match target.map(ledgers).transpose()? {
             None => store

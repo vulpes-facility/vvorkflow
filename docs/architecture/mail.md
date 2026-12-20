@@ -91,7 +91,7 @@ See the [README](../../README.md#install-the-pager-plugin) for installation and 
    The engine MUST NOT save message contents, room names or credentials in this file.\
    If the file exists and neither the memory nor the history has the mailbox, the engine MUST notify the recipient with a pending `mail.unavailable` event.\
    It MUST do the same when the history dropped an unacknowledged letter of the address.\
-   This can occur after a limit or the end of the day, when the history cannot be read, or while another live engine holds the file.\
+   This can occur after a limit or the end of the day, when the queue of the history was full, when the history cannot be read, or while another live engine holds the file.\
    Another live engine can still hold the lock. That file already records pending mail, so the engine accepts new mail without the lock.\
    Only the owner MAY clear the file, after acknowledgment of all letters and the warning.
 4. The engine accepts at most 64 pending messages per recipient and 1,024 distinct sends per sender run.
@@ -264,7 +264,10 @@ The history survives a restart, a handover, an update and a reboot within a day.
    One thread of the engine reads and writes the history, each change and read in the order that it came.\
    A mail command only queues a change with its time, so that no command waits for a slow disk or for another engine that holds the lock.\
    A read, such as `dm list` or the restore of a registration, goes after the earlier changes, and a registration reads the history before it takes the lock of the mailbox.\
-   At most 1,024 changes and reads wait; the engine loses a change after them and writes the loss to its log.
+   At most 1,024 changes and reads wait. The engine does not save a change after them, and writes that to its log.\
+   Each ledger and room log that the change would write keeps a gap instead: the count of such changes, which the next write of the shard saves, and which ends a day after the latest one.\
+   When the change keeps an unacknowledged letter, its ledger also keeps the loss of rule 7.\
+   `mail.history` shows the count of each ledger and room log ([Pager view](workbench.md#pager-view)), and `mail.clear` clears it with the records.
 6. Each read and each change drops the part of a shard that is older than a day, with no timer.\
    An engine does this for each shard when it starts to use the history.\
    It writes only the shards that lost a part.\

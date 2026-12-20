@@ -241,11 +241,39 @@ fn upsert(entries: &mut VecDeque<Entry>, entry: &Entry, recipient: &Recipient) {
 
 /// A letter that the owner received and has not acknowledged.
 fn waiting(owner: Uuid, entry: &Entry) -> bool {
-    entry.from.id != owner
-        && entry
-            .to
-            .iter()
-            .any(|r| r.party.id == owner && r.delivery.accepted() && r.acked_ms.is_none())
+    entry.to.iter().any(|r| waits(owner, entry.from.id, r))
+}
+
+/// Whether the delivery to a recipient is a letter that waits for the
+/// acknowledgment of the owner.
+fn waits(owner: Uuid, from: Uuid, recipient: &Recipient) -> bool {
+    from != owner
+        && recipient.party.id == owner
+        && recipient.delivery.accepted()
+        && recipient.acked_ms.is_none()
+}
+
+/// The changes of a shard that the history could not queue: their number,
+/// and the time of the latest. It ends a day after that time, as the
+/// records would have.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub(super) struct Unsaved {
+    pub(super) count: u32,
+    pub(super) time_ms: u64,
+}
+
+impl Unsaved {
+    fn add(unsaved: Option<Unsaved>, gap: &Gap) -> Option<Unsaved> {
+        let before = unsaved.unwrap_or_default();
+        Some(Unsaved {
+            count: before.count.saturating_add(gap.count),
+            time_ms: before.time_ms.max(gap.time_ms),
+        })
+    }
+
+    fn expired(unsaved: Option<Unsaved>, oldest: u64) -> Option<Unsaved> {
+        unsaved.filter(|unsaved| unsaved.time_ms >= oldest)
+    }
 }
 
 #[derive(Default, Serialize, Deserialize)]
@@ -263,9 +291,12 @@ pub(super) struct Ledger {
     /// The last change. The rooms end a day after it.
     #[serde(default)]
     pub(super) updated_ms: u64,
-    /// A limit or the end of the day dropped an unacknowledged letter.
+    /// A limit, the end of the day, or a full queue of the history dropped
+    /// an unacknowledged letter.
     #[serde(default)]
     pub(super) lost: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) unsaved: Option<Unsaved>,
 }
 
 impl Shard for Ledger {
@@ -275,6 +306,7 @@ impl Shard for Ledger {
         if self.updated_ms < oldest {
             self.rooms.clear();
         }
+        self.unsaved = Unsaved::expired(self.unsaved, oldest);
         let mut lost = false;
         self.entries.retain(|entry| {
             let keep = entry.time_ms >= oldest;
@@ -297,7 +329,7 @@ impl Shard for Ledger {
     }
 
     fn is_empty(&self) -> bool {
-        self.entries.is_empty() && self.rooms.is_empty() && !self.lost
+        self.entries.is_empty() && self.rooms.is_empty() && !self.lost && self.unsaved.is_none()
     }
 }
 
@@ -399,6 +431,8 @@ pub(super) struct RoomLog {
     pub(super) room: String,
     #[serde(default)]
     pub(super) records: VecDeque<Record>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) unsaved: Option<Unsaved>,
 }
 
 impl RoomLog {
@@ -417,6 +451,7 @@ impl Shard for RoomLog {
     fn prune(&mut self, now: u64) {
         let oldest = now.saturating_sub(DAY_MS);
         self.records.retain(|record| record.time_ms() >= oldest);
+        self.unsaved = Unsaved::expired(self.unsaved, oldest);
         let size = |record: &Record| serde_json::to_vec(record).map_or(0, |data| data.len());
         let mut total: usize = self.records.iter().map(size).sum();
         while self.records.len() > ROOM_RECORDS || total > ROOM_BYTES {
@@ -428,7 +463,7 @@ impl Shard for RoomLog {
     }
 
     fn is_empty(&self) -> bool {
-        self.records.is_empty()
+        self.records.is_empty() && self.unsaved.is_none()
     }
 }
 
@@ -480,39 +515,126 @@ pub(super) struct History {
 
 type Job = Box<dyn FnOnce(&Archive) + Send>;
 
+/// A ledger or a room log.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+enum ShardName {
+    Ledger(Uuid),
+    Room(String),
+}
+
+/// A shard that a change writes. When the queue is full, the change leaves
+/// a gap there instead.
+struct Touch {
+    target: ShardName,
+    /// The harness and the workspace of a ledger, when the change names them.
+    owner: Option<(Agent, String)>,
+    /// Whether the change keeps an unacknowledged letter in the ledger.
+    letter: bool,
+}
+
+impl Touch {
+    fn ledger(address: Uuid) -> Self {
+        Self {
+            target: ShardName::Ledger(address),
+            owner: None,
+            letter: false,
+        }
+    }
+
+    fn owner(owner: &Owner, letter: bool) -> Self {
+        Self {
+            target: ShardName::Ledger(owner.address),
+            owner: Some((owner.agent, owner.workspace.clone())),
+            letter,
+        }
+    }
+
+    fn room(room: &str) -> Self {
+        Self {
+            target: ShardName::Room(room.to_owned()),
+            owner: None,
+            letter: false,
+        }
+    }
+}
+
+/// The changes of one shard that the queue did not take, until a write
+/// keeps them in the shard.
+#[derive(Default)]
+struct Gap {
+    count: u32,
+    time_ms: u64,
+    owner: Option<(Agent, String)>,
+    letter: bool,
+}
+
+impl Gap {
+    fn add(&mut self, other: Gap) {
+        self.count = self.count.saturating_add(other.count);
+        self.time_ms = self.time_ms.max(other.time_ms);
+        self.owner = other.owner.or(self.owner.take());
+        self.letter |= other.letter;
+    }
+}
+
+type Gaps = Arc<Mutex<HashMap<ShardName, Gap>>>;
+
+fn add_gap(gaps: &Gaps, target: ShardName, gap: Gap) {
+    let mut gaps = gaps.lock().unwrap_or_else(|p| p.into_inner());
+    gaps.entry(target).or_default().add(gap);
+}
+
 /// The thread of the files of the history. Each job has the time when the
 /// mailbox queued it, so that a change keeps the time when it happened.
 struct Writer {
     jobs: Option<std::sync::mpsc::SyncSender<(u64, Job)>>,
+    gaps: Gaps,
     thread: Option<std::thread::JoinHandle<()>>,
 }
 
 impl Writer {
     fn start(mut archive: Archive) -> Self {
         let (jobs, queue) = std::sync::mpsc::sync_channel::<(u64, Job)>(QUEUE);
+        let gaps = Gaps::default();
+        let kept = Arc::clone(&gaps);
         let thread = std::thread::Builder::new()
             .name("mail history".into())
             .spawn(move || {
                 for (time, job) in queue {
                     archive.time = time;
+                    archive.keep(&kept);
                     job(&archive);
                 }
+                archive.keep(&kept);
             })
             .map_err(report)
             .ok();
         Self {
             jobs: Some(jobs),
+            gaps,
             thread,
         }
     }
 
-    fn queue(&self, time: u64, job: Job) {
+    /// Queues a job. When the queue is full, the job is lost, and each shard
+    /// that it would change keeps a gap instead.
+    fn queue(&self, time: u64, job: Job, touches: Vec<Touch>) {
         use std::sync::mpsc::TrySendError;
-        match self.jobs.as_ref().map(|jobs| jobs.try_send((time, job))) {
-            Some(Err(TrySendError::Full(_))) => {
-                report(std::io::Error::other("Too many changes wait; one is lost."));
-            }
-            Some(Err(TrySendError::Disconnected(_))) | Some(Ok(())) | None => {}
+        let Some(Err(TrySendError::Full(_))) = self.jobs.as_ref().map(|j| j.try_send((time, job)))
+        else {
+            return;
+        };
+        report(std::io::Error::other(
+            "The queue is full; the history keeps a gap for a change.",
+        ));
+        for touch in touches {
+            let gap = Gap {
+                count: 1,
+                time_ms: time,
+                owner: touch.owner,
+                letter: touch.letter,
+            };
+            add_gap(&self.gaps, touch.target, gap);
         }
     }
 }
@@ -570,10 +692,11 @@ impl History {
             .map_or_else(activity::now_ms, |clock| clock())
     }
 
-    /// Queues a change of the files at this time.
-    fn change(&self, change: impl FnOnce(&Archive) + Send + 'static) {
+    /// Queues a change of the files at this time, which writes the shards of
+    /// `touches`.
+    fn change(&self, touches: Vec<Touch>, change: impl FnOnce(&Archive) + Send + 'static) {
         if let Some(writer) = &self.writer {
-            writer.queue(self.now(), Box::new(change));
+            writer.queue(self.now(), Box::new(change), touches);
         }
     }
 
@@ -584,7 +707,7 @@ impl History {
         read: impl FnOnce(&Archive) -> R + Send + 'static,
     ) -> oneshot::Receiver<R> {
         let (answer, answered) = oneshot::channel();
-        self.change(move |archive| {
+        self.change(Vec::new(), move |archive| {
             let _ = answer.send(read(archive));
         });
         answered
@@ -597,7 +720,7 @@ impl History {
         read: impl FnOnce(&Archive) -> R + Send + 'static,
     ) -> R {
         let (answer, answered) = std::sync::mpsc::channel();
-        self.change(move |archive| {
+        self.change(Vec::new(), move |archive| {
             let _ = answer.send(read(archive));
         });
         answered.recv().expect("the history answers")
@@ -609,13 +732,13 @@ impl History {
     pub(super) fn jam(&self) -> std::sync::mpsc::Sender<()> {
         let (release, held) = std::sync::mpsc::channel::<()>();
         let (started, holding) = std::sync::mpsc::channel();
-        self.change(move |_| {
+        self.change(Vec::new(), move |_| {
             let _ = started.send(());
             let _ = held.recv();
         });
         holding.recv().expect("the history holds");
         for _ in 0..QUEUE {
-            self.change(|_| ());
+            self.change(Vec::new(), |_| ());
         }
         release
     }
@@ -634,9 +757,15 @@ impl History {
         sender: Option<&Owner>,
         receiver: Option<&Owner>,
     ) {
+        let mut touches: Vec<_> = [sender, receiver]
+            .into_iter()
+            .flatten()
+            .map(|owner| Touch::owner(owner, waits(owner.address, entry.from.id, recipient)))
+            .collect();
+        touches.extend(entry.room.as_deref().map(Touch::room));
         let (entry, recipient) = (entry.clone(), recipient.clone());
         let (sender, receiver) = (sender.cloned(), receiver.cloned());
-        self.change(move |archive| {
+        self.change(touches, move |archive| {
             archive.record(&entry, &recipient, sender.as_ref(), receiver.as_ref());
         });
     }
@@ -648,20 +777,24 @@ impl History {
         ledgers: &[Uuid],
         room: Option<&str>,
     ) {
+        let mut touches: Vec<_> = ledgers.iter().copied().map(Touch::ledger).collect();
+        touches.extend(room.map(Touch::room));
         let (ledgers, room) = (ledgers.to_vec(), room.map(str::to_owned));
-        self.change(move |archive| {
+        self.change(touches, move |archive| {
             archive.acknowledge(id, recipient, &ledgers, room.as_deref());
         });
     }
 
     pub(super) fn room_event(&self, room: &str, record: Record) {
         let room = room.to_owned();
-        self.change(move |archive| archive.room_event(&room, record));
+        let touches = vec![Touch::room(&room)];
+        self.change(touches, move |archive| archive.room_event(&room, record));
     }
 
     pub(super) fn keep_rooms(&self, owner: &Owner, rooms: &rooms::Rooms) {
+        let touches = vec![Touch::owner(owner, false)];
         let (owner, rooms) = (owner.clone(), rooms.clone());
-        self.change(move |archive| archive.keep_rooms(&owner, &rooms));
+        self.change(touches, move |archive| archive.keep_rooms(&owner, &rooms));
     }
 
     /// The rooms and the unacknowledged letters of an address in the same
@@ -680,9 +813,11 @@ impl History {
     /// A registration took the mailbox of its address from the history. The
     /// ledger keeps it as a change, and a loss that the registration
     /// reported stays reported only once.
-    pub(super) fn restored(&self, owner: Uuid, reported_loss: bool) {
-        self.change(move |archive| {
-            archive.agent(owner, |ledger| {
+    pub(super) fn restored(&self, owner: &Owner, reported_loss: bool) {
+        let touches = vec![Touch::owner(owner, false)];
+        let address = owner.address;
+        self.change(touches, move |archive| {
+            archive.agent(address, |ledger| {
                 if reported_loss {
                     ledger.lost = false;
                 }
@@ -693,9 +828,15 @@ impl History {
     /// The restore of a registration, as the mailbox does it.
     #[cfg(test)]
     pub(super) fn restore(&self, owner: Uuid, agent: Agent, workspace: &str) -> Option<Restored> {
-        let workspace = workspace.to_owned();
-        let saved = self.wait(move |archive| archive.saved(owner, agent, &workspace));
-        self.restored(owner, saved.as_ref().is_some_and(|saved| saved.lost));
+        let named = workspace.to_owned();
+        let saved = self.wait(move |archive| archive.saved(owner, agent, &named));
+        let lost = saved.as_ref().is_some_and(|saved| saved.lost);
+        let owner = Owner {
+            address: owner,
+            agent,
+            workspace: workspace.to_owned(),
+        };
+        self.restored(&owner, lost);
         saved
     }
 
@@ -742,6 +883,30 @@ impl Archive {
     /// The time when the mailbox queued the current job.
     fn now(&self) -> u64 {
         self.time
+    }
+
+    /// Keeps the gaps of the changes that the queue did not take in their
+    /// shards. A gap that cannot be written waits for the next job.
+    fn keep(&self, gaps: &Gaps) {
+        let taken = std::mem::take(&mut *gaps.lock().unwrap_or_else(|p| p.into_inner()));
+        for (target, gap) in taken {
+            let kept = match &target {
+                ShardName::Ledger(address) => self.agent(*address, |ledger| {
+                    if let Some((agent, workspace)) = &gap.owner {
+                        ledger.agent = Some(*agent);
+                        ledger.workspace.clone_from(workspace);
+                    }
+                    ledger.lost |= gap.letter;
+                    ledger.unsaved = Unsaved::add(ledger.unsaved, &gap);
+                }),
+                ShardName::Room(room) => self.room(room, |log| {
+                    log.unsaved = Unsaved::add(log.unsaved, &gap);
+                }),
+            };
+            if kept.is_none() {
+                add_gap(gaps, target, gap);
+            }
+        }
     }
 
     // Open the store on its first use, and expire each shard once.

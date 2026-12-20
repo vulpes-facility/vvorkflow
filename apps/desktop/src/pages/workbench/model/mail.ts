@@ -31,6 +31,8 @@ export interface PagerAgent {
   run?: MailRun
   /** The workspace of the ledger, for an agent that ended. */
   workspace?: string
+  /** The changes of its ledger that the engine could not save. */
+  unsaved: number
 }
 
 /** A room of the Pager: a live room, a room log in the history, or both. */
@@ -39,6 +41,14 @@ export interface PagerRoom {
   description: string
   members: string[]
   live: boolean
+  /** The changes of its room log that the engine could not save. */
+  unsaved: number
+}
+
+/** The count of each ledger or room log of the index, by its ID. */
+const unsavedOf = (shards: { id: string; unsaved: number }[] = []) => {
+  const counts = new Map(shards.map(({ id, unsaved }) => [id, unsaved]))
+  return (id: string) => counts.get(id) ?? 0
 }
 
 /** The live runs first, then the agents that ended but keep a ledger. */
@@ -47,14 +57,21 @@ export function pagerAgents(
   index?: MailHistory,
 ): PagerAgent[] {
   const live = new Set(snapshot.runs.map((run) => run.id))
+  const unsaved = unsavedOf(index?.agents)
   return [
-    ...snapshot.runs.map((run) => ({ id: run.id, agent: run.agent, run })),
+    ...snapshot.runs.map((run) => ({
+      id: run.id,
+      agent: run.agent,
+      run,
+      unsaved: unsaved(run.id),
+    })),
     ...(index?.agents ?? [])
       .filter((ledger) => !live.has(ledger.id))
       .map((ledger) => ({
         id: ledger.id,
         agent: ledger.agent ?? null,
         workspace: ledger.workspace,
+        unsaved: ledger.unsaved,
       })),
   ]
 }
@@ -66,8 +83,13 @@ export function pagerRooms(
 ): PagerRoom[] {
   const rooms = snapshot.rooms ?? []
   const live = new Set(rooms.map((room) => room.id))
+  const unsaved = unsavedOf(index?.rooms)
   return [
-    ...rooms.map((room) => ({ ...room, live: true })),
+    ...rooms.map((room) => ({
+      ...room,
+      live: true,
+      unsaved: unsaved(room.id),
+    })),
     ...(index?.rooms ?? [])
       .filter((log) => !live.has(log.id))
       .map((log) => ({
@@ -75,6 +97,7 @@ export function pagerRooms(
         description: '',
         members: [],
         live: false,
+        unsaved: log.unsaved,
       })),
   ]
 }
