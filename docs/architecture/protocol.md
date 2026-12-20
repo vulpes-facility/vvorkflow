@@ -54,7 +54,11 @@ The receiver checks each message against the schema, at run time.
 8. A client keeps at most 16 requests open on a connection: sent, and not answered yet.\
    The engine closes the connection of a client that sends more.
 9. An event is a text frame with an `event` and `params`.\
-   The engine can send it at any time after `hello`, between the answers.
+   The engine can send it at any time after `hello`, between the answers.\
+   The engine answers a WebSocket ping with a pong.\
+   The app core sends a ping after 20 seconds with no message of the engine, and ends the connection when no message comes in 20 seconds more ([Limits](limits.md#memory-limits)).\
+   A network that drops with no reset gives no error for minutes, or never on an idle connection, so this ends such a connection too, with `connection.closed` (rule 13).\
+   The time counts only while the app core reads the connection, not while it waits for the web UI (rule 12).
 10. The engine does the requests of a terminal session that must keep their order when it reads them ([Attach, output, and input](terminals.md#attach-output-and-input)).\
     Each other request runs on a worker, and its answer can come in any order.
 11. Over Tauri IPC, the web UI gives the app core one channel.\

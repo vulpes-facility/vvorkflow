@@ -95,6 +95,32 @@ async fn hello(socket: &mut Socket, protocol: u32) -> Value {
     receive(socket).await.unwrap()
 }
 
+// The app client pings a connection that is silent, and ends it when no
+// pong or other message comes (`client.rs`, `KEEPALIVE`).
+#[tokio::test]
+async fn the_engine_answers_a_ping_with_a_pong() {
+    let place = place();
+    let server = start(&place, limits());
+    let mut socket = connect(&place.endpoint).await;
+    hello(&mut socket, PROTOCOL_VERSION).await;
+
+    socket.send(Message::Ping("live".into())).await.unwrap();
+    let pong = tokio::time::timeout(Duration::from_secs(10), async {
+        loop {
+            match socket.next().await {
+                Some(Ok(Message::Pong(payload))) => return Some(payload),
+                Some(Ok(_)) => {}
+                _ => return None,
+            }
+        }
+    })
+    .await
+    .unwrap();
+
+    assert_eq!(pong.as_deref(), Some(&b"live"[..]));
+    server.abort();
+}
+
 #[tokio::test]
 async fn a_client_says_hello_then_sends_requests() {
     let place = place();

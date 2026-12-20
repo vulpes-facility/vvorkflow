@@ -55,6 +55,14 @@ const ANSWER: Duration = Duration::from_secs(10);
 #[cfg(feature = "host")]
 const TURN: Duration = Duration::from_secs(60);
 
+/// The time with no message of the engine after which the client sends a
+/// ping, and then the time in which a pong or another message must come
+/// before the client ends the connection. A network that drops with no reset
+/// gives no error for a long time, or never on an idle connection; this ends
+/// it in at most twice this time after the last message
+/// (`docs/architecture/limits.md`).
+const KEEPALIVE: Duration = Duration::from_secs(20);
+
 /// The stream of a connection: the local endpoint, or a TCP connection to
 /// a loopback port.
 pub(crate) trait Transport: AsyncRead + AsyncWrite + Send + Unpin {}
@@ -797,6 +805,9 @@ impl Connection {
         });
         let answers = Arc::clone(&pending);
         let ending = Arc::clone(&relay);
+        // A weak sender: the queue of the writer still closes with the
+        // connection.
+        let ping = outbox.downgrade();
         // The connection ends when the reader ends: the writer then stops
         // too, so that the socket closes, and the engine has its place again.
         let write = writer.abort_handle();
@@ -805,7 +816,20 @@ impl Connection {
                 // While the web UI did not take enough, the engine waits, so
                 // that its limits apply, and no queue of the app grows.
                 flow.wait_for_room().await;
-                let Some(Ok(message)) = source.next().await else {
+                // The silence of the engine counts only while the client
+                // reads. Each message, a pong too, shows that it is there.
+                let next = match tokio::time::timeout(KEEPALIVE, source.next()).await {
+                    Ok(next) => next,
+                    Err(_) => {
+                        if let Some(ping) = ping.upgrade() {
+                            let _ = ping.try_send(Message::Ping(Default::default()));
+                        }
+                        tokio::time::timeout(KEEPALIVE, source.next())
+                            .await
+                            .unwrap_or_default()
+                    }
+                };
+                let Some(Ok(message)) = next else {
                     break;
                 };
                 let text = match message {
