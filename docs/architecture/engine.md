@@ -105,7 +105,9 @@ local workbench ─────► primary engine ◄───── paired work
    After a refusal the router requests the live sessions once to watch their ends.\
    An engine that has handed over the listener can also retire after its last session ends with no workbench open.\
    A legacy engine that still owns the configured address keeps it while its sessions run.\
-   Before a retry the primary can request a non-forced shutdown of a desktop-managed earlier release on the same address and projects root.
+   Before a retry the primary can request a non-forced shutdown of a desktop-managed earlier release on the same address and projects root.\
+   An explicit change of the connection settings first asks such a release to stop listening, and then opens the selected address.\
+   If the change fails, the primary asks the release to listen on its address again, so a failed change removes no listener.
 6. The session requests keep their shape from protocol 4: `session.list`, `session.attach`, `session.detach`, `session.write`, `session.resize`, and `session.kill`, with their params and their results, the binary frames, and the events `session.resized` and `session.ended`.\
    A later protocol MAY add a request or an optional field, and MUST NOT change or remove one, so that an app can use the sessions of an engine of an earlier version.
 7. Each workbench sees one engine.

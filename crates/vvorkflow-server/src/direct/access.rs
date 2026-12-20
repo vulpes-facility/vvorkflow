@@ -446,26 +446,44 @@ impl Manager {
                     .transpose()
                     .map_err(error)?;
                 if current != next || self.problem.is_some() || self.enabled != next.is_some() {
-                    let listener = match next {
-                        Some(address) => {
-                            Some(DirectListener::open(&self.root, address, true).await?)
-                        }
-                        None => None,
-                    };
                     // Only an explicit user change may disable the old
-                    // listener. A handover must never change this file.
-                    if let Ok(Some((ep, _))) = timeout(Duration::from_secs(2), self.legacy()).await
-                    {
-                        settings(&ep, Action::Bind { address: None }).await?;
+                    // listener. A handover must never change this file. The
+                    // legacy engine frees its address first, and listens
+                    // again if the change fails, so a failed change takes
+                    // nothing away.
+                    let legacy = timeout(Duration::from_secs(2), self.legacy())
+                        .await
+                        .ok()
+                        .flatten()
+                        .map(|(ep, _)| ep);
+                    if let Some(ep) = &legacy {
+                        settings(ep, Action::Bind { address: None }).await?;
                     }
                     let preferred = next.or(self.preferred);
-                    write(
-                        self.file.as_ref().unwrap(),
-                        &Preference::Remote {
+                    let changed = async {
+                        let listener = match next {
+                            Some(address) => {
+                                Some(DirectListener::open(&self.root, address, true).await?)
+                            }
+                            None => None,
+                        };
+                        let preference = Preference::Remote {
                             enabled: next.is_some(),
                             address: preferred,
-                        },
-                    )?;
+                        };
+                        write(self.file.as_ref().unwrap(), &preference)?;
+                        Ok::<_, String>(listener)
+                    };
+                    let listener = match changed.await {
+                        Ok(listener) => listener,
+                        Err(problem) => {
+                            if let Some(ep) = &legacy {
+                                let address = self.preferred.map(|a| a.to_string());
+                                let _ = settings(ep, Action::Bind { address }).await;
+                            }
+                            return Err(problem);
+                        }
+                    };
                     self.preferred = preferred;
                     self.enabled = next.is_some();
                     self.retry = None;
