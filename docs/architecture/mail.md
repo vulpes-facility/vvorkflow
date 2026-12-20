@@ -14,7 +14,8 @@ See the [README](../../README.md#install-the-pager-plugin) for installation and 
    It links the server executable on Unix and Windows, with a copy if the Windows hard link fails.
    A workspace terminal also gets the server path in `VVORKFLOW_CLI`.
    The engine also publishes the executable path in the user's `vvorkflow/mail-cli` file for hooks without that variable.
-   Only an engine that is not secondary after the [primary check](engine.md#engine-versions) publishes it, so an earlier release or a failed handover does not replace it.
+   Only the engine of the user's own endpoint publishes it, and only when it is not secondary after the [primary check](engine.md#engine-versions).
+   So an engine on an isolated endpoint, such as a test or a check, an earlier release, or a failed handover does not replace it.
    The path is not secret, but a hook runs the program that the file names, so on macOS and Linux no other user can change the folder.
    The engine MUST refuse a folder that is a link, that another user owns, or that other users can write, and a folder above it that other users can replace.
    It makes a new folder with mode `0700` and does not change the mode of an existing folder.

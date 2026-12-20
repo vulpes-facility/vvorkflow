@@ -120,9 +120,11 @@ pub async fn serve_configured(
         &mut direct,
     )
     .await?;
-    // Only the engine that takes new connections names the CLI for hooks, so
-    // an earlier release or a failed handover leaves the file as it is.
-    if !manager.secondary()
+    // Only the engine of the user's endpoint that takes new connections names
+    // the CLI for hooks. An isolated endpoint, an earlier release or a failed
+    // handover leaves the file of the user as it is.
+    if endpoint.is_of_user()
+        && !manager.secondary()
         && let Err(error) = mail_cli_target().and_then(|target| {
             target.map_or(Ok(()), |(folder, program)| {
                 publish_mail_cli(&folder, &program)

@@ -124,6 +124,14 @@ impl Endpoint {
         &self.folder
     }
 
+    /// Whether the endpoint is in the folder of [`Endpoint::of_user`], which
+    /// the engines of all versions of the user share. A test or an isolated
+    /// engine has a folder of its own, and never changes the files of the
+    /// user's profile.
+    pub(crate) fn is_of_user(&self) -> bool {
+        Endpoint::of_user().is_ok_and(|user| user.folder() == self.folder())
+    }
+
     /// The start of the names of the files of the engine, which tells the
     /// engines of a folder apart.
     pub fn name(&self) -> &str {
