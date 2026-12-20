@@ -521,6 +521,7 @@ impl Mail {
                     self.history.room_event(
                         &room,
                         history::Record::Leave {
+                            id: Uuid::new_v4(),
                             time_ms: self.history.now(),
                             agent: history::Party::local(member),
                         },
@@ -727,17 +728,20 @@ impl Mail {
             .get_mut(&to)
             .filter(|_| previous.is_none() && id != to)
             .ok_or("No such peer or cannot send to yourself.")?;
-        recipient.enqueue(letter.clone(), address)?;
-        self.history.record(
-            &entry,
-            &history::Recipient::new(
-                history::Party::local(recipient),
-                history::Delivery::Accepted,
-                own,
-            ),
-            Some(&owner),
-            Some(&recipient.owner()),
-        );
+        // A refused letter is a failed delivery in the ledger of the sender.
+        let full = recipient.pending.len() >= MAX_PENDING;
+        let enqueued = recipient.enqueue(letter.clone(), address);
+        let delivery = match (&enqueued, full) {
+            (Ok(()), _) => history::Delivery::Accepted,
+            (Err(_), true) => history::Delivery::Full,
+            (Err(_), false) => history::Delivery::Failed,
+        };
+        let party = history::Party::local(recipient);
+        let receiver = enqueued.is_ok().then(|| recipient.owner());
+        let delivered = history::Recipient::new(party, delivery, own);
+        self.history
+            .record(&entry, &delivered, Some(&owner), receiver.as_ref());
+        enqueued?;
         self.activity.record(
             &workspace,
             Some(&recipient.workspace),

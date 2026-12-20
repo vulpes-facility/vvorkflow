@@ -709,6 +709,43 @@ async fn read<S>(
                     close(send, CloseCode::Policy, "Too many open requests.").await;
                     return;
                 }
+                if let Request::ReadMailHistory(_) | Request::ClearMailHistory(_) = &request {
+                    // A read arms the same `mail.changed` as `mail.read`.
+                    if let Request::ReadMailHistory(_) = &request {
+                        mail.borrow_and_update();
+                        watching_mail = true;
+                    }
+                    // The history is in encrypted files: read it on a worker.
+                    let (history, workers) =
+                        (Arc::clone(&shared.mail), Arc::clone(&shared.workers));
+                    let send = send.clone();
+                    requests.spawn(async move {
+                        let Ok(worker) = workers.acquire_owned().await else {
+                            return;
+                        };
+                        let value = tokio::task::spawn_blocking(move || {
+                            let _worker = worker;
+                            match request {
+                                Request::ReadMailHistory(read) => {
+                                    history.read_history(&read).map(Response::MailHistory)
+                                }
+                                Request::ClearMailHistory(clear) => history
+                                    .clear_history(clear.target.as_ref())
+                                    .map(|()| Response::Done(Done {})),
+                                _ => unreachable!(),
+                            }
+                        })
+                        .await
+                        .unwrap_or_else(|_| {
+                            Err(refusal(
+                                ErrorCode::FailedPrecondition,
+                                "The mail history request failed.".into(),
+                            ))
+                        });
+                        answer(&send, id, value).await;
+                    });
+                    continue;
+                }
                 if let Request::ReadAgentUsage(query) = request {
                     if query.agent == vvorkflow_protocol::MailAgent::Claude {
                         usage.borrow_and_update();

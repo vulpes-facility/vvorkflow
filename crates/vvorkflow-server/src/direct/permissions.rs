@@ -37,7 +37,9 @@ impl Permissions {
         use Request::*;
         let required = match request {
             Hello(_) => return self.app(),
-            Shutdown(_) | ReadMail(_) => Permission::Admin,
+            Shutdown(_) | ReadMail(_) | ReadMailHistory(_) | ClearMailHistory(_) => {
+                Permission::Admin
+            }
             CreateSession(_) | ListSessions(_) | ListProfiles(_) | ListAgents(_)
             | ReadAgentUsage(_) | AttachSession(_) | DetachSession(_) | WriteSession(_)
             | ResizeSession(_) | KillSession(_) => Permission::Terminal,
@@ -79,7 +81,7 @@ impl Permissions {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use vvorkflow_protocol::{MailAgent, ReadAgentUsage};
+    use vvorkflow_protocol::{ClearMailHistory, MailAgent, ReadAgentUsage, ReadMailHistory};
 
     #[test]
     fn account_usage_requires_the_terminal_grant() {
@@ -95,5 +97,25 @@ mod tests {
             assert!(!Permissions([permission].into()).allows(&request));
         }
         assert!(Permissions([Permission::Terminal].into()).allows(&request));
+    }
+
+    // Only the owner reads and clears the mail history.
+    #[test]
+    fn the_mail_history_requires_the_admin_grant() {
+        let requests = [
+            Request::ReadMailHistory(ReadMailHistory::default()),
+            Request::ClearMailHistory(ClearMailHistory::default()),
+        ];
+        for request in &requests {
+            for permission in [
+                Permission::Read,
+                Permission::Write,
+                Permission::Mail,
+                Permission::Terminal,
+            ] {
+                assert!(!Permissions([permission].into()).allows(request));
+            }
+            assert!(Permissions([Permission::Admin].into()).allows(request));
+        }
     }
 }

@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 
 /// The version of this protocol. It changes at each change that an older
 /// client or engine cannot read, also a new method.
-pub const PROTOCOL_VERSION: u32 = 12;
+pub const PROTOCOL_VERSION: u32 = 13;
 
 /// The first protocol version whose session requests, frames, and session
 /// events keep their shape in each later version, so that an app can use the
@@ -76,6 +76,14 @@ pub enum Request {
     /// Read the activity of one workspace without consuming agent mail.
     #[serde(rename = "mail.read")]
     ReadMail(ReadMail),
+    /// Read the mail history of this engine for the person who audits it.
+    /// Answers a [`MailHistory`].
+    #[serde(rename = "mail.history")]
+    ReadMailHistory(ReadMailHistory),
+    /// Clears the mail history of this engine, except the messages that a
+    /// recipient has not acknowledged. Answers [`Done`].
+    #[serde(rename = "mail.clear")]
+    ClearMailHistory(ClearMailHistory),
     /// Attaches the connection to a session: the screen comes, then the
     /// output. Answers its [`SessionInfo`].
     #[serde(rename = "session.attach")]
@@ -200,6 +208,7 @@ pub enum Response {
     Agents(Vec<AgentProgram>),
     AgentUsage(AgentUsage),
     Mail(MailSnapshot),
+    MailHistory(MailHistory),
     Text(FileText),
     Version(FileVersion),
     Range(FileRange),
@@ -531,6 +540,141 @@ pub struct MailSnapshot {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct MailChanged {}
+
+/// An agent ledger or a room log of the mail history.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct MailHistoryTarget {
+    pub kind: MailHistoryKind,
+    /// The public ID of an agent, or the ID of a room.
+    pub id: String,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum MailHistoryKind {
+    Agent,
+    Room,
+}
+
+/// Reads the index of the mail history, or one page of a ledger or a room
+/// log, newest first.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct ReadMailHistory {
+    /// Without a target, the answer is the index: each ledger and room log,
+    /// without bodies.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub target: Option<MailHistoryTarget>,
+    /// The `nextCursor` of the previous page.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cursor: Option<String>,
+    /// The number of records, 50 by default.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(range(min = 1, max = 100))]
+    pub limit: Option<u32>,
+}
+
+/// Clears one ledger or room log, or without a target the whole history.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct ClearMailHistory {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub target: Option<MailHistoryTarget>,
+}
+
+/// The index of the mail history, or one page of records.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct MailHistory {
+    pub agents: Vec<MailHistoryAgent>,
+    pub rooms: Vec<MailHistoryRoom>,
+    pub records: Vec<MailRecord>,
+    pub next_cursor: Option<String>,
+}
+
+/// The ledger of one public agent ID.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct MailHistoryAgent {
+    pub id: String,
+    pub agent: Option<MailAgent>,
+    pub workspace: String,
+    pub updated_ms: u64,
+    /// A limit or the end of the day dropped an unacknowledged letter.
+    pub lost: bool,
+    pub messages: u32,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct MailHistoryRoom {
+    pub id: String,
+    pub updated_ms: u64,
+    pub records: u32,
+}
+
+/// A sender, a recipient or the agent of a room change, as the engine saw
+/// it at that time.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct MailParty {
+    pub id: String,
+    pub agent: Option<MailAgent>,
+    pub workspace: String,
+    pub machine: Option<String>,
+}
+
+/// The result of a delivery: `pending` has no receipt yet, `absent` is a
+/// room member that left the roster before the send, and `failed` is a peer
+/// engine that the engine could not reach.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum MailDeliveryState {
+    Pending,
+    Accepted,
+    Duplicate,
+    Full,
+    Gone,
+    Absent,
+    Failed,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct MailDelivery {
+    pub party: MailParty,
+    /// The message of this recipient in a room send.
+    pub message: Option<String>,
+    pub delivery: MailDeliveryState,
+    pub acked_ms: Option<u64>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum MailRecordKind {
+    Message,
+    Join,
+    Leave,
+    Describe,
+}
+
+/// A message, or in a room log also a join, a leave or a new description.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct MailRecord {
+    pub kind: MailRecordKind,
+    pub id: String,
+    pub time_ms: u64,
+    /// The sender of a message, or the agent of a room change.
+    pub from: MailParty,
+    /// Each recipient of a message. A room change has none.
+    pub to: Vec<MailDelivery>,
+    pub room: Option<String>,
+    pub broadcast: bool,
+    pub reply_to: Option<String>,
+    pub body: Option<String>,
+    pub description: Option<String>,
+}
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct AgentProgram {
@@ -1257,6 +1401,9 @@ pub fn schema() -> schemars::Schema {
         agent_usage: AgentUsage,
         read_mail: ReadMail,
         mail_snapshot: MailSnapshot,
+        read_mail_history: ReadMailHistory,
+        clear_mail_history: ClearMailHistory,
+        mail_history: MailHistory,
         agent_program: AgentProgram,
         terminal_profile: TerminalProfile,
         session_ref: SessionRef,
@@ -1414,6 +1561,40 @@ mod tests {
             shutdown.request,
             Request::Shutdown(Shutdown { force: Some(true) })
         ));
+    }
+
+    /// A history request names its ledger or room log with a kind and an ID.
+    /// Without a target, it reads the index or clears the whole history.
+    #[test]
+    fn mail_history_requests_name_a_ledger_or_a_room() {
+        let read: ClientMessage = serde_json::from_value(json!({
+            "id": 1, "method": "mail.history",
+            "params": {"target": {"kind": "room", "id": "test-team"}, "cursor": "c", "limit": 10}
+        }))
+        .unwrap();
+        let Request::ReadMailHistory(read) = read.request else {
+            panic!()
+        };
+        assert_eq!(
+            read.target,
+            Some(MailHistoryTarget {
+                kind: MailHistoryKind::Room,
+                id: "test-team".into(),
+            })
+        );
+        assert_eq!((read.cursor.as_deref(), read.limit), (Some("c"), Some(10)));
+        let clear: ClientMessage =
+            serde_json::from_value(json!({"id": 2, "method": "mail.clear", "params": {}})).unwrap();
+        assert!(matches!(
+            clear.request,
+            Request::ClearMailHistory(ClearMailHistory { target: None })
+        ));
+        let agent = MailHistoryTarget {
+            kind: MailHistoryKind::Agent,
+            id: "a1".into(),
+        };
+        let agent = serde_json::to_value(agent).unwrap();
+        assert_eq!(agent, json!({"kind": "agent", "id": "a1"}));
     }
 
     /// The committed schema MUST match the types; the TypeScript client is

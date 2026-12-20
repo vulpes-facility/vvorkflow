@@ -159,7 +159,6 @@ impl Store {
     }
 
     /// Reads a shard as it is now, without its expired part.
-    #[cfg(test)]
     pub(super) fn get<T: Shard>(&self, kind: Kind, id: &str, now: u64) -> io::Result<T> {
         let _lock = self.lock(true)?;
         let mut value: T = self.read(&self.path(kind, id))?.unwrap_or_default();
@@ -231,22 +230,41 @@ impl Store {
         Ok(())
     }
 
-    /// Expires each shard once when the engine starts to use the history.
-    pub(super) fn sweep(&self, now: u64) -> io::Result<()> {
+    /// Reads each readable shard of a kind as it is now.
+    pub(super) fn all<T: Shard>(&self, kind: Kind, now: u64) -> io::Result<Vec<T>> {
+        let _lock = self.lock(true)?;
+        let mut values = Vec::new();
+        for (_, path, _, _) in self.shards()?.into_iter().filter(|s| s.0 == kind) {
+            if let Ok(Some(mut value)) = self.read::<T>(&path) {
+                value.prune(now);
+                values.push(value);
+            }
+        }
+        Ok(values)
+    }
+
+    /// Changes each shard of a kind under the lock. A shard that cannot be
+    /// read goes away.
+    pub(super) fn each<T: Shard>(
+        &self,
+        kind: Kind,
+        now: u64,
+        mut change: impl FnMut(&mut T),
+    ) -> io::Result<()> {
         let _lock = self.lock(false)?;
-        for (kind, path, _, _) in self.shards()? {
-            match kind {
-                Kind::Agent => self.expire::<Ledger>(&path, now),
-                Kind::Room => self.expire::<RoomLog>(&path, now),
-            }?;
+        for (_, path, _, _) in self.shards()?.into_iter().filter(|s| s.0 == kind) {
+            let mut value: T = self.read(&path).ok().flatten().unwrap_or_default();
+            value.prune(now);
+            change(&mut value);
+            self.write(&path, &value)?;
         }
         Ok(())
     }
 
-    fn expire<T: Shard>(&self, path: &Path, now: u64) -> io::Result<()> {
-        let mut value: T = self.read(path).ok().flatten().unwrap_or_default();
-        value.prune(now);
-        self.write(path, &value)
+    /// Expires each shard once when the engine starts to use the history.
+    pub(super) fn sweep(&self, now: u64) -> io::Result<()> {
+        self.each(Kind::Agent, now, |_: &mut Ledger| ())?;
+        self.each(Kind::Room, now, |_: &mut RoomLog| ())
     }
 }
 

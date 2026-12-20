@@ -101,6 +101,28 @@ export const protocol = z.object({
     .describe(
       'A path with a git status, relative to its worktree, with `/` between the\nnames. A folder that git reports as a whole, such as an ignored or an\nuntracked folder, ends with `/`.',
     ),
+  clear_mail_history: z
+    .object({
+      target: z
+        .union([
+          z
+            .object({
+              id: z
+                .string()
+                .describe('The public ID of an agent, or the ID of a room.'),
+              kind: z.enum(['agent', 'room']),
+            })
+            .describe('An agent ledger or a room log of the mail history.'),
+          z
+            .null()
+            .describe('An agent ledger or a room log of the mail history.'),
+        ])
+        .describe('An agent ledger or a room log of the mail history.')
+        .optional(),
+    })
+    .describe(
+      'Clears one ledger or room log, or without a target the whole history.',
+    ),
   create_directory: z
     .object({
       path: z
@@ -568,6 +590,128 @@ export const protocol = z.object({
         .optional(),
     })
     .describe('Lists the terminal sessions.'),
+  mail_history: z
+    .object({
+      agents: z.array(
+        z
+          .object({
+            agent: z
+              .union([
+                z.literal('claude'),
+                z.literal('codex'),
+                z.literal('agy'),
+                z.literal(null),
+              ])
+              .optional(),
+            id: z.string(),
+            lost: z
+              .boolean()
+              .describe(
+                'A limit or the end of the day dropped an unacknowledged letter.',
+              ),
+            messages: z.number().int().gte(0),
+            updatedMs: z.number().int().gte(0),
+            workspace: z.string(),
+          })
+          .describe('The ledger of one public agent ID.'),
+      ),
+      nextCursor: z.union([z.string(), z.null()]).optional(),
+      records: z.array(
+        z
+          .object({
+            body: z.union([z.string(), z.null()]).optional(),
+            broadcast: z.boolean(),
+            description: z.union([z.string(), z.null()]).optional(),
+            from: z
+              .object({
+                agent: z
+                  .union([
+                    z.literal('claude'),
+                    z.literal('codex'),
+                    z.literal('agy'),
+                    z.literal(null),
+                  ])
+                  .optional(),
+                id: z.string(),
+                machine: z.union([z.string(), z.null()]).optional(),
+                workspace: z.string(),
+              })
+              .describe(
+                'The sender of a message, or the agent of a room change.',
+              ),
+            id: z.string(),
+            kind: z.enum(['message', 'join', 'leave', 'describe']),
+            replyTo: z.union([z.string(), z.null()]).optional(),
+            room: z.union([z.string(), z.null()]).optional(),
+            timeMs: z.number().int().gte(0),
+            to: z
+              .array(
+                z.object({
+                  ackedMs: z
+                    .union([z.number().int().gte(0), z.null()])
+                    .optional(),
+                  delivery: z
+                    .enum([
+                      'pending',
+                      'accepted',
+                      'duplicate',
+                      'full',
+                      'gone',
+                      'absent',
+                      'failed',
+                    ])
+                    .describe(
+                      'The result of a delivery: `pending` has no receipt yet, `absent` is a\nroom member that left the roster before the send, and `failed` is a peer\nengine that the engine could not reach.',
+                    ),
+                  message: z
+                    .union([
+                      z
+                        .string()
+                        .describe(
+                          'The message of this recipient in a room send.',
+                        ),
+                      z
+                        .null()
+                        .describe(
+                          'The message of this recipient in a room send.',
+                        ),
+                    ])
+                    .describe('The message of this recipient in a room send.')
+                    .optional(),
+                  party: z
+                    .object({
+                      agent: z
+                        .union([
+                          z.literal('claude'),
+                          z.literal('codex'),
+                          z.literal('agy'),
+                          z.literal(null),
+                        ])
+                        .optional(),
+                      id: z.string(),
+                      machine: z.union([z.string(), z.null()]).optional(),
+                      workspace: z.string(),
+                    })
+                    .describe(
+                      'A sender, a recipient or the agent of a room change, as the engine saw\nit at that time.',
+                    ),
+                }),
+              )
+              .describe('Each recipient of a message. A room change has none.'),
+          })
+          .describe(
+            'A message, or in a room log also a join, a leave or a new description.',
+          ),
+      ),
+      rooms: z.array(
+        z.object({
+          id: z.string(),
+          records: z.number().int().gte(0),
+          updatedMs: z.number().int().gte(0),
+        }),
+      ),
+    })
+    .describe('The index of the mail history, or one page of records.'),
   mail_snapshot: z.object({
     machine: z.union([z.string(), z.null()]).optional(),
     messages: z.array(
@@ -725,6 +869,53 @@ export const protocol = z.object({
     })
     .describe('Reads a text file of a worktree.'),
   read_mail: z.object({ workspace: z.string() }),
+  read_mail_history: z
+    .object({
+      cursor: z
+        .union([
+          z.string().describe('The `nextCursor` of the previous page.'),
+          z.null().describe('The `nextCursor` of the previous page.'),
+        ])
+        .describe('The `nextCursor` of the previous page.')
+        .optional(),
+      limit: z
+        .union([
+          z
+            .number()
+            .int()
+            .gte(1)
+            .lte(100)
+            .describe('The number of records, 50 by default.'),
+          z.null().describe('The number of records, 50 by default.'),
+        ])
+        .describe('The number of records, 50 by default.')
+        .optional(),
+      target: z
+        .union([
+          z
+            .object({
+              id: z
+                .string()
+                .describe('The public ID of an agent, or the ID of a room.'),
+              kind: z.enum(['agent', 'room']),
+            })
+            .describe(
+              'Without a target, the answer is the index: each ledger and room log,\nwithout bodies.',
+            ),
+          z
+            .null()
+            .describe(
+              'Without a target, the answer is the index: each ledger and room log,\nwithout bodies.',
+            ),
+        ])
+        .describe(
+          'Without a target, the answer is the index: each ledger and room log,\nwithout bodies.',
+        )
+        .optional(),
+    })
+    .describe(
+      'Reads the index of the mail history, or one page of a ledger or a room\nlog, newest first.',
+    ),
   read_range: z
     .object({
       length: z
@@ -1246,6 +1437,101 @@ export const protocol = z.object({
           })
           .describe(
             'Read the activity of one workspace without consuming agent mail.',
+          ),
+        z
+          .object({
+            method: z.literal('mail.history'),
+            params: z
+              .object({
+                cursor: z
+                  .union([
+                    z
+                      .string()
+                      .describe('The `nextCursor` of the previous page.'),
+                    z.null().describe('The `nextCursor` of the previous page.'),
+                  ])
+                  .describe('The `nextCursor` of the previous page.')
+                  .optional(),
+                limit: z
+                  .union([
+                    z
+                      .number()
+                      .int()
+                      .gte(1)
+                      .lte(100)
+                      .describe('The number of records, 50 by default.'),
+                    z.null().describe('The number of records, 50 by default.'),
+                  ])
+                  .describe('The number of records, 50 by default.')
+                  .optional(),
+                target: z
+                  .union([
+                    z
+                      .object({
+                        id: z
+                          .string()
+                          .describe(
+                            'The public ID of an agent, or the ID of a room.',
+                          ),
+                        kind: z.enum(['agent', 'room']),
+                      })
+                      .describe(
+                        'Without a target, the answer is the index: each ledger and room log,\nwithout bodies.',
+                      ),
+                    z
+                      .null()
+                      .describe(
+                        'Without a target, the answer is the index: each ledger and room log,\nwithout bodies.',
+                      ),
+                  ])
+                  .describe(
+                    'Without a target, the answer is the index: each ledger and room log,\nwithout bodies.',
+                  )
+                  .optional(),
+              })
+              .describe(
+                'Reads the index of the mail history, or one page of a ledger or a room\nlog, newest first.',
+              ),
+          })
+          .describe(
+            'Read the mail history of this engine for the person who audits it.\nAnswers a [`MailHistory`].',
+          ),
+        z
+          .object({
+            method: z.literal('mail.clear'),
+            params: z
+              .object({
+                target: z
+                  .union([
+                    z
+                      .object({
+                        id: z
+                          .string()
+                          .describe(
+                            'The public ID of an agent, or the ID of a room.',
+                          ),
+                        kind: z.enum(['agent', 'room']),
+                      })
+                      .describe(
+                        'An agent ledger or a room log of the mail history.',
+                      ),
+                    z
+                      .null()
+                      .describe(
+                        'An agent ledger or a room log of the mail history.',
+                      ),
+                  ])
+                  .describe(
+                    'An agent ledger or a room log of the mail history.',
+                  )
+                  .optional(),
+              })
+              .describe(
+                'Clears one ledger or room log, or without a target the whole history.',
+              ),
+          })
+          .describe(
+            'Clears the mail history of this engine, except the messages that a\nrecipient has not acknowledged. Answers [`Done`].',
           ),
         z
           .object({

@@ -872,6 +872,7 @@ impl<'a> Link<'a> {
         self.mail
             .history
             .acknowledge(id, recipient, &[sender], None);
+        self.mail.activity.changed();
     }
 
     fn finish(&self, out: Outgoing, result: Delivery) {

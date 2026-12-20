@@ -6,6 +6,7 @@
 //! address. Its unacknowledged letters are the pending inbox after a restart.
 //! A room log keeps the messages, joins, leaves and description changes of a
 //! room for the person who audits the mail, never for an agent.
+mod audit;
 mod store;
 #[cfg(test)]
 mod tests;
@@ -21,6 +22,7 @@ const ROOM_RECORDS: usize = 512;
 const ROOM_BYTES: usize = 1024 * 1024;
 const ROOMS: usize = 64;
 const TOTAL_BYTES: u64 = 32 * 1024 * 1024;
+const UNAVAILABLE: &str = "The mail history is not available on this engine.";
 
 /// The time in milliseconds since the Unix epoch. Tests give their own.
 pub(super) type Clock = Arc<dyn Fn() -> u64 + Send + Sync>;
@@ -163,6 +165,14 @@ impl Entry {
         }
     }
 
+    /// A recipient has not acknowledged it yet, or its receipt is pending.
+    /// A clear keeps it.
+    fn unacknowledged(&self) -> bool {
+        self.to.iter().any(|r| {
+            r.delivery == Delivery::Pending || r.delivery.accepted() && r.acked_ms.is_none()
+        })
+    }
+
     fn has(&self, message: Uuid) -> bool {
         self.id == message || self.to.iter().any(|r| r.message == Some(message))
     }
@@ -279,14 +289,20 @@ impl Shard for Ledger {
 pub(super) enum Record {
     Message(Entry),
     Join {
+        #[serde(default)]
+        id: Uuid,
         time_ms: u64,
         agent: Party,
     },
     Leave {
+        #[serde(default)]
+        id: Uuid,
         time_ms: u64,
         agent: Party,
     },
     Describe {
+        #[serde(default)]
+        id: Uuid,
         time_ms: u64,
         agent: Party,
         description: String,
@@ -294,6 +310,13 @@ pub(super) enum Record {
 }
 
 impl Record {
+    fn id(&self) -> Uuid {
+        match self {
+            Self::Message(entry) => entry.id,
+            Self::Join { id, .. } | Self::Leave { id, .. } | Self::Describe { id, .. } => *id,
+        }
+    }
+
     fn time_ms(&self) -> u64 {
         match self {
             Self::Message(entry) => entry.time_ms,
@@ -306,6 +329,9 @@ impl Record {
 
 #[derive(Default, Serialize, Deserialize)]
 pub(super) struct RoomLog {
+    /// The room, for the index: the file name does not show it.
+    #[serde(default)]
+    pub(super) room: String,
     #[serde(default)]
     pub(super) records: VecDeque<Record>,
 }
@@ -443,7 +469,11 @@ impl History {
     fn room<R>(&self, room: &str, change: impl FnOnce(&mut RoomLog) -> R) -> Option<R> {
         let store = self.store()?;
         store
-            .update(Kind::Room, room, self.now(), change)
+            .update(Kind::Room, room, self.now(), |log: &mut RoomLog| {
+                log.room.clear();
+                log.room.push_str(room);
+                change(log)
+            })
             .map_err(report)
             .ok()
     }
@@ -586,5 +616,7 @@ impl Mail {
         }
         self.history
             .acknowledge(letter.id, address, &ledgers, letter.room.as_deref());
+        // The audit of the owner shows the acknowledgment.
+        self.activity.changed();
     }
 }

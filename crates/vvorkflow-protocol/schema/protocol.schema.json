@@ -218,6 +218,36 @@
         "status"
       ]
     },
+    "clear_mail_history": {
+      "description": "Clears one ledger or room log, or without a target the whole history.",
+      "type": "object",
+      "properties": {
+        "target": {
+          "description": "An agent ledger or a room log of the mail history.",
+          "type": [
+            "object",
+            "null"
+          ],
+          "properties": {
+            "id": {
+              "description": "The public ID of an agent, or the ID of a room.",
+              "type": "string"
+            },
+            "kind": {
+              "type": "string",
+              "enum": [
+                "agent",
+                "room"
+              ]
+            }
+          },
+          "required": [
+            "kind",
+            "id"
+          ]
+        }
+      }
+    },
     "create_directory": {
       "description": "Makes a folder in a worktree.",
       "type": "object",
@@ -959,6 +989,267 @@
         }
       }
     },
+    "mail_history": {
+      "description": "The index of the mail history, or one page of records.",
+      "type": "object",
+      "properties": {
+        "agents": {
+          "type": "array",
+          "items": {
+            "description": "The ledger of one public agent ID.",
+            "type": "object",
+            "properties": {
+              "agent": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "enum": [
+                  "claude",
+                  "codex",
+                  "agy",
+                  null
+                ]
+              },
+              "id": {
+                "type": "string"
+              },
+              "lost": {
+                "description": "A limit or the end of the day dropped an unacknowledged letter.",
+                "type": "boolean"
+              },
+              "messages": {
+                "type": "integer",
+                "format": "uint32",
+                "minimum": 0
+              },
+              "updatedMs": {
+                "type": "integer",
+                "format": "uint64",
+                "minimum": 0
+              },
+              "workspace": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "workspace",
+              "updatedMs",
+              "lost",
+              "messages"
+            ]
+          }
+        },
+        "nextCursor": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "records": {
+          "type": "array",
+          "items": {
+            "description": "A message, or in a room log also a join, a leave or a new description.",
+            "type": "object",
+            "properties": {
+              "body": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "broadcast": {
+                "type": "boolean"
+              },
+              "description": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "from": {
+                "description": "The sender of a message, or the agent of a room change.",
+                "type": "object",
+                "properties": {
+                  "agent": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "enum": [
+                      "claude",
+                      "codex",
+                      "agy",
+                      null
+                    ]
+                  },
+                  "id": {
+                    "type": "string"
+                  },
+                  "machine": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "workspace": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "id",
+                  "workspace"
+                ]
+              },
+              "id": {
+                "type": "string"
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "message",
+                  "join",
+                  "leave",
+                  "describe"
+                ]
+              },
+              "replyTo": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "room": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "timeMs": {
+                "type": "integer",
+                "format": "uint64",
+                "minimum": 0
+              },
+              "to": {
+                "description": "Each recipient of a message. A room change has none.",
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "ackedMs": {
+                      "type": [
+                        "integer",
+                        "null"
+                      ],
+                      "format": "uint64",
+                      "minimum": 0
+                    },
+                    "delivery": {
+                      "description": "The result of a delivery: `pending` has no receipt yet, `absent` is a\nroom member that left the roster before the send, and `failed` is a peer\nengine that the engine could not reach.",
+                      "type": "string",
+                      "enum": [
+                        "pending",
+                        "accepted",
+                        "duplicate",
+                        "full",
+                        "gone",
+                        "absent",
+                        "failed"
+                      ]
+                    },
+                    "message": {
+                      "description": "The message of this recipient in a room send.",
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "party": {
+                      "description": "A sender, a recipient or the agent of a room change, as the engine saw\nit at that time.",
+                      "type": "object",
+                      "properties": {
+                        "agent": {
+                          "type": [
+                            "string",
+                            "null"
+                          ],
+                          "enum": [
+                            "claude",
+                            "codex",
+                            "agy",
+                            null
+                          ]
+                        },
+                        "id": {
+                          "type": "string"
+                        },
+                        "machine": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "workspace": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "id",
+                        "workspace"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "party",
+                    "delivery"
+                  ]
+                }
+              }
+            },
+            "required": [
+              "kind",
+              "id",
+              "timeMs",
+              "from",
+              "to",
+              "broadcast"
+            ]
+          }
+        },
+        "rooms": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "records": {
+                "type": "integer",
+                "format": "uint32",
+                "minimum": 0
+              },
+              "updatedMs": {
+                "type": "integer",
+                "format": "uint64",
+                "minimum": 0
+              }
+            },
+            "required": [
+              "id",
+              "updatedMs",
+              "records"
+            ]
+          }
+        }
+      },
+      "required": [
+        "agents",
+        "rooms",
+        "records"
+      ]
+    },
     "mail_snapshot": {
       "type": "object",
       "properties": {
@@ -1339,6 +1630,53 @@
       "required": [
         "workspace"
       ]
+    },
+    "read_mail_history": {
+      "description": "Reads the index of the mail history, or one page of a ledger or a room\nlog, newest first.",
+      "type": "object",
+      "properties": {
+        "cursor": {
+          "description": "The `nextCursor` of the previous page.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "limit": {
+          "description": "The number of records, 50 by default.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint32",
+          "maximum": 100,
+          "minimum": 1
+        },
+        "target": {
+          "description": "Without a target, the answer is the index: each ledger and room log,\nwithout bodies.",
+          "type": [
+            "object",
+            "null"
+          ],
+          "properties": {
+            "id": {
+              "description": "The public ID of an agent, or the ID of a room.",
+              "type": "string"
+            },
+            "kind": {
+              "type": "string",
+              "enum": [
+                "agent",
+                "room"
+              ]
+            }
+          },
+          "required": [
+            "kind",
+            "id"
+          ]
+        }
+      }
     },
     "read_range": {
       "description": "Reads a part of a regular file of a worktree, of each size, for a viewer\nof images, videos, and sounds.",
@@ -2224,6 +2562,111 @@
               "required": [
                 "workspace"
               ]
+            }
+          },
+          "required": [
+            "method",
+            "params"
+          ]
+        },
+        {
+          "description": "Read the mail history of this engine for the person who audits it.\nAnswers a [`MailHistory`].",
+          "type": "object",
+          "properties": {
+            "method": {
+              "type": "string",
+              "const": "mail.history"
+            },
+            "params": {
+              "description": "Reads the index of the mail history, or one page of a ledger or a room\nlog, newest first.",
+              "type": "object",
+              "properties": {
+                "cursor": {
+                  "description": "The `nextCursor` of the previous page.",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "limit": {
+                  "description": "The number of records, 50 by default.",
+                  "type": [
+                    "integer",
+                    "null"
+                  ],
+                  "format": "uint32",
+                  "maximum": 100,
+                  "minimum": 1
+                },
+                "target": {
+                  "description": "Without a target, the answer is the index: each ledger and room log,\nwithout bodies.",
+                  "type": [
+                    "object",
+                    "null"
+                  ],
+                  "properties": {
+                    "id": {
+                      "description": "The public ID of an agent, or the ID of a room.",
+                      "type": "string"
+                    },
+                    "kind": {
+                      "type": "string",
+                      "enum": [
+                        "agent",
+                        "room"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "kind",
+                    "id"
+                  ]
+                }
+              }
+            }
+          },
+          "required": [
+            "method",
+            "params"
+          ]
+        },
+        {
+          "description": "Clears the mail history of this engine, except the messages that a\nrecipient has not acknowledged. Answers [`Done`].",
+          "type": "object",
+          "properties": {
+            "method": {
+              "type": "string",
+              "const": "mail.clear"
+            },
+            "params": {
+              "description": "Clears one ledger or room log, or without a target the whole history.",
+              "type": "object",
+              "properties": {
+                "target": {
+                  "description": "An agent ledger or a room log of the mail history.",
+                  "type": [
+                    "object",
+                    "null"
+                  ],
+                  "properties": {
+                    "id": {
+                      "description": "The public ID of an agent, or the ID of a room.",
+                      "type": "string"
+                    },
+                    "kind": {
+                      "type": "string",
+                      "enum": [
+                        "agent",
+                        "room"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "kind",
+                    "id"
+                  ]
+                }
+              }
             }
           },
           "required": [
@@ -3699,6 +4142,9 @@
     "agent_usage",
     "read_mail",
     "mail_snapshot",
+    "read_mail_history",
+    "clear_mail_history",
+    "mail_history",
     "agent_program",
     "terminal_profile",
     "session_ref",
@@ -3731,5 +4177,5 @@
     "save_workspace_state",
     "engine_error"
   ],
-  "x-protocol-version": 12
+  "x-protocol-version": 13
 }

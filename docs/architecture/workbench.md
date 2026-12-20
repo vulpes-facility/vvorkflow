@@ -269,10 +269,23 @@ Closing the terminal or selecting **Refresh** also updates the inventory.
    The engine keeps at most 256 recent deliveries in memory across all workspaces.\
    This history survives acknowledgment and run exit, and ends with the engine.\
    It MUST NOT be part of workspace backups.
-4. A read arms one `mail.changed` event on the app connection.\
-   A registration, membership, description or peer roster change or a delivery invalidates the snapshot.\
+4. A read of `mail.read` or `mail.history` arms one `mail.changed` event on the app connection.\
+   A registration, membership, description or peer roster change, a delivery, an acknowledgment or a clear invalidates the snapshot.\
    The event contains no mail data.\
    The open view reads the next snapshot after a change or reconnection without polling.
+5. `mail.history` reads the [mail history](mail.md#history) of the engine for its owner.\
+   Without a target, it answers the index: each agent ledger and each room log, with no message body.\
+   With a target, an agent or a room, it answers one page of records, newest first, and the `nextCursor` of the next page.\
+   A page has 1–100 records, 50 by default. An expired or unknown cursor returns an error.\
+   A record of a message has the sender, each recipient with its delivery and its acknowledgment, the room, the reply reference and the body.\
+   A room log also has the joins, the leaves and the description changes.\
+   Each engine answers only for its own history. The app reads each connected engine on its own connection.
+6. `mail.clear` clears one agent ledger or room log, or without a target the whole history.\
+   It keeps each message that a recipient has not acknowledged or whose receipt is pending.\
+   It also keeps the rooms and the loss notice of each ledger, because the next registration of the agent needs them.\
+   A clear leaves no record.
+7. `mail.read`, `mail.history` and `mail.clear` require the `admin` grant.\
+   Neither the agent CLI nor the engine-to-engine mail protocol provides them.
 
 ## Settings
 

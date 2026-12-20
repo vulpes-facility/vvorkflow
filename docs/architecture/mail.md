@@ -240,7 +240,8 @@ The history survives a restart, a handover, an update and a reboot within a day.
    A room send is one entry, with a delivery for each recipient, on each engine that it crosses.\
    It also keeps the joins, leaves and description changes of the local runs.\
    The room log is for the person who audits the mail. An agent MUST NOT read it.
-3. An agent MUST NOT change or delete the history.
+3. An agent MUST NOT change or delete the history.\
+   Only the owner reads the whole history and clears it, in the app, with `mail.history` and `mail.clear` ([Pager view](workbench.md#pager-view)).
 4. The history is in encrypted shards in the `history` folder of the profile: one shard for each ledger and one for each room.\
    Each shard uses ChaCha20-Poly1305 with a random nonce, and its file name as associated data, so that a shard cannot take the place of another.\
    A file name is an HMAC of the address or the room, so it does not show them.\
