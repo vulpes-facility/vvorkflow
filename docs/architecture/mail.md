@@ -253,10 +253,12 @@ The history survives a restart, a handover, an update and a reboot within a day.
    The key follows the rule of the device identity: Windows Credential Manager, and on macOS and Linux the private file `history/history.key` in a folder with mode 0700.\
    Thus a headless engine has the key too. An isolated endpoint keeps its key in its own folder.\
    The engine MUST NOT write a message body, a room name or an address to disk outside the encrypted shards.
-5. Each change takes the exclusive lock of `history/history.lock`, reads the shard, changes it and writes it again.\
-   Thus each engine of the profile can change the history, also during a handover.
+5. Each change takes the exclusive lock of `history/history.lock`, reads the shard and changes it.\
+   Thus each engine of the profile can change the history, also during a handover.\
+   The engine writes the shard again only when its content changed, and only then does it send `mail.changed` ([Pager view](workbench.md#pager-view), rule 4).
 6. Each read and each change drops the part of a shard that is older than a day, with no timer.\
    An engine does this for each shard when it starts to use the history.\
+   It writes only the shards that lost a part.\
    The rooms of a ledger end a day after its last change.
 7. The [limits](limits.md#memory-limits) drop the oldest messages first and unacknowledged letters last.\
    When the profile reaches a limit, the engine drops whole shards, the room logs before the agent ledgers.\

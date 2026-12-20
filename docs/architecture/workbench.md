@@ -270,7 +270,8 @@ Closing the terminal or selecting **Refresh** also updates the inventory.
    This history survives acknowledgment and run exit, and ends with the engine.\
    It MUST NOT be part of workspace backups.
 4. A read of `mail.read` or `mail.history` arms one `mail.changed` event on the app connection.\
-   A registration, membership, description or peer roster change invalidates the snapshot, and so does each write of the history: a delivery, a failed delivery, an acknowledgment, a room record or a clear.\
+   A registration, membership, description or peer roster change invalidates the snapshot, and so does each change of a history shard: a delivery, a failed delivery, an acknowledgment, a room record, a clear or an expiry.\
+   A read that changes no shard sends no event, so a read after the event does not start a loop.\
    The event contains no mail data.\
    The open view reads the next snapshot after a change or reconnection without polling.
 5. `mail.history` reads the [mail history](mail.md#history) of the engine for its owner.\
