@@ -31,6 +31,7 @@ import {
   lineNumbers,
   rectangularSelection,
   ViewPlugin,
+  type Command,
   type DecorationSet,
   type KeyBinding,
   type ViewUpdate,
@@ -257,28 +258,69 @@ export interface KitOptions {
   initialHistory?: Extension
 }
 
-/** Whether the last keydown of each editor came with AltGr. */
+/**
+ * Whether the key that each editor handles came with AltGr: the last keydown
+ * in its content or in one of its panels, such as the search.
+ */
 const altGraph = new WeakMap<EditorView, boolean>()
 
 /**
- * A binding of a command of the table of the keys. AltGr makes text, never a
- * shortcut, as in the workbench: on Windows AltGr comes as Ctrl+Alt.
+ * Records the AltGr state of each keydown of the editor before a keymap runs:
+ * in the capture phase on the root of the editor, so that it also sees a key
+ * in a panel, which runs the keymaps with `runScopeHandlers`.
  */
+const altGraphRecord = ViewPlugin.define((view) => {
+  const record = (event: KeyboardEvent) => altGraph.set(view, isAltGraph(event))
+  view.dom.addEventListener('keydown', record, true)
+  return {
+    destroy: () => view.dom.removeEventListener('keydown', record, true),
+  }
+})
+
+/**
+ * A binding that runs only for a key without AltGr. AltGr makes text, never a
+ * shortcut, as in the workbench: on Windows AltGr comes as Ctrl+Alt, and on
+ * macOS and Linux CodeMirror reads a Ctrl+Alt letter by its key code, so that
+ * AltGr+G of a German layout would run Mod-Alt-g. The `preventDefault` of the
+ * binding moves into its commands, so that it applies only to a key without
+ * AltGr, and the character of a key with AltGr reaches the text.
+ */
+function textOnAltGraph({
+  run,
+  shift,
+  any,
+  preventDefault,
+  ...binding
+}: KeyBinding): KeyBinding {
+  const guard =
+    (command: Command = () => false): Command =>
+    (view) =>
+      !altGraph.get(view) && (command(view) || preventDefault === true)
+  return {
+    ...binding,
+    run: guard(run),
+    shift: shift && guard(shift),
+    any: any && ((view, event) => guard(() => any(view, event))(view)),
+  }
+}
+
+/** A keymap of the editor. Each binding follows {@link textOnAltGraph}. */
+const editorKeymap = (bindings: readonly KeyBinding[]) =>
+  keymap.of(bindings.map(textOnAltGraph))
+
+/** A binding of a command of the table of the keys. */
 function tableBinding(
   id: string,
   platform: Platform,
-  run: (view: EditorView) => boolean,
+  run: Command,
 ): KeyBinding {
-  return {
-    key: editorKey(id, platform),
-    preventDefault: true,
-    run: (view) => !altGraph.get(view) && run(view),
-  }
+  return { key: editorKey(id, platform), preventDefault: true, run }
 }
 
 /**
  * The key bindings of the platform of the app: the commands of the editor in
- * the table of the keys, and the keymaps of CodeMirror.
+ * the table of the keys, and the keymaps of CodeMirror. A key with AltGr runs
+ * none of them.
  */
 function keysExtension(
   platform: Platform,
@@ -286,20 +328,16 @@ function keysExtension(
   options: KitOptions,
 ): Extension {
   return [
-    EditorView.domEventObservers({
-      keydown: (event, view) => {
-        altGraph.set(view, isAltGraph(event))
-      },
-    }),
+    altGraphRecord,
     Prec.highest(
-      keymap.of([
+      editorKeymap([
         tableBinding('save', platform, (view) => hooks.save(view)),
         ...(options.diff
           ? [tableBinding('expand-unchanged', platform, expandUnchanged)]
           : []),
       ]),
     ),
-    keymap.of(
+    editorKeymap(
       platformKeymap(
         [...defaultKeymap, ...historyKeymap, ...searchKeymap, indentWithTab],
         platform,

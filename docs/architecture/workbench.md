@@ -37,7 +37,8 @@ The menus, the palette, the tooltips, the editor, and Hotkeys read their keys fr
 
 A control MUST keep the input it owns.
 A key that an input method or another control handled MUST NOT trigger an application command.
-AltGr makes text, never a shortcut, in the workbench and in the editor: on Windows, AltGr comes as Ctrl+Alt.
+AltGr makes text, never a shortcut, in the workbench and in the editor, also for each key binding of CodeMirror and of its search panel.
+On Windows, AltGr comes as Ctrl+Alt, and on macOS and Linux, CodeMirror reads a Ctrl+Alt letter by its key code.
 Holding a key MAY repeat navigation or text input.
 It MUST NOT repeat a command that closes a tab or accepts a dialog.
 An editor, a terminal and the Explorer each have commands local to their focus and selection.
@@ -67,14 +68,14 @@ The engine MUST check the worktree boundary and the expected file revision indep
 1. The window has a menu bar with the commands of the window: on macOS, the menu bar of the system; on Windows and Linux, a menu bar at the start of the title bar, as the custom title bar of VS Code has.
 2. The menus and their items:
 
-   | Menu      | Items                                                                                                                                                                                                                                                                                                         |
-   | --------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-   | vvorkflow | macOS only: About vvorkflow, Settings… (`mod+,`), Check for updates…, Services, Hide vvorkflow, Hide others, Show all, Quit vvorkflow                                                                                                                                                                         |
+   | Menu      | Items                                                                                                                                                                                                                                                                                                                                     |
+   | --------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+   | vvorkflow | macOS only: About vvorkflow, Settings… (`mod+,`), Check for updates…, Services, Hide vvorkflow, Hide others, Show all, Quit vvorkflow                                                                                                                                                                                                     |
    | File      | New window (`mod+Shift+N`), New project… (`mod+N`), Open folder… (`mod+O`), Open workspace…, Add project to workspace…, New terminal (`mod+Shift+T`), New browser tab, Open in external terminal, Save (`mod+S`), Close tab (`mod+W`), and Close window (`Cmd+Shift+W`) on macOS; on Windows and Linux, also Settings… (`mod+,`) and Exit |
-   | Edit      | Undo, Redo, Cut, Copy, Paste, Select all, Find (`mod+F`)                                                                                                                                                                                                                                                      |
-   | View      | Command palette (`mod+Shift+P`), Explorer (`mod+Shift+E`), Search (`mod+Shift+F`), Toggle side bar (`mod+B`), Engine settings, and Full screen on macOS                                                                                                                                                              |
-   | Window    | macOS only: Minimize, Zoom, Close window                                                                                                                                                                                                                                                                      |
-   | Help      | Windows and Linux only: Check for updates…                                                                                                                                                                                                                                                                    |
+   | Edit      | Undo, Redo, Cut, Copy, Paste, Select all, Find (`mod+F`)                                                                                                                                                                                                                                                                                  |
+   | View      | Command palette (`mod+Shift+P`), Explorer (`mod+Shift+E`), Search (`mod+Shift+F`), Toggle side bar (`mod+B`), Engine settings, and Full screen on macOS                                                                                                                                                                                   |
+   | Window    | macOS only: Minimize, Zoom, Close window                                                                                                                                                                                                                                                                                                  |
+   | Help      | Windows and Linux only: Check for updates…                                                                                                                                                                                                                                                                                                |
 
 3. One list of the web UI defines the menus.\
    Each item names a command of the window, which the command palette also runs, or an edit action of the system.\
@@ -267,9 +268,9 @@ Closing the terminal or selecting **Refresh** also updates the inventory.
    | File associations                   | App                     | Built-in language detection                                                       |
    | Stop the local engine when idle     | App                     | Off                                                                               |
    | Screen reader mode of the terminals | App                     | Off                                                                               |
-   | Terminal profile                    | App, workspace, project | The default profile of the engine ([Profiles](terminals.md#profiles))                         |
+   | Terminal profile                    | App, workspace, project | The default profile of the engine ([Profiles](terminals.md#profiles))             |
    | External terminal                   | App                     | The default app of the operating system ([External terminal](#external-terminal)) |
-   | Git worktrees                       | App                     | `.worktrees` in the projects root, with no saved approvals                         |
+   | Git worktrees                       | App                     | `.worktrees` in the projects root, with no saved approvals                        |
    | Hotkeys                             | App                     | Built-in shortcuts for the platform                                               |
 
    A change applies at once, and stays after a new start.
