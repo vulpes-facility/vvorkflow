@@ -16,26 +16,18 @@ export interface Activity {
   shortcut?: string
 }
 
-/** The views of the side bar, in the order of the activity bar. */
-/** The shortcut of the Explorer, which is also the way out of a terminal. */
-export const EXPLORER_SHORTCUT = 'mod+shift+e'
-
+/** The views of the side bar, in the order of the activity bar. Their keys
+ * are in the table of the commands, as `show-<id>`. */
 export const views = [
   {
     id: 'explorer',
     label: 'Explorer',
     icon: Files,
-    shortcut: EXPLORER_SHORTCUT,
   },
-  { id: 'search', label: 'Search', icon: Search, shortcut: 'mod+shift+f' },
-  {
-    id: 'source-control',
-    label: 'Source Control',
-    icon: GitBranch,
-    shortcut: 'ctrl+shift+g',
-  },
-  { id: 'agents', label: 'Agents', icon: Bot, shortcut: undefined },
-  { id: 'mail', label: 'Mail', icon: Mail, shortcut: undefined },
+  { id: 'search', label: 'Search', icon: Search },
+  { id: 'source-control', label: 'Source Control', icon: GitBranch },
+  { id: 'agents', label: 'Agents', icon: Bot },
+  { id: 'mail', label: 'Mail', icon: Mail },
 ] as const satisfies readonly Activity[]
 
 export type ViewId = (typeof views)[number]['id']

@@ -87,9 +87,9 @@ import {
   CommandPalette,
   type PaletteSource,
 } from './command-palette/command-palette'
-import { COMMAND_PALETTE_SHORTCUT } from '../model/commands'
 import { menusFor, type CommandEntry } from '../model/menus'
 import { findInActiveEditor } from './editor/find'
+import { showLineHistory } from './editor/line-blame'
 import { currentEngineName } from '../model/engines'
 import { CloseDialog } from './editor-area/close-dialog'
 import { StatusBar, type StatusItem } from './status-bar/status-bar'
@@ -123,6 +123,7 @@ import { useFocusRescue } from '../model/use-focus-rescue'
 import { useNarrowWindow } from '../model/use-narrow-window'
 import { useRegionShortcuts } from '../model/use-region-shortcuts'
 import { useTabMenuKeys } from '../model/use-tab-menu-keys'
+import { shortcutOf } from '../model/shortcuts'
 import { views } from '../model/views'
 import { JournalContext, WorkspaceJournal } from '../model/workspace-journal'
 import { parseTabs, tabOf } from '../model/workspace-tabs'
@@ -308,12 +309,12 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
   const hotkeys = settings.data?.hotkeys
   // The commands of the window, with the names and the shortcuts that the
   // menus and the palette show; the palette lists those with a handler.
+  // The key of each command comes from the one table of the keys.
   const command = (
     id: string,
     name: string,
     run: (() => void) | undefined,
-    shortcut?: string,
-  ): CommandEntry[] => [{ id, name, run, shortcut: hotkeys?.[id] ?? shortcut }]
+  ): CommandEntry[] => [{ id, name, run, shortcut: shortcutOf(id, hotkeys) }]
   const activePanel = active?.panel
   const activeId = activePanel?.id
   const activeUnsaved = useSyncExternalStore(guard.subscribe, () =>
@@ -392,7 +393,6 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
             if (view) gotoLine(view)
           }
         : undefined,
-      'ctrl+g',
     ),
     ...command(
       'go-back',
@@ -400,15 +400,23 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
       textFile && active
         ? () => returnToPrevious(navigation, worktrees, active.dock)
         : undefined,
-      'ctrl+alt+b',
+    ),
+    ...command(
+      'line-history',
+      'Show the line history',
+      textFile
+        ? () => {
+            const host =
+              textFile.view.content.element.querySelector<HTMLElement>(
+                '.cm-editor',
+              )
+            const view = host && EditorView.findFromDOM(host)
+            if (view) showLineHistory(view)
+          }
+        : undefined,
     ),
     ...command('language-mode', 'Change language mode', chooseMode),
-    ...command(
-      'markdown-preview',
-      'Toggle Markdown preview',
-      togglePreview,
-      'ctrl+shift+v',
-    ),
+    ...command('markdown-preview', 'Toggle Markdown preview', togglePreview),
     ...command(
       'markdown-split',
       'Open Markdown preview to the side',
@@ -423,7 +431,6 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
       'quick-open',
       'Quick Open',
       listFiles && (() => setPalette('files')),
-      'mod+p',
     ),
     ...command(
       'new-window',
@@ -439,17 +446,15 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
               )
           }
         : undefined,
-      'mod+shift+n',
     ),
-    ...command('new-project', 'New project…', onNewProject, 'mod+n'),
-    ...command('open-folder', 'Open folder…', onOpenFolder, 'mod+o'),
+    ...command('new-project', 'New project…', onNewProject),
+    ...command('open-folder', 'Open folder…', onOpenFolder),
     ...command('open-workspace', 'Open workspace…', onOpenWorkspace),
     ...command('add-project', 'Add project to workspace…', props.onAddProject),
     ...command(
       'new-terminal',
       'New terminal',
       props.onNewTerminal && (() => props.onNewTerminal?.(viewed)),
-      'mod+shift+t',
     ),
     ...((props.terminalProfiles?.length ?? 0) > 1
       ? (props.terminalProfiles ?? []).flatMap((profile) =>
@@ -470,10 +475,10 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
           () => setTerminalAsked({ session }),
         ),
       ),
-    ...views.flatMap(({ id, label, shortcut }) =>
-      command(`show-${id}`, `Show ${label}`, () => focusView(id), shortcut),
+    ...views.flatMap(({ id, label }) =>
+      command(`show-${id}`, `Show ${label}`, () => focusView(id)),
     ),
-    ...command('toggle-side-bar', 'Toggle side bar', toggleSideBar, 'mod+b'),
+    ...command('toggle-side-bar', 'Toggle side bar', toggleSideBar),
     ...command(
       'engines',
       'Engine settings',
@@ -491,7 +496,7 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
       'Open in external terminal',
       openExternalTerminal && (() => openExternalTerminal(viewed)),
     ),
-    ...command('settings', 'Settings', onOpenSettings, 'mod+,'),
+    ...command('settings', 'Settings', onOpenSettings),
     ...command(
       'check-for-updates',
       'Check for updates',
@@ -503,28 +508,22 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
       activeUnsaved && activeId !== undefined
         ? () => void guard.save(activeId)
         : undefined,
-      'mod+s',
     ),
     ...command(
       'close-tab',
       'Close tab',
       activePanel && (() => guard.close([activePanel])),
-      'mod+w',
     ),
     ...(platform === 'macos'
-      ? command('close-window', 'Close window', closeWindow, 'mod+shift+w')
+      ? command('close-window', 'Close window', closeWindow)
       : command('exit', 'Exit', closeWindow)),
     ...command(
       'find',
       'Find',
       code || instruction ? () => void findInActiveEditor() : undefined,
-      'mod+f',
     ),
-    ...command(
-      'command-palette',
-      'Command palette',
-      () => setPalette('commands'),
-      COMMAND_PALETTE_SHORTCUT,
+    ...command('command-palette', 'Command palette', () =>
+      setPalette('commands'),
     ),
   ]
 
@@ -1184,8 +1183,7 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
                       showLogo={!windowButtons}
                       activities={views.map((activity) => ({
                         ...activity,
-                        shortcut:
-                          hotkeys?.['show-' + activity.id] ?? activity.shortcut,
+                        shortcut: shortcutOf('show-' + activity.id, hotkeys),
                       }))}
                       activeId={view}
                       open={sideBarOpen}
