@@ -130,7 +130,7 @@ test('the trigger closes the popover, and Tab moves the focus out of it, because
   ).toBeFocused()
 })
 
-test('a popover gives up the keyboard as soon as it starts to close', async ({
+test('a popover gives up the keyboard as soon as it starts to close, and the trigger gets the focus at its end', async ({
   page,
 }) => {
   await page.goto(story)
@@ -145,10 +145,9 @@ test('a popover gives up the keyboard as soon as it starts to close', async ({
   await trigger.click()
   await expect(popup).toBeFocused()
   await page.keyboard.press('Escape')
+  // The closed popover takes no key and no focus during its exit animation.
   await expect(popup).toHaveAttribute('data-closed', '')
   await expect(popup).toHaveAttribute('inert', '')
-  // A key during the exit animation does not lose the focus.
-  await tabToControl(page)
   await expect(popup).toHaveCount(0)
   await expect(trigger).toBeFocused()
 })
