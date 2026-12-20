@@ -148,7 +148,7 @@ fn git_actions_are_explicit_and_blame_follows_inserted_lines() {
     assert!(invoke(Commit, "stale", snapshot.revision).is_err());
     run(Unstage, path);
     run(Stage, path);
-    run(Commit, "second");
+    run(Commit, "second\n\nThe body of the second commit.");
     let log = engine
         .git_history(vvorkflow_protocol::GitHistory {
             worktree: worktree.clone(),
@@ -160,7 +160,12 @@ fn git_actions_are_explicit_and_blame_follows_inserted_lines() {
         .unwrap();
     assert_eq!(log.len(), 2);
     assert_eq!(log[0].summary, "second");
+    assert_eq!(
+        log[0].message.as_deref(),
+        Some("second\n\nThe body of the second commit.")
+    );
     assert_eq!(log[1].commit, head);
+    assert_eq!(log[1].message.as_deref(), Some("initial"));
     assert_eq!(
         read(&format!("{}^", log[0].commit)).unwrap().text,
         "one\ntwo\n"

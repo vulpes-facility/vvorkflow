@@ -251,7 +251,7 @@ impl Engine {
             "-n",
             "40",
             "-z",
-            "--format=%H%x00%an%x00%at%x00%s%x00%P%x00%D",
+            "--format=%H%x00%an%x00%at%x00%s%x00%P%x00%D%x00%B",
         ];
         let range;
         if let Some(path) = &request.path {
@@ -293,6 +293,7 @@ impl Engine {
                 summary: next()?.into(),
                 parents: next()?.split_whitespace().map(str::to_owned).collect(),
                 refs: next()?.into(),
+                message: Some(next()?.trim_end().into()),
             });
         }
         Ok(history)

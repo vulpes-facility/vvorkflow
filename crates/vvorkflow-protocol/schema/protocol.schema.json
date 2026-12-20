@@ -684,6 +684,13 @@
         "commit": {
           "type": "string"
         },
+        "message": {
+          "description": "The full message, with the summary as its first line. An earlier\nengine omits it, and the client then shows the summary.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "parents": {
           "type": "array",
           "items": {
@@ -694,6 +701,7 @@
           "type": "string"
         },
         "summary": {
+          "description": "The first line of the message.",
           "type": "string"
         },
         "time": {
