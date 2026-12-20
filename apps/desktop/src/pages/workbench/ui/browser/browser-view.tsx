@@ -1,9 +1,15 @@
-import { localKey } from '../../model/command-input'
+import { hasLayer, localKey } from '../../model/command-input'
 import type { DockviewPanelApi } from 'dockview-react'
 import { ArrowLeft, ArrowRight, Globe, RotateCw } from 'lucide-react'
 import { useEffect, useId, useRef, useState } from 'react'
 import { EmptyState, ErrorMark, IconButton, Input } from '@/shared/ui'
-import { hostOf, type Bounds, type BrowserSource } from '../../model/browser'
+import {
+  hostOf,
+  pageRequests,
+  type Bounds,
+  type BrowserSource,
+} from '../../model/browser'
+import { watchLayers } from './window-layers'
 
 interface BrowserViewProps {
   /** The id of the tab, which names its page. */
@@ -17,41 +23,55 @@ interface BrowserViewProps {
   panel: DockviewPanelApi
 }
 
-/**
- * Whether a dialog, a menu, a popover or a tooltip of the window is open,
- * which a page would cover.
- */
-const covered = () =>
-  document.querySelector(
-    '[role="dialog"], [role="menu"], [role="listbox"], [data-slot="popover-content"], [data-slot="tooltip-content"]',
-  ) !== null
+function boundsOf(element: Element): Bounds {
+  const { x, y, width, height } = element.getBoundingClientRect()
+  return { x, y, width, height }
+}
+
+const messageOf = (thrown: unknown) =>
+  thrown instanceof Error ? thrown.message : String(thrown)
 
 /**
- * A browser tab: the address bar, and the area that the page covers. The
- * page opens at the first address; it shows only while the tab shows and
- * no dialog, menu, popover or tooltip is open, because a webview stays over
- * the web UI. The parameters of the panel keep the address of the page.
+ * A browser tab: the address bar, and the area that the page covers. A tab
+ * with an address opens its page when it first shows, as a browser restores
+ * its tabs; a new tab waits for an address. The page shows only while the
+ * tab shows and no layer of the window is open, because a webview stays over
+ * the web UI. The requests of the page go one after another, and the address
+ * bar takes no address while one has not ended. The parameters of the panel
+ * keep the address of the page.
  */
 export function BrowserView({ id, url, source, panel }: BrowserViewProps) {
   const [address, setAddress] = useState(url ?? '')
   const [opened, setOpened] = useState(false)
   const [error, setError] = useState<string>()
+  const [requests] = useState(pageRequests)
   const area = useRef<HTMLDivElement>(null)
   const alert = useId()
 
-  // A new tab waits for an address; a tab with an address opens it.
+  // A tab with an address opens its page when it first shows. The close of
+  // the tab closes the page after its other requests.
   const first = useRef(url)
   useEffect(() => {
-    const element = area.current
     const start = first.current
-    if (!start || !element) return
-    const { x, y, width, height } = element.getBoundingClientRect()
-    source.open(id, start, { x, y, width, height }).then(
-      () => setOpened(true),
-      (thrown: unknown) =>
-        setError(thrown instanceof Error ? thrown.message : String(thrown)),
-    )
-  }, [id, source])
+    const element = area.current
+    let started = false
+    const show = () => {
+      if (started || !start || !element || !panel.isVisible) return
+      started = true
+      void requests
+        .run(() => source.open(id, start, boundsOf(element)))
+        .then(
+          () => setOpened(true),
+          (thrown: unknown) => setError(messageOf(thrown)),
+        )
+    }
+    show()
+    const visibility = panel.onDidVisibilityChange(show)
+    return () => {
+      visibility.dispose()
+      void requests.run(() => source.close(id)).catch(() => {})
+    }
+  }, [id, source, panel, requests])
 
   // The address bar and the title of the tab follow the page.
   useEffect(
@@ -66,55 +86,57 @@ export function BrowserView({ id, url, source, panel }: BrowserViewProps) {
   )
 
   // The page follows its area, the visibility of the tab, and the layers of
-  // the window.
+  // the window. A hidden tab hides its page once, and reads and watches
+  // nothing until it shows again.
   useEffect(() => {
     const element = area.current
     if (!opened || !element) return
-    // Each change of the page of the window calls this: only a new place
-    // goes to the app core.
+    // Only a new place goes to the app core.
+    let bounds: Bounds = { x: 0, y: 0, width: 0, height: 0 }
     let last = ''
     const place = () => {
-      const { x, y, width, height } = element.getBoundingClientRect()
-      const bounds: Bounds = { x, y, width, height }
-      const visible = panel.isVisible && width > 0 && !covered()
+      const shown = panel.isVisible
+      if (shown) bounds = boundsOf(element)
+      const visible = shown && bounds.width > 0 && !hasLayer()
       const key = JSON.stringify([bounds, visible])
       if (key === last) return
       last = key
       void source.place(id, bounds, visible).catch(() => {})
     }
-    place()
-    const size = new ResizeObserver(place)
-    size.observe(element)
-    const layers = new MutationObserver(place)
-    layers.observe(document.body, { childList: true, subtree: true })
-    const visibility = panel.onDidVisibilityChange(place)
-    window.addEventListener('resize', place)
+    let unwatch = () => {}
+    const follow = () => {
+      unwatch()
+      unwatch = () => {}
+      place()
+      if (!panel.isVisible) return
+      const size = new ResizeObserver(place)
+      size.observe(element)
+      const layers = watchLayers(place)
+      window.addEventListener('resize', place)
+      unwatch = () => {
+        size.disconnect()
+        layers()
+        window.removeEventListener('resize', place)
+      }
+    }
+    follow()
+    const visibility = panel.onDidVisibilityChange(follow)
     return () => {
-      size.disconnect()
-      layers.disconnect()
       visibility.dispose()
-      window.removeEventListener('resize', place)
+      unwatch()
     }
   }, [opened, id, source, panel])
 
-  // The close of the tab closes its page.
-  useEffect(() => () => void source.close(id).catch(() => {}), [source, id])
-
-  async function go() {
+  function go() {
     const element = area.current
-    if (!element || !address.trim()) return
+    if (!element || !address.trim() || requests.busy) return
     setError(undefined)
-    try {
-      if (opened) {
-        setAddress(await source.navigate(id, address))
-      } else {
-        const { x, y, width, height } = element.getBoundingClientRect()
-        await source.open(id, address, { x, y, width, height })
-        setOpened(true)
-      }
-    } catch (thrown) {
-      setError(thrown instanceof Error ? thrown.message : String(thrown))
-    }
+    const request = opened
+      ? requests.run(() => source.navigate(id, address)).then(setAddress)
+      : requests
+          .run(() => source.open(id, address, boundsOf(element)))
+          .then(() => setOpened(true))
+    void request.catch((thrown: unknown) => setError(messageOf(thrown)))
   }
 
   const step = (name: 'back' | 'forward' | 'reload') =>
@@ -152,7 +174,7 @@ export function BrowserView({ id, url, source, panel }: BrowserViewProps) {
           onKeyDown={(event) => {
             if (event.key !== 'Enter' || !localKey(event.nativeEvent)) return
             event.preventDefault()
-            void go()
+            go()
           }}
           autoComplete="off"
           autoCapitalize="off"

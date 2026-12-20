@@ -23,12 +23,26 @@ export function localKey(event: KeyboardEvent, shift = false) {
 }
 
 /**
- * Whether a modal dialog is open. A popover is a dialog that is not modal: it
- * never blocks the shortcuts of the window or the input of a terminal
+ * A modal dialog. A popover is a dialog that is not modal: it never blocks
+ * the shortcuts of the window or the input of a terminal
  * (docs/conventions/design.md, "Side bar views").
  */
+const modal =
+  '[role="dialog"]:not([data-closed], [hidden], [data-slot="popover-content"]), [role="alertdialog"]:not([data-closed], [hidden]), dialog[open]'
+
+/** Whether a modal dialog is open. */
 export function hasModal() {
+  return !!document.querySelector(modal)
+}
+
+/**
+ * Whether a layer of the window is open over the editor area: a modal
+ * dialog, a menu, a list, a popover, a tooltip, or the drawer of a narrow
+ * window. A child webview stays over each one, so a page of the browser
+ * hides (docs/architecture/workbench.md, "Browser panel").
+ */
+export function hasLayer() {
   return !!document.querySelector(
-    '[role="dialog"]:not([data-closed], [hidden], [data-slot="popover-content"]), [role="alertdialog"]:not([data-closed], [hidden]), dialog[open]',
+    `${modal}, [role="menu"], [role="listbox"], [data-slot="popover-content"], [data-slot="tooltip-content"], [data-drawer]`,
   )
 }
