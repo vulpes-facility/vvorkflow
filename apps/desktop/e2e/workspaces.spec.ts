@@ -460,3 +460,25 @@ test('a problem with the workspace file shows in the status bar and leaves the e
   ).toBeVisible()
   expect(await layout(page)).toEqual(before)
 })
+
+// The Explorer and the Search view keep their state in the workspace while
+// another view of the side bar shows.
+test('the Explorer and the Search view keep their state while another view shows', async ({
+  page,
+}) => {
+  await page.goto(
+    '/iframe.html?id=screens-workbench--files-in-workspace&viewMode=story&globals=a11y.manual:!true',
+  )
+  const folder = page.getByRole('treeitem', { name: /^apps/ })
+  await expect(folder).toHaveAttribute('aria-expanded', 'false')
+  await folder.click()
+  await expect(folder).toHaveAttribute('aria-expanded', 'true')
+  await page.getByRole('tab', { name: 'Search' }).click()
+  const field = page.getByRole('searchbox', { name: 'Search text' })
+  await field.fill('RETRY_DELAY_MS')
+
+  await page.getByRole('tab', { name: 'Explorer' }).click()
+  await expect(folder).toHaveAttribute('aria-expanded', 'true')
+  await page.getByRole('tab', { name: 'Search' }).click()
+  await expect(field).toHaveValue('RETRY_DELAY_MS')
+})

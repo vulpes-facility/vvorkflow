@@ -1,4 +1,4 @@
-import { useEffect } from 'react'
+import { useEffect, useMemo } from 'react'
 import { useQuery, skipToken, useQueryClient } from '@tanstack/react-query'
 import {
   observeRuns,
@@ -6,9 +6,14 @@ import {
   pluginNotices,
   pluginSummary,
   type Home,
+  type Plugin,
 } from '../../model/plugin-notices'
 import type { MailSource } from '../../model/mail'
 import { usePagerRuns } from '../../model/pager-runs'
+
+// Empty lists that keep their identity from one render to the next.
+const noPlugins: Plugin[] = []
+const noRuns: string[] = []
 
 export function usePluginNotices(
   home?: Home,
@@ -21,7 +26,7 @@ export function usePluginNotices(
     queryFn: home?.list ?? skipToken,
     retry: false,
   })
-  const plugins = home ? (inventory.data?.plugins ?? []) : []
+  const plugins = home ? (inventory.data?.plugins ?? noPlugins) : noPlugins
   const checkHooks =
     home && plugins.some((p) => p.command === 'codex' && p.bundled)
   const approval = useQuery({
@@ -88,9 +93,19 @@ export function usePluginNotices(
     window.addEventListener('storage', sync)
     return () => window.removeEventListener('storage', sync)
   }, [])
-  const restart =
-    installed && next ? (next.runs?.map((id) => id.slice(0, 8)) ?? null) : []
-  const notices = pluginNotices(plugins, restart, hooks)
+  // The notices keep their identity while their inputs stay, so that the
+  // Settings tab renders again only when they change.
+  const restart = useMemo(
+    () =>
+      installed && next
+        ? (next.runs?.map((id) => id.slice(0, 8)) ?? null)
+        : noRuns,
+    [installed, next],
+  )
+  const notices = useMemo(
+    () => pluginNotices(plugins, restart, hooks),
+    [plugins, restart, hooks],
+  )
   const summary =
     home && inventory.error
       ? 'Pager inventory unavailable'

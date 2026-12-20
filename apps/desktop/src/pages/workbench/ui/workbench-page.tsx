@@ -28,8 +28,10 @@ import {
   useMemo,
   useState,
   useSyncExternalStore,
+  type ContextType,
+  type ReactNode,
 } from 'react'
-import type { TerminalSession } from '@/shared/api'
+import type { Menu, TerminalSession } from '@/shared/api'
 import { readPixelToken } from '@/shared/lib'
 import {
   Button,
@@ -72,7 +74,8 @@ import {
   terminalPanelId,
   workspaceState,
 } from './editor-area/tabs'
-import { PageProps, type WorkbenchPageProps } from './page-props'
+import { PageActions, PageProps, type WorkbenchPageProps } from './page-props'
+
 import { ExplorerView } from './explorer/explorer-view'
 import { SideBar } from './side-bar/side-bar'
 import { NameDialog } from './name-dialog/name-dialog'
@@ -125,7 +128,7 @@ import { useTabMenuKeys } from '../model/use-tab-menu-keys'
 import { shortcutOf } from '../model/shortcuts'
 import { views } from '../model/views'
 import { JournalContext, WorkspaceJournal } from '../model/workspace-journal'
-import { parseTabs, tabOf } from '../model/workspace-tabs'
+import { parseTabs, tabOf, type WorkspaceTabs } from '../model/workspace-tabs'
 const sideBarId = 'workbench-side-bar'
 
 /** The content of each panel kind of the editor area. */
@@ -173,18 +176,22 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
   }, [journal, guard, props.workspace])
   // The ids of the panels of the editor area.
   const [tabIds, setTabIds] = useState<ReadonlySet<string>>(new Set())
-  const confirmed =
-    <T extends unknown[]>(run: ((...args: T) => void) | undefined) =>
-    (...args: T) =>
-      void guard.confirmAll().then((yes) => {
-        if (yes) run?.(...args)
-      })
-  const onOpenFolder = props.onOpenFolder && confirmed(props.onOpenFolder)
-  const onOpenProject = props.onOpenProject && confirmed(props.onOpenProject)
+  const onOpenFolder =
+    props.onOpenFolder && afterConfirm(guard, props.onOpenFolder)
   const onOpenWorkspace =
-    props.onOpenWorkspace && confirmed(props.onOpenWorkspace)
-  const onOpenRecentWorkspace =
-    props.onOpenRecentWorkspace && confirmed(props.onOpenRecentWorkspace)
+    props.onOpenWorkspace && afterConfirm(guard, props.onOpenWorkspace)
+  // The Welcome tab reads these two, so they keep their identity from one
+  // render of the page to the next.
+  const onOpenProject = useMemo(
+    () => props.onOpenProject && afterConfirm(guard, props.onOpenProject),
+    [guard, props.onOpenProject],
+  )
+  const onOpenRecentWorkspace = useMemo(
+    () =>
+      props.onOpenRecentWorkspace &&
+      afterConfirm(guard, props.onOpenRecentWorkspace),
+    [guard, props.onOpenRecentWorkspace],
+  )
   const onCreateProject =
     props.onCreateProject &&
     (async (name: string, signal: AbortSignal) => {
@@ -282,17 +289,16 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
   const editor = useRef<DockviewApi | undefined>(undefined)
   const [documents] = useState(() => new LiveDocuments())
   const [palette, setPalette] = useState<'commands' | 'files' | 'language'>()
-  const worktrees = [
-    ...new Set(
-      repositories?.flatMap((repo) => repo.worktrees.map((tree) => tree.path)),
-    ),
-  ]
+  const worktrees = worktreePaths(repositories)
   const listFiles =
     props.files && worktrees.length ? props.explorer?.searchFiles : undefined
+  // The parameters of the active tab, as they were when it became active or
+  // when the page changed its language.
   const [active, setActive] = useState<{
     panel: IDockviewPanel
     dock: DockviewApi
     kind?: string
+    params?: IDockviewPanel['params']
   }>()
   // The place of the last tab or Explorer row that the user chose: New
   // terminal and the external terminal start in its worktree.
@@ -300,11 +306,18 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
     worktree?: string
     session?: string
   }>()
-  const viewed = worktreeOf(
-    chosen?.worktree ??
-      props.terminals?.find(({ id }) => id === chosen?.session)?.folder,
-    worktrees,
+  // A memo keeps the worktree a value that nothing changes later, so that the
+  // actions of the page that read it keep their identity.
+  const viewed = useMemo(
+    () =>
+      worktreeOf(
+        chosen?.worktree ??
+          props.terminals?.find(({ id }) => id === chosen?.session)?.folder,
+        worktreePaths(repositories),
+      ),
+    [chosen, props.terminals, repositories],
   )
+
   const hotkeys = settings.data?.hotkeys
   // The commands of the window, with the names and the shortcuts that the
   // menus and the palette show; the palette lists those with a handler.
@@ -347,7 +360,7 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
       : undefined,
   ])
   const closeWindow = windowControls?.close
-  const file = tabOf(activePanel?.params)
+  const file = tabOf(active?.params)
   const markdown =
     file &&
     (file.kind === 'file' || file.kind === 'preview') &&
@@ -547,15 +560,18 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
             : entry,
         ),
   )
+  // The menus change only when their text does, so each focus of the window
+  // shows the same menus again with no new parse.
   const menusKey = JSON.stringify(menus)
+  const shownMenus = useMemo(() => JSON.parse(menusKey) as Menu[], [menusKey])
   const menuBarSource = props.menuBar
   useEffect(() => {
     if (!menuBarSource) return
-    const update = () => menuBarSource.set(JSON.parse(menusKey))
+    const update = () => menuBarSource.set(shownMenus)
     update()
     window.addEventListener('focus', update)
     return () => window.removeEventListener('focus', update)
-  }, [menuBarSource, menusKey])
+  }, [menuBarSource, shownMenus])
   useEffect(
     () => menuBarSource?.subscribe(runCommand),
     [menuBarSource, runCommand],
@@ -757,6 +773,7 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
             panel,
             dock: api,
             kind: (panel.params as { kind?: string } | undefined)?.kind,
+            params: panel.params,
           },
         )
       }
@@ -788,7 +805,7 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
     () => parseTabs(workspace?.state),
     [workspace?.state],
   )
-  const keptState = journal.side(workspace?.key) ?? initialState
+  const readKeptState = () => journal.side(workspace?.key) ?? initialState
   const [removal, setRemoval] = useState<ExplorerRepository>()
   async function remove(
     repository: ExplorerRepository,
@@ -810,8 +827,7 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
     )
     if (!(await guard.confirmEdits(new Set(files.map((panel) => panel.id)))))
       return
-    setRemoving(true)
-    try {
+    const detach = async () => {
       const detached = new Set(journal.detached)
       for (const session of related) detached.add(session.id)
       if ((await props.onRemoveProject?.(repository, [...detached])) === false)
@@ -830,11 +846,11 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
       await journal.flush()
       if (choice === 'end')
         for (const session of related) await props.onKillTerminal?.(session.id)
-    } catch (error) {
-      setActionError(String(error))
-    } finally {
-      setRemoving(false)
     }
+    setRemoving(true)
+    await detach()
+      .catch((error: unknown) => setActionError(String(error)))
+      .finally(() => setRemoving(false))
   }
   const activeView =
     views.find((candidate) => candidate.id === view) ?? views[0]
@@ -883,35 +899,50 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
       )}
       {view === 'explorer' &&
         (explorer && hasTree ? (
-          <ExplorerView
-            key={workspace?.key}
-            label="Explorer"
-            platform={platform}
-            onOpenExternalEntry={local ? props.onOpenExternalEntry : undefined}
-            repositories={repositories ?? []}
-            source={explorer}
-            onMove={async (tree, from, to) => {
-              const api = editor.current
-              if (!api || !explorer.renameEntry)
-                throw new Error('The workspace closed.')
-              await moveEntry(api, guard, tree, from, to, explorer.renameEntry)
-              navigation.move(tree, from, to)
-            }}
-            defaultExpanded={props.expandedPaths ?? keptState?.expanded}
-            onRemoveRepository={
-              props.onRemoveProject && ((repository) => void remove(repository))
-            }
-            onOpenInTerminal={openExternalTerminal}
-            onSelect={(id) =>
-              setChosen({ worktree: worktreeOfNode(id, repositories ?? []) })
-            }
-            onOpenFile={(id) => {
-              const entry = entryOfNodeId(id)
-              if (props.files && entry && editor.current)
-                openFile(editor.current, entry.worktree, entry.path)
-              props.onOpenFile?.(id)
-            }}
-          />
+          <KeptSideState key={workspace?.key} read={readKeptState}>
+            {(kept) => (
+              <ExplorerView
+                label="Explorer"
+                platform={platform}
+                onOpenExternalEntry={
+                  local ? props.onOpenExternalEntry : undefined
+                }
+                repositories={repositories ?? []}
+                source={explorer}
+                onMove={async (tree, from, to) => {
+                  const api = editor.current
+                  if (!api || !explorer.renameEntry)
+                    throw new Error('The workspace closed.')
+                  await moveEntry(
+                    api,
+                    guard,
+                    tree,
+                    from,
+                    to,
+                    explorer.renameEntry,
+                  )
+                  navigation.move(tree, from, to)
+                }}
+                defaultExpanded={props.expandedPaths ?? kept?.expanded}
+                onRemoveRepository={
+                  props.onRemoveProject &&
+                  ((repository) => void remove(repository))
+                }
+                onOpenInTerminal={openExternalTerminal}
+                onSelect={(id) =>
+                  setChosen({
+                    worktree: worktreeOfNode(id, repositories ?? []),
+                  })
+                }
+                onOpenFile={(id) => {
+                  const entry = entryOfNodeId(id)
+                  if (props.files && entry && editor.current)
+                    openFile(editor.current, entry.worktree, entry.path)
+                  props.onOpenFile?.(id)
+                }}
+              />
+            )}
+          </KeptSideState>
         ) : (
           <EmptyState icon={FolderOpen} title="No project open">
             {onOpenFolder && (
@@ -994,31 +1025,34 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
         ))}
       {view === 'search' &&
         (searchText ? (
-          <SearchView
-            key={scope}
-            initial={keptState?.search}
-            worktrees={(repositories ?? []).flatMap(({ worktrees }) =>
-              worktrees.map(({ path }) => ({
-                path,
-                name: worktreeName(path),
-              })),
+          <KeptSideState key={scope} read={readKeptState}>
+            {(kept) => (
+              <SearchView
+                initial={kept?.search}
+                worktrees={(repositories ?? []).flatMap(({ worktrees }) =>
+                  worktrees.map(({ path }) => ({
+                    path,
+                    name: worktreeName(path),
+                  })),
+                )}
+                search={searchText}
+                replace={explorer?.replaceMatches}
+                dirty={(tree, path) =>
+                  guard.has(filePanelId('file', tree, path)) ||
+                  guard.has(filePanelId('diff', tree, path))
+                }
+                onOpenMatch={(worktree, { path, line, column, length }) => {
+                  if (props.files && editor.current)
+                    openFile(editor.current, worktree, path, 'file', {
+                      line,
+                      column,
+                      length,
+                      at: Date.now(),
+                    })
+                }}
+              />
             )}
-            search={searchText}
-            replace={explorer?.replaceMatches}
-            dirty={(tree, path) =>
-              guard.has(filePanelId('file', tree, path)) ||
-              guard.has(filePanelId('diff', tree, path))
-            }
-            onOpenMatch={(worktree, { path, line, column, length }) => {
-              if (props.files && editor.current)
-                openFile(editor.current, worktree, path, 'file', {
-                  line,
-                  column,
-                  length,
-                  at: Date.now(),
-                })
-            }}
-          />
+          </KeptSideState>
         ) : (
           <EmptyState icon={Search} title="Nothing to search" />
         ))}
@@ -1055,7 +1089,9 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
         ],
         choose: (language) => {
           activePanel.api.updateParameters({ language })
-          setActive((current) => current && { ...current })
+          setActive(
+            (current) => current && { ...current, params: activePanel.params },
+          )
           journal.changed()
           focusTab(activePanel)
         },
@@ -1106,33 +1142,77 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
     </SideBar>
   )
 
+  // The actions of the Welcome and Settings tabs keep their identity while
+  // their inputs stay, so those tabs do not render again with the page.
+  const { onNewTerminalWith } = props
+  const pageActions = useMemo(
+    (): ContextType<typeof PageActions> => ({
+      onOpenFolder: props.onOpenFolder && action('open-folder'),
+      onOpenProject,
+      onOpenWorkspace: props.onOpenWorkspace && action('open-workspace'),
+      onOpenRecentWorkspace,
+      settingsRequest: settingsAsked,
+      pluginNotices: pluginStatus.notices,
+      harnesses:
+        props.listAgents && (!engines || engineList.data)
+          ? {
+              engine,
+              name: currentEngineName(engineList.data),
+              list: props.listAgents,
+            }
+          : undefined,
+      onNewProject: props.onCreateProject && action('new-project'),
+      onNewTerminal: props.onNewTerminal && action('new-terminal'),
+      // The Start of a harness in Settings opens in the viewed worktree,
+      // as New terminal does.
+      onNewTerminalWith:
+        onNewTerminalWith &&
+        ((start, worktree) => onNewTerminalWith(start, worktree ?? viewed)),
+    }),
+    [
+      props.onOpenFolder,
+      props.onOpenWorkspace,
+      props.onCreateProject,
+      props.onNewTerminal,
+      props.listAgents,
+      onNewTerminalWith,
+      viewed,
+      action,
+      onOpenProject,
+      onOpenRecentWorkspace,
+      settingsAsked,
+      pluginStatus.notices,
+      engines,
+      engineList.data,
+      engine,
+    ],
+  )
   return (
     <PageProps.Provider
       value={{
-        ...props,
+        platform,
+        projects: props.projects,
+        engineError: props.engineError,
+        engineVersion: props.engineVersion,
+        engines,
+        repositories,
+        files: props.files,
+        git: props.git,
+        browser: props.browser,
+        settings: props.settings,
+        settingsLayers: props.settingsLayers,
+        workspace,
+        terminals,
+        otherTerminals: props.otherTerminals,
+        onShowTerminal: props.onShowTerminal,
+        onOpenLink: props.onOpenLink,
+        recentWorkspaces: props.recentWorkspaces,
+        agentUsage,
+        terminalProfiles: props.terminalProfiles,
+        defaultTerminalProfile: props.defaultTerminalProfile,
+        externalTerminals: props.externalTerminals,
+        onAddWorktree: props.onAddWorktree,
         agentHome: local ? props.agentHome : undefined,
-        onOpenFolder: onOpenFolder && action('open-folder'),
-        onOpenProject,
-        onOpenWorkspace: onOpenWorkspace && action('open-workspace'),
-        onOpenRecentWorkspace,
-        settingsRequest: settingsAsked,
-        pluginNotices: pluginStatus.notices,
-        harnesses:
-          props.listAgents && (!engines || engineList.data)
-            ? {
-                engine,
-                name: currentEngineName(engineList.data),
-                list: props.listAgents,
-              }
-            : undefined,
-        onNewProject: onNewProject && action('new-project'),
-        onNewTerminal: props.onNewTerminal && action('new-terminal'),
-        // The Start of a harness in Settings opens in the viewed worktree,
-        // as New terminal does.
-        onNewTerminalWith:
-          props.onNewTerminalWith &&
-          ((start, worktree = viewed) =>
-            props.onNewTerminalWith?.(start, worktree)),
         associations,
         hotkeys,
         terminalScreenReader: settings.data?.terminalScreenReader ?? false,
@@ -1260,10 +1340,12 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
                             className="flex min-h-0 flex-1 flex-col"
                           >
                             <div className="min-h-0 flex-1">
-                              <EditorArea
-                                components={panelComponents}
-                                onReady={onEditorReady}
-                              />
+                              <PageActions.Provider value={pageActions}>
+                                <EditorArea
+                                  components={panelComponents}
+                                  onReady={onEditorReady}
+                                />
+                              </PageActions.Provider>
                             </div>
                             <StatusBar
                               notice={notice}
@@ -1359,6 +1441,44 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
       </JournalContext.Provider>
     </PageProps.Provider>
   )
+}
+
+/** The paths of the worktrees of the open repositories, each one once. */
+function worktreePaths(repositories?: ExplorerRepository[]) {
+  return [
+    ...new Set(
+      repositories?.flatMap((repo) => repo.worktrees.map((tree) => tree.path)),
+    ),
+  ]
+}
+
+/** Runs `run` after the close guard confirms the edits of each tab. */
+function afterConfirm<T extends unknown[]>(
+  guard: CloseGuard,
+  run: (...args: T) => void,
+) {
+  return (...args: T) =>
+    void guard.confirmAll().then((yes) => {
+      if (yes) run(...args)
+    })
+}
+
+/** The state of the side bar views that the journal keeps. */
+type KeptSide = Pick<WorkspaceTabs, 'expanded' | 'search'>
+
+/**
+ * Reads the state that the journal keeps for a view of the side bar once,
+ * when the view mounts, because the journal changes it outside React.
+ */
+function KeptSideState({
+  read,
+  children,
+}: {
+  read: () => KeptSide | undefined
+  children: (kept: KeptSide | undefined) => ReactNode
+}) {
+  const [kept] = useState(read)
+  return children(kept)
 }
 
 function returnToPrevious(
