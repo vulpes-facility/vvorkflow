@@ -30,7 +30,7 @@ app core ──WebSocket──► 127.0.0.1:7878 ══secure forwarding══�
    When the header is missing or the token is different, the engine refuses the handshake with the HTTP status 401.\
    No app request, including `hello` or `shutdown`, can run before the check.\
    The separate [Pager path](mail.md#pager-between-engines) uses mutual authentication and accepts no app requests.
-4. A remote client has the limits of a local client ([Engine process](engine.md#engine-process), rule 7), and the 32 clients are the clients of all listeners.
+4. A remote client has the limits of a local client ([Engine process](engine.md#engine-process), rule 7), and the pools of the clients and of the mail connections are for all listeners.
 5. A remote client can open and reach only the folders in the projects root, also after a symbolic link (`permissionDenied`).\
    For a path outside the projects root, also through a symbolic link, the answer is the same whether or not the path exists.\
    The engine tells that a path is missing only when the part of it that exists is in the projects root.\

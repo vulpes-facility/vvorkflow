@@ -304,6 +304,15 @@ async fn a_client_that_does_not_say_hello_in_time_is_closed() {
     assert_eq!(closed, Ok(None));
 }
 
+/// A lasting mail connection, as each agent keeps while it runs.
+async fn mail_connection(endpoint: &Endpoint) -> Socket {
+    let stream = endpoint.connect().await.unwrap();
+    let (socket, _) = tokio_tungstenite::client_async("ws://localhost/mailbox/v1", stream)
+        .await
+        .expect("a mail connection has a place");
+    socket
+}
+
 /// The status and the reason of a handshake that the engine refuses.
 async fn refusal(endpoint: &Endpoint, path: &str) -> (u16, String) {
     let stream = endpoint.connect().await.unwrap();
@@ -324,6 +333,7 @@ async fn a_client_after_the_limit_is_refused_with_a_reason() {
         &place,
         Limits {
             clients: 2,
+            mail: 1,
             ..limits()
         },
     );
@@ -332,6 +342,12 @@ async fn a_client_after_the_limit_is_refused_with_a_reason() {
     assert_eq!(
         refusal(&place.endpoint, "/").await,
         (503, "Too many clients.".to_owned())
+    );
+    // The mail connections have places of their own.
+    let _mail = mail_connection(&place.endpoint).await;
+    assert_eq!(
+        refusal(&place.endpoint, "/mailbox/v1").await,
+        (503, "Too many mail connections.".to_owned())
     );
 
     // The clients in the limit still work.
@@ -348,11 +364,7 @@ async fn many_mail_connections_leave_the_places_of_the_clients() {
     drop(connect(&place.endpoint).await);
     let mut mail = Vec::new();
     for _ in 0..40 {
-        let stream = place.endpoint.connect().await.unwrap();
-        let (socket, _) = tokio_tungstenite::client_async("ws://localhost/mailbox/v1", stream)
-            .await
-            .expect("a mail connection has a place");
-        mail.push(socket);
+        mail.push(mail_connection(&place.endpoint).await);
     }
 
     let mut workbench = connect(&place.endpoint).await;
