@@ -116,7 +116,7 @@ impl Drop for Shared {
 /// The sessions that one connection attached to, and the signal that one of
 /// them, or a watched worktree, has something for it.
 struct Attached {
-    router: Option<crate::router::SessionRouter>,
+    router: Option<Arc<crate::router::SessionRouter>>,
     client: ClientId,
     /// The device fingerprint, or one shared scope for legacy token clients.
     remote: Option<[u8; 32]>,
@@ -392,14 +392,14 @@ where
     let (send, outbox) = mpsc::channel::<Message>(64);
     let wake = Arc::new(Notify::new());
     let router = (workbench && shared.profile.as_ref().is_none_or(|p| p.active())).then(|| {
-        crate::router::SessionRouter::new(
+        Arc::new(crate::router::SessionRouter::new(
             shared.endpoint.clone(),
             crate::router::Scope {
                 profile: shared.profile.as_ref().map(|p| p.key.clone()),
                 remote: !matches!(origin, Origin::Local),
             },
             wake.clone(),
-        )
+        ))
     });
     let attached = Arc::new(Attached {
         router,
@@ -469,12 +469,24 @@ async fn read<S>(
     let mut watching_workspace = false;
     // Earlier protocol 12 clients do not echo the version they opened.
     let last_open = Arc::new(Mutex::new(None::<(String, Option<String>)>));
+    let mut routing = attached
+        .router
+        .as_ref()
+        .map(|router| crate::router::Routing::start(Arc::clone(router), send.clone()));
     loop {
-        let message = tokio::select! {
+        // A request that no earlier engine has comes back here once.
+        let (id, request, returned) = tokio::select! {
             next = source.next() => match next {
-                Some(Ok(message)) => message,
+                Some(Ok(message)) => match request_of(message, send).await {
+                    Read::Request(id, request) => (id, *request, false),
+                    Read::Next => continue,
+                    Read::End => return,
+                },
                 _ => return,
             },
+            Some((id, request)) = crate::router::Routing::unrouted(&mut routing) => {
+                (id, request, true)
+            }
             () = changed.notified(), if watching_workspace => {
                 watching_workspace = false;
                 if send.send(event(Event::WorkspaceChanged(Done {}))).await.is_err() { return; }
@@ -494,35 +506,6 @@ async fn read<S>(
         };
         // Forget the requests that ended, so that the set stays small.
         while requests.try_join_next().is_some() {}
-        let text = match message {
-            Message::Text(text) => text,
-            Message::Close(_) => return,
-            // Tungstenite answers a ping by itself.
-            Message::Ping(_) | Message::Pong(_) | Message::Frame(_) => continue,
-            Message::Binary(_) => {
-                close(send, CloseCode::Unsupported, "A request is a text frame.").await;
-                return;
-            }
-        };
-        let ClientMessage { id, request } = match serde_json::from_str(&text) {
-            Ok(message) => message,
-            Err(error) => match serde_json::from_str::<Id>(&text) {
-                Ok(Id { id }) => {
-                    let message = format!("The request is not valid: {error}.");
-                    answer(send, id, Err(refusal(ErrorCode::InvalidArgument, message))).await;
-                    continue;
-                }
-                Err(_) => {
-                    close(
-                        send,
-                        CloseCode::Policy,
-                        "A message is a request with an id.",
-                    )
-                    .await;
-                    return;
-                }
-            },
-        };
         if attached
             .permissions
             .as_ref()
@@ -545,13 +528,18 @@ async fn read<S>(
             Request::ResizeSession(r) => Some(&r.session),
             Request::WriteSession(r) => Some(&r.session),
             _ => None,
-        };
-        if greeted.load(Ordering::Acquire)
-            && let Some(router) = &attached.router
-            && let Some(target) = target
+        }
+        .cloned();
+        if !returned
+            && greeted.load(Ordering::Acquire)
+            && let Some(routing) = &routing
+            && let Some(target) = &target
             && shared.engine.sessions().get(target).is_err()
-            && router.forward(target, &request, send, id).await
         {
+            if !routing.forward(id, target.clone(), request) {
+                close(send, CloseCode::Policy, "Too many open requests.").await;
+                return;
+            }
             continue;
         }
         match request {
@@ -635,8 +623,12 @@ async fn read<S>(
                         true
                     });
                 }
-                if let Some(router) = &attached.router {
-                    live = router.list_sessions(live).await;
+                if let Some(routing) = &routing {
+                    if !routing.list(id, live) {
+                        close(send, CloseCode::Policy, "Too many open requests.").await;
+                        return;
+                    }
+                    continue;
                 }
                 answer(send, id, Ok(Response::Sessions(live))).await;
             }
@@ -845,6 +837,43 @@ async fn read<S>(
                 });
             }
         }
+    }
+}
+
+/// What the reader does with a message of the client.
+enum Read {
+    Request(u64, Box<Request>),
+    Next,
+    End,
+}
+
+/// The request in a message of the client. Answers a request that is not
+/// valid, and closes the connection for a message that is not a request.
+async fn request_of(message: Message, send: &mpsc::Sender<Message>) -> Read {
+    let text = match message {
+        Message::Text(text) => text,
+        Message::Close(_) => return Read::End,
+        // Tungstenite answers a ping by itself.
+        Message::Ping(_) | Message::Pong(_) | Message::Frame(_) => return Read::Next,
+        Message::Binary(_) => {
+            close(send, CloseCode::Unsupported, "A request is a text frame.").await;
+            return Read::End;
+        }
+    };
+    match serde_json::from_str::<ClientMessage>(&text) {
+        Ok(ClientMessage { id, request }) => Read::Request(id, Box::new(request)),
+        Err(error) => match serde_json::from_str::<Id>(&text) {
+            Ok(Id { id }) => {
+                let message = format!("The request is not valid: {error}.");
+                answer(send, id, Err(refusal(ErrorCode::InvalidArgument, message))).await;
+                Read::Next
+            }
+            Err(_) => {
+                let reason = "A message is a request with an id.";
+                close(send, CloseCode::Policy, reason).await;
+                Read::End
+            }
+        },
     }
 }
 

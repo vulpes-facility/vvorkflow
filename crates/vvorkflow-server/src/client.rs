@@ -402,6 +402,13 @@ impl EngineClient {
         }
     }
 
+    /// Closes the connection with `connection.closed` on the stream, so that
+    /// the web UI attaches the sessions of that connection again.
+    #[cfg(feature = "host")]
+    async fn close(&self) {
+        drop(self.connection.lock().await.current.take());
+    }
+
     /// Closes the connection with no `connection.closed` on the stream, for
     /// an engine that has no session of the web UI.
     #[cfg(feature = "host")]
@@ -490,7 +497,7 @@ impl EngineClient {
             return match tokio::time::timeout(ANSWER, result).await {
                 Ok(answer) => answer,
                 Err(_) => {
-                    self.close_quietly().await;
+                    self.close().await;
                     Err(refused("The earlier engine did not answer in time.".into()))
                 }
             };
@@ -907,4 +914,62 @@ fn stopped() -> EngineError {
 
 fn lost(error: io::Error) -> EngineError {
     refused(format!("The connection to the engine failed: {error}."))
+}
+
+#[cfg(all(test, feature = "host"))]
+mod tests {
+    use super::*;
+
+    // The sessions of the web UI on that connection lose their output, so
+    // the web UI hears the end and attaches its terminals again.
+    #[tokio::test]
+    async fn an_earlier_engine_that_does_not_answer_in_time_ends_with_a_notice() {
+        // A Unix socket path has a short limit, and the macOS TMPDIR is long.
+        #[cfg(unix)]
+        let base = tempfile::tempdir_in("/tmp").unwrap();
+        #[cfg(windows)]
+        let base = tempfile::tempdir().unwrap();
+        let endpoint = Endpoint::in_folder(base.path().join("run"));
+        endpoint.prepare().unwrap();
+        let _lock = endpoint.lock().unwrap();
+        let mut listener = endpoint.bind().unwrap();
+        let (taken, mut held) = mpsc::unbounded_channel();
+        let engine = tokio::spawn(async move {
+            let stream = listener.accept().await.unwrap();
+            let mut socket = tokio_tungstenite::accept_async(stream).await.unwrap();
+            while let Some(Ok(Message::Text(text))) = socket.next().await {
+                let message: Value = serde_json::from_str(&text).unwrap();
+                if message["method"] != "hello" {
+                    let _ = taken.send(());
+                    continue;
+                }
+                let protocol = &message["params"]["protocol"];
+                let answer =
+                    serde_json::json!({"id": message["id"], "result": {"protocol": protocol}});
+                socket
+                    .send(Message::text(answer.to_string()))
+                    .await
+                    .unwrap();
+            }
+        });
+        let flow = Arc::new(Flow::default());
+        let (sink, mut stream) = mpsc::unbounded_channel();
+        flow.stream(Arc::new(move |bytes| {
+            let _ = sink.send(bytes);
+        }));
+        let scope = crate::router::Scope::default();
+        let client = EngineClient::other(endpoint, flow, Arc::new(|_| ()), scope);
+        let request = client.request(Request::ListSessions(Default::default()));
+        tokio::pin!(request);
+        tokio::select! {
+            _ = &mut request => panic!("the engine never answers"),
+            Some(()) = held.recv() => {}
+        }
+        // The clock moves on by itself to the answer time.
+        tokio::time::pause();
+        assert!(request.await.unwrap_err().message.contains("in time"));
+        let notice: Value = serde_json::from_slice(&stream.try_recv().unwrap()).unwrap();
+        assert_eq!(notice["event"], "connection.closed");
+        engine.abort();
+    }
 }

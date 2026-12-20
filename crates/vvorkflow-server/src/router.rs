@@ -9,7 +9,9 @@ use std::time::Duration;
 use serde_json::Value;
 use tokio::sync::{Notify, mpsc, oneshot};
 use tokio_tungstenite::tungstenite::Message;
-use vvorkflow_protocol::{ListSessions, Request, SessionInfo};
+use vvorkflow_protocol::{
+    EngineError, ListSessions, MAX_OPEN_REQUESTS, Request, Response, SessionInfo,
+};
 
 use crate::client::{Flow, Reach};
 use crate::{Endpoint, EngineClient, Token};
@@ -244,6 +246,101 @@ impl SessionRouter {
         self.ignored
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+}
+
+/// A request of a workbench for the earlier engines.
+enum Job {
+    /// A terminal operation of a session that this engine does not have.
+    Forward {
+        id: u64,
+        session: String,
+        request: Box<Request>,
+    },
+    /// The sessions of this engine, which the sessions of the earlier
+    /// engines go before.
+    List { id: u64, own: Vec<SessionInfo> },
+}
+
+/// The requests of one workbench for the earlier engines, in the order that
+/// the workbench sent them. One task sends them, so the reader of the
+/// workbench never waits for an earlier engine, and a slow earlier engine
+/// holds only the requests for its sessions.
+pub(crate) struct Routing {
+    jobs: mpsc::Sender<Job>,
+    unrouted: mpsc::Receiver<(u64, Request)>,
+    worker: tokio::task::AbortHandle,
+}
+
+impl Routing {
+    /// Starts the task that answers on `answers`. It ends with the routing.
+    pub(crate) fn start(router: Arc<SessionRouter>, answers: mpsc::Sender<Message>) -> Routing {
+        let (jobs, queue) = mpsc::channel(MAX_OPEN_REQUESTS);
+        let (back, unrouted) = mpsc::channel(MAX_OPEN_REQUESTS);
+        let worker = tokio::spawn(route(router, queue, answers, back)).abort_handle();
+        Routing {
+            jobs,
+            unrouted,
+            worker,
+        }
+    }
+
+    /// Queues a terminal operation of `session`. Returns false when the
+    /// queue is full: the workbench has too many open requests.
+    pub(crate) fn forward(&self, id: u64, session: String, request: Request) -> bool {
+        let job = Job::Forward {
+            id,
+            session,
+            request: Box::new(request),
+        };
+        self.jobs.try_send(job).is_ok()
+    }
+
+    /// Queues the answer to `session.list`, as [`Routing::forward`] does.
+    pub(crate) fn list(&self, id: u64, own: Vec<SessionInfo>) -> bool {
+        self.jobs.try_send(Job::List { id, own }).is_ok()
+    }
+
+    /// The next request that no earlier engine has, which the reader then
+    /// answers as a request of this engine.
+    pub(crate) async fn unrouted(routing: &mut Option<Routing>) -> Option<(u64, Request)> {
+        match routing {
+            Some(routing) => routing.unrouted.recv().await,
+            None => std::future::pending().await,
+        }
+    }
+}
+
+impl Drop for Routing {
+    fn drop(&mut self) {
+        self.worker.abort();
+    }
+}
+
+async fn route(
+    router: Arc<SessionRouter>,
+    mut queue: mpsc::Receiver<Job>,
+    answers: mpsc::Sender<Message>,
+    back: mpsc::Sender<(u64, Request)>,
+) {
+    while let Some(job) = queue.recv().await {
+        match job {
+            Job::Forward {
+                id,
+                session,
+                request,
+            } => {
+                if !router.forward(&session, &request, &answers, id).await
+                    && back.send((id, *request)).await.is_err()
+                {
+                    return;
+                }
+            }
+            Job::List { id, own } => {
+                let sessions = Response::Sessions(router.list_sessions(own).await);
+                crate::connection::reply(&answers, id, Ok::<_, EngineError>(sessions)).await;
+            }
+        }
     }
 }
 
