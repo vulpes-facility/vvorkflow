@@ -10,6 +10,7 @@ import {
   type TerminalPixels,
 } from './engine'
 import { counted } from '../lib/plural'
+import type { RecoveryPart } from './recovery'
 
 /**
  * Where a session sends its screen and its output: the terminal of a tab.
@@ -103,10 +104,11 @@ const engineRequests: SessionRequests = {
  * when each of them took it or stopped, so that a terminal that goes away
  * never stops the stream; a session attaches while a terminal shows it, and
  * detaches when none does. Each session sends input in order, independently
- * of size changes. The sessions attach again after
- * the connection ends.
+ * of size changes. The sessions attach again when the engine answers after
+ * the connection ends. The hub forgets a session that ended once no terminal
+ * shows it, also one that ended during a loss of the connection.
  */
-export class SessionHub {
+export class SessionHub implements RecoveryPart {
   private readonly encoder = new TextEncoder()
   private readonly entries = new Map<string, Entry>()
   private readonly requests: SessionRequests
@@ -152,7 +154,8 @@ export class SessionHub {
             const untaken = entry.sinks.get(sink)
             if (!untaken) return
             entry.sinks.delete(sink)
-            if (entry.sinks.size === 0 && !entry.ending && !entry.ended)
+            if (entry.sinks.size === 0 && entry.ended) this.forget(entry)
+            else if (entry.sinks.size === 0 && !entry.ending)
               this.barrier(entry, () => this.requests.detach(id))
             // A terminal that stops takes no more: its frames count as taken.
             for (const done of [...untaken]) done()
@@ -241,16 +244,34 @@ export class SessionHub {
         this.end(session, exitCode, signal)
         break
       }
-      case 'connection.closed':
-        // The attachments of the connection are gone: attach again, and the
-        // next request opens a new connection.
-        for (const entry of this.entries.values()) {
-          if (!entry.ended && entry.pendingBytes) this.pauseInput(entry)
-          if (entry.sinks.size > 0 && !entry.ended) this.attach(entry)
-        }
-        break
     }
     this.requests.acknowledge(size)
+  }
+
+  /**
+   * The connection ended, and its attachments with it. The engine may have
+   * lost the input that it did not confirm: that input pauses.
+   */
+  closed(): void {
+    for (const entry of this.entries.values())
+      if (!entry.ended && entry.pendingBytes) this.pauseInput(entry)
+  }
+
+  /**
+   * The engine answers again: each session that shows attaches again, and
+   * its attach tells if it ended. A session that no terminal shows and that
+   * the new list does not name ended during the loss, with no end event: the
+   * hub forgets it.
+   *
+   * @param listed The sessions of the engine now, when the probe read them.
+   */
+  restored(listed?: readonly SessionInfo[]): void {
+    const live = listed && new Set(listed.map((each) => each.id))
+    for (const entry of this.entries.values()) {
+      const shown = entry.sinks.size > 0
+      if (shown && !entry.ended) this.attach(entry)
+      else if (!shown && live && !live.has(entry.session.id)) this.forget(entry)
+    }
   }
 
   private attach(entry: Entry) {
@@ -275,8 +296,15 @@ export class SessionHub {
       entry.pendingBytes = 0
       entry.inputError = undefined
       for (const sink of entry.sinks.keys()) sink.end(code, signal)
+      if (entry.sinks.size === 0) this.forget(entry)
     }
     for (const listener of this.endListeners) listener(session)
+  }
+
+  /** Drops a session that ended, once no terminal shows it. */
+  private forget(entry: Entry) {
+    const id = entry.session.id
+    if (this.entries.get(id) === entry) this.entries.delete(id)
   }
 
   private write(entry: Entry, data: string, binary: boolean) {

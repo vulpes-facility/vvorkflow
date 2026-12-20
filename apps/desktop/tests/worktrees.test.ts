@@ -3,7 +3,8 @@ import type { StreamMessage } from '@/shared/api'
 
 // The process boundary: the IPC of Tauri, which the watch does not reach here.
 vi.mock('@tauri-apps/api/core', () => ({ invoke: vi.fn(), Channel: class {} }))
-const { routeStream, SessionHub, WorktreeWatch } = await import('@/shared/api')
+const { Recovery, routeStream, SessionHub, WorktreeWatch } =
+  await import('@/shared/api')
 
 const flush = () => new Promise((resolve) => setTimeout(resolve, 0))
 
@@ -36,17 +37,24 @@ describe('the worktree watch', () => {
     expect(sent).toEqual(['/code/a', '/code/b', '/code/b'])
   })
 
-  it('watches again after the end of the connection, and then tells that each path can be new', async () => {
-    const { sent, requests } = recorder()
+  it('watches again when the engine answers after the end of the connection, and then tells that each path can be new', async () => {
+    const { sent, refused, requests } = recorder()
     const watch = new WorktreeWatch(requests)
     const changes: unknown[] = []
     const stop = watch.subscribe((change) => changes.push(change))
     await watch.watch('/code/a')
     watch.receive({ worktree: '/code/a', paths: ['notes.md'] })
 
+    // The end of the connection sends nothing.
     watch.closed()
     await flush()
-    expect(sent).toEqual(['/code/a', '/code/a'])
+    expect(sent).toEqual(['/code/a'])
+    // A watch that fails while the network is down comes back at the restore.
+    refused.add('/code/a')
+    await watch.watch('/code/a')
+    watch.restored()
+    await flush()
+    expect(sent).toEqual(['/code/a', '/code/a', '/code/a'])
     expect(changes).toEqual([
       { worktree: '/code/a', paths: ['notes.md'] },
       { worktree: '/code/a', paths: null },
@@ -59,7 +67,7 @@ describe('the worktree watch', () => {
 })
 
 describe('the route of the stream', () => {
-  it('sends a change to the watch, the sessions to the hub, and the end of the connection to both', async () => {
+  it('sends a change to the watch, the sessions to the hub, and the end of the connection to the recovery', async () => {
     const { requests } = recorder()
     const watch = new WorktreeWatch(requests)
     const acknowledged: number[] = []
@@ -72,14 +80,21 @@ describe('the route of the stream', () => {
     })
     const taken: number[] = []
     let mailChanges = 0
-    const route = routeStream(
+    const mailChanged = () => {
+      mailChanges += 1
+    }
+    const recovery = new Recovery(async () => {}, [
+      watch,
+      hub,
+      { restored: mailChanged },
+    ])
+    const route = routeStream({
       hub,
       watch,
-      (bytes) => void taken.push(bytes),
-      () => {
-        mailChanges += 1
-      },
-    )
+      recovery,
+      taken: (bytes) => void taken.push(bytes),
+      mailChanged,
+    })
     const changes: unknown[] = []
     watch.subscribe((change) => changes.push(change))
     await watch.watch('/code/a')
@@ -102,9 +117,9 @@ describe('the route of the stream', () => {
     route({ event: { event: 'connection.closed', params: {} }, size: 50 })
     await flush()
 
-    expect(taken).toEqual([60, 40])
+    expect(taken).toEqual([60, 40, 50])
     expect(mailChanges).toBe(2)
-    expect(acknowledged).toEqual([70, 50])
+    expect(acknowledged).toEqual([70])
     expect(changes).toEqual([
       { worktree: '/code/a', paths: ['a.ts'] },
       { worktree: '/code/a', paths: null },
@@ -129,14 +144,16 @@ describe('the route of the stream', () => {
       acknowledge: taken,
     })
     let mailChanges = 0
-    const route = routeStream(
+    const watch = new WorktreeWatch(recorder().requests)
+    const route = routeStream({
       hub,
-      new WorktreeWatch(recorder().requests),
+      watch,
+      recovery: new Recovery(async () => {}, [watch, hub]),
       taken,
-      () => {
+      mailChanged: () => {
         mailChanges += 1
       },
-    )
+    })
     function pass() {
       while (waiting.length > 0 && unread < limit) {
         const message = waiting.shift()!
@@ -187,6 +204,7 @@ it('drops removed worktrees and orders a fast reopen after unwatch', async () =>
   watch.sync(new Set(['main', 'linked']))
   await flush()
   watch.closed()
+  watch.restored()
   await flush()
   expect(calls).toEqual([
     'watch main',

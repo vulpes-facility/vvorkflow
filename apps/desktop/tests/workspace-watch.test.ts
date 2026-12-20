@@ -7,6 +7,7 @@ vi.mock('@tauri-apps/api/core', () => ({
 }))
 const {
   EngineRequestError,
+  Recovery,
   WorkspaceWatch,
   WorktreeWatch,
   SessionHub,
@@ -71,14 +72,13 @@ describe('the workspace file watch', () => {
     const failed = vi.fn()
     const taken = vi.fn()
     const watch = new WorkspaceWatch(read)
-    const route = routeStream(
-      new SessionHub(),
-      new WorktreeWatch(),
+    const route = routeStream({
+      hub: new SessionHub(),
+      watch: new WorktreeWatch(),
+      recovery: new Recovery(async () => {}, [{ restored: watch.changed }]),
       taken,
-      undefined,
-      undefined,
-      watch.changed,
-    )
+      workspaceChanged: watch.changed,
+    })
     const stop = watch.subscribe({ key: '/a', update, failed })
     await flush()
     route({ event: { event: 'workspace.changed', params: {} }, size: 42 })

@@ -1,5 +1,11 @@
 import { useQueryClient } from '@tanstack/react-query'
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useState,
+  useSyncExternalStore,
+} from 'react'
 import {
   agentHome,
   gitSource,
@@ -18,7 +24,12 @@ import { engineConnections } from '../api/engine-connections'
 import { projectQuery, useEngineExplorer } from '../api/engine-explorer'
 import { engineFiles } from '../api/engine-files'
 import { useEngineProjects } from '../api/engine-projects'
-import { engineMail, engineUsage, worktreeWatch } from '../api/engine-stream'
+import {
+  engineMail,
+  engineUsage,
+  recovery,
+  worktreeWatch,
+} from '../api/engine-stream'
 import { terminalWorktree } from '../model/terminal-owner'
 import { WorkspaceJournal } from '../model/workspace-journal'
 import { useEngineTerminals, useSessionList } from '../api/engine-terminals'
@@ -40,6 +51,10 @@ interface WorkbenchProps {
 export function Workbench({ platform, windowControls }: WorkbenchProps) {
   const [journal] = useState(() => new WorkspaceJournal())
   const list = useSessionList()
+  const reconnecting = useSyncExternalStore(
+    recovery.subscribe,
+    recovery.reconnecting,
+  )
   const workspaces = useEngineWorkspace(journal, list.refresh)
   const current = workspaces.workspace
   const { repositories, errors, explorer } = useEngineExplorer(
@@ -131,6 +146,7 @@ export function Workbench({ platform, windowControls }: WorkbenchProps) {
       platform={platform}
       context={context}
       journal={journal}
+      reconnecting={reconnecting}
       syncProblem={workspaces.syncProblem}
       terminalProblem={problem}
       windowControls={windowControls}

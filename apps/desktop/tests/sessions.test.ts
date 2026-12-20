@@ -149,11 +149,7 @@ describe('the session hub', () => {
       await flush()
       session.write?.('secret')
       session.write?.('\r')
-      if (disconnect)
-        hub.receive({
-          event: { event: 'connection.closed', params: {} },
-          size: 20,
-        })
+      if (disconnect) hub.closed()
       first.reject(new Error('refused'))
       await flush()
       expect(inputError).toHaveBeenCalledTimes(1)
@@ -306,7 +302,7 @@ describe('the session hub', () => {
     expect(acknowledged).toEqual([20, 30, 40])
   })
 
-  it('passes the events of a session to its terminals, and attaches again after the connection ends', async () => {
+  it('passes the events of a session to its terminals, and attaches again when the engine answers after the connection ends', async () => {
     const { requests, sent, acknowledged } = recorder()
     const hub = new SessionHub(requests)
     const session = hub.session(info)
@@ -320,7 +316,11 @@ describe('the session hub', () => {
       },
       size: 70,
     })
-    hub.receive({ event: { event: 'connection.closed', params: {} }, size: 50 })
+    // The end of the connection sends nothing; the restore attaches again.
+    hub.closed()
+    await flush()
+    expect(sent).toEqual([`attach ${info.id}`])
+    hub.restored()
     hub.receive({
       event: {
         event: 'session.ended',
@@ -334,7 +334,7 @@ describe('the session hub', () => {
       'end 0 null',
       `listener ${info.id}`,
     ])
-    expect(acknowledged).toEqual([70, 50, 80])
+    expect(acknowledged).toEqual([70, 80])
     expect(sent).toEqual([`attach ${info.id}`, `attach ${info.id}`])
     // An ended session takes no input.
     session.write?.('x')
@@ -377,6 +377,54 @@ describe('the session hub', () => {
     })
     expect(ended).toEqual([info.id])
     expect(acknowledged).toEqual([80])
+  })
+
+  it('forgets a session that ended once no terminal shows it', () => {
+    const { requests } = recorder()
+    const hub = new SessionHub(requests)
+    const ended = (session: string) =>
+      hub.receive({
+        event: {
+          event: 'session.ended',
+          params: { session, exitCode: 0, signal: null },
+        },
+        size: 80,
+      })
+    // The end comes while a terminal shows it, and the terminal closes.
+    const shown = hub.session(info)
+    const unsubscribe = shown.subscribe(terminal().sink)
+    ended(info.id)
+    expect(hub.session(info)).toBe(shown)
+    unsubscribe()
+    expect(hub.session(info)).not.toBe(shown)
+    // The end of a session that no terminal shows.
+    const other = { ...info, id: '0123456789abcdef' }
+    const hidden = hub.session(other)
+    ended(other.id)
+    expect(hub.session(other)).not.toBe(hidden)
+  })
+
+  it('forgets at the restore each session that no terminal shows and the new list does not name', async () => {
+    const { requests, sent } = recorder()
+    const hub = new SessionHub(requests)
+    const at = (id: string) => ({ ...info, id })
+    // Shown, and not listed: it stays, and its attach tells if it ended.
+    const shown = hub.session(info)
+    shown.subscribe(terminal().sink)
+    // Not shown: one ended in the loss with no end event, one still runs.
+    const gone = hub.session(at('0123456789abcdef'))
+    const running = hub.session(at('fedcba9876543210'))
+    await flush()
+    sent.length = 0
+
+    hub.closed()
+    hub.restored([at('fedcba9876543210')])
+    await flush()
+
+    expect(sent).toEqual([`attach ${info.id}`])
+    expect(hub.session(info)).toBe(shown)
+    expect(hub.session(at('fedcba9876543210'))).toBe(running)
+    expect(hub.session(at('0123456789abcdef'))).not.toBe(gone)
   })
 
   it('ends a terminal whose session ended while no terminal showed it', async () => {
