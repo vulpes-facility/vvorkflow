@@ -42,6 +42,42 @@ describe('workspace backups', () => {
     await expect(result).resolves.toBe(true)
     expect(writes).toEqual(['afirst', 'asecond'])
   })
+  it('writes the workspace of a switch when a write of the last one is still on its way', async () => {
+    const journal = new WorkspaceJournal()
+    const writes: { key: string; state: WorkspaceTabs }[] = []
+    let finish = () => {}
+    const slow = new Promise<void>((resolve) => {
+      finish = resolve
+    })
+    const save = async (key: string, state: WorkspaceTabs) => {
+      writes.push({ key, state })
+      if (key === 'a') await slow
+    }
+    journal.activate({ key: 'a', save }, () => ({ groups: [] }), {
+      groups: [],
+      expanded: ['a-tree'],
+    })
+    // The backup of A starts, as the timer after a change starts it.
+    journal.changed()
+    void journal.flush()
+    await Promise.resolve()
+
+    // The window switches to B while the engine writes A, and B changes.
+    journal.activate({ key: 'b', save }, () => ({ groups: [] }), {
+      groups: [],
+      expanded: ['b-tree'],
+    })
+    journal.changed()
+    // The window closes.
+    const close = journal.flush()
+    finish()
+
+    await expect(close).resolves.toBe(true)
+    expect(writes.map(({ key, state }) => [key, state.expanded])).toEqual([
+      ['a', ['a-tree']],
+      ['b', ['b-tree']],
+    ])
+  })
   it('blocks a switch after a failed backup and lets the user retry', async () => {
     const journal = new WorkspaceJournal()
     const report = vi.fn()
