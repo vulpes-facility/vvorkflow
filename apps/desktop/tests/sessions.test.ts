@@ -277,6 +277,35 @@ describe('the session hub', () => {
     expect(acknowledged).toEqual([26, 20])
   })
 
+  it('acknowledges the frames that a terminal did not take when it stops', () => {
+    const { requests, acknowledged } = recorder()
+    const hub = new SessionHub(requests)
+    const session = hub.session(info)
+    // The first terminal goes away before it takes its frames, as a
+    // disposed terminal does: it never calls `done`.
+    const gone = terminal()
+    const kept = terminal()
+    const stop = session.subscribe(gone.sink)
+    session.subscribe(kept.sink)
+    const output = (size: number) =>
+      hub.receive({
+        frame: { kind: 'output', session: info.id, bytes: new Uint8Array(3) },
+        size,
+      })
+    output(20)
+    output(30)
+    kept.takeAll()
+    expect(acknowledged).toEqual([])
+    stop()
+    expect(acknowledged).toEqual([20, 30])
+    // A late `done` of the terminal that left counts for nothing.
+    gone.takeAll()
+    output(40)
+    expect(acknowledged).toEqual([20, 30])
+    kept.takeAll()
+    expect(acknowledged).toEqual([20, 30, 40])
+  })
+
   it('passes the events of a session to its terminals, and attaches again after the connection ends', async () => {
     const { requests, sent, acknowledged } = recorder()
     const hub = new SessionHub(requests)

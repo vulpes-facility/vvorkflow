@@ -3,6 +3,7 @@ import { fileURLToPath } from 'node:url'
 import { Unicode11Addon } from '@xterm/addon-unicode11'
 import { Terminal } from '@xterm/headless'
 import { describe, expect, it } from 'vitest'
+import { limitRepeat } from '../src/shared/ui/terminal-repeat.ts'
 
 // The screen bytes of the engine, for the records of
 // `crates/vvorkflow-engine/tests/screens/`: a terminal that gets the screen
@@ -108,6 +109,7 @@ function newTerminal(cols: number, rows: number): Terminal {
   })
   terminal.loadAddon(new Unicode11Addon())
   terminal.unicode.activeVersion = '11'
+  limitRepeat(terminal)
   return terminal
 }
 

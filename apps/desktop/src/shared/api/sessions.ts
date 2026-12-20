@@ -74,7 +74,8 @@ export interface SessionRequests {
 /** One session of the engine, and the terminals that show it. */
 interface Entry {
   session: TerminalSession
-  sinks: Set<TerminalSink>
+  /** Each terminal, and the `done` of each frame that it did not take yet. */
+  sinks: Map<TerminalSink, Set<() => void>>
   writes: Promise<void>
   sizes: Promise<void>
   nextWrite?: { data: string; binary: boolean; bytes: number }
@@ -98,7 +99,8 @@ const engineRequests: SessionRequests = {
  * The client side of the terminal sessions of the engine
  * (docs/architecture.md, "Terminal sessions"): it routes the one stream of
  * the engine to the terminals of each session, and acknowledges each message
- * when all of them took it; a session attaches while a terminal shows it, and
+ * when each of them took it or stopped, so that a terminal that goes away
+ * never stops the stream; a session attaches while a terminal shows it, and
  * detaches when none does. Each session sends input in order, independently
  * of size changes. The sessions attach again after
  * the connection ends.
@@ -130,7 +132,7 @@ export class SessionHub {
     if (known) return known.session
     const id = info.id
     const entry: Entry = {
-      sinks: new Set(),
+      sinks: new Map(),
       writes: Promise.resolve(),
       sizes: Promise.resolve(),
       pendingBytes: 0,
@@ -142,13 +144,17 @@ export class SessionHub {
         title: info.title,
         folder: info.folder,
         subscribe: (sink) => {
-          entry.sinks.add(sink)
+          if (!entry.sinks.has(sink)) entry.sinks.set(sink, new Set())
           if (entry.inputError) sink.inputError?.(entry.inputError)
           if (entry.sinks.size === 1 && !entry.ended) this.attach(entry)
           return () => {
+            const untaken = entry.sinks.get(sink)
+            if (!untaken) return
             entry.sinks.delete(sink)
             if (entry.sinks.size === 0 && !entry.ending && !entry.ended)
               this.barrier(entry, () => this.requests.detach(id))
+            // A terminal that stops takes no more: its frames count as taken.
+            for (const done of [...untaken]) done()
           }
         },
         write: (data, binary = false) => {
@@ -158,7 +164,7 @@ export class SessionHub {
         resumeInput: () => {
           if (!entry.inputError || entry.ended) return
           entry.inputError = undefined
-          for (const sink of entry.sinks) sink.inputError?.(undefined)
+          for (const sink of entry.sinks.keys()) sink.inputError?.(undefined)
         },
         resize: (columns, rows, pixels) => {
           if (entry.ended) return
@@ -204,15 +210,20 @@ export class SessionHub {
         this.requests.acknowledge(size)
         return
       }
+      // Only the first terminal answers the queries of the program.
+      const [[responder]] = sinks
       let left = sinks.length
-      const done = () => {
-        left -= 1
-        if (left === 0) this.requests.acknowledge(size)
-      }
-      for (const sink of sinks) {
+      for (const [sink, untaken] of sinks) {
+        // Each terminal takes the frame once: with `done`, or when it stops.
+        const done = () => {
+          if (!untaken.delete(done)) return
+          left -= 1
+          if (left === 0) this.requests.acknowledge(size)
+        }
+        untaken.add(done)
         if (frame.kind === 'screen')
           sink.screen(frame.columns, frame.rows, frame.bytes, done)
-        else sink.output(frame.bytes, done, frame.passive || sink !== sinks[0])
+        else sink.output(frame.bytes, done, frame.passive || sink !== responder)
       }
       return
     }
@@ -220,7 +231,7 @@ export class SessionHub {
     switch (event.event) {
       case 'session.resized': {
         const { session, columns, rows } = event.params
-        for (const sink of this.entries.get(session)?.sinks ?? [])
+        for (const sink of this.entries.get(session)?.sinks.keys() ?? [])
           sink.resize(columns, rows)
         break
       }
@@ -262,7 +273,7 @@ export class SessionHub {
       entry.ended = true
       entry.pendingBytes = 0
       entry.inputError = undefined
-      for (const sink of entry.sinks) sink.end(code, signal)
+      for (const sink of entry.sinks.keys()) sink.end(code, signal)
     }
     for (const listener of this.endListeners) listener(session)
   }
@@ -305,7 +316,7 @@ export class SessionHub {
     entry.nextWrite = undefined
     entry.inputError = `Input paused. The engine did not confirm ${entry.pendingBytes} ${entry.pendingBytes === 1 ? 'byte' : 'bytes'}. Check the command before you continue.`
     entry.pendingBytes = 0
-    for (const sink of entry.sinks) sink.inputError?.(entry.inputError)
+    for (const sink of entry.sinks.keys()) sink.inputError?.(entry.inputError)
   }
 
   private barrier(entry: Entry, request: () => Promise<unknown>) {

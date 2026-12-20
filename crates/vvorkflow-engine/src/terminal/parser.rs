@@ -18,6 +18,12 @@ const OSC_PAYLOAD_LIMIT: usize = 10_000_000;
 pub(super) const PENDING_LIMIT: usize = 4096;
 /// The most bytes of an OSC payload that the parser keeps: the limit of a title.
 pub(super) const OSC_KEEP: usize = 1024;
+/// The most bytes of the prefix and the intermediates of a sequence that the
+/// parser keeps. xterm.js finds the handler of a sequence from its last 3 such
+/// bytes, and no handler has more than a prefix and 2 intermediates. So a
+/// sequence with 4 or more does nothing in xterm.js and in the engine, and so
+/// does a sequence that starts with the 4 kept bytes.
+const COLLECT_LIMIT: usize = 4;
 
 /// The parameters of a CSI or a DCS sequence. A missing parameter is 0, and a
 /// missing sub-parameter is -1, as in xterm.js.
@@ -460,13 +466,13 @@ pub(super) struct Parser {
     params: Params,
     collect: Vec<u8>,
     osc: Osc,
-    /// The code points of the current sequence, from its start, while they
-    /// are at most [`PENDING_LIMIT`] bytes.
-    pending: Vec<u32>,
-    pending_bytes: usize,
-    /// The first code points of the current sequence, up to the end of its
-    /// introducer, kept when `pending` grows too long.
-    introducer: Vec<u32>,
+    /// The bytes of the current sequence, from its start, while they are at
+    /// most [`PENDING_LIMIT`].
+    pending: Vec<u8>,
+    /// The first bytes of the current sequence, up to the end of its
+    /// introducer and at most [`PENDING_LIMIT`], kept when `pending` grows too
+    /// long.
+    introducer: Vec<u8>,
     introducer_done: bool,
     overflow: bool,
     codes: Vec<u32>,
@@ -509,7 +515,10 @@ impl Parser {
                     0x3A => self.params.add_sub_param(-1),
                     _ => self.params.add_digit(code as i32 - 0x30),
                 },
-                Action::Collect => self.collect.push(code as u8),
+                Action::Collect if self.collect.len() < COLLECT_LIMIT => {
+                    self.collect.push(code as u8);
+                }
+                Action::Collect => {}
                 Action::EscDispatch => perform.esc_dispatch(&self.collect, code),
                 Action::Clear => {
                     self.params.reset();
@@ -545,7 +554,6 @@ impl Parser {
 
     fn clear_pending(&mut self) {
         self.pending.clear();
-        self.pending_bytes = 0;
         self.introducer.clear();
         self.introducer_done = false;
         self.overflow = false;
@@ -565,24 +573,25 @@ impl Parser {
         if action == Action::Execute {
             return;
         }
+        let mut utf8 = [0; 4];
+        let bytes = char::from_u32(code).map_or(&[][..], |c| c.encode_utf8(&mut utf8).as_bytes());
         if !self.introducer_done {
-            self.introducer.push(code);
-            self.introducer_done = matches!(next, State::OscString | State::SosPmApcString)
-                || action == Action::DcsHook
-                || self.introducer.len() >= PENDING_LIMIT;
+            self.introducer_done = self.introducer.len() + bytes.len() > PENDING_LIMIT;
+            if !self.introducer_done {
+                self.introducer.extend_from_slice(bytes);
+                self.introducer_done = matches!(next, State::OscString | State::SosPmApcString)
+                    || action == Action::DcsHook;
+            }
         }
         if self.overflow {
             return;
         }
-        let size = char::from_u32(code).map_or(0, char::len_utf8);
-        if self.pending_bytes + size > PENDING_LIMIT {
+        if self.pending.len() + bytes.len() > PENDING_LIMIT {
             self.overflow = true;
             self.pending.clear();
-            self.pending_bytes = 0;
             return;
         }
-        self.pending.push(code);
-        self.pending_bytes += size;
+        self.pending.extend_from_slice(bytes);
     }
 
     /// The bytes that put a new parser in the state of this parser, as far as
@@ -590,17 +599,9 @@ impl Parser {
     /// then the start of a character that is not complete.
     pub fn pending(&self) -> Vec<u8> {
         let mut out = Vec::new();
-        let push = |out: &mut Vec<u8>, codes: &[u32]| {
-            for &code in codes {
-                if let Some(c) = char::from_u32(code) {
-                    let mut buffer = [0; 4];
-                    out.extend_from_slice(c.encode_utf8(&mut buffer).as_bytes());
-                }
-            }
-        };
         if self.state != State::Ground {
             if !self.overflow {
-                push(&mut out, &self.pending);
+                out.extend_from_slice(&self.pending);
             } else {
                 match self.state {
                     // A long string: its start, so that the terminal reads
@@ -609,7 +610,7 @@ impl Parser {
                     | State::SosPmApcString
                     | State::DcsPassthrough
                     | State::DcsIgnore => {
-                        push(&mut out, &self.introducer);
+                        out.extend_from_slice(&self.introducer);
                     }
                     // A long CSI: its parameters as the parser keeps them.
                     State::CsiParam | State::CsiIntermediate | State::CsiEntry => {
@@ -623,7 +624,7 @@ impl Parser {
                         out.extend_from_slice(&intermediates);
                     }
                     State::CsiIgnore => out.extend_from_slice(b"\x1b[??"),
-                    _ => push(&mut out, &self.introducer),
+                    _ => out.extend_from_slice(&self.introducer),
                 }
             }
         }
