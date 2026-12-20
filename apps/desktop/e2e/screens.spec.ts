@@ -82,8 +82,8 @@ const screens = [
   'screens-workbench--agents',
   'screens-workbench--agents-light',
   'screens-workbench--agents-usage',
-  'screens-workbench--mail',
-  'screens-workbench--mail-light',
+  'screens-workbench--pager',
+  'screens-workbench--pager-light',
   'screens-workbench--source-control',
   'screens-workbench--quick-open',
   'screens-workbench--search',
@@ -424,7 +424,7 @@ for (const id of screens) {
         ),
       )
     }
-    if (id.startsWith('screens-workbench--mail')) {
+    if (id.startsWith('screens-workbench--pager')) {
       await page.getByRole('tab', { name: 'Pager' }).click()
       await page.getByRole('button', { name: /All 18 checks/ }).waitFor()
     }

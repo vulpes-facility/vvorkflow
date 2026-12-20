@@ -117,7 +117,7 @@ export function MailView({
   if (!snapshot)
     return (
       <p role="status" className="px-3 py-2 text-ui text-muted-foreground">
-        Loading mail…
+        Loading Pager…
       </p>
     )
   const placeOf = (run: MailRun) =>

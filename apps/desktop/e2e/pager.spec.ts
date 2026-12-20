@@ -3,7 +3,7 @@ import AxeBuilder from '@axe-core/playwright'
 
 test.beforeEach(async ({ page }) => {
   await page.goto(
-    '/iframe.html?id=screens-workbench--mail&viewMode=story&globals=a11y.manual:!true',
+    '/iframe.html?id=screens-workbench--pager&viewMode=story&globals=a11y.manual:!true',
   )
   await page.getByRole('tab', { name: 'Pager' }).click()
 })
