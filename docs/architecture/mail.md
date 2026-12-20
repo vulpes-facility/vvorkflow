@@ -225,7 +225,17 @@ A message does not change the permissions for executing the work. A read-only ch
    The engine MUST NOT publish an ordinary terminal, another engine's roster, a full path, a native conversation ID or a terminal credential.
 2. A paired engine gets its routes from the same verified grants as the listener.\
    Each owner MUST grant mail access for this link.\
-   When both peers connect, they keep one route for each remote engine instance.\
+   A direct route has the saved address of the paired device.\
+   The dialing engine uses the address of its destination.\
+   The accepting engine reads the address from the grant of the authenticated device certificate.\
+   One engine at a time listens on an address and handles the mail links of the device ([Engine versions](engine.md#engine-versions)).\
+   Thus the engines keep one route for each saved address.\
+   A new authenticated link for an address MUST replace the previous route and its runs at once.\
+   This also applies to a new engine instance after a restart, an update or a handover.\
+   The previous engine can leave a half-open connection without a close.\
+   Thus a public agent ID MUST NOT resolve to a run of the previous engine.\
+   When the same two instances connect at the same time, both ends keep the connection in the same direction.\
+   A loopback token link or a grant without a return address has no saved address. Its route ends with its connection.\
    The connection manager supplies manual addresses and credentials to the daemon through the private local endpoint.\
    For loopback it derives a separate mail key from each saved token.\
    For direct access it sends the pinned public certificate.\

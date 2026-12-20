@@ -606,20 +606,24 @@ impl<'a> Link<'a> {
             return Err(());
         }
         let mut routes = mail.peers.routes();
-        // Keep one full-duplex link. For simultaneous dials both ends
-        // prefer the same direction. A single dial from either side works.
-        if let Some(peer) = address
-            && let Some((&previous, route)) = routes
-                .iter()
-                .find(|(_, r)| r.address == Some(peer) && r.engine == engine)
-        {
+        if let Some(peer) = address {
+            // Keep one full-duplex link. For simultaneous dials between the
+            // same instances both ends prefer the same direction.
             let prefer_dial = mail.peers.instance < engine;
-            // A newly authenticated inbound connection from the same
-            // instance can replace a half-open socket after a peer wakes.
-            if route.owner.is_some() != owner.is_some() && owner.is_some() != prefer_dial {
+            if routes.values().any(|r| {
+                r.address == Some(peer)
+                    && r.engine == engine
+                    && r.owner.is_some() != owner.is_some()
+                    && owner.is_some() != prefer_dial
+            }) {
                 return Err(());
             }
-            routes.remove(&previous);
+            // One engine at a time listens on a saved address, so a newly
+            // authenticated link replaces every route there: a half-open
+            // socket after the peer wakes, or the runs of an instance that
+            // restarted or handed over without a close. Dropping a route
+            // drops its sender, which also ends its link.
+            routes.retain(|_, r| r.address != Some(peer));
         }
         routes.insert(
             id,
