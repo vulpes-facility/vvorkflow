@@ -1,5 +1,6 @@
 import type { DockviewApi } from 'dockview-react'
 import { useEffect, type RefObject } from 'react'
+import { focusOrigin } from '@/shared/ui'
 import { commandKey, hasModal } from './command-input'
 
 /** Finds the elements of one region of the window. */
@@ -70,7 +71,7 @@ export function useRegionShortcuts(
       const targets = found.map((elements) =>
         elements.map(tabStop).find(Boolean),
       )
-      const active = document.activeElement
+      const active = focusOrigin()
       const current = found.findIndex((elements) =>
         elements.some((element) => element.contains(active)),
       )

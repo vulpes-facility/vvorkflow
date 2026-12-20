@@ -171,24 +171,83 @@ test('Pager filters the roster and deliveries by room without joining', async ({
   await expect(agents(page)).toHaveCount(2)
 })
 
-test('window shortcuts work while a popover is open, and a shortcut that opens another layer or moves the focus closes it', async ({
-  page,
-}) => {
+test('window shortcuts work while a popover is open', async ({ page }) => {
   const details = page.getByRole('button', { name: 'win-tests details' })
-  const popover = page.getByRole('dialog', { name: 'win-tests' })
   await details.click()
-  await expect(popover).toBeVisible()
-  await page.keyboard.press('Meta+Shift+P')
-  await expect(
-    page.getByRole('option', { name: /Show Explorer/ }),
-  ).toBeVisible()
-  await expect(popover).toBeHidden()
-  await page.keyboard.press('Escape')
-
-  await details.click()
-  await expect(popover).toBeVisible()
+  await expect(page.getByRole('dialog', { name: 'win-tests' })).toBeVisible()
   await page.keyboard.press('Meta+Shift+E')
   await expect(page.getByRole('tabpanel', { name: 'Explorer' })).toBeVisible()
   await expect(page.locator('[data-region="side-bar"] :focus')).toHaveCount(1)
-  await expect(popover).toBeHidden()
 })
+
+const escape = (page: Page) => page.keyboard.press('Escape')
+
+// A shortcut that opens another layer, or that moves the focus out, closes
+// the popover, and acts from its trigger: when the layer closes, the focus is
+// on the trigger again.
+for (const { name, platform, keys, opened, close } of [
+  {
+    name: 'the palette',
+    platform: 'macos',
+    keys: ['Meta+Shift+P'],
+    opened: (page: Page) => page.getByRole('option', { name: /Show Explorer/ }),
+    close: escape,
+  },
+  {
+    name: 'a dialog',
+    platform: 'macos',
+    keys: ['Meta+N'],
+    opened: (page: Page) => page.getByRole('dialog', { name: 'New project' }),
+    close: escape,
+  },
+  {
+    name: 'a menu',
+    platform: 'linux',
+    // F10 gives the focus to the menu bar, and ArrowDown opens its menu.
+    keys: ['F10', 'ArrowDown'],
+    opened: (page: Page) => page.getByRole('menu'),
+    // Escape closes the menu, and then leaves the menu bar.
+    close: async (page: Page) => {
+      await escape(page)
+      await expect(
+        page.getByRole('menubar').getByRole('menuitem', { name: 'File' }),
+      ).toBeFocused()
+      await escape(page)
+    },
+  },
+  {
+    name: 'a move of the focus',
+    platform: 'macos',
+    keys: ['F6'],
+    // F6 moves from the region of the trigger to the tabs of the editor.
+    opened: (page: Page) =>
+      page.locator('.dv-active-group .dv-tabs-container :focus'),
+    close: undefined,
+  },
+]) {
+  test(`${name} from a shortcut closes the popover and acts from its trigger`, async ({
+    page,
+  }) => {
+    await page.goto(
+      `/iframe.html?id=screens-workbench--pager&viewMode=story&globals=a11y.manual:!true&args=platform:${platform}`,
+    )
+    await page.getByRole('tab', { name: 'Pager' }).click()
+    // The trigger and the popover, also while another layer hides them.
+    const trigger = page.getByRole('button', {
+      name: 'win-tests details',
+      includeHidden: true,
+    })
+    const open = page.locator('[data-slot="popover-content"][data-open]')
+    await trigger.focus()
+    await page.keyboard.press('Enter')
+    await expect(open).toHaveCount(1)
+    for (const key of keys) await page.keyboard.press(key)
+    await expect(opened(page)).toBeVisible()
+    await expect(trigger).toHaveAttribute('aria-expanded', 'false')
+    await expect(open).toHaveCount(0)
+    if (!close) return
+    await close(page)
+    await expect(open).toHaveCount(0)
+    await expect(trigger).toBeFocused()
+  })
+}

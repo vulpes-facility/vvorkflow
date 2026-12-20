@@ -173,6 +173,7 @@ The shell follows value 5 of the [core values](../core-values.md).
    A popover is not modal: Tab can move the focus out of it, and then it closes.\
    While a popover is open, the shortcuts of the window and the input of a terminal keep working (`hasModal`).\
    A shortcut that moves the focus out of the popover, or opens another layer such as the palette, a dialog or a menu, closes it.\
+   Such a shortcut acts from the trigger of the popover (`focusOrigin`): the layer gives the focus back to the trigger when it closes, and F6 moves from the region of the trigger.\
    Its targets are 24 by 24 CSS pixels or more, it uses only the design tokens, and it stays in a window of 320 CSS pixels.\
    Content that shows on hover or keyboard focus, such as the tooltip of its control, follows WCAG 2.2 SC 1.4.13: Escape closes it, the pointer can move onto it, and it stays until the user moves away.
 4. A browser page hides while a popover is open, because a webview stays over the web UI ([Browser panel](../architecture/workbench.md#browser-panel)).

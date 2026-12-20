@@ -1,12 +1,32 @@
 import { renderPopup } from './popup'
 import { Popover as PopoverPrimitive } from '@base-ui/react/popover'
 import { cn } from 'cn'
-import { useId } from 'react'
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useId,
+  useRef,
+} from 'react'
 
 import { keepMovedFocus } from './final-focus'
 
-function Popover({ ...props }: PopoverPrimitive.Root.Props) {
-  return <PopoverPrimitive.Root data-slot="popover" {...props} />
+/** Closes the popover of a content. */
+const ClosePopover = createContext(() => {})
+
+function Popover(props: Omit<PopoverPrimitive.Root.Props, 'actionsRef'>) {
+  const actions = useRef<PopoverPrimitive.Root.Actions>(null)
+  const close = useCallback(() => actions.current?.close(), [])
+  return (
+    <ClosePopover value={close}>
+      <PopoverPrimitive.Root
+        data-slot="popover"
+        actionsRef={actions}
+        {...props}
+      />
+    </ClosePopover>
+  )
 }
 
 function PopoverTrigger({ ...props }: PopoverPrimitive.Trigger.Props) {
@@ -32,6 +52,26 @@ function PopoverContent({
     'align' | 'alignOffset' | 'side' | 'sideOffset'
   >) {
   const owner = useId()
+  const close = useContext(ClosePopover)
+  const popup = useRef<HTMLDivElement>(null)
+  // A focus that goes out of the popover, and not to its trigger, closes it:
+  // the palette, a dialog, a menu, or a region that a shortcut such as F6
+  // moved the focus to. Base UI closes the popover on Tab, but not when the
+  // other layer takes the focus first.
+  useEffect(() => {
+    const leave = ({ target }: FocusEvent) => {
+      const element = popup.current
+      if (
+        element &&
+        target instanceof Element &&
+        !element.contains(target) &&
+        target.getAttribute('aria-controls') !== element.id
+      )
+        close()
+    }
+    document.addEventListener('focusin', leave)
+    return () => document.removeEventListener('focusin', leave)
+  }, [close])
   return (
     <PopoverPrimitive.Portal>
       <PopoverPrimitive.Positioner
@@ -51,9 +91,26 @@ function PopoverContent({
           )}
           finalFocus={keepMovedFocus(finalFocus, owner)}
           {...props}
+          ref={popup}
         />
       </PopoverPrimitive.Positioner>
     </PopoverPrimitive.Portal>
+  )
+}
+
+/**
+ * The element that has the focus for the window: the active element, or, in a
+ * popover, its trigger. The popover closes when another layer or region takes
+ * the focus, so a layer gives the focus back to the trigger when it closes,
+ * and F6 moves from the region of the trigger.
+ */
+function focusOrigin() {
+  const active = document.activeElement
+  const popover = active?.closest('[data-slot="popover-content"]')
+  return (
+    (popover?.id &&
+      document.querySelector(`[aria-controls="${CSS.escape(popover.id)}"]`)) ||
+    active
   )
 }
 
@@ -91,6 +148,7 @@ function PopoverDescription({
 }
 
 export {
+  focusOrigin,
   Popover,
   PopoverContent,
   PopoverDescription,

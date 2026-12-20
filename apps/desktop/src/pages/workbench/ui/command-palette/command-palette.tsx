@@ -9,6 +9,7 @@ import { cn, type Platform } from '@/shared/lib'
 import {
   Button,
   Dialog,
+  focusOrigin,
   DialogContent,
   DialogTitle,
   Shortcut,
@@ -245,7 +246,7 @@ function Palette({
   // as the element to give the focus back to, so the palette keeps the
   // element before for `finalFocus`.
   useEffect(() => {
-    const active = document.activeElement
+    const active = focusOrigin()
     // A command can reopen this palette for a choice before the closing
     // dialog has returned focus. Keep the original control across that step.
     if (
