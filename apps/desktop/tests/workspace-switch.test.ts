@@ -90,6 +90,8 @@ function windowOf(
     show: ({ workspace }) => void shown.push(workspace.key),
     watch: () => () => {},
     changed: () => {},
+    // The window shows no workspace.
+    leave: () => void shown.push(''),
     ...steps,
   })
   /** Shows `target` with a new request, and lets each answer go. */
@@ -99,6 +101,29 @@ function windowOf(
     return showing
   }
   return { switcher, calls, shown, open }
+}
+
+/** A promise that the test settles. */
+function deferred() {
+  let resolve!: () => void
+  const promise = new Promise<void>((settle) => {
+    resolve = settle
+  })
+  return { promise, resolve }
+}
+
+/** Each window shows a workspace that no other window shows, and owns it. */
+function expectEachOwnsWhatItShows(
+  core: ReturnType<typeof appCore>,
+  windows: Record<string, ReturnType<typeof windowOf>>,
+) {
+  const showing = Object.entries(windows).flatMap(([label, window]) => {
+    const key = window.shown.at(-1)
+    return key ? [[label, key] as const] : []
+  })
+  expect(new Set(showing.map(([, key]) => key)).size).toBe(showing.length)
+  for (const [label, key] of showing)
+    expect(core.owned.get(label)).toContain(key)
 }
 
 describe('the switch of the workspace of a window', () => {
@@ -193,5 +218,82 @@ describe('the switch of the workspace of a window', () => {
 
     expect(watches).toEqual(['watch a', 'stop a', 'watch b', 'stop b'])
     expect(reads).toBe(1)
+  })
+
+  for (const mode of ['opens A again', 'cannot read the next workspace']) {
+    it(`keeps the workspace that it shows until the final claim answers, when the window ${mode}`, async () => {
+      const core = appCore()
+      const gate = deferred()
+      const claim = core.claim('main')
+      let paused = false
+      const main = windowOf(core, 'main', {
+        // The app core takes the claim of B with no other workspace, and its
+        // answer waits.
+        claim: async (key, kept) => {
+          const answer = await claim(key, kept)
+          if (key === 'b' && !kept.length) {
+            paused = true
+            await gate.promise
+          }
+          return answer
+        },
+      })
+      const other = windowOf(core, 'other')
+      await main.open(workspace('a'))
+      await other.open(workspace('d'))
+
+      const toB = main.switcher.show(
+        workspace('b'),
+        false,
+        main.switcher.next(),
+      )
+      await core.answerAll()
+      expect(paused).toBe(true)
+      // A new request: A again, or a workspace whose `workspace.open` fails.
+      const request = main.switcher.next()
+      const again =
+        mode === 'opens A again'
+          ? main.switcher.show(workspace('a'), false, request)
+          : undefined
+      await core.answerAll()
+      await other.open(workspace('a'))
+      gate.resolve()
+      await core.answerAll()
+      await Promise.all([toB, again])
+
+      expectEachOwnsWhatItShows(core, { main, other })
+    })
+  }
+
+  it('shows no workspace when the app core refuses the one that it shows', async () => {
+    const core = appCore()
+    const gate = deferred()
+    let holding = false
+    const main = windowOf(core, 'main', {
+      flush: async () => {
+        if (!holding) return true
+        await gate.promise
+        return false
+      },
+    })
+    const other = windowOf(core, 'other')
+    await main.open(workspace('a'))
+
+    holding = true
+    const toB = main.switcher.show(workspace('b'), false, main.switcher.next())
+    await core.answerAll()
+    // Outside the switches of the window, the app core lets A go, and the
+    // other window takes it.
+    core.owned.set('main', ['b'])
+    await other.open(workspace('a'))
+    // The switch to B fails, and the window gives its claim back to A.
+    gate.resolve()
+    await core.answerAll()
+
+    expect(await toB).toBe(false)
+    expect(main.shown.at(-1)).toBe('')
+    expect(core.owned.get('main')).toEqual([])
+    expect(core.focused).toContain('other')
+    expectEachOwnsWhatItShows(core, { main, other })
   })
 })
