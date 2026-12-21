@@ -181,6 +181,7 @@ The Explorer keeps the expanded folders.\
 Search keeps the query and options and reads new results only from the worktrees in this workspace.
 
 Removing a project asks about its edited files and lets the user end its terminals or keep them running.\
+End terminals ends each terminal of the project, also after one that fails, and then shows the first error.\
 The Welcome tab lists the terminals that the user kept.\
 A failed terminal close shows the error and leaves the tab available.
 
