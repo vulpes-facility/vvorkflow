@@ -244,9 +244,6 @@ jobs:
         env:
           VVORKFLOW_APP: ${{ github.workspace }}\target\debug\vvorkflow-desktop.exe
           VVORKFLOW_LONG_VIDEO: ${{ runner.temp }}\long.webm
-          # TEMPORARY: the echo time of the keys with the keyboard modes of
-          # Windows off and on, in the same run as the tests.
-          VVORKFLOW_MEASURE_KEYS: "1"
         run: pnpm --filter @vvorkflow/desktop test:app
 
   # The app core with WKWebView on macOS, which no WebDriver drives: the app

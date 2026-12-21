@@ -154,16 +154,7 @@ export function TerminalSurface({
     // (DECSET 9001), and its programs can ask for the Kitty keyboard protocol,
     // as in Windows Terminal 1.25. Terminal.app and GNOME Terminal have
     // neither, so a session on macOS or Linux does not either.
-    // TEMPORARY: the measurement of the echo time turns the modes off.
-    const measure = window as unknown as {
-      vvMeasureOutput?: (data: string | Uint8Array) => void
-      vvMeasureModes?: unknown
-    }
-    const records =
-      isWindowsPath(session.folder ?? '') &&
-      localStorage.getItem('vvorkflow-measure-windows-keys') !== 'off' &&
-      windowsKeys(terminal)
-    measure.vvMeasureModes = terminal.options.vtExtensions ?? null
+    const records = isWindowsPath(session.folder ?? '') && windowsKeys(terminal)
     terminalRef.current = terminal
     const fit = new FitAddon()
     terminal.loadAddon(fit)
@@ -257,7 +248,6 @@ export function TerminalSurface({
       done?: () => void,
       nextPassive = false,
     ) {
-      measure.vvMeasureOutput?.(data)
       void resized.then(() => {
         if (disposed) return
         // xterm can still be decoding a previous frame. Change the reply
