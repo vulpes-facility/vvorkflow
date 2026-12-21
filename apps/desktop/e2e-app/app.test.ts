@@ -11,7 +11,6 @@ import {
   copyFileSync,
   mkdirSync,
   mkdtempSync,
-  readdirSync,
   readFileSync,
   realpathSync,
   writeFileSync,
@@ -21,6 +20,7 @@ import { createServer, type AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { after, before, test } from 'node:test'
+import { engineIds, running, runEnvironment, stopRun } from './profile.ts'
 import { activeTitle, screen, typeInTerminal } from './terminal.ts'
 import { Key, listens, Session, until } from './webdriver.ts'
 
@@ -35,24 +35,13 @@ const driver = 'http://127.0.0.1:4444'
 // A temporary folder only when the tests run.
 const base = app ? mkdtempSync(join(tmpdir(), 'vv-app-')) : ''
 const root = join(base, 'projects')
-/** The folder of the endpoints of the engines that the tests start. */
-const runtime = join(base, 'run')
 let tauriDriver: ChildProcess | undefined
 
 /**
- * The environment of the apps and their engines of one run of the tests,
- * with the folders in `folder`. On Linux, the apps get it from the driver;
- * on Windows, from the test.
+ * The environment of the apps and their engines of this run, with its own
+ * folders (`profile.ts`). On Linux, the apps get it from the driver; on
+ * Windows, from the test.
  */
-const runEnvironment = (folder: string) => ({
-  ...process.env,
-  VVORKFLOW_ROOT: join(folder, 'projects'),
-  XDG_RUNTIME_DIR: join(folder, 'run'),
-  XDG_CONFIG_HOME: join(folder, 'config'),
-  XDG_DATA_HOME: join(folder, 'data'),
-})
-
-/** The environment of the apps and their engines of this run. */
 const environment = () => runEnvironment(base)
 
 /** A new project in the projects root, with a file. */
@@ -63,33 +52,8 @@ function project(name: string): string {
   return folder
 }
 
-/**
- * Stops the engines that the tests started on Linux: the processes whose
- * environment has the folder of the tests. The engines keep their sessions
- * after the apps close, and no other engine stops. On Windows, the engines
- * write to their log files only, so they hold no output of the CI step.
- */
-function stopTestEngines() {
-  if (process.platform !== 'linux') return
-  const mark = `XDG_RUNTIME_DIR=${runtime}`
-  for (const pid of readdirSync('/proc').filter((name) => /^\d+$/.test(name))) {
-    try {
-      const environment = readFileSync(`/proc/${pid}/environ`, 'utf8').split(
-        '\0',
-      )
-      const command = readFileSync(`/proc/${pid}/cmdline`, 'utf8')
-      if (environment.includes(mark) && command.includes('vvorkflow-server'))
-        process.kill(Number(pid))
-    } catch {
-      // The process ended, or belongs to another user.
-    }
-  }
-}
-
 before(async () => {
   if (!app) return
-  mkdirSync(root, { recursive: true })
-  mkdirSync(runtime, { recursive: true, mode: 0o700 })
   // The apps and their engines get these folders from the driver.
   // The driver, WebKitWebDriver, and the apps are one process group, which
   // the end of the tests stops: a process that stays would hold the output
@@ -119,7 +83,7 @@ after(() => {
       // The group ended.
     }
   }
-  stopTestEngines()
+  stopRun([], base, app)
 })
 
 /** The titles of the tabs and the text of the Welcome tab, for an error. */
@@ -258,13 +222,17 @@ test(
     } finally {
       await session.close()
     }
-    // The engine of the later run listens in the folders of the later run:
-    // it wrote the record of its pipe there.
-    const records = readdirSync(later, { recursive: true, encoding: 'utf8' })
-    assert.ok(
-      records.some((file) => /(?:^|[\\/])engine-[^\\/]*\.pipe$/.test(file)),
-      `the later run has its own engine: ${records.join(', ')}`,
+    // The later run has its own engine, which wrote its process id in the
+    // folders of the later run. The end of a run stops that engine by its
+    // process id, and no other engine.
+    const programs = [join(dirname(app!), 'vvorkflow-server.exe')]
+    assert.equal(running(engineIds(later), programs).length, 1)
+    stopRun([], later, app!)
+    await until(
+      async () => running(engineIds(later), programs).length === 0,
+      'the engine of the later run stops',
     )
+    assert.equal(running(engineIds(base), programs).length, 1)
   },
 )
 

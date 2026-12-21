@@ -7,18 +7,12 @@
 // the last 5 minutes.
 import assert from 'node:assert/strict'
 import { spawn, spawnSync, type ChildProcess } from 'node:child_process'
-import {
-  existsSync,
-  mkdirSync,
-  mkdtempSync,
-  readdirSync,
-  readFileSync,
-  writeFileSync,
-} from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { test } from 'node:test'
+import { runEnvironment, stopRun } from './profile.ts'
 
 const app = process.env.VVORKFLOW_APP
 const probe = join(
@@ -33,34 +27,6 @@ interface Step {
   syntheticAlt: number
   foreground: 'probe' | 'app' | 'other'
   flashed: boolean
-}
-
-/**
- * Stops the processes that the test started, and the engine of its own
- * profile by the process id in the record of its pipe, after a check that
- * the process runs the app or its engine.
- */
-function stop(started: ChildProcess[], profile: string) {
-  // A child that exited is never stopped: its process id can belong to
-  // another program by now.
-  for (const child of started)
-    if (child.pid && child.exitCode === null && child.signalCode === null)
-      spawnSync('taskkill', ['/T', '/F', '/PID', String(child.pid)])
-  const ids = readdirSync(profile, { recursive: true, encoding: 'utf8' })
-    .filter((file) => file.endsWith('.pipe'))
-    .map((file) =>
-      Number(readFileSync(join(profile, file), 'utf8').split('\n')[1]),
-    )
-    .filter((id) => Number.isInteger(id) && id > 0)
-  if (!ids.length) return
-  const programs = [app!, join(dirname(app!), 'vvorkflow-server.exe')]
-    .map((path) => `'${path.replaceAll("'", "''")}'`)
-    .join(',')
-  spawnSync('pwsh', [
-    '-NoProfile',
-    '-Command',
-    `foreach ($id in @(${ids.join(',')})) { $p = Get-CimInstance Win32_Process -Filter "ProcessId=$id"; if ($p -and @(${programs}) -contains $p.ExecutablePath) { Stop-Process -Id $id -Force } }`,
-  ])
 }
 
 test(
@@ -80,30 +46,13 @@ test(
     if (idle < 300) return t.skip(`the user gave input ${idle} s ago`)
 
     const base = mkdtempSync(join(tmpdir(), 'vv-foreground-'))
-    // The folders of this test in place of the folders of the user.
-    const home = join(base, 'home')
-    // Without the variables of a vvorkflow terminal that runs this test.
-    const inherited = Object.fromEntries(
-      Object.entries(process.env).filter(([key]) => !/^VVORKFLOW/i.test(key)),
-    )
-    const env = {
-      ...inherited,
-      HOME: home,
-      USERPROFILE: home,
-      APPDATA: join(home, 'AppData', 'Roaming'),
-      LOCALAPPDATA: join(home, 'AppData', 'Local'),
-      TEMP: join(base, 'tmp'),
-      TMP: join(base, 'tmp'),
-      VVORKFLOW_ROOT: join(base, 'projects'),
-    }
+    const env = runEnvironment(base)
     const folder = (name: string) => {
-      const path = join(env.VVORKFLOW_ROOT, name)
+      const path = join(env.VVORKFLOW_ROOT!, name)
       mkdirSync(path, { recursive: true })
       writeFileSync(join(path, 'notes.md'), `# ${name}\n`)
       return path
     }
-    for (const path of [env.APPDATA, env.LOCALAPPDATA, env.TEMP])
-      mkdirSync(path, { recursive: true })
     const started: ChildProcess[] = []
     const first = spawn(app!, [folder('first')], { env, stdio: 'ignore' })
     started.push(first)
@@ -199,7 +148,7 @@ test(
         )
       }
     } finally {
-      stop(started, env.LOCALAPPDATA)
+      stopRun(started, base, app!)
     }
   },
 )
