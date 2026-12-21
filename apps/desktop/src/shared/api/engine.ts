@@ -698,15 +698,36 @@ export type StreamMessage =
   { event: EngineEvent; size: number } | { frame: SessionFrame; size: number }
 
 /**
+ * Splits one message of the channel into the messages of the stream: the app
+ * core sends them in batches, each message after its length as 4 bytes in
+ * big-endian order (`docs/architecture/protocol.md`, rule 11).
+ *
+ * @returns Each message in its order, and the bytes after the last one that
+ *   are no complete message, if any.
+ */
+export function splitStreamBatch(data: ArrayBuffer): Uint8Array[] {
+  const view = new DataView(data)
+  const messages: Uint8Array[] = []
+  let at = 0
+  while (at + 4 <= data.byteLength) {
+    const end = at + 4 + view.getUint32(at)
+    if (end > data.byteLength) break
+    messages.push(new Uint8Array(data, at + 4, end - at - 4))
+    at = end
+  }
+  if (at < data.byteLength) messages.push(new Uint8Array(data, at))
+  return messages
+}
+
+/**
  * Reads one message of the stream: a JSON event starts with `{`, and a frame
  * starts with its kind, 0 for output and 1 for a screen.
  *
  * @returns The message, or undefined for bytes that are neither.
  */
 export function readStreamMessage(
-  data: ArrayBuffer,
+  bytes: Uint8Array,
 ): StreamMessage | undefined {
-  const bytes = new Uint8Array(data)
   const size = bytes.byteLength
   if (bytes[0] === 0x7b) {
     let value: unknown
@@ -731,7 +752,7 @@ export function readStreamMessage(
       size,
     }
   if (bytes[0] === 1 && size >= 21) {
-    const view = new DataView(data)
+    const view = new DataView(bytes.buffer, bytes.byteOffset, size)
     return {
       frame: {
         kind: 'screen',
@@ -748,8 +769,8 @@ export function readStreamMessage(
 
 /**
  * Opens the stream of the engine: the app core sends each event and each
- * frame of the connection on it, in order. A new stream replaces the last
- * one. The caller MUST tell each message that it took with `acknowledge`,
+ * frame of the connection on it, in order, in batches. A new stream replaces
+ * the last one. The caller MUST tell each message that it took with `acknowledge`,
  * or the app core stops to read the engine after 1 MiB.
  *
  * @param onMessage Gets each message; bytes that are no message are taken
@@ -760,9 +781,11 @@ export async function openStream(
 ): Promise<void> {
   const channel = new Channel<ArrayBuffer>()
   channel.onmessage = (data) => {
-    const message = readStreamMessage(data)
-    if (message) onMessage(message)
-    else acknowledge(data.byteLength)
+    for (const bytes of splitStreamBatch(data)) {
+      const message = readStreamMessage(bytes)
+      if (message) onMessage(message)
+      else acknowledge(bytes.byteLength)
+    }
   }
   await invoke('stream', { channel })
 }

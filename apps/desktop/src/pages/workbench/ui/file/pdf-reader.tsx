@@ -7,7 +7,7 @@ import {
 } from 'pdfjs-dist/legacy/build/pdf.mjs'
 import worker from 'pdfjs-dist/legacy/build/pdf.worker.min.mjs?url'
 import { ChevronLeft, ChevronRight, Minus, Plus, Search } from 'lucide-react'
-import { Button, IconButton } from '@/shared/ui'
+import { Button, IconButton, Input } from '@/shared/ui'
 import type { ViewerSnapshot } from '../../model/workspace-tabs'
 import { useViewer } from './use-viewer'
 import { errorText } from '@/shared/lib'
@@ -188,10 +188,10 @@ export default function PdfReader({
             move(input.valueAsNumber)
           }}
         >
-          <input
+          <Input
             key={page}
             name="page"
-            className="h-7 w-16 rounded border border-input bg-editor px-1"
+            className="h-7 w-16 bg-editor px-1"
             type="number"
             min={1}
             max={pages || 1}
@@ -241,9 +241,9 @@ export default function PdfReader({
             }
           }}
         >
-          <input
+          <Input
             type="search"
-            className="h-7 w-40 min-w-0 rounded border border-input bg-editor px-2"
+            className="h-7 w-40 bg-editor px-2"
             aria-label="Find in document"
             placeholder="Find in document"
             value={term}

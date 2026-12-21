@@ -6,7 +6,7 @@ import type {
   PairTarget,
   Permission,
 } from '@/shared/api'
-import { Button } from '@/shared/ui'
+import { Button, Checkbox } from '@/shared/ui'
 import { errorText } from '@/shared/lib'
 
 const choices: [Permission, string][] = [
@@ -48,9 +48,7 @@ export function Grants({
               key={permission}
               className="flex min-h-7 items-center gap-2 text-ui"
             >
-              <input
-                type="checkbox"
-                className="size-6 shrink-0 accent-primary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+              <Checkbox
                 checked={value.includes(permission)}
                 onChange={(e) =>
                   change(

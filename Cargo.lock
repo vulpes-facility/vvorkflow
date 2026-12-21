@@ -5588,6 +5588,7 @@ dependencies = [
  "vvorkflow-engine",
  "vvorkflow-protocol",
  "vvorkflow-server",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
