@@ -104,9 +104,13 @@ The line note belongs to the editor view and never enters the document.
 
 **Go to line** opens the line input of the current text editor.
 **Go back** returns to a previous editor position in the same workspace.
+From a tab that does not show the editor of the current position, such as a media file, a diff or a terminal, it returns to the current position, which the user left.
+From the editor of the current position, it returns to the position before it.
 The app keeps up to 100 locations in memory and skips worktrees that have closed.
 Changing workspaces resets the list.
 Both commands appear in the command palette and support custom shortcuts.
+Go to line, Show the line history and Find act on the main editor of the active tab, as their keys in that editor do.
+In a diff, Find acts on the editable side.
 
 ## File navigation, search and source control
 
