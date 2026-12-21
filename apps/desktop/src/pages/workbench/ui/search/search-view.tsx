@@ -19,7 +19,7 @@ import {
   useState,
   type KeyboardEvent,
 } from 'react'
-import { cn, counted } from '@/shared/lib'
+import { cn, counted, errorText } from '@/shared/lib'
 import {
   Button,
   Dialog,
@@ -153,7 +153,7 @@ export function SearchView({
         if (result.truncated) setTruncated(true)
       } catch (thrown) {
         if (run.current !== current) return
-        setError(thrown instanceof Error ? thrown.message : String(thrown))
+        setError(errorText(thrown))
         setState('idle')
         return
       }

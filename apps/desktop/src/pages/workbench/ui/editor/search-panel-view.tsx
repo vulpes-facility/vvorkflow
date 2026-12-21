@@ -23,7 +23,7 @@ import {
 } from 'lucide-react'
 import { useId, useState, type KeyboardEvent, type ReactNode } from 'react'
 import { countText, type MatchCount } from './search-count'
-import { cn, type Platform } from '@/shared/lib'
+import { cn, errorText, type Platform } from '@/shared/lib'
 import {
   ErrorMark,
   Input,
@@ -44,7 +44,7 @@ function regexpError(query: SearchQuery): string | undefined {
   try {
     new RegExp(query.search, `mu${query.caseSensitive ? '' : 'i'}`)
   } catch (error) {
-    return error instanceof Error ? error.message : undefined
+    return errorText(error)
   }
   return 'Not a valid expression'
 }

@@ -7,6 +7,7 @@ import {
 import type { ReactNode } from 'react'
 import { Button } from '@/shared/ui'
 import { EngineRequestError } from '@/shared/api'
+import { errorText } from '@/shared/lib'
 
 export function IconAction({
   label,
@@ -123,7 +124,7 @@ export function Section({
 function message(error: unknown) {
   if (error instanceof EngineRequestError && error.code === 'permissionDenied')
     return 'Access denied. Check this device’s permissions in Settings → Engine on the PC.'
-  return error instanceof Error ? error.message : String(error)
+  return errorText(error)
 }
 export function Failure({
   error,

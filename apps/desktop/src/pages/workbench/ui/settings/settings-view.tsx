@@ -31,6 +31,7 @@ import {
   type SettingsRequest,
   type SettingsSource,
 } from '../../model/settings'
+import { errorText } from '@/shared/lib'
 
 const themes: { value: ColorTheme; label: string }[] = [
   { value: 'system', label: 'System' },
@@ -191,7 +192,7 @@ export function SettingsView({
       await layer.setTerminalProfile(next)
       return true
     } catch (thrown) {
-      setProblem(thrown instanceof Error ? thrown.message : String(thrown))
+      setProblem(errorText(thrown))
     }
   }
   const profileSelect = (
@@ -237,7 +238,7 @@ export function SettingsView({
       }
       return true
     } catch (thrown) {
-      setProblem(thrown instanceof Error ? thrown.message : String(thrown))
+      setProblem(errorText(thrown))
       setChanged(undefined)
       await queryClient.invalidateQueries({ queryKey: ['settings'] })
       return false
@@ -516,11 +517,7 @@ export function SettingsView({
                           if (path)
                             await change({ ...settings, worktreeRoot: path })
                         } catch (error) {
-                          setProblem(
-                            error instanceof Error
-                              ? error.message
-                              : String(error),
-                          )
+                          setProblem(errorText(error))
                         }
                       }}
                     >

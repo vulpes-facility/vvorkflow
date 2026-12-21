@@ -2,6 +2,7 @@ import { useContext, useRef, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import type { gitSource, GitState, GitAction } from '@/shared/api'
 import { ChangesContext } from './changes'
+import { errorText } from '@/shared/lib'
 
 export type GitSource = typeof gitSource
 export interface GitCommand {
@@ -59,7 +60,7 @@ export function useSourceControl(
       .then(
         () => true,
         (reason: unknown) => {
-          setProblem(reason instanceof Error ? reason.message : String(reason))
+          setProblem(errorText(reason))
           return false
         },
       )

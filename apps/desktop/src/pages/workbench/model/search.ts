@@ -1,3 +1,5 @@
+import { errorText } from '@/shared/lib'
+
 /** The options of a search. */
 export interface SearchOptions {
   matchCase: boolean
@@ -93,7 +95,7 @@ export async function replaceResults(
       errors.push({
         worktree,
         path,
-        message: reason instanceof Error ? reason.message : String(reason),
+        message: errorText(reason),
       })
     }
   }

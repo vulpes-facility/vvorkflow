@@ -1,6 +1,7 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useContext, useRef, useState } from 'react'
 import { ChangesContext } from './changes'
+import { errorText } from '@/shared/lib'
 
 /** The text of a file, byte for byte, and its version. */
 export interface FileText {
@@ -51,10 +52,6 @@ export interface FileSource {
    * A later change of the file needs a new URL.
    */
   mediaUrl?: (worktree: string, path: string) => Promise<string>
-}
-
-function message(thrown: unknown): string {
-  return thrown instanceof Error ? thrown.message : String(thrown)
 }
 
 /** The answer of one save in the order of the saves. */
@@ -120,7 +117,7 @@ export function useOpenFile(
       })
       return { ok: true, version: answer.version }
     } catch (thrown) {
-      setProblem(message(thrown))
+      setProblem(errorText(thrown))
       return { ok: false }
     }
   }

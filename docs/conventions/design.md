@@ -155,6 +155,7 @@ The shell follows value 5 of the [core values](../core-values.md).
    An error is in an alert, and information is in a status (WCAG 2.2 SC 4.1.3).\
    These live regions stay in the page without a notice, so that a screen reader reads each new notice.\
    The colors are the tokens of the status bar, with `--destructive` for an error.\
+   The text of an error notice comes from one rule (`errorText`): the message of an error, or of a refusal of the app core, which comes as a plain object with a message.\
    The owner asked for this rule on 2026-12-19, after a backup notice pushed the editor down.
 
 ## Side bar views

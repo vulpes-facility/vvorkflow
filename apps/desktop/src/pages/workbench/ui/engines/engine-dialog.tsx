@@ -6,6 +6,7 @@ import {
   DialogFooter,
   DialogTitle,
 } from '@/shared/ui'
+import { errorText } from '@/shared/lib'
 
 /** Keep the question and any error visible until the engine or the app accepts the change. */
 export function EngineDialog({
@@ -45,9 +46,7 @@ export function EngineDialog({
     await Promise.resolve()
       .then(() => onSubmit())
       .then(() => close())
-      .catch((reason: unknown) =>
-        setError(reason instanceof Error ? reason.message : String(reason)),
-      )
+      .catch((reason: unknown) => setError(errorText(reason)))
       .finally(() => setPending(false))
   }
   return (

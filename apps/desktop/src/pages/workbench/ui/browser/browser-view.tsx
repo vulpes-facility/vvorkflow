@@ -10,6 +10,7 @@ import {
   type BrowserSource,
 } from '../../model/browser'
 import { watchLayers } from './window-layers'
+import { errorText } from '@/shared/lib'
 
 interface BrowserViewProps {
   /** The id of the tab, which names its page. */
@@ -27,9 +28,6 @@ function boundsOf(element: Element): Bounds {
   const { x, y, width, height } = element.getBoundingClientRect()
   return { x, y, width, height }
 }
-
-const messageOf = (thrown: unknown) =>
-  thrown instanceof Error ? thrown.message : String(thrown)
 
 /**
  * A browser tab: the address bar, and the area that the page covers. A tab
@@ -62,7 +60,7 @@ export function BrowserView({ id, url, source, panel }: BrowserViewProps) {
         .run(() => source.open(id, start, boundsOf(element)))
         .then(
           () => setOpened(true),
-          (thrown: unknown) => setError(messageOf(thrown)),
+          (thrown: unknown) => setError(errorText(thrown)),
         )
     }
     show()
@@ -136,7 +134,7 @@ export function BrowserView({ id, url, source, panel }: BrowserViewProps) {
       : requests
           .run(() => source.open(id, address, boundsOf(element)))
           .then(() => setOpened(true))
-    void request.catch((thrown: unknown) => setError(messageOf(thrown)))
+    void request.catch((thrown: unknown) => setError(errorText(thrown)))
   }
 
   const step = (name: 'back' | 'forward' | 'reload') =>

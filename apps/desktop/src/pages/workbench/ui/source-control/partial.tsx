@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Button } from '@/shared/ui'
 import type { GitSource } from '../../model/source-control'
+import { errorText } from '@/shared/lib'
 
 interface Props {
   source: GitSource
@@ -71,7 +72,7 @@ function Rows({
         ]),
       )
       .then(() => set(new Set()))
-      .catch((e: unknown) => report(e instanceof Error ? e.message : String(e)))
+      .catch((e: unknown) => report(errorText(e)))
       .finally(async () => {
         await client.invalidateQueries({ queryKey: ['git', tree] })
         wait(false)

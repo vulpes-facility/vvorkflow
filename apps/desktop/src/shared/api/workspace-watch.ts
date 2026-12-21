@@ -1,4 +1,5 @@
 import { displayPath } from '../lib/display-path'
+import { errorText } from '../lib/error-text'
 import { watchWorkspace, type Workspace } from './engine'
 
 interface Subscription {
@@ -77,7 +78,7 @@ export function sameDefinition(before: Workspace, after: Workspace) {
 }
 
 export function workspaceFailure(key: string, error: unknown) {
-  const message = error instanceof Error ? error.message : String(error)
+  const message = errorText(error)
   return message.replaceAll(key, () => displayPath(key))
 }
 
