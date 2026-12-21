@@ -302,3 +302,15 @@ test('user instructions reuse a read-only editor tab and leave the project draft
   await page.getByRole('option', { name: 'vvorkflow (main)' }).click()
   await expect(file).toBeVisible()
 })
+
+test('on a remote engine, User says that only the local engine shows user instructions', async ({
+  page,
+}) => {
+  await page.goto(story('agents-remote'))
+  await page.getByRole('tab', { name: 'Agents' }).click()
+  const user = page.getByRole('region', { name: 'User' })
+  await expect(user).toContainText(
+    'Only the local engine shows user instructions',
+  )
+  await expect(user).not.toContainText('No user instructions')
+})
