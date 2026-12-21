@@ -247,6 +247,7 @@ These rules apply to each kind of tab in each group of the editor area: a file, 
 4. **Workspace** shows the instruction files of one worktree of the workspace, each with its path relative to the worktree.\
    The picker changes only the worktree that this section shows.
 5. **User** shows the instruction files in the home folder and in the configuration folders of the agents on the local engine.\
+   On a remote engine, it says that only the local engine shows them.\
    They open in read-only editor tabs, apart from the files of the workspace.
 6. The Agents view is read-only.\
    It shows no executable path, no custom command, no Pager state, and no setup text: **Settings > Agents** and **Settings > Plugins** show them.\
