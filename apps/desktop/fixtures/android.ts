@@ -1,3 +1,4 @@
+import type { Channel } from '@tauri-apps/api/core'
 import { clearMocks, mockIPC } from '@tauri-apps/api/mocks'
 import { typeScriptFile } from './editor'
 import { terminals } from './terminals'
@@ -12,9 +13,42 @@ export const phoneTerminal = {
   workspace: path,
 }
 
+declare global {
+  interface Window {
+    /** The link to the sample PC, which a test cuts and restores. */
+    phoneLink?: {
+      /** Ends the connection, as the app core does: `connection.closed`. */
+      close: () => void
+      /** The number of the next probes that cannot reach the PC. */
+      unreachable: number
+      /** Whether the PC refuses each probe, as for a revoked trust. */
+      refused: boolean
+    }
+  }
+}
+
 export function phoneIPC(saved: boolean, readOnly: boolean) {
   let text = typeScriptFile.text
   let version = 1
+  let stream: Channel<ArrayBuffer> | undefined
+  const link = {
+    close: () =>
+      stream?.onmessage(
+        new TextEncoder().encode(
+          JSON.stringify({ event: 'connection.closed', params: {} }),
+        ).buffer,
+      ),
+    unreachable: 0,
+    refused: false,
+  }
+  window.phoneLink = link
+  const welcome = {
+    protocol: 12,
+    root: '/home/alex/projects',
+    permissions: readOnly
+      ? ['files.read']
+      : ['files.read', 'files.write', 'terminal'],
+  }
   let pcs = saved
     ? [
         { id: 'studio', name: 'Studio Mac', address: '100.64.0.2:7879' },
@@ -32,14 +66,16 @@ export function phoneIPC(saved: boolean, readOnly: boolean) {
       pcs = pcs.filter((pc) => pc.id !== id)
       return null
     }
-    if (command === 'pc_connect' || command === 'pc_resume')
-      return {
-        protocol: 12,
-        root: '/home/alex/projects',
-        permissions: readOnly
-          ? ['files.read']
-          : ['files.read', 'files.write', 'terminal'],
-      }
+    if (command === 'pc_connect') return welcome
+    // The app core opens the connection again, which ends the earlier one.
+    if (command === 'pc_resume') {
+      link.close()
+      return welcome
+    }
+    if (command === 'stream') {
+      stream = (args as { channel: Channel<ArrayBuffer> }).channel
+      return null
+    }
     if (command === 'pc_pair')
       throw new Error('Pair with a PC in the Android app.')
     if (command !== 'request') return
@@ -47,6 +83,14 @@ export function phoneIPC(saved: boolean, readOnly: boolean) {
       request: { method: string; params: { text?: string; path?: string } }
     }
     switch (request.method) {
+      case 'hello':
+        if (link.unreachable > 0) {
+          link.unreachable -= 1
+          throw { code: 'failedPrecondition', message: 'The PC is offline.' }
+        }
+        if (link.refused)
+          throw { code: 'permissionDenied', message: 'Trust was revoked.' }
+        return welcome
       case 'workspace.recent':
         return [{ key: path, name: 'atlas-api', file: null }]
       case 'project.list':

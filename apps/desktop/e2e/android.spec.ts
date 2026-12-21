@@ -1,5 +1,12 @@
 import { expect, test } from '@playwright/test'
 
+declare global {
+  interface Window {
+    /** The link to the sample PC (`fixtures/android.ts`). */
+    phoneLink?: { close: () => void; unreachable: number; refused: boolean }
+  }
+}
+
 // The PCs of the Android app (docs/architecture/android.md, "Drafts").
 const story =
   '/iframe.html?id=screens-android--computers&viewMode=story&globals=a11y.manual:!true'
@@ -30,4 +37,72 @@ test('forgetting a PC says how many unsaved drafts go with it, and Cancel keeps 
   ).toBeVisible()
   await expect(page.getByText(/unsaved draft/)).toHaveCount(0)
   await expect(page.getByRole('button', { name: 'Forget PC' })).toBeEnabled()
+})
+
+// After the end of the connection, one recovery probes the PC until it
+// answers (docs/architecture/android.md, "Terminals and recovery").
+const editor =
+  '/iframe.html?id=screens-android--editor&viewMode=story&globals=a11y.manual:!true'
+
+test('while the PC cannot be reached only Reconnecting shows, and the page comes back by itself', async ({
+  page,
+}) => {
+  await page.clock.install()
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.goto(editor)
+  const text = page.getByRole('textbox', { name: 'job-queue.ts' })
+  await expect(text).toBeVisible()
+
+  await page.evaluate(() => {
+    window.phoneLink!.unreachable = Infinity
+    window.phoneLink!.close()
+  })
+  await expect(page.getByText('Reconnecting…')).toBeVisible()
+  await expect(page.getByRole('alert')).toHaveCount(0)
+
+  // The PC answers the next probe, which comes after the longest wait.
+  await page.evaluate(() => {
+    window.phoneLink!.unreachable = 0
+  })
+  await page.clock.runFor(10_000)
+  await expect(page.getByText('Reconnecting…')).toHaveCount(0)
+  await expect(page.getByRole('alert')).toHaveCount(0)
+  await text.click()
+  await page.keyboard.type('x')
+  await expect(page.getByRole('button', { name: 'Save' })).toBeEnabled()
+})
+
+test('a probe that the PC refuses shows its failure, and Retry opens the connection again', async ({
+  page,
+}) => {
+  await page.clock.install()
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.goto(editor)
+  await expect(
+    page.getByRole('textbox', { name: 'job-queue.ts' }),
+  ).toBeVisible()
+
+  await page.evaluate(() => {
+    window.phoneLink!.refused = true
+    window.phoneLink!.close()
+  })
+  const failure = page.getByRole('alert')
+  await expect(failure).toContainText('Access denied.')
+  await expect(page.getByText('Reconnecting…')).toHaveCount(0)
+
+  // A probe that cannot reach the PC ends the failure: only Reconnecting shows.
+  await page.evaluate(() => {
+    window.phoneLink!.unreachable = Infinity
+  })
+  await failure.getByRole('button', { name: 'Retry' }).click()
+  await expect(page.getByText('Reconnecting…')).toBeVisible()
+  await expect(failure).toHaveCount(0)
+
+  await page.evaluate(() => {
+    window.phoneLink!.refused = false
+    window.phoneLink!.unreachable = 0
+  })
+  await page.clock.runFor(10_000)
+  await expect(page.getByText('Reconnecting…')).toHaveCount(0)
+  await expect(failure).toHaveCount(0)
 })
