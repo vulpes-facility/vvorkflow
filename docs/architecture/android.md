@@ -51,6 +51,10 @@ An explicit `VVORKFLOW_ROOT` still selects the projects root, including its work
   Start a backup 400 ms after the first edit and request a flush when the app goes into the background.\
   Finish pending writes before leaving a workspace.\
   An abrupt stop can lose edits since the last completed backup.
+- The backup never loses a draft.\
+  The app reads each draft of the backup on its own, opens the workspace with the drafts that it can read, and writes each entry that it cannot read back unchanged.\
+  It never writes over a backup that it cannot read as a whole, such as one of another version of the app; the edits then stay only in memory.\
+  The top of the workspace says so in a note.
 - If the PC file changes, keep the draft and block the conflicting save.\
   The owner can copy the draft before discarding it.\
   A successful save MUST retain edits made during the request.
