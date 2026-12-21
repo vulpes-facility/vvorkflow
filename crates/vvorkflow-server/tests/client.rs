@@ -516,7 +516,7 @@ async fn the_client_stops_an_engine_whose_caller_left() {
 /// What the stream of the web UI got: each message, as the sink got it.
 fn stream_of(client: &EngineClient) -> mpsc::UnboundedReceiver<Vec<u8>> {
     let (sink, stream) = mpsc::unbounded_channel();
-    client.stream(move |bytes| {
+    client.stream(move |bytes: Vec<u8>| {
         let _ = sink.send(bytes);
     });
     stream
@@ -746,7 +746,7 @@ async fn the_client_reaches_a_remote_engine_with_its_token() {
     assert_eq!(refused.message, "The remote engine refuses the token.");
 
     let (sent, mut events) = tokio::sync::mpsc::unbounded_channel();
-    client.stream(move |event| {
+    client.stream(move |event: Vec<u8>| {
         let _ = sent.send(event);
     });
     client.set_remote_enabled(false).await;
