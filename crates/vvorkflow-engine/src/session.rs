@@ -1762,7 +1762,8 @@ mod tests {
     }
 
     /// Each title that the program sets goes to a hidden terminal, as the
-    /// title sequence alone, so that its tab shows the title.
+    /// title sequence alone, so that its tab shows the title. It is passive
+    /// output only for a client that takes passive output.
     #[test]
     fn a_hidden_terminal_gets_each_title_of_the_program() {
         let mut state = hidden();
@@ -1778,11 +1779,11 @@ mod tests {
             [
                 Delivery::Output {
                     bytes: "\x1b]2;\u{2733} working\x07".into(),
-                    passive: true,
+                    passive: false,
                 },
                 Delivery::Output {
                     bytes: b"\x1b]2;done\x07".to_vec(),
-                    passive: true,
+                    passive: false,
                 },
             ]
         );
