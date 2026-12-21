@@ -17,8 +17,8 @@
  *    the key, which is not a Latin letter on a layout such as Korean. Windows
  *    gives the control character of the letter of the virtual-key code. Its
  *    record also has no Caps Lock, Num Lock, and Scroll Lock states, which
- *    Windows gives (microsoft/terminal#21044 fixed the character with Caps
- *    Lock in Windows Terminal).
+ *    Windows gives (pull request 21044 of microsoft/terminal fixed the
+ *    character with Caps Lock in Windows Terminal).
  */
 
 /** The options of xterm.js that the keyboard modes need. */
