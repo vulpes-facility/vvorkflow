@@ -10,6 +10,7 @@ declare global {
       edit: (text: string) => void
       projects: (paths: string[]) => void
       started: string[]
+      state?: unknown
     }
   }
 }
@@ -170,4 +171,43 @@ test('a new terminal starts in a worktree of the workspace after another client 
   await expect
     .poll(() => page.evaluate(() => window.phoneLink!.started))
     .toEqual([api])
+})
+
+// A local backup never loses a draft: the workspace opens with the drafts
+// that the app can read, and says that the backup has others.
+test('a backup with a draft that the app cannot read opens the workspace with a note', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.goto(
+    '/iframe.html?id=screens-android--workspaces&viewMode=story&globals=a11y.manual:!true',
+  )
+  await expect(page.getByText('atlas-api').first()).toBeVisible()
+  await page.evaluate(() => {
+    window.phoneLink!.state = {
+      android: 1,
+      drafts: [
+        {
+          worktree: '/home/alex/projects/atlas-api',
+          path: 'README.md',
+          text: 'from the phone',
+          version: '1',
+        },
+        { worktree: '/home/alex/projects/atlas-api', path: 7 },
+      ],
+    }
+  })
+  await page
+    .getByRole('button', { name: /^atlas-api/ })
+    .first()
+    .click()
+  await expect(
+    page.getByText('Some unsaved drafts on this device cannot be read.'),
+  ).toBeVisible()
+  await expect(
+    page.getByRole('heading', { name: 'Unsaved changes' }),
+  ).toBeVisible()
+  await expect(
+    page.getByRole('button', { name: /^README\.md.*atlas-api/ }),
+  ).toBeVisible()
 })

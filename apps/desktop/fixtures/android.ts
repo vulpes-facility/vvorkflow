@@ -29,6 +29,8 @@ declare global {
       projects: (paths: string[]) => void
       /** The worktree of each terminal that the app started. */
       started: string[]
+      /** The local backup of the workspace, which `workspace.open` gives. */
+      state?: unknown
     }
   }
 }
@@ -55,6 +57,7 @@ export function phoneIPC(saved: boolean, readOnly: boolean) {
       send('workspace.changed', {})
     },
     started: [] as string[],
+    state: undefined as unknown,
   }
   let projects = [path]
   window.phoneLink = link
@@ -125,6 +128,7 @@ export function phoneIPC(saved: boolean, readOnly: boolean) {
           projects,
           settings: {},
           file: null,
+          state: link.state,
         }
       case 'folder.open': {
         const folder = request.params.path ?? path
