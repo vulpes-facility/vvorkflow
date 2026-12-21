@@ -43,14 +43,27 @@ const runtime = join(base, 'run')
 let tauriDriver: ChildProcess | undefined
 
 /**
- * The folder of the fake helper programs of the window test of the Agents
- * view (helper-shapes.ps1), first on PATH of the apps and their engines, only
- * on a runner of CI that observes the windows.
+ * The folder of a fake agy for the window test of the Agents view, first on
+ * PATH of the apps and their engines, only on a runner of CI that observes
+ * the windows.
  */
 const shapes =
   base && process.platform === 'win32' && process.env.VVORKFLOW_OBSERVE_WINDOWS
     ? join(base, 'shapes')
     : ''
+
+/**
+ * The fake agy: only while the file `active` is in its folder, it runs
+ * Windows PowerShell in `for /f` and then a console program, as the
+ * launcher of an agent can.
+ */
+const fakeAgy = `@echo off
+if not exist "%~dp0active" goto done
+for /f "delims=" %%I in ('powershell.exe -NoLogo -NoProfile -NonInteractive -Command "Write-Output launcher"') do set "SHAPE=%%I"
+ping -n 2 127.0.0.1 >nul
+:done
+echo {}
+`
 /** The name of PATH in the environment of this process. */
 const pathKey =
   Object.keys(process.env).find((key) => key.toUpperCase() === 'PATH') ?? 'PATH'
@@ -105,20 +118,7 @@ before(async () => {
   mkdirSync(runtime, { recursive: true, mode: 0o700 })
   if (shapes) {
     mkdirSync(shapes)
-    const built = spawnSync(
-      'powershell.exe',
-      [
-        '-NoLogo',
-        '-NoProfile',
-        '-NonInteractive',
-        '-File',
-        join(dirname(fileURLToPath(import.meta.url)), 'helper-shapes.ps1'),
-        '-Folder',
-        shapes,
-      ],
-      { encoding: 'utf8', timeout: 120_000 },
-    )
-    assert.equal(built.status, 0, `${built.stderr} ${built.error ?? ''}`)
+    writeFileSync(join(shapes, 'agy.cmd'), fakeAgy.replaceAll('\n', '\r\n'))
   }
   // The apps and their engines get these folders from the driver.
   // The driver, WebKitWebDriver, and the apps are one process group, which
@@ -277,8 +277,6 @@ interface Seen {
 interface Observer {
   /** Writes a mark, which the observer records with its time. */
   mark(name: string): Promise<void>
-  /** The folder where a program can write marks too. */
-  marks: string
   /** Stops the observer, and returns what it saw. */
   stop(): Promise<Seen[]>
 }
@@ -358,7 +356,6 @@ async function observeWindows(): Promise<Observer> {
     throw thrown
   }
   return {
-    marks,
     async mark(name) {
       writeFileSync(join(marks, name), '')
       await until(
@@ -421,12 +418,10 @@ test(
       !app ||
       process.platform !== 'win32' ||
       !process.env.VVORKFLOW_OBSERVE_WINDOWS,
-    // The trials take about two minutes.
-    timeout: 360_000,
+    timeout,
   },
   async (t) => {
     const observer = await observeWindows()
-    const here = dirname(fileURLToPath(import.meta.url))
     let seen: Seen[] = []
     let check: ChildProcess | undefined
     let session: Session | undefined
@@ -442,7 +437,7 @@ test(
       // The window of the check closes after its program.
       await pause(3_000)
       await observer.mark('agents')
-      // The fake agy runs its shapes while the Agents view reads the usage.
+      // The fake agy runs its launcher while the Agents view reads the usage.
       writeFileSync(join(shapes, 'active'), '')
       try {
         session = await Session.start(
@@ -457,7 +452,7 @@ test(
         ).click()
         // The view reads the usage when it opens, and Refresh is off until
         // the read ends: the usage of Codex starts its app server, which
-        // ends without an account, and agy runs its shapes.
+        // ends without an account, and agy runs its launcher.
         await session.wait(
           'button[aria-label="Refresh Agents"]:not([disabled])',
           90_000,
@@ -466,31 +461,6 @@ test(
       } finally {
         await session?.close()
         rmSync(join(shapes, 'active'), { force: true })
-      }
-      // Trials: the program with windows under each way to start a helper,
-      // with the default terminal of the runner, which is Windows Terminal,
-      // and with the console host, only on a runner of CI.
-      for (const conhost of [false, true]) {
-        if (conhost && !(process.env.CI && process.env.GITHUB_ACTIONS)) continue
-        const trials = spawnSync(
-          'pwsh',
-          [
-            '-NoProfile',
-            '-File',
-            join(here, 'helper-trials.ps1'),
-            '-Program',
-            join(shapes, 'gui.exe'),
-            '-Marks',
-            observer.marks,
-            ...(conhost ? ['-Conhost'] : []),
-          ],
-          { encoding: 'utf8', timeout: 240_000 },
-        )
-        for (const line of `${trials.stdout ?? ''}${trials.stderr ?? ''}`.split(
-          /\r?\n/,
-        ))
-          if (line.trim()) t.diagnostic(`trial: ${line.trim()}`)
-        if (trials.error) t.diagnostic(`trial: ${trials.error}`)
       }
       await observer.mark('end')
     } finally {
