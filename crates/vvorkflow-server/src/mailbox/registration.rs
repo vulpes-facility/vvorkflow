@@ -544,6 +544,29 @@ mod tests {
         );
     }
 
+    // An unregister of a run that already ended, as when the end of its
+    // owner races an explicit unregister, MUST also answer after the earlier
+    // work on the credential files.
+    #[test]
+    fn a_repeated_unregister_answers_after_the_earlier_removal() {
+        let (_root, endpoint) = endpoint();
+        let mail = Mail::default();
+        let native = Uuid::new_v4();
+        let file = path(&endpoint, Agent::Claude, native).unwrap();
+        let (_, _, (agent, key, _), _) = register(&mail, &endpoint, native);
+        let disk = mail.credentials.hold();
+        let first = mail.plugin(agent, key, native, None, None).unwrap();
+        let second = mail.plugin(agent, key, native, None, None).unwrap();
+        let (Answer::Later(first), Answer::Later(second)) = (first, second) else {
+            panic!("an unregister answered before its credential file was gone");
+        };
+        drop(disk);
+        for answer in [first, second] {
+            assert_eq!(answer.blocking_recv().unwrap(), Ok(Value::Null));
+            assert!(!file.exists());
+        }
+    }
+
     // The credential files of a conversation change in the order of its runs,
     // so the removal for an ended run never deletes the file of the next run.
     #[test]
