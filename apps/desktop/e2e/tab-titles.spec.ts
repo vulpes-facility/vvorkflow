@@ -134,6 +134,38 @@ test('the tooltip of a tab shows the whole title and the path, stays under the p
   await expect(tooltip(page)).toHaveCount(0)
 })
 
+// A tab tooltip is one line above the tab, so it covers neither the tab nor
+// the page of a browser tab. A line that does not fit above the tab, in a
+// narrow window, opens under the tab (docs/conventions/design.md, "Editor
+// tabs", rule 4).
+for (const { width, side } of [
+  { width: 1440, side: 'top' },
+  { width: 800, side: 'bottom' },
+] as const) {
+  test(`in a window of ${width} CSS pixels, the tooltip of a long tab opens ${side === 'top' ? 'above' : 'under'} the tab`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width, height: 900 })
+    await openLongTabs(page)
+    const review = page.getByRole('tab', { name: reviewTitle })
+    await review.scrollIntoViewIfNeeded()
+    await review.locator('[data-slot="tooltip-trigger"]').hover()
+    const open = tooltip(page).and(page.locator('[data-open]'))
+    await expect(open).toHaveAttribute('data-side', side)
+    // The tooltip has its place and its size.
+    await page.evaluate(() =>
+      Promise.allSettled(
+        document.getAnimations().map((animation) => animation.finished),
+      ),
+    )
+    const tabBox = (await review.boundingBox())!
+    const tipBox = (await open.boundingBox())!
+    if (side === 'top')
+      expect(tipBox.y + tipBox.height).toBeLessThanOrEqual(tabBox.y)
+    else expect(tipBox.y).toBeGreaterThanOrEqual(tabBox.y + tabBox.height)
+  })
+}
+
 test('a keyboard focus of a tab shows its tooltip at once', async ({
   page,
 }) => {
