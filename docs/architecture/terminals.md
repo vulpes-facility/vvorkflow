@@ -165,10 +165,14 @@ An existing shell keeps its host until the session ends.
 6. For each block of output, the engine selects one attached client to answer the queries of the program.\
    The client uses its terminal for the answers, for example the cursor position, device attributes and colors.\
    The engine selects the first queue that can receive the block, with priority for a client that cannot read passive output.\
-   A client that watches only for the end, waits for a screen, is behind (Attach, output, and input, rule 4) or would exceed the queue limit cannot answer.\
+   A client that watches only for the end, waits for a screen, is behind (Attach, output, and input, rule 4) or would exceed the queue limit cannot receive the block.\
    After a detach, the next block uses the remaining queues.\
    The block that completes a split query sets which client answers it.\
-   If no queue can receive the block, the engine answers only the cursor position and device attributes.\
+   If no queue can receive the block, a client that waits for a screen or is behind answers its queries, so that each query gets exactly one answer:\
+   the engine queues for that client a snapshot of the state after the block, then the bytes of the queries, before the screen that the client waits for, and does not answer them itself.\
+   The queries are the requests that xterm.js and its image add-on answer: the device attributes, the device status and the cursor position, a mode (DECRQM), the version (XTVERSION), the Kitty keyboard flags, the size of the window or of a cell, the graphics attributes, a color (OSC 4, 10, 11, and 12), a status string (DECRQSS), a capability (XTGETTCAP), and the Kitty graphics commands.\
+   Known limit: the answer comes from the state after the block of at most 64 bytes, not from the state at the query, and a query string of more than 4 KiB is not given.\
+   If no client is attached for the output, the engine answers only the cursor position and device attributes.\
    If the selected client loses the output or disconnects before it answers, the engine does not replay the query.
 
 ### Attach, output, and input
