@@ -16,11 +16,6 @@ const skipped = [
   'pages/android/ui/computers.tsx',
   'pages/android/ui/file-editor.tsx',
   'pages/android/ui/terminals.tsx',
-  'pages/workbench/api/engine-terminals.ts',
-  'pages/workbench/api/engine-workspace.ts',
-  'pages/workbench/ui/mail/use-mail-history.ts',
-  'pages/workbench/ui/media-viewer/media-viewer.tsx',
-  'pages/workbench/ui/settings/settings-view.tsx',
 ]
 
 /** An event of the logger of the React Compiler. */

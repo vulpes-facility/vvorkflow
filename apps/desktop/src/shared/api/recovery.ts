@@ -12,6 +12,15 @@ export interface RecoveryPart {
   restored: () => void
 }
 
+/**
+ * Whether a probe did not reach the engine: the app core gives
+ * `failedPrecondition` when it cannot reach the engine. Each other answer,
+ * also a refusal, such as for a peer with no permission for it, comes from
+ * the engine.
+ */
+export const unreachable = (error: unknown): boolean =>
+  error instanceof EngineRequestError && error.code === 'failedPrecondition'
+
 /** The wait after the first probe that does not reach the engine. */
 const FIRST_WAIT = 500
 /** The longest wait between two probes. */
@@ -74,20 +83,13 @@ export class Recovery {
     for (const part of this.parts) part.restored()
   }
 
-  /**
-   * Whether the probe reached the engine: the engine answered it, also with
-   * a refusal, such as for a peer with no permission for it. The app core
-   * gives `failedPrecondition` when it cannot reach the engine.
-   */
+  /** Whether the probe reached the engine, also with a refusal. */
   private async reaches(): Promise<boolean> {
     try {
       await this.probe()
       return true
     } catch (error) {
-      return !(
-        error instanceof EngineRequestError &&
-        error.code === 'failedPrecondition'
-      )
+      return !unreachable(error)
     }
   }
 

@@ -14,19 +14,18 @@ import {
   DialogTitle,
   Shortcut,
 } from '@/shared/ui'
-import { matchCommands, type Command } from '../../model/commands'
+import {
+  matchChoices,
+  matchCommands,
+  type Choice,
+  type Command,
+} from '../../model/commands'
 
 interface FilePicker {
   source: string
   worktrees: string[]
   list: NonNullable<ExplorerSource['searchFiles']>
   open: (worktree: string, path: string) => void
-}
-
-interface Choice {
-  id: string
-  name: string
-  aliases?: readonly string[]
 }
 
 interface Choices {
@@ -88,24 +87,6 @@ export function ChoiceButton({
       />
     </>
   )
-}
-
-function matchChoices({ options, choose }: Choices, text: string): Command[] {
-  const query = text.trim().toLowerCase()
-  const words = query.split(/\s+/)
-  const exact: Choice[] = []
-  const matches: Choice[] = []
-  for (const option of options) {
-    const name = option.name.toLowerCase()
-    if (query && (name === query || option.aliases?.includes(query)))
-      exact.push(option)
-    else if (words.every((word) => name.includes(word))) matches.push(option)
-  }
-  return [...exact, ...matches].map(({ id, name }) => ({
-    id,
-    name,
-    run: () => choose(id),
-  }))
 }
 
 /**
@@ -233,7 +214,11 @@ function Palette({
           run: () => source.files.open(worktree, path),
         }))
       : 'choices' in source
-        ? matchChoices(source.choices, text)
+        ? matchChoices(source.choices.options, text).map(({ id, name }) => ({
+            id,
+            name,
+            run: () => source.choices.choose(id),
+          }))
         : matchCommands(source.commands, text)
   const title = choices?.label ?? (files ? 'Quick Open' : 'Commands')
   const current = Math.min(active, shown.length - 1)

@@ -1,7 +1,8 @@
 import type { DockviewApi } from 'dockview-react'
 import { useEffect, type RefObject } from 'react'
 import { focusOrigin } from '@/shared/ui'
-import { commandKey, hasModal } from './command-input'
+import type { Platform } from '@/shared/lib'
+import { windowKey } from './command-input'
 
 /** Finds the elements of one region of the window. */
 type Region = (root: HTMLElement, editor: DockviewApi | undefined) => Element[]
@@ -47,24 +48,20 @@ export function tabStop(region: Element) {
 
 /**
  * Moves the focus to the next region of the window on F6, and to the
- * previous one on Shift+F6. Each region gets the focus at its tab stop. It is
- * reserved for the terminal when it has focus. The Explorer shortcut
- * leaves a terminal. A dialog keeps the focus.
+ * previous one on Shift+F6. Each region gets the focus at its tab stop. A
+ * terminal, a menu and a dialog keep the key, by the rule of `windowKey`. The
+ * Explorer shortcut leaves a terminal.
  */
 export function useRegionShortcuts(
   root: RefObject<HTMLElement | null>,
   editor: () => DockviewApi | undefined,
+  platform: Platform,
 ) {
   useEffect(() => {
     function onKeyDown(event: KeyboardEvent) {
       if (event.key !== 'F6' || event.ctrlKey || event.metaKey || event.altKey)
         return
-      if (
-        !commandKey(event) ||
-        hasModal() ||
-        (event.target instanceof Element && event.target.closest('.xterm'))
-      )
-        return
+      if (!windowKey(event, platform)) return
       const container = root.current
       if (!container) return
       const found = regions.map((region) => region(container, editor()))
@@ -88,5 +85,5 @@ export function useRegionShortcuts(
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
-  }, [root, editor])
+  }, [root, editor, platform])
 }

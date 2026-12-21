@@ -1564,6 +1564,22 @@ export const protocol = z.object({
           ),
         z
           .object({
+            method: z.literal('session.hide'),
+            params: z
+              .object({
+                session: z
+                  .string()
+                  .describe(
+                    'The id of the session: 16 lowercase hexadecimal digits.',
+                  ),
+              })
+              .describe('Names a terminal session.'),
+          })
+          .describe(
+            'Hides the terminal of the connection for a session, which continues.\nUntil the next attach, the connection gets no output of the session,\nbut the full screen before its end, a snapshot before each query that\nno other terminal answers, and each title that the program sets.\nAnswers [`Done`], or `notFound` when the connection is not attached\nto the session. Since protocol 14.',
+          ),
+        z
+          .object({
             method: z.literal('session.write'),
             params: z
               .object({

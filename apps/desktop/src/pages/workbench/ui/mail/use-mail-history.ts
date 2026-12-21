@@ -38,25 +38,36 @@ export function useMailHistory(
     if (!kind || !id) return
     const target = { kind, id }
     let closed = false
-    void (async () => {
-      let records: MailRecord[] = []
-      let next: string | null = null
-      try {
-        for (let page = 0; page < count; page++) {
-          const result = await source.history({
-            target,
-            cursor: next ?? undefined,
-          })
-          records = [...records, ...result.records]
-          next = result.nextCursor ?? null
-          if (!next) break
-        }
-        if (!closed) setPages({ key, records, next, count, problem: '' })
-      } catch (error) {
-        if (!closed)
-          setPages({ key, records, next, count, problem: errorText(error) })
+    // The pages read so far stay when a later page fails.
+    const read: { records: MailRecord[]; next: string | null } = {
+      records: [],
+      next: null,
+    }
+    const readPages = async () => {
+      for (let page = 0; page < count; page++) {
+        const result = await source.history({
+          target,
+          cursor: read.next ?? undefined,
+        })
+        read.records = [...read.records, ...result.records]
+        read.next = result.nextCursor ?? null
+        if (!read.next) break
       }
-    })()
+    }
+    const show = (problem: string) => {
+      if (!closed)
+        setPages({
+          key,
+          records: read.records,
+          next: read.next,
+          count,
+          problem,
+        })
+    }
+    void readPages().then(
+      () => show(''),
+      (error: unknown) => show(errorText(error)),
+    )
     return () => {
       closed = true
     }

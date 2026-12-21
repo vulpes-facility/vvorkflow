@@ -207,6 +207,11 @@ pub(super) trait Perform {
     fn osc_end(&mut self, osc: &Osc, success: bool);
     /// The end of a DCS string, which the engine ignores.
     fn dcs_end(&mut self);
+    /// The end of each CSI sequence, OSC, DCS, and APC string, after its
+    /// dispatch: `start` is its bytes before `end`, the final byte or the
+    /// terminator. `complete` is false for a sequence that was longer than
+    /// the part that the parser keeps, or that CAN or SUB ended.
+    fn sequence_end(&mut self, _start: &[u8], _end: &[u8], _complete: bool) {}
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -509,7 +514,13 @@ impl Parser {
                 }
                 Action::Execute => perform.execute(code),
                 Action::Ignore | Action::Error => {}
-                Action::CsiDispatch => perform.csi_dispatch(&self.params, &self.collect, code),
+                Action::CsiDispatch => {
+                    perform.csi_dispatch(&self.params, &self.collect, code);
+                    let mut utf8 = [0; 4];
+                    let end = char::from_u32(code)
+                        .map_or(&[][..], |c| c.encode_utf8(&mut utf8).as_bytes());
+                    perform.sequence_end(&self.pending, end, !self.overflow);
+                }
                 Action::Param => match code {
                     0x3B => self.params.add_param(0),
                     0x3A => self.params.add_sub_param(-1),
@@ -527,17 +538,27 @@ impl Parser {
                 Action::DcsHook | Action::DcsPut => {}
                 Action::DcsUnhook => {
                     perform.dcs_end();
+                    let complete = !self.overflow && code != 0x18 && code != 0x1A;
+                    perform.sequence_end(&self.pending, b"\x1b\\", complete);
                     self.params.reset();
                     self.collect.clear();
                 }
                 Action::OscStart => self.osc.start(),
                 Action::OscPut => self.osc.put(code),
                 Action::OscEnd => {
-                    perform.osc_end(&self.osc, code != 0x18 && code != 0x1A);
+                    let complete = code != 0x18 && code != 0x1A;
+                    perform.osc_end(&self.osc, complete);
+                    perform.sequence_end(&self.pending, b"\x07", complete && !self.overflow);
                     self.osc = Osc::default();
                     self.params.reset();
                     self.collect.clear();
                 }
+            }
+            // The end of an APC, PM, or SOS string, which only ST or ESC
+            // completes.
+            if self.state == State::SosPmApcString && next != State::SosPmApcString {
+                let complete = !self.overflow && (code == 0x1B || code == 0x9C);
+                perform.sequence_end(&self.pending, b"\x1b\\", complete);
             }
             // ESC after a string ends the string, and starts an escape.
             let next = if code == 0x1B && matches!(action, Action::OscEnd | Action::DcsUnhook) {

@@ -342,6 +342,7 @@ impl Engine {
             | Request::ClearMailHistory(_)
             | Request::AttachSession(_)
             | Request::DetachSession(_)
+            | Request::HideSession(_)
             | Request::WriteSession(_)
             | Request::ResizeSession(_)
             | Request::KillSession(_)
@@ -516,6 +517,7 @@ impl Engine {
             | Request::ClearMailHistory(_)
             | Request::AttachSession(_)
             | Request::DetachSession(_)
+            | Request::HideSession(_)
             | Request::WriteSession(_)
             | Request::ResizeSession(_) => {
                 return Err(error(

@@ -188,12 +188,15 @@ export function SettingsView({
 
   const changeLayer = async (layer: SettingsLayer, next: string | null) => {
     setProblem(undefined)
-    try {
-      await layer.setTerminalProfile(next)
-      return true
-    } catch (thrown) {
-      setProblem(errorText(thrown))
-    }
+    return Promise.resolve()
+      .then(() => layer.setTerminalProfile(next))
+      .then(
+        () => true as const,
+        (thrown: unknown) => {
+          setProblem(errorText(thrown))
+          return undefined
+        },
+      )
   }
   const profileSelect = (
     id: string,
@@ -227,7 +230,7 @@ export function SettingsView({
     setProblem(undefined)
     setChanged(next)
     queryClient.setQueryData(['settings'], next)
-    try {
+    const save = async () => {
       queryClient.setQueryData(['settings'], await source.write(next))
       setChanged(undefined)
       if (
@@ -237,12 +240,13 @@ export function SettingsView({
         await queryClient.invalidateQueries({ queryKey: ['engine', 'open'] })
       }
       return true
-    } catch (thrown) {
+    }
+    return save().catch(async (thrown: unknown) => {
       setProblem(errorText(thrown))
       setChanged(undefined)
       await queryClient.invalidateQueries({ queryKey: ['settings'] })
       return false
-    }
+    })
   }
 
   function toggle(
@@ -512,13 +516,14 @@ export function SettingsView({
                       variant="outline"
                       size="sm"
                       onClick={async () => {
-                        try {
+                        const choose = async () => {
                           const path = await source.chooseWorktreeRoot?.()
                           if (path)
                             await change({ ...settings, worktreeRoot: path })
-                        } catch (error) {
-                          setProblem(errorText(error))
                         }
+                        await choose().catch((error: unknown) =>
+                          setProblem(errorText(error)),
+                        )
                       }}
                     >
                       Choose folder…

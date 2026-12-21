@@ -1,5 +1,6 @@
 //! The app and the local daemon use the same device identity. Only the
 //! public certificate crosses the local IPC or leaves the computer.
+#[cfg(any(unix, feature = "host"))]
 use std::path::PathBuf;
 
 use base64::{Engine as _, engine::general_purpose::STANDARD};
@@ -113,6 +114,7 @@ impl Device {
     }
 }
 
+#[cfg(any(unix, feature = "host"))]
 fn io_error(e: std::io::Error) -> String {
     format!("Cannot access the device identity: {e}")
 }
