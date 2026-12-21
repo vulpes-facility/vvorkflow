@@ -167,7 +167,8 @@ An existing shell keeps its host until the session ends.
    and the Kitty keyboard flags of the program, as xterm.js keeps them: the flags in use, the flags that each screen saves at a switch, and a stack of at most 16 entries for each screen, with the push, the pop, and the set of the program.\
    ConPTY sets the win32 input mode at its start and after each full reset.\
    The screen bytes set these keyboard modes again, so that a terminal that takes them sends the same keys after an attach, after a new connection, and when it shows again after `session.hide`.\
-   The terminal of the web UI does not turn on these modes in xterm.js (`vtExtensions`), so it ignores their sequences, and a program that asks for one of them gets the keys of a terminal without it.\
+   A terminal of a session on Windows takes these modes ([Keys on Windows](#keys-on-windows)).\
+   A terminal of a session on macOS or Linux does not turn them on in xterm.js (`vtExtensions`), so it ignores their sequences, and a program that asks for one of them gets the keys of a terminal without it.\
    xterm.js has no modifyOtherKeys, so the engine does not keep it.
 2. From this state the engine makes the screen bytes: bytes that draw the same state in a terminal that was reset to the size of the session.\
    The terminal of the web UI is xterm.js, so the measure is xterm.js:\
