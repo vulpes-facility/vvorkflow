@@ -3,7 +3,15 @@ import { expect, test } from '@playwright/test'
 declare global {
   interface Window {
     /** The link to the sample PC (`fixtures/android.ts`). */
-    phoneLink?: { close: () => void; unreachable: number; refused: boolean }
+    phoneLink?: {
+      close: () => void
+      unreachable: number
+      refused: boolean
+      edit: (text: string) => void
+      projects: (paths: string[]) => void
+      started: string[]
+      state?: unknown
+    }
   }
 }
 
@@ -105,4 +113,113 @@ test('a probe that the PC refuses shows its failure, and Retry opens the connect
   await page.clock.runFor(10_000)
   await expect(page.getByText('Reconnecting…')).toHaveCount(0)
   await expect(failure).toHaveCount(0)
+})
+
+// An open composition is an unsaved edit, as in the editor of the desktop
+// (docs/conventions/design.md, "Editor", rule 8): a new text of the PC does
+// not replace the content, which becomes a draft of the version it came from.
+test('a new text of the PC during a composition keeps the content and shows the conflict', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.goto(editor)
+  const text = page.getByRole('textbox', { name: 'job-queue.ts' })
+  await expect(text).toBeVisible()
+  const before = await text.textContent()
+  await text.click()
+  await text.evaluate((element) =>
+    element.dispatchEvent(
+      new CompositionEvent('compositionstart', { bubbles: true, data: '' }),
+    ),
+  )
+  await page.evaluate(() => window.phoneLink!.edit('from the PC\n'))
+  await expect(page.getByText('The file changed on the PC.')).toBeVisible()
+  await expect(text).toHaveText(before!)
+  await text.evaluate((element) =>
+    element.dispatchEvent(
+      new CompositionEvent('compositionend', { bubbles: true, data: '' }),
+    ),
+  )
+  await expect(text).toHaveText(before!)
+  await expect(page.getByRole('button', { name: 'Save' })).toBeDisabled()
+})
+
+// The terminal folder is one of the worktrees of the workspace: when another
+// client removes the chosen one, a new terminal starts in the first one.
+test('a new terminal starts in a worktree of the workspace after another client removes the chosen one', async ({
+  page,
+}) => {
+  const api = '/home/alex/projects/atlas-api'
+  const web = '/home/alex/projects/atlas-web'
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.goto(
+    '/iframe.html?id=screens-android--workspaces&viewMode=story&globals=a11y.manual:!true',
+  )
+  await expect(page.getByText('atlas-api').first()).toBeVisible()
+  await page.evaluate((paths) => window.phoneLink!.projects(paths), [api, web])
+  await page
+    .getByRole('button', { name: /^atlas-api/ })
+    .first()
+    .click()
+  await expect(page.getByText('Projects and worktrees')).toBeVisible()
+  await page.getByRole('button', { name: 'Terminal', exact: true }).click()
+  await page.getByLabel('Terminal folder').selectOption(web)
+
+  await page.evaluate((paths) => window.phoneLink!.projects(paths), [api])
+  await expect(page.getByLabel('Terminal folder')).toHaveCount(0)
+  await page.getByRole('button', { name: 'New terminal' }).click()
+  await expect
+    .poll(() => page.evaluate(() => window.phoneLink!.started))
+    .toEqual([api])
+})
+
+// A local backup never loses a draft: the workspace opens with the drafts
+// that the app can read, and says that the backup has others.
+test('a backup with a draft that the app cannot read opens the workspace with a note', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.goto(
+    '/iframe.html?id=screens-android--workspaces&viewMode=story&globals=a11y.manual:!true',
+  )
+  await expect(page.getByText('atlas-api').first()).toBeVisible()
+  await page.evaluate(() => {
+    window.phoneLink!.state = {
+      android: 1,
+      drafts: [
+        {
+          worktree: '/home/alex/projects/atlas-api',
+          path: 'README.md',
+          text: 'from the phone',
+          version: '1',
+        },
+        { worktree: '/home/alex/projects/atlas-api', path: 7 },
+      ],
+    }
+  })
+  await page
+    .getByRole('button', { name: /^atlas-api/ })
+    .first()
+    .click()
+  await expect(
+    page.getByText('Some unsaved drafts on this device cannot be read.'),
+  ).toBeVisible()
+  await expect(
+    page.getByRole('heading', { name: 'Unsaved changes' }),
+  ).toBeVisible()
+  await expect(
+    page.getByRole('button', { name: /^README\.md.*atlas-api/ }),
+  ).toBeVisible()
+})
+
+// The top bar of a terminal follows the title that its program sets, as a
+// terminal tab of the desktop does (docs/architecture/terminals.md, rule 6).
+test('the top bar of a terminal shows the title that its program sets', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.goto(
+    '/iframe.html?id=screens-android--terminal&viewMode=story&globals=a11y.manual:!true',
+  )
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText('pnpm test')
 })

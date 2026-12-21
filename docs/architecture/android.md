@@ -45,11 +45,16 @@ An explicit `VVORKFLOW_ROOT` still selects the projects root, including its work
 - Watch an open worktree before reading its contents.\
   File changes invalidate the relevant queries.\
   A clean editor takes the new text and line endings.\
+  An open IME composition is an unsaved edit, as in the [editor](../conventions/design.md#editor) of the desktop: a new text of the PC does not replace the content, which becomes a draft of the version it came from, and the conflict shows.\
   An edit MUST keep its original version until the PC accepts a save.
 - Keep unsaved text and its base version in a [local backup](workspaces.md#workspace-backups) for the PC and workspace.\
   Start a backup 400 ms after the first edit and request a flush when the app goes into the background.\
   Finish pending writes before leaving a workspace.\
   An abrupt stop can lose edits since the last completed backup.
+- The backup never loses a draft.\
+  The app reads each draft of the backup on its own, opens the workspace with the drafts that it can read, and writes each entry that it cannot read back unchanged.\
+  It never writes over a backup that it cannot read as a whole, such as one of another version of the app; the edits then stay only in memory.\
+  The top of the workspace says so in a note.
 - If the PC file changes, keep the draft and block the conflicting save.\
   The owner can copy the draft before discarding it.\
   A successful save MUST retain edits made during the request.
@@ -58,10 +63,12 @@ An explicit `VVORKFLOW_ROOT` still selects the projects root, including its work
 
 - Show the sessions of the current workspace only.\
   Start new sessions in the selected worktree on the PC.\
+  When the workspace no longer has the selected worktree, a new session starts in its first worktree.\
   Prefer an available shell from the project, then from the workspace, then the default PC shell.\
   Neither settings file can start an agent launcher or a plugin installer.\
   A PC session that ends MUST disappear from the list without polling.\
-  Reuse the desktop terminal renderer, ordered input, screen snapshots and acknowledgments.
+  Reuse the desktop terminal renderer, ordered input, screen snapshots and acknowledgments.\
+  The top bar of a terminal shows the title that its program sets, as a terminal tab of the desktop does ([Terminals](terminals.md)).
 - Back detaches the view.\
   Only a confirmed **End terminal** request from this view stops a shell.\
   Closing the app or switching workspaces MUST NOT end a session.
