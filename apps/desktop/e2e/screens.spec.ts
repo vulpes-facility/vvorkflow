@@ -92,6 +92,13 @@ const screens = [
   'screens-workbench--pager-reflow-320',
   'screens-workbench--source-control',
   'screens-workbench--source-control-commit',
+  'screens-workbench--source-control-review',
+  'screens-workbench--source-control-partial',
+  'screens-workbench--source-control-partial-reflow-320',
+  'screens-workbench--line-history',
+  'screens-workbench--pdf-reader',
+  'screens-workbench--pdf-reader-reflow-320',
+  'screens-workbench--drawer-reflow-320',
   'screens-workbench--quick-open',
   'screens-workbench--search',
   'screens-workbench--search-light',
@@ -199,6 +206,12 @@ const viewports: Record<string, { width: number; height: number }> = {
   'screens-details--reflow-320': { width: 320, height: 640 },
   'screens-workbench--agents-reflow-320': { width: 320, height: 640 },
   'screens-workbench--pager-reflow-320': { width: 320, height: 640 },
+  'screens-workbench--source-control-partial-reflow-320': {
+    width: 320,
+    height: 640,
+  },
+  'screens-workbench--pdf-reader-reflow-320': { width: 320, height: 640 },
+  'screens-workbench--drawer-reflow-320': { width: 320, height: 640 },
 }
 
 for (const id of screens) {
@@ -496,6 +509,59 @@ for (const id of screens) {
         .getByRole('dialog', { name: 'Commit details' })
         .getByRole('button', { name: /Compare scratch/ })
         .waitFor()
+      await page.evaluate(() =>
+        Promise.allSettled(
+          document.getAnimations().map((animation) => animation.finished),
+        ),
+      )
+    }
+    if (id.startsWith('screens-workbench--source-control-review')) {
+      await page.getByRole('tab', { name: 'Source Control' }).click()
+      await page
+        .getByRole('button', { name: 'Working diff scratch.md', exact: true })
+        .click()
+      await page.locator('[data-diff-host]:visible .cm-line').first().waitFor()
+    }
+    if (id.startsWith('screens-workbench--source-control-partial')) {
+      // In a narrow window the side bar is a drawer, which the open closes.
+      await page.getByRole('tab', { name: 'Source Control' }).click()
+      await page
+        .getByRole('button', { name: 'Working diff scratch.md', exact: true })
+        .click()
+      await page
+        .getByRole('button', { name: 'Select lines', exact: true })
+        .click()
+      await page.getByRole('checkbox', { name: /Select hunk/ }).waitFor()
+    }
+    if (id === 'screens-workbench--line-history') {
+      await page.getByRole('treeitem', { name: /^scratch\.md/ }).press('Enter')
+      await page.locator('.cm-line-blame').click()
+      await page
+        .getByRole('dialog', { name: 'scratch.md' })
+        .getByText('Line history')
+        .waitFor()
+      await page.evaluate(() =>
+        Promise.allSettled(
+          document.getAnimations().map((animation) => animation.finished),
+        ),
+      )
+    }
+    if (id.startsWith('screens-workbench--pdf-reader')) {
+      // Quick Open, which a narrow window has with no drawer.
+      await page.getByRole('tab', { name: 'Explorer' }).press('Meta+p')
+      const name = page.getByRole('combobox', { name: 'File name or path' })
+      await name.fill('report.pdf')
+      await page.getByRole('option', { name: /^report\.pdf/ }).waitFor()
+      await name.press('Enter')
+      await expect(
+        page
+          .getByRole('region', { name: 'Document preview' })
+          .locator('canvas'),
+      ).toHaveAttribute('aria-label', 'Page 1')
+    }
+    if (id === 'screens-workbench--drawer-reflow-320') {
+      await page.getByRole('tab', { name: 'Explorer' }).click()
+      await page.getByRole('tabpanel', { name: 'Explorer' }).waitFor()
       await page.evaluate(() =>
         Promise.allSettled(
           document.getAnimations().map((animation) => animation.finished),

@@ -745,6 +745,20 @@ export const SourceControlCommit: Story = {
   ...SourceControl,
   globals: { colorScheme: 'light' },
 }
+/** The screen test opens the working diff of a file in a review tab. */
+export const SourceControlReview: Story = { ...SourceControl }
+/** The screen test selects the lines of a working diff to stage. */
+export const SourceControlPartial: Story = { ...SourceControl }
+/** The same selection in a narrow window. */
+export const SourceControlPartialReflow320: Story = { ...SourceControl }
+/** The screen test opens the history of a line from its note. */
+export const LineHistory: Story = { ...SourceControl }
+/** The screen test opens a PDF file of the Explorer in its reader. */
+export const PdfReader: Story = { ...Files }
+/** The same reader in a narrow window. */
+export const PdfReaderReflow320: Story = { ...Files }
+/** The screen test opens the Explorer as the drawer of a narrow window. */
+export const DrawerReflow320: Story = { ...Files }
 
 /** The same view in the light theme. */
 export const SearchLight: Story = {
