@@ -207,6 +207,19 @@ test('a page address that comes during an edit keeps the typed text, and the end
   await address.press('Tab')
   await expect(address).not.toBeFocused()
   await expect(address).toHaveValue('https://example.com/')
+
+  // A refused address stays with its error, so that its warning mark can
+  // tell why, until Escape.
+  await address.fill('file:///etc/passwd')
+  await address.press('Enter')
+  const mark = page.getByRole('button', { name: 'Address error' })
+  await expect(mark).toBeVisible()
+  await address.press('Tab')
+  await expect(address).toHaveValue('file:///etc/passwd')
+  await expect(mark).toBeVisible()
+  await address.press('Escape')
+  await expect(address).toHaveValue('https://example.com/')
+  await expect(mark).toHaveCount(0)
 })
 
 // A native dialog changes only its `open` attribute when it opens or closes,
