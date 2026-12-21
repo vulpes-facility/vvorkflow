@@ -125,7 +125,8 @@ test('a tooltip at the side of the page leaves it shown, and a tooltip over it h
   await address.press('Enter')
   const last = async () => (await calls(page)).at(-1)
   await expect.poll(last).toBe('place true')
-  const tooltip = page.locator('[data-slot="tooltip-content"]')
+  // The tooltip of the Explorer, which had the focus, can still be closing.
+  const tooltip = page.locator('[data-slot="tooltip-content"][data-open]')
 
   // The tooltip of the activity bar opens over the side bar.
   await page.getByRole('tab', { name: 'Search' }).hover()
@@ -145,7 +146,7 @@ test('a tooltip at the side of the page leaves it shown, and a tooltip over it h
   await expect(tooltip).toContainText('Reload')
   await expect.poll(last).toBe('place false')
   await page.mouse.move(0, 0)
-  await expect(tooltip).toHaveCount(0)
+  await expect(page.locator('[data-slot="tooltip-content"]')).toHaveCount(0)
   await expect.poll(last).toBe('place true')
 })
 
@@ -249,6 +250,11 @@ test('a native dialog hides the page while it is open', async ({ page }) => {
   await page.evaluate(async () => {
     const dialog = document.createElement('dialog')
     dialog.id = 'native-dialog'
+    // A dialog covers the page with its box: some text, in the middle of
+    // the window, as a modal dialog shows (the reset of the styles takes
+    // away its margin and its padding).
+    dialog.textContent = 'A native dialog'
+    dialog.style.margin = 'auto'
     document.body.append(dialog)
     await new Promise(requestAnimationFrame)
     await new Promise(requestAnimationFrame)

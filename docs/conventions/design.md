@@ -182,7 +182,7 @@ The shell follows value 5 of the [core values](../core-values.md).
    Such a shortcut acts from the trigger of the popover (`focusOrigin`): the layer gives the focus back to the trigger when it closes, and F6 moves from the region of the trigger.\
    Its targets are 24 by 24 CSS pixels or more, it uses only the design tokens, and it stays in a window of 320 CSS pixels.\
    Content that shows on hover or keyboard focus, such as the tooltip of its control, follows WCAG 2.2 SC 1.4.13: Escape closes it, the pointer can move onto it, and it stays until the user moves away.
-4. A browser page hides while a popover is open, because a webview stays over the web UI ([Browser panel](../architecture/workbench.md#browser-panel)).
+4. A browser page hides while a popover covers it, because a webview stays over the web UI ([Browser panel](../architecture/workbench.md#browser-panel)).
 5. `e2e/details.spec.ts` checks these rules on the `Screens/Details` stories: the place of each row before and after a popover or a dialog opens, the keyboard, the focus, the window of 320 CSS pixels, and the browser page.
 
 ## Editor tabs
@@ -201,7 +201,7 @@ These rules apply to each kind of tab in each group of the editor area: a file, 
    Two files with the same name are different in the paths of their tooltips.\
    Escape closes the tooltip, and the pointer can move onto it (WCAG 2.2 SC 1.4.13).\
    The close icon keeps its own tooltip, and the tab menu and a drag close the tooltip of the tab.\
-   A browser page hides while a tooltip is open, because a webview stays over the web UI ([Browser panel](../architecture/workbench.md#browser-panel)).
+   A browser page hides while a tooltip covers it, because a webview stays over the web UI; a tooltip at the side of the page leaves it shown ([Browser panel](../architecture/workbench.md#browser-panel)).
 5. A row with more tabs than it shows scrolls on one line.\
    The selected tab of each group and the focused tab show in their row.\
    The count of the hidden tabs keeps its width, so that a scroll does not change the width of the row.

@@ -36,9 +36,9 @@ export function hasModal() {
 }
 
 /**
- * A layer of the window over the editor area: a modal dialog, a menu, a list,
- * a popover, a tooltip, or the drawer of a narrow window. A child webview
- * stays over each one, so a page of the browser hides
+ * A layer of the window: a modal dialog, a menu, a list, a popover, a
+ * tooltip, or the drawer of a narrow window. A child webview stays over each
+ * one, so a page of the browser hides while a layer covers it
  * (docs/architecture/workbench.md, "Browser panel").
  */
 const layer = `${modal}, [role="menu"], [role="listbox"], [data-slot="popover-content"], [data-slot="tooltip-content"], [data-drawer]`
@@ -51,7 +51,7 @@ export const layerAttributes = [
   ...new Set(Array.from(layer.matchAll(/\[([\w-]+)/g), ([, name]) => name)),
 ]
 
-/** Whether a layer of the window is open over the editor area. */
-export function hasLayer() {
-  return !!document.querySelector(layer)
+/** The layers of the window that are open now. */
+export function openLayers(): Element[] {
+  return [...document.querySelectorAll(layer)]
 }
