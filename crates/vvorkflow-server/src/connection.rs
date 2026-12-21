@@ -141,9 +141,12 @@ impl Attached {
     }
 
     /// The frames and the events that the attached sessions and the watched
-    /// worktrees have now. A session that ended is no longer attached.
-    fn take(&self) -> Vec<Message> {
+    /// worktrees have now, and the first time at which a session has a
+    /// delivery that waits for its time. A session that ended is no longer
+    /// attached.
+    fn take(&self) -> (Vec<Message>, Option<Instant>) {
         let mut messages = Vec::new();
+        let mut due: Option<Instant> = None;
         let mut sessions = self.sessions();
         sessions.retain(|id, session| {
             let mut attached = true;
@@ -187,6 +190,9 @@ impl Attached {
                     }
                 });
             }
+            if attached && let Some(time) = session.due(self.client) {
+                due = Some(due.map_or(time, |earlier| earlier.min(time)));
+            }
             attached
         });
         drop(sessions);
@@ -199,7 +205,7 @@ impl Attached {
                 paths: change.paths,
             })));
         }
-        messages
+        (messages, due)
     }
 }
 
@@ -916,6 +922,14 @@ async fn hello_expires(greeted: &AtomicBool, deadline: tokio::time::Instant) {
     }
 }
 
+/// Waits until `due`, or forever without it.
+async fn until(due: Option<Instant>) {
+    match due {
+        Some(due) => tokio::time::sleep_until(due.into()).await,
+        None => std::future::pending().await,
+    }
+}
+
 /// How a frame went.
 enum Sent {
     Done,
@@ -959,6 +973,8 @@ async fn write<S>(
 ) where
     S: AsyncRead + AsyncWrite + Unpin,
 {
+    // The first time at which a session has a delivery that waits for it.
+    let mut due = None;
     'frames: loop {
         // The outbox first: the answer of a request goes before the frames
         // that the request causes, such as the screen of `session.attach`.
@@ -968,7 +984,16 @@ async fn write<S>(
                 Some(message) => vec![message],
                 None => break,
             },
-            () = attached.wake.notified() => attached.take(),
+            () = attached.wake.notified() => {
+                let (messages, next) = attached.take();
+                due = next;
+                messages
+            }
+            () = until(due) => {
+                let (messages, next) = attached.take();
+                due = next;
+                messages
+            }
         };
         for message in messages {
             let close = matches!(message, Message::Close(_));

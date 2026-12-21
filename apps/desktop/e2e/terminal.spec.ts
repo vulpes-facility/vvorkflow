@@ -6,6 +6,11 @@ declare global {
     openedLinks?: string[]
     sizeRequests?: [number, number, { width: number; height: number }?][]
     terminalOutput?: (data: string, passive?: boolean) => Promise<void>
+    terminalScreen?: (
+      columns: number,
+      rows: number,
+      data: string,
+    ) => Promise<void>
   }
 }
 
@@ -605,6 +610,39 @@ test('WebGL can return the live terminal to DOM rendering after context loss', a
   })
   await page.evaluate(() => window.terminalOutput!('\r\nafter context loss'))
   await expect(page.locator('.xterm-rows')).toContainText('after context loss')
+})
+
+test('a screen restore sets the focus mode again but never makes the terminal report the focus', async ({
+  page,
+}) => {
+  await page.goto(
+    '/iframe.html?id=screens-workbench--terminal-sizes&viewMode=story&globals=a11y.manual:!true&args=platform:linux',
+  )
+  await expect(
+    page.locator('.xterm-accessibility-tree > div').nth(1),
+  ).toContainText('A')
+  const input = page.getByRole('textbox', { name: 'Terminal input' })
+  await input.focus()
+  // The program turns the focus reports on: xterm.js reports the focus.
+  await page.evaluate(() => window.terminalOutput!('\x1b[?1004h'))
+  await expect
+    .poll(async () => JSON.stringify((await inputOf(page)).join('')))
+    .toBe(JSON.stringify('\x1b[I'))
+  await page.evaluate(() => {
+    window.terminalInput = []
+  })
+  // A restore sets the mode again, as each screen frame of the engine does.
+  await page.evaluate(() =>
+    window.terminalScreen!(80, 24, '\x1b[5;1Hrestored\x1b[?1004h'),
+  )
+  await expect(page.locator('.xterm-accessibility-tree')).toContainText(
+    'restored',
+  )
+  // The mode stays on: a real change of the focus is the only report.
+  await input.blur()
+  await expect
+    .poll(async () => JSON.stringify((await inputOf(page)).join('')))
+    .toBe(JSON.stringify('\x1b[O'))
 })
 
 test('a passive terminal draws output and sends input but only the designated terminal answers', async ({

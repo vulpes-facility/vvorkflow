@@ -16,6 +16,12 @@ declare global {
     sizeRequests?: [number, number, { width: number; height: number }?][]
     beforeTerminalWrite?: () => Promise<void>
     terminalOutput?: (data: string, passive?: boolean) => Promise<void>
+    /** Sends a screen frame of the session, as the engine does on a restore. */
+    terminalScreen?: (
+      columns: number,
+      rows: number,
+      data: string,
+    ) => Promise<void>
   }
 }
 
@@ -159,10 +165,15 @@ export const lateSizeTerminal: TerminalSession = (() => {
         new Promise((done) =>
           next.output(new TextEncoder().encode(data), done, passive),
         )
+      window.terminalScreen = (columns, rows, data) =>
+        new Promise((done) =>
+          next.screen(columns, rows, new TextEncoder().encode(data), done),
+        )
       return () => {
         stop()
         sink = undefined
         delete window.terminalOutput
+        delete window.terminalScreen
       }
     },
     resize(columns, rows, pixels) {

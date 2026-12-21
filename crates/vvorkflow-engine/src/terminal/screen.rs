@@ -570,6 +570,11 @@ fn write(emulator: &Emulator, pending: &[u8], skip: usize) -> (Vec<u8>, Vec<usiz
     (writer.out, writer.starts)
 }
 
+/// The screen bytes with no line of the scrollback.
+pub(super) fn snapshot(emulator: &Emulator, pending: &[u8]) -> Vec<u8> {
+    write(emulator, pending, emulator.normal.ybase).0
+}
+
 /// The screen bytes, at most `limit` bytes: the writer leaves out the oldest
 /// lines of the scrollback until they fit. The bytes of the lines that it
 /// leaves out are about the bytes that the output loses, so one more write is
