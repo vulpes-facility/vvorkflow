@@ -277,6 +277,8 @@ interface Seen {
 interface Observer {
   /** Writes a mark, which the observer records with its time. */
   mark(name: string): Promise<void>
+  /** The folder where a program can write marks too. */
+  marks: string
   /** Stops the observer, and returns what it saw. */
   stop(): Promise<Seen[]>
 }
@@ -356,6 +358,7 @@ async function observeWindows(): Promise<Observer> {
     throw thrown
   }
   return {
+    marks,
     async mark(name) {
       writeFileSync(join(marks, name), '')
       await until(
@@ -418,7 +421,8 @@ test(
       !app ||
       process.platform !== 'win32' ||
       !process.env.VVORKFLOW_OBSERVE_WINDOWS,
-    timeout,
+    // The trials take about two minutes.
+    timeout: 360_000,
   },
   async (t) => {
     const observer = await observeWindows()
@@ -463,48 +467,43 @@ test(
         await session?.close()
         rmSync(join(shapes, 'active'), { force: true })
       }
-      // A trial: the program with windows on a desktop of its own, which no
-      // one sees.
-      await observer.mark('desktop')
-      const trial = spawnSync(
-        'pwsh',
-        [
-          '-NoProfile',
-          '-File',
-          join(here, 'hidden-desktop.ps1'),
-          '-Program',
-          join(shapes, 'gui.exe'),
-        ],
-        { encoding: 'utf8', timeout: 60_000 },
-      )
-      t.diagnostic(
-        `the trial on a desktop of its own: ${trial.stdout?.trim()} ${trial.stderr?.trim()} ${trial.error ?? ''}`,
-      )
-      await pause(3_000)
+      // Trials: the program with windows under each way to start a helper,
+      // with the default terminal of the runner, which is Windows Terminal,
+      // and with the console host, only on a runner of CI.
+      for (const conhost of [false, true]) {
+        if (conhost && !(process.env.CI && process.env.GITHUB_ACTIONS)) continue
+        const trials = spawnSync(
+          'pwsh',
+          [
+            '-NoProfile',
+            '-File',
+            join(here, 'helper-trials.ps1'),
+            '-Program',
+            join(shapes, 'gui.exe'),
+            '-Marks',
+            observer.marks,
+            ...(conhost ? ['-Conhost'] : []),
+          ],
+          { encoding: 'utf8', timeout: 240_000 },
+        )
+        for (const line of `${trials.stdout ?? ''}${trials.stderr ?? ''}`.split(
+          /\r?\n/,
+        ))
+          if (line.trim()) t.diagnostic(`trial: ${line.trim()}`)
+        if (trials.error) t.diagnostic(`trial: ${trials.error}`)
+      }
       await observer.mark('end')
     } finally {
       if (check) await ended(check, 0)
       seen = await observer.stop()
     }
     const { processes, chain, describe } = processTree(seen)
-    const at = (name: string) =>
-      seen.find((e) => e.kind === 'mark' && e.name === name)?.t ?? NaN
-    const [checkAt, agentsAt, desktopAt, endAt] = [
-      'check',
-      'agents',
-      'desktop',
-      'end',
-    ].map(at)
+    // Each time belongs to the last mark before it.
+    const marks = seen
+      .filter((e) => e.kind === 'mark')
+      .sort((a, b) => a.t - b.t)
     const period = (time: number) =>
-      time < checkAt
-        ? 'before'
-        : time < agentsAt
-          ? 'check'
-          : time < desktopAt
-            ? 'agents'
-            : time < endAt
-              ? 'desktop'
-              : 'after'
+      marks.filter((m) => m.t <= time).at(-1)?.name ?? 'before'
     const setting = seen.find((e) => e.kind === 'setting')?.name
     t.diagnostic(`the default terminal of this user: ${setting}`)
     // Each new console: the process that conhost started for, its parent.
@@ -520,6 +519,17 @@ test(
       t.diagnostic(
         `${period(window.t)}: ${window.class} "${window.title}" of ${describe(processes.get(window.pid) ?? window)}`,
       )
+    // For each period, whether a console window showed in it.
+    for (const mark of marks) {
+      const shown = windows
+        .filter(
+          (w) => period(w.t) === mark.name && consoleWindows.includes(w.class!),
+        )
+        .map((w) => w.class)
+      t.diagnostic(
+        `summary ${mark.name}: ${shown.length ? shown.join(', ') : 'no console window'}`,
+      )
+    }
     const under = (pid: number | undefined, root: (p: Seen) => boolean) =>
       pid !== undefined && chain(pid).some(root)
     const ofApp = (p: Seen) =>
