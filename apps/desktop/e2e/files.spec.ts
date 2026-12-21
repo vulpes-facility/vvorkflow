@@ -549,10 +549,24 @@ test('Ctrl+Shift+V toggles a full-width live preview and keeps the draft', async
 // The preview parses the draft only after a pause in typing, so that a key
 // never waits for a parse (docs/conventions/design.md, "Markdown preview and
 // media viewer"). The clock of the page is fake, so the test controls the
-// pause.
+// pause. The worker answers on its own time, so the test counts the texts
+// that the preview sends to it, and waits for the document of the last one.
 test('the preview to the side reads the draft after a pause in typing, not on each key', async ({
   page,
 }) => {
+  await page.addInitScript(() => {
+    const post = Worker.prototype.postMessage as (
+      this: Worker,
+      ...message: unknown[]
+    ) => void
+    const counted = window as { parses?: number }
+    Worker.prototype.postMessage = function (this: Worker, ...message) {
+      counted.parses = (counted.parses ?? 0) + 1
+      post.apply(this, message)
+    }
+  })
+  const parses = () =>
+    page.evaluate(() => (window as { parses?: number }).parses ?? 0)
   await page.clock.install()
   const editor = await openScratch(page)
   await tab(page).click({ button: 'right' })
@@ -561,6 +575,10 @@ test('the preview to the side reads the draft after a pause in typing, not on ea
   await expect(
     preview.getByRole('heading', { name: 'Job queue' }),
   ).toBeVisible()
+  // The menu has closed and the preview has the keyboard, so no move of the
+  // focus waits when the clock stops.
+  await expect(preview).toBeFocused()
+  const parsed = await parses()
   await page.clock.pauseAt((await page.evaluate(() => Date.now())) + 1000)
 
   /** Runs the tasks that wait, such as a render of React, but no timer. */
@@ -578,14 +596,16 @@ test('the preview to the side reads the draft after a pause in typing, not on ea
   await page.keyboard.type('# Typed title')
   await expect(editor).toContainText('# Typed title')
   await settle()
-  await expect(preview).not.toContainText('Typed title')
+  expect(await parses()).toBe(parsed)
   await page.clock.runFor(299)
   await settle()
+  expect(await parses()).toBe(parsed)
   await expect(preview).not.toContainText('Typed title')
   await page.clock.runFor(1)
   await expect(
     preview.getByRole('heading', { name: 'Typed title' }),
   ).toBeVisible()
+  expect(await parses()).toBe(parsed + 1)
 })
 
 test('a shortcut can be changed and reset without stealing Save', async ({

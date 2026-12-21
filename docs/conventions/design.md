@@ -503,7 +503,10 @@ The only loads that they allow are the URLs that the host gives (`resolveImage` 
    `parseMarkdown` parses each change of the text once into one HTML tree.
    The preview renders that tree with `hast-util-to-jsx-runtime`, and the images of the document, the count of the remote images and the paths of the local images, come from the same tree.\
    The parse removes raw HTML, and MUST NOT keep it (`allowDangerousHtml` or `rehype-raw`).\
-   The preview of a file reads the draft of its editor after the draft has stayed the same for 300 ms, as the preview of VS Code does, so a key never waits for a parse.
+   The preview of a file reads the draft of its editor after the draft has stayed the same for 300 ms, as the preview of VS Code does.\
+   One worker for each window parses each text (`MarkdownParser`), and the preview keeps its last tree until the next one comes, which renders in a React transition, so a key never waits for a parse or a render.\
+   When the worker cannot start or fails, each text parses on the main thread.\
+   The worker has no DOM, so the build takes the decoder of character references that needs none (`decode-named-character-reference`, an alias in `vite.config.ts`).
 2. A source or a target that has a scheme other than `http`, `https`, and (for a link) `mailto` is blocked, also when the scheme has a tab, capitals, a space, or percent escapes.\
    A remote image or link has one canonical URL (`//host` gets `https`), and the preview loads or opens exactly that URL.\
    A form with two readings, such as `https:name.png` or a URL with a password, is blocked, for a link as for an image.\
