@@ -565,7 +565,17 @@ setInterval(() => console.log(String(n++).padStart(8, '0') + ' ' + 'x'.repeat(10
         }, true)
       `)
       const letters = 'abcdefghijklmnop'
-      for (const mode of ['off', 'on', 'off', 'on', 'off', 'on'] as const) {
+      const rounds = [
+        'off',
+        'on',
+        'off',
+        'on',
+        'off',
+        'on',
+        'off',
+        'on',
+      ] as const
+      for (const mode of rounds) {
         await session.run(
           `localStorage.setItem('vvorkflow-measure-windows-keys', arguments[0])`,
           mode,
@@ -578,7 +588,7 @@ setInterval(() => console.log(String(n++).padStart(8, '0') + ' ' + 'x'.repeat(10
           JSON.stringify(modes),
         )
         await pause(500)
-        for (let i = 0; i < 40; i++) {
+        for (let i = 0; i < 30; i++) {
           const letter = letters[i % letters.length]
           await session.run(
             `window.vvProbe = { key: arguments[0], waiting: '@@' + arguments[0] + '@@', armed: performance.now() }`,
@@ -602,7 +612,7 @@ setInterval(() => console.log(String(n++).padStart(8, '0') + ' ' + 'x'.repeat(10
           samples[mode].keys.push(await result())
           await pause(30 + (i % 5) * 10)
         }
-        for (let i = 0; i < 15; i++) {
+        for (let i = 0; i < 25; i++) {
           await session.run(
             `window.vvProbe = { ime: true, waiting: '@@한@@', armed: performance.now() }`,
           )
