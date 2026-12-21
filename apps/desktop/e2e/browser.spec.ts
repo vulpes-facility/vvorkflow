@@ -85,6 +85,36 @@ test('a dialog hides the page, another scheme is refused, and the close of the t
   await expect.poll(async () => (await calls(page)).at(-1)).toBe('close')
 })
 
+// A child webview stays over the web UI, so each layer of the window hides
+// the page while it is open (docs/architecture/workbench.md, "Browser panel").
+test('a menu and a tooltip over the editor area hide the page while they are open', async ({
+  page,
+}) => {
+  const address = await newBrowserTab(page)
+  await address.fill('example.com')
+  await address.press('Enter')
+  const last = async () => (await calls(page)).at(-1)
+  await expect.poll(last).toBe('place true')
+
+  // The edit menu of the address field.
+  await address.press('Shift+F10')
+  await expect(page.getByRole('menu')).toBeVisible()
+  await expect.poll(last).toBe('place false')
+  await page.keyboard.press('Escape')
+  await expect(page.getByRole('menu')).toBeHidden()
+  await expect.poll(last).toBe('place true')
+
+  await address.fill('file:///etc/passwd')
+  await address.press('Enter')
+  const mark = page.getByRole('button', { name: 'Address error' })
+  await mark.hover()
+  await expect(page.locator('[data-slot="tooltip-content"]')).toBeVisible()
+  await expect.poll(last).toBe('place false')
+  await page.mouse.move(0, 0)
+  await expect(page.locator('[data-slot="tooltip-content"]')).toHaveCount(0)
+  await expect.poll(last).toBe('place true')
+})
+
 // Only a page that shows follows the layers of the window: a hidden page
 // reads no layout when the window changes.
 test('a hidden page reads no layout when the window changes', async ({
