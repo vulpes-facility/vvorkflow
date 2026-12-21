@@ -110,6 +110,12 @@ function tabDetail(params: EditorTabParams): string | undefined {
 }
 
 /**
+ * The tabs that a closing tab menu gives the focus back to. That focus does
+ * not open the tooltip of the tab, which the menu closed.
+ */
+const menuFocus = new WeakSet<Element>()
+
+/**
  * A tab of the editor area: the icon, the title, and a close icon for the
  * pointer. A tab is as wide as its title up to `--vv-tab-max-w`, and its
  * tooltip shows the whole title and the path or the address on a hover and on
@@ -162,7 +168,8 @@ export function EditorTab({
     return () => subscription.dispose()
   }, [api])
   // The tooltip opens on a hover after the delay of the provider, and at once
-  // on a keyboard focus of the tab. The menu and a drag close it.
+  // on a keyboard focus of the tab. The menu and a drag close it, and the
+  // focus that the menu gives back is no new keyboard focus.
   const [hint, setHint] = useState(false)
   const [menu, setMenu] = useState(false)
   const hintTrigger = useId()
@@ -174,11 +181,19 @@ export function EditorTab({
     tab.addEventListener(
       'focus',
       () => {
-        if (tab.matches(':focus-visible')) setHint(true)
+        if (!menuFocus.delete(tab) && tab.matches(':focus-visible'))
+          setHint(true)
       },
       options,
     )
-    tab.addEventListener('blur', () => setHint(false), options)
+    tab.addEventListener(
+      'blur',
+      () => {
+        menuFocus.delete(tab)
+        setHint(false)
+      },
+      options,
+    )
     tab.addEventListener('dragstart', () => setHint(false), options)
     return () => bindings.abort()
   }, [])
@@ -365,15 +380,16 @@ export function EditorTab({
         // left, it goes to the activity bar.
         finalFocus={() => {
           const tab = trigger.current?.closest<HTMLElement>('[role="tab"]')
-          if (tab?.isConnected) return tab
-          return (
-            document.querySelector<HTMLElement>(
-              '.dv-active-group [role="tab"][aria-selected="true"]',
-            ) ??
-            document.querySelector<HTMLElement>(
-              '[data-region="activity-bar"] [role="tab"][tabindex="0"]',
-            )
-          )
+          const target = tab?.isConnected
+            ? tab
+            : (document.querySelector<HTMLElement>(
+                '.dv-active-group [role="tab"][aria-selected="true"]',
+              ) ??
+              document.querySelector<HTMLElement>(
+                '[data-region="activity-bar"] [role="tab"][tabindex="0"]',
+              ))
+          if (target) menuFocus.add(target)
+          return target
         }}
       >
         <TabMenuItems
