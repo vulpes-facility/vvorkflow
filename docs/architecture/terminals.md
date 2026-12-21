@@ -115,7 +115,10 @@ The keyboard shortcuts and the middle button follow the [rules of each system](.
    A terminal of a session on macOS or Linux takes neither mode below, as Terminal.app and GNOME Terminal: for example, Shift+Enter sends CR.
 2. ConPTY asks for the win32 input mode (DECSET 9001) at its start and after each full reset.\
    In this mode, the terminal sends a win32 input record (`CSI Vk ; Sc ; Uc ; Kd ; Cs ; Rc _`) for each keydown and each keyup, also for a modifier key alone.\
-   So a program that reads key records, such as PSReadLine or a crossterm program such as Codex, gets Shift+Enter, Ctrl+Enter, and Alt+Enter.
+   So a program that reads key records, such as PSReadLine or a crossterm program such as Codex, gets Shift+Enter, Ctrl+Enter, and Alt+Enter.\
+   A lone key-up record goes with the next write of the session, or after at most 100 ms when no other input comes (`KEY_UP_HOLD` in `apps/desktop/src/shared/ui/terminal-keyboard.ts`), and the order of the records and the text does not change.\
+   The reason is the one write in flight of a session (Attach, output, and input, rule 7): a keydown that comes during a write of a key-up waits for its answer, and in the app-windows job, keys at 40 ms then came about 7 ms later with the mode than without it.\
+   The limit is longer than the time between the keys of a fast typist, and short enough that a program that follows the release of a key gets it within 0.1 s.
 3. A program can push Kitty keyboard flags (`CSI > flags u`), as Claude Code does.\
    While the flags of the screen in use are not 0, the terminal sends the Kitty keys and no records, for the keydown and for the keyup, as `HandleKey` in `src/terminal/input/terminalInput.cpp` of Windows Terminal does.\
    ConPTY gives them to the program: for example, Shift+Enter sends `CSI 13 ; 2 u`.
