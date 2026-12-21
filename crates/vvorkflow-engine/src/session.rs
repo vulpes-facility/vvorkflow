@@ -38,6 +38,9 @@ pub const INPUT_LIMIT: usize = 1024 * 1024;
 /// connection and the other requests of the session wait at most that long
 /// (`docs/architecture/terminals.md`, "Attach, output, and input").
 const OUTPUT_PART: usize = 64;
+/// The least time between two overload snapshots of one client of a session
+/// (`docs/architecture/limits.md`).
+pub const SNAPSHOT_TIME: Duration = Duration::from_millis(50);
 /// The time that the engine reads the output that is left after the shell ends.
 const DRAIN_TIME: Duration = Duration::from_secs(1);
 /// The time between SIGHUP and SIGKILL when a session is killed.
@@ -112,6 +115,27 @@ struct Queue {
     /// calls `wake`.
     changed: bool,
     wake: Waker,
+}
+
+impl Queue {
+    fn new(
+        subscription: Subscription,
+        accepts_passive: bool,
+        client: ClientId,
+        screen: bool,
+        wake: Waker,
+    ) -> Self {
+        Queue {
+            subscription,
+            accepts_passive,
+            client,
+            items: VecDeque::new(),
+            bytes: 0,
+            screen,
+            changed: false,
+            wake,
+        }
+    }
 }
 
 struct State {
@@ -196,6 +220,51 @@ impl State {
                 (queue.wake)();
             }
         }
+    }
+
+    /// Changes the size of the state, and tells each client before the
+    /// output that follows.
+    fn resize(&mut self, columns: u16, rows: u16) {
+        self.terminal.resize(columns, rows);
+        for queue in &mut self.clients {
+            if !queue.screen && queue.subscription != Subscription::EndOnly {
+                queue.items.push_back(Delivery::Resized { columns, rows });
+                (queue.wake)();
+            }
+        }
+    }
+
+    /// Takes what waits for `client` at the time `now`, as [`Session::take`]
+    /// describes.
+    fn take(&mut self, client: ClientId, _now: Instant) -> Vec<Delivery> {
+        let State {
+            terminal, clients, ..
+        } = self;
+        let Some(index) = clients.iter().position(|queue| queue.client == client) else {
+            return Vec::new();
+        };
+        let queue = &mut clients[index];
+        let mut out = Vec::new();
+        if queue.screen {
+            queue.screen = false;
+            out.push(Delivery::Screen {
+                columns: terminal.columns(),
+                rows: terminal.rows(),
+                bytes: terminal.screen(),
+            });
+        }
+        out.extend(queue.items.drain(..));
+        queue.bytes = 0;
+        if matches!(out.last(), Some(Delivery::Ended(_))) {
+            clients.remove(index);
+        }
+        out
+    }
+
+    /// The time at which a delivery for `client` waits, as [`Session::due`]
+    /// describes.
+    fn due(&self, _client: ClientId) -> Option<Instant> {
+        None
     }
 }
 
@@ -393,16 +462,13 @@ impl Session {
                     queue.accepts_passive = accepts_passive;
                     queue.wake = wake;
                 }
-                None => state.clients.push(Queue {
-                    subscription: Subscription::Output,
+                None => state.clients.push(Queue::new(
+                    Subscription::Output,
                     accepts_passive,
                     client,
-                    items: VecDeque::new(),
-                    bytes: 0,
-                    screen: true,
-                    changed: false,
+                    true,
                     wake,
-                }),
+                )),
             }
         }
         Ok(self.info())
@@ -420,16 +486,13 @@ impl Session {
                 queue.subscription = Subscription::OutputAndEndWatch;
             }
         } else {
-            state.clients.push(Queue {
-                subscription: Subscription::EndOnly,
-                accepts_passive: false,
+            state.clients.push(Queue::new(
+                Subscription::EndOnly,
+                false,
                 client,
-                items: VecDeque::new(),
-                bytes: 0,
-                screen: false,
-                changed: false,
+                false,
                 wake,
-            });
+            ));
         }
         true
     }
@@ -467,29 +530,14 @@ impl Session {
     /// moment, or the queued output and events. After [`Delivery::Ended`],
     /// the client is no longer attached.
     pub fn take(&self, client: ClientId) -> Vec<Delivery> {
-        let mut state = self.state.lock();
-        let State {
-            terminal, clients, ..
-        } = &mut *state;
-        let Some(index) = clients.iter().position(|queue| queue.client == client) else {
-            return Vec::new();
-        };
-        let queue = &mut clients[index];
-        let mut out = Vec::new();
-        if queue.screen {
-            queue.screen = false;
-            out.push(Delivery::Screen {
-                columns: terminal.columns(),
-                rows: terminal.rows(),
-                bytes: terminal.screen(),
-            });
-        }
-        out.extend(queue.items.drain(..));
-        queue.bytes = 0;
-        if matches!(out.last(), Some(Delivery::Ended(_))) {
-            clients.remove(index);
-        }
-        out
+        self.state.lock().take(client, Instant::now())
+    }
+
+    /// The time at which a delivery for a client waits, if one waits for a
+    /// time: the writer of the connection takes again at that time, also
+    /// when nothing wakes it before.
+    pub fn due(&self, client: ClientId) -> Option<Instant> {
+        self.state.lock().due(client)
     }
 
     /// Puts all the bytes in the input queue, or none of them
@@ -532,13 +580,7 @@ impl Session {
                 pixel_height: pixels.height,
             });
         }
-        state.terminal.resize(columns, rows);
-        for queue in &mut state.clients {
-            if !queue.screen && queue.subscription != Subscription::EndOnly {
-                queue.items.push_back(Delivery::Resized { columns, rows });
-                (queue.wake)();
-            }
-        }
+        state.resize(columns, rows);
         Ok(())
     }
 
@@ -1239,18 +1281,15 @@ mod tests {
         let count = Arc::clone(&wakes);
         let state = State {
             terminal: Terminal::new(80, 24),
-            clients: vec![Queue {
-                subscription: Subscription::Output,
-                accepts_passive: false,
-                client: 1,
-                items: VecDeque::new(),
-                bytes: 0,
-                screen: false,
-                changed: false,
-                wake: Arc::new(move || {
+            clients: vec![Queue::new(
+                Subscription::Output,
+                false,
+                1,
+                false,
+                Arc::new(move || {
                     count.fetch_add(1, Ordering::Relaxed);
                 }),
-            }],
+            )],
             #[cfg(windows)]
             shell_output: false,
             ended: false,
