@@ -125,10 +125,11 @@ The keyboard shortcuts and the middle button follow the [rules of each system](.
    - the character of the key, with Caps Lock, or for Ctrl and a letter, the control character of the letter of the virtual-key code, as Windows gives it, also on a layout that is not Latin, such as Korean;
    - the states of Shift, Ctrl, Alt, and the enhanced keys, and of Caps Lock, Num Lock, and Scroll Lock.
 5. The [keyboard rule](workbench.md#keyboard) does not change: an IME keeps its keys, and its text goes as text, as the text of AltGr and of a paste.\
-   The keyups of these keys go as records, and the programs ignore them.\
+   The IME also keeps the keyups of its keys (`isComposing`, or the key code 229): no record goes before its text, so the text does not wait for the answer of an earlier write.\
+   The keyups of the keys of AltGr text go as records, and the programs ignore them.\
    Plain CR is Enter in each mode, so the Pager and the paste still end a line with CR.\
    The terminal sends a Ctrl+Shift letter or a Ctrl+Alt letter itself only without either mode, because each mode sends these keys.
-6. xterm.js 6.1 has both modes, but it sends records before the Kitty keys, and its record has the code of the US position and no lock states.\
+6. xterm.js 6.1 has both modes, but it sends records before the Kitty keys, its record has the code of the US position and no lock states, and it sends records for the keyups of the keys of an IME.\
    `apps/desktop/src/shared/ui/terminal-keyboard.ts` changes these private parts of xterm.js once for each terminal of a session on Windows, as the limit of REP uses a private function (Screen state, rule 5).\
    If a later version does not have one of them, the terminal takes the Kitty keyboard protocol only and sends no records, the app writes one warning to the log, and `apps/desktop/tests/terminal-keyboard.test.ts` fails for the installed xterm.js package.
 7. `apps/desktop/e2e/terminal-keyboard-modes.spec.ts` checks the records and the Kitty keys of Enter, Shift+Enter, Ctrl+Enter, and Alt+Enter in Chromium, with one layout for each class: English (US), German (AltGr text), French (AZERTY), and Korean (2-set) with a composition.\
