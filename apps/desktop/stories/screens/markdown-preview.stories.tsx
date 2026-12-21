@@ -18,7 +18,8 @@ function TextPreview({
   text,
   ...props
 }: Omit<MarkdownPreviewProps, 'markdown'> & { text: string }) {
-  return <MarkdownPreview {...props} markdown={useMarkdown(text)} />
+  const markdown = useMarkdown(text)
+  return markdown ? <MarkdownPreview {...props} markdown={markdown} /> : null
 }
 
 /** What the stories record, for the e2e test to read. */

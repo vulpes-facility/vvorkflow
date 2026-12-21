@@ -78,7 +78,7 @@ export function MarkdownFile({
   // One parse of each change of the text, for the images and the preview.
   const markdown = useMarkdown(text ?? '')
   const images = useMemo(() => {
-    const paths = localImagePaths(markdown.images)
+    const paths = localImagePaths(markdown?.images ?? [])
       .map((written) => pathInWorktree(path, written))
       .filter((image): image is string => image !== undefined)
     return [...new Set(paths)].filter((image) => mediaKind(image) === 'image')
@@ -114,7 +114,9 @@ export function MarkdownFile({
         <EmptyState icon={FileX} title={file.error.message} />
       </div>
     )
-  if (text === undefined) return <div className="h-full bg-editor" />
+  // The first document of the text comes from the worker.
+  if (text === undefined || markdown === undefined)
+    return <div className="h-full bg-editor" />
   return (
     <MarkdownPreview
       initialTop={initial?.top}
