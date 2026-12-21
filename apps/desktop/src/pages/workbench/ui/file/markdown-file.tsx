@@ -6,11 +6,11 @@ import { filePanelId } from '../editor-area/tabs'
 import {
   useCallback,
   useContext,
-  useDeferredValue,
   useSyncExternalStore,
   useMemo,
   useState,
 } from 'react'
+import { useSettledValue } from '@/shared/lib'
 import { EmptyState } from '@/shared/ui'
 import type { FileSource } from '../../model/files'
 import { localImagePaths, pathInWorktree } from '../../model/markdown-urls'
@@ -20,6 +20,9 @@ import { MarkdownPreview } from '../markdown-preview/markdown-preview'
 import { useMarkdown } from '../markdown-preview/use-markdown'
 
 const idle = () => () => {}
+
+/** The pause in typing, in milliseconds, after which the preview reads the draft. */
+const previewPause = 300
 
 interface MarkdownFileProps {
   panel: import('dockview-react').DockviewPanelApi
@@ -60,10 +63,13 @@ export function MarkdownFile({
   })
   const [remoteImages, setRemoteImages] = useState(false)
   const { documents } = useContext(TabActions)
-  const live = useDeferredValue(
+  // A key never waits for a parse: the preview reads the draft after it has
+  // stayed the same for a pause, as the preview of VS Code does.
+  const live = useSettledValue(
     useSyncExternalStore(documents?.subscribe ?? idle, () =>
       documents?.read(filePanelId('file', worktree, path)),
     ),
+    previewPause,
   )
   const text = useMemo(
     () => live?.toString() ?? file.data?.text,
