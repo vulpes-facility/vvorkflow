@@ -520,6 +520,48 @@ test('Ctrl+Shift+V toggles a full-width live preview and keeps the draft', async
   expect(await disk(page)).toBe(before)
 })
 
+// The preview parses the draft only after a pause in typing, so that a key
+// never waits for a parse (docs/conventions/design.md, "Markdown preview and
+// media viewer"). The clock of the page is fake, so the test controls the
+// pause.
+test('the preview to the side reads the draft after a pause in typing, not on each key', async ({
+  page,
+}) => {
+  await page.clock.install()
+  const editor = await openScratch(page)
+  await tab(page).click({ button: 'right' })
+  await page.getByRole('menuitem', { name: 'Preview to the side' }).click()
+  const preview = page.getByRole('region', { name: 'Markdown preview' })
+  await expect(
+    preview.getByRole('heading', { name: 'Job queue' }),
+  ).toBeVisible()
+  await page.clock.pauseAt((await page.evaluate(() => Date.now())) + 1000)
+
+  /** Runs the tasks that wait, such as a render of React, but no timer. */
+  const settle = () =>
+    page.evaluate(async () => {
+      for (let round = 0; round < 20; round++)
+        await new Promise((done) => {
+          const channel = new MessageChannel()
+          channel.port1.onmessage = done
+          channel.port2.postMessage(undefined)
+        })
+    })
+  await editor.press('Control+Home')
+  await page.keyboard.press('Shift+End')
+  await page.keyboard.type('# Typed title')
+  await expect(editor).toContainText('# Typed title')
+  await settle()
+  await expect(preview).not.toContainText('Typed title')
+  await page.clock.runFor(299)
+  await settle()
+  await expect(preview).not.toContainText('Typed title')
+  await page.clock.runFor(1)
+  await expect(
+    preview.getByRole('heading', { name: 'Typed title' }),
+  ).toBeVisible()
+})
+
 test('a shortcut can be changed and reset without stealing Save', async ({
   page,
 }) => {
