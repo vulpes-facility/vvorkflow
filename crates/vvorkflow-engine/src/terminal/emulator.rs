@@ -52,6 +52,9 @@ pub(super) struct Modes {
     pub send_focus: bool,
     pub bracketed_paste: bool,
     pub synchronized: bool,
+    /// The terminal tells the program each change of the color scheme
+    /// (DECSET 2031).
+    pub color_scheme_updates: bool,
     /// The shape of the cursor (DECSCUSR): 1 block, 3 underline, 5 bar.
     pub cursor_shape: Option<u8>,
     pub cursor_shape_blink: Option<bool>,
@@ -69,6 +72,7 @@ impl Default for Modes {
             wraparound: true,
             reverse_wraparound: false,
             send_focus: false,
+            color_scheme_updates: false,
             bracketed_paste: false,
             synchronized: false,
             cursor_shape: None,
@@ -815,6 +819,7 @@ impl Emulator {
                 47 | 1047 => self.activate_normal_buffer(),
                 2004 => self.modes.bracketed_paste = on,
                 2026 => self.modes.synchronized = on,
+                2031 => self.modes.color_scheme_updates = on,
                 _ => {}
             }
         }

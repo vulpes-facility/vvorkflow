@@ -128,7 +128,11 @@ interface Core {
   buffers: { normal: Core['buffer']; alt: Core['buffer'] }
   coreService: {
     isCursorHidden: boolean
-    decPrivateModes: { cursorStyle?: string; cursorBlink?: boolean }
+    decPrivateModes: {
+      cursorStyle?: string
+      cursorBlink?: boolean
+      colorSchemeUpdates: boolean
+    }
   }
   mouseStateService: { activeEncoding: string }
   _inputHandler: {
@@ -205,6 +209,9 @@ function state(terminal: Terminal): unknown {
     lines,
     regions,
     modes: terminal.modes,
+    // The program hears of a change of the color scheme (DECSET 2031).
+    colorSchemeUpdates:
+      internals.coreService.decPrivateModes.colorSchemeUpdates,
     hidden: internals.coreService.isCursorHidden,
     shape: internals.coreService.decPrivateModes.cursorStyle,
     shapeBlink: internals.coreService.decPrivateModes.cursorBlink,
