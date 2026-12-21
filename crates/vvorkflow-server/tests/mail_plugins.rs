@@ -233,8 +233,8 @@ fn run(
 }
 
 /// Runs a hook or a CLI command from synchronous code, on a runtime and a
-/// thread of its own.
-fn execute(command: Command, args: &[&str], input: Option<Value>) -> Value {
+/// thread of its own, until it ends or its deadline.
+fn finish(command: Command, args: &[&str], input: Option<Value>) -> Run {
     let run = run(command, args, input);
     std::thread::scope(|scope| {
         scope
@@ -248,7 +248,11 @@ fn execute(command: Command, args: &[&str], input: Option<Value>) -> Value {
             .join()
             .unwrap_or_else(|panic| std::panic::resume_unwind(panic))
     })
-    .value()
+}
+
+/// The JSON output of a hook or a CLI command that succeeds.
+fn execute(command: Command, args: &[&str], input: Option<Value>) -> Value {
+    finish(command, args, input).value()
 }
 
 struct Terminal {
@@ -287,9 +291,28 @@ impl Terminal {
         let engine = Arc::new(Engine::new(&root).unwrap());
         let listen = endpoint.clone();
         let shared = engine.clone();
-        let server = tokio::spawn(async move {
+        let mut server = tokio::spawn(async move {
             serve_with_direct(&listen, shared, Limits::default(), remote, direct).await
         });
+        // A hook that cannot reach the engine is silent, so the terminal is
+        // ready only when the engine listens.
+        let listens = tokio::time::timeout(Duration::from_secs(10), async {
+            loop {
+                if endpoint.connect().await.is_ok() {
+                    return Ok(());
+                }
+                if server.is_finished() {
+                    return Err((&mut server).await);
+                }
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        })
+        .await;
+        match listens {
+            Ok(Ok(())) => {}
+            Ok(Err(ended)) => panic!("The engine ended before it listened: {ended:?}"),
+            Err(_) => panic!("The engine did not listen within 10 seconds"),
+        }
         #[cfg(windows)]
         let session = {
             // ConPTY can consume the first input while it negotiates the
@@ -385,11 +408,27 @@ impl Terminal {
         execute(command, args, None)
     }
 
+    /// Runs the hook of Claude Code for `event`. The hook of SessionStart is
+    /// silent when it cannot reach the engine, as a host expects, so a
+    /// SessionStart that registers no agent fails the test here, with the
+    /// output of the hook.
     fn hook(&self, native: &str, event: &str) {
-        execute(
+        let run = finish(
             self.agents(),
             &["hook", "claude"],
             Some(json!({"hook_event_name":event,"session_id":native})),
+        );
+        if event != "SessionStart" {
+            run.value();
+            return;
+        }
+        let report = run.to_string();
+        let notice = run.value()["hookSpecificOutput"]["additionalContext"].clone();
+        assert!(
+            notice
+                .as_str()
+                .is_some_and(|notice| notice.starts_with("Workspace mail ID ")),
+            "SessionStart registered no agent: {report}"
         );
     }
     fn event(&self, native: &str) -> Command {
