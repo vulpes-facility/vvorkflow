@@ -8,6 +8,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/shared/ui'
+import { errorText } from '@/shared/lib'
 
 interface TrashDialogProps {
   /** The name of the entry, or none when the dialog is closed. */
@@ -85,9 +86,7 @@ export function TrashDialog({
                 },
                 (thrown: unknown) => {
                   setPending(false)
-                  setError(
-                    thrown instanceof Error ? thrown.message : String(thrown),
-                  )
+                  setError(errorText(thrown))
                 },
               )
             }}

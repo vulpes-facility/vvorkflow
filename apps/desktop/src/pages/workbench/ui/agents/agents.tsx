@@ -94,7 +94,12 @@ export function Agents({
         )}
       </SideBarSection>
       <SideBarSection title="User">
-        {inventory.error ? (
+        {!home ? (
+          // The user folders of a remote engine are on another computer.
+          <p className="px-3 text-muted-foreground">
+            Only the local engine shows user instructions
+          </p>
+        ) : inventory.error ? (
           <p role="alert" className="px-3 wrap-anywhere text-destructive">
             {String(inventory.error)}
           </p>

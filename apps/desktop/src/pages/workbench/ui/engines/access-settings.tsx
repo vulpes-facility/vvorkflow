@@ -5,6 +5,7 @@ import type { AccessState, DeviceAccess } from '@/shared/api'
 import { Button, DialogDescription, Input } from '@/shared/ui'
 import { EngineDialog } from './engine-dialog'
 import { Pairing } from './pairing'
+import { errorText } from '@/shared/lib'
 
 const key = ['local-access']
 
@@ -61,7 +62,7 @@ export function AccessSettings({
     setSaving(true)
     onBusy(true)
     await bind(null)
-      .catch((reason: unknown) => setProblem(String(reason)))
+      .catch((reason: unknown) => setProblem(errorText(reason)))
       .finally(() => {
         setSaving(false)
         onBusy(false)

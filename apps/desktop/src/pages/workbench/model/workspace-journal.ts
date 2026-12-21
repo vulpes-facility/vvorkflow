@@ -4,6 +4,7 @@ import type {
   WorkspaceTabs,
   WorkspaceView,
 } from './workspace-tabs'
+import { errorText } from '@/shared/lib'
 
 /**
  * Whether two values of the saved state are the same: the same items in the
@@ -127,7 +128,7 @@ export class WorkspaceJournal {
         this.report()
         return true
       } catch (error) {
-        this.report(error instanceof Error ? error.message : String(error))
+        this.report(errorText(error))
         return false
       } finally {
         this.pending = undefined

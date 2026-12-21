@@ -49,6 +49,7 @@ The app MUST conform to WCAG 2.2 Level AA.
    Do not put an opacity modifier on a focus color, such as `ring-ring/50`.\
    When a change removes the focused element, hides it, or makes it inert, move the focus to a visible control, as `useFocusRescue` does for the side bar and its views.\
    When the user opens a new tab, its main control MUST receive keyboard focus inside the app.\
+   An open of a tab that is open already, such as Open preview for a file with a preview, shows that tab and gives its main control the focus in the same way.\
    A primary pointer press on a tab of the editor area MUST give the focus to the same control in the same event, as in VS Code and Windows Terminal: the text input of a terminal or an editor, or the content area of a tab without a text input, such as the Welcome tab, Settings, a preview or a media file.\
    The tab does not keep the focus ([Keyboard focus and the IME](../architecture/terminals.md#keyboard-focus-and-the-ime)).\
    The keyboard navigation of the tabs, the tab menu, the middle button and a drag do not change.\
@@ -75,6 +76,7 @@ The app MUST conform to WCAG 2.2 Level AA.
    At `--vv-narrow-max-w` (640 px) and less the side bar closes by itself.\
    There the activity bar and `mod+B` open it as a drawer under the header row and over the editor area.\
    The editor area and the status bar are inert until Escape or the activity bar closes the drawer, and the header row with the window buttons stays usable.\
+   Each tab that the drawer or the palette opens, such as a file of the Explorer, a match of the Search view or a change of Source Control, closes the drawer first, so that the tab shows and takes the focus.\
    In a wider window the side bar cannot make the editor area narrower than `--vv-editor-min-w`.\
    The Welcome tab lays out by the width of the editor area, and the status bar items wrap to more rows.\
    The editor content and the terminal are two-dimensional content, which the criterion leaves out.
@@ -159,6 +161,7 @@ The shell follows value 5 of the [core values](../core-values.md).
    An error is in an alert, and information is in a status (WCAG 2.2 SC 4.1.3).\
    These live regions stay in the page without a notice, so that a screen reader reads each new notice.\
    The colors are the tokens of the status bar, with `--destructive` for an error.\
+   The text of an error notice comes from one rule (`errorText`): the message of an error, or of a refusal of the app core, which comes as a plain object with a message.\
    The owner asked for this rule on 2026-12-19, after a backup notice pushed the editor down.
 
 ## Side bar views
@@ -206,6 +209,7 @@ These rules apply to each kind of tab in each group of the editor area: a file, 
    Two files with the same name are different in the paths of their tooltips.\
    Escape closes the tooltip, and the pointer can move onto it (WCAG 2.2 SC 1.4.13).\
    The close icon keeps its own tooltip, and the tab menu and a drag close the tooltip of the tab.\
+   The focus that the tab menu gives back when it closes is not a new keyboard focus, so the tooltip stays closed.\
    A browser page hides while a tooltip covers it, because a webview stays over the web UI; a tooltip at the side of the page, such as the tooltip of its tab above the tab, leaves it shown ([Browser panel](../architecture/workbench.md#browser-panel)).
 5. A row with more tabs than it shows scrolls on one line.\
    The selected tab of each group and the focused tab show in their row.\
@@ -253,6 +257,7 @@ These rules apply to each kind of tab in each group of the editor area: a file, 
 4. **Workspace** shows the instruction files of one worktree of the workspace, each with its path relative to the worktree.\
    The picker changes only the worktree that this section shows.
 5. **User** shows the instruction files in the home folder and in the configuration folders of the agents on the local engine.\
+   On a remote engine, it says that only the local engine shows them.\
    They open in read-only editor tabs, apart from the files of the workspace.
 6. The Agents view is read-only.\
    It shows no executable path, no custom command, no Pager state, and no setup text: **Settings > Agents** and **Settings > Plugins** show them.\
@@ -282,11 +287,13 @@ These rules apply to each kind of tab in each group of the editor area: a file, 
    **Rooms** stays when there is no room, and says so.
 2. A room row shows the room ID and the count of its members, or **Ended** for a room that only the history keeps.\
    Selecting the row shows its records in **Messages** and filters **Agents** by its members, and selecting it again clears the selection.\
+   A room that is gone, neither live nor in the history, clears its selection, so that a later room with the same ID starts unselected.\
    The details button at the end of the row opens the description and the members in a popover.
 3. An agent row shows the agent name and the first four characters of its ID above the machine and the workspace, with the icon centered across both lines.\
    An agent that ended has its own icon, and **Ended** after its place.\
    Its tooltip shows the full ID and the location on hover and keyboard focus.\
-   Selecting the row shows its records, also in a selected room, and selecting it again clears the selection.
+   Selecting the row shows its records, also in a selected room, and selecting it again clears the selection.\
+   An agent that is gone clears its selection in the same way.
 4. A message row shows the sender, the recipient or the room of a room send, the local time, and a mark for the state of its delivery, above a preview of up to two lines.\
    When both agents have the same name, each name has the first four characters of its ID.\
    Activating the row opens a modal dialog with the full text as selectable plain text and the delivery details: the sender, the room, the time, the message ID, the reply reference, and the delivery and the acknowledgment of each recipient.

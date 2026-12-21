@@ -207,7 +207,7 @@ struct Member {
     agent: Agent,
     workspace: String,
     binding: (Uuid, Uuid),
-    _credential: Option<tempfile::TempPath>,
+    _credential: Option<registration::Credential>,
     origin: Option<registration::Workspace>,
     monitor_key: Option<Uuid>,
     pending: VecDeque<Letter>,
@@ -229,15 +229,18 @@ pub(crate) struct Mail {
     peers: peers::Peers,
     activity: activity::Activity,
     history: history::History,
+    // The runs give their credential files back to this one, so it goes
+    // after them.
+    credentials: registration::Credentials,
 }
 
 enum Answer {
     Once(Value),
     Drained(watch::Receiver<()>, Value),
     Forward(tokio::sync::oneshot::Receiver<Result<Value, &'static str>>),
-    /// A page of the history, which its thread reads after the earlier
-    /// changes.
-    Read(oneshot::Receiver<Result<Value, &'static str>>),
+    /// An answer that a thread of the mailbox gives after its earlier work,
+    /// such as a page of the history after the earlier changes.
+    Later(oneshot::Receiver<Result<Value, &'static str>>),
     Broadcast(Vec<(Uuid, Result<Answer, &'static str>)>),
     Listen(watch::Receiver<Signal>),
     Turn(tokio::sync::oneshot::Receiver<()>),
@@ -292,6 +295,14 @@ impl Member {
     }
 }
 
+/// The run of a registration, the signal of a new run, and the answer of its
+/// credential file, which the caller awaits after the lock of the mailbox.
+type Registered = (
+    Uuid,
+    Option<watch::Receiver<Signal>>,
+    Option<registration::Written>,
+);
+
 impl Mail {
     fn members(&self) -> std::sync::MutexGuard<'_, HashMap<Uuid, Member>> {
         self.runs.lock().unwrap_or_else(|p| p.into_inner())
@@ -307,7 +318,14 @@ impl Mail {
         local: Option<(&crate::Endpoint, registration::Workspace, Uuid)>,
         monitor_key: Option<Uuid>,
         saved: Option<history::Restored>,
-    ) -> Result<(Uuid, Option<watch::Receiver<Signal>>), &'static str> {
+    ) -> Result<Registered, &'static str> {
+        // The lock guards memory only. The path of the marker comes from the
+        // identity key, which is a file, and the credential file is written
+        // on its own thread.
+        let marker = local
+            .as_ref()
+            .map(|(ep, _, address)| resume::Marker::new(ep, *address, &workspace))
+            .transpose()?;
         let mut members = self.members();
         if let Some((&id, member)) = members
             .iter_mut()
@@ -319,19 +337,14 @@ impl Mail {
             if let (Some(origin), Some((_, target, _))) = (&mut member.origin, &local) {
                 origin.narrow(target)?;
             }
-            return Ok((id, None));
+            return Ok((id, None, local.map(|_| self.credentials.after(Ok(())))));
         }
-        let credential = local
+        let (credential, written) = local
             .as_ref()
-            .map(|(ep, _, _)| registration::issue(ep, agent, binding.1, binding.0))
-            .transpose()
-            .map_err(|_| "Cannot keep the local mail credential.")?;
+            .map(|(ep, _, _)| self.credentials.issue(ep, agent, binding.1, binding.0))
+            .unzip();
         let id = Uuid::new_v4();
         let address = local.as_ref().map_or(id, |(_, _, address)| *address);
-        let marker = local
-            .as_ref()
-            .map(|(ep, _, _)| resume::Marker::new(ep, address, &workspace))
-            .transpose()?;
         let thread = (agent == Agent::Codex).then_some(binding.1);
         let (signal, rx) = watch::channel(Signal {
             thread,
@@ -367,7 +380,7 @@ impl Mail {
         if agent == Agent::Claude {
             self.registered.notify_waiters();
         }
-        Ok((id, Some(rx)))
+        Ok((id, Some(rx), written))
     }
 
     // Claude can start its monitor before SessionStart. A monitor receives
@@ -408,6 +421,13 @@ impl Mail {
         }
     }
 
+    /// The answer of an explicit unregister. It comes after the earlier work
+    /// on the credential files, so after the removal that the end of the run
+    /// queued, also when the run had already ended.
+    fn unregistered(&self) -> Answer {
+        Answer::Later(self.credentials.after(Ok(Value::Null)))
+    }
+
     fn plugin(
         &self,
         agent: Agent,
@@ -421,10 +441,11 @@ impl Mail {
             .iter_mut()
             .find(|(_, m)| m.agent == agent && m.binding == (key, native))
         else {
-            if matches!(command, None | Some(Command::Clear)) {
-                return Ok(Answer::Once(Value::Null));
-            }
-            return Err("No registered run for this conversation.");
+            return match command {
+                None => Ok(self.unregistered()),
+                Some(Command::Clear) => Ok(Answer::Once(Value::Null)),
+                Some(_) => Err("No registered run for this conversation."),
+            };
         };
         if let (Some(terminal), Some(origin)) = (caller, &member.origin)
             && !origin.includes(terminal)
@@ -433,7 +454,7 @@ impl Mail {
         }
         let Some(command) = command else {
             self.unregister(&mut members, id);
-            return Ok(Answer::Once(Value::Null));
+            return Ok(self.unregistered());
         };
         let address = member.address;
         let value = match command {
@@ -443,7 +464,7 @@ impl Mail {
             }
             Command::History { cursor, limit } => {
                 let page = self.history.page(address, None, cursor, limit);
-                return page.map(Answer::Read);
+                return page.map(Answer::Later);
             }
             Command::RoomHistory {
                 room,
@@ -452,7 +473,7 @@ impl Mail {
             } => {
                 rooms::validate(&room)?;
                 let page = self.history.page(address, Some(&room), cursor, limit);
-                return page.map(Answer::Read);
+                return page.map(Answer::Later);
             }
             Command::Rooms(None) => {
                 let joined = member.rooms.keys().collect::<Vec<_>>();
@@ -930,8 +951,11 @@ pub(crate) async fn serve<S: AsyncRead + AsyncWrite + Unpin>(
             };
             write(&mut ws, reply).await;
         }
-        Ok(Answer::Read(rx)) => {
-            let reply = match rx.await.unwrap_or(Err(history::UNAVAILABLE)) {
+        Ok(Answer::Later(rx)) => {
+            let reply = match rx
+                .await
+                .unwrap_or(Err("The engine stopped before it answered."))
+            {
                 Ok(value) => Response::Data(value),
                 Err(reason) => Response::Error(reason.into()),
             };

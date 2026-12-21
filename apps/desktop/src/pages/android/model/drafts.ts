@@ -1,5 +1,6 @@
 import { z } from 'zod'
 import { saveWorkspaceState } from '@/shared/api'
+import { errorText } from '@/shared/lib'
 
 const draft = z.object({
   worktree: z.string(),
@@ -103,7 +104,7 @@ export class DraftBook {
         this.error = undefined
       } catch (e) {
         this.dirty = true
-        this.error = e instanceof Error ? e.message : String(e)
+        this.error = errorText(e)
         throw e
       } finally {
         this.pending = undefined

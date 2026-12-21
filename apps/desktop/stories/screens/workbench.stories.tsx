@@ -629,6 +629,14 @@ export const AgentsPlugins: Story = {
     },
   },
 }
+/** The Agents view of a remote engine, which has no user folders here. */
+export const AgentsRemote: Story = {
+  ...Agents,
+  args: {
+    ...Agents.args,
+    engines: sampleEngines({ ...sampleEngineList, current: '1' }),
+  },
+}
 export const AgentsPager: Story = {
   ...Agents,
   args: {

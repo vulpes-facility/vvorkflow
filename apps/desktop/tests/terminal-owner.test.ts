@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   continuedKeys,
+  endTerminals,
   showsIn,
   terminalWorktree,
   worktreeOf,
@@ -103,4 +104,14 @@ describe('the folder of a new terminal', () => {
     expect(terminalWorktree(projects, undefined)).toBe('/code/api')
     expect(terminalWorktree([undefined], undefined)).toBeUndefined()
   })
+})
+
+it('ends each terminal, also after one that fails, and then reports the first failure', async () => {
+  const ended: string[] = []
+  const ending = endTerminals(['a', 'b', 'c'], (id) => {
+    if (id === 'a') return Promise.reject(new Error('a is gone'))
+    ended.push(id)
+  })
+  await expect(ending).rejects.toThrow('a is gone')
+  expect(ended).toEqual(['b', 'c'])
 })

@@ -241,7 +241,8 @@ const unacknowledged = (record: MailRecord) =>
  * The Pager of a Mac with two local agents, an agent of a Windows PC, and an
  * agent that ended. The history pages three records at a time, so that the
  * view shows "Show older". The event `sample-mail` delivers a new message and
- * ends the run of the Windows PC.
+ * ends the run of the Windows PC, and the event `sample-room` opens or ends
+ * the live room `standup`, which has no history.
  */
 export function sampleMail(): MailSource {
   let snapshot: MailSnapshot = {
@@ -311,6 +312,16 @@ export function sampleMail(): MailSource {
     )
     changed()
   }
+  function toggleRoom() {
+    const rooms = snapshot.rooms ?? []
+    snapshot = {
+      ...snapshot,
+      rooms: rooms.some(({ id }) => id === 'standup')
+        ? rooms.filter(({ id }) => id !== 'standup')
+        : [...rooms, { id: 'standup', description: '', members: [codex.id] }],
+    }
+    changed()
+  }
   return {
     read: async () => snapshot,
     async history({ target, cursor }) {
@@ -336,12 +347,17 @@ export function sampleMail(): MailSource {
     },
     subscribe(notify) {
       // One delivery for each event, whatever the number of subscribers.
-      if (listeners.size === 0) window.addEventListener('sample-mail', deliver)
+      if (listeners.size === 0) {
+        window.addEventListener('sample-mail', deliver)
+        window.addEventListener('sample-room', toggleRoom)
+      }
       listeners.add(notify)
       return () => {
         listeners.delete(notify)
-        if (listeners.size === 0)
+        if (listeners.size === 0) {
           window.removeEventListener('sample-mail', deliver)
+          window.removeEventListener('sample-room', toggleRoom)
+        }
       }
     },
   }

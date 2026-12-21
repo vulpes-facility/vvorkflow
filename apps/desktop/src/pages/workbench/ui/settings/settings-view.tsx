@@ -31,6 +31,7 @@ import {
   type SettingsRequest,
   type SettingsSource,
 } from '../../model/settings'
+import { errorText } from '@/shared/lib'
 
 const themes: { value: ColorTheme; label: string }[] = [
   { value: 'system', label: 'System' },
@@ -192,7 +193,7 @@ export function SettingsView({
       .then(
         () => true as const,
         (thrown: unknown) => {
-          setProblem(thrown instanceof Error ? thrown.message : String(thrown))
+          setProblem(errorText(thrown))
           return undefined
         },
       )
@@ -241,7 +242,7 @@ export function SettingsView({
       return true
     }
     return save().catch(async (thrown: unknown) => {
-      setProblem(thrown instanceof Error ? thrown.message : String(thrown))
+      setProblem(errorText(thrown))
       setChanged(undefined)
       await queryClient.invalidateQueries({ queryKey: ['settings'] })
       return false
@@ -521,11 +522,7 @@ export function SettingsView({
                             await change({ ...settings, worktreeRoot: path })
                         }
                         await choose().catch((error: unknown) =>
-                          setProblem(
-                            error instanceof Error
-                              ? error.message
-                              : String(error),
-                          ),
+                          setProblem(errorText(error)),
                         )
                       }}
                     >

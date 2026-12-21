@@ -10,6 +10,7 @@ import {
   ErrorMark,
   Input,
 } from '@/shared/ui'
+import { errorText } from '@/shared/lib'
 
 interface NameDialogProps {
   open: boolean
@@ -143,8 +144,7 @@ function NameForm({
         if (!signal.aborted) onDone()
       })
       .catch((thrown: unknown) => {
-        if (!signal.aborted)
-          setError(thrown instanceof Error ? thrown.message : String(thrown))
+        if (!signal.aborted) setError(errorText(thrown))
       })
       .finally(() => {
         if (!signal.aborted) setPending(false)

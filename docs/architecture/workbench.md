@@ -206,7 +206,8 @@ These are candidates. The agent decides which files it loads.\
 The main webview opens a listed file of up to 1 MiB in a read-only editor tab.\
 The tab has no worktree and MUST stay out of saved workspace state.\
 The app MUST resolve the label against the current inventory and MUST NOT grant workspace access to the home folder.\
-Neither operation is available on the remote protocol.
+Neither operation is available on the remote protocol.\
+On a remote engine, the **User** section says that only the local engine shows user instructions.
 
 The **Allowance**, **Workspace** and **User** sections fold as a whole ([Side bar views](../conventions/design.md#side-bar-views)).\
 The meter for each period shows the percentage left and the local reset time.\

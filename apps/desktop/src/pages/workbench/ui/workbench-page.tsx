@@ -32,7 +32,7 @@ import {
   type ReactNode,
 } from 'react'
 import type { Menu, TerminalSession } from '@/shared/api'
-import { readPixelToken } from '@/shared/lib'
+import { errorText, readPixelToken } from '@/shared/lib'
 import {
   Button,
   Dialog,
@@ -109,8 +109,7 @@ import {
   type CloseRequest,
 } from '../model/close-guard'
 import { languageChoices, languageOf } from '../model/languages'
-import { isDocument } from '../model/documents'
-import { mediaKind } from '../model/media'
+import { isTextFile } from '../model/documents'
 import { localKey, hasModal } from '../model/command-input'
 import { LiveDocuments, isMarkdown, TabActions } from '../model/tab-actions'
 import {
@@ -118,7 +117,7 @@ import {
   worktreeOfNode,
   type ExplorerRepository,
 } from '../model/explorer'
-import { worktreeOf } from '../model/terminal-owner'
+import { endTerminals, worktreeOf } from '../model/terminal-owner'
 import { ChangesContext, useReadAfterChanges } from '../model/changes'
 import { useWorkbenchCommands } from '../model/use-workbench-commands'
 import { useFocusRescue } from '../model/use-focus-rescue'
@@ -171,7 +170,7 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
   useLayoutEffect(() => {
     journal.onFailure(setBackupError)
     guard.configure(props.workspace ? journal.flush : undefined, (error) =>
-      setActionError(String(error)),
+      setActionError(errorText(error)),
     )
   }, [journal, guard, props.workspace])
   // The ids of the panels of the editor area.
@@ -386,8 +385,7 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
   const associations = settings.data?.associations
   const code =
     file &&
-    (file.kind === 'diff' ||
-      (file.kind === 'file' && !mediaKind(file.path) && !isDocument(file.path)))
+    (file.kind === 'diff' || (file.kind === 'file' && isTextFile(file.path)))
       ? file
       : undefined
   const chooseMode = code ? () => setPalette('language') : undefined
@@ -439,11 +437,7 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
         ? () => {
             void windowControls
               .newWindow()
-              .catch((error: unknown) =>
-                setActionError(
-                  error instanceof Error ? error.message : String(error),
-                ),
-              )
+              .catch((error: unknown) => setActionError(errorText(error)))
           }
         : undefined,
     ),
@@ -612,11 +606,7 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
               .confirmAll()
               .then((confirmed) => (confirmed ? updates?.install() : undefined))
               .finally(() => setInstalling(false))
-              .catch((thrown: unknown) =>
-                setUpdateProblem(
-                  thrown instanceof Error ? thrown.message : String(thrown),
-                ),
-              )
+              .catch((thrown: unknown) => setUpdateProblem(errorText(thrown)))
           },
         },
       ]
@@ -814,12 +804,15 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
           'project-removed',
         )
       await journal.flush()
-      if (choice === 'end')
-        for (const session of related) await props.onKillTerminal?.(session.id)
+      if (choice === 'end' && props.onKillTerminal)
+        await endTerminals(
+          related.map((session) => session.id),
+          props.onKillTerminal,
+        )
     }
     setRemoving(true)
     await detach()
-      .catch((error: unknown) => setActionError(String(error)))
+      .catch((error: unknown) => setActionError(errorText(error)))
       .finally(() => setRemoving(false))
   }
   const activeView =
@@ -839,10 +832,17 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
   )
   useFocusRescue(root, { sideBarOpen, drawer, view, contentFocusable })
   const projectErrors = props.projectErrors ?? []
-  function openAgentFile(tree: string | undefined, path: string) {
+  /**
+   * Opens a tab from the side bar or the palette. The drawer of a narrow
+   * window closes first, so that the tab shows and takes the focus.
+   */
+  function openTab(open: (api: DockviewApi) => void) {
     if (!editor.current) return
     if (drawer) setSideBarOpen(false)
-    openFile(editor.current, tree, path)
+    open(editor.current)
+  }
+  function openAgentFile(tree: string | undefined, path: string) {
+    openTab((api) => openFile(api, tree, path))
   }
   // The Agents view needs the settings and, with engines, the current engine.
   const agentsReady =
@@ -906,8 +906,8 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
                 }
                 onOpenFile={(id) => {
                   const entry = entryOfNodeId(id)
-                  if (props.files && entry && editor.current)
-                    openFile(editor.current, entry.worktree, entry.path)
+                  if (props.files && entry)
+                    openTab((api) => openFile(api, entry.worktree, entry.path))
                   props.onOpenFile?.(id)
                 }}
               />
@@ -981,14 +981,12 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
                   guard.has(panel.id),
               )
             }
-            open={(tree, path, comparison) => {
-              if (editor.current) {
-                if (drawer) setSideBarOpen(false)
-                if (comparison)
-                  openReview(editor.current, tree, path, comparison)
-                else openFile(editor.current, tree, path)
-              }
-            }}
+            open={(tree, path, comparison) =>
+              openTab((api) => {
+                if (comparison) openReview(api, tree, path, comparison)
+                else openFile(api, tree, path)
+              })
+            }
           />
         ) : (
           <EmptyState icon={GitBranch} title="No Git repository open" />
@@ -1012,13 +1010,15 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
                   guard.has(filePanelId('diff', tree, path))
                 }
                 onOpenMatch={(worktree, { path, line, column, length }) => {
-                  if (props.files && editor.current)
-                    openFile(editor.current, worktree, path, 'file', {
-                      line,
-                      column,
-                      length,
-                      at: Date.now(),
-                    })
+                  if (props.files)
+                    openTab((api) =>
+                      openFile(api, worktree, path, 'file', {
+                        line,
+                        column,
+                        length,
+                        at: Date.now(),
+                      }),
+                    )
                 }}
               />
             )}
@@ -1037,10 +1037,8 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
         worktrees,
         list: listFiles,
         open: (worktree, path) => {
-          if (editor.current && worktrees.includes(worktree)) {
-            if (drawer) setSideBarOpen(false)
-            openFile(editor.current, worktree, path)
-          }
+          if (worktrees.includes(worktree))
+            openTab((api) => openFile(api, worktree, path))
         },
       },
     }
