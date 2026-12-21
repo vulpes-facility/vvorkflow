@@ -10,6 +10,9 @@ Each additional window starts on Welcome with the local engine.\
 The app MUST run one process for each settings folder and engine.\
 A second start of the app with the same settings folder MUST open a new window in the running app, as New window does, with the folders of its command line, and then stop.\
 When a window owns the workspace of its first folder, that window MUST get the focus instead, and no new window opens.\
+The running app MUST take the foreground only as the operating system allows, and MUST NOT press a key to take it, because a pressed key can end a composition of the IME in the window of another program.\
+On Windows, the second start lets the running app take the foreground, which works only when the second start can take it, for example when the program in the foreground started it.\
+Else Windows decides: it gives the app the foreground, for example when its foreground lock has run out, or it refuses, and the taskbar button of the window flashes while the program in the foreground keeps the keyboard focus (`apps/desktop/e2e-app/foreground.test.ts`).\
 An app with another settings folder, such as a test or a check build, runs alone, and so does a build with its own engine, such as another version or a debug build.\
 The running app listens beside the engine endpoint of the user, with the same checks of the user (`apps/desktop/src-tauri/src/instance.rs`).\
 The window owns its router, terminal stream, media listener, child browser views and workspace claim.\

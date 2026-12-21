@@ -340,9 +340,29 @@ pub fn open_handed(app: &AppHandle, folders: Vec<String>) -> Result<(), String> 
 fn focus(app: &AppHandle, label: &str) -> Result<(), EngineError> {
     let target = app.get_window(label).ok_or_else(closed)?;
     let _ = target.unminimize();
-    target
-        .set_focus()
-        .map_err(|err| browser_error(err.to_string()))
+    take_foreground(&target).map_err(|err| browser_error(err.to_string()))
+}
+
+/// Brings a window to the foreground as the system allows, and never with a
+/// pressed key: on Windows, `set_focus` presses Alt when the system refuses,
+/// and that ends a composition of the IME in the window of another program.
+/// Windows lets the app take the foreground when it has the foreground, or
+/// when a later start that may take it lets the app take it
+/// (`instance::start`). Else the taskbar button of the window flashes.
+#[cfg(windows)]
+fn take_foreground(window: &tauri::Window) -> tauri::Result<()> {
+    use windows_sys::Win32::UI::WindowsAndMessaging::SetForegroundWindow;
+    let handle = window.hwnd()?;
+    // SAFETY: the handle is the handle of an open window of this app.
+    if unsafe { SetForegroundWindow(handle.0) } == 0 {
+        window.request_user_attention(Some(tauri::UserAttentionType::Informational))?;
+    }
+    Ok(())
+}
+
+#[cfg(not(windows))]
+fn take_foreground(window: &tauri::Window) -> tauri::Result<()> {
+    window.set_focus()
 }
 
 #[tauri::command]
