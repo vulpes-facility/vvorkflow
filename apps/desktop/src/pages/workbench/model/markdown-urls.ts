@@ -1,8 +1,3 @@
-import remarkGfm from 'remark-gfm'
-import remarkParse from 'remark-parse'
-import remarkRehype from 'remark-rehype'
-import { unified } from 'unified'
-
 /**
  * Removes what a browser removes before it reads a URL: leading and trailing
  * control characters and spaces, and tabs and line breaks inside. A backslash
@@ -167,44 +162,17 @@ export function classifyLinkTarget(href: string): LinkTarget {
   }
 }
 
-interface HastNode {
-  type: string
-  tagName?: string
-  properties?: { src?: unknown }
-  children?: HastNode[]
-}
-
 /**
- * The sources of the images that a Markdown text shows, with the same parser
- * and the same rules as the preview: inline images, reference-style images,
- * and no raw HTML.
+ * Counts the remote images of a document. The preview shows its control to
+ * allow them only when the count is more than zero.
  */
-function imageSources(text: string): ImageSource[] {
-  const processor = unified().use(remarkParse).use(remarkGfm).use(remarkRehype)
-  const tree = processor.runSync(processor.parse(text)) as HastNode
-  const sources: ImageSource[] = []
-  const walk = (node: HastNode) => {
-    if (node.type === 'element' && node.tagName === 'img') {
-      const { src } = node.properties ?? {}
-      if (typeof src === 'string') sources.push(classifyImageSource(src))
-    }
-    node.children?.forEach(walk)
-  }
-  walk(tree)
-  return sources
+export function countRemoteImages(images: readonly ImageSource[]): number {
+  return images.filter((source) => source.kind === 'remote').length
 }
 
-/**
- * Counts the remote images that a Markdown text shows. The preview shows its
- * control to allow them only when the count is more than zero.
- */
-export function countRemoteImages(text: string): number {
-  return imageSources(text).filter((source) => source.kind === 'remote').length
-}
-
-/** The paths of the local images that a Markdown text shows, as it wrote them. */
-export function localImagePaths(text: string): string[] {
-  return imageSources(text).flatMap((source) =>
+/** The paths of the local images of a document, as it wrote them. */
+export function localImagePaths(images: readonly ImageSource[]): string[] {
+  return images.flatMap((source) =>
     source.kind === 'local' ? [source.path] : [],
   )
 }

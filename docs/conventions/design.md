@@ -498,8 +498,10 @@ A later change connects them to the files of the Explorer.\
 They get their data through props, and they make no request to the engine.\
 The only loads that they allow are the URLs that the host gives (`resolveImage` and `src`), and the remote images that the user allowed.
 
-1. The preview uses `react-markdown` with `remark-gfm`: tables, task lists, strikethrough, autolinks, and footnotes.\
-   The preview removes raw HTML (`skipHtml`), and MUST NOT use `rehype-raw`.
+1. The preview reads GitHub Flavored Markdown with `remark-gfm`: tables, task lists, strikethrough, autolinks, and footnotes.\
+   `parseMarkdown` parses each change of the text once into one HTML tree.
+   The preview renders that tree with `hast-util-to-jsx-runtime`, and the images of the document, the count of the remote images and the paths of the local images, come from the same tree.\
+   The parse removes raw HTML, and MUST NOT keep it (`allowDangerousHtml` or `rehype-raw`).
 2. A source or a target that has a scheme other than `http`, `https`, and (for a link) `mailto` is blocked, also when the scheme has a tab, capitals, a space, or percent escapes.\
    A remote image or link has one canonical URL (`//host` gets `https`), and the preview loads or opens exactly that URL.\
    A form with two readings, such as `https:name.png` or a URL with a password, is blocked, for a link as for an image.\
