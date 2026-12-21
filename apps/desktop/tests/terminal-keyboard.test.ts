@@ -1,6 +1,8 @@
 import { Terminal } from '@xterm/xterm'
 import { describe, expect, it, vi } from 'vitest'
 import {
+  holdKeyUps,
+  KEY_UP_HOLD,
   keyboardParts,
   legacyKeys,
   windowsKeys,
@@ -154,5 +156,60 @@ describe('the key rules of Windows Terminal', () => {
     expect(keyboard.evaluateKeyDown(enter).key).toBe('\r')
     expect(legacyKeys(terminal)).toBe(true)
     terminal.dispose()
+  })
+})
+
+describe('the key-up records of a session on Windows', () => {
+  const down = '\x1b[65;30;97;1;0;1_'
+  const up = '\x1b[65;30;97;0;0;1_'
+  const shiftUp = '\x1b[16;42;0;0;0;1_'
+
+  function sends() {
+    const sent: [string, boolean][] = []
+    const keys = holdKeyUps((data, binary) => sent.push([data, binary]))
+    return { sent, keys }
+  }
+
+  it('sends a key-up with the next write, in its order', () => {
+    const { sent, keys } = sends()
+    keys.send(down, false)
+    keys.send(up, false)
+    keys.send(shiftUp, false)
+    expect(sent).toEqual([[down, false]])
+    keys.send('한', false)
+    expect(sent).toEqual([
+      [down, false],
+      [up + shiftUp + '한', false],
+    ])
+  })
+
+  it('sends a lone key-up after the hold, from the first one', () => {
+    vi.useFakeTimers()
+    const { sent, keys } = sends()
+    keys.send(up, false)
+    vi.advanceTimersByTime(KEY_UP_HOLD - 1)
+    keys.send(shiftUp, false)
+    expect(sent).toEqual([])
+    vi.advanceTimersByTime(1)
+    expect(sent).toEqual([[up + shiftUp, false]])
+    vi.advanceTimersByTime(KEY_UP_HOLD)
+    expect(sent).toHaveLength(1)
+    vi.useRealTimers()
+  })
+
+  it('sends a held key-up before binary input, and drops it at the end', () => {
+    vi.useFakeTimers()
+    const { sent, keys } = sends()
+    keys.send(up, false)
+    keys.send('\x1b[M !!', true)
+    expect(sent).toEqual([
+      [up, false],
+      ['\x1b[M !!', true],
+    ])
+    keys.send(up, false)
+    keys.dispose()
+    vi.advanceTimersByTime(KEY_UP_HOLD)
+    expect(sent).toHaveLength(2)
+    vi.useRealTimers()
   })
 })
