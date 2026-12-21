@@ -376,6 +376,9 @@ The browser panel is a child webview of Tauri 2 multiwebview, with the `unstable
 4. The page gets no permission of the app: each capability names only the webview `main` of the web UI, and not the window, whose capabilities each webview in it would get.\
    The scheme `vvfile` answers only the webview `main`, so a page cannot read a file of a worktree.
 5. The app core tells the web UI each new address of a page, and the address bar shows it.\
+   As in Chrome and Firefox, the address bar keeps what the user types: an address of the page that comes during an edit waits for the end of the edit.\
+   Escape, a focus that leaves the field, and an address that opens end the edit, and the address bar then shows the address of the page.\
+   A refused address stays with its error until Escape or a change, so that its warning mark can tell why.\
    The close of a tab closes its page.
 6. A tab that comes back with its workspace opens its page when the tab first shows, as a browser restores its tabs.\
    Thus a tab that does not show loads no page.\
