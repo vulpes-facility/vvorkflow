@@ -118,15 +118,24 @@ test('the tooltip of a tab shows the whole title and the path, stays under the p
   await review.locator('[data-pointer-target]').hover()
   await expect(tooltip(page)).toHaveCount(0)
 
-  // The menu of the tab closes the tooltip, and a drag too.
+  // The menu of the tab closes the tooltip, and the focus that the menu gives
+  // back to the tab does not open it again. A drag closes it too.
   await review.locator('[data-slot="tooltip-trigger"]').hover()
   await expect(tooltip(page)).toBeVisible()
   await review.click({ button: 'right' })
   await expect(page.getByRole('menu')).toBeVisible()
   await expect(tooltip(page)).toHaveCount(0)
+  await page.mouse.move(0, 0)
   await page.keyboard.press('Escape')
   await expect(page.getByRole('menu')).toHaveCount(0)
-  await page.mouse.move(0, 0)
+  await expect(review).toBeFocused()
+  // The tooltip would render in the frames after the focus.
+  await page.evaluate(
+    () =>
+      new Promise((done) =>
+        requestAnimationFrame(() => requestAnimationFrame(done)),
+      ),
+  )
   await expect(tooltip(page)).toHaveCount(0)
   await review.locator('[data-slot="tooltip-trigger"]').hover()
   await expect(tooltip(page)).toBeVisible()
