@@ -421,6 +421,13 @@ impl Mail {
         }
     }
 
+    /// The answer of an explicit unregister. It comes after the earlier work
+    /// on the credential files, so after the removal that the end of the run
+    /// queued, also when the run had already ended.
+    fn unregistered(&self) -> Answer {
+        Answer::Later(self.credentials.after(Ok(Value::Null)))
+    }
+
     fn plugin(
         &self,
         agent: Agent,
@@ -434,10 +441,11 @@ impl Mail {
             .iter_mut()
             .find(|(_, m)| m.agent == agent && m.binding == (key, native))
         else {
-            if matches!(command, None | Some(Command::Clear)) {
-                return Ok(Answer::Once(Value::Null));
-            }
-            return Err("No registered run for this conversation.");
+            return match command {
+                None => Ok(self.unregistered()),
+                Some(Command::Clear) => Ok(Answer::Once(Value::Null)),
+                Some(_) => Err("No registered run for this conversation."),
+            };
         };
         if let (Some(terminal), Some(origin)) = (caller, &member.origin)
             && !origin.includes(terminal)
@@ -446,9 +454,7 @@ impl Mail {
         }
         let Some(command) = command else {
             self.unregister(&mut members, id);
-            // The run is gone. Its caller gets the answer after the removal
-            // of its credential file, which the end of the run queued.
-            return Ok(Answer::Later(self.credentials.after(Ok(Value::Null))));
+            return Ok(self.unregistered());
         };
         let address = member.address;
         let value = match command {
