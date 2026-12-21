@@ -60,11 +60,16 @@ function appCore() {
       return state.sessions.find((each) => each.id === params.session)
     return {}
   })
-  const event = (name: string) =>
-    channel!.onmessage!(
-      new TextEncoder().encode(JSON.stringify({ event: name, params: {} }))
-        .buffer as ArrayBuffer,
+  // A batch of one event: its length as 4 bytes in big-endian order, then its JSON.
+  const event = (name: string) => {
+    const json = new TextEncoder().encode(
+      JSON.stringify({ event: name, params: {} }),
     )
+    const batch = new Uint8Array(4 + json.byteLength)
+    new DataView(batch.buffer).setUint32(0, json.byteLength)
+    batch.set(json, 4)
+    channel!.onmessage!(batch.buffer)
+  }
   return {
     sent,
     state,
