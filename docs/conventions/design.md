@@ -275,11 +275,13 @@ These rules apply to each kind of tab in each group of the editor area: a file, 
    **Rooms** stays when there is no room, and says so.
 2. A room row shows the room ID and the count of its members, or **Ended** for a room that only the history keeps.\
    Selecting the row shows its records in **Messages** and filters **Agents** by its members, and selecting it again clears the selection.\
+   A room that is gone, neither live nor in the history, clears its selection, so that a later room with the same ID starts unselected.\
    The details button at the end of the row opens the description and the members in a popover.
 3. An agent row shows the agent name and the first four characters of its ID above the machine and the workspace, with the icon centered across both lines.\
    An agent that ended has its own icon, and **Ended** after its place.\
    Its tooltip shows the full ID and the location on hover and keyboard focus.\
-   Selecting the row shows its records, also in a selected room, and selecting it again clears the selection.
+   Selecting the row shows its records, also in a selected room, and selecting it again clears the selection.\
+   An agent that is gone clears its selection in the same way.
 4. A message row shows the sender, the recipient or the room of a room send, the local time, and a mark for the state of its delivery, above a preview of up to two lines.\
    When both agents have the same name, each name has the first four characters of its ID.\
    Activating the row opens a modal dialog with the full text as selectable plain text and the delivery details: the sender, the room, the time, the message ID, the reply reference, and the delivery and the acknowledgment of each recipient.
