@@ -5,6 +5,7 @@ use super::*;
 use crate::Endpoint;
 use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::sync::{OnceLock, mpsc};
 use vvorkflow_engine::session::{Session, Sessions};
 
 #[derive(Serialize, Deserialize)]
@@ -50,13 +51,48 @@ pub(super) fn store(
 /// The answer of a write of the credential files.
 pub(super) type Written = oneshot::Receiver<std::io::Result<()>>;
 
-/// The files of the local mail credentials.
+type Job = Box<dyn FnOnce() + Send>;
+
+/// Runs `job` on the thread of the credential files, or here if that thread
+/// could not start.
+fn run(jobs: Option<&mpsc::Sender<Job>>, job: Job) {
+    let Some(jobs) = jobs else {
+        return job();
+    };
+    if let Err(mpsc::SendError(job)) = jobs.send(job) {
+        job();
+    }
+}
+
+/// The thread of the files of the local mail credentials. It writes and
+/// removes them in the order of the requests. The lock of the mailbox only
+/// queues a request, so no mail command waits for the disk, and the removal
+/// for an ended run never deletes the file of a later run of the same
+/// conversation.
 #[derive(Default)]
-pub(super) struct Credentials;
+pub(super) struct Credentials(OnceLock<Option<Thread>>);
+
+struct Thread {
+    jobs: mpsc::Sender<Job>,
+    handle: std::thread::JoinHandle<()>,
+}
 
 impl Credentials {
-    /// Writes the credential of a conversation. The answer comes when the
-    /// file is written.
+    fn jobs(&self) -> Option<&mpsc::Sender<Job>> {
+        let thread = self.0.get_or_init(|| {
+            let (jobs, queue) = mpsc::channel::<Job>();
+            std::thread::Builder::new()
+                .name("mail credentials".into())
+                .spawn(move || queue.into_iter().for_each(|job| job()))
+                .map_err(|e| eprintln!("Mail credentials: {e}"))
+                .ok()
+                .map(|handle| Thread { jobs, handle })
+        });
+        thread.as_ref().map(|thread| &thread.jobs)
+    }
+
+    /// Queues the write of the credential of a conversation. The answer
+    /// comes when the file is written.
     pub(super) fn issue(
         &self,
         endpoint: &Endpoint,
@@ -65,11 +101,19 @@ impl Credentials {
         key: Uuid,
     ) -> (Credential, Written) {
         let (answer, answered) = oneshot::channel();
-        let _ = answer.send(store(endpoint, agent, native, key).map(drop));
+        let target = endpoint.clone();
+        let jobs = self.jobs();
+        run(
+            jobs,
+            Box::new(move || {
+                let _ = answer.send(store(&target, agent, native, key).map(drop));
+            }),
+        );
         let credential = Credential {
             endpoint: endpoint.clone(),
             agent,
             native,
+            jobs: jobs.cloned(),
         };
         (credential, answered)
     }
@@ -77,16 +121,37 @@ impl Credentials {
     /// Answers when the earlier writes and removals are done.
     pub(super) fn done(&self) -> Written {
         let (answer, answered) = oneshot::channel();
-        let _ = answer.send(Ok(()));
+        run(
+            self.jobs(),
+            Box::new(move || {
+                let _ = answer.send(Ok(()));
+            }),
+        );
         answered
     }
 
     /// Holds the writes and removals that come later, as a disk that does
     /// not answer does. They go on when the sender drops.
     #[cfg(test)]
-    pub(super) fn hold(&self) -> std::sync::mpsc::Sender<()> {
-        // The caller writes and removes the files itself, so nothing waits.
-        std::sync::mpsc::channel().0
+    pub(super) fn hold(&self) -> mpsc::Sender<()> {
+        let (release, held) = mpsc::channel::<()>();
+        run(
+            self.jobs(),
+            Box::new(move || {
+                let _ = held.recv();
+            }),
+        );
+        release
+    }
+}
+
+impl Drop for Credentials {
+    // The removals reach the disk before the engine stops.
+    fn drop(&mut self) {
+        if let Some(Some(Thread { jobs, handle })) = self.0.take() {
+            drop(jobs);
+            let _ = handle.join();
+        }
     }
 }
 
@@ -95,18 +160,24 @@ pub(super) struct Credential {
     endpoint: Endpoint,
     agent: Agent,
     native: Uuid,
+    jobs: Option<mpsc::Sender<Job>>,
 }
 
 impl Drop for Credential {
     fn drop(&mut self) {
-        if let Ok(file) = path(&self.endpoint, self.agent, self.native) {
-            let _ = std::fs::remove_file(file);
-        }
+        let (endpoint, agent, native) = (self.endpoint.clone(), self.agent, self.native);
+        let remove = Box::new(move || {
+            if let Ok(file) = path(&endpoint, agent, native) {
+                let _ = std::fs::remove_file(file);
+            }
+        });
+        run(self.jobs.as_ref(), remove);
     }
 }
 
 // The engine holds this version's endpoint lock before calling this.
-// A crash bypasses TempPath::drop. Leave every other version's files alone.
+// A crash skips the removal of each credential file. Leave every other
+// version's files alone.
 pub(crate) fn clear_stale_credentials(endpoint: &Endpoint) -> std::io::Result<()> {
     let prefix = format!("{}-mail-", endpoint.name());
     for entry in std::fs::read_dir(endpoint.check()?)? {

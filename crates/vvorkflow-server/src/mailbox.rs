@@ -319,6 +319,13 @@ impl Mail {
         monitor_key: Option<Uuid>,
         saved: Option<history::Restored>,
     ) -> Result<Registered, &'static str> {
+        // The lock guards memory only. The path of the marker comes from the
+        // identity key, which is a file, and the credential file is written
+        // on its own thread.
+        let marker = local
+            .as_ref()
+            .map(|(ep, _, address)| resume::Marker::new(ep, *address, &workspace))
+            .transpose()?;
         let mut members = self.members();
         if let Some((&id, member)) = members
             .iter_mut()
@@ -338,10 +345,6 @@ impl Mail {
             .unzip();
         let id = Uuid::new_v4();
         let address = local.as_ref().map_or(id, |(_, _, address)| *address);
-        let marker = local
-            .as_ref()
-            .map(|(ep, _, _)| resume::Marker::new(ep, address, &workspace))
-            .transpose()?;
         let thread = (agent == Agent::Codex).then_some(binding.1);
         let (signal, rx) = watch::channel(Signal {
             thread,

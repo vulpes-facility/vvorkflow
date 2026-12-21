@@ -58,6 +58,9 @@ See the [README](../../README.md#install-the-pager-plugin) for installation and 
    Each new registration gets a separate random run ID and credential.\
    The engine stores no persistent conversation list.\
    The CLI reads the credential from the private endpoint directory by engine version, harness and hash of the conversation ID.\
+   One thread of the engine writes and removes the credential files in the order of the requests.\
+   The lock of the mailbox only queues each request, so no mail command waits for the disk, and the removal for an ended run never deletes the file of a later run of the same conversation.\
+   The engine answers a registration after its credential file is written.\
    The CLI accepts the native harness identity or an explicit `vv --session <harness> <conversation-uuid>` prefix.\
    Codex supplies `CODEX_THREAD_ID`. Claude Code supplies `CLAUDE_CODE_SESSION_ID`.\
    Without an explicit selection, a missing, malformed or conflicting identity MUST fail.\
