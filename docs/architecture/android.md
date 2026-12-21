@@ -67,7 +67,8 @@ An explicit `VVORKFLOW_ROOT` still selects the projects root, including its work
   Prefer an available shell from the project, then from the workspace, then the default PC shell.\
   Neither settings file can start an agent launcher or a plugin installer.\
   A PC session that ends MUST disappear from the list without polling.\
-  Reuse the desktop terminal renderer, ordered input, screen snapshots and acknowledgments.
+  Reuse the desktop terminal renderer, ordered input, screen snapshots and acknowledgments.\
+  The top bar of a terminal shows the title that its program sets, as a terminal tab of the desktop does ([Terminals](terminals.md)).
 - Back detaches the view.\
   Only a confirmed **End terminal** request from this view stops a shell.\
   Closing the app or switching workspaces MUST NOT end a session.
