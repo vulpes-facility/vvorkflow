@@ -420,6 +420,32 @@ test('the menu of a file tab opens its diff with the text of HEAD', async ({
   )
 })
 
+test('Find of the window searches the editable side of a wide diff', async ({
+  page,
+}) => {
+  await page.goto(story)
+  await page.getByRole('treeitem', { name: /^editor-area\.tsx/ }).focus()
+  await page.keyboard.press('Enter')
+  await expect(
+    page.getByRole('textbox', { name: /editor-area\.tsx$/ }),
+  ).toBeFocused()
+  await page.getByRole('tab', { name: /^editor-area\.tsx$/ }).focus()
+  await page.keyboard.press('Shift+F10')
+  await page.getByRole('menuitem', { name: 'Open changes' }).click()
+  const diffTab = page.getByRole('tab', { name: 'editor-area.tsx (changes)' })
+  await expect(page.locator('.cm-mergeView')).toBeVisible()
+
+  // The command of the menus, the palette and the shortcut, outside the
+  // editor, opens the search where mod+F in the editor opens it.
+  await diffTab.focus()
+  await page.keyboard.press('Meta+f')
+  const sides = page.locator('.cm-mergeViewEditor')
+  await expect(
+    sides.last().getByRole('textbox', { name: 'Find' }),
+  ).toBeFocused()
+  await expect(sides.first().locator('.cm-search')).toHaveCount(0)
+})
+
 test('a link with a scheme in the preview opens outside the app', async ({
   page,
 }) => {
