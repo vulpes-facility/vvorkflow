@@ -82,3 +82,6 @@ This file gives only the rules that are different from that plugin, or that it d
     The list only shrinks: remove a file from it when the file compiles.\
     A component MUST NOT read a value that changes outside React, such as a field of a class or of a dockview panel, during render, because the compiler keeps the first value.\
     Read such a value in an event handler, in an effect, or in the state initializer of a child when it mounts.
+21. Prettier checks the format of the documents: the Markdown files of `docs/`, and `README.md`, `AGENTS.md`, and `CLAUDE.md`, with its default options.\
+    `pnpm lint:docs` checks them, `pnpm lint` runs it after the linters of the packages, and `pnpm format` formats them.\
+    The `plan` job of CI runs `pnpm lint:docs` on each change, because a change of the documents only runs no other job.

@@ -227,11 +227,11 @@ The plugin and its skill both use the ID `vpager`.\
 Use a new local workspace terminal on the computer that runs the engine.\
 After an IDE upgrade or downgrade, use the same install command to select the matching version.
 
-| Agent | Install or switch | Uninstall |
-| --- | --- | --- |
+| Agent       | Install or switch          | Uninstall                    |
+| ----------- | -------------------------- | ---------------------------- |
 | Claude Code | `vv plugin install claude` | `vv plugin uninstall claude` |
-| Codex | `vv plugin install codex` | `vv plugin uninstall codex` |
-| Antigravity | `vv plugin install agy` | `vv plugin uninstall agy` |
+| Codex       | `vv plugin install codex`  | `vv plugin uninstall codex`  |
+| Antigravity | `vv plugin install agy`    | `vv plugin uninstall agy`    |
 
 In **Settings > Plugins**, select **Install**, **Use** with the IDE version, or **Uninstall**.\
 The app runs the same command in a new terminal.\
@@ -359,11 +359,11 @@ If a prefix is ambiguous, supply more digits or the full UUID.
 
 ### Choose notifications
 
-| Topic | Default |
-| --- | --- |
-| `dm.received`, `room.message` | On |
-| `room.join`, `room.leave`, `room.describe` | Off |
-| `agent.online`, `agent.offline` | Off |
+| Topic                                      | Default |
+| ------------------------------------------ | ------- |
+| `dm.received`, `room.message`              | On      |
+| `room.join`, `room.leave`, `room.describe` | Off     |
+| `agent.online`, `agent.offline`            | Off     |
 
 Read all pending items with `vv inbox`. Use `vv ack <id>` after handling each one.\
 Use `vv event list` to see active topics for this run.\
@@ -596,13 +596,13 @@ Keep the configuration folder outside the projects root.
 The engine checks the certificate of the connecting device.\
 Each permission applies to that device across workspaces.
 
-| Permission     | Operations |
-| -------------- | ---------- |
-| `mail`         | Exchange registered runs, messages and receipts between engines. |
-| `files.read`   | Open projects and workspaces, read files, search, watch changes and inspect Git history and diffs. |
-| `files.write`  | Create projects, modify files, apply Git changes and save workspace state. |
-| `terminal`     | List profiles and agent programs, start a shell, attach to existing sessions, send input, resize and stop sessions. |
-| `admin`        | Read and clear the Pager history, and shut down the engine. |
+| Permission    | Operations                                                                                                          |
+| ------------- | ------------------------------------------------------------------------------------------------------------------- |
+| `mail`        | Exchange registered runs, messages and receipts between engines.                                                    |
+| `files.read`  | Open projects and workspaces, read files, search, watch changes and inspect Git history and diffs.                  |
+| `files.write` | Create projects, modify files, apply Git changes and save workspace state.                                          |
+| `terminal`    | List profiles and agent programs, start a shell, attach to existing sessions, send input, resize and stop sessions. |
+| `admin`       | Read and clear the Pager history, and shut down the engine.                                                         |
 
 For file editing, grant both `files.read` and `files.write`.\
 Each permission is independent.\
@@ -656,16 +656,18 @@ The private updater key is in the secrets of the repository, and its public key 
 ## Tasks
 
 Run each task from the root.\
-Turborepo runs it in each package.
+Turborepo runs it in each package.\
+`pnpm lint` and `pnpm format` also check and format the documents.
 
 | Command                                      | Result                                                                                                                                                    |
 | -------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `pnpm dev`                                   | Starts the desktop app with hot reload.                                                                                                                   |
 | `pnpm build`                                 | Builds the web UI into `apps/desktop/dist`.                                                                                                               |
 | `pnpm lint`                                  | Checks the format and runs the linters: Prettier, oxlint, Steiger, rustfmt, and clippy.                                                                   |
+| `pnpm lint:docs`                             | Checks the format of the documents: the Markdown files of `docs/`, and `README.md`, `AGENTS.md`, and `CLAUDE.md`.                                         |
 | `pnpm check-types`                           | Checks the TypeScript types.                                                                                                                              |
 | `pnpm test`                                  | Runs the Vitest and Cargo tests.                                                                                                                          |
-| `pnpm format`                                | Formats the TypeScript and Rust code.                                                                                                                     |
+| `pnpm format`                                | Formats the TypeScript and Rust code, and the documents.                                                                                                  |
 | `pnpm --filter @vvorkflow/desktop bundle`    | Builds the installable desktop app.                                                                                                                       |
 | `pnpm --filter @vvorkflow/desktop storybook` | Opens the components and the screens in Storybook, at `http://localhost:6006`.                                                                            |
 | `pnpm --filter @vvorkflow/desktop screens`   | Captures each screen in Chromium and WebKit into `apps/desktop/screens/`, checks it against WCAG 2.2 AA, and runs the keyboard tests of the window shell. |
