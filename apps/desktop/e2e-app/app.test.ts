@@ -495,7 +495,9 @@ setInterval(() => console.log(String(n++).padStart(8, '0') + ' ' + 'x'.repeat(10
       on: { keys: [] as number[], korean: [] as number[] },
     }
     try {
-      await opened(session, 'notes.md')
+      await opened(session, 'notes.md').catch(async (thrown: unknown) => {
+        throw new Error(`${String(thrown)}: ${await describe(session)}`)
+      })
       await runInNewTerminal(session, 'node stream.js', 'xxxxxxxxxx')
       await session.run(`
         window.vvProbe = {}
