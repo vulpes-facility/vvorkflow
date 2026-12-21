@@ -157,12 +157,21 @@ struct Trust {
     peers: Vec<access::Peer>,
 }
 
+// The trust lock guards memory only. A handshake takes it, so a read or a
+// write of the trust file happens outside it, and the lock is held only to
+// build the next trust from the current one and to put it in place. The
+// file lock of the listener orders the reads and the writes of the file:
+// Windows refuses to replace a file that another handle reads.
 #[cfg(feature = "host")]
 impl Trust {
-    fn read(&self, path: &Path, device: &Device) -> Result<Self, String> {
+    /// The grants of a trust file.
+    fn entries(path: &Path) -> Result<Vec<Entry>, String> {
         let data =
             std::fs::read(path).map_err(|e| format!("Cannot read {}: {e}", path.display()))?;
-        let entries: Vec<Entry> = serde_json::from_slice(&data).map_err(|e| e.to_string())?;
+        serde_json::from_slice(&data).map_err(|e| e.to_string())
+    }
+    /// The trust of `entries`. A grant that does not change keeps its state.
+    fn next(&self, entries: Vec<Entry>, device: &Device) -> Result<Self, String> {
         if entries.is_empty() {
             return Ok(Self::default());
         }
@@ -227,6 +236,8 @@ pub struct DirectListener {
     trust: Arc<Mutex<Trust>>,
     // The listener reads its grants from this file and never from another.
     path: PathBuf,
+    /// Orders the reads and the writes of `path` (`Trust`).
+    file: Arc<Mutex<()>>,
     pub(crate) device: Arc<Device>,
     _watch: RecommendedWatcher,
     changed: Arc<tokio::sync::Notify>,
@@ -276,6 +287,8 @@ impl DirectListener {
     pub fn new(listener: TcpListener, device: Device, path: PathBuf) -> Result<Self, String> {
         let trust = Arc::new(Mutex::new(Trust::default()));
         let state = trust.clone();
+        let file_lock = Arc::new(Mutex::new(()));
+        let reading = file_lock.clone();
         let folder = path.parent().ok_or("Missing trust directory.")?.to_owned();
         let device = Arc::new(device);
         let identity = device.clone();
@@ -287,10 +300,13 @@ impl DirectListener {
                 if matches!(&event, Ok(event) if matches!(event.kind, EventKind::Access(_))) {
                     return;
                 }
+                let entries = event.map_err(|e| e.to_string()).and_then(|_| {
+                    let _file = reading.lock().unwrap();
+                    Trust::entries(&file)
+                });
                 let mut current = state.lock().unwrap();
-                *current = event
-                    .map_err(|e| e.to_string())
-                    .and_then(|_| current.read(&file, &identity))
+                *current = entries
+                    .and_then(|entries| current.next(entries, &identity))
                     .unwrap_or_else(|e| {
                         eprintln!("Direct access disabled: {e}");
                         Trust::default()
@@ -302,13 +318,15 @@ impl DirectListener {
             .watch(&folder, RecursiveMode::NonRecursive)
             .map_err(|e| e.to_string())?;
         {
+            let entries = Trust::entries(&path)?;
             let mut current = trust.lock().unwrap();
-            *current = current.read(&path, &device)?;
+            *current = current.next(entries, &device)?;
         }
         Ok(Self {
             listener,
             trust,
             path,
+            file: file_lock,
             device,
             _watch: watcher,
             changed,

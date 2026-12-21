@@ -667,19 +667,19 @@ fn save_with(
     write: impl FnOnce(&Path, &Vec<Entry>) -> Result<(), String>,
 ) -> Result<(), String> {
     let path = trust_file(direct)?;
-    if let Some(d) = direct {
-        let mut active = d.trust.lock().unwrap();
-        let next = if all.is_empty() {
-            Trust::default()
-        } else {
-            active.build(all.clone(), &d.device)?
-        };
+    let Some(d) = direct else {
+        return write(&path, &all);
+    };
+    // The write ends with an fsync, so it happens between two short holds of
+    // the trust lock, which a handshake takes, and under the file lock
+    // (`Trust`).
+    let next = d.trust.lock().unwrap().next(all.clone(), &d.device)?;
+    {
+        let _file = d.file.lock().unwrap();
         write(&path, &all)?;
-        *active = next;
-        Ok(())
-    } else {
-        write(&path, &all)
     }
+    *d.trust.lock().unwrap() = next;
+    Ok(())
 }
 
 async fn dispatch(tx: &Sender, change: Change) -> Result<Reply, String> {
