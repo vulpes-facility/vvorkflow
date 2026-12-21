@@ -74,6 +74,7 @@ describe('the route of the stream', () => {
     const hub = new SessionHub({
       attach: async () => {},
       detach: async () => {},
+      hide: async () => {},
       write: async () => {},
       resize: async () => {},
       acknowledge: (bytes) => void acknowledged.push(bytes),
@@ -139,6 +140,7 @@ describe('the route of the stream', () => {
     const hub = new SessionHub({
       attach: async () => {},
       detach: async () => {},
+      hide: async () => {},
       write: async () => {},
       resize: async () => {},
       acknowledge: taken,

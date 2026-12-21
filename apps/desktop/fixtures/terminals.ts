@@ -148,6 +148,7 @@ export const lateSizeTerminal: TerminalSession = (() => {
   const session = new SessionHub({
     attach: async () => {},
     detach: async () => {},
+    hide: async () => {},
     acknowledge: () => {},
     resize: async () => {},
     write: async (_, data) => {
