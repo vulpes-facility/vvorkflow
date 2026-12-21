@@ -62,7 +62,9 @@ See the [README](../../README.md#install-the-pager-plugin) for installation and 
    One thread of the engine writes and removes the credential files in the order of the requests, and the lock only queues each request.\
    So no mail command waits for these files, and the removal for an ended run never deletes the file of a later run of the same conversation.\
    The engine answers a registration after its credential file is written, and an explicit unregister after its credential file is removed.\
+   An explicit unregister also answers after the earlier work on these files when its run has already ended.\
    When a run ends and no caller waits for it, for example when its connection closes, the thread removes the file later, in the same order.\
+   When a removal fails, the engine logs the name of the file, never its key, and its next start removes the file.\
    The one exception is the empty file of the pending letters, which a later part of this rule describes.\
    The engine creates or owns that file under the lock when the first letter waits, and removes it when the last one is acknowledged, because the delivery needs the result at once.\
    The CLI accepts the native harness identity or an explicit `vv --session <harness> <conversation-uuid>` prefix.\
