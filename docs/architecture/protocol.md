@@ -4,12 +4,12 @@
 
 ## Transports
 
-| Transport    | Between                                                                                                                          | Status    |
-| ------------ | -------------------------------------------------------------------------------------------------------------------------------- | --------- |
-| Tauri IPC    | The web UI and the app core.                                                                                                     | Done      |
-| Local socket | The app core and the engine on the same computer: a Unix socket, or a named pipe on Windows ([Engine process](engine.md#engine-process)). | Done (M3) |
-| TCP          | The app core and a remote engine through a local port. The owner supplies secure forwarding.                                     | Done (M6) |
-| WSS          | The app core or a peer engine and a remote engine over a network the owner controls. Both devices authenticate with TLS.         | Testing (M31) |
+| Transport    | Between                                                                                                                                   | Status        |
+| ------------ | ----------------------------------------------------------------------------------------------------------------------------------------- | ------------- |
+| Tauri IPC    | The web UI and the app core.                                                                                                              | Done          |
+| Local socket | The app core and the engine on the same computer: a Unix socket, or a named pipe on Windows ([Engine process](engine.md#engine-process)). | Done (M3)     |
+| TCP          | The app core and a remote engine through a local port. The owner supplies secure forwarding.                                              | Done (M6)     |
+| WSS          | The app core or a peer engine and a remote engine over a network the owner controls. Both devices authenticate with TLS.                  | Testing (M31) |
 
 Each connection of the app core carries WebSocket frames, on the local socket or over TCP.\
 A text frame holds one JSON message of the protocol.\
