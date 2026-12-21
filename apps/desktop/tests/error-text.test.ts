@@ -26,21 +26,124 @@ function files(folder: string): string[] {
   })
 }
 
+/** An identifier of TypeScript. */
+const NAME = '[A-Za-z_$][\\w$]*'
+
+/**
+ * The index after the comment, string or template literal at `at`, or `at`
+ * when none starts there.
+ */
+function skip(code: string, at: number): number {
+  const quote = code[at]
+  if (quote === '/' && code[at + 1] === '/') {
+    const end = code.indexOf('\n', at)
+    return end < 0 ? code.length : end
+  }
+  if (quote === '/' && code[at + 1] === '*') {
+    const end = code.indexOf('*/', at + 2)
+    return end < 0 ? code.length : end + 2
+  }
+  if (quote !== '"' && quote !== "'" && quote !== '`') return at
+  for (let i = at + 1; i < code.length; i++) {
+    if (code[i] === '\\') i++
+    else if (code[i] === quote) return i + 1
+    else if (quote === '`' && code.startsWith('${', i))
+      i = split(code, i + 2).end
+  }
+  return code.length
+}
+
+/**
+ * The parts of the bracket that opens just before `from`, split at its own
+ * commas, and the index of the bracket that closes it.
+ */
+function split(code: string, from: number): { parts: string[]; end: number } {
+  const parts: string[] = []
+  let depth = 0
+  let start = from
+  let i = from
+  while (i < code.length) {
+    const next = skip(code, i)
+    if (next !== i) {
+      i = next
+      continue
+    }
+    const char = code[i]!
+    if ('([{'.includes(char)) depth++
+    else if (')]}'.includes(char)) {
+      if (depth === 0) break
+      depth--
+    } else if (char === ',' && depth === 0) {
+      parts.push(code.slice(start, i).trim())
+      start = i + 1
+    }
+    i++
+  }
+  parts.push(code.slice(start, i).trim())
+  return { parts, end: i }
+}
+
+/** The arguments of each call of the method `method` in `code`. */
+function calls(code: string, method: string): string[][] {
+  return [...code.matchAll(new RegExp(`\\.${method}\\s*\\(`, 'g'))].map(
+    (call) => split(code, call.index + call[0].length).parts,
+  )
+}
+
+/**
+ * The name of the first parameter of `handler`: a function that it writes,
+ * or a function, a method or a field of the file that it names.
+ */
+function firstParameter(code: string, handler: string): string | undefined {
+  const parameter = (source: string) =>
+    new RegExp(
+      `^(?:async\\s*)?(?:function\\b[^(]*)?(?:\\(\\s*(${NAME})|(${NAME})\\s*=>)`,
+    )
+      .exec(source)
+      ?.slice(1)
+      .find(Boolean)
+  const named = new RegExp(`^(?:this\\.)?(${NAME})$`).exec(handler)?.[1]
+  if (!named) return parameter(handler)
+  const name = named.replaceAll('$', '\\$')
+  const definition = new RegExp(
+    `(?:\\bfunction\\s+${name}\\s*|^\\s*(?:(?:private|protected|public|static|readonly|async)\\s+)*${name}\\s*(?=\\()|(?<![\\w$])${name}\\s*=(?![=>])\\s*)`,
+    'm',
+  ).exec(code)
+  return definition
+    ? parameter(code.slice(definition.index + definition[0].length))
+    : undefined
+}
+
 /**
  * Whether a file writes the text of a caught or rejected value itself: with
- * its own test of Error, or with String on a thrown value, which turns a
- * refusal of the app core into "[object Object]". A thrown value is the
- * parameter of a catch clause or a catch handler, or has one of the names
- * that this code gives it.
+ * its own test of Error, or with String or a template literal on a thrown
+ * value, which turns a refusal of the app core into "[object Object]". A
+ * thrown value is the parameter of a catch clause, of a catch handler, or of
+ * the second handler of then, the reason of a rejected promise, or a value
+ * with one of the names that this code gives it.
  */
 function writesErrorText(code: string): boolean {
   if (/\binstanceof Error\b\s*\?/.test(code)) return true
+  if (/\bString\(\s*[\w$.]+\.reason\s*\)/.test(code)) return true
   const names = new Set(['error', 'reason', 'thrown', 'cause'])
-  for (const [, name] of code.matchAll(/\bcatch\s*\(\s*\(?\s*(\w+)/g))
+  for (const [, name] of code.matchAll(
+    new RegExp(`(?<![.\\w$])catch\\s*\\(\\s*(${NAME})`, 'g'),
+  ))
     names.add(name!)
-  return [...names].some((name) =>
-    new RegExp(`\\bString\\(${name}\\)`).test(code),
-  )
+  const handlers = [
+    ...calls(code, 'catch').map((parts) => parts[0]),
+    ...calls(code, 'then').map((parts) => parts[1]),
+  ]
+  for (const handler of handlers) {
+    const name = handler && firstParameter(code, handler)
+    if (name) names.add(name)
+  }
+  return [...names].some((name) => {
+    const value = name.replaceAll('$', '\\$')
+    return new RegExp(
+      `\\bString\\(\\s*${value}\\s*\\)|\\$\\{\\s*${value}\\s*\\}`,
+    ).test(code)
+  })
 }
 
 it('finds the text of a value that a rejection handler writes itself', () => {
