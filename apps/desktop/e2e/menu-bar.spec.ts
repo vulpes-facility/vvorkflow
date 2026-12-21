@@ -79,23 +79,43 @@ test('Alt pressed and released alone gives the focus to the menu bar', async ({
   ).toBeFocused()
 })
 
-test('an open menu keeps Alt, F10 and F6, as it keeps the shortcuts of the window', async ({
+test('Alt and F10 close an open menu and give the focus back, and F6 stays in it', async ({
   page,
 }) => {
   const welcome = page
     .getByRole('main', { name: 'Editor' })
     .getByRole('tab', { name: 'Welcome' })
+  const file = page
+    .getByRole('menubar', { name: 'Menu' })
+    .getByRole('menuitem', { name: 'File' })
   const menu = page.getByRole('menu')
   const focused = () =>
     menu.evaluate((element) => element.contains(document.activeElement))
-  for (const key of ['Alt', 'F10', 'F6']) {
+  // As in the menus of Windows and GTK: the key leaves the menu and does
+  // not give the focus to the menu bar.
+  for (const key of ['Alt', 'F10']) {
     await welcome.click({ button: 'right' })
     await expect.poll(focused).toBe(true)
     await page.keyboard.press(key)
-    expect(await focused(), key).toBe(true)
-    await page.keyboard.press('Escape')
     await expect(menu).toBeHidden()
+    await expect(welcome).toBeFocused()
+
+    await welcome.focus()
+    await page.keyboard.press('F10')
+    await page.keyboard.press('ArrowDown')
+    await expect.poll(focused).toBe(true)
+    await page.keyboard.press(key)
+    await expect(menu).toBeHidden()
+    await expect(welcome).toBeFocused()
+    await expect(file).not.toBeFocused()
   }
+
+  await welcome.click({ button: 'right' })
+  await expect.poll(focused).toBe(true)
+  await page.keyboard.press('F6')
+  expect(await focused()).toBe(true)
+  await page.keyboard.press('Escape')
+  await expect(menu).toBeHidden()
 })
 
 test('an item of a menu runs its command', async ({ page }) => {
