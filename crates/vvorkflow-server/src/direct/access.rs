@@ -900,3 +900,38 @@ async fn review_pair(endpoint: &Endpoint, action: Local, review: Review) -> Resu
     send(&mut ws, &answer).await?;
     read::<_, Result<(), String>>(&mut ws).await?
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::direct::{Permission, Permissions};
+    use tokio::net::TcpListener;
+
+    // A handshake takes the trust lock, so the lock MUST stay free while the
+    // trust file is written: the write ends with an fsync.
+    #[tokio::test]
+    async fn the_trust_lock_is_free_while_the_trust_file_is_written() {
+        let folder = tempfile::tempdir().unwrap();
+        let trust = folder.path().join("direct/trusted.json");
+        std::fs::create_dir_all(trust.parent().unwrap()).unwrap();
+        std::fs::write(&trust, "[]").unwrap();
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let direct = DirectListener::new(listener, Device::generate().unwrap(), trust).unwrap();
+        let entry = Entry {
+            client_only: false,
+            name: "peer".into(),
+            certificate: Device::generate().unwrap().certificate().into(),
+            address: Some("127.0.0.1:7879".parse().unwrap()),
+            permissions: Permissions([Permission::Read].into()),
+        };
+        let mut free = None;
+        save_with(vec![entry], Some(&direct), |path, all| {
+            free = Some(direct.trust.try_lock().is_ok());
+            write(path, all)
+        })
+        .unwrap();
+        assert_eq!(free, Some(true), "the trust lock was held during the write");
+        // The listener takes the new trust after the write.
+        assert_eq!(direct.trust.lock().unwrap().grants.len(), 1);
+    }
+}
