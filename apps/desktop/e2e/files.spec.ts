@@ -239,6 +239,44 @@ async function openScratchAgain(page: Page) {
   await editor.press('Control+Home')
 }
 
+test('the question before a close lists two unsaved files of the same name', async ({
+  page,
+}) => {
+  const errors: string[] = []
+  page.on('console', (message) => {
+    if (message.type() === 'error') errors.push(message.text())
+  })
+  await page.goto(story)
+  // The main worktree has a README.md too.
+  await page
+    .getByRole('treeitem', { name: 'main ~/code/vvorkflow', exact: true })
+    .focus()
+  await page.keyboard.press('ArrowRight')
+  const rows = page.getByRole('treeitem', { name: /^README\.md/ })
+  await expect(rows).toHaveCount(2)
+  const focused = page.locator('.cm-content:focus')
+  for (const index of [0, 1]) {
+    await rows.nth(index).focus()
+    await page.keyboard.press('Enter')
+    await expect(focused).toHaveCount(1)
+    await page.keyboard.type('Edit. ')
+    await expect(focused).toContainText('Edit. ')
+  }
+  await expect(
+    page.getByRole('tab', { name: 'README.md', exact: true }),
+  ).toHaveCount(2)
+  await page.getByRole('tab', { name: 'Welcome' }).click({ button: 'right' })
+  await page.getByRole('menuitem', { name: 'Close others' }).click()
+  const dialog = page.getByRole('dialog', {
+    name: 'Save the changes to 2 files?',
+  })
+  await expect(dialog.getByRole('listitem')).toHaveText([
+    'README.md',
+    'README.md',
+  ])
+  expect(errors.filter((text) => text.includes('same key'))).toEqual([])
+})
+
 test('a save over a file that another program changed asks first', async ({
   page,
 }) => {
