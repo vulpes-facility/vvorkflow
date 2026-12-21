@@ -25,6 +25,10 @@ declare global {
       refused: boolean
       /** Writes a new text of `src/job-queue.ts` on the PC, as another program does. */
       edit: (text: string) => void
+      /** Sets the projects of the workspace, as another client does. */
+      projects: (paths: string[]) => void
+      /** The worktree of each terminal that the app started. */
+      started: string[]
     }
   }
 }
@@ -46,7 +50,13 @@ export function phoneIPC(saved: boolean, readOnly: boolean) {
       version += 1
       send('worktree.changed', { worktree: path, paths: ['src/job-queue.ts'] })
     },
+    projects: (paths: string[]) => {
+      projects = paths
+      send('workspace.changed', {})
+    },
+    started: [] as string[],
   }
+  let projects = [path]
   window.phoneLink = link
   const welcome = {
     protocol: 12,
@@ -86,7 +96,10 @@ export function phoneIPC(saved: boolean, readOnly: boolean) {
       throw new Error('Pair with a PC in the Android app.')
     if (command !== 'request') return
     const { request } = args as {
-      request: { method: string; params: { text?: string; path?: string } }
+      request: {
+        method: string
+        params: { text?: string; path?: string; worktree?: string }
+      }
     }
     switch (request.method) {
       case 'hello':
@@ -109,16 +122,18 @@ export function phoneIPC(saved: boolean, readOnly: boolean) {
         return {
           key: path,
           name: 'atlas-api',
-          projects: [path],
+          projects,
           settings: {},
           file: null,
         }
-      case 'folder.open':
+      case 'folder.open': {
+        const folder = request.params.path ?? path
         return {
           git: true,
-          name: 'atlas-api',
-          worktrees: [{ path, branch: 'develop', current: true }],
+          name: folder.slice(folder.lastIndexOf('/') + 1),
+          worktrees: [{ path: folder, branch: 'develop', current: true }],
         }
+      }
       case 'directory.list':
         return request.params.path
           ? [
@@ -146,6 +161,9 @@ export function phoneIPC(saved: boolean, readOnly: boolean) {
         return { version: String(++version) }
       case 'session.list':
         return [phoneTerminal]
+      case 'session.create':
+        link.started.push(request.params.worktree ?? '')
+        return { ...phoneTerminal, id: 'phone-new' }
       default:
         return {}
     }

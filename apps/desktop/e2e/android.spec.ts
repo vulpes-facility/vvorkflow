@@ -8,6 +8,8 @@ declare global {
       unreachable: number
       refused: boolean
       edit: (text: string) => void
+      projects: (paths: string[]) => void
+      started: string[]
     }
   }
 }
@@ -139,4 +141,33 @@ test('a new text of the PC during a composition keeps the content and shows the 
   )
   await expect(text).toHaveText(before!)
   await expect(page.getByRole('button', { name: 'Save' })).toBeDisabled()
+})
+
+// The terminal folder is one of the worktrees of the workspace: when another
+// client removes the chosen one, a new terminal starts in the first one.
+test('a new terminal starts in a worktree of the workspace after another client removes the chosen one', async ({
+  page,
+}) => {
+  const api = '/home/alex/projects/atlas-api'
+  const web = '/home/alex/projects/atlas-web'
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.goto(
+    '/iframe.html?id=screens-android--workspaces&viewMode=story&globals=a11y.manual:!true',
+  )
+  await expect(page.getByText('atlas-api').first()).toBeVisible()
+  await page.evaluate((paths) => window.phoneLink!.projects(paths), [api, web])
+  await page
+    .getByRole('button', { name: /^atlas-api/ })
+    .first()
+    .click()
+  await expect(page.getByText('Projects and worktrees')).toBeVisible()
+  await page.getByRole('button', { name: 'Terminal', exact: true }).click()
+  await page.getByLabel('Terminal folder').selectOption(web)
+
+  await page.evaluate((paths) => window.phoneLink!.projects(paths), [api])
+  await expect(page.getByLabel('Terminal folder')).toHaveCount(0)
+  await page.getByRole('button', { name: 'New terminal' }).click()
+  await expect
+    .poll(() => page.evaluate(() => window.phoneLink!.started))
+    .toEqual([api])
 })
