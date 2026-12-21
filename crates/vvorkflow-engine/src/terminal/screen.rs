@@ -468,6 +468,7 @@ fn push_modes(out: &mut Vec<u8>, emulator: &Emulator) {
     set(modes.send_focus, "\x1b[?1004h");
     set(modes.bracketed_paste, "\x1b[?2004h");
     set(modes.synchronized, "\x1b[?2026h");
+    set(modes.color_scheme_updates, "\x1b[?2031h");
     set(modes.mouse_protocol == MouseProtocol::X10, "\x1b[?9h");
     set(modes.mouse_protocol == MouseProtocol::Vt200, "\x1b[?1000h");
     set(modes.mouse_protocol == MouseProtocol::Drag, "\x1b[?1002h");
@@ -568,6 +569,11 @@ fn write(emulator: &Emulator, pending: &[u8], skip: usize) -> (Vec<u8>, Vec<usiz
     print_last(&mut writer, emulator, buffer);
     writer.out.extend_from_slice(pending);
     (writer.out, writer.starts)
+}
+
+/// The screen bytes with no line of the scrollback.
+pub(super) fn snapshot(emulator: &Emulator, pending: &[u8]) -> Vec<u8> {
+    write(emulator, pending, emulator.normal.ybase).0
 }
 
 /// The screen bytes, at most `limit` bytes: the writer leaves out the oldest

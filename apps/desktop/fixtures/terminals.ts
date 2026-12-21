@@ -16,6 +16,12 @@ declare global {
     sizeRequests?: [number, number, { width: number; height: number }?][]
     beforeTerminalWrite?: () => Promise<void>
     terminalOutput?: (data: string, passive?: boolean) => Promise<void>
+    /** Sends a screen frame of the session, as the engine does on a restore. */
+    terminalScreen?: (
+      columns: number,
+      rows: number,
+      data: string,
+    ) => Promise<void>
   }
 }
 
@@ -66,6 +72,8 @@ declare global {
   interface Window {
     /** Each input that a terminal sent to its program, for the tests. */
     terminalInput?: string[]
+    /** Each change of a terminal that starts or stops to show, for the tests. */
+    terminalShown?: string[]
   }
 }
 
@@ -95,6 +103,9 @@ function transcript(
       if (data !== '\r') line += data
       else if (line === 'exit') for (const sink of sinks) sink.end(0, null)
       else line = ''
+    },
+    setShown(_sink, shown) {
+      ;(window.terminalShown ??= []).push(`${id} ${shown}`)
     },
   }
 }
@@ -137,6 +148,7 @@ export const lateSizeTerminal: TerminalSession = (() => {
   const session = new SessionHub({
     attach: async () => {},
     detach: async () => {},
+    hide: async () => {},
     acknowledge: () => {},
     resize: async () => {},
     write: async (_, data) => {
@@ -159,10 +171,15 @@ export const lateSizeTerminal: TerminalSession = (() => {
         new Promise((done) =>
           next.output(new TextEncoder().encode(data), done, passive),
         )
+      window.terminalScreen = (columns, rows, data) =>
+        new Promise((done) =>
+          next.screen(columns, rows, new TextEncoder().encode(data), done),
+        )
       return () => {
         stop()
         sink = undefined
         delete window.terminalOutput
+        delete window.terminalScreen
       }
     },
     resize(columns, rows, pixels) {
@@ -183,6 +200,16 @@ export const longTitleTerminal: TerminalSession = transcript(
   [
     `${prompt('~/code/vvorkflow.terminal-tabs', 'feat/workbench-tab-maximum-width')}claude`,
   ],
+)
+
+/** Twenty shells, more than the 16 WebGL contexts of a Chromium page. */
+export const twentyTerminals: TerminalSession[] = Array.from(
+  { length: 20 },
+  (_, index) =>
+    transcript(`shell-${index + 1}`, `zsh ${index + 1}`, [
+      `${prompt('~/code/vvorkflow', 'develop')}echo shell ${index + 1}`,
+      `shell ${index + 1}`,
+    ]),
 )
 
 /** Two terminal sessions; the last one is the active tab. */

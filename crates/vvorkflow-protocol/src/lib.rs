@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 
 /// The version of this protocol. It changes at each change that an older
 /// client or engine cannot read, also a new method.
-pub const PROTOCOL_VERSION: u32 = 13;
+pub const PROTOCOL_VERSION: u32 = 14;
 
 /// The first protocol version whose session requests, frames, and session
 /// events keep their shape in each later version, so that an app can use the
@@ -91,6 +91,14 @@ pub enum Request {
     /// Detaches the connection from a session, which continues. Answers [`Done`].
     #[serde(rename = "session.detach")]
     DetachSession(SessionRef),
+    /// Hides the terminal of the connection for a session, which continues.
+    /// Until the next attach, the connection gets no output of the session,
+    /// but the full screen before its end, a snapshot before each query that
+    /// no other terminal answers, and each title that the program sets.
+    /// Answers [`Done`], or `notFound` when the connection is not attached
+    /// to the session. Since protocol 14.
+    #[serde(rename = "session.hide")]
+    HideSession(SessionRef),
     /// Sends input to the program of a session. Answers [`Done`] when the
     /// input is in the queue of the session.
     #[serde(rename = "session.write")]

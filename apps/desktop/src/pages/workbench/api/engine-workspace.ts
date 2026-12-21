@@ -230,15 +230,16 @@ export function useEngineWorkspace(
   const openPath = useCallback(
     async (path: string) => {
       const request = switcher.next()
-      try {
-        await switcher.show(await openWorkspace(path), false, request)
-      } catch (thrown) {
-        if (switcher.isCurrent(request))
-          setOpenError({
-            project: path,
-            message: workspaceFailure(path, thrown),
-          })
-      }
+      await Promise.resolve()
+        .then(() => openWorkspace(path))
+        .then((next) => switcher.show(next, false, request))
+        .catch((thrown: unknown) => {
+          if (switcher.isCurrent(request))
+            setOpenError({
+              project: path,
+              message: workspaceFailure(path, thrown),
+            })
+        })
     },
     [switcher],
   )
@@ -286,44 +287,36 @@ export function useEngineWorkspace(
       if (!picked) return
       file = picked.endsWith(EXTENSION) ? picked : `${picked}${EXTENSION}`
     }
-    try {
-      const request = switcher.next()
-      await switcher.show(
+    const target = file
+    const request = switcher.next()
+    await Promise.resolve()
+      .then(() =>
         now.file
-          ? await editWorkspace(now, { add: folder })
-          : await writeWorkspace(
-              file,
-              [...now.projects, folder],
-              now.settings,
-              '',
-            ),
-        true,
-        request,
+          ? editWorkspace(now, { add: folder })
+          : writeWorkspace(target, [...now.projects, folder], now.settings, ''),
       )
-    } catch (thrown) {
-      setOpenError({ project: file, message: workspaceFailure(file, thrown) })
-    }
+      .then((next) => switcher.show(next, true, request))
+      .catch((thrown: unknown) =>
+        setOpenError({
+          project: target,
+          message: workspaceFailure(target, thrown),
+        }),
+      )
   }
 
   async function removeProject(project: string, detached: string[]) {
     const now = current?.workspace
-    if (!now?.file) return false
+    const file = now?.file
+    if (!now || !file) return false
     const request = switcher.next()
     if (!(await journal.flush()) || !switcher.isCurrent(request)) return false
-    try {
-      return await switcher.show(
-        await editWorkspace(now, { remove: project }),
-        true,
-        request,
-        detached,
-      )
-    } catch (thrown) {
-      setOpenError({
-        project: now.file,
-        message: workspaceFailure(now.file, thrown),
+    return Promise.resolve()
+      .then(() => editWorkspace(now, { remove: project }))
+      .then((next) => switcher.show(next, true, request, detached))
+      .catch((thrown: unknown) => {
+        setOpenError({ project: file, message: workspaceFailure(file, thrown) })
+        return false
       })
-      return false
-    }
   }
 
   /** Writes new settings to the workspace file. Rejects with the reason. */
@@ -331,17 +324,19 @@ export function useEngineWorkspace(
     const now = current?.workspace
     if (!now?.file) return
     const request = switcher.next()
-    try {
-      await switcher.show(await editWorkspace(now, { settings }), true, request)
-    } catch (error) {
-      if (!(error instanceof ProfileConflict)) throw error
-      workspaceWatch.changed()
-      setCurrent((last) =>
-        last?.workspace.key === now.key
-          ? { ...last, conflict: { message: error.message, settings } }
-          : last,
-      )
-    }
+    await Promise.resolve()
+      .then(() => editWorkspace(now, { settings }))
+      .then((next) => switcher.show(next, true, request))
+      .catch((error: unknown) => {
+        if (!(error instanceof ProfileConflict)) throw error
+        workspaceWatch.changed()
+        const { message } = error
+        setCurrent((last) =>
+          last?.workspace.key === now.key
+            ? { ...last, conflict: { message, settings } }
+            : last,
+        )
+      })
   }
 
   const hold = switcher.hold

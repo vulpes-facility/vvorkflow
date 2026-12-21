@@ -39,6 +39,21 @@ async function update(page: Page, name: string, args: Record<string, unknown>) {
 const region = (page: Page) =>
   page.getByRole('region', { name: 'Markdown preview' })
 
+// A key never waits for a parse: the preview parses each text in a worker,
+// and the main thread only renders the tree.
+test('the preview parses its text in a worker', async ({ page }) => {
+  // An error of the worker, such as a module that needs the DOM, is an error
+  // of the page.
+  const errors: string[] = []
+  page.on('pageerror', (error) => errors.push(error.message))
+  await page.goto(story('document'))
+  await expect(region(page).getByRole('heading').first()).toBeVisible()
+  expect(
+    page.workers().map((worker) => new URL(worker.url()).pathname),
+  ).toContainEqual(expect.stringContaining('markdown-worker'))
+  expect(errors).toEqual([])
+})
+
 test.describe('security', () => {
   test('a remote image makes no request while remoteImages is false', async ({
     page,

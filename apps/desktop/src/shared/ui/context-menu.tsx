@@ -4,9 +4,16 @@ import { cn } from 'cn'
 import { useId } from 'react'
 
 import { keepMovedFocus } from './final-focus'
+import { useOpenMenu } from './open-menus'
 
-function ContextMenu({ ...props }: ContextMenuPrimitive.Root.Props) {
-  return <ContextMenuPrimitive.Root data-slot="context-menu" {...props} />
+function ContextMenu({
+  onOpenChange,
+  ...props
+}: ContextMenuPrimitive.Root.Props) {
+  const open = useOpenMenu(onOpenChange)
+  return (
+    <ContextMenuPrimitive.Root data-slot="context-menu" {...props} {...open} />
+  )
 }
 
 /** The elements that take the focus when the pointer presses them. */

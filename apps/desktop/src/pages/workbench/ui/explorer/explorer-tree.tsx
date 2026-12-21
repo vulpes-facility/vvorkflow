@@ -9,7 +9,7 @@ import {
   type LucideIcon,
 } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { cn, type Platform } from '@/shared/lib'
+import { cn, useVirtualRows, type Platform } from '@/shared/lib'
 import {
   ContextMenu,
   ContextMenuContent,
@@ -126,6 +126,19 @@ export function ExplorerTree({
     focusedId && rows.some((row) => row.node.id === focusedId)
       ? focusedId
       : rows[0]?.node.id
+  // A large folder can have thousands of rows: only the rows near the scroll
+  // area render, and the tab stop of the tree always does.
+  const {
+    ref: list,
+    items: shown,
+    focus: focusRow,
+  } = useVirtualRows({
+    ids: rows.map((row) => row.node.id),
+    kindOf: () => 'row',
+    // A row is as high as a target (WCAG 2.2 SC 2.5.8).
+    fallback: 24,
+    keep: rows.findIndex((row) => row.node.id === activeId),
+  })
 
   // The removed item took the focus with it, so give the focus to its survivor.
   useEffect(() => {
@@ -146,7 +159,7 @@ export function ExplorerTree({
   function focus(id: string) {
     setFocusedId(id)
     select(id)
-    items.current.get(id)?.focus()
+    focusRow(id)
   }
 
   function activate(node: TreeNode) {
@@ -284,6 +297,7 @@ export function ExplorerTree({
   const canReveal = place && actions.reveal
   const tree = (
     <ul
+      ref={list}
       role="tree"
       aria-label={label}
       onKeyDown={onKeyDown}
@@ -323,13 +337,24 @@ export function ExplorerTree({
       }}
       className="py-1 select-none"
     >
-      {rows.map(({ node, level, position, siblings }) => {
+      {shown.map((item) => {
+        if (item.kind === 'space')
+          return (
+            <li
+              key={item.key}
+              role="none"
+              aria-hidden
+              style={{ height: item.height }}
+            />
+          )
+        const { node, level, position, siblings } = rows[item.index]!
         // An empty folder has nothing to open, so it has no expanded state.
         const hasChildren = node.expandable
         const isOpen = hasChildren && expanded.has(node.id)
         return (
           <li
             key={node.id}
+            data-row-id={node.id}
             ref={(element) => {
               if (element) items.current.set(node.id, element)
               else items.current.delete(node.id)
