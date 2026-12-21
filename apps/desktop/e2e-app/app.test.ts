@@ -258,6 +258,13 @@ test(
     } finally {
       await session.close()
     }
+    // The engine of the later run listens in the folders of the later run:
+    // it wrote the record of its pipe there.
+    const records = readdirSync(later, { recursive: true, encoding: 'utf8' })
+    assert.ok(
+      records.some((file) => /(?:^|[\\/])engine-[^\\/]*\.pipe$/.test(file)),
+      `the later run has its own engine: ${records.join(', ')}`,
+    )
   },
 )
 
