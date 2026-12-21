@@ -542,6 +542,7 @@ Use the shared design tokens and the system light or dark theme.\
 Keep touch controls at least 48 CSS pixels high and icon buttons at least 48 CSS pixels wide.\
 Keep the editor and the terminal above the on-screen keyboard.\
 Check both portrait and landscape layouts on Android.\
+The screen tests check each Android screen in portrait and in landscape, at 640 × 320 or 844 × 390 CSS pixels: the page does not scroll, each control outside a scroll area is in the window, and the editor and the terminal keep three lines or more in view.\
 The Back gesture MUST leave a terminal running.\
 Show connection and permission errors inline so that they are available without hover.
 
