@@ -112,6 +112,8 @@ On macOS and Windows, the terminal loads the xterm.js WebGL add-on after it open
 The add-on draws block and box characters to the edges of their cells.\
 If WebGL cannot start, the display scale is inconsistent or the context cannot recover, the existing terminal switches to the DOM renderer and fits the grid again.\
 The session and buffer MUST survive this switch.\
+Only a terminal that shows holds a WebGL context, because a page has at most 16 and Chromium takes the oldest one from a terminal that shows.\
+A terminal that stops to show, such as in a hidden tab, releases its context, and loads the add-on again when it shows; so a terminal that lost its context tries WebGL again when it shows.\
 An attached terminal uses the xterm.js image add-on to draw SIXEL, iTerm2 and Kitty inline images.\
 The add-on reports SIXEL support in the primary device attributes (DA1) and answers Kitty graphics queries.\
 Kitty programs MUST send the bytes directly (`t=d`).
