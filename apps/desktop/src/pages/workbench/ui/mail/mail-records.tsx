@@ -350,14 +350,13 @@ export function ClearHistory({
   }
   const confirm = async () => {
     setPending(true)
-    try {
-      await clear(named.target)
-      setOpen(false)
-    } catch (error) {
-      report(error instanceof Error ? error.message : String(error))
-    } finally {
-      setPending(false)
-    }
+    await Promise.resolve()
+      .then(() => clear(named.target))
+      .then(() => setOpen(false))
+      .catch((error: unknown) =>
+        report(error instanceof Error ? error.message : String(error)),
+      )
+      .finally(() => setPending(false))
   }
   return (
     <Dialog

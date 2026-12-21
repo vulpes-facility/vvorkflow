@@ -137,15 +137,18 @@ function NameForm({
   async function create() {
     setPending(true)
     setError(undefined)
-    try {
-      await onSubmit(name.trim(), signal)
-      if (!signal.aborted) onDone()
-    } catch (thrown) {
-      if (signal.aborted) return
-      setError(thrown instanceof Error ? thrown.message : String(thrown))
-    } finally {
-      if (!signal.aborted) setPending(false)
-    }
+    await Promise.resolve()
+      .then(() => onSubmit(name.trim(), signal))
+      .then(() => {
+        if (!signal.aborted) onDone()
+      })
+      .catch((thrown: unknown) => {
+        if (!signal.aborted)
+          setError(thrown instanceof Error ? thrown.message : String(thrown))
+      })
+      .finally(() => {
+        if (!signal.aborted) setPending(false)
+      })
   }
 
   return (
