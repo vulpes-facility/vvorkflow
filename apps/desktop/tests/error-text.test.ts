@@ -26,13 +26,30 @@ function files(folder: string): string[] {
   })
 }
 
+/**
+ * Whether a file writes the text of a caught or rejected value itself: with
+ * its own test of Error, or with String on a thrown value, which turns a
+ * refusal of the app core into "[object Object]". A thrown value is the
+ * parameter of a catch clause or a catch handler, or has one of the names
+ * that this code gives it.
+ */
+function writesErrorText(code: string): boolean {
+  if (/\binstanceof Error\b\s*\?/.test(code)) return true
+  const names = new Set(['error', 'reason', 'thrown', 'cause'])
+  for (const [, name] of code.matchAll(/\bcatch\s*\(\s*\(?\s*(\w+)/g))
+    names.add(name!)
+  return [...names].some((name) =>
+    new RegExp(`\\bString\\(${name}\\)`).test(code),
+  )
+}
+
 // One rule gives the text of a thrown value, so that each notice reads a
 // refusal of the app core as well as an error.
-it('no file writes the text of an error itself', () => {
+it('no file writes the text of a caught or rejected value itself', () => {
   const copies = files(src)
-    .filter((file) =>
-      /\binstanceof Error\b\s*\?/.test(readFileSync(file, 'utf8')),
-    )
+    .filter((file) => writesErrorText(readFileSync(file, 'utf8')))
     .map((file) => relative(src, file).replaceAll('\\', '/'))
+    // The one rule itself.
+    .filter((file) => file !== 'shared/lib/error-text.ts')
   expect(copies).toEqual([])
 })
