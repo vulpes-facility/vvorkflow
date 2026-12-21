@@ -12,6 +12,7 @@ declare global {
       data: string,
     ) => Promise<void>
     webglContexts?: () => { live: number; evicted: number }
+    terminalShown?: string[]
   }
 }
 
@@ -440,6 +441,17 @@ test('a terminal keeps its output while another tab is open', async ({
   await expect(page.locator('[data-terminal][data-probe]')).toContainText(
     'pnpm test',
   )
+})
+
+test('a terminal tells its session when it stops and starts to show', async ({
+  page,
+}) => {
+  await openTerminal(page, 'macos', true)
+  const shown = () => page.evaluate(() => window.terminalShown ?? [])
+  await page.getByRole('tab', { name: /^codex feat\/explorer/ }).click()
+  await expect.poll(shown).toContain('shell-terminal-tabs false')
+  await page.getByRole('tab', { name: /^zsh feat\/terminal-tabs/ }).click()
+  await expect.poll(shown).toContain('shell-terminal-tabs true')
 })
 
 test('a terminal tab that stays hidden for 5 minutes drops its terminal, and gets its screen again', async ({

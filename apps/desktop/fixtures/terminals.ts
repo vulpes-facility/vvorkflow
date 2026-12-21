@@ -72,6 +72,8 @@ declare global {
   interface Window {
     /** Each input that a terminal sent to its program, for the tests. */
     terminalInput?: string[]
+    /** Each change of a terminal that starts or stops to show, for the tests. */
+    terminalShown?: string[]
   }
 }
 
@@ -101,6 +103,9 @@ function transcript(
       if (data !== '\r') line += data
       else if (line === 'exit') for (const sink of sinks) sink.end(0, null)
       else line = ''
+    },
+    setShown(_sink, shown) {
+      ;(window.terminalShown ??= []).push(`${id} ${shown}`)
     },
   }
 }
