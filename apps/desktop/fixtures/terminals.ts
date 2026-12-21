@@ -139,6 +139,26 @@ const shellLines = [
 ]
 
 /**
+ * Lets the tests write the output and the screens of a session to `sink`
+ * (`window.terminalOutput` and `window.terminalScreen`), until the returned
+ * function stops it.
+ */
+function exposeSink(sink: TerminalSink) {
+  window.terminalOutput = (data, passive) =>
+    new Promise((done) =>
+      sink.output(new TextEncoder().encode(data), done, passive),
+    )
+  window.terminalScreen = (columns, rows, data) =>
+    new Promise((done) =>
+      sink.screen(columns, rows, new TextEncoder().encode(data), done),
+    )
+  return () => {
+    delete window.terminalOutput
+    delete window.terminalScreen
+  }
+}
+
+/**
  * A session that changes its size late, as the engine does. With each
  * change, it writes a mark at the right edge for the size before the change
  * on the first row, and for the new size on the second row.
@@ -167,19 +187,11 @@ export const lateSizeTerminal: TerminalSession = (() => {
     subscribe(next) {
       const stop = session.subscribe(next)
       sink = next
-      window.terminalOutput = (data, passive) =>
-        new Promise((done) =>
-          next.output(new TextEncoder().encode(data), done, passive),
-        )
-      window.terminalScreen = (columns, rows, data) =>
-        new Promise((done) =>
-          next.screen(columns, rows, new TextEncoder().encode(data), done),
-        )
+      const hide = exposeSink(next)
       return () => {
         stop()
         sink = undefined
-        delete window.terminalOutput
-        delete window.terminalScreen
+        hide()
       }
     },
     resize(columns, rows, pixels) {
@@ -189,6 +201,41 @@ export const lateSizeTerminal: TerminalSession = (() => {
         sink?.resize(columns, rows)
         sink?.output(`${esc}2;1H${esc}2K${esc}999CA`, () => {})
       }, 300)
+    },
+  }
+})()
+
+/**
+ * A shell of an engine on Windows. It starts as ConPTY starts: it asks for
+ * the win32 input mode (DECSET 9001) and the focus reports (DECSET 1004).
+ */
+export const windowsTerminal: TerminalSession = (() => {
+  const session = new SessionHub({
+    attach: async () => {},
+    detach: async () => {},
+    hide: async () => {},
+    acknowledge: () => {},
+    resize: async () => {},
+    write: async (_, data) => {
+      ;(window.terminalInput ??= []).push(data)
+    },
+  }).session({
+    id: '0000000000000002',
+    title: 'pwsh',
+    folder: 'C:\\code',
+    columns: 80,
+    rows: 24,
+  })
+  return {
+    ...session,
+    subscribe(next) {
+      const stop = session.subscribe(next)
+      next.output(`${esc}?9001h${esc}?1004hPS C:\\code> `, () => {})
+      const hide = exposeSink(next)
+      return () => {
+        stop()
+        hide()
+      }
     },
   }
 })()

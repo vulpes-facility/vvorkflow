@@ -340,6 +340,79 @@ test(
 )
 
 test(
+  'Windows gives Shift+Enter to a reader of key records and to a Kitty program',
+  { skip: !app || process.platform !== 'win32', timeout },
+  async () => {
+    // As in Windows Terminal 1.25 (docs/architecture/terminals.md, "Keys on
+    // Windows"): ConPTY asks for win32 input records, so a reader of key
+    // records, such as PSReadLine, gets Shift; a program that pushes Kitty
+    // flags, such as Claude Code, gets the Kitty key; plain Enter is CR.
+    const folder = project('terminal-keys')
+    writeFileSync(
+      join(folder, 'records.ps1'),
+      [
+        "Write-Host 'records-ready'",
+        'do {',
+        '  $key = [Console]::ReadKey($true)',
+        "  Write-Host ('key {0} {1} {2}' -f $key.Key, [int]$key.KeyChar, $key.Modifiers)",
+        "} until ($key.Key -eq 'Q')",
+      ].join('\r\n'),
+    )
+    writeFileSync(
+      join(folder, 'kitty.js'),
+      `process.stdin.setRawMode(true)
+process.stdout.write('\\x1b[>1ukitty-ready\\r\\n')
+process.stdin.on('data', (data) => {
+  process.stdout.write('read ' + JSON.stringify(data.toString('latin1')) + '\\r\\n')
+  if (data.includes(0x71)) {
+    process.stdout.write('\\x1b[<u')
+    process.exit(0)
+  }
+})
+`,
+    )
+    const session = await Session.start(driver, app!, [folder], environment())
+    const shows = (text: string) =>
+      until(async () => (await screen(session)).includes(text), `${text} shows`)
+    try {
+      await opened(session, 'notes.md')
+      await runInNewTerminal(
+        session,
+        'powershell -NoProfile -ExecutionPolicy Bypass -File records.ps1',
+        'records-ready',
+      )
+      await session.keys([Key.enter])
+      await session.keys([Key.shift, Key.enter])
+      await session.keys([Key.control, Key.enter])
+      await session.keys(['q'])
+      await shows('key Enter 13 0')
+      await shows('key Enter 13 Shift')
+      await shows('key Enter 10 Control')
+      await typeInTerminal(session, 'node kitty.js')
+      await shows('kitty-ready')
+      await session.keys([Key.shift, Key.enter])
+      await session.keys([Key.enter])
+      await session.keys(['q'])
+      await shows('read "\\u001b[13;2u"')
+      await shows('read "\\r"')
+    } catch (thrown) {
+      throw new Error(`${String(thrown)}: ${await screen(session)}`)
+    } finally {
+      const selector = '.dv-active-group textarea[aria-label="Terminal input"]'
+      const input = await session.find(selector)
+      if (input) {
+        await input.type(`exit${Key.enter}`)
+        await until(
+          async () => !(await session.find(selector)),
+          'the test shell exits',
+        )
+      }
+      await session.close()
+    }
+  },
+)
+
+test(
   'a terminal and the tabs of a workspace stay when the app starts again',
   { skip: !app, timeout },
   async () => {

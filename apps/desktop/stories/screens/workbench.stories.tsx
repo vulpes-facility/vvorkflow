@@ -26,6 +26,7 @@ import {
   defaultTerminalProfile,
   externalTerminals,
   lateSizeTerminal,
+  windowsTerminal,
   longTitleTerminal,
   openInTerminal,
   startProfile,
@@ -920,6 +921,15 @@ export const Terminal: Story = {
 export const TerminalSizes: Story = {
   render: TerminalScreenReader.render,
   args: { repositories, expandedPaths, terminals: [lateSizeTerminal] },
+}
+
+/**
+ * A terminal on a session of an engine on Windows, which takes the keyboard
+ * modes of Windows Terminal: win32 input records and the Kitty keyboard
+ * protocol.
+ */
+export const TerminalWindows: Story = {
+  args: { repositories, expandedPaths, terminals: [windowsTerminal] },
 }
 
 /** Twenty terminal tabs, more than the WebGL contexts of a page. */
