@@ -65,7 +65,9 @@ An explicit `VVORKFLOW_ROOT` still selects the projects root, including its work
 - Back detaches the view.\
   Only a confirmed **End terminal** request from this view stops a shell.\
   Closing the app or switching workspaces MUST NOT end a session.
-- Restore the pinned connection on resume or a network event.\
-  After `connection.closed`, attach the terminal again and restore the file watches and the workspace when `hello` reaches the PC again ([Protocol](protocol.md#protocol), rule 14).\
-  If reconnection fails, keep the draft and offer **Retry**.\
+- Open the pinned connection again when the app comes back to the front or the network comes back.\
+  After `connection.closed`, the one recovery of the web UI probes the PC with `hello` ([Protocol](protocol.md#protocol), rule 14).\
+  While the PC cannot be reached, the page shows only **Reconnecting…**, and keeps the draft.\
+  When a probe reaches the PC, the page attaches the terminal again, restores the file watches and the workspace, takes the permissions of the answer, and reads the lists and the files again, with no action of the user.\
+  A probe that the PC refuses, for example after it revoked the trust of the device, shows its failure with **Retry**, which opens the connection again.\
   The client MUST NOT replay a file write or terminal input after a disconnect.
