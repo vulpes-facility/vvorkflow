@@ -153,7 +153,10 @@ During TLS 1.3 setup, each side MUST validate the certificate chain and match th
 The address selects the route.\
 The certificate identifies the device.\
 The listener loads the device grants from `trusted.json` and watches its folder for replacements.\
-Each handshake reads the grants in memory, so the engine reads and writes `trusted.json`, with its fsync, outside the lock of the grants; a lock of the file orders its reads and writes, because Windows refuses to replace a file that another handle reads.\
+Each handshake reads the grants in memory, so the engine reads and writes `trusted.json`, with its fsync, outside the lock of the grants.\
+A lock of the file covers each read or write of the file and the change of the grants in memory that follows it.\
+The grants in memory then change in the order of the file, so a read of an earlier version of the file never restores a revoked grant.\
+This lock also keeps Windows from refusing to replace a file that another handle reads.\
 Each active connection has a reference to its grant.\
 Removing a grant or changing its permissions closes the affected connections.\
 An invalid trust file disables incoming direct access and paired mail routes.

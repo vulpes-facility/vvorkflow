@@ -670,14 +670,12 @@ fn save_with(
     let Some(d) = direct else {
         return write(&path, &all);
     };
-    // The write ends with an fsync, so it happens between two short holds of
-    // the trust lock, which a handshake takes, and under the file lock
-    // (`Trust`).
+    // The file lock covers the write and the swap. The write ends with an
+    // fsync, so it happens between two short holds of the trust lock, which
+    // a handshake takes (`Trust`).
+    let _file = d.file.lock().unwrap();
     let next = d.trust.lock().unwrap().next(all.clone(), &d.device)?;
-    {
-        let _file = d.file.lock().unwrap();
-        write(&path, &all)?;
-    }
+    write(&path, &all)?;
     *d.trust.lock().unwrap() = next;
     Ok(())
 }

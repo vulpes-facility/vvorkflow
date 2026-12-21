@@ -18,7 +18,7 @@ use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 #[cfg(feature = "host")]
-use std::sync::Mutex;
+use std::sync::{Mutex, MutexGuard};
 
 #[cfg(feature = "host")]
 use notify::{EventKind, RecommendedWatcher, RecursiveMode, Watcher};
@@ -160,8 +160,11 @@ struct Trust {
 // The trust lock guards memory only. A handshake takes it, so a read or a
 // write of the trust file happens outside it, and the lock is held only to
 // build the next trust from the current one and to put it in place. The
-// file lock of the listener orders the reads and the writes of the file:
-// Windows refuses to replace a file that another handle reads.
+// file lock of the listener covers each read or write of the file and the
+// swap that follows it. The swaps then happen in the order of the file, so
+// the trust of an earlier read never replaces the trust of a later write.
+// The file lock also keeps Windows from refusing to replace a file that
+// another handle reads.
 #[cfg(feature = "host")]
 impl Trust {
     /// The grants of a trust file.
@@ -230,24 +233,26 @@ impl Trust {
     }
 }
 
-/// A read of the trust file, which `put` turns into the trust of the listener
-/// (`Trust`).
+/// A read of the trust file, which `put` turns into the trust of the listener.
+/// It holds the file lock until its trust is in place (`Trust`).
 #[cfg(feature = "host")]
-struct Reading {
+struct Reading<'a> {
     entries: Result<Vec<Entry>, String>,
+    _file: MutexGuard<'a, ()>,
 }
 
 #[cfg(feature = "host")]
-impl Reading {
+impl<'a> Reading<'a> {
     /// Reads `path` with `read` under the file lock.
     fn new(
-        file: &Mutex<()>,
+        file: &'a Mutex<()>,
         path: &Path,
         read: impl FnOnce(&Path) -> Result<Vec<Entry>, String>,
     ) -> Self {
         let _file = file.lock().unwrap();
         Self {
             entries: read(path),
+            _file,
         }
     }
 
