@@ -36,7 +36,7 @@ export interface Choice {
 
 /**
  * The choices whose name or alias is `text`, and then the choices whose names
- * have each word of `text`, in their order.
+ * have each word of `text`, in their order. The letter case does not count.
  */
 export function matchChoices<T extends Choice>(
   options: readonly T[],
@@ -48,7 +48,12 @@ export function matchChoices<T extends Choice>(
   const matches: T[] = []
   for (const option of options) {
     const name = option.name.toLowerCase()
-    if (query && (name === query || option.aliases?.includes(query)))
+    if (
+      query &&
+      [name, ...(option.aliases ?? [])].some(
+        (alias) => alias.toLowerCase() === query,
+      )
+    )
       exact.push(option)
     else if (words.every((word) => name.includes(word))) matches.push(option)
   }

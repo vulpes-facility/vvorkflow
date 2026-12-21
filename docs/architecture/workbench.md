@@ -98,7 +98,9 @@ A terminal keeps each key that `terminalKeyTarget` does not give to the workbenc
    The arrow keys move in the list, Enter runs the command, and Escape closes the palette and gives the focus back.
 4. The palette follows the combobox pattern of the WAI-ARIA Authoring Practices, with `aria-activedescendant`, and the focus stays in the combobox.
 5. The workbench SHOULD use this palette for lists of choices.\
-   The language mode, file associations, terminal profiles, external terminal apps, Git worktrees and search scopes use it.
+   The language mode, file associations, terminal profiles, external terminal apps, Git worktrees and search scopes use it.\
+   In a list of choices, the choices whose name or alias is the text come first, and then the choices whose names contain each word of the text.\
+   The letter case does not count.
 6. The language indicator in the status bar and **Change language mode** open the same list for the active editor.\
    The user can search for a language by name, alias or extension.\
    **Automatic** shows the language from file associations or the filename.\
