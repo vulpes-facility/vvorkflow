@@ -113,7 +113,8 @@ local workbench ─────► primary engine ◄───── paired work
 7. Each workbench sees one engine.
    - `session.list` answers the sessions of all engines: those of the engines of earlier versions first, and then those of its own engine, each in the order of its start.
    - A request that names a session goes to the engine of that session.\
-     The primary checks its own sessions first and refreshes the list for an unknown session.
+     The primary checks its own sessions first and refreshes the list for an unknown session.\
+     `session.hide` (protocol 14) is the one exception: the primary does not send it to an earlier engine, which does not know it, and answers `notFound`, so that the session of an earlier engine sends its output to the terminal as before.
    - The requests of a workbench for the earlier engines, and the part of `session.list` that asks them, go through one queue in the order that the workbench sent them.\
      The primary MUST NOT wait for an earlier engine before it reads the next request of the workbench.\
      So a slow earlier engine holds only the requests for its own sessions, and the input, the other requests and the events of the workbench go on.\

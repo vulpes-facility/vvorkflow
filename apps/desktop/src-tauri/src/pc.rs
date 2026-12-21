@@ -317,6 +317,7 @@ impl Computers {
                 | CreateSession(_)
                 | AttachSession(_)
                 | DetachSession(_)
+                | HideSession(_)
                 | WriteSession(_)
                 | ResizeSession(_)
                 | KillSession(_)

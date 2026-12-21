@@ -121,6 +121,9 @@ struct Queue {
     stale: bool,
     /// The time of the last overload snapshot of the client.
     snapshot_at: Option<Instant>,
+    /// The terminal of the client does not show. Until the client attaches
+    /// again, its queue takes no output.
+    hidden: bool,
     /// The output of the current read changed the queue: the end of the read
     /// calls `wake`.
     changed: bool,
@@ -145,21 +148,76 @@ impl Queue {
             behind: false,
             stale: false,
             snapshot_at: None,
+            hidden: false,
             changed: false,
             wake,
         }
+    }
+
+    /// Drops the output of the queue, and the state of an overload or of a
+    /// hidden terminal: only the end stays.
+    fn clear(&mut self) {
+        self.items.retain(|item| matches!(item, Delivery::Ended(_)));
+        self.bytes = 0;
+        self.screen = false;
+        self.behind = false;
+        self.stale = false;
+        self.snapshot_at = None;
+        self.hidden = false;
+        self.changed = false;
     }
 }
 
 struct State {
     terminal: Terminal,
     clients: Vec<Queue>,
+    /// The count of the titles that the hidden terminals got.
+    titles: u64,
     #[cfg(windows)]
     shell_output: bool,
     ended: bool,
 }
 
 impl State {
+    /// Attaches `client` for the output: its queue waits for a screen, also
+    /// when the client was attached, so that the next take gives the full
+    /// screen.
+    fn attach(&mut self, client: ClientId, wake: Waker, accepts_passive: bool) {
+        match self.clients.iter_mut().find(|queue| queue.client == client) {
+            Some(queue) => {
+                queue.clear();
+                queue.screen = true;
+                if queue.subscription == Subscription::EndOnly {
+                    queue.subscription = Subscription::OutputAndEndWatch;
+                }
+                queue.accepts_passive = accepts_passive;
+                queue.wake = wake;
+            }
+            None => self.clients.push(Queue::new(
+                Subscription::Output,
+                accepts_passive,
+                client,
+                true,
+                wake,
+            )),
+        }
+    }
+
+    /// Hides the terminal of `client` until the client attaches again.
+    /// Returns false when the client is not attached for the output.
+    fn hide(&mut self, client: ClientId) -> bool {
+        let Some(queue) = self
+            .clients
+            .iter_mut()
+            .find(|queue| queue.client == client && queue.subscription != Subscription::EndOnly)
+        else {
+            return false;
+        };
+        queue.clear();
+        queue.hidden = true;
+        true
+    }
+
     /// Notes a read with no query that the engine answered. ConPTY asks for
     /// the cursor position before the shell starts: that query alone is not
     /// output from a running shell.
@@ -171,15 +229,17 @@ impl State {
     }
 
     /// Reads one part of the output of the program: the state keeps it, and
-    /// each attached client gets it, unless it waits for a screen or is
-    /// behind. A client whose queue is full falls behind. The part continues
+    /// each attached client gets it, unless it waits for a screen, is behind,
+    /// or hid its terminal. A hidden terminal gets each title that the part
+    /// sets. A client whose queue is full falls behind. The part continues
     /// the last output frame of a client when it `continues` the same read
     /// and nothing came after that frame, so that a read stays one frame when
     /// no client takes it before its end.
     ///
-    /// When no client can take the part, a client that waits for a screen or
-    /// is behind still answers its queries: it gets a snapshot of the state
-    /// and then the queries, so that each query gets exactly one answer.
+    /// When no client can take the part, a client that waits for a screen, is
+    /// behind, or hid its terminal still answers its queries: it gets a
+    /// snapshot of the state and then the queries, so that each query gets
+    /// exactly one answer.
     ///
     /// Returns the answers to the queries in the part, and the answers that no
     /// client gives, for the input of the program.
@@ -195,12 +255,13 @@ impl State {
                 q.subscription != Subscription::EndOnly
                     && !q.screen
                     && !q.behind
+                    && !q.hidden
                     && q.bytes + part.len() <= OUTPUT_LIMIT
             })
             .min_by_key(|q| q.accepts_passive)
             .map(|q| q.client);
         for queue in &mut self.clients {
-            if queue.screen || queue.subscription == Subscription::EndOnly {
+            if queue.screen || queue.hidden || queue.subscription == Subscription::EndOnly {
                 continue;
             }
             if queue.behind {
@@ -231,6 +292,7 @@ impl State {
                 }),
             }
         }
+        self.give_title();
         let asked = if responder.is_none() && !queries.is_empty() {
             self.ask(queries)
         } else {
@@ -245,15 +307,18 @@ impl State {
         (answered, unanswered)
     }
 
-    /// Gives `queries` to a client that waits for a screen or is behind,
-    /// after a snapshot of the state, so that its terminal answers them from
-    /// that state. Returns false when no such client is attached.
+    /// Gives `queries` to a client that waits for a screen, is behind, or
+    /// hid its terminal, after a snapshot of the state, so that its terminal
+    /// answers them from that state. A terminal that shows comes first.
+    /// Returns false when no such client is attached.
     fn ask(&mut self, queries: Vec<u8>) -> bool {
         let Some(queue) = self
             .clients
             .iter_mut()
-            .filter(|q| q.subscription != Subscription::EndOnly && (q.screen || q.behind))
-            .min_by_key(|q| q.accepts_passive)
+            .filter(|q| {
+                q.subscription != Subscription::EndOnly && (q.screen || q.behind || q.hidden)
+            })
+            .min_by_key(|q| (q.hidden, q.accepts_passive))
         else {
             return false;
         };
@@ -270,6 +335,30 @@ impl State {
         true
     }
 
+    /// Gives each hidden terminal the title sequence of the program, when it
+    /// set a title since the last one that they got.
+    fn give_title(&mut self) {
+        let titles = self.terminal.titles();
+        if titles == self.titles {
+            return;
+        }
+        self.titles = titles;
+        let mut bytes = b"\x1b]2;".to_vec();
+        bytes.extend_from_slice(self.terminal.title().unwrap_or_default().as_bytes());
+        bytes.push(0x07);
+        for queue in &mut self.clients {
+            // The title answers nothing, but only a client that takes
+            // passive output gets it as passive output.
+            if queue.hidden {
+                queue.items.push_back(Delivery::Output {
+                    bytes: bytes.clone(),
+                    passive: queue.accepts_passive,
+                });
+                queue.changed = true;
+            }
+        }
+    }
+
     /// Tells each client whose queue the read changed, at the end of the read.
     fn wake_changed(&mut self) {
         for queue in &mut self.clients {
@@ -284,7 +373,9 @@ impl State {
     fn resize(&mut self, columns: u16, rows: u16) {
         self.terminal.resize(columns, rows);
         for queue in &mut self.clients {
-            if queue.screen || queue.subscription == Subscription::EndOnly {
+            // The screen that a hidden terminal gets when it shows has the
+            // new size.
+            if queue.screen || queue.hidden || queue.subscription == Subscription::EndOnly {
                 continue;
             }
             // The next snapshot of a client that is behind has the new size.
@@ -321,8 +412,9 @@ impl State {
         let mut out: Vec<Delivery> = queue.items.drain(..).collect();
         // An attach asks for the full screen, and so does the end of an
         // overload: the client took the last snapshot and no output came
-        // after it, or the session ended.
-        if queue.screen || (queue.behind && (!queue.stale || ended)) {
+        // after it, or the session ended. A hidden terminal gets the full
+        // screen before the end, so that it shows the last output.
+        if queue.screen || (queue.behind && (!queue.stale || ended)) || (queue.hidden && ended) {
             queue.screen = false;
             queue.behind = false;
             queue.stale = false;
@@ -539,36 +631,8 @@ impl Session {
             if state.ended {
                 return Err(self.gone());
             }
-            match state
-                .clients
-                .iter_mut()
-                .find(|queue| queue.client == client)
-            {
-                Some(queue) => {
-                    queue
-                        .items
-                        .retain(|item| matches!(item, Delivery::Ended(_)));
-                    queue.bytes = 0;
-                    queue.screen = true;
-                    queue.behind = false;
-                    queue.stale = false;
-                    queue.snapshot_at = None;
-                    // The caller takes the screen after the answer.
-                    queue.changed = false;
-                    if queue.subscription == Subscription::EndOnly {
-                        queue.subscription = Subscription::OutputAndEndWatch;
-                    }
-                    queue.accepts_passive = accepts_passive;
-                    queue.wake = wake;
-                }
-                None => state.clients.push(Queue::new(
-                    Subscription::Output,
-                    accepts_passive,
-                    client,
-                    true,
-                    wake,
-                )),
-            }
+            // The caller takes the screen after the answer.
+            state.attach(client, wake, accepts_passive);
         }
         Ok(self.info())
     }
@@ -608,15 +672,17 @@ impl Session {
             return false;
         }
         queue.subscription = Subscription::EndOnly;
-        queue.screen = false;
-        queue.behind = false;
-        queue.stale = false;
-        queue.changed = false;
-        queue
-            .items
-            .retain(|item| matches!(item, Delivery::Ended(_)));
-        queue.bytes = 0;
+        queue.clear();
         true
+    }
+
+    /// Hides the terminal of `client`: until the client attaches again, it
+    /// gets no output, but the full screen before the end, a snapshot before
+    /// each query that no other client answers, and each title that the
+    /// program sets (`docs/architecture/terminals.md`). Returns false when
+    /// the client is not attached for the output.
+    pub fn hide(&self, client: ClientId) -> bool {
+        self.state.lock().hide(client)
     }
 
     /// Removes a client. The session continues.
@@ -1009,6 +1075,7 @@ impl Sessions {
             state: Turns::new(State {
                 terminal: Terminal::new(columns, rows),
                 clients: Vec::new(),
+                titles: 0,
                 #[cfg(windows)]
                 shell_output: false,
                 ended: false,
@@ -1385,6 +1452,7 @@ mod tests {
         let count = Arc::clone(&wakes);
         let state = State {
             terminal: Terminal::new(80, 24),
+            titles: 0,
             clients: vec![Queue::new(
                 Subscription::Output,
                 false,
@@ -1628,6 +1696,99 @@ mod tests {
                 String::from_utf8_lossy(other)
             );
         }
+    }
+
+    /// A state whose only client hid its terminal after 30 numbered lines.
+    fn hidden() -> State {
+        let (mut state, _) = attached();
+        let lines: String = (1..=30).map(|n| format!("\r\nline {n:03}")).collect();
+        read(&mut state, lines.as_bytes(), OUTPUT_PART);
+        state.take(1, Instant::now());
+        assert!(state.hide(1));
+        state
+    }
+
+    /// A hidden terminal takes no output and no size change, and gets the
+    /// full screen, with the scrollback, when its client attaches again.
+    #[test]
+    fn a_hidden_terminal_takes_no_output_and_gets_the_screen_when_it_shows() {
+        let mut state = hidden();
+        read(&mut state, b"\r\nline 031 while hidden", OUTPUT_PART);
+        state.resize(90, 30);
+        assert_eq!(state.take(1, Instant::now()), []);
+        assert_eq!(state.due(1), None);
+        state.attach(1, Arc::new(|| {}), false);
+        let taken = state.take(1, Instant::now());
+        assert_eq!(taken.len(), 1, "{taken:?}");
+        assert!(matches!(
+            taken[0],
+            Delivery::Screen {
+                columns: 90,
+                rows: 30,
+                ..
+            }
+        ));
+        let screen = screen_of(&taken[0]);
+        assert!(screen.contains("line 001"), "{screen:?}");
+        assert!(screen.contains("line 031 while hidden"), "{screen:?}");
+    }
+
+    /// The end of the session gives a hidden terminal the full screen, so
+    /// that it shows the last output, and then the end.
+    #[test]
+    fn a_hidden_terminal_gets_the_full_screen_and_then_the_end() {
+        let mut state = hidden();
+        read(&mut state, b"\r\nthe last words", OUTPUT_PART);
+        let exit = Exit {
+            code: Some(0),
+            signal: None,
+        };
+        state.clients[0].items.push_back(Delivery::Ended(exit));
+        let taken = state.take(1, Instant::now());
+        assert_eq!(taken.len(), 2, "{taken:?}");
+        assert!(screen_of(&taken[0]).contains("the last words"));
+        assert_eq!(taken[1], Delivery::Ended(exit));
+    }
+
+    /// A query that no other client answers goes to a hidden terminal after
+    /// a snapshot, so that it gets exactly one answer.
+    #[test]
+    fn a_hidden_terminal_answers_a_query_that_no_other_client_answers() {
+        let mut state = hidden();
+        let (_, unanswered) = state.read(b"\x1b[3;7H\x1b]11;?\x07", false);
+        assert_eq!(unanswered, b"");
+        let taken = state.take(1, Instant::now());
+        assert_eq!(taken.len(), 2, "{taken:?}");
+        assert!(!screen_of(&taken[0]).contains("line 001"));
+        assert_eq!(taken[1], output(b"\x1b]11;?\x07"));
+    }
+
+    /// Each title that the program sets goes to a hidden terminal, as the
+    /// title sequence alone, so that its tab shows the title. It is passive
+    /// output only for a client that takes passive output.
+    #[test]
+    fn a_hidden_terminal_gets_each_title_of_the_program() {
+        let mut state = hidden();
+        read(
+            &mut state,
+            b"\x1b]0;\xe2\x9c\xb3 working\x07output",
+            OUTPUT_PART,
+        );
+        read(&mut state, b"more output", OUTPUT_PART);
+        read(&mut state, b"\x1b]2;first\x07\x1b]2;done\x07", OUTPUT_PART);
+        assert_eq!(
+            state.take(1, Instant::now()),
+            [
+                Delivery::Output {
+                    bytes: "\x1b]2;\u{2733} working\x07".into(),
+                    passive: false,
+                },
+                Delivery::Output {
+                    bytes: b"\x1b]2;done\x07".to_vec(),
+                    passive: false,
+                },
+            ]
+        );
     }
 
     /// A size change while a client is behind comes with its next snapshot,

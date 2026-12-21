@@ -5,7 +5,7 @@ import { WebglAddon } from '@xterm/addon-webgl'
 import { Terminal, type ITheme } from '@xterm/xterm'
 import '@xterm/xterm/css/xterm.css'
 import { useEffect, useId, useRef, useState } from 'react'
-import type { TerminalSession } from '@/shared/api'
+import type { TerminalSession, TerminalSink } from '@/shared/api'
 import { readColorToken, readPixelToken, readToken } from '@/shared/lib'
 import { Button } from './button'
 import { bridgeHangulComposition } from './hangul-composition'
@@ -284,7 +284,7 @@ export function TerminalSurface({
     // Take the output from the start. Until the terminal opens, its buffer
     // keeps the output, within the scrollback limit.
     let opened = false
-    const unsubscribe = session.subscribe({
+    const sink: TerminalSink = {
       // An alert in the PTY stream can split an escape sequence.
       inputError: setProblem,
       screen(columns, rows, bytes, done) {
@@ -316,16 +316,22 @@ export function TerminalSurface({
         output(`\r\n\x1b[2m[The shell ended with ${how}.]\x1b[22m\r\n`)
         shellEnd.current?.()
       },
-    })
+    }
+    const unsubscribe = session.subscribe(sink)
 
     // Open only with the real font and a visible host: the font sets the
     // width of the cells, and a hidden host has no size to fit.
     let fontReady = false
     let webglEnabled = webgl
     let renderer: WebglAddon | undefined
-    function restoreDomRenderer() {
+    // Only a terminal that shows holds a WebGL context: a page has at most
+    // 16, and Chromium takes the oldest from a terminal that shows.
+    function releaseRenderer() {
       renderer?.dispose()
       renderer = undefined
+    }
+    function restoreDomRenderer() {
+      releaseRenderer()
       if (
         !disposed &&
         element?.isConnected &&
@@ -333,6 +339,18 @@ export function TerminalSurface({
         element.clientHeight
       )
         fitHost()
+    }
+    function loadRenderer() {
+      if (!webglEnabled || renderer) return
+      // WebGL draws block and box characters to the cell edges. Disposing
+      // the add-on restores xterm's DOM renderer on the same live buffer.
+      try {
+        renderer = new WebglAddon()
+        renderer.onContextLoss(restoreDomRenderer)
+        terminal.loadAddon(renderer)
+      } catch {
+        restoreDomRenderer()
+      }
     }
 
     function tabWhilePaused(event: KeyboardEvent) {
@@ -348,27 +366,33 @@ export function TerminalSurface({
       terminal.open(element)
       // A paused terminal must let Tab reach the resume button.
       element.addEventListener('keydown', tabWhilePaused, true)
-      if (webglEnabled) {
-        // WebGL draws block and box characters to the cell edges. Disposing
-        // the add-on restores xterm's DOM renderer on the same live buffer.
-        try {
-          renderer = new WebglAddon()
-          renderer.onContextLoss(restoreDomRenderer)
-          terminal.loadAddon(renderer)
-        } catch {
-          restoreDomRenderer()
-        }
-      }
+      loadRenderer()
       terminal.textarea?.setAttribute('data-tab-focus', '')
       terminal.textarea?.setAttribute('aria-describedby', hint)
       const commit = bridgeHangulComposition(terminal, bindings.signal)
       write = bindInput?.(terminal, bindings.signal, send, commit) ?? send
       fitHost()
     }
+    // A terminal that does not show, such as in a hidden tab, takes no
+    // output and holds no renderer. When it shows, the session sends its
+    // screen, and the terminal takes a renderer again.
+    let hidden = false
+    function hide() {
+      releaseRenderer()
+      if (hidden) return
+      hidden = true
+      session.setShown?.(sink, false)
+    }
+    function show() {
+      if (!hidden) return
+      hidden = false
+      session.setShown?.(sink, true)
+      if (opened) loadRenderer()
+    }
     // A hidden tab has no size; a fit would squeeze the grid to 2 columns.
     const resize = new ResizeObserver(([entry]) => {
       const { width, height } = entry.contentRect
-      if (!width || !height) return
+      if (!width || !height) return hide()
       // In a scaled webview Chromium can report a physical canvas smaller
       // than xterm's drawing buffer, clipping whole rows of text.
       const pixels = entry.devicePixelContentBoxSize?.[0]
@@ -380,10 +404,14 @@ export function TerminalSurface({
         webglEnabled = false
         if (renderer) return restoreDomRenderer()
       }
-      if (opened) fitHost()
-      else openWhenReady()
+      show()
+      if (!opened) return openWhenReady()
+      fitHost()
     })
     resize.observe(element)
+    // The observer reports no size for a host that does not show at the start.
+    if (!element.isConnected || !element.clientWidth || !element.clientHeight)
+      hide()
     // A terminal that the user selects must have its input before the next
     // key (docs/architecture/terminals.md). So open in the task that shows the
     // host, not at the next frame, when the resize observer reports it.

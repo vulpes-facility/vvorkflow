@@ -329,6 +329,7 @@ An agent runs its real TUI in it (value 3).
 
 1. The terminal uses xterm.js with its WebGL renderer on macOS and Windows.\
    It uses the DOM renderer on other platforms, when WebGL is unavailable, when the drawing resolution does not match the display or when the context cannot recover.\
+   Only a terminal that shows holds a WebGL context.\
    It reads its theme from the color tokens with `readColorToken`, which converts the OKLCH values to sRGB, and it follows the color scheme.\
    It opens after its font loads, so that the cells have the right width.\
    The xterm.js image add-on draws SIXEL and iTerm2 inline images in the same terminal.

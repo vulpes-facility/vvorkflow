@@ -29,6 +29,7 @@ import {
   startProfile,
   terminalProfiles,
   terminals,
+  twentyTerminals,
 } from '../../fixtures/terminals'
 import {
   createProject,
@@ -873,6 +874,11 @@ export const Terminal: Story = {
 export const TerminalSizes: Story = {
   render: TerminalScreenReader.render,
   args: { repositories, expandedPaths, terminals: [lateSizeTerminal] },
+}
+
+/** Twenty terminal tabs, more than the WebGL contexts of a page. */
+export const TerminalTabs: Story = {
+  args: { repositories, expandedPaths, terminals: twentyTerminals },
 }
 
 /** The same terminal tabs in the light theme. */

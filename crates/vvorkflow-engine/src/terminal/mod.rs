@@ -90,6 +90,12 @@ impl Terminal {
         self.emulator.title.as_deref()
     }
 
+    /// The count of the titles that the program set, so that a reader can
+    /// tell that the title changed.
+    pub fn titles(&self) -> u64 {
+        self.emulator.titles
+    }
+
     /// Changes the size, which [`COLUMNS`] and [`ROWS`] limit, as xterm.js
     /// changes it: the long lines of the normal buffer wrap again at the new
     /// width.
