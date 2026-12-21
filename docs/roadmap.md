@@ -236,7 +236,7 @@ The [terminal session](architecture/terminals.md#terminal-sessions) determines h
 - The workspace MUST restore language overrides and the page, scroll position and zoom of an open viewer where applicable.
 
 In a Markdown tab, Ctrl+Shift+V opens the preview and returns to the source from the preview.\
-The file tab menu also has **Preview to the side**.\
+The file tab menu also has **Open Markdown preview to the side**.\
 In **Settings**, select **Hotkeys** and search for a command or key combination.\
 Focus the hotkey field in the command's row and press the keys.\
 The app keeps the overrides in `settings.json`.\

@@ -1,27 +1,26 @@
 import type { Platform } from '@/shared/lib'
 
-/**
- * The one table of the keys of the commands of the workbench and the editor
- * (docs/architecture/workbench.md, "Commands and input"). Each command has
- * at most one key, and no two commands have the same key on a platform. A
- * command with a `name` takes another key from the user in Settings; the
- * others keep their key.
- *
- * `mod` is Command on macOS and Ctrl elsewhere; `ctrl` is Control on macOS,
- * and the same as `mod` elsewhere.
- */
-export const bindings: Record<string, { name?: string; key?: string }> = {
+/** A command of the workbench or of the editor. */
+interface CommandSpec {
+  /** The name, as the menus, the palette, the buttons and Hotkeys show it. */
+  readonly name?: string
+  /** The key, such as `mod+shift+t`. */
+  readonly key?: string
+}
+
+/** The commands that take another key from the user in Settings > Hotkeys. */
+export const assignable = {
   'markdown-preview': { name: 'Toggle Markdown preview', key: 'ctrl+shift+v' },
   'go-to-line': { name: 'Go to line', key: 'ctrl+g' },
   'go-back': { name: 'Go back', key: 'ctrl+alt+b' },
   'line-history': { name: 'Show the line history', key: 'mod+shift+b' },
   'language-mode': { name: 'Change language mode' },
-  'markdown-split': { name: 'Preview to the side' },
+  'markdown-split': { name: 'Open Markdown preview to the side' },
   'new-window': { name: 'New window', key: 'mod+shift+n' },
-  'new-project': { name: 'New project', key: 'mod+n' },
-  'open-folder': { name: 'Open folder', key: 'mod+o' },
-  'open-workspace': { name: 'Open workspace' },
-  'add-project': { name: 'Add project to workspace' },
+  'new-project': { name: 'New project…', key: 'mod+n' },
+  'open-folder': { name: 'Open folder…', key: 'mod+o' },
+  'open-workspace': { name: 'Open workspace…' },
+  'add-project': { name: 'Add project to workspace…' },
   'new-terminal': { name: 'New terminal', key: 'mod+shift+t' },
   'new-browser-tab': { name: 'New browser tab' },
   engines: { name: 'Engine settings' },
@@ -31,16 +30,51 @@ export const bindings: Record<string, { name?: string; key?: string }> = {
   'show-mail': { name: 'Show Pager' },
   'quick-open': { name: 'Quick Open', key: 'mod+p' },
   'command-palette': { name: 'Command palette', key: 'mod+shift+p' },
-  // The keys that the user does not change.
-  'show-explorer': { key: 'mod+shift+e' },
-  'show-search': { key: 'mod+shift+f' },
-  'toggle-side-bar': { key: 'mod+b' },
-  save: { key: 'mod+s' },
-  'close-tab': { key: 'mod+w' },
-  'close-window': { key: 'mod+shift+w' },
-  find: { key: 'mod+f' },
+} as const satisfies Record<string, CommandSpec & { name: string }>
+
+/** The commands that keep their key, and those with no key. */
+const fixed = {
+  'show-explorer': { name: 'Show Explorer', key: 'mod+shift+e' },
+  'show-search': { name: 'Show Search', key: 'mod+shift+f' },
+  'toggle-side-bar': { name: 'Toggle side bar', key: 'mod+b' },
+  save: { name: 'Save', key: 'mod+s' },
+  'close-tab': { name: 'Close tab', key: 'mod+w' },
+  'close-window': { name: 'Close window', key: 'mod+shift+w' },
+  find: { name: 'Find', key: 'mod+f' },
+  'open-external-terminal': { name: 'Open in external terminal' },
+  'check-for-updates': { name: 'Check for updates' },
+  exit: { name: 'Exit' },
+  // A command of the editor only, which the palette does not list.
   'expand-unchanged': { key: 'mod+alt+u' },
+} as const satisfies Record<string, CommandSpec>
+
+/**
+ * The one table of the commands of the workbench and the editor
+ * (docs/architecture/workbench.md, "Commands and input"): the name and the
+ * key of each. The menus, the palette, the buttons and Hotkeys read the
+ * names from it, and no other table keeps a copy. Each command has at most
+ * one key, and no two commands have the same key on a platform.
+ *
+ * `mod` is Command on macOS and Ctrl elsewhere; `ctrl` is Control on macOS,
+ * and the same as `mod` elsewhere.
+ */
+export const bindings: Readonly<Record<string, CommandSpec>> = {
+  ...assignable,
+  ...fixed,
 }
+
+type Named<T> = {
+  [K in keyof T]: T[K] extends { name: string } ? K : never
+}[keyof T]
+/** A command of the table with a name. */
+export type CommandId = Named<typeof assignable> | Named<typeof fixed>
+
+const named: Readonly<Record<CommandId, { name: string }>> = {
+  ...assignable,
+  ...fixed,
+}
+/** The name of a command, from the one table of the commands. */
+export const commandName = (id: CommandId) => named[id].name
 
 /**
  * The keys of the text fields, the editor, and the system, which no command
