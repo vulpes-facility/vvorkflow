@@ -67,17 +67,18 @@ export function Terminals({
     if (disabled || !root) return
     setError(undefined)
     lock(true)
-    try {
-      const profile = await terminalProfileFromSettings(
-        project.data?.settings.terminalProfile,
-        workspace.settings.terminalProfile,
+    const folder = root
+    await Promise.resolve()
+      .then(() =>
+        terminalProfileFromSettings(
+          project.data?.settings.terminalProfile,
+          workspace.settings.terminalProfile,
+        ),
       )
-      open(await createSession(80, 24, root, profile, workspace.key))
-    } catch (e) {
-      setError(e)
-    } finally {
-      lock(false)
-    }
+      .then((profile) => createSession(80, 24, folder, profile, workspace.key))
+      .then(open)
+      .catch((e: unknown) => setError(e))
+      .finally(() => lock(false))
   }
   return (
     <>
