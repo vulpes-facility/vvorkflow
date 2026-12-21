@@ -266,13 +266,18 @@ pub fn picked(engines: &Engines, settings: &Path) -> Picked {
     (engine, current)
 }
 
-/// Gives the engine of the first window from `pick` to `open`.
+/// Picks the engine of the first window with `pick` on a thread of its own,
+/// and gives it to `open` there. The credential store can be slow or wait
+/// for the user, and the thread that starts the app runs its windows, so it
+/// MUST go on.
 pub fn first(
     pick: impl FnOnce() -> Picked + Send + 'static,
     open: impl FnOnce(Picked) + Send + 'static,
 ) -> std::io::Result<()> {
-    open(pick());
-    Ok(())
+    std::thread::Builder::new()
+        .name("first window".into())
+        .spawn(move || open(pick()))
+        .map(drop)
 }
 
 /// Opens the first window of the app with the engine that the app picked.
