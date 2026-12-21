@@ -147,7 +147,8 @@ An existing shell keeps its host until the session ends.
 4. The screen bytes have at most 32 MiB.\
    When they would be larger, the engine leaves out the oldest lines of the scrollback.\
    That is always sufficient: a cell keeps at most 32 bytes of text, so the two screens of the largest size, with each style on each cell, and the other state without the scrollback, are less than 32 MiB.\
-   A test makes the screen bytes of that largest state.
+   A test makes the screen bytes of that largest state.\
+   An overload snapshot (Attach, output, and input, rule 4) is the screen bytes with no line of the scrollback.
 5. Known limits of the state:\
    a cell keeps the combining characters only up to its 32 bytes;\
    an empty cell keeps only its background color;\
@@ -164,7 +165,7 @@ An existing shell keeps its host until the session ends.
 6. For each block of output, the engine selects one attached client to answer the queries of the program.\
    The client uses its terminal for the answers, for example the cursor position, device attributes and colors.\
    The engine selects the first queue that can receive the block, with priority for a client that cannot read passive output.\
-   A client that watches only for the end, waits for a screen or would exceed the queue limit cannot answer.\
+   A client that watches only for the end, waits for a screen, is behind (Attach, output, and input, rule 4) or would exceed the queue limit cannot answer.\
    After a detach, the next block uses the remaining queues.\
    The block that completes a split query sets which client answers it.\
    If no queue can receive the block, the engine answers only the cursor position and device attributes.\
@@ -192,6 +193,7 @@ An existing shell keeps its host until the session ends.
    Kind 0 is output: the other bytes are the next bytes of the program.\
    Kind 1 is a screen: bytes 17 and 18 are the columns, bytes 19 and 20 are the rows, each as a big-endian number, and the other bytes are the screen bytes.\
    The client sets its terminal to that size, resets it, and then writes the screen bytes.\
+   The screen bytes set the modes of the program again, but the terminal sends no focus report for the focus mode (1004) that they set, because the focus did not change.\
    Kind 2 has the same bytes as kind 0 after the first byte.\
    The engine MUST send kind 2 only to a client that set `passiveOutput` to true.\
    All views draw the output, but only the first view of the client that receives kind 0 answers queries.\
@@ -201,7 +203,12 @@ An existing shell keeps its host until the session ends.
    It reads each read into the state in parts of at most 64 bytes, each in one hold of the lock of the session, and each other thread that waits for the lock gets it before the next part.\
    So the writer of a connection and the requests of the session wait for at most one part: about 20 ms on a current desktop computer for the output that makes the most work for its size, such as RIS, ED, or REP.\
    The parts of one read go to a client as one output frame, unless the writer of the connection takes the frame before the last part.\
-   When a queue is full, the engine discards it, and asks for a screen for that client, as an attach does; the frames that the writer of the connection already took stay in their order.\
+   When a queue is full, the client falls behind: the engine discards the queue, and the frames that the writer of the connection already took stay in their order.\
+   While a client is behind, the output and the size changes change only the state, and the client gets overload snapshots: screen frames of the visible rows, with no line of the scrollback.\
+   The engine makes a snapshot when output or a size change came after the last one, at most one in each 50 ms ([Limits](limits.md#memory-limits), `SNAPSHOT_TIME`), and the writer of the connection wakes at the time of the next one.\
+   A snapshot wakes the writer again, so that it takes again after it sent the snapshot.\
+   When that take finds no output after the snapshot, the client took the last snapshot, and the overload ends with the full screen, with the scrollback; the end of the session also ends the overload with the full screen.\
+   So a terminal in a flood skips frames, as a standard terminal does, and its end state is the same as after a full screen.\
    A screen frame does not count for the limit.
 5. `session.write` sends input to the program.\
    Each view MUST send the input of the user, even if the bytes are the same as an answer.\
