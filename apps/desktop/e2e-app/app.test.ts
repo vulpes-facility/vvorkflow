@@ -381,20 +381,23 @@ process.stdin.on('data', (data) => {
         'powershell -NoProfile -ExecutionPolicy Bypass -File records.ps1',
         'records-ready',
       )
-      await session.keys([Key.enter])
-      await session.keys([Key.shift, Key.enter])
-      await session.keys([Key.control, Key.enter])
+      await session.keys([Key.return])
+      await session.keys([Key.shift, Key.return])
+      await session.keys([Key.control, Key.return])
       await session.keys(['q'])
       await shows('key Enter 13 0')
       await shows('key Enter 13 Shift')
       await shows('key Enter 10 Control')
       await typeInTerminal(session, 'node kitty.js')
       await shows('kitty-ready')
+      await session.keys([Key.shift, Key.return])
+      await session.keys([Key.return])
+      // The Enter of the keypad is KP_ENTER of the Kitty keys.
       await session.keys([Key.shift, Key.enter])
-      await session.keys([Key.enter])
       await session.keys(['q'])
       await shows('read "\\u001b[13;2u"')
       await shows('read "\\r"')
+      await shows('read "\\u001b[57414;2u"')
     } catch (thrown) {
       throw new Error(`${String(thrown)}: ${await screen(session)}`)
     } finally {

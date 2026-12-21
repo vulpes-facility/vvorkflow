@@ -9,6 +9,9 @@ const ELEMENT = 'element-6066-11e4-a52e-4f735466cecf'
 
 /** Keys of WebDriver, for `Session.keys` and `Element.type`. */
 export const Key = {
+  /** The Enter key of the main block (`Return` of WebDriver). */
+  return: '\uE006',
+  /** The Enter key of the keypad (`Enter` of WebDriver, code `NumpadEnter`). */
   enter: '',
   control: '',
   shift: '',
