@@ -41,8 +41,8 @@ impl Permissions {
                 Permission::Admin
             }
             CreateSession(_) | ListSessions(_) | ListProfiles(_) | ListAgents(_)
-            | ReadAgentUsage(_) | AttachSession(_) | DetachSession(_) | WriteSession(_)
-            | ResizeSession(_) | KillSession(_) => Permission::Terminal,
+            | ReadAgentUsage(_) | AttachSession(_) | DetachSession(_) | HideSession(_)
+            | WriteSession(_) | ResizeSession(_) | KillSession(_) => Permission::Terminal,
             CreateProject(_)
             | GitUpdate(_)
             | WriteFile(_)

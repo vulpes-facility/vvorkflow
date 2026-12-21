@@ -85,6 +85,11 @@ The position is only the fallback.
 
 `apps/desktop/tests/keyboard-layouts.test.ts` checks the rule with one layout for each class: Korean (not Latin, with an IME), English (US), English (US, international) with dead keys, German (AltGr text), French AZERTY (moved Latin letters) and Russian (not Latin, with no Latin letters).
 
+A key goes to the window, that is, to its shortcuts, to `F6` and to the keys of the menu bar, only when no control and no IME has it, no modal dialog is open, and the focus is not in a key recorder, a menu or an inert part.\
+An open menu keeps its keys, and on Windows and Linux, `F10` and `Alt` close it (see "Menus").\
+A terminal keeps each key that `terminalKeyTarget` does not give to the workbench.\
+`keyOwner` in `apps/desktop/src/pages/workbench/model/command-input.ts` has this rule.
+
 ## Command palette
 
 1. `mod+Shift+P` and `F1` open the command palette: a dialog with a combobox and the list of the commands of the window, each with its shortcut.
@@ -94,7 +99,9 @@ The position is only the fallback.
    The arrow keys move in the list, Enter runs the command, and Escape closes the palette and gives the focus back.
 4. The palette follows the combobox pattern of the WAI-ARIA Authoring Practices, with `aria-activedescendant`, and the focus stays in the combobox.
 5. The workbench SHOULD use this palette for lists of choices.\
-   The language mode, file associations, terminal profiles, external terminal apps, Git worktrees and search scopes use it.
+   The language mode, file associations, terminal profiles, external terminal apps, Git worktrees and search scopes use it.\
+   In a list of choices, the choices whose name or alias is the text come first, and then the choices whose names contain each word of the text.\
+   The letter case does not count.
 6. The language indicator in the status bar and **Change language mode** open the same list for the active editor.\
    The user can search for a language by name, alias or extension.\
    **Automatic** shows the language from file associations or the filename.\
@@ -121,6 +128,11 @@ The position is only the fallback.
    The shortcut of an item is its key equivalent, so the menu takes the key, and the app core sends the web UI the id of the command; Save, Close tab, and Find then act on the active tab, as their keys did.\
    The edit items are the items of the system, which act on the element of the focus in the webview.
 5. On Windows and Linux, the menu bar follows the menubar pattern of the WAI-ARIA Authoring Practices: `F10`, or `Alt` pressed and released alone, gives it the focus, the arrow keys move in it, and Escape gives the focus back.\
+   In an open menu, `F10` and `Alt` close the menu and give the focus back to the element where the menu opened, as in the menus of Windows and GTK.\
+   They do not give the focus to the menu bar.\
+   In the menu bar with no open menu, `F10` and `Alt` leave the menu bar and give the focus back to the element that had it before.\
+   On macOS, they do nothing in a menu, and `F6` does nothing in an open menu on each system.\
+   A terminal and a modal dialog keep `F10` and `Alt`, by the rule of the window keys in "Keyboard".\
    The shortcuts stay with the web UI, and the menus show them.\
    The edit items act on the element of the focus: Paste reads the clipboard through the Clipboard API, which the app core allows only for the webview `main`.
 
@@ -376,6 +388,9 @@ The browser panel is a child webview of Tauri 2 multiwebview, with the `unstable
 4. The page gets no permission of the app: each capability names only the webview `main` of the web UI, and not the window, whose capabilities each webview in it would get.\
    The scheme `vvfile` answers only the webview `main`, so a page cannot read a file of a worktree.
 5. The app core tells the web UI each new address of a page, and the address bar shows it.\
+   As in Chrome and Firefox, the address bar keeps what the user types: an address of the page that comes during an edit waits for the end of the edit.\
+   Escape, a focus that leaves the field, and an address that opens end the edit, and the address bar then shows the address of the page.\
+   A refused address stays with its error until Escape or a change, so that its warning mark can tell why.\
    The close of a tab closes its page.
 6. A tab that comes back with its workspace opens its page when the tab first shows, as a browser restores its tabs.\
    Thus a tab that does not show loads no page.\

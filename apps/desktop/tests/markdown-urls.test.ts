@@ -6,6 +6,10 @@ import {
   localImagePaths,
   pathInWorktree,
 } from '../src/pages/workbench/model/markdown-urls.ts'
+import { parseMarkdown } from '../src/pages/workbench/model/markdown-document.ts'
+
+/** The images of a Markdown text, from the parse of the preview. */
+const imagesOf = (text: string) => parseMarkdown(text, 'md-').images
 
 /** Forms that a browser reads in two ways: a link and an image block both. */
 const twoReadings = [
@@ -175,11 +179,13 @@ describe('countRemoteImages', () => {
       '![d](data:image/png;base64,AAAA)',
       '[ref]: //cdn.example.com/b.png',
     ].join('\n\n')
-    expect(countRemoteImages(text)).toBe(2)
+    expect(countRemoteImages(imagesOf(text))).toBe(2)
   })
 
   it('does not count raw HTML, which the preview removes', () => {
-    expect(countRemoteImages('<img src="https://example.com/a.png">')).toBe(0)
+    expect(
+      countRemoteImages(imagesOf('<img src="https://example.com/a.png">')),
+    ).toBe(0)
   })
 })
 
@@ -187,7 +193,10 @@ describe('localImagePaths', () => {
   it('gives the local images as the document wrote them, and no remote one', () => {
     const text =
       '![a](img/a.png) ![b](https://example.com/b.png)\n\n![c][ref]\n\n[ref]: ../c%20d.png'
-    expect(localImagePaths(text)).toEqual(['img/a.png', '../c%20d.png'])
+    expect(localImagePaths(imagesOf(text))).toEqual([
+      'img/a.png',
+      '../c%20d.png',
+    ])
   })
 })
 
