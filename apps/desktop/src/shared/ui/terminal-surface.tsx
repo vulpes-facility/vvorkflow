@@ -192,9 +192,25 @@ export function TerminalSurface({
     const user = core?.onUserInput?.(() => {
       userInput = true
     })
+    // A screen restore sets the modes of the program again. When it sets the
+    // focus mode (1004), xterm.js reports the focus at once, though the focus
+    // did not change: drop that one report (docs/architecture/terminals.md).
+    let restoring = false
+    let restoredFocusMode = false
+    const focusMode = terminal.parser.registerCsiHandler(
+      { prefix: '?', final: 'h' },
+      (params) => {
+        if (restoring && params.includes(1004)) restoredFocusMode = true
+        return false
+      },
+    )
     const input = terminal.onData((data) => {
       const typed = userInput
       userInput = false
+      if (restoredFocusMode && (data === '\x1b[I' || data === '\x1b[O')) {
+        restoredFocusMode = false
+        return
+      }
       // Focus reports and Win32 modifier-only keys lack the user flag.
       if (
         passive &&
@@ -273,7 +289,12 @@ export function TerminalSurface({
       inputError: setProblem,
       screen(columns, rows, bytes, done) {
         takeSize(columns, rows, true)
+        output('', () => {
+          restoring = true
+        })
         output(bytes, () => {
+          restoring = false
+          restoredFocusMode = false
           done()
           // The session takes the size of this terminal.
           asked = undefined
@@ -388,6 +409,7 @@ export function TerminalSurface({
       resize.disconnect()
       attached.disconnect()
       user?.dispose()
+      focusMode.dispose()
       input.dispose()
       binary.dispose()
       title.dispose()
