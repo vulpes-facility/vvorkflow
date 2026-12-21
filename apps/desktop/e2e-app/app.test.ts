@@ -15,6 +15,7 @@ import {
   readdirSync,
   readFileSync,
   realpathSync,
+  rmSync,
   writeFileSync,
 } from 'node:fs'
 import { createServer as createWebServer } from 'node:http'
@@ -42,6 +43,19 @@ const runtime = join(base, 'run')
 let tauriDriver: ChildProcess | undefined
 
 /**
+ * The folder of the fake helper programs of the window test of the Agents
+ * view (helper-shapes.ps1), first on PATH of the apps and their engines, only
+ * on a runner of CI that observes the windows.
+ */
+const shapes =
+  base && process.platform === 'win32' && process.env.VVORKFLOW_OBSERVE_WINDOWS
+    ? join(base, 'shapes')
+    : ''
+/** The name of PATH in the environment of this process. */
+const pathKey =
+  Object.keys(process.env).find((key) => key.toUpperCase() === 'PATH') ?? 'PATH'
+
+/**
  * The environment of the apps and their engines: the folders of the tests.
  * On Linux, the apps get it from the driver; on Windows, from the test.
  */
@@ -51,6 +65,7 @@ const environment = () => ({
   XDG_RUNTIME_DIR: runtime,
   XDG_CONFIG_HOME: join(base, 'config'),
   XDG_DATA_HOME: join(base, 'data'),
+  ...(shapes && { [pathKey]: `${shapes};${process.env[pathKey]}` }),
 })
 
 /** A new project in the projects root, with a file. */
@@ -88,6 +103,23 @@ before(async () => {
   if (!app) return
   mkdirSync(root, { recursive: true })
   mkdirSync(runtime, { recursive: true, mode: 0o700 })
+  if (shapes) {
+    mkdirSync(shapes)
+    const built = spawnSync(
+      'powershell.exe',
+      [
+        '-NoLogo',
+        '-NoProfile',
+        '-NonInteractive',
+        '-File',
+        join(dirname(fileURLToPath(import.meta.url)), 'helper-shapes.ps1'),
+        '-Folder',
+        shapes,
+      ],
+      { encoding: 'utf8' },
+    )
+    assert.equal(built.status, 0, built.stderr)
+  }
   // The apps and their engines get these folders from the driver.
   // The driver, WebKitWebDriver, and the apps are one process group, which
   // the end of the tests stops: a process that stays would hold the output
@@ -370,6 +402,8 @@ test(
     // The window of the check closes after its program.
     await new Promise((resolve) => setTimeout(resolve, 3_000))
     await observer.mark('agents')
+    // The fake agy runs its shapes while the Agents view reads the usage.
+    writeFileSync(join(shapes, 'active'), '')
     const session = await Session.start(
       driver,
       app!,
@@ -387,21 +421,47 @@ test(
       await new Promise((resolve) => setTimeout(resolve, 15_000))
     } finally {
       await session.close()
+      rmSync(join(shapes, 'active'), { force: true })
     }
+    // A trial: the program with windows on a desktop of its own, which no
+    // one sees.
+    await observer.mark('desktop')
+    const trial = spawnSync(
+      'pwsh',
+      [
+        '-NoProfile',
+        '-File',
+        join(dirname(fileURLToPath(import.meta.url)), 'hidden-desktop.ps1'),
+        '-Program',
+        join(shapes, 'gui.exe'),
+      ],
+      { encoding: 'utf8' },
+    )
+    t.diagnostic(
+      `the trial on a desktop of its own: ${trial.stdout.trim()} ${trial.stderr.trim()}`,
+    )
+    await new Promise((resolve) => setTimeout(resolve, 3_000))
     await observer.mark('end')
     const seen = await observer.stop()
     const { processes, chain, describe } = processTree(seen)
     const at = (name: string) =>
       seen.find((e) => e.kind === 'mark' && e.name === name)?.t ?? NaN
-    const [checkAt, agentsAt, endAt] = ['check', 'agents', 'end'].map(at)
+    const [checkAt, agentsAt, desktopAt, endAt] = [
+      'check',
+      'agents',
+      'desktop',
+      'end',
+    ].map(at)
     const period = (time: number) =>
       time < checkAt
         ? 'before'
         : time < agentsAt
           ? 'check'
-          : time < endAt
+          : time < desktopAt
             ? 'agents'
-            : 'after'
+            : time < endAt
+              ? 'desktop'
+              : 'after'
     const setting = seen.find((e) => e.kind === 'setting')?.name
     t.diagnostic(`the default terminal of this user: ${setting}`)
     // Each new console: the process that conhost started for, its parent.
