@@ -51,7 +51,11 @@ export function Terminals({
       ),
     gcTime: 0,
   })
-  const [root, setRoot] = useState(selected?.worktree ?? trees[0]?.worktree)
+  // The chosen folder, while the workspace still has it; else the first one.
+  const [chosen, setRoot] = useState(selected?.worktree)
+  const root = trees.some((tree) => tree.worktree === chosen)
+    ? chosen
+    : trees[0]?.worktree
   const [error, setError] = useState<unknown>()
   const project = useQuery({
     queryKey: ['pc', 'files', root, 'settings'],

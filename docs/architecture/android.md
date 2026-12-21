@@ -59,6 +59,7 @@ An explicit `VVORKFLOW_ROOT` still selects the projects root, including its work
 
 - Show the sessions of the current workspace only.\
   Start new sessions in the selected worktree on the PC.\
+  When the workspace no longer has the selected worktree, a new session starts in its first worktree.\
   Prefer an available shell from the project, then from the workspace, then the default PC shell.\
   Neither settings file can start an agent launcher or a plugin installer.\
   A PC session that ends MUST disappear from the list without polling.\
