@@ -685,7 +685,7 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
     [windowControls, guard],
   )
   useTabMenuKeys()
-  useRegionShortcuts(root, getEditor)
+  useRegionShortcuts(root, getEditor, platform)
   // The tabs of the current workspace: they come back from its state when
   // it becomes current, and each change of them goes to the engine, at most
   // once a second (docs/architecture.md, "Workspaces", "Tabs").

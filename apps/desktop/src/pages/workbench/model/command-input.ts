@@ -1,3 +1,6 @@
+import type { Platform } from '@/shared/lib'
+import { terminalKeyTarget } from './terminal-keys'
+
 /** Ignore input already handled by a control, or still owned by the IME. */
 export function commandKey(event: KeyboardEvent, allowRepeat = false) {
   return (
@@ -33,6 +36,27 @@ const modal =
 /** Whether a modal dialog is open. */
 export function hasModal() {
   return !!document.querySelector(modal)
+}
+
+/**
+ * Whether a key goes to the window: to its shortcuts, to `F6`, and to `F10`
+ * and `Alt` of the menu bar (docs/architecture/workbench.md, "Keyboard").
+ * A key that a control or the IME has, a key under a modal dialog, and a key
+ * in a key recorder, a menu or an inert part stay there. A terminal keeps
+ * each key that `terminalKeyTarget` does not give to the workbench.
+ */
+export function windowKey(
+  event: KeyboardEvent,
+  platform: Platform,
+  allowRepeat = false,
+) {
+  if (!commandKey(event, allowRepeat) || hasModal()) return false
+  const target = event.target instanceof Element ? event.target : null
+  if (target?.closest('[data-record-key], [role=menu], [inert]')) return false
+  return (
+    !target?.closest('.xterm') ||
+    terminalKeyTarget(event, platform) === 'workbench'
+  )
 }
 
 /**

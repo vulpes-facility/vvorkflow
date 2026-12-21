@@ -10,7 +10,7 @@ import {
   MenubarSeparator,
   MenubarTrigger,
 } from '@/shared/ui'
-import { commandKey, hasModal } from '../../model/command-input'
+import { windowKey } from '../../model/command-input'
 import { runEditAction } from '../edit-action'
 
 interface MenuBarProps {
@@ -23,7 +23,7 @@ interface MenuBarProps {
  * The menu bar of the title bar on Windows and Linux. `F10`, or `Alt`
  * pressed and released alone, gives it the focus, and Escape gives the focus
  * back to the element that had it before, where the edit items act. A
- * terminal keeps `F10` for its program.
+ * terminal, a menu and a dialog keep these keys, by the rule of `windowKey`.
  */
 export function MenuBar({ menus, platform, onCommand }: MenuBarProps) {
   const root = useRef<HTMLDivElement>(null)
@@ -56,9 +56,7 @@ export function MenuBar({ menus, platform, onCommand }: MenuBarProps) {
       !event.ctrlKey &&
       !event.shiftKey &&
       !event.metaKey &&
-      commandKey(event) &&
-      !hasModal() &&
-      !(event.target instanceof Element && event.target.closest('.xterm'))
+      windowKey(event, platform)
     let altAlone = false
     const down = (event: KeyboardEvent) => {
       altAlone = event.key === 'Alt' && plain(event)
@@ -80,7 +78,7 @@ export function MenuBar({ menus, platform, onCommand }: MenuBarProps) {
       window.removeEventListener('keydown', down)
       window.removeEventListener('keyup', up)
     }
-  }, [])
+  }, [platform])
 
   return (
     <Menubar
