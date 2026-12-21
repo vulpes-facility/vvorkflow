@@ -167,22 +167,31 @@ async function windows(first) {
   const resumed = Promise.withResolvers()
   const ended = Promise.withResolvers()
   const output = new Promise((resolve, reject) => {
+    const read = (bytes) => {
+      void invoke('ack', { bytes: bytes.byteLength })
+      if (
+        bytes[0] === 123 &&
+        JSON.parse(new TextDecoder().decode(bytes)).event === 'session.ended'
+      )
+        ended.resolve()
+      if (bytes[0] !== 0) return
+      text += new TextDecoder().decode(bytes.slice(17))
+      if (text.includes(first ? 'second-ok' : 'first-ok'))
+        reject(new Error('Crossed terminal streams'))
+      if (text.includes(label + '-ok')) resolve()
+      if (text.includes('still-here')) resumed.resolve()
+    }
+    // Each channel message is a batch: each message after its length as 4
+    // bytes in big-endian order.
     const callback = window.__TAURI_INTERNALS__.transformCallback(
       ({ message }) => {
         if (!message) return
-        const bytes = new Uint8Array(message)
-        void invoke('ack', { bytes: bytes.byteLength })
-        if (
-          bytes[0] === 123 &&
-          JSON.parse(new TextDecoder().decode(bytes)).event === 'session.ended'
-        )
-          ended.resolve()
-        if (bytes[0] !== 0) return
-        text += new TextDecoder().decode(bytes.slice(17))
-        if (text.includes(first ? 'second-ok' : 'first-ok'))
-          reject(new Error('Crossed terminal streams'))
-        if (text.includes(label + '-ok')) resolve()
-        if (text.includes('still-here')) resumed.resolve()
+        const view = new DataView(message)
+        for (let at = 0; at + 4 <= message.byteLength;) {
+          const length = view.getUint32(at)
+          read(new Uint8Array(message, at + 4, length))
+          at += 4 + length
+        }
       },
     )
     void invoke('stream', { channel: '__CHANNEL__:' + callback })

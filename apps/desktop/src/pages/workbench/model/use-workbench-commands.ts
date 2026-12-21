@@ -8,9 +8,8 @@ import {
 import type { Platform } from '@/shared/lib'
 import type { CommandEntry } from './menus'
 import { dispatchCommand, type Command } from './commands'
-import { commandKey, hasModal } from './command-input'
+import { hasModal, windowKey } from './command-input'
 import { chord, normalize } from './shortcuts'
-import { terminalKeyTarget } from './terminal-keys'
 
 /** All window inputs resolve the id against the last committed command table.
  * Discard delayed requests when their workspace or active panel changes. */
@@ -52,15 +51,9 @@ export function useWorkbenchCommands(
   )
 
   const press = useEffectEvent((event: KeyboardEvent) => {
-    if (!commandKey(event, true) || blocked || hasModal()) return
+    if (blocked || !windowKey(event, platform, true)) return
     const target = event.target instanceof Element ? event.target : null
-    if (target?.closest('[data-record-key], [role=menu], [inert]')) return
     const mac = platform === 'macos'
-    if (
-      target?.closest('.xterm') &&
-      terminalKeyTarget(event, platform) !== 'workbench'
-    )
-      return
     const key = chord(event, platform)
     const palette =
       event.key === 'F1' &&

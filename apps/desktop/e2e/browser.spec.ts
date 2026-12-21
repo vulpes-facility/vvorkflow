@@ -66,6 +66,9 @@ test('a dialog hides the page, another scheme is refused, and the close of the t
   await address.fill('example.com')
   await address.press('Enter')
   await expect.poll(() => calls(page)).toContain('place true')
+  // The page tells its address after a moment, and the address bar takes it;
+  // the next address waits for that.
+  await expect(page.getByRole('tab', { name: 'example.com' })).toBeVisible()
 
   // The palette is a dialog over the page, which a webview would cover.
   await page.locator('body').press('F1')
@@ -83,6 +86,71 @@ test('a dialog hides the page, another scheme is refused, and the close of the t
   const tab = page.getByRole('tab', { name: 'example.com' })
   await tab.click({ button: 'middle' })
   await expect.poll(async () => (await calls(page)).at(-1)).toBe('close')
+})
+
+// A child webview stays over the web UI, so each layer of the window hides
+// the page while it is open (docs/architecture/workbench.md, "Browser panel").
+test('a menu and a tooltip over the editor area hide the page while they are open', async ({
+  page,
+}) => {
+  const address = await newBrowserTab(page)
+  await address.fill('example.com')
+  await address.press('Enter')
+  const last = async () => (await calls(page)).at(-1)
+  await expect.poll(last).toBe('place true')
+
+  // The edit menu of the address field.
+  await address.press('Shift+F10')
+  await expect(page.getByRole('menu')).toBeVisible()
+  await expect.poll(last).toBe('place false')
+  await page.keyboard.press('Escape')
+  await expect(page.getByRole('menu')).toBeHidden()
+  await expect.poll(last).toBe('place true')
+
+  await address.fill('file:///etc/passwd')
+  await address.press('Enter')
+  const mark = page.getByRole('button', { name: 'Address error' })
+  await mark.hover()
+  await expect(page.locator('[data-slot="tooltip-content"]')).toBeVisible()
+  await expect.poll(last).toBe('place false')
+  await page.mouse.move(0, 0)
+  await expect(page.locator('[data-slot="tooltip-content"]')).toHaveCount(0)
+  await expect.poll(last).toBe('place true')
+})
+
+// A layer hides the page only where it covers it: a tooltip at the side of
+// the page leaves it shown, so that the page does not flicker.
+test('a tooltip at the side of the page leaves it shown, and a tooltip over it hides it', async ({
+  page,
+}) => {
+  const address = await newBrowserTab(page)
+  await address.fill('example.com')
+  await address.press('Enter')
+  const last = async () => (await calls(page)).at(-1)
+  await expect.poll(last).toBe('place true')
+  // The tooltip of the Explorer, which had the focus, can still be closing.
+  const tooltip = page.locator('[data-slot="tooltip-content"][data-open]')
+
+  // The tooltip of the activity bar opens over the side bar.
+  await page.getByRole('tab', { name: 'Search' }).hover()
+  await expect(tooltip).toBeVisible()
+  // The tooltip has its place and its size, and the layer watch has run.
+  await page.evaluate(async () => {
+    await Promise.allSettled(
+      document.getAnimations().map((animation) => animation.finished),
+    )
+    await new Promise(requestAnimationFrame)
+    await new Promise(requestAnimationFrame)
+  })
+  expect(await last()).toBe('place true')
+
+  // The tooltip of Reload opens over the top of the page.
+  await page.getByRole('button', { name: 'Reload' }).hover()
+  await expect(tooltip).toContainText('Reload')
+  await expect.poll(last).toBe('place false')
+  await page.mouse.move(0, 0)
+  await expect(page.locator('[data-slot="tooltip-content"]')).toHaveCount(0)
+  await expect.poll(last).toBe('place true')
 })
 
 // Only a page that shows follows the layers of the window: a hidden page
@@ -175,6 +243,53 @@ test('a page takes one request at a time, and its close comes after its open', a
   ])
 })
 
+// The address bar keeps what the user types, as in Chrome and Firefox: an
+// address that the page tells meanwhile does not replace it, and the end of
+// the edit, with Escape or a focus that leaves the field, shows the address
+// of the page again.
+test('a page address that comes during an edit keeps the typed text, and the end of the edit shows the page address', async ({
+  page,
+}) => {
+  await page.addInitScript(() => {
+    window.holdBrowserOpens = true
+  })
+  const address = await newBrowserTab(page)
+  await address.fill('example.com')
+  await address.press('Enter')
+  await expect
+    .poll(() => calls(page))
+    .toContain('open https://example.com/ true')
+
+  // The user types another address while the page opens, and then the page
+  // tells its address.
+  await address.fill('other.example')
+  await page.evaluate(() => window.releaseBrowserOpens?.())
+  await expect(page.getByRole('tab', { name: 'example.com' })).toBeVisible()
+  await expect(address).toHaveValue('other.example')
+
+  await address.press('Escape')
+  await expect(address).toHaveValue('https://example.com/')
+  await expect(address).toBeFocused()
+
+  await address.fill('third.example')
+  await address.press('Tab')
+  await expect(address).not.toBeFocused()
+  await expect(address).toHaveValue('https://example.com/')
+
+  // A refused address stays with its error, so that its warning mark can
+  // tell why, until Escape.
+  await address.fill('file:///etc/passwd')
+  await address.press('Enter')
+  const mark = page.getByRole('button', { name: 'Address error' })
+  await expect(mark).toBeVisible()
+  await address.press('Tab')
+  await expect(address).toHaveValue('file:///etc/passwd')
+  await expect(mark).toBeVisible()
+  await address.press('Escape')
+  await expect(address).toHaveValue('https://example.com/')
+  await expect(mark).toHaveCount(0)
+})
+
 // A native dialog changes only its `open` attribute when it opens or closes,
 // and the page follows that change too.
 test('a native dialog hides the page while it is open', async ({ page }) => {
@@ -185,6 +300,11 @@ test('a native dialog hides the page while it is open', async ({ page }) => {
   await page.evaluate(async () => {
     const dialog = document.createElement('dialog')
     dialog.id = 'native-dialog'
+    // A dialog covers the page with its box: some text, in the middle of
+    // the window, as a modal dialog shows (the reset of the styles takes
+    // away its margin and its padding).
+    dialog.textContent = 'A native dialog'
+    dialog.style.margin = 'auto'
     document.body.append(dialog)
     await new Promise(requestAnimationFrame)
     await new Promise(requestAnimationFrame)

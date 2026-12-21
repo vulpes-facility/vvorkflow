@@ -365,6 +365,13 @@ impl Endpoint {
     }
 }
 
+/// The id of the process at the other end of a client stream: the engine,
+/// or the app of an app endpoint, which [`Endpoint::connect`] checked.
+#[cfg(windows)]
+pub fn server_process(stream: &ClientStream) -> io::Result<u32> {
+    pipe::server_process(stream)
+}
+
 /// The listener of an endpoint.
 pub struct Listener {
     #[cfg(unix)]

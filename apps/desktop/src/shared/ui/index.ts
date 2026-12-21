@@ -1,4 +1,5 @@
 export { Button, buttonVariants } from './button'
+export { Checkbox } from './checkbox'
 export {
   ContextMenu,
   ContextMenuContent,
@@ -6,6 +7,7 @@ export {
   ContextMenuSeparator,
   ContextMenuTrigger,
 } from './context-menu'
+export { closeMenus } from './open-menus'
 export {
   Menubar,
   MenubarContent,

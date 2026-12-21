@@ -380,6 +380,29 @@ export function platformEffects(
 }
 
 /**
+ * The editor keeps its selection each time it gets the focus, from a tab, Go
+ * back, a shortcut or any other source.
+ * A browser puts the caret at the start of an editable element that gets the
+ * focus while the selection of the page is elsewhere. CodeMirror takes that
+ * caret for the selection of the user when it reads it late, as on a busy
+ * page, and it does not see that the selection of the page left the panel
+ * while the panel was hidden, so it cannot always put its own selection back.
+ * So the focus event gives the page the main selection of the state, before
+ * CodeMirror reads the caret.
+ */
+const keepSelectionOnFocus = EditorView.domEventHandlers({
+  focus(_event, view) {
+    if (view.root.activeElement !== view.contentDOM) return
+    const { anchor, head } = view.state.selection.main
+    const from = view.domAtPos(anchor)
+    const to = view.domAtPos(head)
+    view.contentDOM.ownerDocument
+      .getSelection()
+      ?.setBaseAndExtent(from.node, from.offset, to.node, to.offset)
+  },
+})
+
+/**
  * The extensions that both the code editor and the diff editor use.
  * Tab indents; Escape then Tab leaves the editor (WCAG 2.2 SC 2.1.2, built
  * into CodeMirror), and F6 is not bound, so that it reaches the window.
@@ -396,6 +419,7 @@ export function editorExtensions(
     highlightSpecialChars(),
     kit.history.of([history(), options.initialHistory ?? []]),
     drawSelection(),
+    keepSelectionOnFocus,
     EditorState.allowMultipleSelections.of(true),
     indentOnInput(),
     bracketMatching(),

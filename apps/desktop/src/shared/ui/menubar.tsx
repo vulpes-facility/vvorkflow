@@ -1,10 +1,11 @@
 import { renderPopup } from './popup'
 import { Menu as MenuPrimitive } from '@base-ui/react/menu'
 import { Menubar as MenubarPrimitive } from '@base-ui/react/menubar'
-import { cn } from 'cn'
+import { cn } from '@/shared/lib'
 import { useId } from 'react'
 
 import { keepMovedFocus } from './final-focus'
+import { useOpenMenu } from './open-menus'
 
 /** A menu bar: a row of menus, with the menubar pattern of WAI-ARIA. */
 function Menubar({ className, ...props }: MenubarPrimitive.Props) {
@@ -17,8 +18,9 @@ function Menubar({ className, ...props }: MenubarPrimitive.Props) {
   )
 }
 
-function MenubarMenu(props: MenuPrimitive.Root.Props) {
-  return <MenuPrimitive.Root data-slot="menubar-menu" {...props} />
+function MenubarMenu({ onOpenChange, ...props }: MenuPrimitive.Root.Props) {
+  const open = useOpenMenu(onOpenChange)
+  return <MenuPrimitive.Root data-slot="menubar-menu" {...props} {...open} />
 }
 
 function MenubarTrigger({ className, ...props }: MenuPrimitive.Trigger.Props) {

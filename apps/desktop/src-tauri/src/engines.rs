@@ -795,7 +795,37 @@ mod tests {
         });
         result
             .recv_timeout(std::time::Duration::from_secs(10))
-            .expect("the list and a saved credential never wait for the credential store")
+            .expect("the call never waits for the credential store")
+    }
+
+    // The app picks the engine of its first window at start. The credential
+    // store can be slow or wait for the user, so that read MUST NOT hold the
+    // thread that starts the app.
+    #[test]
+    fn a_slow_credential_store_never_holds_the_start_of_the_app() {
+        use super::super::workbenches;
+        let folder = tempfile::tempdir().unwrap();
+        let settings = folder.path().join("settings.json");
+        let listener = r#"{"enabled":true,"address":"127.0.0.1:7879"}"#;
+        std::fs::write(settings.with_file_name("listener.json"), listener).unwrap();
+        let (secrets, started, release) = SlowSecrets::new();
+        let file = folder.path().join("engines.json");
+        let engines = Arc::new(Engines::load(file, Box::new(secrets.clone())));
+        let remote = engines.add("Remote", "localhost:7878", TOKEN).unwrap();
+        engines.select(Some(&remote.id)).unwrap();
+        engines.clear_credentials();
+        *secrets.slow.lock().unwrap() = Some(("get", remote.id.clone()));
+        let (opened, window) = std::sync::mpsc::channel();
+        goes_on(move || {
+            let pick = move || workbenches::picked(&engines, &settings);
+            let open = move |(engine, current): workbenches::Picked| {
+                let _ = opened.send((engine.is_ok(), current));
+            };
+            workbenches::first(pick, open).unwrap();
+        });
+        started.recv().unwrap();
+        release.send(()).unwrap();
+        assert_eq!(window.recv().unwrap(), (true, Some(remote.id)));
     }
 
     // The connection manager reads the list while another call waits for

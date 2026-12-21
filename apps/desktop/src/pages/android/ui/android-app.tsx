@@ -6,13 +6,12 @@ import {
   RefreshCw,
   Unplug,
 } from 'lucide-react'
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useState, useSyncExternalStore } from 'react'
 import {
   legacyWorkspaceMessage,
   removalMessage,
   sameDefinition,
   workspaceFailure,
-  hello,
   listProjects,
   listRecentWorkspaces,
 } from '@/shared/api'
@@ -47,85 +46,77 @@ function Connected({
 }) {
   const cache = useQueryClient()
   const [opened, setOpened] = useState<Opened>()
-  const [access, setAccess] = useState(connection.welcome.permissions)
-  const [lost, setLost] = useState<unknown>()
-  const [recovering, setRecovering] = useState(false)
+  // The one recovery of the connection: while the PC cannot be reached, the
+  // page waits for it; a probe that the PC refuses shows its failure.
+  const reconnecting = useSyncExternalStore(
+    connection.recovery.subscribe,
+    connection.recovery.reconnecting,
+  )
+  const { welcome, refused } = useSyncExternalStore(
+    connection.link.subscribe,
+    connection.link.snapshot,
+  )
+  const offline = reconnecting || refused != null
+  const access = welcome.permissions
   const [problem, setProblem] = useState<unknown>()
   const [notice, setNotice] = useState<string>()
   const legacy =
     !!opened?.workspace.file && opened.workspace.version === undefined
   useEffect(() => {
-    if (!opened || legacy || recovering || lost != null) return
-    let revision = 0
+    if (!opened || legacy || offline) return
+    // Only the answer to the last read counts.
+    const latest = { read: 0 }
     const stop = connection.workspaceWatch.subscribe({
       key: opened.workspace.key,
       update(next) {
-        const request = ++revision
+        const request = (latest.read += 1)
         setProblem(undefined)
         if (sameDefinition(opened.workspace, next)) return
         void loadProjects(next, opened.drafts).then((result) => {
-          if (request !== revision) return
+          if (request !== latest.read) return
           const message = removalMessage(opened.workspace, next)
           if (message) setNotice(message)
           setOpened(result)
         })
       },
       failed(error) {
-        ++revision
+        latest.read += 1
         setProblem(workspaceFailure(opened.workspace.key, error))
       },
     })
     return () => {
-      ++revision
+      latest.read += 1
       stop()
     }
-  }, [connection, opened, legacy, lost, recovering])
+  }, [connection, opened, legacy, offline])
 
-  const inFlight = useRef(false)
+  // Each probe that reaches the PC reads the lists and the files again.
+  useEffect(
+    () =>
+      connection.link.onRestored(
+        () => void cache.invalidateQueries({ queryKey: ['pc'] }),
+      ),
+    [cache, connection],
+  )
+  // When the app comes back to the front or the network comes back, the app
+  // core opens the connection again, and the recovery probes the PC.
   useEffect(() => {
-    let active = true
-    async function refresh(reset: boolean) {
-      if (!active || inFlight.current || document.hidden) return
-      inFlight.current = true
-      setRecovering(true)
-      try {
-        const welcome = reset ? await resume() : await hello()
-        if (!active) return
-        setAccess(welcome.permissions)
-        setLost(undefined)
-        await cache.invalidateQueries({ queryKey: ['pc'] })
-      } catch (e) {
-        if (active) setLost(e)
-      } finally {
-        inFlight.current = false
-        if (active) setRecovering(false)
-      }
+    const reopen = () => {
+      if (!document.hidden) resume()
     }
-    const closed = () => void refresh(false)
-    const show = () => void refresh(true)
-    connection.events.addEventListener('closed', closed)
-    connection.events.addEventListener('resume', show)
-    window.addEventListener('online', show)
-    document.addEventListener('visibilitychange', show)
+    window.addEventListener('online', reopen)
+    document.addEventListener('visibilitychange', reopen)
     return () => {
-      active = false
-      connection.events.removeEventListener('closed', closed)
-      connection.events.removeEventListener('resume', show)
-      window.removeEventListener('online', show)
-      document.removeEventListener('visibilitychange', show)
+      window.removeEventListener('online', reopen)
+      document.removeEventListener('visibilitychange', reopen)
     }
-  }, [cache, connection])
+  }, [])
   return (
     <main className="flex h-full min-h-0 flex-col bg-background">
-      {recovering ? (
+      {reconnecting ? (
         <Note>Reconnecting…</Note>
       ) : (
-        lost != null && (
-          <Failure
-            error={lost}
-            retry={() => connection.events.dispatchEvent(new Event('resume'))}
-          />
-        )
+        refused != null && <Failure error={refused} retry={resume} />
       )}
       {legacy && <Note>{legacyWorkspaceMessage}</Note>}
       {notice && <Note>{notice}</Note>}
@@ -138,7 +129,7 @@ function Connected({
           canWrite={!!access?.includes('files.write')}
           canRun={!!access?.includes('terminal')}
           connection={connection}
-          offline={lost != null || recovering}
+          offline={offline}
           leave={() => {
             setOpened(undefined)
             setNotice(undefined)

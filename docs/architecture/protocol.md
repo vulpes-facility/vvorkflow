@@ -4,12 +4,12 @@
 
 ## Transports
 
-| Transport    | Between                                                                                                                          | Status    |
-| ------------ | -------------------------------------------------------------------------------------------------------------------------------- | --------- |
-| Tauri IPC    | The web UI and the app core.                                                                                                     | Done      |
-| Local socket | The app core and the engine on the same computer: a Unix socket, or a named pipe on Windows ([Engine process](engine.md#engine-process)). | Done (M3) |
-| TCP          | The app core and a remote engine through a local port. The owner supplies secure forwarding.                                     | Done (M6) |
-| WSS          | The app core or a peer engine and a remote engine over a network the owner controls. Both devices authenticate with TLS.         | Testing (M31) |
+| Transport    | Between                                                                                                                                   | Status        |
+| ------------ | ----------------------------------------------------------------------------------------------------------------------------------------- | ------------- |
+| Tauri IPC    | The web UI and the app core.                                                                                                              | Done          |
+| Local socket | The app core and the engine on the same computer: a Unix socket, or a named pipe on Windows ([Engine process](engine.md#engine-process)). | Done (M3)     |
+| TCP          | The app core and a remote engine through a local port. The owner supplies secure forwarding.                                              | Done (M6)     |
+| WSS          | The app core or a peer engine and a remote engine over a network the owner controls. Both devices authenticate with TLS.                  | Testing (M31) |
 
 Each connection of the app core carries WebSocket frames, on the local socket or over TCP.\
 A text frame holds one JSON message of the protocol.\
@@ -62,7 +62,11 @@ The receiver checks each message against the schema, at run time.
 10. The engine does the requests of a terminal session that must keep their order when it reads them ([Attach, output, and input](terminals.md#attach-output-and-input)).\
     Each other request runs on a worker, and its answer can come in any order.
 11. Over Tauri IPC, the web UI gives the app core one channel.\
-    On it, the app core sends each event as JSON and each binary frame as bytes, in the order of the connection.
+    On it, the app core sends each event as JSON and each binary frame as bytes, in the order of the connection.\
+    It sends them in batches: one channel message holds the events and the frames that are ready, each after its length as 4 bytes in big-endian order, and the web UI splits it in order.\
+    The echo and the IME latency come first, so a batch goes at once when the web UI acknowledged every byte of the earlier batches (rule 12).\
+    At most one batch goes in each frame while the web UI is busy: while it did not acknowledge them, the next batch waits until 16 ms after the last one ([Limits](limits.md#memory-limits)).\
+    A batch holds at most 1 MiB, or one larger frame.
 12. The web UI writes the frames to its terminal in their order, one after the end of the other, and tells the app core the bytes that the terminal took.\
     When a terminal closes, the web UI MUST tell at once the bytes of each frame that the terminal did not take yet, so that a closed terminal never stops the channel.\
     It tells the bytes of an event when it has noted what the event asks for, before the requests that follow from it.\

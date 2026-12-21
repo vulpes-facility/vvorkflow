@@ -656,20 +656,28 @@ fn revoke(devices: &[&str], direct: Option<&DirectListener>) -> Result<(), Strin
 }
 
 fn save(all: Vec<Entry>, direct: Option<&DirectListener>) -> Result<(), String> {
+    save_with(all, direct, write)
+}
+
+/// Writes the grants with `write`, which a test can replace, and gives the
+/// listener its new trust.
+fn save_with(
+    all: Vec<Entry>,
+    direct: Option<&DirectListener>,
+    write: impl FnOnce(&Path, &Vec<Entry>) -> Result<(), String>,
+) -> Result<(), String> {
     let path = trust_file(direct)?;
-    if let Some(d) = direct {
-        let mut active = d.trust.lock().unwrap();
-        let next = if all.is_empty() {
-            Trust::default()
-        } else {
-            active.build(all.clone(), &d.device)?
-        };
-        write(&path, &all)?;
-        *active = next;
-        Ok(())
-    } else {
-        write(&path, &all)
-    }
+    let Some(d) = direct else {
+        return write(&path, &all);
+    };
+    // The file lock covers the write and the swap. The write ends with an
+    // fsync, so it happens between two short holds of the trust lock, which
+    // a handshake takes (`Trust`).
+    let _file = d.file.lock().unwrap();
+    let next = d.trust.lock().unwrap().next(all.clone(), &d.device)?;
+    write(&path, &all)?;
+    *d.trust.lock().unwrap() = next;
+    Ok(())
 }
 
 async fn dispatch(tx: &Sender, change: Change) -> Result<Reply, String> {
@@ -889,4 +897,77 @@ async fn review_pair(endpoint: &Endpoint, action: Local, review: Review) -> Resu
     };
     send(&mut ws, &answer).await?;
     read::<_, Result<(), String>>(&mut ws).await?
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::direct::{Permission, Permissions, Reading};
+    use notify::Watcher;
+    use tokio::net::TcpListener;
+
+    /// A listener with its trust file in `folder`, which no watcher reads, and
+    /// a grant for another device.
+    async fn listener(folder: &Path) -> (DirectListener, Entry) {
+        let trust = folder.join("direct/trusted.json");
+        std::fs::create_dir_all(trust.parent().unwrap()).unwrap();
+        std::fs::write(&trust, "[]").unwrap();
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let mut direct =
+            DirectListener::new(listener, Device::generate().unwrap(), trust.clone()).unwrap();
+        // Each test reads the file itself, at the step that it tests.
+        direct._watch.unwatch(trust.parent().unwrap()).unwrap();
+        let entry = Entry {
+            client_only: false,
+            name: "peer".into(),
+            certificate: Device::generate().unwrap().certificate().into(),
+            address: Some("127.0.0.1:7879".parse().unwrap()),
+            permissions: Permissions([Permission::Read].into()),
+        };
+        (direct, entry)
+    }
+
+    // A handshake takes the trust lock, so the lock MUST stay free while the
+    // trust file is written: the write ends with an fsync.
+    #[tokio::test]
+    async fn the_trust_lock_is_free_while_the_trust_file_is_written() {
+        let folder = tempfile::tempdir().unwrap();
+        let (direct, entry) = listener(folder.path()).await;
+        let mut free = None;
+        save_with(vec![entry], Some(&direct), |path, all| {
+            free = Some(direct.trust.try_lock().is_ok());
+            write(path, all)
+        })
+        .unwrap();
+        assert_eq!(free, Some(true), "the trust lock was held during the write");
+        // The listener takes the new trust after the write.
+        assert_eq!(direct.trust.lock().unwrap().grants.len(), 1);
+    }
+
+    // A revocation can come between a read of the watcher and the swap of
+    // that read. The swaps MUST happen in the order of the file, so the trust
+    // of the earlier read never replaces the trust of the revocation.
+    #[tokio::test]
+    async fn a_revocation_during_a_read_of_the_watcher_stays() {
+        let folder = tempfile::tempdir().unwrap();
+        let (direct, entry) = listener(folder.path()).await;
+        let device = fingerprint(&entry).unwrap();
+        save(vec![entry], Some(&direct)).unwrap();
+        let revocation = || revoke(&[&device], Some(&direct)).unwrap();
+        // The watcher reads the file while the device has its grant.
+        let reading = Reading::new(&direct.file, &direct.path, Trust::entries);
+        // The revocation takes the file as soon as the file is free.
+        let early = direct.file.try_lock().is_ok();
+        if early {
+            revocation();
+        }
+        reading.put(&direct.trust, &direct.device).unwrap();
+        if !early {
+            revocation();
+        }
+        assert!(
+            direct.trust.lock().unwrap().grants.is_empty(),
+            "the revoked device has its grant again"
+        );
+    }
 }

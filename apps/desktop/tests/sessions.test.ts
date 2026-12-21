@@ -23,6 +23,7 @@ function recorder() {
       if (refuseAttach) throw refuseAttach
     },
     detach: async (session: string) => void sent.push(`detach ${session}`),
+    hide: async (session: string) => void sent.push(`hide ${session}`),
     write: async (session: string, data: string, binary: boolean) =>
       void sent.push(`write ${session} ${JSON.stringify(data)} ${binary}`),
     resize: async (session: string, columns: number, rows: number) =>
@@ -340,6 +341,63 @@ describe('the session hub', () => {
     session.write?.('x')
     await flush()
     expect(sent).toHaveLength(2)
+  })
+
+  it('hides the session while none of its terminals shows, and attaches again when one shows', async () => {
+    const { requests, sent } = recorder()
+    const hub = new SessionHub(requests)
+    const session = hub.session(info)
+    const [first, second, third] = [terminal(), terminal(), terminal()]
+    session.subscribe(first.sink)
+    session.subscribe(second.sink)
+    session.setShown?.(first.sink, false)
+    await flush()
+    // The second terminal still shows.
+    expect(sent).toEqual([`attach ${info.id}`])
+    session.setShown?.(second.sink, false)
+    session.setShown?.(second.sink, false)
+    await flush()
+    expect(sent).toEqual([`attach ${info.id}`, `hide ${info.id}`])
+    // A terminal that shows brings the screen again with an attach.
+    session.setShown?.(first.sink, true)
+    await flush()
+    expect(sent).toEqual([
+      `attach ${info.id}`,
+      `hide ${info.id}`,
+      `attach ${info.id}`,
+    ])
+    // When the last terminal that shows stops, the others are hidden.
+    const stop = session.subscribe(third.sink)
+    session.setShown?.(first.sink, false)
+    await flush()
+    expect(sent).toHaveLength(3)
+    stop()
+    await flush()
+    expect(sent).toEqual([
+      `attach ${info.id}`,
+      `hide ${info.id}`,
+      `attach ${info.id}`,
+      `hide ${info.id}`,
+    ])
+  })
+
+  it('hides a hidden session again when the engine answers after the connection ends', async () => {
+    const { requests, sent } = recorder()
+    const hub = new SessionHub(requests)
+    const session = hub.session(info)
+    const hidden = terminal()
+    session.subscribe(hidden.sink)
+    session.setShown?.(hidden.sink, false)
+    await flush()
+    hub.closed()
+    hub.restored()
+    await flush()
+    expect(sent).toEqual([
+      `attach ${info.id}`,
+      `hide ${info.id}`,
+      `attach ${info.id}`,
+      `hide ${info.id}`,
+    ])
   })
 
   it('keeps a closing terminal attached until the earlier engine sends its end', async () => {

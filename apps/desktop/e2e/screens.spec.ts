@@ -30,6 +30,14 @@ const screens = [
   'screens-android--editor',
   'screens-android--read-only',
   'screens-android--terminal',
+  'screens-android--pair-landscape',
+  'screens-android--computers-landscape',
+  'screens-android--computers-forget-landscape',
+  'screens-android--workspaces-landscape',
+  'screens-android--files-landscape',
+  'screens-android--editor-landscape',
+  'screens-android--read-only-landscape',
+  'screens-android--terminal-landscape',
   'screens-workbench--app-start',
   'screens-workbench--zoomed-200',
   'screens-workbench--reflow-320',
@@ -92,6 +100,13 @@ const screens = [
   'screens-workbench--pager-reflow-320',
   'screens-workbench--source-control',
   'screens-workbench--source-control-commit',
+  'screens-workbench--source-control-review',
+  'screens-workbench--source-control-partial',
+  'screens-workbench--source-control-partial-reflow-320',
+  'screens-workbench--line-history',
+  'screens-workbench--pdf-reader',
+  'screens-workbench--pdf-reader-reflow-320',
+  'screens-workbench--drawer-reflow-320',
   'screens-workbench--quick-open',
   'screens-workbench--search',
   'screens-workbench--search-light',
@@ -162,6 +177,15 @@ const viewports: Record<string, { width: number; height: number }> = {
   'screens-android--editor': { width: 320, height: 640 },
   'screens-android--read-only': { width: 320, height: 640 },
   'screens-android--terminal': { width: 390, height: 844 },
+  // The same screens on a phone on its side.
+  'screens-android--pair-landscape': { width: 640, height: 320 },
+  'screens-android--computers-landscape': { width: 844, height: 390 },
+  'screens-android--computers-forget-landscape': { width: 640, height: 320 },
+  'screens-android--workspaces-landscape': { width: 844, height: 390 },
+  'screens-android--files-landscape': { width: 844, height: 390 },
+  'screens-android--editor-landscape': { width: 640, height: 320 },
+  'screens-android--read-only-landscape': { width: 640, height: 320 },
+  'screens-android--terminal-landscape': { width: 844, height: 390 },
   'screens-workbench--zoomed-200': { width: 720, height: 450 },
   'screens-workbench--reflow-320': { width: 320, height: 256 },
   'screens-workbench--root-error-reflow-320': { width: 320, height: 256 },
@@ -199,6 +223,12 @@ const viewports: Record<string, { width: number; height: number }> = {
   'screens-details--reflow-320': { width: 320, height: 640 },
   'screens-workbench--agents-reflow-320': { width: 320, height: 640 },
   'screens-workbench--pager-reflow-320': { width: 320, height: 640 },
+  'screens-workbench--source-control-partial-reflow-320': {
+    width: 320,
+    height: 640,
+  },
+  'screens-workbench--pdf-reader-reflow-320': { width: 320, height: 640 },
+  'screens-workbench--drawer-reflow-320': { width: 320, height: 640 },
 }
 
 for (const id of screens) {
@@ -214,6 +244,7 @@ for (const id of screens) {
     await page.evaluate(() => document.fonts.ready)
     if (id.startsWith('screens-android--')) {
       const ready = {
+        // A landscape story waits for the text of the same screen.
         pair: 'Connect to a PC',
         computers: 'Your PCs',
         'computers-forget':
@@ -224,20 +255,80 @@ for (const id of screens) {
         'read-only': 'job-queue.ts',
         terminal: 'Ctrl+C',
       }
+      const screen = id.split('--')[1].replace(/-landscape$/, '')
       await page
-        .getByText(ready[id.split('--')[1] as keyof typeof ready], {
+        .getByText(ready[screen as keyof typeof ready], {
           exact: true,
         })
         .first()
         .waitFor()
-      if (id.endsWith('--editor') || id.endsWith('--read-only')) {
+      if (screen === 'editor' || screen === 'read-only') {
         await page.locator('.cm-line span[class]').first().waitFor()
         await expect(
           page.getByRole('textbox', { name: 'job-queue.ts' }),
-        ).toHaveAttribute('aria-readonly', String(id.endsWith('--read-only')))
+        ).toHaveAttribute('aria-readonly', String(screen === 'read-only'))
       }
-      if (id.endsWith('--terminal'))
+      if (screen === 'terminal')
         await page.locator('.xterm-screen').first().waitFor()
+      // The screen fits the window in portrait and in landscape: the page
+      // does not scroll, each control outside a scroll area is in the window,
+      // and the editor and the terminal keep three lines or more in view.
+      expect(
+        await page.evaluate(
+          () => document.documentElement.scrollHeight - innerHeight,
+        ),
+      ).toBeLessThanOrEqual(0)
+      expect(
+        await page.evaluate(() =>
+          [
+            ...document.querySelectorAll<HTMLElement>(
+              '#storybook-root :is(button, input, select, textarea)',
+            ),
+          ]
+            .filter((control) => {
+              if (
+                control.getClientRects().length === 0 ||
+                control.matches('.xterm-helper-textarea')
+              )
+                return false
+              for (
+                let box = control.parentElement;
+                box;
+                box = box.parentElement
+              )
+                if (
+                  /auto|scroll/.test(getComputedStyle(box).overflowY) &&
+                  box.scrollHeight > box.clientHeight
+                )
+                  return false
+              const { top, bottom, left, right } =
+                control.getBoundingClientRect()
+              return (
+                top < 0 ||
+                left < 0 ||
+                bottom > innerHeight ||
+                right > innerWidth
+              )
+            })
+            .map(
+              (control) =>
+                control.getAttribute('aria-label') ??
+                control.textContent?.trim(),
+            ),
+        ),
+      ).toEqual([])
+      const area = {
+        editor: '.cm-scroller',
+        'read-only': '.cm-scroller',
+        terminal: '.xterm-screen',
+      }[screen]
+      if (area)
+        expect(
+          await page
+            .locator(area)
+            .first()
+            .evaluate((element) => element.getBoundingClientRect().height),
+        ).toBeGreaterThanOrEqual(72)
     }
     // A terminal opens after its font loads, so wait for its screen.
     if (id.startsWith('screens-workbench--terminal')) {
@@ -496,6 +587,59 @@ for (const id of screens) {
         .getByRole('dialog', { name: 'Commit details' })
         .getByRole('button', { name: /Compare scratch/ })
         .waitFor()
+      await page.evaluate(() =>
+        Promise.allSettled(
+          document.getAnimations().map((animation) => animation.finished),
+        ),
+      )
+    }
+    if (id.startsWith('screens-workbench--source-control-review')) {
+      await page.getByRole('tab', { name: 'Source Control' }).click()
+      await page
+        .getByRole('button', { name: 'Working diff scratch.md', exact: true })
+        .click()
+      await page.locator('[data-diff-host]:visible .cm-line').first().waitFor()
+    }
+    if (id.startsWith('screens-workbench--source-control-partial')) {
+      // In a narrow window the side bar is a drawer, which the open closes.
+      await page.getByRole('tab', { name: 'Source Control' }).click()
+      await page
+        .getByRole('button', { name: 'Working diff scratch.md', exact: true })
+        .click()
+      await page
+        .getByRole('button', { name: 'Select lines', exact: true })
+        .click()
+      await page.getByRole('checkbox', { name: /Select hunk/ }).waitFor()
+    }
+    if (id === 'screens-workbench--line-history') {
+      await page.getByRole('treeitem', { name: /^scratch\.md/ }).press('Enter')
+      await page.locator('.cm-line-blame').click()
+      await page
+        .getByRole('dialog', { name: 'scratch.md' })
+        .getByText('Line history')
+        .waitFor()
+      await page.evaluate(() =>
+        Promise.allSettled(
+          document.getAnimations().map((animation) => animation.finished),
+        ),
+      )
+    }
+    if (id.startsWith('screens-workbench--pdf-reader')) {
+      // Quick Open, which a narrow window has with no drawer.
+      await page.getByRole('tab', { name: 'Explorer' }).press('Meta+p')
+      const name = page.getByRole('combobox', { name: 'File name or path' })
+      await name.fill('report.pdf')
+      await page.getByRole('option', { name: /^report\.pdf/ }).waitFor()
+      await name.press('Enter')
+      await expect(
+        page
+          .getByRole('region', { name: 'Document preview' })
+          .locator('canvas'),
+      ).toHaveAttribute('aria-label', 'Page 1')
+    }
+    if (id === 'screens-workbench--drawer-reflow-320') {
+      await page.getByRole('tab', { name: 'Explorer' }).click()
+      await page.getByRole('tabpanel', { name: 'Explorer' }).waitFor()
       await page.evaluate(() =>
         Promise.allSettled(
           document.getAnimations().map((animation) => animation.finished),

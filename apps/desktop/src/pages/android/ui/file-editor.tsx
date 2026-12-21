@@ -32,29 +32,40 @@ import { Button } from '@/shared/ui'
 import { sameFile, type DraftBook, type FileRef } from '../model/drafts'
 import { Failure, Note, TopBar } from './controls'
 
-/** A server refresh replaces a clean buffer only. Preserve selection, undo
- * history and IME composition while editing or waiting for a remote save. */
+/**
+ * A new text from the PC replaces a clean buffer only, by the rule of the
+ * desktop editor (`docs/conventions/design.md`, "Editor", rule 8): an open
+ * IME composition is an unsaved edit, so the content stays and becomes a
+ * draft of the version it came from. Each edit names that version, so an
+ * edit never takes a new version without its text.
+ */
 function Source({
   name,
   text,
+  version,
   readOnly,
   change,
 }: {
   name: string
   text: string
+  /** The version of the file that `text` comes from. */
+  version: string
   readOnly: boolean
-  change: (text: string) => void
+  change: (text: string, base: string) => void
 }) {
   const host = useRef<HTMLDivElement>(null)
   const view = useRef<EditorView | undefined>(undefined)
   const displayed = useRef(text)
+  // The version that the content of the editor comes from.
+  const base = useRef(version)
   const [access] = useState(() => new Compartment())
   const edit = useEffectEvent(change)
-  const initial = useEffectEvent(() => text)
+  const initial = useEffectEvent(() => ({ text, version }))
   useEffect(() => {
     if (!host.current) return
-    const doc = initial()
+    const { text: doc, version: from } = initial()
     displayed.current = doc
+    base.current = from
     const syntax = new Compartment()
     const separator = new Compartment()
     const indent = detectIndent(doc)
@@ -84,7 +95,7 @@ function Source({
           if (update.docChanged && update.view === view.current) {
             displayed.current = update.state.sliceDoc()
             if (!update.transactions.some((t) => t.annotation(fromDisk)))
-              edit(displayed.current)
+              edit(displayed.current, base.current)
           }
         }),
       ],
@@ -114,10 +125,17 @@ function Source({
   }, [name, access, readOnly])
   useEffect(() => {
     const editor = view.current
-    if (!editor || displayed.current === text) return
-    replaceEditorText(editor, text)
-    displayed.current = text
-  }, [text])
+    if (!editor) return
+    if (displayed.current === text) {
+      base.current = version
+    } else if (editor.compositionStarted) {
+      edit(displayed.current, base.current)
+    } else {
+      replaceEditorText(editor, text)
+      displayed.current = text
+      base.current = version
+    }
+  }, [text, version])
   return (
     <div
       ref={host}
@@ -165,11 +183,13 @@ export function FileEditor({
   const conflict = draft && disk.data && draft.version !== disk.data.version
   const text = draft?.text ?? disk.data?.text
   const version = draft?.version ?? disk.data?.version
-  function change(next: string) {
-    if (readOnly || version === undefined) return
+  function change(next: string, base: string) {
+    if (readOnly) return
     book.update(
       file,
-      !busy && next === disk.data?.text ? undefined : { text: next, version },
+      !busy && next === disk.data?.text
+        ? undefined
+        : { text: next, version: base },
     )
     setError(undefined)
   }
@@ -186,20 +206,22 @@ export function FileEditor({
       return
     lock(true)
     setError(undefined)
-    try {
-      const version = await writeFile(worktree, path, draft.text, draft.version)
-      const saved: FileText = { version, text: draft.text }
-      await cache.cancelQueries({ queryKey: key })
-      cache.setQueryData(key, saved)
-      book.saved(file, saved)
-      await book.flush()
-      void disk.refetch()
-    } catch (e) {
-      setError(e)
-      void disk.refetch()
-    } finally {
-      lock(false)
-    }
+    const { text, version } = draft
+    await Promise.resolve()
+      .then(() => writeFile(worktree, path, text, version))
+      .then(async (written) => {
+        const saved: FileText = { version: written, text }
+        await cache.cancelQueries({ queryKey: key })
+        cache.setQueryData(key, saved)
+        book.saved(file, saved)
+        await book.flush()
+        void disk.refetch()
+      })
+      .catch((e: unknown) => {
+        setError(e)
+        void disk.refetch()
+      })
+      .finally(() => lock(false))
   }
   return (
     <>
@@ -279,8 +301,14 @@ export function FileEditor({
       {!offline && disk.isPending && text === undefined && (
         <Note>Opening file…</Note>
       )}
-      {text !== undefined && (
-        <Source name={name} text={text} readOnly={readOnly} change={change} />
+      {text !== undefined && version !== undefined && (
+        <Source
+          name={name}
+          text={text}
+          version={version}
+          readOnly={readOnly}
+          change={change}
+        />
       )}
     </>
   )

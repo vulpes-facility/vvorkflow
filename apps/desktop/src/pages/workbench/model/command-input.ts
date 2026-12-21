@@ -1,3 +1,6 @@
+import type { Platform } from '@/shared/lib'
+import { terminalKeyTarget } from './terminal-keys'
+
 /** Ignore input already handled by a control, or still owned by the IME. */
 export function commandKey(event: KeyboardEvent, allowRepeat = false) {
   return (
@@ -36,9 +39,51 @@ export function hasModal() {
 }
 
 /**
- * A layer of the window over the editor area: a modal dialog, a menu, a list,
- * a popover, a tooltip, or the drawer of a narrow window. A child webview
- * stays over each one, so a page of the browser hides
+ * The owner of a key (docs/architecture/workbench.md, "Keyboard").
+ * - `'window'`: the shortcuts of the window, `F6`, and `F10` and `Alt` of
+ *   the menu bar.
+ * - `'menubar'`: the same, with the focus in the menu bar. On Windows and
+ *   Linux, `F10` and `Alt` leave it (`MenuBar`).
+ * - `'menu'`: the open menu that has the focus. It keeps its keys, and on
+ *   Windows and Linux, `F10` and `Alt` close it (`MenuBar`).
+ * - `undefined`: a control or the IME has the key, a modal dialog is open,
+ *   the focus is in a key recorder or an inert part, or a terminal keeps the
+ *   key: each key that `terminalKeyTarget` does not give to the workbench.
+ */
+export function keyOwner(
+  event: KeyboardEvent,
+  platform: Platform,
+  allowRepeat = false,
+): 'window' | 'menubar' | 'menu' | undefined {
+  if (!commandKey(event, allowRepeat)) return
+  const target = event.target instanceof Element ? event.target : null
+  if (target?.closest('[role=menu]')) return 'menu'
+  if (hasModal() || target?.closest('[data-record-key], [inert]')) return
+  if (
+    target?.closest('.xterm') &&
+    terminalKeyTarget(event, platform) !== 'workbench'
+  )
+    return
+  return target?.closest('[role=menubar]') ? 'menubar' : 'window'
+}
+
+/**
+ * Whether a key goes to the window, also from the menu bar, by the rule of
+ * `keyOwner`.
+ */
+export function windowKey(
+  event: KeyboardEvent,
+  platform: Platform,
+  allowRepeat = false,
+) {
+  const owner = keyOwner(event, platform, allowRepeat)
+  return owner === 'window' || owner === 'menubar'
+}
+
+/**
+ * A layer of the window: a modal dialog, a menu, a list, a popover, a
+ * tooltip, or the drawer of a narrow window. A child webview stays over each
+ * one, so a page of the browser hides while a layer covers it
  * (docs/architecture/workbench.md, "Browser panel").
  */
 const layer = `${modal}, [role="menu"], [role="listbox"], [data-slot="popover-content"], [data-slot="tooltip-content"], [data-drawer]`
@@ -51,7 +96,7 @@ export const layerAttributes = [
   ...new Set(Array.from(layer.matchAll(/\[([\w-]+)/g), ([, name]) => name)),
 ]
 
-/** Whether a layer of the window is open over the editor area. */
-export function hasLayer() {
-  return !!document.querySelector(layer)
+/** The layers of the window that are open now. */
+export function openLayers(): Element[] {
+  return [...document.querySelectorAll(layer)]
 }

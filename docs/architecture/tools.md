@@ -26,7 +26,10 @@
 4. The engine stops at 2,000 matches or after 20,000 files, and then sets `truncated`.
 5. The web UI searches the open worktrees one after the other, and shows the matches in a tree, by worktree and by file.\
    A new search makes the answers of the last one stale.\
-   A match opens its file in a tab, with the match selected.
+   A match opens its file in a tab, with the match selected.\
+   Only the rows in the scroll area of the side bar, and a margin around it, render, so that a search of 2,000 matches draws with no long frame; the space of the other rows keeps the height of the tree.
+   The tab stop of the tree always renders, and the keys that move to a row that did not render render it first.
+   Each row tells its place among the rows of its level with `aria-posinset` and `aria-setsize`, because assistive technology does not see the rows that did not render.
 
 6. Replace All requires a complete result set, an explicit confirmation and the file version from the search.
    Each `search.replace` request replaces the nonempty matches in one file.
@@ -104,9 +107,13 @@ The line note belongs to the editor view and never enters the document.
 
 **Go to line** opens the line input of the current text editor.
 **Go back** returns to a previous editor position in the same workspace.
+From a tab that does not show the editor of the current position, such as a media file, a diff or a terminal, it returns to the current position, which the user left.
+From the editor of the current position, it returns to the position before it.
 The app keeps up to 100 locations in memory and skips worktrees that have closed.
 Changing workspaces resets the list.
 Both commands appear in the command palette and support custom shortcuts.
+Go to line, Show the line history and Find act on the main editor of the active tab, as their keys in that editor do.
+In a diff, Find acts on the editable side.
 
 ## File navigation, search and source control
 

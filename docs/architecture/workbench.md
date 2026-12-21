@@ -10,6 +10,9 @@ Each additional window starts on Welcome with the local engine.\
 The app MUST run one process for each settings folder and engine.\
 A second start of the app with the same settings folder MUST open a new window in the running app, as New window does, with the folders of its command line, and then stop.\
 When a window owns the workspace of its first folder, that window MUST get the focus instead, and no new window opens.\
+The running app MUST take the foreground only as the operating system allows, and MUST NOT press a key to take it, because a pressed key can end a composition of the IME in the window of another program.\
+On Windows, the second start lets the running app take the foreground, which works only when the second start can take it, for example when the program in the foreground started it.\
+Else Windows decides: it gives the app the foreground, for example when its foreground lock has run out, or it refuses, and the taskbar button of the window flashes while the program in the foreground keeps the keyboard focus (`apps/desktop/e2e-app/foreground.test.ts`).\
 An app with another settings folder, such as a test or a check build, runs alone, and so does a build with its own engine, such as another version or a debug build.\
 The running app listens beside the engine endpoint of the user, with the same checks of the user (`apps/desktop/src-tauri/src/instance.rs`).\
 The window owns its router, terminal stream, media listener, child browser views and workspace claim.\
@@ -37,10 +40,12 @@ The workbench model MUST check that the command is available for the current tar
 A delayed palette selection MUST expire if the workspace or the target tab changes.
 A modal dialog MUST keep the commands of the window from changing the workbench behind it.
 
-One table in `apps/desktop/src/pages/workbench/model/shortcuts.ts` has the key of each command of the workbench and of the editor, with the keys that the system and text fields keep.\
+One table in `apps/desktop/src/pages/workbench/model/shortcuts.ts` has the name and the key of each command of the workbench and of the editor, with the keys that the system and text fields keep.\
 Two commands MUST NOT have the same key on a platform, and a test checks each platform.\
 In a terminal, a key that the terminal gives to a program still goes to the program ([Terminal](../conventions/design.md#terminal)).\
-The menus, the palette, the tooltips, the editor, and Hotkeys read their keys from this table.
+The menus, the palette, the tooltips, the editor, and Hotkeys read their keys from this table.\
+A command has one name: the menus, the palette, the buttons, and Hotkeys read it from this table, and no other list keeps a copy.\
+Only a command of a terminal profile or of a terminal session has a name of its own, from its profile or its title.
 
 A control MUST keep the input it owns.
 A key that an input method or another control handled MUST NOT trigger an application command.
@@ -85,6 +90,11 @@ The position is only the fallback.
 
 `apps/desktop/tests/keyboard-layouts.test.ts` checks the rule with one layout for each class: Korean (not Latin, with an IME), English (US), English (US, international) with dead keys, German (AltGr text), French AZERTY (moved Latin letters) and Russian (not Latin, with no Latin letters).
 
+A key goes to the window, that is, to its shortcuts, to `F6` and to the keys of the menu bar, only when no control and no IME has it, no modal dialog is open, and the focus is not in a key recorder, a menu or an inert part.\
+An open menu keeps its keys, and on Windows and Linux, `F10` and `Alt` close it (see "Menus").\
+A terminal keeps each key that `terminalKeyTarget` does not give to the workbench.\
+`keyOwner` in `apps/desktop/src/pages/workbench/model/command-input.ts` has this rule.
+
 ## Command palette
 
 1. `mod+Shift+P` and `F1` open the command palette: a dialog with a combobox and the list of the commands of the window, each with its shortcut.
@@ -94,7 +104,9 @@ The position is only the fallback.
    The arrow keys move in the list, Enter runs the command, and Escape closes the palette and gives the focus back.
 4. The palette follows the combobox pattern of the WAI-ARIA Authoring Practices, with `aria-activedescendant`, and the focus stays in the combobox.
 5. The workbench SHOULD use this palette for lists of choices.\
-   The language mode, file associations, terminal profiles, external terminal apps, Git worktrees and search scopes use it.
+   The language mode, file associations, terminal profiles, external terminal apps, Git worktrees and search scopes use it.\
+   In a list of choices, the choices whose name or alias is the text come first, and then the choices whose names contain each word of the text.\
+   The letter case does not count.
 6. The language indicator in the status bar and **Change language mode** open the same list for the active editor.\
    The user can search for a language by name, alias or extension.\
    **Automatic** shows the language from file associations or the filename.\
@@ -105,14 +117,14 @@ The position is only the fallback.
 1. The window has a menu bar with the commands of the window: on macOS, the menu bar of the system; on Windows and Linux, a menu bar at the start of the title bar, as the custom title bar of VS Code has.
 2. The menus and their items:
 
-   | Menu      | Items                                                                                                                                                                                                                                                                                                                                     |
-   | --------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-   | vvorkflow | macOS only: About vvorkflow, Settings… (`mod+,`), Check for updates…, Services, Hide vvorkflow, Hide others, Show all, Quit vvorkflow                                                                                                                                                                                                     |
-   | File      | New window (`mod+Shift+N`), New project… (`mod+N`), Open folder… (`mod+O`), Open workspace…, Add project to workspace…, New terminal (`mod+Shift+T`), New browser tab, Open in external terminal, Save (`mod+S`), Close tab (`mod+W`), and Close window (`Cmd+Shift+W`) on macOS; on Windows and Linux, also Settings… (`mod+,`) and Exit |
-   | Edit      | Undo, Redo, Cut, Copy, Paste, Select all, Find (`mod+F`)                                                                                                                                                                                                                                                                                  |
-   | View      | Command palette (`mod+Shift+P`), Explorer (`mod+Shift+E`), Search (`mod+Shift+F`), Toggle side bar (`mod+B`), Engine settings, and Full screen on macOS                                                                                                                                                                                   |
-   | Window    | macOS only: Minimize, Zoom, Close window                                                                                                                                                                                                                                                                                                  |
-   | Help      | Windows and Linux only: Check for updates…                                                                                                                                                                                                                                                                                                |
+   | Menu      | Items                                                                                                                                                                                                                                                                                                                                                          |
+   | --------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+   | vvorkflow | macOS only: About vvorkflow, Settings (`mod+,`), Check for updates, Services, Hide vvorkflow, Hide others, Show all, Quit vvorkflow                                                                                                                                                                                                                            |
+   | File      | New window (`mod+Shift+N`), New project… (`mod+N`), Quick Open (`mod+P`), Open folder… (`mod+O`), Open workspace…, Add project to workspace…, New terminal (`mod+Shift+T`), New browser tab, Open in external terminal, Save (`mod+S`), Close tab (`mod+W`), and Close window (`Cmd+Shift+W`) on macOS; on Windows and Linux, also Settings (`mod+,`) and Exit |
+   | Edit      | Undo, Redo, Cut, Copy, Paste, Select all, Find (`mod+F`)                                                                                                                                                                                                                                                                                                       |
+   | View      | Command palette (`mod+Shift+P`), Show Explorer (`mod+Shift+E`), Show Search (`mod+Shift+F`), Show Source Control (`Ctrl+Shift+G`), Show Agents, Show Pager, Toggle side bar (`mod+B`), Toggle Markdown preview (`Ctrl+Shift+V`), Open Markdown preview to the side, Change language mode, Engine settings, and Full screen on macOS                            |
+   | Window    | macOS only: Minimize, Zoom, Close window                                                                                                                                                                                                                                                                                                                       |
+   | Help      | Windows and Linux only: Check for updates                                                                                                                                                                                                                                                                                                                      |
 
 3. One list of the web UI defines the menus.\
    Each item names a command of the window, which the command palette also runs, or an edit action of the system.\
@@ -121,6 +133,11 @@ The position is only the fallback.
    The shortcut of an item is its key equivalent, so the menu takes the key, and the app core sends the web UI the id of the command; Save, Close tab, and Find then act on the active tab, as their keys did.\
    The edit items are the items of the system, which act on the element of the focus in the webview.
 5. On Windows and Linux, the menu bar follows the menubar pattern of the WAI-ARIA Authoring Practices: `F10`, or `Alt` pressed and released alone, gives it the focus, the arrow keys move in it, and Escape gives the focus back.\
+   In an open menu, `F10` and `Alt` close the menu and give the focus back to the element where the menu opened, as in the menus of Windows and GTK.\
+   They do not give the focus to the menu bar.\
+   In the menu bar with no open menu, `F10` and `Alt` leave the menu bar and give the focus back to the element that had it before.\
+   On macOS, they do nothing in a menu, and `F6` does nothing in an open menu on each system.\
+   A terminal and a modal dialog keep `F10` and `Alt`, by the rule of the window keys in "Keyboard".\
    The shortcuts stay with the web UI, and the menus show them.\
    The edit items act on the element of the focus: Paste reads the clipboard through the Clipboard API, which the app core allows only for the webview `main`.
 
@@ -364,7 +381,8 @@ The browser panel is a child webview of Tauri 2 multiwebview, with the `unstable
 
 1. A browser tab is a tab of the editor area, which the command New browser tab opens.\
    It has an address bar, with the address, Back, Forward, and Reload, and under it the page: a child webview of the window, which the app core places over the area of the tab.
-2. A webview stays over the web UI, so the app core hides the page while its tab does not show, and while a layer of the window is open over the editor area: a dialog, a menu, a list, a popover, a tooltip, or the drawer of a narrow window.\
+2. A webview stays over the web UI, so the app core hides the page while its tab does not show, and while a layer of the window covers the page: a dialog, a menu, a list, a popover, a tooltip, or the drawer of a narrow window whose box overlaps the box of the page.\
+   A layer at the side of the page, such as the tooltip of the activity bar, leaves the page shown, and a layer that moves into or out of the page, as a popup does when it gets its place, changes the cover.\
    A tab that does not show reads no layout of its area and watches nothing until it shows again.\
    The tab that shows reads its area at most once a frame after the web UI changes.
 3. The address is a URL with `http` or `https`.\
@@ -376,6 +394,9 @@ The browser panel is a child webview of Tauri 2 multiwebview, with the `unstable
 4. The page gets no permission of the app: each capability names only the webview `main` of the web UI, and not the window, whose capabilities each webview in it would get.\
    The scheme `vvfile` answers only the webview `main`, so a page cannot read a file of a worktree.
 5. The app core tells the web UI each new address of a page, and the address bar shows it.\
+   As in Chrome and Firefox, the address bar keeps what the user types: an address of the page that comes during an edit waits for the end of the edit.\
+   Escape, a focus that leaves the field, and an address that opens end the edit, and the address bar then shows the address of the page.\
+   A refused address stays with its error until Escape or a change, so that its warning mark can tell why.\
    The close of a tab closes its page.
 6. A tab that comes back with its workspace opens its page when the tab first shows, as a browser restores its tabs.\
    Thus a tab that does not show loads no page.\

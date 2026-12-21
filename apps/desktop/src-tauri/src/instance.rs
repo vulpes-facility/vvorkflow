@@ -80,6 +80,8 @@ pub async fn start(endpoint: &Endpoint, folders: &[String]) -> Result<Start, Str
 
 async fn hand(endpoint: &Endpoint, folders: &[String]) -> io::Result<()> {
     let mut stream = endpoint.connect().await?;
+    #[cfg(windows)]
+    allow_foreground(&stream);
     let mut message = serde_json::to_vec(folders)?;
     message.push(b'\n');
     stream.write_all(&message).await?;
@@ -94,6 +96,21 @@ async fn hand(endpoint: &Endpoint, folders: &[String]) -> io::Result<()> {
         Ok(())
     } else {
         Err(io::Error::other("the running app did not open a window"))
+    }
+}
+
+/// Lets the running app take the foreground for the window of this start,
+/// as Windows allows: only a process that may take the foreground, such as
+/// a process that the program in the foreground started, may let another
+/// process take it. Else the call does nothing, and the app does not get
+/// the foreground (`workbenches::open_handed`).
+#[cfg(windows)]
+fn allow_foreground(stream: &vvorkflow_server::ClientStream) {
+    use windows_sys::Win32::UI::WindowsAndMessaging::AllowSetForegroundWindow;
+    if let Ok(app) = vvorkflow_server::server_process(stream) {
+        // SAFETY: the call takes any process id, and fails when this
+        // process may not take the foreground.
+        unsafe { AllowSetForegroundWindow(app) };
     }
 }
 

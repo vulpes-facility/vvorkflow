@@ -1,4 +1,4 @@
-import { hasLayer, localKey } from '../../model/command-input'
+import { localKey } from '../../model/command-input'
 import type { DockviewPanelApi } from 'dockview-react'
 import { ArrowLeft, ArrowRight, Globe, RotateCw } from 'lucide-react'
 import { useEffect, useId, useRef, useState } from 'react'
@@ -9,7 +9,7 @@ import {
   type Bounds,
   type BrowserSource,
 } from '../../model/browser'
-import { watchLayers } from './window-layers'
+import { watchCover, type Cover } from './window-layers'
 
 interface BrowserViewProps {
   /** The id of the tab, which names its page. */
@@ -34,14 +34,24 @@ const messageOf = (thrown: unknown) =>
 /**
  * A browser tab: the address bar, and the area that the page covers. A tab
  * with an address opens its page when it first shows, as a browser restores
- * its tabs; a new tab waits for an address. The page shows only while the
- * tab shows and no layer of the window is open, because a webview stays over
- * the web UI. The requests of the page go one after another, and the address
+ * its tabs; a new tab waits for an address. The address bar keeps what the
+ * user types, as in Chrome and Firefox: an address of the page waits for the
+ * end of the edit, which Escape, a focus that leaves the field, or an
+ * address that opens makes; a refused address stays with its error until
+ * Escape or a change. The page shows only while the
+ * tab shows and no layer of the window covers it, because a webview stays
+ * over the web UI. The requests of the page go one after another, and the address
  * bar takes no address while one has not ended. The parameters of the panel
  * keep the address of the page.
  */
 export function BrowserView({ id, url, source, panel }: BrowserViewProps) {
-  const [address, setAddress] = useState(url ?? '')
+  // The address of the page, and the text that the user types over it.
+  const [pageAddress, setPageAddress] = useState(url ?? '')
+  const [draft, setDraft] = useState<string>()
+  const address = draft ?? pageAddress
+  /** Ends the edit of the address bar, unless the user typed more since `text`. */
+  const settle = (text: string) =>
+    setDraft((current) => (current === text ? undefined : current))
   const [opened, setOpened] = useState(false)
   const [error, setError] = useState<string>()
   const [requests] = useState(pageRequests)
@@ -78,7 +88,7 @@ export function BrowserView({ id, url, source, panel }: BrowserViewProps) {
     () =>
       source.subscribe((page, url) => {
         if (page !== id) return
-        setAddress(url)
+        setPageAddress(url)
         panel.setTitle(hostOf(url))
         panel.updateParameters({ url })
       }),
@@ -94,10 +104,11 @@ export function BrowserView({ id, url, source, panel }: BrowserViewProps) {
     // Only a new place goes to the app core.
     let bounds: Bounds = { x: 0, y: 0, width: 0, height: 0 }
     let last = ''
+    let cover: Cover | undefined
     const place = () => {
       const shown = panel.isVisible
       if (shown) bounds = boundsOf(element)
-      const visible = shown && bounds.width > 0 && !hasLayer()
+      const visible = shown && bounds.width > 0 && !cover?.covered()
       const key = JSON.stringify([bounds, visible])
       if (key === last) return
       last = key
@@ -107,15 +118,20 @@ export function BrowserView({ id, url, source, panel }: BrowserViewProps) {
     const follow = () => {
       unwatch()
       unwatch = () => {}
-      place()
-      if (!panel.isVisible) return
+      if (!panel.isVisible) {
+        place()
+        return
+      }
       const size = new ResizeObserver(place)
       size.observe(element)
-      const layers = watchLayers(place)
+      const watch = watchCover(element, place)
+      cover = watch
       window.addEventListener('resize', place)
+      place()
       unwatch = () => {
         size.disconnect()
-        layers()
+        watch.stop()
+        cover = undefined
         window.removeEventListener('resize', place)
       }
     }
@@ -131,12 +147,17 @@ export function BrowserView({ id, url, source, panel }: BrowserViewProps) {
     const element = area.current
     if (!element || !address.trim() || requests.busy) return
     setError(undefined)
+    const text = address
     const request = opened
-      ? requests.run(() => source.navigate(id, address)).then(setAddress)
+      ? requests.run(() => source.navigate(id, text)).then(setPageAddress)
       : requests
-          .run(() => source.open(id, address, boundsOf(element)))
+          .run(() => source.open(id, text, boundsOf(element)))
           .then(() => setOpened(true))
-    void request.catch((thrown: unknown) => setError(messageOf(thrown)))
+    // An address that opens ends the edit; a refused one stays to be fixed.
+    void request.then(
+      () => settle(text),
+      (thrown: unknown) => setError(messageOf(thrown)),
+    )
   }
 
   const step = (name: 'back' | 'forward' | 'reload') =>
@@ -168,13 +189,27 @@ export function BrowserView({ id, url, source, panel }: BrowserViewProps) {
           placeholder="Address, as localhost:5173"
           value={address}
           onChange={(event) => {
-            setAddress(event.target.value)
+            setDraft(event.target.value)
             setError(undefined)
           }}
           onKeyDown={(event) => {
-            if (event.key !== 'Enter' || !localKey(event.nativeEvent)) return
-            event.preventDefault()
-            go()
+            if (!localKey(event.nativeEvent)) return
+            if (event.key === 'Enter') {
+              event.preventDefault()
+              go()
+            } else if (event.key === 'Escape' && draft !== undefined) {
+              // Escape gives back the address of the page, and does nothing
+              // else.
+              event.preventDefault()
+              event.stopPropagation()
+              setDraft(undefined)
+              setError(undefined)
+            }
+          }}
+          onBlur={() => {
+            // A refused address stays with its error, which the warning mark
+            // tells on hover and on keyboard focus.
+            if (!error) setDraft(undefined)
           }}
           autoComplete="off"
           autoCapitalize="off"

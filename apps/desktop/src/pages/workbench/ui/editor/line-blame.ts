@@ -15,6 +15,7 @@ import type { DockviewPanelApi } from 'dockview-react'
 import type { Attribution } from '@/shared/api'
 import type { GitSource } from '../../model/source-control'
 import type { ChangeSource } from '../../model/changes'
+import { commandName } from '../../model/shortcuts'
 
 export interface BlameTarget {
   git: GitSource
@@ -149,7 +150,7 @@ class LineNote implements LayerMarker {
               (contains.join(', ') || 'none'),
           ]
         : ['Uncommitted', 'Current branch: ' + branch]),
-      'Show the line history: ' + this.shortcut,
+      commandName('line-history') + ': ' + this.shortcut,
     ].join('\n')
     this.place(node)
     return node

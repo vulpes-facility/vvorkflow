@@ -1,6 +1,6 @@
 import { renderPopup } from './popup'
 import { Dialog as DialogPrimitive } from '@base-ui/react/dialog'
-import { cn } from 'cn'
+import { cn } from '@/shared/lib'
 import { useId } from 'react'
 
 import { Button } from './button'

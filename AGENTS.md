@@ -61,14 +61,14 @@ The desktop app has its design tokens, its window shell, the Welcome tab, the te
 - `crates/vvorkflow-server/src/direct/access/primary.rs` - The local handover of the desktop listener and the recovery of the previous owner if the handover fails.
 - `crates/vvorkflow-engine/` - The engine: the projects root, the folders, the worktrees, the files and their entries, the watch of the worktrees, and the git status, inside the roots that the user opened, the terminal sessions with the state of their screens and the shells of their profiles, and the workspaces with the state of their tabs.
 - `.env.example` - The environment variables of the engine, such as the projects root `VVORKFLOW_ROOT`.
-- `package.json` - The root scripts that run each task with Turborepo, and the pinned versions of pnpm and Node.js.
+- `package.json` - The root scripts that run each task with Turborepo and check the format of the documents, and the pinned versions of pnpm and Node.js.
 - `pnpm-workspace.yaml` - The workspace packages, and the packages that may run install scripts.
 - `turbo.json` - The root tasks `build`, `dev`, `lint`, `check-types`, `test`, and `format`, and the root files that change every task.
 - `Cargo.toml` - The Cargo workspace and its member crates.
 - `rust-toolchain.toml` - The pinned Rust version and its components.
 - `commitlint.config.js` - The commit message rules: Conventional Commits, with the pnpm package names as scopes.
 - `lefthook.yml` - The git hook that checks each commit message with commitlint.
-- `.github/workflows/ci.yml` - The CI checks that run on each pull request, on `develop`, and on `main`.
+- `.github/workflows/ci.yml` - The CI checks that run on each pull request, on `develop`, and on `main`, with the format of the documents on each change.
 - `.github/workflows/release.yml` - release-please, and the packages of each system that go to its release.
 - `release-please-config.json` - The release-please settings: one version for the repository, with the tag `v<version>`, written in the configuration of Tauri.
 - `LICENSE` - The MIT License of the repository.

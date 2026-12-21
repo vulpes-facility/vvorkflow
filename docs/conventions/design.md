@@ -9,14 +9,17 @@ There is no separate design file.
 2. Give each primitive its role with a semantic variable, in both the light theme (`:root`) and the dark theme (`.dark`).\
    A semantic variable MUST refer to one primitive with `var(--vv-*)`.
 3. Use the semantic variables only through the Tailwind utilities of `src/app/styles/index.css`, for example `bg-editor` and `text-muted-foreground`.\
-   Do not write a raw color in a component, and do not use an arbitrary color class.
+   Do not write a raw color in a component, and do not use an arbitrary color class.\
+   A size, a font size or a radius also comes from a utility of the theme or a `--vv-*` token, also inside `min()` or `calc()`: do not write a raw length, such as `text-[0.8rem]`, in an arbitrary value.\
+   Merge classes only with `cn` of `src/shared/lib`, which knows each name that the theme adds, such as the font size `text-ui` and the size `h-row`; a later class of a group replaces an earlier one, and a class of another group with the same prefix, such as the color of `text-primary-foreground`, stays.
+   oxlint refuses an import of the `cn` package in `src/`, and `apps/desktop/tests/class-names.test.ts` checks each name of the theme.
 4. Map each third-party theme, such as dockview, to the semantic variables, as `src/app/styles/dockview-theme.css` does.
 5. The app icon is the exception to rule 1, because an icon file cannot read `tokens.css`.\
    Its source, `apps/desktop/src-tauri/icons/icon.svg`, keeps the sRGB values of the tokens that it uses.\
    After a change to it, run `pnpm --filter @vvorkflow/desktop tauri icon src-tauri/icons/icon.svg -o src-tauri/icons`, and keep only the desktop sizes.
 6. `apps/desktop/tests/design-tokens.test.ts` checks these rules in part:\
-   the structure of `tokens.css` (rules 1 and 2), raw color values and Tailwind palette colors in `src/` (rule 3), and the contrast rules below.\
-   It does not check raw sizes or opacity modifiers such as `bg-primary/80`, so check those in review.\
+   the structure of `tokens.css` (rules 1 and 2), raw color values, raw lengths in arbitrary values and Tailwind palette colors in `src/` (rule 3), and the contrast rules below.\
+   It does not check opacity modifiers such as `bg-primary/80`, so check those in review.\
    When you add a semantic color, add its pairs to that test.
 
 ## Related information
@@ -38,6 +41,7 @@ The app MUST conform to WCAG 2.2 Level AA.
    When a hairline is also a control, such as the separator of the side bar, a grip with the `--grip` color identifies the control.
 2. Each pointer target MUST be 24 by 24 CSS pixels or more.\
    This is why a list row is 24 px high.\
+   A check box is the shared `Checkbox`, which is 24 by 24 CSS pixels, so a row with a check box, such as a line of partial staging, is 24 px high too.\
    Keep the root font size at the default 16 px, because the Tailwind sizes are in rem.\
    `pnpm screens` measures each target of each screen.\
    Mark a target that is not a control, such as the close icon of a tab, with `data-pointer-target`.
@@ -179,8 +183,9 @@ The shell follows value 5 of the [core values](../core-values.md).
    A shortcut that moves the focus out of the popover, or opens another layer such as the palette, a dialog or a menu, closes it.\
    Such a shortcut acts from the trigger of the popover (`focusOrigin`): the layer gives the focus back to the trigger when it closes, and F6 moves from the region of the trigger.\
    Its targets are 24 by 24 CSS pixels or more, it uses only the design tokens, and it stays in a window of 320 CSS pixels.\
-   Content that shows on hover or keyboard focus, such as the tooltip of its control, follows WCAG 2.2 SC 1.4.13: Escape closes it, the pointer can move onto it, and it stays until the user moves away.
-4. A browser page hides while a popover is open, because a webview stays over the web UI ([Browser panel](../architecture/workbench.md#browser-panel)).
+   Content that shows on hover or keyboard focus, such as the tooltip of its control, follows WCAG 2.2 SC 1.4.13: Escape closes it, the pointer can move onto it, and it stays until the user moves away.\
+   A tooltip slides in by no more than its offset from its control, so it never moves over the control where the pointer rests.
+4. A browser page hides while a popover covers it, because a webview stays over the web UI ([Browser panel](../architecture/workbench.md#browser-panel)).
 5. `e2e/details.spec.ts` checks these rules on the `Screens/Details` stories: the place of each row before and after a popover or a dialog opens, the keyboard, the focus, the window of 320 CSS pixels, and the browser page.
 
 ## Editor tabs
@@ -194,12 +199,14 @@ These rules apply to each kind of tab in each group of the editor area: a file, 
    A suffix is `(changes)`, `(preview)`, `(read-only)` or the comparison of a review.\
    A suffix that is longer than the tab, such as a commit range, leaves `--vv-tab-name-min-w` for the start of the name.
 3. The accessible name of a tab is its whole title.
-4. A hover, after the delay of the tooltips, and a keyboard focus of a tab show its tooltip: the whole title, and under it the path of a file or the address of a page.\
+4. A hover, after the delay of the tooltips, and a keyboard focus of a tab show its tooltip: the whole title, and after it the path of a file or the address of a page, on one line above the tab.\
+   When the line does not fit above the tab, as in a narrow window or with a long path, the tooltip opens under the tab.\
+   The tooltip never covers its tab, also while it slides in.\
    A terminal, Settings and Welcome show only the title.\
    Two files with the same name are different in the paths of their tooltips.\
    Escape closes the tooltip, and the pointer can move onto it (WCAG 2.2 SC 1.4.13).\
    The close icon keeps its own tooltip, and the tab menu and a drag close the tooltip of the tab.\
-   A browser page hides while a tooltip is open, because a webview stays over the web UI ([Browser panel](../architecture/workbench.md#browser-panel)).
+   A browser page hides while a tooltip covers it, because a webview stays over the web UI; a tooltip at the side of the page, such as the tooltip of its tab above the tab, leaves it shown ([Browser panel](../architecture/workbench.md#browser-panel)).
 5. A row with more tabs than it shows scrolls on one line.\
    The selected tab of each group and the focused tab show in their row.\
    The count of the hidden tabs keeps its width, so that a scroll does not change the width of the row.
@@ -239,8 +246,9 @@ These rules apply to each kind of tab in each group of the editor area: a file, 
 2. **Allowance** has one flat row for each supported agent.\
    The row shows the agent name and the freshness of its report: **Updated** or **Stale as of** with a local time, **Checking**, **Waiting for limits**, **Usage unavailable**, or **Not installed**.\
    Under the name, each limit window shows its period, a meter of the allowance left, the percentage left, and its local reset time when it is available.\
+   The windows of a group of models, as Antigravity reports them, show under the name of their group.\
    A refresh keeps the last figures visible.
-3. Activating the row of an agent opens its usage details in a popover at the side of the row: the status, the source, the engine, the update time, and the token and cost figures.\
+3. Activating the row of an agent opens its usage details in a popover at the side of the row: the status and the engine, and the source, the update time, and the token and cost figures when the report has them.\
    A click anywhere on the row opens the popover.
 4. **Workspace** shows the instruction files of one worktree of the workspace, each with its path relative to the worktree.\
    The picker changes only the worktree that this section shows.
@@ -329,6 +337,7 @@ An agent runs its real TUI in it (value 3).
 
 1. The terminal uses xterm.js with its WebGL renderer on macOS and Windows.\
    It uses the DOM renderer on other platforms, when WebGL is unavailable, when the drawing resolution does not match the display or when the context cannot recover.\
+   Only a terminal that shows holds a WebGL context.\
    It reads its theme from the color tokens with `readColorToken`, which converts the OKLCH values to sRGB, and it follows the color scheme.\
    It opens after its font loads, so that the cells have the right width.\
    The xterm.js image add-on draws SIXEL and iTerm2 inline images in the same terminal.
@@ -429,7 +438,8 @@ Both are CodeMirror 6, in `apps/desktop/src/pages/workbench/ui/editor/`.
    In both editable and read-only comparisons, drag the divider or focus it and press Left or Right to adjust the panes.
    Each pane keeps at least 20% of the available width.
    Double-click the divider or press Enter on it to restore equal widths.
-   The tab keeps the ratio when the layout changes to one column and back.
+   The tab keeps the ratio when the layout changes to one column and back.\
+   The layout switch keeps the content, the cursor, the focus (not from another control, also when the search is open), the search, and the undo history, and waits for the end of an IME composition.
    The merge view is the scroll area of the wide diff: it takes the height of its host.\
    Its rules are in `src/app/styles/editor.css`, scoped to `data-diff-host`, because the theme of an editor cannot reach the elements around it.
 6. The keyboard can always leave (SC 2.1.2).\
@@ -482,11 +492,12 @@ Both are CodeMirror 6, in `apps/desktop/src/pages/workbench/ui/editor/`.
     A click on it, or the key of the command **Show the line history** (`mod+Shift+B`) in the editor, opens the line history.\
     It has no tab stop, so Tab still indents, and its tooltip shows the shortcut.\
     An answer that comes during an IME composition does not show. The editor asks again when the composition ends.
+12. The editor keeps its cursor and its selection each time it gets the focus, from a tab, **Go back**, a shortcut or another source, also when the page is busy.\
+    A browser puts the caret at the start of an editable element that gets the focus while the selection of the page is in another place.
+    So the focus event of the editor sets the selection of the page to the main selection of the editor, before CodeMirror reads the caret (`keepSelectionOnFocus` in `editor-kit.ts`).
 
 Known gaps:
 
-- The layout switch of the diff keeps the content, the cursor, the focus (not from another control, also when the search is open), and the search, and waits for the end of an IME composition.\
-  It does not keep the undo history.
 - A text with a `\r` in a line, from a mixed text, shows a control character at the end of that line.
 - In the wide diff, F6 lands on the original side first.
 - The editor has no auto-closing of brackets, no folding, and no autocomplete.
@@ -498,8 +509,14 @@ A later change connects them to the files of the Explorer.\
 They get their data through props, and they make no request to the engine.\
 The only loads that they allow are the URLs that the host gives (`resolveImage` and `src`), and the remote images that the user allowed.
 
-1. The preview uses `react-markdown` with `remark-gfm`: tables, task lists, strikethrough, autolinks, and footnotes.\
-   The preview removes raw HTML (`skipHtml`), and MUST NOT use `rehype-raw`.
+1. The preview reads GitHub Flavored Markdown with `remark-gfm`: tables, task lists, strikethrough, autolinks, and footnotes.\
+   `parseMarkdown` parses each change of the text once into one HTML tree.
+   The preview renders that tree with `hast-util-to-jsx-runtime`, and the images of the document, the count of the remote images and the paths of the local images, come from the same tree.\
+   The parse removes raw HTML, and MUST NOT keep it (`allowDangerousHtml` or `rehype-raw`).\
+   The preview of a file reads the draft of its editor after the draft has stayed the same for 300 ms, as the preview of VS Code does.\
+   One worker for each window parses each text (`MarkdownParser`), and the preview keeps its last tree until the next one comes, which renders in a React transition, so a key never waits for a parse or a render.\
+   When the worker cannot start or fails, each text parses on the main thread.\
+   The worker has no DOM, so the build takes the decoder of character references that needs none (`decode-named-character-reference`, an alias in `vite.config.ts`).
 2. A source or a target that has a scheme other than `http`, `https`, and (for a link) `mailto` is blocked, also when the scheme has a tab, capitals, a space, or percent escapes.\
    A remote image or link has one canonical URL (`//host` gets `https`), and the preview loads or opens exactly that URL.\
    A form with two readings, such as `https:name.png` or a URL with a password, is blocked, for a link as for an image.\
@@ -541,6 +558,7 @@ Use the shared design tokens and the system light or dark theme.\
 Keep touch controls at least 48 CSS pixels high and icon buttons at least 48 CSS pixels wide.\
 Keep the editor and the terminal above the on-screen keyboard.\
 Check both portrait and landscape layouts on Android.\
+The screen tests check each Android screen in portrait and in landscape, at 640 × 320 or 844 × 390 CSS pixels: the page does not scroll, each control outside a scroll area is in the window, and the editor and the terminal keep three lines or more in view.\
 The Back gesture MUST leave a terminal running.\
 Show connection and permission errors inline so that they are available without hover.
 

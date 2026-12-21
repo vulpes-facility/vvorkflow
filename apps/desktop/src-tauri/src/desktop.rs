@@ -132,8 +132,8 @@ async fn request(
 
 /// Takes the channel of the web UI: on it, the app core sends each event of
 /// the engines as JSON, and each binary frame as its bytes, each in the order
-/// of its connection (`docs/architecture.md`, "Protocol", rules 11 to 13). A
-/// new channel replaces the last one.
+/// of its connection, in batches (`docs/architecture/protocol.md`, rules 11
+/// to 13). A new channel replaces the last one.
 #[tauri::command]
 fn stream(
     window: Window,
@@ -141,9 +141,7 @@ fn stream(
     channel: Channel<InvokeResponseBody>,
 ) -> Result<(), EngineError> {
     let client = views.router(window.label())?;
-    client.stream(move |bytes| {
-        let _ = channel.send(InvokeResponseBody::Raw(bytes));
-    });
+    client.stream(crate::stream::sink(channel));
     Ok(())
 }
 
@@ -768,8 +766,17 @@ pub fn run() {
                         .build(),
                 )?;
             }
-            workbenches::open(app.handle(), true, None)
-                .map_err(|e| std::io::Error::other(e.message))?;
+            let (handle, settings) = (app.handle().clone(), config.join("settings.json"));
+            let reader = handle.clone();
+            workbenches::first(
+                move || workbenches::picked(&reader.state::<Engines>(), &settings),
+                move |picked| {
+                    if let Err(error) = workbenches::open_first(&handle, picked) {
+                        eprintln!("The app cannot open its window: {}", error.message);
+                        handle.exit(1);
+                    }
+                },
+            )?;
             Ok(())
         })
         .run(tauri::generate_context!())

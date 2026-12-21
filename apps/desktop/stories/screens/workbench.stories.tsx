@@ -5,6 +5,8 @@ import { WorkbenchPage, type WorkspaceTabs } from '../../src/pages/workbench'
 import { MacTrafficLights } from '../../fixtures/mac-traffic-lights'
 import {
   expandedPaths,
+  largeExpandedPaths,
+  largeRepositories,
   repositories,
   sampleSource,
 } from '../../fixtures/repositories'
@@ -29,6 +31,7 @@ import {
   startProfile,
   terminalProfiles,
   terminals,
+  twentyTerminals,
 } from '../../fixtures/terminals'
 import {
   createProject,
@@ -307,6 +310,11 @@ export const Reflow320: Story = {}
  */
 export const Explorer: Story = { args: { repositories, expandedPaths } }
 
+/** A folder of 2,000 files, closed: the Explorer renders only the rows near its scroll area. */
+export const LargeFolder: Story = {
+  args: { repositories: largeRepositories, expandedPaths: largeExpandedPaths },
+}
+
 /** A linked checkout waits for the user's approval before the Explorer opens it. */
 export const LinkedWorktree: Story = {
   args: { onOpenSettings: undefined },
@@ -411,6 +419,31 @@ export const FilesInWorkspace: Story = {
 }
 
 export const QuickOpen: Story = { ...Files }
+
+/**
+ * The sample files with each command of the window available, so that the
+ * palette lists each command that Hotkeys lists.
+ */
+export const AllCommands: Story = {
+  args: { ...Files.args, onOpenWorkspace: fn(), onAddProject: fn() },
+  render: function Render(args) {
+    const [files] = useState(() => sampleFiles())
+    const [settings] = useState(() => sampleSettings())
+    const [engines] = useState(() => sampleEngines(sampleEngineList, false))
+    const [browser] = useState(() => sampleBrowser())
+    return (
+      <SampleWorkbench
+        {...args}
+        settings={settings}
+        files={files}
+        changes={files.changes}
+        engines={engines}
+        browser={browser}
+      />
+    )
+  },
+}
+
 function sampleStatusLine(custom = false) {
   let managed = false
   return async (enabled?: boolean) => {
@@ -745,6 +778,20 @@ export const SourceControlCommit: Story = {
   ...SourceControl,
   globals: { colorScheme: 'light' },
 }
+/** The screen test opens the working diff of a file in a review tab. */
+export const SourceControlReview: Story = { ...SourceControl }
+/** The screen test selects the lines of a working diff to stage. */
+export const SourceControlPartial: Story = { ...SourceControl }
+/** The same selection in a narrow window. */
+export const SourceControlPartialReflow320: Story = { ...SourceControl }
+/** The screen test opens the history of a line from its note. */
+export const LineHistory: Story = { ...SourceControl }
+/** The screen test opens a PDF file of the Explorer in its reader. */
+export const PdfReader: Story = { ...Files }
+/** The same reader in a narrow window. */
+export const PdfReaderReflow320: Story = { ...Files }
+/** The screen test opens the Explorer as the drawer of a narrow window. */
+export const DrawerReflow320: Story = { ...Files }
 
 /** The same view in the light theme. */
 export const SearchLight: Story = {
@@ -873,6 +920,11 @@ export const Terminal: Story = {
 export const TerminalSizes: Story = {
   render: TerminalScreenReader.render,
   args: { repositories, expandedPaths, terminals: [lateSizeTerminal] },
+}
+
+/** Twenty terminal tabs, more than the WebGL contexts of a page. */
+export const TerminalTabs: Story = {
+  args: { repositories, expandedPaths, terminals: twentyTerminals },
 }
 
 /** The same terminal tabs in the light theme. */

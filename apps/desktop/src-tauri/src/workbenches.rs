@@ -10,7 +10,7 @@ use super::{
 };
 use std::{
     collections::HashMap,
-    path::PathBuf,
+    path::{Path, PathBuf},
     sync::{
         Mutex,
         atomic::{AtomicU64, Ordering},
@@ -250,15 +250,56 @@ fn closed() -> EngineError {
     browser_error("The workspace window closed.".into())
 }
 
-/// Opens a window: the first window of the app, or another one, with the
-/// folders that a later start of the app handed over.
-pub fn open(
+/// The engine of a window, and the id of its remote engine.
+pub type Picked = (EngineState, Option<String>);
+
+/// The engine of the first window: the engine that the app picked, or the
+/// local engine. The credential store can be slow or wait for the user.
+pub fn picked(engines: &Engines, settings: &Path) -> Picked {
+    if !vvorkflow_server::access::configured(settings) {
+        return (engine_client(None, settings.to_owned()), None);
+    }
+    let current = engines.list().current;
+    let engine = engines
+        .current()
+        .and_then(|target| engine_client(target, settings.to_owned()));
+    (engine, current)
+}
+
+/// Picks the engine of the first window with `pick` on a thread of its own,
+/// and gives it to `open` there. The credential store can be slow or wait
+/// for the user, and the thread that starts the app runs its windows, so it
+/// MUST go on.
+pub fn first(
+    pick: impl FnOnce() -> Picked + Send + 'static,
+    open: impl FnOnce(Picked) + Send + 'static,
+) -> std::io::Result<()> {
+    std::thread::Builder::new()
+        .name("first window".into())
+        .spawn(move || open(pick()))
+        .map(drop)
+}
+
+/// Opens the first window of the app with the engine that the app picked.
+pub fn open_first(app: &AppHandle, (engine, current): Picked) -> Result<String, EngineError> {
+    build(app, true, engine, current, None)
+}
+
+/// Opens another window, on the local engine, with the folders that a later
+/// start of the app handed over.
+pub fn open(app: &AppHandle, startup: Option<Vec<String>>) -> Result<String, EngineError> {
+    let settings = app.state::<Workbenches>().settings.clone();
+    build(app, false, engine_client(None, settings), None, startup)
+}
+
+fn build(
     app: &AppHandle,
     main: bool,
+    engine: EngineState,
+    current: Option<String>,
     startup: Option<Vec<String>>,
 ) -> Result<String, EngineError> {
     let views = app.state::<Workbenches>();
-    let engines = app.state::<Engines>();
     let mut config = app
         .config()
         .app
@@ -271,18 +312,6 @@ pub fn open(
         config.label = format!("workbench-{}", views.next.fetch_add(1, Ordering::Relaxed));
     }
     let label = config.label.clone();
-    let selected = main && vvorkflow_server::access::configured(&views.settings);
-    let current = if selected {
-        engines.list().current
-    } else {
-        None
-    };
-    let target = if selected {
-        engines.current()
-    } else {
-        Ok(None)
-    };
-    let engine = target.and_then(|t| engine_client(t, views.settings.clone()));
     let mut view = Workbench::new(engine, current)?;
     view.startup = startup;
     views.views.lock().unwrap().insert(label.clone(), view);
@@ -301,8 +330,9 @@ pub fn open(
 pub fn open_handed(app: &AppHandle, folders: Vec<String>) -> Result<(), String> {
     let label = match app.state::<Workbenches>().owner_of_folder(&folders) {
         Some(owner) => owner,
-        None => open(app, false, Some(folders).filter(|f| !f.is_empty()))
-            .map_err(|error| error.message)?,
+        None => {
+            open(app, Some(folders).filter(|f| !f.is_empty())).map_err(|error| error.message)?
+        }
     };
     focus(app, &label).map_err(|error| error.message)
 }
@@ -310,14 +340,34 @@ pub fn open_handed(app: &AppHandle, folders: Vec<String>) -> Result<(), String> 
 fn focus(app: &AppHandle, label: &str) -> Result<(), EngineError> {
     let target = app.get_window(label).ok_or_else(closed)?;
     let _ = target.unminimize();
-    target
-        .set_focus()
-        .map_err(|err| browser_error(err.to_string()))
+    take_foreground(&target).map_err(|err| browser_error(err.to_string()))
+}
+
+/// Brings a window to the foreground as the system allows, and never with a
+/// pressed key: on Windows, `set_focus` presses Alt when the system refuses,
+/// and that ends a composition of the IME in the window of another program.
+/// Windows lets the app take the foreground when it has the foreground, or
+/// when a later start that may take it lets the app take it
+/// (`instance::start`). Else the taskbar button of the window flashes.
+#[cfg(windows)]
+fn take_foreground(window: &tauri::Window) -> tauri::Result<()> {
+    use windows_sys::Win32::UI::WindowsAndMessaging::SetForegroundWindow;
+    let handle = window.hwnd()?;
+    // SAFETY: the handle is the handle of an open window of this app.
+    if unsafe { SetForegroundWindow(handle.0) } == 0 {
+        window.request_user_attention(Some(tauri::UserAttentionType::Informational))?;
+    }
+    Ok(())
+}
+
+#[cfg(not(windows))]
+fn take_foreground(window: &tauri::Window) -> tauri::Result<()> {
+    window.set_focus()
 }
 
 #[tauri::command]
 pub async fn new_window(app: AppHandle) -> Result<(), EngineError> {
-    open(&app, false, None).map(|_| ())
+    open(&app, None).map(|_| ())
 }
 
 /// Gives the window the workspace `key`, or none, and the workspaces of

@@ -52,6 +52,9 @@ pub(super) struct Modes {
     pub send_focus: bool,
     pub bracketed_paste: bool,
     pub synchronized: bool,
+    /// The terminal tells the program each change of the color scheme
+    /// (DECSET 2031).
+    pub color_scheme_updates: bool,
     /// The shape of the cursor (DECSCUSR): 1 block, 3 underline, 5 bar.
     pub cursor_shape: Option<u8>,
     pub cursor_shape_blink: Option<bool>,
@@ -69,6 +72,7 @@ impl Default for Modes {
             wraparound: true,
             reverse_wraparound: false,
             send_focus: false,
+            color_scheme_updates: false,
             bracketed_paste: false,
             synchronized: false,
             cursor_shape: None,
@@ -98,10 +102,17 @@ pub(super) struct Emulator {
     pub glevel: usize,
     pub charset: Option<char>,
     pub title: Option<String>,
+    /// The count of the titles that the program set.
+    pub titles: u64,
     /// The width and the join of the last printed character.
     pub join: u32,
     /// The answers to the queries of the program.
     pub replies: Vec<u8>,
+    /// The bytes of each query of the output, in order: each request that
+    /// xterm.js or its image add-on answers.
+    pub queries: Vec<u8>,
+    /// The CSI or OSC that the emulator dispatched last is a query.
+    queried: bool,
 }
 
 fn in_ranges(code: u32, ranges: &[(u32, u32)]) -> bool {
@@ -183,8 +194,11 @@ impl Emulator {
             glevel: 0,
             charset: None,
             title: None,
+            titles: 0,
             join: 0,
             replies: Vec::new(),
+            queries: Vec::new(),
+            queried: false,
         }
     }
 
@@ -805,6 +819,7 @@ impl Emulator {
                 47 | 1047 => self.activate_normal_buffer(),
                 2004 => self.modes.bracketed_paste = on,
                 2026 => self.modes.synchronized = on,
+                2031 => self.modes.color_scheme_updates = on,
                 _ => {}
             }
         }
@@ -1047,7 +1062,9 @@ impl Emulator {
             cursor_blink: self.cursor_blink,
             cursor_hidden: self.cursor_hidden,
             title: self.title.take(),
+            titles: self.titles,
             replies: std::mem::take(&mut self.replies),
+            queries: std::mem::take(&mut self.queries),
             ..fresh
         };
     }
@@ -1172,6 +1189,7 @@ impl Perform for Emulator {
         let columns = self.columns;
         let final_byte = code as u8;
         let p0 = params.get(0);
+        self.queried = is_csi_query(collect, final_byte, p0);
         match (collect, final_byte) {
             (b"", b'@') => self.insert_chars(Self::count(params, 0)),
             (b" ", b'@') => {
@@ -1348,9 +1366,17 @@ impl Perform for Emulator {
     }
 
     fn osc_end(&mut self, osc: &Osc, success: bool) {
+        // A color report: OSC 4, 10, 11, or 12 with `?` for a color.
+        self.queried = success
+            && osc.complete()
+            && matches!(osc.id, Some(4 | 10 | 11 | 12))
+            && osc.payload.split(';').any(|part| part == "?");
         if success && osc.complete() {
             match osc.id {
-                Some(0 | 2) => self.title = Some(osc.payload.clone()),
+                Some(0 | 2) => {
+                    self.title = Some(osc.payload.clone());
+                    self.titles += 1;
+                }
                 Some(8) => self.set_hyperlink(&osc.payload),
                 _ => {}
             }
@@ -1361,6 +1387,62 @@ impl Perform for Emulator {
     fn dcs_end(&mut self) {
         self.join = 0;
     }
+
+    fn sequence_end(&mut self, start: &[u8], end: &[u8], complete: bool) {
+        let query = std::mem::take(&mut self.queried) || is_string_query(start);
+        if query && complete {
+            self.queries.extend_from_slice(start);
+            self.queries.extend_from_slice(end);
+        }
+    }
+}
+
+/// Whether a CSI sequence asks the terminal for an answer, as xterm.js and
+/// its image add-on answer them: the device attributes, the device status and
+/// the cursor position, a mode (DECRQM), the version (XTVERSION), the Kitty
+/// keyboard flags, the size of the window or of a cell, and the graphics
+/// attributes (XTSMGRAPHICS).
+fn is_csi_query(collect: &[u8], final_byte: u8, p0: i32) -> bool {
+    match (collect, final_byte) {
+        (b"" | b">", b'c') | (b"" | b"?", b'n') | (b">", b'q') | (b"?", b'u' | b'S') => true,
+        (b"$" | b"?$", b'p') => true,
+        (b"", b't') => matches!(p0, 14 | 16 | 18),
+        _ => false,
+    }
+}
+
+/// Whether a DCS or APC string asks the terminal for an answer: a status
+/// string (DECRQSS), a capability (XTGETTCAP), or a Kitty graphics command,
+/// which the image add-on answers. `start` is the string from its
+/// introducer, ESC or C1.
+fn is_string_query(start: &[u8]) -> bool {
+    let body = if let Some(rest) = start.strip_prefix(b"\x1b") {
+        rest
+    } else if let Some(rest) = start.strip_prefix("\u{90}".as_bytes()) {
+        // The C1 DCS, as UTF-8.
+        return dcs_query(rest);
+    } else if let Some(rest) = start.strip_prefix("\u{9f}".as_bytes()) {
+        // The C1 APC, as UTF-8.
+        return rest.starts_with(b"G");
+    } else {
+        return false;
+    };
+    match body.split_first() {
+        Some((b'P', rest)) => dcs_query(rest),
+        Some((b'_', rest)) => rest.starts_with(b"G"),
+        _ => false,
+    }
+}
+
+/// Whether the parameters and the intermediate and final bytes of a DCS ask
+/// for a status string (`$q`) or a capability (`+q`).
+fn dcs_query(rest: &[u8]) -> bool {
+    let at = rest
+        .iter()
+        .position(|byte| !matches!(byte, b'0'..=b'9' | b';' | b':'))
+        .unwrap_or(rest.len());
+    let rest = &rest[at..];
+    rest.starts_with(b"$q") || rest.starts_with(b"+q")
 }
 
 #[cfg(test)]
