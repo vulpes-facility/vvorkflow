@@ -123,4 +123,50 @@ describe('workspace backups', () => {
     expect(parseTabs(writes[0])).toEqual(state)
     expect(writes[1]).toEqual({ groups: [] })
   })
+  it('writes the side bar state only when it changes', async () => {
+    vi.useFakeTimers()
+    try {
+      const journal = new WorkspaceJournal()
+      const writes: WorkspaceTabs[] = []
+      const search = {
+        query: 'needle',
+        matchCase: false,
+        wholeWord: false,
+        regex: false,
+        root: undefined,
+      }
+      journal.activate(
+        { key: 'a', save: (_, state) => void writes.push(state) },
+        () => ({ groups: [] }),
+        parseTabs({
+          groups: [],
+          expanded: ['tree', 'src'],
+          search: {
+            regex: false,
+            wholeWord: false,
+            matchCase: false,
+            query: 'needle',
+          },
+        }),
+      )
+      // The views report the state that they restored when they mount.
+      journal.expand(['tree', 'src'])
+      journal.searched({ ...search })
+      await vi.runAllTimersAsync()
+      expect(writes).toHaveLength(0)
+
+      journal.expand(['tree'])
+      journal.searched({ ...search, query: 'other' })
+      await vi.runAllTimersAsync()
+      expect(writes).toEqual([
+        {
+          groups: [],
+          expanded: ['tree'],
+          search: { ...search, query: 'other' },
+        },
+      ])
+    } finally {
+      vi.useRealTimers()
+    }
+  })
 })
