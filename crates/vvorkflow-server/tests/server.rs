@@ -1,5 +1,6 @@
 //! The engine process on a real local endpoint: the envelope, `hello`, the
 //! lock, the folder checks, `shutdown`, and the idle stop.
+mod support;
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -1390,7 +1391,7 @@ async fn an_isolated_engine_leaves_the_mail_cli_of_the_user() {
     command.env("XDG_RUNTIME_DIR", &user).env("HOME", &user);
     #[cfg(windows)]
     command.env("LOCALAPPDATA", &user);
-    let mut child = Child(command.spawn().unwrap());
+    let mut child = Child(support::start_copy(&mut command));
 
     // A new program can take long to start under a virus scan.
     let endpoint = Endpoint::in_folder(isolated.join("run"));
