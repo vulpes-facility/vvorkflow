@@ -41,8 +41,10 @@ interface Step {
  * the process runs the app or its engine.
  */
 function stop(started: ChildProcess[], profile: string) {
+  // A child that exited is never stopped: its process id can belong to
+  // another program by now.
   for (const child of started)
-    if (child.pid)
+    if (child.pid && child.exitCode === null && child.signalCode === null)
       spawnSync('taskkill', ['/T', '/F', '/PID', String(child.pid)])
   const ids = readdirSync(profile, { recursive: true, encoding: 'utf8' })
     .filter((file) => file.endsWith('.pipe'))
@@ -69,7 +71,12 @@ test(
     const check = spawnSync('pwsh', ['-NoProfile', '-File', probe, '-Check'], {
       encoding: 'utf8',
     })
-    const { idle } = JSON.parse(check.stdout) as { idle: number }
+    // An idle time that the check cannot tell counts as not idle.
+    let idle = -1
+    try {
+      idle = Number((JSON.parse(check.stdout) as { idle: unknown }).idle)
+    } catch {}
+    if (!(idle >= 0)) return t.skip('the idle time is unknown')
     if (idle < 300) return t.skip(`the user gave input ${idle} s ago`)
 
     const base = mkdtempSync(join(tmpdir(), 'vv-foreground-'))

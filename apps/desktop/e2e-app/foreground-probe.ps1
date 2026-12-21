@@ -25,7 +25,9 @@ using System.Runtime.InteropServices;
 public static class ForegroundProbe {
   [StructLayout(LayoutKind.Sequential)] struct LASTINPUTINFO { public uint cbSize; public uint dwTime; }
   [DllImport("user32.dll")] static extern bool GetLastInputInfo(ref LASTINPUTINFO plii);
-  public static uint IdleSeconds() { var i = new LASTINPUTINFO(); i.cbSize = (uint)Marshal.SizeOf(i); GetLastInputInfo(ref i); return ((uint)Environment.TickCount - i.dwTime) / 1000; }
+  /// The seconds since the last input, or -1 when the system does not tell,
+  /// so that a failure never looks idle.
+  public static long IdleSeconds() { var i = new LASTINPUTINFO(); i.cbSize = (uint)Marshal.SizeOf(i); if (!GetLastInputInfo(ref i)) return -1; return ((uint)Environment.TickCount - i.dwTime) / 1000; }
 
   [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
   [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr hWnd);
@@ -106,6 +108,7 @@ public static class ForegroundProbe {
 
 $idle = [ForegroundProbe]::IdleSeconds()
 if ($Check) { @{ idle = $idle } | ConvertTo-Json -Compress; exit 0 }
+if ($idle -lt 0) { @{ skipped = 'the idle time is unknown' } | ConvertTo-Json -Compress; exit 0 }
 if ($idle -lt 300) { @{ skipped = "the user gave input $idle s ago" } | ConvertTo-Json -Compress; exit 0 }
 $before = [ForegroundProbe]::GetForegroundWindow()
 $form = [System.Windows.Forms.Form]::new()
