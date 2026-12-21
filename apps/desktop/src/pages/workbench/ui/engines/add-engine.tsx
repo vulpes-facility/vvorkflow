@@ -34,7 +34,7 @@ export function AddEngine({
     if (busy || pairing) return
     setBusy(true)
     setProblem(undefined)
-    try {
+    const work = async () => {
       if (showCertificate) {
         setLocal(await source.certificate())
         return
@@ -48,11 +48,12 @@ export function AddEngine({
         credential.trim(),
       )
       done()
-    } catch (reason) {
-      setProblem(reason instanceof Error ? reason.message : String(reason))
-    } finally {
-      setBusy(false)
     }
+    await work()
+      .catch((reason: unknown) =>
+        setProblem(reason instanceof Error ? reason.message : String(reason)),
+      )
+      .finally(() => setBusy(false))
   }
   return (
     <>

@@ -195,6 +195,48 @@ fn a_project_that_is_gone_stays_in_its_workspace() {
     );
 }
 
+/// A remote client gets a gone project in the projects root, as the owner
+/// does, with the version of the file, and can save that list back. Only a
+/// project outside the root leaves its list.
+#[test]
+fn a_remote_client_keeps_a_gone_project_in_the_projects_root() {
+    use vvorkflow_protocol::Response;
+    let place = place();
+    let file = place.root.join("app.vvorkflow-workspace");
+    let (web, api) = (place.root.join("web"), place.root.join("api"));
+    write(&place, &file, &[&web, &api], None);
+    std::fs::remove_dir(&api).unwrap();
+    let owner = open(&place, &file);
+    let opened = OpenWorkspace {
+        watch: None,
+        path: text(&file),
+    };
+    let Response::Workspace(remote) = place
+        .engine
+        .handle_remote(Request::OpenWorkspace(opened), &[0; 32])
+        .unwrap()
+    else {
+        panic!("a workspace");
+    };
+    assert_eq!(remote.projects, owner.projects);
+    assert_eq!(remote.version, owner.version);
+    let save = WriteWorkspace {
+        path: remote.key.clone(),
+        expected_version: remote.version.clone(),
+        projects: remote.projects.clone(),
+        settings: WorkspaceSettings {
+            terminal_profile: Some("sh".to_owned()),
+        },
+    };
+    place
+        .engine
+        .handle_remote(Request::WriteWorkspace(save), &[0; 32])
+        .unwrap();
+    let saved = open(&place, &file);
+    assert_eq!(saved.projects, owner.projects);
+    assert_eq!(saved.settings.terminal_profile.as_deref(), Some("sh"));
+}
+
 #[test]
 fn the_state_of_a_workspace_comes_back_with_it_and_only_with_it() {
     let place = place();
@@ -219,6 +261,20 @@ fn the_state_of_a_workspace_comes_back_with_it_and_only_with_it() {
         .map(|project| project.name.as_str())
         .collect();
     assert_eq!(names, ["api", "web"]);
+}
+
+/// A temporary file that a stopped engine with the same process id left in
+/// the state folder never stops a write: each write takes a new name.
+#[test]
+fn a_temporary_file_that_a_stopped_engine_left_never_stops_a_write() {
+    let place = place();
+    let state = place.root.join(".vvorkflow/state");
+    std::fs::create_dir_all(&state).unwrap();
+    let left = state.join(format!(".recent.json.{}", std::process::id()));
+    std::fs::write(&left, "{").unwrap();
+    let api = open(&place, &place.root.join("api"));
+    let recent = place.engine.list_recent_workspaces(ListRecentWorkspaces {});
+    assert_eq!(recent[0].key, api.key);
 }
 
 #[test]

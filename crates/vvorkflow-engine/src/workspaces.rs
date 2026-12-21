@@ -221,7 +221,7 @@ impl Engine {
             let count = workspace.projects.len();
             workspace
                 .projects
-                .retain(|path| self.check_remote_workspace(path).is_ok());
+                .retain(|path| self.check_remote_project(path).is_ok());
             // A partial list cannot be used to overwrite the full file.
             if workspace.projects.len() != count {
                 workspace.version = None;
@@ -307,7 +307,7 @@ impl Engine {
             if peer.is_some() {
                 self.remote_project(&file, &request.path)?;
                 for project in &request.projects {
-                    self.check_remote_workspace(project)?;
+                    self.check_remote_project(project)?;
                 }
             }
             let conflict = || {
@@ -318,6 +318,7 @@ impl Engine {
                 tempfile::NamedTempFile::new_in(&folder).map_err(|e| io_error(e, &request.path))?;
             temporary
                 .write_all(text.as_bytes())
+                .and_then(|()| temporary.as_file().sync_all())
                 .map_err(|e| io_error(e, &request.path))?;
             if let Some(expected) = request.expected_version.filter(|v| !v.is_empty()) {
                 // Reject a symlink substituted for the file, and recheck the
@@ -346,6 +347,10 @@ impl Engine {
                         io_error(e.error, &request.path)
                     }
                 })?;
+            }
+            match cap_std::fs::Dir::open_ambient_dir(&folder, cap_std::ambient_authority()) {
+                Ok(folder) => sync_folder(&folder),
+                Err(error) => refused_sync(&error),
             }
         }
         self.open_scoped_workspace(
@@ -456,7 +461,9 @@ impl Engine {
         };
         self.projects.dir.create_dir_all(STATE).map_err(failed)?;
         let state = self.projects.dir.open_dir(STATE).map_err(failed)?;
-        let temporary = format!(".{file}.{}", std::process::id());
+        // A new name for each write, so that a file that a stopped engine
+        // left never stops a write.
+        let temporary = format!(".{file}.{}", uuid::Uuid::new_v4().simple());
         let mut options = cap_std::fs::OpenOptions::new();
         options.write(true).create_new(true);
         #[cfg(unix)]
@@ -475,7 +482,34 @@ impl Engine {
             .map_err(|failure| {
                 let _ = state.remove_file(&temporary);
                 failed(failure)
-            })
+            })?;
+        sync_folder(&state);
+        Ok(())
+    }
+}
+
+/// Syncs a folder after a rename in it, so that the new name is on the disk.
+/// The sync goes through a handle that reads the folder: on Linux, a handle
+/// of cap-std to a folder can be `O_PATH`, which cannot sync. Windows has no
+/// sync of a folder through std, and NTFS keeps the rename in its journal.
+fn sync_folder(folder: &cap_std::fs::Dir) {
+    #[cfg(unix)]
+    {
+        if let Err(error) = folder.open(".").and_then(|handle| handle.sync_all()) {
+            refused_sync(&error);
+        }
+    }
+    #[cfg(windows)]
+    let _ = folder;
+}
+
+/// A folder sync that fails never fails the write: the file is already on
+/// the disk under its new name, and some file systems refuse the sync of a
+/// folder (`EINVAL`). The engine logs the first failure only.
+fn refused_sync(error: &std::io::Error) {
+    static LOGGED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    if !LOGGED.swap(true, std::sync::atomic::Ordering::Relaxed) {
+        eprintln!("The engine cannot sync a folder after it replaced a file in it: {error}.");
     }
 }
 

@@ -64,17 +64,18 @@ function Rows({
     }
     wait(true)
     report('')
-    try {
-      await source.update(tree, staged ? 'unstage' : 'stage', path, revision, [
-        ...ids,
-      ])
-      set(new Set())
-    } catch (e) {
-      report(e instanceof Error ? e.message : String(e))
-    } finally {
-      await client.invalidateQueries({ queryKey: ['git', tree] })
-      wait(false)
-    }
+    await Promise.resolve()
+      .then(() =>
+        source.update(tree, staged ? 'unstage' : 'stage', path, revision, [
+          ...ids,
+        ]),
+      )
+      .then(() => set(new Set()))
+      .catch((e: unknown) => report(e instanceof Error ? e.message : String(e)))
+      .finally(async () => {
+        await client.invalidateQueries({ queryKey: ['git', tree] })
+        wait(false)
+      })
   }
   if (!groups.length || groups.reduce((n, g) => n + g.rows.length, 0) > 5000)
     return (

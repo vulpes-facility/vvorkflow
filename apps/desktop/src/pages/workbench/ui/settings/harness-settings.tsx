@@ -46,11 +46,12 @@ export function HarnessSettings({
   async function save(launch?: Launch) {
     if (busy) return
     setBusy(true)
-    try {
-      if (await onSave(launch)) discard()
-    } finally {
-      setBusy(false)
-    }
+    await Promise.resolve()
+      .then(() => onSave(launch))
+      .then((saved) => {
+        if (saved) discard()
+      })
+      .finally(() => setBusy(false))
   }
   return (
     <form

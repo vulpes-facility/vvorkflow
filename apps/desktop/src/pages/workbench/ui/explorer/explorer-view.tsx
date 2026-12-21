@@ -291,22 +291,26 @@ export function ExplorerView({
   const [approving, setApproving] = useState(false)
   const candidate = pending.find((item) => item.path === selected)
   async function approve() {
-    if (!candidate || !source.approveWorktree || approving) return
+    const approveWorktree = source.approveWorktree
+    if (!candidate || !approveWorktree || approving) return
     setApproving(true)
-    try {
-      await source.approveWorktree(candidate.project, candidate.path)
-      await Promise.all([
-        queryClient.invalidateQueries({ queryKey: ['settings'] }),
-        queryClient.invalidateQueries({
-          queryKey: ['engine', 'open', candidate.project],
-        }),
-      ])
-    } catch (error) {
-      setOpenError(error instanceof Error ? error.message : String(error))
-    } finally {
-      setApproving(false)
-      select(undefined)
-    }
+    await Promise.resolve()
+      .then(() => approveWorktree(candidate.project, candidate.path))
+      .then(() =>
+        Promise.all([
+          queryClient.invalidateQueries({ queryKey: ['settings'] }),
+          queryClient.invalidateQueries({
+            queryKey: ['engine', 'open', candidate.project],
+          }),
+        ]),
+      )
+      .catch((error: unknown) =>
+        setOpenError(error instanceof Error ? error.message : String(error)),
+      )
+      .finally(() => {
+        setApproving(false)
+        select(undefined)
+      })
   }
 
   const naming = asked && asked.kind !== 'trash' ? asked : undefined
