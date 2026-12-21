@@ -446,7 +446,9 @@ impl Mail {
         }
         let Some(command) = command else {
             self.unregister(&mut members, id);
-            return Ok(Answer::Once(Value::Null));
+            // The run is gone. Its caller gets the answer after the removal
+            // of its credential file, which the end of the run queued.
+            return Ok(Answer::Later(self.credentials.after(Ok(Value::Null))));
         };
         let address = member.address;
         let value = match command {
