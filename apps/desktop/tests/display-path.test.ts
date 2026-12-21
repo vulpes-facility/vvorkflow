@@ -48,6 +48,9 @@ describe('the system of an engine path', () => {
     ['//?/c:/repo', true],
     ['\\\\server\\share\\repo', true],
     ['\\\\.\\pipe\\vvorkflow', true],
+    // A folder of a WSL distribution, which a Windows engine opens.
+    ['\\\\wsl.localhost\\Ubuntu\\home\\me', true],
+    ['\\\\?\\UNC\\wsl.localhost\\Ubuntu\\home\\me', true],
     ['/Users/name/repo', false],
     ['/tmp/a\\b', false],
     ['//net/share', false],
