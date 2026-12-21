@@ -19,7 +19,7 @@ import {
   useState,
   type KeyboardEvent,
 } from 'react'
-import { cn, counted } from '@/shared/lib'
+import { cn, counted, useVirtualRows } from '@/shared/lib'
 import {
   Button,
   Dialog,
@@ -59,9 +59,14 @@ interface SearchViewProps {
 }
 
 /** One row of the tree of the results: a file, or a match in it. */
-type Row =
-  | { kind: 'file'; id: string; file: SearchFile }
-  | { kind: 'match'; id: string; file: SearchFile; match: SearchMatch }
+/**
+ * A row of the result tree, with its place among the rows of its level
+ * (`aria-posinset` of `aria-setsize`), because only the rows near the scroll
+ * area render.
+ */
+type Row = { id: string; file: SearchFile; position: number; size: number } & (
+  { kind: 'file' } | { kind: 'match'; match: SearchMatch }
+)
 
 const fileId = (file: SearchFile) => `${file.worktree}\0${file.path}`
 
@@ -190,9 +195,15 @@ export function SearchView({
     if (query) void start(query, next)
   }
 
-  const rows: Row[] = files.flatMap((file) => {
+  const rows: Row[] = files.flatMap((file, place) => {
     const id = fileId(file)
-    const row: Row = { kind: 'file', id, file }
+    const row: Row = {
+      kind: 'file',
+      id,
+      file,
+      position: place + 1,
+      size: files.length,
+    }
     if (collapsed.has(id)) return [row]
     return [
       row,
@@ -201,10 +212,21 @@ export function SearchView({
         id: `${id}\0${index}`,
         file,
         match,
+        position: index + 1,
+        size: file.matches.length,
       })),
     ]
   })
   const tabStop = rows.find((row) => row.id === active)?.id ?? rows[0]?.id
+  // The engine stops at 2,000 matches; only the rows near the scroll area
+  // render, and the tab stop of the tree always does.
+  const { ref: list, items: shown } = useVirtualRows({
+    ids: rows.map((row) => row.id),
+    kindOf: (index) => rows[index]!.kind,
+    // The rows are at least as high as a target (WCAG 2.2 SC 2.5.8).
+    fallback: 24,
+    keep: rows.findIndex((row) => row.id === tabStop),
+  })
   const count = files.reduce((sum, file) => sum + file.matches.length, 0)
   const canReplace =
     !!replace && state === 'done' && count > 0 && !truncated && !pending
@@ -230,10 +252,22 @@ export function SearchView({
   const nameOf = (path: string) =>
     worktrees.find((worktree) => worktree.path === path)?.name ?? path
 
+  // A row that the keyboard moves to may not have rendered yet: it gets the
+  // focus after the render that makes it the tab stop.
+  const pendingFocus = useRef<string>(undefined)
+  useEffect(() => {
+    const id = pendingFocus.current
+    const element = id && items.current.get(id)
+    if (!element) return
+    pendingFocus.current = undefined
+    element.focus()
+  })
   const focus = (id: string | undefined) => {
     if (!id) return
     setActive(id)
-    items.current.get(id)?.focus()
+    const element = items.current.get(id)
+    if (element) element.focus()
+    else pendingFocus.current = id
   }
   const setOpen = (file: SearchFile, open: boolean) => {
     const id = fileId(file)
@@ -557,13 +591,27 @@ export function SearchView({
       </p>
       {rows.length > 0 && (
         <ul
+          ref={list}
           role="tree"
           aria-label="Results"
           onKeyDown={onKeyDown}
           className="-mx-3"
         >
-          {rows.map((row) => {
+          {shown.map((item) => {
+            if (item.kind === 'space')
+              return (
+                <li
+                  key={item.key}
+                  role="none"
+                  aria-hidden
+                  style={{ height: item.height }}
+                />
+              )
+            const row = rows[item.index]!
             const props = {
+              'data-row-id': row.id,
+              'aria-posinset': row.position,
+              'aria-setsize': row.size,
               tabIndex: row.id === tabStop ? 0 : -1,
               onFocus: () => setActive(row.id),
               className:

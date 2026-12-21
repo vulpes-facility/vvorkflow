@@ -11,3 +11,4 @@ export {
 export { readColorToken, readPixelToken, readToken } from './tokens'
 export { draftWarning } from './removal'
 export { counted, plural } from './plural'
+export { useVirtualRows, type VirtualItem } from './virtual-rows'
