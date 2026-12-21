@@ -535,7 +535,9 @@ test('Ctrl+Shift+V toggles a full-width live preview and keeps the draft', async
   await expect(tab(page)).toHaveAccessibleDescription('Unsaved changes')
   expect(await disk(page)).toBe(before)
   await tab(page).click({ button: 'right' })
-  await page.getByRole('menuitem', { name: 'Preview to the side' }).click()
+  await page
+    .getByRole('menuitem', { name: 'Open Markdown preview to the side' })
+    .click()
   await expect(editor).toBeVisible()
   await expect(preview).toBeFocused()
   await editor.press('Meta+a')

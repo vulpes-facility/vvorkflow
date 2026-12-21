@@ -319,6 +319,39 @@ test('settings filters keep a draft and search across categories', async ({
   await expect(extension).toHaveValue('.draft')
 })
 
+// One command has one name: Hotkeys shows the name that the palette and the
+// menus show.
+test('Hotkeys shows the name of each command as the palette shows it', async ({
+  page,
+}) => {
+  await page.goto(story('all-commands'))
+  // A Markdown file makes the commands of the editor and of the preview
+  // available.
+  await page
+    .getByRole('treeitem', { name: /^README\.md/ })
+    .first()
+    .press('Enter')
+  await expect(page.getByRole('textbox', { name: 'README.md' })).toBeFocused()
+  await page.keyboard.press('F1')
+  const options = page
+    .getByRole('listbox', { name: 'Commands' })
+    .getByRole('option')
+  await expect(options.first()).toBeVisible()
+  const palette = await options.evaluateAll((all) =>
+    all.map((option) => option.firstElementChild?.textContent ?? ''),
+  )
+  await page.keyboard.press('Escape')
+
+  await page.getByRole('button', { name: 'Settings', exact: true }).click()
+  await page.getByRole('button', { name: 'Hotkeys' }).click()
+  const hotkeys = await page
+    .getByRole('table', { name: 'Hotkeys' })
+    .getByRole('rowheader')
+    .allTextContents()
+  expect(hotkeys.length).toBeGreaterThan(0)
+  expect(hotkeys.filter((name) => !palette.includes(name))).toEqual([])
+})
+
 test('Hotkeys filters the table by command or key and edits the matching row', async ({
   page,
 }) => {

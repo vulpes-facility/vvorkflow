@@ -246,8 +246,9 @@ These rules apply to each kind of tab in each group of the editor area: a file, 
 2. **Allowance** has one flat row for each supported agent.\
    The row shows the agent name and the freshness of its report: **Updated** or **Stale as of** with a local time, **Checking**, **Waiting for limits**, **Usage unavailable**, or **Not installed**.\
    Under the name, each limit window shows its period, a meter of the allowance left, the percentage left, and its local reset time when it is available.\
+   The windows of a group of models, as Antigravity reports them, show under the name of their group.\
    A refresh keeps the last figures visible.
-3. Activating the row of an agent opens its usage details in a popover at the side of the row: the status, the source, the engine, the update time, and the token and cost figures.\
+3. Activating the row of an agent opens its usage details in a popover at the side of the row: the status and the engine, and the source, the update time, and the token and cost figures when the report has them.\
    A click anywhere on the row opens the popover.
 4. **Workspace** shows the instruction files of one worktree of the workspace, each with its path relative to the worktree.\
    The picker changes only the worktree that this section shows.
@@ -437,7 +438,8 @@ Both are CodeMirror 6, in `apps/desktop/src/pages/workbench/ui/editor/`.
    In both editable and read-only comparisons, drag the divider or focus it and press Left or Right to adjust the panes.
    Each pane keeps at least 20% of the available width.
    Double-click the divider or press Enter on it to restore equal widths.
-   The tab keeps the ratio when the layout changes to one column and back.
+   The tab keeps the ratio when the layout changes to one column and back.\
+   The layout switch keeps the content, the cursor, the focus (not from another control, also when the search is open), the search, and the undo history, and waits for the end of an IME composition.
    The merge view is the scroll area of the wide diff: it takes the height of its host.\
    Its rules are in `src/app/styles/editor.css`, scoped to `data-diff-host`, because the theme of an editor cannot reach the elements around it.
 6. The keyboard can always leave (SC 2.1.2).\
@@ -493,8 +495,6 @@ Both are CodeMirror 6, in `apps/desktop/src/pages/workbench/ui/editor/`.
 
 Known gaps:
 
-- The layout switch of the diff keeps the content, the cursor, the focus (not from another control, also when the search is open), and the search, and waits for the end of an IME composition.\
-  It does not keep the undo history.
 - A text with a `\r` in a line, from a mixed text, shows a control character at the end of that line.
 - In the wide diff, F6 lands on the original side first.
 - The editor has no auto-closing of brackets, no folding, and no autocomplete.

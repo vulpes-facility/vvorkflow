@@ -42,6 +42,7 @@ import { firstNotice, PanelNoticesContext } from '../../model/notices'
 import type { EditorSnapshot, ViewerSnapshot } from '../../model/workspace-tabs'
 import { isDocument } from '../../model/documents'
 import { isMarkdown, TabActions } from '../../model/tab-actions'
+import { commandName } from '../../model/shortcuts'
 import type { Reveal } from '../editor/reveal'
 import { focusContentOnPress } from './focus-tab'
 
@@ -488,7 +489,7 @@ function TabMenuItems({
               Open preview
             </ContextMenuItem>
             <ContextMenuItem onClick={() => openPreview(worktree, path, true)}>
-              Preview to the side
+              {commandName('markdown-split')}
             </ContextMenuItem>
           </>
         )}

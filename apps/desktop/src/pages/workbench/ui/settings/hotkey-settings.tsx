@@ -3,14 +3,18 @@ import { useId, useRef, useState } from 'react'
 import { formatShortcut, type Platform } from '@/shared/lib'
 import { ErrorMark, IconButton, Input } from '@/shared/ui'
 import { commandKey } from '../../model/command-input'
-import { bindings, chord, conflict, type Bindings } from '../../model/shortcuts'
+import {
+  assignable,
+  chord,
+  conflict,
+  type Bindings,
+} from '../../model/shortcuts'
 import { SettingsSearch } from './settings-search'
 
-// The commands that take a key from the user: those with a name.
-const commands = Object.entries(bindings)
-  .flatMap(([id, { name, key }]) =>
-    name ? [[id, { name, key }] as const] : [],
-  )
+// The commands that take a key from the user, with the names of the one
+// table of the commands.
+const commands = Object.entries(assignable)
+  .map(([id, item]): [string, { name: string; key?: string }] => [id, item])
   .sort(([, a], [, b]) => a.name.localeCompare(b.name))
 const names = Object.fromEntries(commands)
 
