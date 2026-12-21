@@ -40,16 +40,20 @@ const runtime = join(base, 'run')
 let tauriDriver: ChildProcess | undefined
 
 /**
- * The environment of the apps and their engines: the folders of the tests.
- * On Linux, the apps get it from the driver; on Windows, from the test.
+ * The environment of the apps and their engines of one run of the tests,
+ * with the folders in `folder`. On Linux, the apps get it from the driver;
+ * on Windows, from the test.
  */
-const environment = () => ({
+const runEnvironment = (folder: string) => ({
   ...process.env,
-  VVORKFLOW_ROOT: root,
-  XDG_RUNTIME_DIR: runtime,
-  XDG_CONFIG_HOME: join(base, 'config'),
-  XDG_DATA_HOME: join(base, 'data'),
+  VVORKFLOW_ROOT: join(folder, 'projects'),
+  XDG_RUNTIME_DIR: join(folder, 'run'),
+  XDG_CONFIG_HOME: join(folder, 'config'),
+  XDG_DATA_HOME: join(folder, 'data'),
 })
+
+/** The environment of the apps and their engines of this run. */
+const environment = () => runEnvironment(base)
 
 /** A new project in the projects root, with a file. */
 function project(name: string): string {
@@ -218,6 +222,39 @@ test(
         async () => (await screen(session)).includes('42-old'),
         'its screen comes back',
       )
+    } finally {
+      await session.close()
+    }
+  },
+)
+
+test(
+  'a later run of the tests on Windows has its own settings and engine',
+  { skip: !app || process.platform !== 'win32', timeout },
+  async () => {
+    // A run of this file starts the engine of its own folders. A later run on
+    // the same computer, such as a later step of CI or a run of a developer,
+    // must not meet the settings or the engine of this run.
+    let session = await Session.start(
+      driver,
+      app!,
+      [project('this-run')],
+      environment(),
+    )
+    try {
+      await opened(session, 'this-run')
+    } finally {
+      await session.close()
+    }
+    const later = mkdtempSync(join(tmpdir(), 'vv-app-'))
+    const folder = join(later, 'projects', 'later-run')
+    mkdirSync(folder, { recursive: true })
+    writeFileSync(join(folder, 'notes.md'), '# later run\n')
+    session = await Session.start(driver, app!, [folder], runEnvironment(later))
+    try {
+      await opened(session, 'later-run').catch(async (thrown: unknown) => {
+        throw new Error(`${String(thrown)}: ${await describe(session)}`)
+      })
     } finally {
       await session.close()
     }
