@@ -9,6 +9,7 @@ import { spawn, spawnSync, type ChildProcess } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
 import {
   copyFileSync,
+  existsSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
@@ -21,6 +22,7 @@ import { createServer, type AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { after, before, test } from 'node:test'
+import { fileURLToPath } from 'node:url'
 import { activeTitle, screen, typeInTerminal } from './terminal.ts'
 import { Key, listens, Session, until } from './webdriver.ts'
 
@@ -221,6 +223,138 @@ test(
     } finally {
       await session.close()
     }
+  },
+)
+
+/** What the observer of the windows saw (window-probe.ps1). */
+interface Seen {
+  kind: 'process' | 'window'
+  t: number
+  pid: number
+  ppid?: number
+  name?: string
+  class?: string
+  title?: string
+}
+
+/**
+ * Starts the passive observer of the windows of this desktop, and gives a
+ * function that stops it and returns what it saw.
+ */
+async function observeWindows(): Promise<() => Promise<Seen[]>> {
+  const folder = mkdtempSync(join(tmpdir(), 'vv-windows-'))
+  const [out, ready, stop] = ['seen.jsonl', 'ready', 'stop'].map((name) =>
+    join(folder, name),
+  )
+  const probe = join(
+    dirname(fileURLToPath(import.meta.url)),
+    'window-probe.ps1',
+  )
+  const observer = spawn(
+    'pwsh',
+    ['-NoProfile', '-File', probe, '-Out', out, '-Ready', ready, '-Stop', stop],
+    { stdio: ['ignore', 'inherit', 'inherit'] },
+  )
+  const ended = new Promise<void>((resolve) =>
+    observer.once('exit', () => resolve()),
+  )
+  await until(
+    async () => existsSync(ready),
+    'the observer of the windows starts',
+  )
+  return async () => {
+    writeFileSync(stop, '')
+    await ended
+    return readFileSync(out, 'utf8')
+      .split('\n')
+      .filter(Boolean)
+      .map((line) => JSON.parse(line) as Seen)
+  }
+}
+
+/**
+ * Each window that the observer saw, with the programs from its process up
+ * to the first one that the observer did not see, and whether one of them
+ * is a root.
+ */
+function windows(seen: Seen[], root: (process: Seen) => boolean) {
+  const processes = new Map<number, Seen>()
+  for (const entry of seen)
+    if (entry.kind === 'process') processes.set(entry.pid, entry)
+  return seen.flatMap((entry) => {
+    if (entry.kind !== 'window') return []
+    const chain: Seen[] = []
+    for (let p = processes.get(entry.pid); p && chain.length < 32;) {
+      chain.push(p)
+      if (root(p)) break
+      p = p.ppid ? processes.get(p.ppid) : undefined
+    }
+    const programs = chain.map((p) => `${p.name} ${p.pid}`).join(' < ')
+    return [
+      {
+        text: `${entry.class} "${entry.title}" of ${programs || entry.pid}`,
+        program: chain[0]?.name ?? '',
+        under: chain.some(root),
+      },
+    ]
+  })
+}
+
+// A helper program of the app or of the engine, such as the usage of an
+// agent that the Agents view reads, never shows a window
+// (docs/architecture/workbench.md, "Agents"). It runs only on a runner of
+// CI with `VVORKFLOW_OBSERVE_WINDOWS`: its check of the observer shows a
+// console window, and the Codex CLI of the runner is a real helper.
+test(
+  'the helper programs of the Agents view show no window on Windows',
+  {
+    skip:
+      !app ||
+      process.platform !== 'win32' ||
+      !process.env.VVORKFLOW_OBSERVE_WINDOWS,
+    timeout,
+  },
+  async (t) => {
+    const stop = await observeWindows()
+    // A check of the observer: a console program of a process without a
+    // console gets a console window of its own.
+    const check = spawn('cmd.exe', ['/d', '/c', 'ping -n 3 127.0.0.1 >nul'], {
+      detached: true,
+      stdio: 'ignore',
+    })
+    await new Promise((resolve) => check.once('exit', resolve))
+    const session = await Session.start(
+      driver,
+      app!,
+      [project('agents-view')],
+      environment(),
+    )
+    try {
+      await opened(session, 'agents-view')
+      await (
+        await session.wait('button[role="tab"][aria-label="Agents"]')
+      ).click()
+      await (await session.wait('button[aria-label="Refresh Agents"]')).click()
+      // The usage of Codex starts its app server, which ends without an
+      // account.
+      await new Promise((resolve) => setTimeout(resolve, 15_000))
+    } finally {
+      await session.close()
+    }
+    const seen = await stop()
+    const ofApp = (p: Seen) =>
+      p.pid === session.app?.pid || p.name === 'vvorkflow-server.exe'
+    for (const window of windows(seen, ofApp)) t.diagnostic(window.text)
+    assert.ok(
+      windows(seen, (p) => p.pid === check.pid).some((w) => w.under),
+      'the observer sees the console window of its check',
+    )
+    // The windows of the app and of its WebView2 are not helpers.
+    const own = ['vvorkflow-desktop.exe', 'msedgewebview2.exe']
+    const helpers = windows(seen, ofApp)
+      .filter((w) => w.under && !own.includes(w.program))
+      .map((w) => w.text)
+    assert.deepEqual(helpers, [], 'a helper program showed a window')
   },
 )
 
