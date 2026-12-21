@@ -10,7 +10,9 @@ There is no separate design file.
    A semantic variable MUST refer to one primitive with `var(--vv-*)`.
 3. Use the semantic variables only through the Tailwind utilities of `src/app/styles/index.css`, for example `bg-editor` and `text-muted-foreground`.\
    Do not write a raw color in a component, and do not use an arbitrary color class.\
-   A size, a font size or a radius also comes from a utility of the theme or a `--vv-*` token, also inside `min()` or `calc()`: do not write a raw length, such as `text-[0.8rem]`, in an arbitrary value.
+   A size, a font size or a radius also comes from a utility of the theme or a `--vv-*` token, also inside `min()` or `calc()`: do not write a raw length, such as `text-[0.8rem]`, in an arbitrary value.\
+   Merge classes only with `cn` of `src/shared/lib`, which knows each name that the theme adds, such as the font size `text-ui` and the size `h-row`; a later class of a group replaces an earlier one, and a class of another group with the same prefix, such as the color of `text-primary-foreground`, stays.
+   oxlint refuses an import of the `cn` package in `src/`, and `apps/desktop/tests/class-names.test.ts` checks each name of the theme.
 4. Map each third-party theme, such as dockview, to the semantic variables, as `src/app/styles/dockview-theme.css` does.
 5. The app icon is the exception to rule 1, because an icon file cannot read `tokens.css`.\
    Its source, `apps/desktop/src-tauri/icons/icon.svg`, keeps the sRGB values of the tokens that it uses.\

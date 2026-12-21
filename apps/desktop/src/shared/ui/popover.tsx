@@ -1,6 +1,6 @@
 import { renderPopup } from './popup'
 import { Popover as PopoverPrimitive } from '@base-ui/react/popover'
-import { cn } from 'cn'
+import { cn } from '@/shared/lib'
 import {
   createContext,
   useCallback,

@@ -1,6 +1,6 @@
 import { renderPopup } from './popup'
 import { Tooltip as TooltipPrimitive } from '@base-ui/react/tooltip'
-import { cn } from 'cn'
+import { cn } from '@/shared/lib'
 
 function TooltipProvider({
   delay = 0,

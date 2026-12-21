@@ -1,4 +1,4 @@
-import { cn } from 'cn'
+import { cn } from '@/shared/lib'
 
 /**
  * A check box: the native control, with a target of 24 by 24 CSS pixels
