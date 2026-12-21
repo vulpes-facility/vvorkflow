@@ -490,6 +490,9 @@ Both are CodeMirror 6, in `apps/desktop/src/pages/workbench/ui/editor/`.
     A click on it, or the key of the command **Show the line history** (`mod+Shift+B`) in the editor, opens the line history.\
     It has no tab stop, so Tab still indents, and its tooltip shows the shortcut.\
     An answer that comes during an IME composition does not show. The editor asks again when the composition ends.
+12. The editor keeps its cursor and its selection each time it gets the focus, from a tab, **Go back**, a shortcut or another source, also when the page is busy.\
+    A browser puts the caret at the start of an editable element that gets the focus while the selection of the page is in another place.
+    So the focus event of the editor sets the selection of the page to the main selection of the editor, before CodeMirror reads the caret (`keepSelectionOnFocus` in `editor-kit.ts`).
 
 Known gaps:
 
