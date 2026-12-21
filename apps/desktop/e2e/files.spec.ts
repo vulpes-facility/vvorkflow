@@ -16,6 +16,8 @@ declare global {
     }
     /** The links that the previews opened outside the app. */
     openedLinks?: string[]
+    /** Lets a held write of the sample files go on. */
+    finishWrite?: () => void
   }
 }
 
@@ -267,6 +269,42 @@ test('a save over a file that another program changed asks first', async ({
   await dialog.getByRole('button', { name: 'Use disk version' }).click()
   await expect(editor).toHaveText('Theirs.')
   await expect(tab(page)).toHaveAccessibleDescription('')
+})
+
+test('the question of a conflict stays, with its buttons disabled, until the overwrite ends', async ({
+  page,
+}) => {
+  const editor = await openScratch(page)
+  await editor.press('Control+Home')
+  await page.keyboard.type('Mine. ')
+  await page.evaluate(() =>
+    window.sampleFiles!.change('scratch.md', 'Other.\n'),
+  )
+  await page.keyboard.press('Meta+S')
+  const dialog = page.getByRole('dialog', {
+    name: 'scratch.md changed on the disk',
+  })
+  await expect(dialog).toBeVisible()
+  // The write of the overwrite waits until the test lets it go.
+  await page.evaluate(() => {
+    const files = window.sampleFiles!
+    const write = files.write
+    files.write = (...args) =>
+      new Promise((resolve, reject) => {
+        window.finishWrite = () => void write(...args).then(resolve, reject)
+      })
+  })
+  await dialog.getByRole('button', { name: 'Overwrite' }).click()
+  for (const name of ['Cancel', 'Use disk version', 'Overwrite'])
+    await expect(dialog.getByRole('button', { name })).toBeDisabled()
+  await page.keyboard.press('Escape')
+  await expect(dialog).toBeVisible()
+
+  await page.evaluate(() => window.finishWrite!())
+  await expect(dialog).toBeHidden()
+  await expect(editor).toBeFocused()
+  await expect(tab(page)).toHaveAccessibleDescription('')
+  expect(await disk(page)).toMatch(/^Mine\. # Job queue/)
 })
 
 for (const restored of [false, true]) {
