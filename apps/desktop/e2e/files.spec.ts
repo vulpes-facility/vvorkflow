@@ -1002,6 +1002,17 @@ test('Go back from a media tab returns to the last place in a text editor', asyn
   await page.keyboard.press('Enter')
   const viewer = page.locator('[data-viewer-focus]:visible')
   await expect(viewer).toBeFocused()
+  // The page stays busy after the editor gets the focus, as on a loaded
+  // computer, so the browser reports its caret at the start of the text late.
+  await page.evaluate(() => {
+    const busy = ({ target }: FocusEvent) => {
+      if (!(target instanceof Element && target.matches('.cm-content'))) return
+      document.removeEventListener('focusin', busy)
+      const end = performance.now() + 300
+      while (performance.now() < end);
+    }
+    document.addEventListener('focusin', busy)
+  })
   await viewer.press('Control+Alt+b')
   await expect(editor).toBeFocused()
   await expect(
