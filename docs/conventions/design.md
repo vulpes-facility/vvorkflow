@@ -183,7 +183,8 @@ The shell follows value 5 of the [core values](../core-values.md).
    A shortcut that moves the focus out of the popover, or opens another layer such as the palette, a dialog or a menu, closes it.\
    Such a shortcut acts from the trigger of the popover (`focusOrigin`): the layer gives the focus back to the trigger when it closes, and F6 moves from the region of the trigger.\
    Its targets are 24 by 24 CSS pixels or more, it uses only the design tokens, and it stays in a window of 320 CSS pixels.\
-   Content that shows on hover or keyboard focus, such as the tooltip of its control, follows WCAG 2.2 SC 1.4.13: Escape closes it, the pointer can move onto it, and it stays until the user moves away.
+   Content that shows on hover or keyboard focus, such as the tooltip of its control, follows WCAG 2.2 SC 1.4.13: Escape closes it, the pointer can move onto it, and it stays until the user moves away.\
+   A tooltip slides in by no more than its offset from its control, so it never moves over the control where the pointer rests.
 4. A browser page hides while a popover covers it, because a webview stays over the web UI ([Browser panel](../architecture/workbench.md#browser-panel)).
 5. `e2e/details.spec.ts` checks these rules on the `Screens/Details` stories: the place of each row before and after a popover or a dialog opens, the keyboard, the focus, the window of 320 CSS pixels, and the browser page.
 
@@ -198,12 +199,14 @@ These rules apply to each kind of tab in each group of the editor area: a file, 
    A suffix is `(changes)`, `(preview)`, `(read-only)` or the comparison of a review.\
    A suffix that is longer than the tab, such as a commit range, leaves `--vv-tab-name-min-w` for the start of the name.
 3. The accessible name of a tab is its whole title.
-4. A hover, after the delay of the tooltips, and a keyboard focus of a tab show its tooltip: the whole title, and under it the path of a file or the address of a page.\
+4. A hover, after the delay of the tooltips, and a keyboard focus of a tab show its tooltip: the whole title, and after it the path of a file or the address of a page, on one line above the tab.\
+   When the line does not fit above the tab, as in a narrow window or with a long path, the tooltip opens under the tab.\
+   The tooltip never covers its tab, also while it slides in.\
    A terminal, Settings and Welcome show only the title.\
    Two files with the same name are different in the paths of their tooltips.\
    Escape closes the tooltip, and the pointer can move onto it (WCAG 2.2 SC 1.4.13).\
    The close icon keeps its own tooltip, and the tab menu and a drag close the tooltip of the tab.\
-   A browser page hides while a tooltip covers it, because a webview stays over the web UI; a tooltip at the side of the page leaves it shown ([Browser panel](../architecture/workbench.md#browser-panel)).
+   A browser page hides while a tooltip covers it, because a webview stays over the web UI; a tooltip at the side of the page, such as the tooltip of its tab above the tab, leaves it shown ([Browser panel](../architecture/workbench.md#browser-panel)).
 5. A row with more tabs than it shows scrolls on one line.\
    The selected tab of each group and the focused tab show in their row.\
    The count of the hidden tabs keeps its width, so that a scroll does not change the width of the row.
