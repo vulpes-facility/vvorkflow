@@ -79,6 +79,25 @@ test('Alt pressed and released alone gives the focus to the menu bar', async ({
   ).toBeFocused()
 })
 
+test('an open menu keeps Alt, F10 and F6, as it keeps the shortcuts of the window', async ({
+  page,
+}) => {
+  const welcome = page
+    .getByRole('main', { name: 'Editor' })
+    .getByRole('tab', { name: 'Welcome' })
+  const menu = page.getByRole('menu')
+  const focused = () =>
+    menu.evaluate((element) => element.contains(document.activeElement))
+  for (const key of ['Alt', 'F10', 'F6']) {
+    await welcome.click({ button: 'right' })
+    await expect.poll(focused).toBe(true)
+    await page.keyboard.press(key)
+    expect(await focused(), key).toBe(true)
+    await page.keyboard.press('Escape')
+    await expect(menu).toBeHidden()
+  }
+})
+
 test('an item of a menu runs its command', async ({ page }) => {
   const sideBar = page.locator('[data-region="side-bar"]')
   await expect(sideBar).toBeVisible()
