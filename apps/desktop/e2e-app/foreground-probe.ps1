@@ -11,9 +11,10 @@
 #
 # For each, it prints as JSON the presses of an Alt key that another
 # process sent, the program in the foreground when the start stopped, and
-# whether the taskbar button of the app flashed. It takes the foreground and
-# presses a key, so it does nothing when the user gave input in the last 5
-# minutes. With -Check, it only prints the seconds since the last input.
+# whether the taskbar button of the app flashed; or that it could not observe
+# them. It takes the foreground and presses a key, so it does nothing when
+# the user gave input in the last 5 minutes. With -Check, it only prints the
+# seconds since the last input.
 param([string]$Exe, [string]$Folder, [string]$Ready, [string]$Done, [int]$App, [switch]$Check)
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.Windows.Forms
@@ -52,7 +53,8 @@ public static class ForegroundProbe {
   [DllImport("kernel32.dll")] static extern IntPtr GetModuleHandle(string name);
   static HookProc keep;
   static IntPtr hook;
-  public static void Watch() {
+  /// Starts to count the Alt keys, and returns whether the hook started.
+  public static bool Watch() {
     keep = (code, wParam, lParam) => {
       var k = (KBDLLHOOKSTRUCT)Marshal.PtrToStructure(lParam, typeof(KBDLLHOOKSTRUCT));
       // LLKHF_INJECTED, and VK_MENU, VK_LMENU or VK_RMENU.
@@ -61,6 +63,7 @@ public static class ForegroundProbe {
     };
     // WH_KEYBOARD_LL
     hook = SetWindowsHookEx(13, keep, GetModuleHandle(null), 0);
+    return hook != IntPtr.Zero;
   }
   public static void Unwatch() { UnhookWindowsHookEx(hook); }
 
@@ -75,7 +78,9 @@ public static class ForegroundProbe {
   [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern uint RegisterWindowMessage(string name);
   static WndProc keepProc;
   static IntPtr previousProc;
-  public static void WatchFlashes(IntPtr window, uint app) {
+  /// Starts to count the flashes of the app, and returns whether the shell
+  /// takes the window as a shell hook window.
+  public static bool WatchFlashes(IntPtr window, uint app) {
     var shell = RegisterWindowMessage("SHELLHOOK");
     keepProc = (hWnd, msg, wParam, lParam) => {
       // HSHELL_FLASH: the taskbar button of the window lParam flashes.
@@ -88,7 +93,7 @@ public static class ForegroundProbe {
     };
     // GWLP_WNDPROC
     previousProc = SetWindowProc(window, -4, keepProc);
-    RegisterShellHookWindow(window);
+    return previousProc != IntPtr.Zero && RegisterShellHookWindow(window);
   }
   public static void UnwatchFlashes(IntPtr window) { DeregisterShellHookWindow(window); }
 
@@ -190,10 +195,17 @@ $timer.add_Tick({
     }
   }
 })
+# Without its observers, the probe measures nothing, which is not a zero.
 $form.add_Shown({
-  [ForegroundProbe]::Watch()
-  [ForegroundProbe]::WatchFlashes($form.Handle, $App)
-  $timer.Start()
+  if (-not [ForegroundProbe]::Watch()) {
+    $script:result = @{ unavailable = 'the keyboard hook did not start' }
+    Stop-Probe
+  } elseif (-not [ForegroundProbe]::WatchFlashes($form.Handle, $App)) {
+    $script:result = @{ unavailable = 'the shell hook window did not start' }
+    Stop-Probe
+  } else {
+    $timer.Start()
+  }
 })
 [System.Windows.Forms.Application]::Run($form)
 [ForegroundProbe]::Unwatch()

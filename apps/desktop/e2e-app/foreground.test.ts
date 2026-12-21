@@ -154,6 +154,12 @@ test(
       await exited
       const result = JSON.parse(output)
       if (result.skipped) return t.skip(result.skipped)
+      // An observation that did not start is a failure, not a zero.
+      assert.equal(
+        result.unavailable,
+        undefined,
+        `the probe could not observe: ${result.unavailable}`,
+      )
       t.diagnostic(`foreground lock timeout: ${result.lockTimeout} ms`)
       const steps: Record<string, Step | undefined> = {
         before: result.before,
