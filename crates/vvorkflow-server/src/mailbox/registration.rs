@@ -515,6 +515,35 @@ mod tests {
         assert_eq!(std::fs::read(&file).unwrap(), key.as_bytes());
     }
 
+    // An explicit unregister MUST answer after its credential file is gone,
+    // also while the disk of the credential files does not answer. The run
+    // ends at once, and the lock of the mailbox stays free.
+    #[test]
+    fn an_unregister_answers_after_its_credential_file_is_gone() {
+        let (_root, endpoint) = endpoint();
+        let mail = Mail::default();
+        let native = Uuid::new_v4();
+        let file = path(&endpoint, Agent::Claude, native).unwrap();
+        let (_, _, (agent, key, _), _) = register(&mail, &endpoint, native);
+        assert!(file.exists());
+        let disk = mail.credentials.hold();
+        let answer = mail.plugin(agent, key, native, None, None).unwrap();
+        assert!(mail.runs.try_lock().unwrap().is_empty());
+        let Answer::Later(mut answer) = answer else {
+            panic!("the unregister answered before its credential file was gone");
+        };
+        assert!(
+            answer.try_recv().is_err(),
+            "the answer came before the disk"
+        );
+        drop(disk);
+        assert_eq!(answer.blocking_recv().unwrap(), Ok(Value::Null));
+        assert!(
+            !file.exists(),
+            "the unregister answered before its credential file was gone"
+        );
+    }
+
     // The credential files of a conversation change in the order of its runs,
     // so the removal for an ended run never deletes the file of the next run.
     #[test]
