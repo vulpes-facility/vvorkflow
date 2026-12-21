@@ -35,7 +35,8 @@ M5 adds three error codes: `conflict`, the state is not the state that the clien
 2. Each path and each name in the protocol is the exact name, as UTF-8.\
    A listing and the git status leave out a name that is not valid UTF-8.\
    `folder.open` refuses a folder whose path is not valid UTF-8 (`invalidArgument`), and leaves out a worktree of its repository whose path is not valid UTF-8.\
-   The engine never puts a replacement character in a name, so two entries never have one name in the protocol.
+   The engine never puts a replacement character in a name, so two entries never have one name in the protocol.\
+   Inside the engine, each path that git writes, such as the path of a worktree or of a git directory, keeps its exact bytes; the engine leaves out a path that is not UTF-8 only in its answers.
 3. The engine refuses each request of this section for a `.git` entry at any depth of a worktree, and for each path in it (`permissionDenied`).\
    This rule also applies to a `.git` name that does not exist yet, so no request can make a `.git` entry, and to a folder with no repository.\
    The engine compares each name of the path, and each name after the symbolic links in the worktree, with `.git` in each letter case.\
