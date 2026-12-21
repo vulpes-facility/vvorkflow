@@ -64,7 +64,8 @@ pub struct Exit {
 /// What a session has for a client, in order.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Delivery {
-    /// The screen bytes of the state, for a terminal of this size.
+    /// The screen bytes of the state, for a terminal of this size: with the
+    /// scrollback, or, in an overload snapshot, the visible rows only.
     Screen {
         columns: u16,
         rows: u16,
@@ -111,6 +112,15 @@ struct Queue {
     bytes: usize,
     /// The client waits for a screen: no output goes to its queue.
     screen: bool,
+    /// The client fell behind: its queue overflowed, and until the overload
+    /// ends, it gets overload snapshots, and the output changes only the
+    /// state.
+    behind: bool,
+    /// Output or a size change came after the last snapshot of a client that
+    /// is behind.
+    stale: bool,
+    /// The time of the last overload snapshot of the client.
+    snapshot_at: Option<Instant>,
     /// The output of the current read changed the queue: the end of the read
     /// calls `wake`.
     changed: bool,
@@ -132,6 +142,9 @@ impl Queue {
             items: VecDeque::new(),
             bytes: 0,
             screen,
+            behind: false,
+            stale: false,
+            snapshot_at: None,
             changed: false,
             wake,
         }
@@ -176,6 +189,7 @@ impl State {
             .filter(|q| {
                 q.subscription != Subscription::EndOnly
                     && !q.screen
+                    && !q.behind
                     && q.bytes + part.len() <= OUTPUT_LIMIT
             })
             .min_by_key(|q| q.accepts_passive)
@@ -184,12 +198,20 @@ impl State {
             if queue.screen || queue.subscription == Subscription::EndOnly {
                 continue;
             }
+            if queue.behind {
+                if !queue.stale {
+                    queue.stale = true;
+                    queue.changed = true;
+                }
+                continue;
+            }
             queue.bytes += part.len();
             queue.changed = true;
             if queue.bytes > OUTPUT_LIMIT {
                 queue.items.clear();
                 queue.bytes = 0;
-                queue.screen = true;
+                queue.behind = true;
+                queue.stale = true;
                 continue;
             }
             let passive = queue.accepts_passive && responder != Some(queue.client);
@@ -227,7 +249,16 @@ impl State {
     fn resize(&mut self, columns: u16, rows: u16) {
         self.terminal.resize(columns, rows);
         for queue in &mut self.clients {
-            if !queue.screen && queue.subscription != Subscription::EndOnly {
+            if queue.screen || queue.subscription == Subscription::EndOnly {
+                continue;
+            }
+            // The next snapshot of a client that is behind has the new size.
+            if queue.behind {
+                if !queue.stale {
+                    queue.stale = true;
+                    (queue.wake)();
+                }
+            } else {
                 queue.items.push_back(Delivery::Resized { columns, rows });
                 (queue.wake)();
             }
@@ -236,7 +267,7 @@ impl State {
 
     /// Takes what waits for `client` at the time `now`, as [`Session::take`]
     /// describes.
-    fn take(&mut self, client: ClientId, _now: Instant) -> Vec<Delivery> {
+    fn take(&mut self, client: ClientId, now: Instant) -> Vec<Delivery> {
         let State {
             terminal, clients, ..
         } = self;
@@ -245,13 +276,37 @@ impl State {
         };
         let queue = &mut clients[index];
         let mut out = Vec::new();
-        if queue.screen {
+        let ended = queue
+            .items
+            .iter()
+            .any(|item| matches!(item, Delivery::Ended(_)));
+        // An attach asks for the full screen, and so does the end of an
+        // overload: the client took the last snapshot and no output came
+        // after it, or the session ended.
+        if queue.screen || (queue.behind && (!queue.stale || ended)) {
             queue.screen = false;
+            queue.behind = false;
+            queue.stale = false;
             out.push(Delivery::Screen {
                 columns: terminal.columns(),
                 rows: terminal.rows(),
                 bytes: terminal.screen(),
             });
+        } else if queue.behind
+            && queue
+                .snapshot_at
+                .is_none_or(|last| now >= last + SNAPSHOT_TIME)
+        {
+            queue.stale = false;
+            queue.snapshot_at = Some(now);
+            out.push(Delivery::Screen {
+                columns: terminal.columns(),
+                rows: terminal.rows(),
+                bytes: terminal.snapshot(),
+            });
+            // The writer of the connection takes again after it sent the
+            // snapshot: that take tells that the client took it.
+            (queue.wake)();
         }
         out.extend(queue.items.drain(..));
         queue.bytes = 0;
@@ -263,8 +318,10 @@ impl State {
 
     /// The time at which a delivery for `client` waits, as [`Session::due`]
     /// describes.
-    fn due(&self, _client: ClientId) -> Option<Instant> {
-        None
+    fn due(&self, client: ClientId) -> Option<Instant> {
+        let queue = self.clients.iter().find(|queue| queue.client == client)?;
+        let last = queue.snapshot_at?;
+        (queue.behind && queue.stale).then_some(last + SNAPSHOT_TIME)
     }
 }
 
@@ -454,6 +511,9 @@ impl Session {
                         .retain(|item| matches!(item, Delivery::Ended(_)));
                     queue.bytes = 0;
                     queue.screen = true;
+                    queue.behind = false;
+                    queue.stale = false;
+                    queue.snapshot_at = None;
                     // The caller takes the screen after the answer.
                     queue.changed = false;
                     if queue.subscription == Subscription::EndOnly {
@@ -510,6 +570,8 @@ impl Session {
         }
         queue.subscription = Subscription::EndOnly;
         queue.screen = false;
+        queue.behind = false;
+        queue.stale = false;
         queue.changed = false;
         queue
             .items
@@ -527,8 +589,11 @@ impl Session {
     }
 
     /// Takes what waits for a client: a screen, made from the state of this
-    /// moment, or the queued output and events. After [`Delivery::Ended`],
-    /// the client is no longer attached.
+    /// moment, or the queued output and events. A client that fell behind
+    /// gets an overload snapshot of the visible rows at most once each
+    /// [`SNAPSHOT_TIME`], while output came after the last one, and then the
+    /// full screen. After [`Delivery::Ended`], the client is no longer
+    /// attached.
     pub fn take(&self, client: ClientId) -> Vec<Delivery> {
         self.state.lock().take(client, Instant::now())
     }

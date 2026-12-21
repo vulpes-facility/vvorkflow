@@ -113,6 +113,13 @@ impl Terminal {
     pub fn screen(&self) -> Vec<u8> {
         screen::screen(&self.emulator, &self.parser.pending(), SCREEN_LIMIT)
     }
+
+    /// The screen bytes of the visible rows only, with no line of the
+    /// scrollback: an overload snapshot for a client that fell behind
+    /// (`docs/architecture/terminals.md`, "Attach, output, and input").
+    pub fn snapshot(&self) -> Vec<u8> {
+        screen::snapshot(&self.emulator, &self.parser.pending())
+    }
 }
 
 fn clamp_size(columns: u16, rows: u16) -> (usize, usize) {
