@@ -193,14 +193,17 @@ test(
       'export VV_MARK=phone; echo "$VV_MARK" > terminal-proof',
       'phone\n',
     )
+    // While the PC cannot be reached, only Reconnecting shows, and the next
+    // probe after the PC comes back restores the page with no Retry; the
+    // longest wait between two probes is 10 seconds.
     host.stdin.write('pause\n')
     await wait('ANDROID_PAUSED')
-    await button('Retry').waitFor()
+    await page.getByText('Reconnecting…').waitFor()
     await expect(button('Enter')).toBeDisabled()
     host.stdin.write('resume\n')
     await wait('ANDROID_RESUMED')
-    await tap('Retry')
-    await expect(button('Enter')).toBeEnabled()
+    await expect(button('Enter')).toBeEnabled({ timeout: 20_000 })
+    await expect(page.getByText('Reconnecting…')).toBeHidden()
     await command(
       'echo "${VV_MARK}-online" >> terminal-proof',
       'phone\nphone-online\n',
