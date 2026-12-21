@@ -4,8 +4,9 @@
 # and its command line, for each top-level window that a process shows, with
 # its class, its title and its process, and for each file that the test
 # writes in the folder -Marks, until the file -Stop exists. It writes the
-# file -Ready when it observes. It shows no window, takes no foreground,
-# presses no key and changes no setting.
+# file -Ready when it observes, and stops by itself after 10 minutes. It
+# shows no window, takes no foreground, presses no key and changes no
+# setting.
 param([string]$Out, [string]$Ready, [string]$Stop, [string]$Marks)
 $ErrorActionPreference = 'Stop'
 # The default terminal of this user, which can take each new console.
@@ -141,7 +142,7 @@ public static class WindowProbe {
     if (hook == IntPtr.Zero) throw new InvalidOperationException("SetWinEventHook failed");
     Processes();
     File.WriteAllText(ready, "");
-    while (!File.Exists(stop)) {
+    while (!File.Exists(stop) && Now() < 600000) {
       MSG msg;
       while (PeekMessage(out msg, IntPtr.Zero, 0, 0, 1)) { TranslateMessage(ref msg); DispatchMessage(ref msg); }
       Processes();

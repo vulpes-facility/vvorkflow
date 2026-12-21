@@ -1,7 +1,7 @@
 # A trial for the window test of the Agents view (app.test.ts): it starts
 # -Program without a console window (CREATE_NO_WINDOW) on a desktop of its
 # own in the window station of this user, which no one sees, waits until it
-# ends, and closes the desktop. Each window of the program and of the
+# ends, for at most 30 seconds, and closes the desktop. Each window of the program and of the
 # programs that it starts opens on that desktop, unless one of them chooses
 # another desktop. It prints the exit code of the program.
 param([string]$Program)
@@ -29,6 +29,7 @@ public static class HiddenDesktop {
   [DllImport("kernel32.dll")] static extern uint WaitForSingleObject(IntPtr handle, uint ms);
   [DllImport("kernel32.dll")] static extern bool GetExitCodeProcess(IntPtr process, out uint code);
   [DllImport("kernel32.dll")] static extern bool CloseHandle(IntPtr handle);
+  [DllImport("kernel32.dll")] static extern bool TerminateProcess(IntPtr process, uint code);
 
   public static uint Run(string program) {
     // GENERIC_ALL on a desktop of this window station.
@@ -42,7 +43,8 @@ public static class HiddenDesktop {
       // CREATE_NO_WINDOW, as the app starts a helper.
       if (!CreateProcessW(program, "\"" + program + "\"", IntPtr.Zero, IntPtr.Zero, false, 0x08000000, IntPtr.Zero, null, ref info, out process))
         throw new InvalidOperationException("CreateProcess failed: " + Marshal.GetLastWin32Error());
-      WaitForSingleObject(process.hProcess, 30000);
+      // WAIT_TIMEOUT: the program did not end in time.
+      if (WaitForSingleObject(process.hProcess, 30000) == 0x102) TerminateProcess(process.hProcess, 1);
       uint code;
       GetExitCodeProcess(process.hProcess, out code);
       CloseHandle(process.hThread);

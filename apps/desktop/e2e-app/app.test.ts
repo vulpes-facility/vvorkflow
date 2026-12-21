@@ -116,9 +116,9 @@ before(async () => {
         '-Folder',
         shapes,
       ],
-      { encoding: 'utf8' },
+      { encoding: 'utf8', timeout: 120_000 },
     )
-    assert.equal(built.status, 0, built.stderr)
+    assert.equal(built.status, 0, `${built.stderr} ${built.error ?? ''}`)
   }
   // The apps and their engines get these folders from the driver.
   // The driver, WebKitWebDriver, and the apps are one process group, which
@@ -281,7 +281,34 @@ interface Observer {
   stop(): Promise<Seen[]>
 }
 
-/** Starts the passive observer of the windows of this desktop. */
+/** Waits for `ms` milliseconds. */
+const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
+
+/**
+ * Waits until `child` ends, for at most `ms` milliseconds, and stops it with
+ * its children after them. It returns whether the child ended by itself.
+ */
+async function ended(child: ChildProcess, ms: number): Promise<boolean> {
+  if (child.exitCode !== null || child.signalCode !== null) return true
+  const exit = new Promise<boolean>((resolve) =>
+    child.once('exit', () => resolve(true)),
+  )
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const late = new Promise<boolean>((resolve) => {
+    timer = setTimeout(() => resolve(false), ms)
+  })
+  const done = await Promise.race([exit, late])
+  clearTimeout(timer)
+  if (!done && child.pid)
+    spawnSync('taskkill', ['/T', '/F', '/PID', String(child.pid)])
+  return done
+}
+
+/**
+ * Starts the passive observer of the windows of this desktop. It stops by
+ * itself after 10 minutes, and `stop` stops it at the latest 10 seconds
+ * after it asks.
+ */
 async function observeWindows(): Promise<Observer> {
   const folder = mkdtempSync(join(tmpdir(), 'vv-windows-'))
   const [out, ready, stop, marks] = [
@@ -312,18 +339,22 @@ async function observeWindows(): Promise<Observer> {
     ],
     { stdio: ['ignore', 'inherit', 'inherit'] },
   )
-  const ended = new Promise<void>((resolve) =>
-    observer.once('exit', () => resolve()),
-  )
-  await until(
-    async () => existsSync(ready),
-    'the observer of the windows starts',
-  )
   const lines = () =>
-    readFileSync(out, 'utf8')
-      .split('\n')
-      .filter(Boolean)
-      .map((line) => JSON.parse(line) as Seen)
+    existsSync(out)
+      ? readFileSync(out, 'utf8')
+          .split('\n')
+          .filter(Boolean)
+          .map((line) => JSON.parse(line) as Seen)
+      : []
+  try {
+    await until(
+      async () => existsSync(ready),
+      'the observer of the windows starts',
+    )
+  } catch (thrown) {
+    await ended(observer, 0)
+    throw thrown
+  }
   return {
     async mark(name) {
       writeFileSync(join(marks, name), '')
@@ -334,7 +365,7 @@ async function observeWindows(): Promise<Observer> {
     },
     async stop() {
       writeFileSync(stop, '')
-      await ended
+      await ended(observer, 10_000)
       return lines()
     },
   }
@@ -391,58 +422,70 @@ test(
   },
   async (t) => {
     const observer = await observeWindows()
-    // A check of the observer: a console program of a process without a
-    // console gets a new console, which the default terminal shows.
-    await observer.mark('check')
-    const check = spawn('cmd.exe', ['/d', '/c', 'ping -n 3 127.0.0.1 >nul'], {
-      detached: true,
-      stdio: 'ignore',
-    })
-    await new Promise((resolve) => check.once('exit', resolve))
-    // The window of the check closes after its program.
-    await new Promise((resolve) => setTimeout(resolve, 3_000))
-    await observer.mark('agents')
-    // The fake agy runs its shapes while the Agents view reads the usage.
-    writeFileSync(join(shapes, 'active'), '')
-    const session = await Session.start(
-      driver,
-      app!,
-      [project('agents-view')],
-      environment(),
-    )
+    const here = dirname(fileURLToPath(import.meta.url))
+    let seen: Seen[] = []
+    let check: ChildProcess | undefined
+    let session: Session | undefined
     try {
-      await opened(session, 'agents-view')
-      await (
-        await session.wait('button[role="tab"][aria-label="Agents"]')
-      ).click()
-      await (await session.wait('button[aria-label="Refresh Agents"]')).click()
-      // The usage of Codex starts its app server, which ends without an
-      // account.
-      await new Promise((resolve) => setTimeout(resolve, 15_000))
+      // A check of the observer: a console program of a process without a
+      // console gets a new console, which the default terminal shows.
+      await observer.mark('check')
+      check = spawn('cmd.exe', ['/d', '/c', 'ping -n 3 127.0.0.1 >nul'], {
+        detached: true,
+        stdio: 'ignore',
+      })
+      await ended(check, 20_000)
+      // The window of the check closes after its program.
+      await pause(3_000)
+      await observer.mark('agents')
+      // The fake agy runs its shapes while the Agents view reads the usage.
+      writeFileSync(join(shapes, 'active'), '')
+      try {
+        session = await Session.start(
+          driver,
+          app!,
+          [project('agents-view')],
+          environment(),
+        )
+        await opened(session, 'agents-view')
+        await (
+          await session.wait('button[role="tab"][aria-label="Agents"]')
+        ).click()
+        // The view reads the usage when it opens, and Refresh is off until
+        // the read ends: the usage of Codex starts its app server, which
+        // ends without an account, and agy runs its shapes.
+        await session.wait(
+          'button[aria-label="Refresh Agents"]:not([disabled])',
+          90_000,
+        )
+        await pause(5_000)
+      } finally {
+        await session?.close()
+        rmSync(join(shapes, 'active'), { force: true })
+      }
+      // A trial: the program with windows on a desktop of its own, which no
+      // one sees.
+      await observer.mark('desktop')
+      const trial = spawnSync(
+        'pwsh',
+        [
+          '-NoProfile',
+          '-File',
+          join(here, 'hidden-desktop.ps1'),
+          '-Program',
+          join(shapes, 'gui.exe'),
+        ],
+        { encoding: 'utf8', timeout: 60_000 },
+      )
+      t.diagnostic(
+        `the trial on a desktop of its own: ${trial.stdout?.trim()} ${trial.stderr?.trim()} ${trial.error ?? ''}`,
+      )
+      await pause(3_000)
+      await observer.mark('end')
     } finally {
-      await session.close()
-      rmSync(join(shapes, 'active'), { force: true })
+      if (check) await ended(check, 0)
+      seen = await observer.stop()
     }
-    // A trial: the program with windows on a desktop of its own, which no
-    // one sees.
-    await observer.mark('desktop')
-    const trial = spawnSync(
-      'pwsh',
-      [
-        '-NoProfile',
-        '-File',
-        join(dirname(fileURLToPath(import.meta.url)), 'hidden-desktop.ps1'),
-        '-Program',
-        join(shapes, 'gui.exe'),
-      ],
-      { encoding: 'utf8' },
-    )
-    t.diagnostic(
-      `the trial on a desktop of its own: ${trial.stdout.trim()} ${trial.stderr.trim()}`,
-    )
-    await new Promise((resolve) => setTimeout(resolve, 3_000))
-    await observer.mark('end')
-    const seen = await observer.stop()
     const { processes, chain, describe } = processTree(seen)
     const at = (name: string) =>
       seen.find((e) => e.kind === 'mark' && e.name === name)?.t ?? NaN
@@ -480,7 +523,7 @@ test(
     const under = (pid: number | undefined, root: (p: Seen) => boolean) =>
       pid !== undefined && chain(pid).some(root)
     const ofApp = (p: Seen) =>
-      p.pid === session.app?.pid || p.name === 'vvorkflow-server.exe'
+      p.pid === session?.app?.pid || p.name === 'vvorkflow-server.exe'
     const own = ['vvorkflow-desktop.exe', 'msedgewebview2.exe']
     // Each program that the app or its engine started while the Agents view
     // read the usage.
