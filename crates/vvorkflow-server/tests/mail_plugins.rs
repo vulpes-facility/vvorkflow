@@ -1873,6 +1873,26 @@ async fn antigravity_qualifies_only_its_own_vv_commands() {
     assert!(start.to_string().contains(me["id"].as_str().unwrap()));
 }
 
+// The hook of SessionStart is silent when it cannot reach the engine, as a
+// host expects, so the fixture itself checks that the hook registered the
+// agent, and fails the test with the output of the hook.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_fixture_fails_a_session_start_that_registers_no_agent() {
+    let mut terminal = Terminal::new("no-engine", None).await;
+    terminal.server.abort();
+    let _ = (&mut terminal.server).await;
+    let native = Uuid::new_v4().to_string();
+    let failed = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        terminal.hook(&native, "SessionStart");
+    }))
+    .expect_err("A SessionStart without an engine passed");
+    let message = failed.downcast_ref::<String>().map_or("", String::as_str);
+    assert!(
+        message.contains("registered no agent") && message.contains("stdout:"),
+        "{message}"
+    );
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn commands_need_a_single_valid_harness_identity() {
     let t = Terminal::new("identity", None).await;
