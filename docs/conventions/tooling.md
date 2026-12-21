@@ -45,6 +45,8 @@ This file gives only the rules that are different from that plugin, or that it d
     The sidecar is only in that file, because `tauri-build` copies each sidecar at each build of the app, also for the lint.\
     The script builds only for the host: it stops when Tauri builds for another target, and `tauri build --target` is not supported.\
     On Windows, the desktop build script stages the paired Microsoft ConPTY binaries and their license from the pinned `conpty-bin-vendored` crate.\
+    When it writes new binaries, `Get-AuthenticodeSignature` of Windows PowerShell MUST give each one the status `Valid` and the signer Microsoft Corporation.\
+    Otherwise the script removes the binaries and the build fails.\
     The resource map in `tauri.windows.conf.json` puts the three files next to the engine in development builds and in the installer.\
     The [Android build](../../README.md#android-preview) uses its own frontend entry and the client features of the Rust library.\
     It MUST omit the sidecar and the local engine.
