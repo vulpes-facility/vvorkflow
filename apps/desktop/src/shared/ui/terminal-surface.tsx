@@ -14,7 +14,7 @@ import {
 } from '@/shared/lib'
 import { Button } from './button'
 import { bridgeHangulComposition } from './hangul-composition'
-import { windowsKeys } from './terminal-keyboard'
+import { holdKeyUps, windowsKeys } from './terminal-keyboard'
 import { limitRepeat } from './terminal-repeat'
 
 /** The theme of the terminal, from the color tokens of the current scheme. */
@@ -159,10 +159,9 @@ export function TerminalSurface({
       vvMeasureOutput?: (data: string | Uint8Array) => void
       vvMeasureModes?: unknown
     }
-    if (
+    const records =
       isWindowsPath(session.folder ?? '') &&
-      localStorage.getItem('vvorkflow-measure-windows-keys') !== 'off'
-    )
+      localStorage.getItem('vvorkflow-measure-windows-keys') !== 'off' &&
       windowsKeys(terminal)
     measure.vvMeasureModes = terminal.options.vtExtensions ?? null
     terminalRef.current = terminal
@@ -191,10 +190,12 @@ export function TerminalSurface({
     scheme.observe(document.documentElement, { attributeFilter: ['class'] })
 
     endedRef.current = false
-    const send: SendInput = (data, binary) => {
+    const direct: SendInput = (data, binary) => {
       if (data && !disposed && !endedRef.current && !blocked.current)
         session.write?.(data, binary)
     }
+    const keyUps = records ? holdKeyUps(direct) : undefined
+    const send = keyUps?.send ?? direct
     let write = send
     // xterm emits onUserInput immediately before onData for keys, IME,
     // paste and mouse reports. onData alone cannot tell a pasted reply
@@ -452,6 +453,7 @@ export function TerminalSurface({
 
     return () => {
       disposed = true
+      keyUps?.dispose()
       element.removeEventListener('keydown', tabWhilePaused, true)
       bindings.abort()
       unsubscribe()

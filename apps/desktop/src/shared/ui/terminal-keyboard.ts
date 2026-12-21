@@ -156,3 +156,55 @@ export function legacyKeys(terminal: object): boolean {
   const service = (terminal as Core)._core?._keyboardService
   return !service?.useKitty && !service?.useWin32InputMode
 }
+
+/**
+ * The most time in ms that a lone key-up record waits for the next write of
+ * its session (docs/architecture/terminals.md, "Keys on Windows"). It is
+ * longer than the time between the keys of a fast typist (15 to 40 ms in the
+ * measurement of the app-windows job), and short enough that a program that
+ * follows the release of a key gets it within 0.1 s.
+ */
+export const KEY_UP_HOLD = 100
+
+/** A win32 input record of a keyup: `CSI Vk ; Sc ; Uc ; 0 ; Cs ; Rc _`. */
+const keyUpRecord = (data: string) =>
+  data.startsWith('\x1b[') && /^\d+;\d+;\d+;0;\d+;\d+_$/.test(data.slice(2))
+
+type Send = (data: string, binary: boolean) => void
+
+/**
+ * Sends a lone win32 key-up record with the next write of the session, or
+ * after {@link KEY_UP_HOLD} ms when no other input comes. A session has one
+ * write in flight, and a keydown that comes during a write of a key-up waits
+ * for its answer. The order of the records and the text does not change.
+ */
+export function holdKeyUps(send: Send): {
+  send: Send
+  dispose: () => void
+} {
+  let held = ''
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const take = () => {
+    clearTimeout(timer)
+    timer = undefined
+    const data = held
+    held = ''
+    return data
+  }
+  const flush = () => {
+    const data = take()
+    if (data) send(data, false)
+  }
+  return {
+    send(data, binary) {
+      if (!binary && keyUpRecord(data)) {
+        held += data
+        timer ??= setTimeout(flush, KEY_UP_HOLD)
+      } else if (binary) {
+        flush()
+        send(data, true)
+      } else send(take() + data, false)
+    },
+    dispose: () => void take(),
+  }
+}
