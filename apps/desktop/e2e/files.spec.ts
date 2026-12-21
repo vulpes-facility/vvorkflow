@@ -420,6 +420,24 @@ test('the menu of a file tab opens its diff with the text of HEAD', async ({
   )
 })
 
+test('the menu of a media tab has no Open changes, which only a text file has', async ({
+  page,
+}) => {
+  await page.goto(story)
+  await page.getByRole('treeitem', { name: /^photo\.jpg/ }).focus()
+  await page.keyboard.press('Enter')
+  await expect(page.getByRole('img', { name: 'photo.jpg' })).toBeVisible()
+  await page.getByRole('tab', { name: 'photo.jpg', exact: true }).focus()
+  await page.keyboard.press('Shift+F10')
+  const menu = page.getByRole('menu')
+  await expect(
+    menu.getByRole('menuitem', { name: 'Close', exact: true }),
+  ).toBeVisible()
+  await expect(
+    menu.getByRole('menuitem', { name: 'Open changes' }),
+  ).toHaveCount(0)
+})
+
 test('a link with a scheme in the preview opens outside the app', async ({
   page,
 }) => {
