@@ -1660,6 +1660,98 @@ mod tests {
         }
     }
 
+    /// A state whose only client hid its terminal after 30 numbered lines.
+    fn hidden() -> State {
+        let (mut state, _) = attached();
+        let lines: String = (1..=30).map(|n| format!("\r\nline {n:03}")).collect();
+        read(&mut state, lines.as_bytes(), OUTPUT_PART);
+        state.take(1, Instant::now());
+        assert!(state.hide(1));
+        state
+    }
+
+    /// A hidden terminal takes no output and no size change, and gets the
+    /// full screen, with the scrollback, when its client attaches again.
+    #[test]
+    fn a_hidden_terminal_takes_no_output_and_gets_the_screen_when_it_shows() {
+        let mut state = hidden();
+        read(&mut state, b"\r\nline 031 while hidden", OUTPUT_PART);
+        state.resize(90, 30);
+        assert_eq!(state.take(1, Instant::now()), []);
+        assert_eq!(state.due(1), None);
+        state.attach(1, Arc::new(|| {}), false);
+        let taken = state.take(1, Instant::now());
+        assert_eq!(taken.len(), 1, "{taken:?}");
+        assert!(matches!(
+            taken[0],
+            Delivery::Screen {
+                columns: 90,
+                rows: 30,
+                ..
+            }
+        ));
+        let screen = screen_of(&taken[0]);
+        assert!(screen.contains("line 001"), "{screen:?}");
+        assert!(screen.contains("line 031 while hidden"), "{screen:?}");
+    }
+
+    /// The end of the session gives a hidden terminal the full screen, so
+    /// that it shows the last output, and then the end.
+    #[test]
+    fn a_hidden_terminal_gets_the_full_screen_and_then_the_end() {
+        let mut state = hidden();
+        read(&mut state, b"\r\nthe last words", OUTPUT_PART);
+        let exit = Exit {
+            code: Some(0),
+            signal: None,
+        };
+        state.clients[0].items.push_back(Delivery::Ended(exit));
+        let taken = state.take(1, Instant::now());
+        assert_eq!(taken.len(), 2, "{taken:?}");
+        assert!(screen_of(&taken[0]).contains("the last words"));
+        assert_eq!(taken[1], Delivery::Ended(exit));
+    }
+
+    /// A query that no other client answers goes to a hidden terminal after
+    /// a snapshot, so that it gets exactly one answer.
+    #[test]
+    fn a_hidden_terminal_answers_a_query_that_no_other_client_answers() {
+        let mut state = hidden();
+        let (_, unanswered) = state.read(b"\x1b[3;7H\x1b]11;?\x07", false);
+        assert_eq!(unanswered, b"");
+        let taken = state.take(1, Instant::now());
+        assert_eq!(taken.len(), 2, "{taken:?}");
+        assert!(!screen_of(&taken[0]).contains("line 001"));
+        assert_eq!(taken[1], output(b"\x1b]11;?\x07"));
+    }
+
+    /// Each title that the program sets goes to a hidden terminal, as the
+    /// title sequence alone, so that its tab shows the title.
+    #[test]
+    fn a_hidden_terminal_gets_each_title_of_the_program() {
+        let mut state = hidden();
+        read(
+            &mut state,
+            b"\x1b]0;\xe2\x9c\xb3 working\x07output",
+            OUTPUT_PART,
+        );
+        read(&mut state, b"more output", OUTPUT_PART);
+        read(&mut state, b"\x1b]2;first\x07\x1b]2;done\x07", OUTPUT_PART);
+        assert_eq!(
+            state.take(1, Instant::now()),
+            [
+                Delivery::Output {
+                    bytes: "\x1b]2;\u{2733} working\x07".into(),
+                    passive: true,
+                },
+                Delivery::Output {
+                    bytes: b"\x1b]2;done\x07".to_vec(),
+                    passive: true,
+                },
+            ]
+        );
+    }
+
     /// A size change while a client is behind comes with its next snapshot,
     /// which has the new size.
     #[test]
