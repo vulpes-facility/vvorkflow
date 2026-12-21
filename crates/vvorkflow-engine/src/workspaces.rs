@@ -16,7 +16,7 @@ use vvorkflow_protocol::{
     SaveWorkspaceState, Workspace, WorkspaceSettings, WriteWorkspace,
 };
 
-use crate::{Engine, absolute, display, error, io_error};
+use crate::{Engine, absolute, display, error, io_error, utf8};
 
 /// The end of the name of a workspace file.
 pub const WORKSPACE_EXTENSION: &str = ".vvorkflow-workspace";
@@ -554,16 +554,6 @@ fn plain(path: &Path) -> PathBuf {
         }
     }
     plain
-}
-
-/// The text of a path, which the protocol sends as UTF-8.
-fn utf8(path: &Path) -> Result<String, EngineError> {
-    path.to_str().map(str::to_owned).ok_or_else(|| {
-        error(
-            ErrorCode::InvalidArgument,
-            format!("{} is not a valid UTF-8 path.", path.display()),
-        )
-    })
 }
 
 #[cfg(test)]

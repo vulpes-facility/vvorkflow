@@ -29,6 +29,7 @@
    Project and workspace settings MUST NOT grant approval.\
    The engine MUST omit paths outside the remote projects root from both lists on a remote connection.\
    A nested checkout has its own Explorer tree, search results and file events.\
+   A checkout refuses the requests for each registered checkout inside it, also for a checkout that is pending or that a later open of another checkout leaves out.\
    Git stores registration data in `.git/worktrees`. The app MUST NOT open this directory as a checkout.
 6. The desktop app can also open other folders on its own computer, as in VS Code.\
    A remote client can open only the projects in the root.

@@ -11,8 +11,8 @@ use vvorkflow_protocol::{
 };
 
 /// Runs git in `directory` without the global or system settings of the
-/// machine, such as commit signing.
-fn git(directory: &Path, arguments: &[&str]) -> bool {
+/// machine, such as commit signing. An argument need not be UTF-8.
+fn git<S: AsRef<std::ffi::OsStr>>(directory: &Path, arguments: &[S]) -> bool {
     Command::new("git")
         .current_dir(directory)
         .env("GIT_CONFIG_GLOBAL", "/dev/null")
@@ -767,6 +767,95 @@ fn a_name_that_is_not_utf8_is_not_a_project() {
     assert_eq!(refused.code, ErrorCode::FailedPrecondition);
 }
 
+/// A name with no exact text as UTF-8: a byte that is not UTF-8 on Linux,
+/// and a surrogate with no pair on Windows. macOS refuses such a name.
+#[cfg(target_os = "linux")]
+fn not_utf8(name: &str) -> std::ffi::OsString {
+    use std::os::unix::ffi::OsStringExt;
+    let mut bytes = name.as_bytes().to_vec();
+    bytes.push(0xff);
+    std::ffi::OsString::from_vec(bytes)
+}
+
+#[cfg(windows)]
+fn not_utf8(name: &str) -> std::ffi::OsString {
+    use std::os::windows::ffi::OsStringExt;
+    let mut units: Vec<u16> = name.encode_utf16().collect();
+    units.push(0xd800);
+    std::ffi::OsString::from_wide(&units)
+}
+
+/// A listing leaves out a name that is not UTF-8, so that no two entries
+/// have one name in the protocol, and `folder.open` refuses a folder whose
+/// path is not UTF-8, also through a link with a UTF-8 name.
+#[cfg(any(target_os = "linux", windows))]
+#[test]
+fn a_name_that_is_not_utf8_never_reaches_the_protocol() {
+    let base = tempfile::tempdir().unwrap();
+    let folder = base.path().join("notes");
+    let bad = folder.join(not_utf8("bad"));
+    std::fs::create_dir_all(&bad).unwrap();
+    std::fs::create_dir(folder.join("bad\u{fffd}")).unwrap();
+    write(&folder.join("a.md"), "a\n");
+    let engine = engine();
+    engine
+        .open_folder(OpenFolder {
+            path: text(&folder),
+            ..Default::default()
+        })
+        .unwrap();
+    let names: Vec<String> = engine
+        .list_directory(ListDirectory {
+            worktree: text(&folder),
+            path: String::new(),
+        })
+        .unwrap()
+        .into_iter()
+        .map(|entry| entry.name)
+        .collect();
+    assert_eq!(names, ["bad\u{fffd}", "a.md"]);
+
+    let link = base.path().canonicalize().unwrap().join("link");
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(&bad, &link).unwrap();
+    #[cfg(windows)]
+    std::os::windows::fs::symlink_dir(&bad, &link).unwrap();
+    let refused = engine
+        .open_folder(OpenFolder {
+            path: link.to_str().unwrap().to_owned(),
+            ..Default::default()
+        })
+        .unwrap_err();
+    assert_eq!(refused.code, ErrorCode::InvalidArgument);
+}
+
+/// Git status leaves out a path that is not UTF-8. Git for Windows cannot
+/// write a surrogate with no pair as UTF-8, so only Linux checks it.
+#[cfg(target_os = "linux")]
+#[test]
+fn git_status_leaves_out_a_path_that_is_not_utf8() {
+    let base = tempfile::tempdir().unwrap();
+    let main = repository(base.path());
+    write(&main.join(not_utf8("bad")), "a\n");
+    write(&main.join("bad\u{fffd}"), "b\n");
+    let engine = engine();
+    engine
+        .open_folder(OpenFolder {
+            path: text(&main),
+            ..Default::default()
+        })
+        .unwrap();
+    let paths: Vec<String> = engine
+        .read_status(ReadStatus {
+            worktree: text(&main),
+        })
+        .unwrap()
+        .into_iter()
+        .map(|changed| changed.path)
+        .collect();
+    assert_eq!(paths, ["bad\u{fffd}"]);
+}
+
 #[test]
 fn linked_checkouts_are_separate_from_their_parent_and_git_data() {
     let base = tempfile::tempdir().unwrap();
@@ -843,6 +932,170 @@ fn linked_checkouts_are_separate_from_their_parent_and_git_data() {
             .code,
         ErrorCode::PermissionDenied
     );
+}
+
+/// Adds a linked worktree at a path that need not be UTF-8.
+#[cfg(target_os = "linux")]
+fn add_worktree(main: &Path, path: &Path) {
+    use std::ffi::OsStr;
+    let arguments = [
+        OsStr::new("worktree"),
+        OsStr::new("add"),
+        OsStr::new("--detach"),
+    ];
+    assert!(git(main, &[&arguments[..], &[path.as_os_str()]].concat()));
+}
+
+/// The engine keeps each path that git writes exact, and leaves out one that
+/// is not UTF-8 only in its answers. So a registered worktree whose path is
+/// not UTF-8 never stands for an ordinary folder whose name has a
+/// replacement character in its place.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_worktree_that_is_not_utf8_never_stands_for_another_folder() {
+    let base = tempfile::tempdir().unwrap();
+    let main = repository(base.path());
+    add_worktree(&main, &base.path().join(not_utf8("bad")));
+    std::fs::create_dir(base.path().join("bad\u{fffd}")).unwrap();
+    let opened = engine()
+        .open_folder(OpenFolder {
+            path: text(&main),
+            ..Default::default()
+        })
+        .unwrap();
+    assert_eq!(opened.pending, [text(&base.path().join("app.feature"))]);
+}
+
+/// A folder whose name is the path of a nested worktree with a replacement
+/// character is not that worktree, so the listing shows it.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_folder_named_like_a_nested_worktree_that_is_not_utf8_is_listed() {
+    let base = tempfile::tempdir().unwrap();
+    let main = repository(base.path());
+    add_worktree(&main, &main.join(not_utf8("bad")));
+    std::fs::create_dir(main.join("bad\u{fffd}")).unwrap();
+    let engine = engine();
+    engine
+        .open_folder(OpenFolder {
+            path: text(&main),
+            ..Default::default()
+        })
+        .unwrap();
+    let names: Vec<String> = engine
+        .list_directory(ListDirectory {
+            worktree: text(&main),
+            path: String::new(),
+        })
+        .unwrap()
+        .into_iter()
+        .map(|entry| entry.name)
+        .collect();
+    assert!(names.contains(&"bad\u{fffd}".to_owned()), "{names:?}");
+}
+
+/// Git status never reads the original path of a rename as a record of its
+/// own when the new path is not UTF-8, also when it looks like a record.
+#[cfg(target_os = "linux")]
+#[test]
+fn git_status_skips_the_original_path_of_a_rename_that_is_not_utf8() {
+    let base = tempfile::tempdir().unwrap();
+    let main = repository(base.path());
+    write(&main.join("? ghost"), "old\n");
+    assert!(git(&main, &["add", "."]));
+    assert!(git(&main, &["commit", "-qm", "old"]));
+    std::fs::rename(main.join("? ghost"), main.join(not_utf8("new"))).unwrap();
+    assert!(git(&main, &["add", "-A"]));
+    write(&main.join("normal"), "ok\n");
+    let engine = engine();
+    engine
+        .open_folder(OpenFolder {
+            path: text(&main),
+            ..Default::default()
+        })
+        .unwrap();
+    let paths: Vec<String> = engine
+        .read_status(ReadStatus {
+            worktree: text(&main),
+        })
+        .unwrap()
+        .into_iter()
+        .map(|changed| changed.path)
+        .collect();
+    assert_eq!(paths, ["normal"]);
+}
+
+/// A checkout whose git directory is not UTF-8 opens, and two such
+/// directories get two repository IDs.
+#[cfg(target_os = "linux")]
+#[test]
+fn checkouts_with_git_directories_that_are_not_utf8_open_with_their_own_ids() {
+    use std::ffi::OsStr;
+    use std::os::unix::ffi::OsStringExt;
+    let base = tempfile::tempdir().unwrap();
+    let ids: Vec<String> = [0xfe_u8, 0xff]
+        .into_iter()
+        .enumerate()
+        .map(|(index, last)| {
+            let project = base.path().join(format!("project{index}"));
+            std::fs::create_dir(&project).unwrap();
+            let data = base
+                .path()
+                .join(std::ffi::OsString::from_vec(vec![b'g', last]));
+            let init = [
+                OsStr::new("init"),
+                OsStr::new("-q"),
+                OsStr::new("--separate-git-dir"),
+            ];
+            assert!(git(&project, &[&init[..], &[data.as_os_str()]].concat()));
+            engine()
+                .open_folder(OpenFolder {
+                    path: text(&project),
+                    ..Default::default()
+                })
+                .unwrap()
+                .repository_id
+                .unwrap()
+        })
+        .collect();
+    assert_ne!(ids[0], ids[1]);
+}
+
+/// A worktree keeps each registered worktree inside it out of its requests,
+/// also after a sibling opens with the main worktree approved and that
+/// nested worktree still pending.
+#[test]
+fn a_sibling_open_keeps_the_nested_worktrees_of_the_main_worktree() {
+    let base = tempfile::tempdir().unwrap();
+    let main = repository(base.path());
+    let nested = main.join("wt/task");
+    assert!(git(
+        &main,
+        &["worktree", "add", "--detach", nested.to_str().unwrap()]
+    ));
+    let engine = engine();
+    let read = || {
+        engine.read_file(vvorkflow_protocol::ReadFile {
+            worktree: text(&main),
+            path: "wt/task/README.md".into(),
+        })
+    };
+    engine
+        .open_folder(OpenFolder {
+            path: text(&main),
+            ..Default::default()
+        })
+        .unwrap();
+    assert_eq!(read().unwrap_err().code, ErrorCode::PermissionDenied);
+    let sibling = engine
+        .open_folder(OpenFolder {
+            path: text(&base.path().join("app.feature")),
+            approved: vec![text(&main)],
+            ..Default::default()
+        })
+        .unwrap();
+    assert_eq!(sibling.pending, [text(&nested)]);
+    assert_eq!(read().unwrap_err().code, ErrorCode::PermissionDenied);
 }
 
 #[test]

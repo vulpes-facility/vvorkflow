@@ -51,11 +51,25 @@ fn run(command: &mut Command, arguments: &[&str]) -> Result<Vec<u8>, EngineError
     }
 }
 
+/// A path that git wrote, with its exact bytes, which need not be UTF-8: git
+/// writes the bytes of a name on Unix, and UTF-8 on Windows. The engine
+/// leaves out a path that is not UTF-8 only in its answers.
+fn path_of(bytes: &[u8]) -> PathBuf {
+    #[cfg(unix)]
+    {
+        use std::os::unix::ffi::OsStrExt;
+        PathBuf::from(std::ffi::OsStr::from_bytes(bytes))
+    }
+    #[cfg(windows)]
+    {
+        PathBuf::from(String::from_utf8_lossy(bytes).into_owned())
+    }
+}
+
 /// The path in one line of git output, without the newline at its end. A
 /// path can end with a space, so nothing else is cut.
 fn line_path(output: &[u8]) -> PathBuf {
-    let text = String::from_utf8_lossy(output);
-    PathBuf::from(text.strip_suffix('\n').unwrap_or(&text))
+    path_of(output.strip_suffix(b"\n").unwrap_or(output))
 }
 
 /// The root of the worktree that holds `folder`, or None when the folder is
@@ -92,7 +106,6 @@ pub fn worktrees(top: &Path) -> Result<Vec<(PathBuf, Option<String>)>, EngineErr
     let mut branch = None;
     let mut bare = false;
     for field in output.split(|byte| *byte == 0) {
-        let field = String::from_utf8_lossy(field);
         if field.is_empty() {
             // An empty field ends a worktree.
             // A stale registration or an unresolved link cannot grant access.
@@ -105,16 +118,14 @@ pub fn worktrees(top: &Path) -> Result<Vec<(PathBuf, Option<String>)>, EngineErr
             }
             branch = None;
             bare = false;
-        } else if let Some(value) = field.strip_prefix("worktree ") {
-            path = Some(PathBuf::from(value));
-        } else if let Some(value) = field.strip_prefix("branch ") {
-            branch = Some(
-                value
-                    .strip_prefix("refs/heads/")
-                    .unwrap_or(value)
-                    .to_owned(),
-            );
-        } else if field == "bare" {
+        } else if let Some(value) = field.strip_prefix(b"worktree ") {
+            path = Some(path_of(value));
+        } else if let Some(value) = field.strip_prefix(b"branch ") {
+            // The branch goes to the answer, so only as exact UTF-8.
+            branch = std::str::from_utf8(value)
+                .ok()
+                .map(|name| name.strip_prefix("refs/heads/").unwrap_or(name).to_owned());
+        } else if field == b"bare" {
             bare = true;
         }
     }
@@ -276,7 +287,14 @@ pub fn status(git_dir: &Path, worktree: &Path) -> Result<Vec<ChangedPath>, Engin
     let mut list = Vec::new();
     let mut fields = output.split(|byte| *byte == 0);
     while let Some(field) = fields.next() {
-        let field = String::from_utf8_lossy(field);
+        // A path that is not UTF-8 has no exact text in the protocol. The
+        // original path of a rename, in the next field, is never read.
+        let Ok(field) = std::str::from_utf8(field) else {
+            if field.starts_with(b"2 ") {
+                fields.next();
+            }
+            continue;
+        };
         let mut parts = field.splitn(2, ' ');
         let (Some(kind), Some(rest)) = (parts.next(), parts.next()) else {
             continue;
