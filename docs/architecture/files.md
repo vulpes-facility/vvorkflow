@@ -74,6 +74,7 @@ M5 adds three error codes: `conflict`, the state is not the state that the clien
    The web UI keeps, for each open file, the version of the text that its edits started from, and a save sends that version as `expected`.\
    A later read does not change that version while the file has unsaved edits.\
    After a `conflict`, the web UI asks the user: to write over the file, it reads the file again and writes with the new version; to take the file of the disk, it drops the edits.\
+   The question stays, with its answers disabled, until the write over the file ends, and a new `conflict` asks again.\
    An answer to a save is about the text of that request: the edits that the user made after it stay unsaved.
 8. A save with no edit writes the bytes that the engine read: the web UI keeps the line endings and a byte order mark of the text.
 9. From M5, a message to the engine has at most 32 MiB, because the JSON of a text of 4 MiB can have 24 MiB.\

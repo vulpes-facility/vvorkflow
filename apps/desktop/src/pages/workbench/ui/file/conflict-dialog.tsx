@@ -1,3 +1,4 @@
+import { useState } from 'react'
 import {
   Button,
   Dialog,
@@ -12,7 +13,8 @@ interface ConflictDialogProps {
   open: boolean
   /** The name of the file. */
   name: string
-  onOverwrite: () => void
+  /** Writes over the file. The question stays until the write ends. */
+  onOverwrite: () => Promise<unknown>
   onUseDisk: () => void
   onCancel: () => void
 }
@@ -20,7 +22,9 @@ interface ConflictDialogProps {
 /**
  * The question after a save found another version of the file on the disk
  * (`docs/architecture.md`, "Files", "Text", rule 7): write over it, or take
- * it and drop the edits. Cancel keeps the edits unsaved.
+ * it and drop the edits. Cancel keeps the edits unsaved. While the overwrite
+ * runs, the question stays with its buttons disabled, so that no other
+ * answer races it, and a new conflict asks again.
  */
 export function ConflictDialog({
   open,
@@ -29,11 +33,12 @@ export function ConflictDialog({
   onUseDisk,
   onCancel,
 }: ConflictDialogProps) {
+  const [pending, setPending] = useState(false)
   return (
     <Dialog
-      open={open}
+      open={open || pending}
       onOpenChange={(next) => {
-        if (!next) onCancel()
+        if (!next && !pending) onCancel()
       }}
     >
       <DialogContent showCloseButton={false}>
@@ -46,13 +51,31 @@ export function ConflictDialog({
           </DialogDescription>
         </DialogHeader>
         <DialogFooter>
-          <Button type="button" variant="ghost" onClick={onCancel}>
+          <Button
+            type="button"
+            variant="ghost"
+            disabled={pending}
+            onClick={onCancel}
+          >
             Cancel
           </Button>
-          <Button type="button" variant="outline" onClick={onUseDisk}>
+          <Button
+            type="button"
+            variant="outline"
+            disabled={pending}
+            onClick={onUseDisk}
+          >
             Use disk version
           </Button>
-          <Button type="button" variant="destructive" onClick={onOverwrite}>
+          <Button
+            type="button"
+            variant="destructive"
+            disabled={pending}
+            onClick={() => {
+              setPending(true)
+              void onOverwrite().finally(() => setPending(false))
+            }}
+          >
             Overwrite
           </Button>
         </DialogFooter>
