@@ -170,6 +170,23 @@ impl Root {
         files::refuse_git(&self.dir, path, shown)
     }
 
+    /// Checks an entry that a request changes itself, as a rename or a
+    /// delete does. Such a request never touches the target of a symbolic
+    /// link, so a link is checked through its folder and its own name, also
+    /// when its target is outside the worktree.
+    fn check_entry_itself(&self, path: &Path, shown: &str) -> Result<(), EngineError> {
+        let is_link = self
+            .dir
+            .symlink_metadata(path)
+            .is_ok_and(|entry| entry.file_type().is_symlink());
+        if !is_link {
+            return self.check_entry(path, shown);
+        }
+        files::refuse_git_name(path, shown)?;
+        self.refuse_nested(path)?;
+        self.check_entry(path.parent().unwrap_or(Path::new("")), shown)
+    }
+
     /// Whether a path that git names belongs to this worktree: no `.git`
     /// name, and not in the private folder or in a nested worktree.
     fn shows_git_path(&self, path: &str) -> bool {
@@ -1274,8 +1291,8 @@ impl Engine {
         let _changes = self.changes();
         root.protect_worktrees(from)?;
         root.protect_worktrees(to)?;
-        root.check_entry(from, &request.from)?;
-        root.check_entry(to, &request.to)?;
+        root.check_entry_itself(from, &request.from)?;
+        root.check_entry_itself(to, &request.to)?;
         entries::rename(
             &root.dir,
             &root.path,
@@ -1297,7 +1314,7 @@ impl Engine {
         let shown = &request.path;
         let path = files::file_path(shown)?;
         let _changes = self.changes();
-        root.check_entry(path, shown)?;
+        root.check_entry_itself(path, shown)?;
         root.protect_worktrees(path)?;
         entries::delete(&root.dir, &root.path, path, shown)
     }
