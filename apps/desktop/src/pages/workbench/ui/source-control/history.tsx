@@ -320,7 +320,7 @@ export function LineHistory({
             </p>
             <button
               type="button"
-              className="w-fit text-ui hover:underline"
+              className="min-h-6 w-fit rounded-sm text-ui hover:underline focus-visible:outline-ring"
               onClick={() => set(!file)}
             >
               {file ? 'Show line history' : 'Show file revisions'}

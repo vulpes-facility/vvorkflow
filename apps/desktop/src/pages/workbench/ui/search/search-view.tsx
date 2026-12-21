@@ -22,6 +22,7 @@ import {
 import { cn, counted } from '@/shared/lib'
 import {
   Button,
+  Checkbox,
   Dialog,
   DialogContent,
   DialogTitle,
@@ -472,9 +473,7 @@ export function SearchView({
             </label>
           ))}
           <label className="flex min-h-6 items-center gap-2">
-            <input
-              className="size-6"
-              type="checkbox"
+            <Checkbox
               checked={!!options.includeIgnored}
               onChange={() => toggle('includeIgnored')}
             />

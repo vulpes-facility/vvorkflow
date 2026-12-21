@@ -38,6 +38,7 @@ The app MUST conform to WCAG 2.2 Level AA.
    When a hairline is also a control, such as the separator of the side bar, a grip with the `--grip` color identifies the control.
 2. Each pointer target MUST be 24 by 24 CSS pixels or more.\
    This is why a list row is 24 px high.\
+   A check box is the shared `Checkbox`, which is 24 by 24 CSS pixels, so a row with a check box, such as a line of partial staging, is 24 px high too.\
    Keep the root font size at the default 16 px, because the Tailwind sizes are in rem.\
    `pnpm screens` measures each target of each screen.\
    Mark a target that is not a control, such as the close icon of a tab, with `data-pointer-target`.
