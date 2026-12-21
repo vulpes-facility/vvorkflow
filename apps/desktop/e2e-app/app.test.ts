@@ -228,31 +228,56 @@ test(
 
 /** What the observer of the windows saw (window-probe.ps1). */
 interface Seen {
-  kind: 'process' | 'window'
+  kind: 'process' | 'window' | 'mark' | 'setting'
+  /** The ms since the observer started when it saw the entry. */
   t: number
   pid: number
   ppid?: number
   name?: string
+  /** The start of a process in ms since the observer started. */
+  created?: number
+  command?: string
   class?: string
   title?: string
 }
 
-/**
- * Starts the passive observer of the windows of this desktop, and gives a
- * function that stops it and returns what it saw.
- */
-async function observeWindows(): Promise<() => Promise<Seen[]>> {
+/** The observer of the windows of this desktop, until `stop`. */
+interface Observer {
+  /** Writes a mark, which the observer records with its time. */
+  mark(name: string): Promise<void>
+  /** Stops the observer, and returns what it saw. */
+  stop(): Promise<Seen[]>
+}
+
+/** Starts the passive observer of the windows of this desktop. */
+async function observeWindows(): Promise<Observer> {
   const folder = mkdtempSync(join(tmpdir(), 'vv-windows-'))
-  const [out, ready, stop] = ['seen.jsonl', 'ready', 'stop'].map((name) =>
-    join(folder, name),
-  )
+  const [out, ready, stop, marks] = [
+    'seen.jsonl',
+    'ready',
+    'stop',
+    'marks',
+  ].map((name) => join(folder, name))
+  mkdirSync(marks)
   const probe = join(
     dirname(fileURLToPath(import.meta.url)),
     'window-probe.ps1',
   )
   const observer = spawn(
     'pwsh',
-    ['-NoProfile', '-File', probe, '-Out', out, '-Ready', ready, '-Stop', stop],
+    [
+      '-NoProfile',
+      '-File',
+      probe,
+      '-Out',
+      out,
+      '-Ready',
+      ready,
+      '-Stop',
+      stop,
+      '-Marks',
+      marks,
+    ],
     { stdio: ['ignore', 'inherit', 'inherit'] },
   )
   const ended = new Promise<void>((resolve) =>
@@ -262,48 +287,66 @@ async function observeWindows(): Promise<() => Promise<Seen[]>> {
     async () => existsSync(ready),
     'the observer of the windows starts',
   )
-  return async () => {
-    writeFileSync(stop, '')
-    await ended
-    return readFileSync(out, 'utf8')
+  const lines = () =>
+    readFileSync(out, 'utf8')
       .split('\n')
       .filter(Boolean)
       .map((line) => JSON.parse(line) as Seen)
+  return {
+    async mark(name) {
+      writeFileSync(join(marks, name), '')
+      await until(
+        async () => lines().some((e) => e.kind === 'mark' && e.name === name),
+        `the observer records the mark ${name}`,
+      )
+    },
+    async stop() {
+      writeFileSync(stop, '')
+      await ended
+      return lines()
+    },
   }
 }
 
-/**
- * Each window that the observer saw, with the programs from its process up
- * to the first one that the observer did not see, and whether one of them
- * is a root.
- */
-function windows(seen: Seen[], root: (process: Seen) => boolean) {
+/** The classes of a window of a console: conhost, and Windows Terminal. */
+const consoleWindows = ['ConsoleWindowClass', 'CASCADIA_HOSTING_WINDOW_CLASS']
+
+/** The processes that the observer saw, and the chain of each one. */
+function processTree(seen: Seen[]) {
   const processes = new Map<number, Seen>()
   for (const entry of seen)
     if (entry.kind === 'process') processes.set(entry.pid, entry)
-  return seen.flatMap((entry) => {
-    if (entry.kind !== 'window') return []
-    const chain: Seen[] = []
-    for (let p = processes.get(entry.pid); p && chain.length < 32;) {
-      chain.push(p)
-      if (root(p)) break
-      p = p.ppid ? processes.get(p.ppid) : undefined
+  /**
+   * The process `pid` and its parents, up to a process that the observer
+   * did not see, a process seen before in the chain, or a parent that
+   * started after its child, whose id belongs to another process by now.
+   */
+  const chain = (pid: number): Seen[] => {
+    const found: Seen[] = []
+    for (let p = processes.get(pid); p && !found.includes(p);) {
+      found.push(p)
+      const parent = p.ppid ? processes.get(p.ppid) : undefined
+      if (
+        parent?.created !== undefined &&
+        p.created !== undefined &&
+        parent.created > p.created
+      )
+        break
+      p = parent
     }
-    const programs = chain.map((p) => `${p.name} ${p.pid}`).join(' < ')
-    return [
-      {
-        text: `${entry.class} "${entry.title}" of ${programs || entry.pid}`,
-        program: chain[0]?.name ?? '',
-        under: chain.some(root),
-      },
-    ]
-  })
+    return found
+  }
+  const describe = (process: Seen) =>
+    chain(process.pid)
+      .map((p) => `${p.name} ${p.pid}${p.command ? ` (${p.command})` : ''}`)
+      .join(' < ')
+  return { processes, chain, describe }
 }
 
 // A helper program of the app or of the engine, such as the usage of an
 // agent that the Agents view reads, never shows a window
-// (docs/architecture/workbench.md, "Agents"). It runs only on a runner of
-// CI with `VVORKFLOW_OBSERVE_WINDOWS`: its check of the observer shows a
+// (docs/architecture/engine.md, "Child processes"). It runs only on a runner
+// of CI with `VVORKFLOW_OBSERVE_WINDOWS`: its check of the observer shows a
 // console window, and the Codex CLI of the runner is a real helper.
 test(
   'the helper programs of the Agents view show no window on Windows',
@@ -315,14 +358,18 @@ test(
     timeout,
   },
   async (t) => {
-    const stop = await observeWindows()
+    const observer = await observeWindows()
     // A check of the observer: a console program of a process without a
-    // console gets a console window of its own.
+    // console gets a new console, which the default terminal shows.
+    await observer.mark('check')
     const check = spawn('cmd.exe', ['/d', '/c', 'ping -n 3 127.0.0.1 >nul'], {
       detached: true,
       stdio: 'ignore',
     })
     await new Promise((resolve) => check.once('exit', resolve))
+    // The window of the check closes after its program.
+    await new Promise((resolve) => setTimeout(resolve, 3_000))
+    await observer.mark('agents')
     const session = await Session.start(
       driver,
       app!,
@@ -341,20 +388,78 @@ test(
     } finally {
       await session.close()
     }
-    const seen = await stop()
+    await observer.mark('end')
+    const seen = await observer.stop()
+    const { processes, chain, describe } = processTree(seen)
+    const at = (name: string) =>
+      seen.find((e) => e.kind === 'mark' && e.name === name)?.t ?? NaN
+    const [checkAt, agentsAt, endAt] = ['check', 'agents', 'end'].map(at)
+    const period = (time: number) =>
+      time < checkAt
+        ? 'before'
+        : time < agentsAt
+          ? 'check'
+          : time < endAt
+            ? 'agents'
+            : 'after'
+    const setting = seen.find((e) => e.kind === 'setting')?.name
+    t.diagnostic(`the default terminal of this user: ${setting}`)
+    // Each new console: the process that conhost started for, its parent.
+    const consoles = [...processes.values()].filter(
+      (p) => p.name?.toLowerCase() === 'conhost.exe' && (p.created ?? -1) >= 0,
+    )
+    for (const host of consoles)
+      t.diagnostic(
+        `${period(host.created!)}: console ${host.pid} (${host.command}) of ${describe(processes.get(host.ppid!) ?? host)}`,
+      )
+    const windows = seen.filter((e) => e.kind === 'window')
+    for (const window of windows)
+      t.diagnostic(
+        `${period(window.t)}: ${window.class} "${window.title}" of ${describe(processes.get(window.pid) ?? window)}`,
+      )
+    const under = (pid: number | undefined, root: (p: Seen) => boolean) =>
+      pid !== undefined && chain(pid).some(root)
     const ofApp = (p: Seen) =>
       p.pid === session.app?.pid || p.name === 'vvorkflow-server.exe'
-    for (const window of windows(seen, ofApp)) t.diagnostic(window.text)
-    assert.ok(
-      windows(seen, (p) => p.pid === check.pid).some((w) => w.under),
-      'the observer sees the console window of its check',
-    )
-    // The windows of the app and of its WebView2 are not helpers.
     const own = ['vvorkflow-desktop.exe', 'msedgewebview2.exe']
-    const helpers = windows(seen, ofApp)
-      .filter((w) => w.under && !own.includes(w.program))
-      .map((w) => w.text)
-    assert.deepEqual(helpers, [], 'a helper program showed a window')
+    // Each program that the app or its engine started while the Agents view
+    // read the usage.
+    for (const p of processes.values())
+      if (
+        period(p.created ?? -1) === 'agents' &&
+        !own.includes(p.name ?? '') &&
+        under(p.pid, ofApp)
+      )
+        t.diagnostic(`agents: ${describe(p)}`)
+    // The check shows a new console of its own.
+    assert.ok(
+      windows.some(
+        (w) => period(w.t) === 'check' && consoleWindows.includes(w.class!),
+      ),
+      'the observer sees the new console of its check',
+    )
+    // No console window, and no window of a process under the app or its
+    // engine, except the windows of the app and of its WebView2.
+    const shown = windows
+      .filter((w) => period(w.t) === 'agents')
+      .filter(
+        (w) =>
+          consoleWindows.includes(w.class!) ||
+          (under(w.pid, ofApp) &&
+            !own.includes(processes.get(w.pid)?.name ?? '')),
+      )
+      .map(
+        (w) =>
+          `${w.class} "${w.title}" of ${describe(processes.get(w.pid) ?? w)}`,
+      )
+    const helperConsoles = consoles
+      .filter((c) => period(c.created!) === 'agents' && under(c.ppid, ofApp))
+      .map((c) => describe(processes.get(c.ppid!)!))
+    assert.deepEqual(
+      shown,
+      [],
+      `a helper program showed a window; the consoles of the helpers: ${JSON.stringify(helperConsoles)}`,
+    )
   },
 )
 

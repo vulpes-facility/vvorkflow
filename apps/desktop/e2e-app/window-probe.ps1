@@ -1,11 +1,16 @@
 # A passive observer of the windows that the programs on this desktop show,
 # for the test of the helper programs of the app (app.test.ts). It writes a
-# JSON line to -Out for each process that starts and for each top-level
-# window that a process shows, with its class, its title and its process,
-# until the file -Stop exists. It writes the file -Ready when it observes.
-# It shows no window, takes no foreground and presses no key.
-param([string]$Out, [string]$Ready, [string]$Stop)
+# JSON line to -Out for each process that starts, with its parent, its start
+# and its command line, for each top-level window that a process shows, with
+# its class, its title and its process, and for each file that the test
+# writes in the folder -Marks, until the file -Stop exists. It writes the
+# file -Ready when it observes. It shows no window, takes no foreground,
+# presses no key and changes no setting.
+param([string]$Out, [string]$Ready, [string]$Stop, [string]$Marks)
 $ErrorActionPreference = 'Stop'
+# The default terminal of this user, which can take each new console.
+$startup = Get-ItemProperty -Path 'HKCU:\Console\%%Startup' -ErrorAction SilentlyContinue
+$terminal = "console $($startup.DelegationConsole) terminal $($startup.DelegationTerminal)"
 Add-Type -TypeDefinition @'
 using System;
 using System.Collections.Generic;
@@ -38,6 +43,37 @@ public static class WindowProbe {
   [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] static extern bool Process32FirstW(IntPtr snapshot, ref PROCESSENTRY32W entry);
   [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] static extern bool Process32NextW(IntPtr snapshot, ref PROCESSENTRY32W entry);
   [DllImport("kernel32.dll")] static extern bool CloseHandle(IntPtr handle);
+  [DllImport("kernel32.dll")] static extern IntPtr OpenProcess(uint access, bool inherit, uint pid);
+  [DllImport("kernel32.dll")] static extern bool GetProcessTimes(IntPtr process, out long creation, out long exit, out long kernel, out long user);
+  [DllImport("ntdll.dll")] static extern int NtQueryInformationProcess(IntPtr process, int kind, IntPtr data, int size, out int needed);
+
+  /// The command line of a process (ProcessCommandLineInformation), or null.
+  static string CommandLine(IntPtr process) {
+    int size;
+    NtQueryInformationProcess(process, 60, IntPtr.Zero, 0, out size);
+    if (size <= 0) return null;
+    var data = Marshal.AllocHGlobal(size);
+    try {
+      if (NtQueryInformationProcess(process, 60, data, size, out size) != 0) return null;
+      // UNICODE_STRING: the length in bytes, then the buffer after alignment.
+      int length = (ushort)Marshal.ReadInt16(data);
+      return Marshal.PtrToStringUni(Marshal.ReadIntPtr(data, IntPtr.Size), length / 2);
+    } finally { Marshal.FreeHGlobal(data); }
+  }
+
+  /// The start of a process in ms since the observer started, and its
+  /// command line, as JSON members.
+  static string Details(uint pid) {
+    var process = OpenProcess(0x1000, false, pid);
+    if (process == IntPtr.Zero) return "";
+    try {
+      long creation, exit, kernel, user;
+      var created = GetProcessTimes(process, out creation, out exit, out kernel, out user)
+        ? ",\"created\":" + (long)(DateTime.FromFileTimeUtc(creation) - start).TotalMilliseconds : "";
+      var line = CommandLine(process);
+      return created + (line == null ? "" : ",\"command\":" + Quote(line));
+    } finally { CloseHandle(process); }
+  }
 
   static StreamWriter output;
   static readonly HashSet<string> seen = new HashSet<string>();
@@ -66,7 +102,8 @@ public static class WindowProbe {
       var key = entry.th32ProcessID + "/" + entry.th32ParentProcessID + "/" + entry.szExeFile;
       if (seen.Add(key))
         output.WriteLine("{\"kind\":\"process\",\"t\":" + Now() + ",\"pid\":" + entry.th32ProcessID +
-          ",\"ppid\":" + entry.th32ParentProcessID + ",\"name\":" + Quote(entry.szExeFile) + "}");
+          ",\"ppid\":" + entry.th32ParentProcessID + ",\"name\":" + Quote(entry.szExeFile) +
+          Details(entry.th32ProcessID) + "}");
     }
     CloseHandle(snapshot);
   }
@@ -85,9 +122,19 @@ public static class WindowProbe {
       Quote(name.ToString()) + ",\"title\":" + Quote(title.ToString()) + "}");
   }
 
-  public static void Run(string path, string ready, string stop) {
+  static readonly HashSet<string> marked = new HashSet<string>();
+
+  /// Writes each mark that the test wrote since the last look.
+  static void Marks(string folder) {
+    foreach (var file in Directory.GetFiles(folder))
+      if (marked.Add(file))
+        output.WriteLine("{\"kind\":\"mark\",\"t\":" + Now() + ",\"name\":" + Quote(Path.GetFileName(file)) + "}");
+  }
+
+  public static void Run(string path, string ready, string stop, string marks, string terminal) {
     output = new StreamWriter(path, false, new UTF8Encoding(false));
     output.AutoFlush = true;
+    output.WriteLine("{\"kind\":\"setting\",\"t\":0,\"name\":" + Quote(terminal) + "}");
     keep = Shown;
     // EVENT_OBJECT_SHOW, out of context, without the windows of this process.
     var hook = SetWinEventHook(0x8002, 0x8002, IntPtr.Zero, keep, 0, 0, 2);
@@ -98,6 +145,7 @@ public static class WindowProbe {
       MSG msg;
       while (PeekMessage(out msg, IntPtr.Zero, 0, 0, 1)) { TranslateMessage(ref msg); DispatchMessage(ref msg); }
       Processes();
+      Marks(marks);
       Thread.Sleep(10);
     }
     UnhookWinEvent(hook);
@@ -105,4 +153,4 @@ public static class WindowProbe {
   }
 }
 '@
-[WindowProbe]::Run($Out, $Ready, $Stop)
+[WindowProbe]::Run($Out, $Ready, $Stop, $Marks, $terminal)
