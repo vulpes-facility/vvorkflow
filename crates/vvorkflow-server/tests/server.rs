@@ -1,5 +1,6 @@
 //! The engine process on a real local endpoint: the envelope, `hello`, the
 //! lock, the folder checks, `shutdown`, and the idle stop.
+mod support;
 
 use std::sync::Arc;
 use std::time::Duration;
