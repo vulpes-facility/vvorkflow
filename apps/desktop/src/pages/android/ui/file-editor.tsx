@@ -206,20 +206,22 @@ export function FileEditor({
       return
     lock(true)
     setError(undefined)
-    try {
-      const version = await writeFile(worktree, path, draft.text, draft.version)
-      const saved: FileText = { version, text: draft.text }
-      await cache.cancelQueries({ queryKey: key })
-      cache.setQueryData(key, saved)
-      book.saved(file, saved)
-      await book.flush()
-      void disk.refetch()
-    } catch (e) {
-      setError(e)
-      void disk.refetch()
-    } finally {
-      lock(false)
-    }
+    const { text, version } = draft
+    await Promise.resolve()
+      .then(() => writeFile(worktree, path, text, version))
+      .then(async (written) => {
+        const saved: FileText = { version: written, text }
+        await cache.cancelQueries({ queryKey: key })
+        cache.setQueryData(key, saved)
+        book.saved(file, saved)
+        await book.flush()
+        void disk.refetch()
+      })
+      .catch((e: unknown) => {
+        setError(e)
+        void disk.refetch()
+      })
+      .finally(() => lock(false))
   }
   return (
     <>

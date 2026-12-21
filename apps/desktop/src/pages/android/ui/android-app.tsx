@@ -64,27 +64,28 @@ function Connected({
     !!opened?.workspace.file && opened.workspace.version === undefined
   useEffect(() => {
     if (!opened || legacy || offline) return
-    let revision = 0
+    // Only the answer to the last read counts.
+    const latest = { read: 0 }
     const stop = connection.workspaceWatch.subscribe({
       key: opened.workspace.key,
       update(next) {
-        const request = ++revision
+        const request = (latest.read += 1)
         setProblem(undefined)
         if (sameDefinition(opened.workspace, next)) return
         void loadProjects(next, opened.drafts).then((result) => {
-          if (request !== revision) return
+          if (request !== latest.read) return
           const message = removalMessage(opened.workspace, next)
           if (message) setNotice(message)
           setOpened(result)
         })
       },
       failed(error) {
-        ++revision
+        latest.read += 1
         setProblem(workspaceFailure(opened.workspace.key, error))
       },
     })
     return () => {
-      ++revision
+      latest.read += 1
       stop()
     }
   }, [connection, opened, legacy, offline])
