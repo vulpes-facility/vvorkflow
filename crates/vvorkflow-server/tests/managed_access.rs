@@ -3,10 +3,14 @@
 #![cfg(unix)]
 mod support;
 
+use socket2::{Domain, Socket, Type};
 use std::{
     path::{Path, PathBuf},
     process::{Child, Command},
-    sync::{Arc, Mutex},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicU16, Ordering},
+    },
     time::Duration,
 };
 use tokio::{
@@ -70,6 +74,45 @@ async fn read(ep: &Endpoint) -> access::State {
     access::settings(ep, Action::Read).await.unwrap()
 }
 
+/// The ports of the machines of these tests: below the ephemeral ports of
+/// Linux (from 32768) and macOS (from 49152), so the kernel never gives one
+/// as the local port of a connection or of a bind to port 0.
+const MACHINE_PORTS: std::ops::Range<u16> = 20000..32768;
+
+/// The fixed ports of vvorkflow and its tools, which a machine never takes:
+/// the WebDriver of the app tests, the dev servers of Vite and Storybook,
+/// the remote engine and the direct access of the documents, the remote
+/// debugging of WebView2, and the SSH tunnel of CI.
+const KNOWN_PORTS: [u16; 8] = [4444, 5173, 6006, 7878, 7879, 9222, 17878, 17879];
+
+/// A port on 127.0.0.1 for a machine, which can stop and start to listen on
+/// it again: a port of `MACHINE_PORTS` that no other machine of this
+/// process got, and that no program on this computer uses. A bind without
+/// SO_REUSEADDR proves it free, as it fails while any socket uses the port,
+/// also a listener on all addresses; the next port is tried then. The bind
+/// does not listen, so it reaches no service.
+fn machine_port() -> u16 {
+    static PICKED: AtomicU16 = AtomicU16::new(0);
+    let span = MACHINE_PORTS.end - MACHINE_PORTS.start;
+    // Each test process starts at a place of its own.
+    let start = u16::try_from(std::process::id() % u32::from(span)).unwrap();
+    for _ in 0..span {
+        let next = PICKED.fetch_add(1, Ordering::Relaxed) % span;
+        let port = MACHINE_PORTS.start + (start + next) % span;
+        if KNOWN_PORTS.contains(&port) {
+            continue;
+        }
+        let socket = Socket::new(Domain::IPV4, Type::STREAM, None).unwrap();
+        if socket
+            .bind(&std::net::SocketAddr::from(([127, 0, 0, 1], port)).into())
+            .is_ok()
+        {
+            return port;
+        }
+    }
+    panic!("No port for a machine is free");
+}
+
 struct Machine {
     program: PathBuf,
     server: Option<Server>,
@@ -105,11 +148,9 @@ impl Machine {
             .await
             .is_err()
         );
-        let address = std::net::TcpListener::bind("127.0.0.1:0")
-            .unwrap()
-            .local_addr()
-            .unwrap()
-            .to_string();
+        // A legacy engine of a test gives this address back and binds it
+        // again, so no other test may take its port in between.
+        let address = format!("127.0.0.1:{}", machine_port());
         let state = access::settings(
             &ep,
             Action::Bind {
