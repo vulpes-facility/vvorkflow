@@ -201,6 +201,7 @@ These rules apply to each kind of tab in each group of the editor area: a file, 
    Two files with the same name are different in the paths of their tooltips.\
    Escape closes the tooltip, and the pointer can move onto it (WCAG 2.2 SC 1.4.13).\
    The close icon keeps its own tooltip, and the tab menu and a drag close the tooltip of the tab.\
+   The focus that the tab menu gives back when it closes is not a new keyboard focus, so the tooltip stays closed.\
    A browser page hides while a tooltip is open, because a webview stays over the web UI ([Browser panel](../architecture/workbench.md#browser-panel)).
 5. A row with more tabs than it shows scrolls on one line.\
    The selected tab of each group and the focused tab show in their row.\
