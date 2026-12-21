@@ -1312,6 +1312,112 @@ mod tests {
         }
     }
 
+    /// A state whose client fell behind: 100 numbered lines, 77 of them in
+    /// the scrollback of the 24 rows, and then more output than the queue
+    /// holds, which only overwrites the first row.
+    fn behind() -> (State, Arc<AtomicUsize>) {
+        let (mut state, wakes) = attached();
+        let lines: String = (1..=100).map(|n| format!("\r\nline {n:03}")).collect();
+        read(&mut state, lines.as_bytes(), OUTPUT_PART);
+        state.take(1, Instant::now());
+        let flood = b"\x1b[1;1Hflood".repeat(OUTPUT_LIMIT / 11 + 1);
+        read(&mut state, &flood, 4096);
+        (state, wakes)
+    }
+
+    /// The screen bytes of a screen frame, as text.
+    fn screen_of(delivery: &Delivery) -> String {
+        match delivery {
+            Delivery::Screen { bytes, .. } => String::from_utf8_lossy(bytes).into_owned(),
+            other => panic!("not a screen: {other:?}"),
+        }
+    }
+
+    /// A client that falls behind gets snapshots of the visible rows, at most
+    /// one each [`SNAPSHOT_TIME`], and the output between them changes only
+    /// the state. Each snapshot wakes the client, so that the writer of the
+    /// connection takes again after it sent the snapshot. When the client
+    /// took a snapshot and no output came after it, the overload ends: the
+    /// client gets the full screen, with the scrollback, and then output.
+    #[test]
+    fn a_client_that_falls_behind_gets_snapshots_until_it_took_one_with_no_output_after_it() {
+        let (mut state, wakes) = behind();
+        let start = Instant::now();
+        let woken = wakes.load(Ordering::Relaxed);
+        let taken = state.take(1, start);
+        assert_eq!(taken.len(), 1, "{taken:?}");
+        let snapshot = screen_of(&taken[0]);
+        assert!(snapshot.contains("flood"), "{snapshot:?}");
+        assert!(snapshot.contains("line 100"), "{snapshot:?}");
+        assert!(!snapshot.contains("line 001"), "{snapshot:?}");
+        assert_eq!(wakes.load(Ordering::Relaxed), woken + 1);
+
+        // Output before the time: the next snapshot waits for it.
+        read(&mut state, b"\x1b[2;1Hmore", OUTPUT_PART);
+        assert_eq!(state.take(1, start + SNAPSHOT_TIME / 2), []);
+        assert_eq!(state.due(1), Some(start + SNAPSHOT_TIME));
+        let taken = state.take(1, start + SNAPSHOT_TIME);
+        assert_eq!(taken.len(), 1, "{taken:?}");
+        let snapshot = screen_of(&taken[0]);
+        assert!(snapshot.contains("more"), "{snapshot:?}");
+        assert!(!snapshot.contains("line 001"), "{snapshot:?}");
+        assert_eq!(state.due(1), None);
+
+        // The client took that snapshot, and no output came after it.
+        let taken = state.take(1, start + SNAPSHOT_TIME);
+        assert_eq!(taken.len(), 1, "{taken:?}");
+        let screen = screen_of(&taken[0]);
+        assert!(screen.contains("line 001"), "{screen:?}");
+        assert!(screen.contains("more"), "{screen:?}");
+        read(&mut state, b"\r\nafter", OUTPUT_PART);
+        assert_eq!(state.take(1, start + SNAPSHOT_TIME), [output(b"\r\nafter")]);
+    }
+
+    /// The end of the session also ends an overload: the client gets the
+    /// full screen before the end, even when the next snapshot waits.
+    #[test]
+    fn the_end_of_a_session_gives_a_client_that_is_behind_the_full_screen() {
+        let (mut state, _) = behind();
+        let start = Instant::now();
+        state.take(1, start);
+        read(&mut state, b"\x1b[2;1Hlast", OUTPUT_PART);
+        let exit = Exit {
+            code: Some(0),
+            signal: None,
+        };
+        // As `Session::end` does.
+        state.clients[0].items.push_back(Delivery::Ended(exit));
+        let taken = state.take(1, start + SNAPSHOT_TIME / 2);
+        assert_eq!(taken.len(), 2, "{taken:?}");
+        let screen = screen_of(&taken[0]);
+        assert!(screen.contains("line 001"), "{screen:?}");
+        assert!(screen.contains("last"), "{screen:?}");
+        assert_eq!(taken[1], Delivery::Ended(exit));
+    }
+
+    /// A size change while a client is behind comes with its next snapshot,
+    /// which has the new size.
+    #[test]
+    fn a_size_change_while_behind_comes_with_the_next_snapshot() {
+        let (mut state, _) = behind();
+        let start = Instant::now();
+        state.take(1, start);
+        state.resize(100, 30);
+        assert_eq!(state.due(1), Some(start + SNAPSHOT_TIME));
+        let taken = state.take(1, start + SNAPSHOT_TIME);
+        assert!(
+            matches!(
+                taken.as_slice(),
+                [Delivery::Screen {
+                    columns: 100,
+                    rows: 30,
+                    ..
+                }]
+            ),
+            "{taken:?}"
+        );
+    }
+
     /// The parts of one read make one frame and one wake. A take or a size
     /// change between two parts starts a new frame, and so does the next
     /// read: no byte is lost or comes twice, and the order stays.
