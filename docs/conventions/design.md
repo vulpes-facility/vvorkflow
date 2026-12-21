@@ -45,6 +45,7 @@ The app MUST conform to WCAG 2.2 Level AA.
    Do not put an opacity modifier on a focus color, such as `ring-ring/50`.\
    When a change removes the focused element, hides it, or makes it inert, move the focus to a visible control, as `useFocusRescue` does for the side bar and its views.\
    When the user opens a new tab, its main control MUST receive keyboard focus inside the app.\
+   An open of a tab that is open already, such as Open preview for a file with a preview, shows that tab and gives its main control the focus in the same way.\
    A primary pointer press on a tab of the editor area MUST give the focus to the same control in the same event, as in VS Code and Windows Terminal: the text input of a terminal or an editor, or the content area of a tab without a text input, such as the Welcome tab, Settings, a preview or a media file.\
    The tab does not keep the focus ([Keyboard focus and the IME](../architecture/terminals.md#keyboard-focus-and-the-ime)).\
    The keyboard navigation of the tabs, the tab menu, the middle button and a drag do not change.\
