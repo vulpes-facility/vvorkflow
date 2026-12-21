@@ -656,6 +656,16 @@ fn revoke(devices: &[&str], direct: Option<&DirectListener>) -> Result<(), Strin
 }
 
 fn save(all: Vec<Entry>, direct: Option<&DirectListener>) -> Result<(), String> {
+    save_with(all, direct, write)
+}
+
+/// Writes the grants with `write`, which a test can replace, and gives the
+/// listener its new trust.
+fn save_with(
+    all: Vec<Entry>,
+    direct: Option<&DirectListener>,
+    write: impl FnOnce(&Path, &Vec<Entry>) -> Result<(), String>,
+) -> Result<(), String> {
     let path = trust_file(direct)?;
     if let Some(d) = direct {
         let mut active = d.trust.lock().unwrap();
