@@ -166,9 +166,19 @@ pub(super) struct Credential {
 impl Drop for Credential {
     fn drop(&mut self) {
         let (endpoint, agent, native) = (self.endpoint.clone(), self.agent, self.native);
+        // A file that stays gets one line in the log, with its name and not
+        // its key. The next start of the engine removes it
+        // (`clear_stale_credentials`).
         let remove = Box::new(move || {
-            if let Ok(file) = path(&endpoint, agent, native) {
-                let _ = std::fs::remove_file(file);
+            let file = match path(&endpoint, agent, native) {
+                Ok(file) => file,
+                Err(e) => return eprintln!("Mail credentials: cannot check their folder: {e}"),
+            };
+            if let Err(e) = std::fs::remove_file(&file)
+                && e.kind() != std::io::ErrorKind::NotFound
+            {
+                let name = file.file_name().unwrap_or_default().to_string_lossy();
+                eprintln!("Mail credentials: cannot remove {name}: {e}");
             }
         });
         run(self.jobs.as_ref(), remove);
