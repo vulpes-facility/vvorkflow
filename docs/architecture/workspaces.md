@@ -77,7 +77,9 @@ open another one ──► its tabs take the place of the last tabs; the termina
 8. `workspace.open` takes the path of a workspace file or of a folder, and answers the key, the name, the projects as absolute paths, the settings, and the state of the workspace.\
    `workspace.write` writes the projects and the settings to a workspace file, and `workspace.recent` lists the recent workspaces of the engine with their keys and their names.\
    A remote client opens and writes only the workspace files in the projects root, and opens only the projects in it ([Remote engine](peers.md#remote-engine), rule 5).
-9. When a project of a workspace is gone, the workspace opens with its other projects, and the app shows the error for that project.
+9. When a project of a workspace is gone, the workspace opens with its other projects, and the app shows the error for that project.\
+   For a remote client too, a gone project in the projects root stays in the list, with the version of the file, so the client can write that list back.\
+   Only a project outside the projects root leaves the list of a remote client.
 
 ### Workspace file changes
 
@@ -156,7 +158,10 @@ If the engine refuses a write, the window MUST stay open with the edits and show
 An unexpected exit can lose changes since the last successful write.
 
 The engine keeps one JSON file per workspace in `.vvorkflow/state/` under the projects root.\
-It writes a new file and replaces the old file by rename.\
+It writes a new file with a new name for each write, syncs it to the disk, and replaces the old file by rename; on Unix it then syncs the folder, so that the new name is on the disk too.\
+A folder that refuses that sync, as some file systems do, does not fail the write, because the file is already on the disk under its new name; the engine logs the first such refusal.\
+So a file that a stopped engine left never stops a later write.\
+The engine writes a workspace file in the same way.\
 The file contains plain text, including drafts, and only its owner has access on Unix.\
 The remote workspace list omits entries outside the projects root and the private engine folder.\
 The engine also filters the project paths in a remote workspace.\
