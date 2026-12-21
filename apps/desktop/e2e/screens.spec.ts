@@ -85,6 +85,7 @@ const screens = [
   'screens-workbench--agents-usage',
   'screens-workbench--agents-usage-details',
   'screens-workbench--agents-reflow-320',
+  'screens-workbench--agents-remote',
   'screens-workbench--pager',
   'screens-workbench--pager-light',
   'screens-workbench--pager-room',
