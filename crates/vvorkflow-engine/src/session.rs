@@ -171,16 +171,21 @@ impl State {
     }
 
     /// Reads one part of the output of the program: the state keeps it, and
-    /// each attached client gets it, unless it waits for a screen. A full
-    /// queue becomes a screen. The part continues the last output frame of a
-    /// client when it `continues` the same read and nothing came after that
-    /// frame, so that a read stays one frame when no client takes it before
-    /// its end.
+    /// each attached client gets it, unless it waits for a screen or is
+    /// behind. A client whose queue is full falls behind. The part continues
+    /// the last output frame of a client when it `continues` the same read
+    /// and nothing came after that frame, so that a read stays one frame when
+    /// no client takes it before its end.
+    ///
+    /// When no client can take the part, a client that waits for a screen or
+    /// is behind still answers its queries: it gets a snapshot of the state
+    /// and then the queries, so that each query gets exactly one answer.
     ///
     /// Returns the answers to the queries in the part, and the answers that no
     /// client gives, for the input of the program.
     fn read(&mut self, part: &[u8], continues: bool) -> (bool, Vec<u8>) {
         let replies = self.terminal.write(part);
+        let queries = self.terminal.queries();
         // Decide once for this part, before the connections drain their
         // queues. An old terminal always answers, so give it priority.
         let responder = self
@@ -226,13 +231,43 @@ impl State {
                 }),
             }
         }
+        let asked = if responder.is_none() && !queries.is_empty() {
+            self.ask(queries)
+        } else {
+            false
+        };
         let answered = !replies.is_empty();
-        let unanswered = if responder.is_none() {
+        let unanswered = if responder.is_none() && !asked {
             replies
         } else {
             Vec::new()
         };
         (answered, unanswered)
+    }
+
+    /// Gives `queries` to a client that waits for a screen or is behind,
+    /// after a snapshot of the state, so that its terminal answers them from
+    /// that state. Returns false when no such client is attached.
+    fn ask(&mut self, queries: Vec<u8>) -> bool {
+        let Some(queue) = self
+            .clients
+            .iter_mut()
+            .filter(|q| q.subscription != Subscription::EndOnly && (q.screen || q.behind))
+            .min_by_key(|q| q.accepts_passive)
+        else {
+            return false;
+        };
+        queue.items.push_back(Delivery::Screen {
+            columns: self.terminal.columns(),
+            rows: self.terminal.rows(),
+            bytes: self.terminal.snapshot(),
+        });
+        queue.items.push_back(Delivery::Output {
+            bytes: queries,
+            passive: false,
+        });
+        queue.changed = true;
+        true
     }
 
     /// Tells each client whose queue the read changed, at the end of the read.
@@ -275,11 +310,15 @@ impl State {
             return Vec::new();
         };
         let queue = &mut clients[index];
-        let mut out = Vec::new();
-        let ended = queue
-            .items
-            .iter()
-            .any(|item| matches!(item, Delivery::Ended(_)));
+        // The queued output, or the queries for a client that waits for a
+        // screen or is behind, each after the snapshot of its state; then the
+        // screen of this moment, if one is due; then the end.
+        let end = match queue.items.back() {
+            Some(Delivery::Ended(_)) => queue.items.pop_back(),
+            _ => None,
+        };
+        let ended = end.is_some();
+        let mut out: Vec<Delivery> = queue.items.drain(..).collect();
         // An attach asks for the full screen, and so does the end of an
         // overload: the client took the last snapshot and no output came
         // after it, or the session ended.
@@ -308,9 +347,9 @@ impl State {
             // snapshot: that take tells that the client took it.
             (queue.wake)();
         }
-        out.extend(queue.items.drain(..));
         queue.bytes = 0;
-        if matches!(out.last(), Some(Delivery::Ended(_))) {
+        if let Some(end) = end {
+            out.push(end);
             clients.remove(index);
         }
         out

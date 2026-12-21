@@ -72,8 +72,16 @@ impl Terminal {
     /// the device attributes (DA1, DA2), in their order. Each other query gets
     /// no answer from the engine.
     pub fn write(&mut self, output: &[u8]) -> Vec<u8> {
+        self.emulator.queries.clear();
         self.parser.advance(&mut self.emulator, output);
         std::mem::take(&mut self.emulator.replies)
+    }
+
+    /// The bytes of each query in the output of the last [`Self::write`], in
+    /// order: each request that xterm.js or its image add-on answers, such as
+    /// the device attributes, the cursor position, or a color.
+    pub fn queries(&mut self) -> Vec<u8> {
+        std::mem::take(&mut self.emulator.queries)
     }
 
     /// The last title that the program set with OSC 0 or OSC 2, cut to 1,024
