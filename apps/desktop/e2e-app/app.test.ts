@@ -490,6 +490,47 @@ setInterval(() => console.log(String(n++).padStart(8, '0') + ' ' + 'x'.repeat(10
           ),
         'the echo',
       )
+    const input = '.dv-active-group textarea[aria-label="Terminal input"]'
+    /** Types `line` into the active terminal, found again for each try. */
+    const typeLine = (line: string) =>
+      until(async () => {
+        const element = await session.find(input)
+        if (!element) return false
+        try {
+          await element.type(`${line}${Key.return}`)
+          return true
+        } catch {
+          return false
+        }
+      }, `the terminal takes ${line}`)
+    /**
+     * Opens a new terminal and runs `line` in it. The terminal before it
+     * stays in the active group until the new one takes its place.
+     */
+    async function newTerminalLine(line: string, shows: string) {
+      await session.run(
+        `document.querySelector(arguments[0])?.setAttribute('data-measure-old', '')`,
+        input,
+      )
+      await session.keys([Key.control, Key.shift, 't'])
+      await until(
+        () =>
+          session.run<boolean>(
+            `const element = document.querySelector(arguments[0]); return !!element && !element.hasAttribute('data-measure-old')`,
+            input,
+          ),
+        'the new terminal shows',
+      )
+      await until(
+        async () => (await screen(session)).trim().length > 0,
+        'the prompt shows',
+      )
+      await typeLine(line)
+      await until(
+        async () => (await screen(session)).includes(shows),
+        `${shows} shows`,
+      )
+    }
     const samples = {
       off: { keys: [] as number[], korean: [] as number[] },
       on: { keys: [] as number[], korean: [] as number[] },
@@ -529,7 +570,7 @@ setInterval(() => console.log(String(n++).padStart(8, '0') + ' ' + 'x'.repeat(10
           `localStorage.setItem('vvorkflow-measure-windows-keys', arguments[0])`,
           mode,
         )
-        await runInNewTerminal(session, 'node echo.js', 'echo-ready')
+        await newTerminalLine('node echo.js', 'echo-ready')
         const modes = await session.run<unknown>('return window.vvMeasureModes')
         assert.equal(
           JSON.stringify(modes ?? {}).includes('"win32InputMode":true'),
@@ -600,7 +641,7 @@ setInterval(() => console.log(String(n++).padStart(8, '0') + ' ' + 'x'.repeat(10
           code: 'KeyQ',
           windowsVirtualKeyCode: 81,
         })
-        await typeInTerminal(session, 'exit')
+        await typeLine('exit')
         await pause(1000)
       }
       const quantile = (values: number[], q: number) => {
