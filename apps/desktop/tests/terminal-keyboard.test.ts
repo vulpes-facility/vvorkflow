@@ -107,6 +107,19 @@ describe('the key rules of Windows Terminal', () => {
     terminal.dispose()
   })
 
+  it('sends no record for the keyup of a key of an IME composition', async () => {
+    const { terminal, keyboard } = newTerminal()
+    await write(terminal, '\x1b[?9001h')
+    expect(
+      keyboard.evaluateKeyUp(key('ㅎ', 'KeyG', 71, { isComposing: true })),
+    ).toBeUndefined()
+    expect(keyboard.evaluateKeyUp(key('Process', 'KeyG', 229))).toBeUndefined()
+    expect(keyboard.evaluateKeyUp(key('g', 'KeyG', 71))?.key).toBe(
+      '\x1b[71;34;103;0;0;1_',
+    )
+    terminal.dispose()
+  })
+
   it('gives the lock states, and the character with Caps Lock', async () => {
     const { terminal, keyboard } = newTerminal()
     await write(terminal, '\x1b[?9001h')

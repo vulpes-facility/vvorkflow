@@ -256,8 +256,8 @@ test.describe('the keys of a terminal of a session on Windows', () => {
     })
   }
 
-  // The IME owns its keys: the syllable goes once as text, and the keyups
-  // of its keys go as records, which a reader of records ignores.
+  // The IME owns its keys, also their keyups: the syllable goes once as
+  // text, with no record before it that it would wait for.
   test('send a Korean syllable as text, then Enter as records', async ({
     page,
   }) => {
@@ -267,15 +267,7 @@ test.describe('the keys of a terminal of a session on Windows', () => {
     await imeKey(client, 'KeyS', '한')
     await client.send('Input.insertText', { text: '한' })
     await press(client, enter)
-    await expect
-      .poll(() => sent(page))
-      .toBe(
-        record(71, 0x22, 0, false) +
-          record(75, 0x25, 0, false) +
-          record(83, 0x1f, 0, false) +
-          '한' +
-          both(13, 0x1c, 13),
-      )
+    await expect.poll(() => sent(page)).toBe('한' + both(13, 0x1c, 13))
   })
 
   test('send a Korean syllable as text, then the Kitty Enter', async ({
