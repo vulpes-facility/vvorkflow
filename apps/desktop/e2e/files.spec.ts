@@ -899,6 +899,25 @@ test('Go back crosses file tabs without saving the draft', async ({ page }) => {
   expect(await disk(page)).not.toContain('draft text')
 })
 
+test('Go back from a media tab returns to the last place in a text editor', async ({
+  page,
+}) => {
+  const editor = await openScratch(page)
+  await editor.press('Control+g')
+  const line = page.locator('.cm-goto-line input[name=line]')
+  await line.fill('3')
+  await line.press('Enter')
+  await page.getByRole('treeitem', { name: /^photo\.jpg/ }).focus()
+  await page.keyboard.press('Enter')
+  const viewer = page.locator('[data-viewer-focus]:visible')
+  await expect(viewer).toBeFocused()
+  await viewer.press('Control+Alt+b')
+  await expect(editor).toBeFocused()
+  await expect(
+    page.locator('.cm-lineNumbers:visible .cm-activeLineGutter'),
+  ).toHaveText('3')
+})
+
 test('a move leaves an unsaved file and its draft in place', async ({
   page,
 }) => {
