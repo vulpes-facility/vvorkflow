@@ -221,7 +221,7 @@ impl Engine {
             let count = workspace.projects.len();
             workspace
                 .projects
-                .retain(|path| self.check_remote_workspace(path).is_ok());
+                .retain(|path| self.check_remote_project(path).is_ok());
             // A partial list cannot be used to overwrite the full file.
             if workspace.projects.len() != count {
                 workspace.version = None;
@@ -307,7 +307,7 @@ impl Engine {
             if peer.is_some() {
                 self.remote_project(&file, &request.path)?;
                 for project in &request.projects {
-                    self.check_remote_workspace(project)?;
+                    self.check_remote_project(project)?;
                 }
             }
             let conflict = || {

@@ -308,7 +308,7 @@ impl Engine {
                 let file = folder.join(path.file_name().unwrap_or_default());
                 self.remote_project(&file, &write.path)?;
                 for project in &write.projects {
-                    self.check_remote_workspace(project)?;
+                    self.check_remote_project(project)?;
                 }
                 return Ok(());
             }
@@ -337,6 +337,17 @@ impl Engine {
 
     fn check_remote_workspace(&self, name: &str) -> Result<(), EngineError> {
         self.remote_real(&absolute(name)?, name).map(drop)
+    }
+
+    /// Refuses a project of a workspace that a remote client cannot reach.
+    /// A project in the projects root is in its reach also when it is gone,
+    /// as it is for the owner; a project outside the root is not, whether or
+    /// not it exists.
+    fn check_remote_project(&self, project: &str) -> Result<(), EngineError> {
+        match self.check_remote_workspace(project) {
+            Err(gone) if gone.code == ErrorCode::NotFound => Ok(()),
+            checked => checked,
+        }
     }
 
     /// The path of a remote request after its symbolic links, when it is in

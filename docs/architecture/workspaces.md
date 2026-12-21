@@ -76,7 +76,9 @@ open another one ──► its tabs take the place of the last tabs; the termina
 8. `workspace.open` takes the path of a workspace file or of a folder, and answers the key, the name, the projects as absolute paths, the settings, and the state of the workspace.\
    `workspace.write` writes the projects and the settings to a workspace file, and `workspace.recent` lists the recent workspaces of the engine with their keys and their names.\
    A remote client opens and writes only the workspace files in the projects root, and opens only the projects in it ([Remote engine](peers.md#remote-engine), rule 5).
-9. When a project of a workspace is gone, the workspace opens with its other projects, and the app shows the error for that project.
+9. When a project of a workspace is gone, the workspace opens with its other projects, and the app shows the error for that project.\
+   For a remote client too, a gone project in the projects root stays in the list, with the version of the file, so the client can write that list back.\
+   Only a project outside the projects root leaves the list of a remote client.
 
 ### Workspace file changes
 
