@@ -1,4 +1,30 @@
 //! Helpers of more than one test binary.
+use std::io::{ErrorKind, Result};
+use std::process::{Child, Command};
+use std::time::Duration;
+
+/// Starts `command`, whose program is a copy of the test binary that the
+/// test has just written. On Linux, a process that another test thread forks
+/// at that moment holds the copy open for writing until it calls exec, so the
+/// start can fail with ETXTBSY. The start then goes on after the fork.
+pub fn start_copy(command: &mut Command) -> Child {
+    retry_busy(|| command.spawn()).expect("the copy of the test binary starts")
+}
+
+/// Calls `attempt` again after a short pause while its program is busy, at
+/// most 100 times.
+pub fn retry_busy<T>(mut attempt: impl FnMut() -> Result<T>) -> Result<T> {
+    let mut left = 100;
+    loop {
+        match attempt() {
+            Err(error) if error.kind() == ErrorKind::ExecutableFileBusy && left > 0 => {
+                left -= 1;
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            result => return result,
+        }
+    }
+}
 
 #[test]
 fn a_start_goes_on_after_its_program_was_busy() {
