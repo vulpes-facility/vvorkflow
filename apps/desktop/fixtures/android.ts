@@ -1,10 +1,19 @@
 import type { Channel } from '@tauri-apps/api/core'
 import { clearMocks, mockIPC } from '@tauri-apps/api/mocks'
 import { typeScriptFile } from './editor'
+import type { TerminalSession } from '../src/shared/api'
 import { terminals } from './terminals'
 
 const path = '/home/alex/projects/atlas-api'
-export const phoneSession = terminals[1]
+/** A shell on the PC, whose program then sets the title of the terminal (OSC 0). */
+export const phoneSession: TerminalSession = {
+  ...terminals[1],
+  subscribe(sink) {
+    const stop = terminals[1].subscribe(sink)
+    sink.output('\x1b]0;pnpm test\x07', () => {})
+    return stop
+  },
+}
 export const phoneTerminal = {
   ...phoneSession,
   columns: 48,

@@ -211,3 +211,15 @@ test('a backup with a draft that the app cannot read opens the workspace with a 
     page.getByRole('button', { name: /^README\.md.*atlas-api/ }),
   ).toBeVisible()
 })
+
+// The top bar of a terminal follows the title that its program sets, as a
+// terminal tab of the desktop does (docs/architecture/terminals.md, rule 6).
+test('the top bar of a terminal shows the title that its program sets', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.goto(
+    '/iframe.html?id=screens-android--terminal&viewMode=story&globals=a11y.manual:!true',
+  )
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText('pnpm test')
+})
