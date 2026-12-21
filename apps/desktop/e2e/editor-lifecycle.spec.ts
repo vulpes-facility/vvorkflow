@@ -125,6 +125,22 @@ test('a layout switch keeps the cursor, the focus, and the text, and a new versi
   await expect.poll(() => calls(page)).toContain('conflict:true')
 })
 
+test('a layout switch keeps the undo history', async ({ page }) => {
+  await page.setViewportSize({ width: 1200, height: 700 })
+  await open(page, 'diff-harness')
+  await cursorAtChangedLine(page)
+  await page.keyboard.type('mine ')
+  await setWidth(page, 500)
+  await expect(page.locator('.cm-editor')).toHaveCount(1)
+  await expect(content(page)).toContainText('mine const')
+  await page.keyboard.press(`${await mod(page)}+z`)
+  await expect(content(page)).not.toContainText('mine ')
+  await page.keyboard.press(
+    (await isMacAgent(page)) ? 'Meta+Shift+z' : 'Control+y',
+  )
+  await expect(content(page)).toContainText('mine const')
+})
+
 test('a layout switch does not take the focus from another control', async ({
   page,
 }) => {

@@ -16,8 +16,9 @@ export interface Activity {
   shortcut?: string
 }
 
-/** The views of the side bar, in the order of the activity bar. Their keys
- * are in the table of the commands, as `show-<id>`. */
+/** The views of the side bar, in the order of the activity bar. The names
+ * and the keys of their commands are in the table of the commands, as
+ * `show-<id>`. */
 export const views = [
   {
     id: 'explorer',

@@ -143,6 +143,38 @@ test('the tooltip of a tab shows the whole title and the path, stays under the p
   await expect(tooltip(page)).toHaveCount(0)
 })
 
+// A tab tooltip is one line above the tab, so it covers neither the tab nor
+// the page of a browser tab. A line that does not fit above the tab, in a
+// narrow window, opens under the tab (docs/conventions/design.md, "Editor
+// tabs", rule 4).
+for (const { width, side } of [
+  { width: 1440, side: 'top' },
+  { width: 800, side: 'bottom' },
+] as const) {
+  test(`in a window of ${width} CSS pixels, the tooltip of a long tab opens ${side === 'top' ? 'above' : 'under'} the tab`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width, height: 900 })
+    await openLongTabs(page)
+    const review = page.getByRole('tab', { name: reviewTitle })
+    await review.scrollIntoViewIfNeeded()
+    await review.locator('[data-slot="tooltip-trigger"]').hover()
+    const open = tooltip(page).and(page.locator('[data-open]'))
+    await expect(open).toHaveAttribute('data-side', side)
+    // The tooltip has its place and its size.
+    await page.evaluate(() =>
+      Promise.allSettled(
+        document.getAnimations().map((animation) => animation.finished),
+      ),
+    )
+    const tabBox = (await review.boundingBox())!
+    const tipBox = (await open.boundingBox())!
+    if (side === 'top')
+      expect(tipBox.y + tipBox.height).toBeLessThanOrEqual(tabBox.y)
+    else expect(tipBox.y).toBeGreaterThanOrEqual(tabBox.y + tabBox.height)
+  })
+}
+
 test('a keyboard focus of a tab shows its tooltip at once', async ({
   page,
 }) => {
@@ -204,7 +236,9 @@ test('the selected tab of each group and a focused tab show in their row', async
   await expect.poll(() => shown(first)).toBe(true)
 })
 
-test('a browser page hides while a tooltip is open over it', async ({
+// A tooltip of the tab strip opens above the tab, so it leaves the page of a
+// browser tab shown; a tooltip over the page hides it.
+test('the tooltip of a browser tab leaves the page shown, and a tooltip over the page hides it', async ({
   page,
 }) => {
   await page.goto(story('browser'))
@@ -219,10 +253,25 @@ test('a browser page hides while a tooltip is open over it', async ({
   const last = () =>
     page.evaluate(() => (window.browserCalls ?? []).at(-1) ?? '')
   await expect.poll(last).toBe('place true')
+  const open = tooltip(page).and(page.locator('[data-open]'))
 
   const tab = page.getByRole('tab', { name: 'example.com' })
   await tab.locator('[data-slot="tooltip-trigger"]').hover()
-  await expect(tooltip(page)).toHaveText('example.comhttps://example.com/')
+  await expect(open).toHaveText('example.comhttps://example.com/')
+  // The tooltip has its place and its size, and the layer watch has run.
+  await page.evaluate(async () => {
+    await Promise.allSettled(
+      document.getAnimations().map((animation) => animation.finished),
+    )
+    await new Promise(requestAnimationFrame)
+    await new Promise(requestAnimationFrame)
+  })
+  expect(await last()).toBe('place true')
+  await expect(open).toHaveAttribute('data-side', 'top')
+
+  // The tooltip of Reload opens over the top of the page.
+  await page.getByRole('button', { name: 'Reload' }).hover()
+  await expect(open).toHaveText('Reload')
   await expect.poll(last).toBe('place false')
   await page.mouse.move(0, 0)
   await expect(tooltip(page)).toHaveCount(0)

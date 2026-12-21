@@ -124,7 +124,7 @@ import { useFocusRescue } from '../model/use-focus-rescue'
 import { useNarrowWindow } from '../model/use-narrow-window'
 import { useRegionShortcuts } from '../model/use-region-shortcuts'
 import { useTabMenuKeys } from '../model/use-tab-menu-keys'
-import { shortcutOf } from '../model/shortcuts'
+import { commandName, shortcutOf, type CommandId } from '../model/shortcuts'
 import { views } from '../model/views'
 import { JournalContext, WorkspaceJournal } from '../model/workspace-journal'
 import { parseTabs, tabOf, type WorkspaceTabs } from '../model/workspace-tabs'
@@ -320,12 +320,15 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
   const hotkeys = settings.data?.hotkeys
   // The commands of the window, with the names and the shortcuts that the
   // menus and the palette show; the palette lists those with a handler.
-  // The key of each command comes from the one table of the keys.
-  const command = (
+  // The name and the key of each command come from the one table of the
+  // commands; a command of a profile or of a terminal has a name of its own.
+  const entry = (
     id: string,
     name: string,
     run: (() => void) | undefined,
   ): CommandEntry[] => [{ id, name, run, shortcut: shortcutOf(id, hotkeys) }]
+  const command = (id: CommandId, run: (() => void) | undefined) =>
+    entry(id, commandName(id), run)
   const activePanel = active?.panel
   const activeId = activePanel?.id
   const activeUnsaved = useSyncExternalStore(guard.subscribe, () =>
@@ -399,14 +402,9 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
     if (view) run(view)
   }
   const table = [
-    ...command(
-      'go-to-line',
-      'Go to line',
-      textFile ? inEditor(gotoLine) : undefined,
-    ),
+    ...command('go-to-line', textFile ? inEditor(gotoLine) : undefined),
     ...command(
       'go-back',
-      'Go back',
       active
         ? () =>
             returnToPrevious(
@@ -419,14 +417,12 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
     ),
     ...command(
       'line-history',
-      'Show the line history',
       textFile ? inEditor(showLineHistory) : undefined,
     ),
-    ...command('language-mode', 'Change language mode', chooseMode),
-    ...command('markdown-preview', 'Toggle Markdown preview', togglePreview),
+    ...command('language-mode', chooseMode),
+    ...command('markdown-preview', togglePreview),
     ...command(
       'markdown-split',
-      'Open Markdown preview to the side',
       markdown?.kind === 'file'
         ? () => {
             if (active?.dock)
@@ -434,14 +430,9 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
           }
         : undefined,
     ),
-    ...command(
-      'quick-open',
-      'Quick Open',
-      listFiles && (() => setPalette('files')),
-    ),
+    ...command('quick-open', listFiles && (() => setPalette('files'))),
     ...command(
       'new-window',
-      'New window',
       windowControls
         ? () => {
             void windowControls
@@ -454,18 +445,17 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
           }
         : undefined,
     ),
-    ...command('new-project', 'New project…', onNewProject),
-    ...command('open-folder', 'Open folder…', onOpenFolder),
-    ...command('open-workspace', 'Open workspace…', onOpenWorkspace),
-    ...command('add-project', 'Add project to workspace…', props.onAddProject),
+    ...command('new-project', onNewProject),
+    ...command('open-folder', onOpenFolder),
+    ...command('open-workspace', onOpenWorkspace),
+    ...command('add-project', props.onAddProject),
     ...command(
       'new-terminal',
-      'New terminal',
       props.onNewTerminal && (() => props.onNewTerminal?.(viewed)),
     ),
     ...((props.terminalProfiles?.length ?? 0) > 1
       ? (props.terminalProfiles ?? []).flatMap((profile) =>
-          command(
+          entry(
             `new-terminal-${profile}`,
             `New terminal: ${profile}`,
             props.onNewTerminalWith &&
@@ -476,62 +466,45 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
     ...(props.terminals ?? [])
       .filter((session) => !tabIds.has(terminalPanelId(session.id)))
       .flatMap((session) =>
-        command(
+        entry(
           `show-terminal-${session.id}`,
           `Show terminal: ${session.title}`,
           () => setTerminalAsked({ session }),
         ),
       ),
-    ...views.flatMap(({ id, label }) =>
-      command(`show-${id}`, `Show ${label}`, () => focusView(id)),
-    ),
-    ...command('toggle-side-bar', 'Toggle side bar', toggleSideBar),
+    ...views.flatMap(({ id }) => command(`show-${id}`, () => focusView(id))),
+    ...command('toggle-side-bar', toggleSideBar),
     ...command(
       'engines',
-      'Engine settings',
       engines &&
         props.settings &&
         (() => setSettingsAsked({ category: 'engine' })),
     ),
     ...command(
       'new-browser-tab',
-      'New browser tab',
       props.browser && (() => setBrowserAsked((count) => count + 1)),
     ),
     ...command(
       'open-external-terminal',
-      'Open in external terminal',
       openExternalTerminal && (() => openExternalTerminal(viewed)),
     ),
-    ...command('settings', 'Settings', onOpenSettings),
-    ...command(
-      'check-for-updates',
-      'Check for updates',
-      updates && (() => void update.refetch()),
-    ),
+    ...command('settings', onOpenSettings),
+    ...command('check-for-updates', updates && (() => void update.refetch())),
     ...command(
       'save',
-      'Save',
       activeUnsaved && activeId !== undefined
         ? () => void guard.save(activeId)
         : undefined,
     ),
-    ...command(
-      'close-tab',
-      'Close tab',
-      activePanel && (() => guard.close([activePanel])),
-    ),
+    ...command('close-tab', activePanel && (() => guard.close([activePanel]))),
     ...(platform === 'macos'
-      ? command('close-window', 'Close window', closeWindow)
-      : command('exit', 'Exit', closeWindow)),
+      ? command('close-window', closeWindow)
+      : command('exit', closeWindow)),
     ...command(
       'find',
-      'Find',
       code || instruction ? inEditor(openSearchPanel) : undefined,
     ),
-    ...command('command-palette', 'Command palette', () =>
-      setPalette('commands'),
-    ),
+    ...command('command-palette', () => setPalette('commands')),
   ]
 
   const [removing, setRemoving] = useState(false)
@@ -952,7 +925,7 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
           <EmptyState icon={FolderOpen} title="No project open">
             {onOpenFolder && (
               <Button size="sm" onClick={action('open-folder')}>
-                Open folder…
+                {commandName('open-folder')}
               </Button>
             )}
           </EmptyState>
@@ -1363,7 +1336,8 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
                                           associations,
                                           code.language,
                                         ),
-                                        description: 'Change language mode',
+                                        description:
+                                          commandName('language-mode'),
                                         onClick: action('language-mode'),
                                       },
                                     ]

@@ -587,7 +587,7 @@ async fn a_new_primary_takes_the_port_and_reaches_each_older_terminal_directly()
         assert_eq!(read(&pc.ep).await.address, Some(pc.address.clone()));
         let latest = peer.to(&pc);
         let (send, mut stream) = tokio::sync::mpsc::unbounded_channel();
-        latest.stream(move |event| {
+        latest.stream(move |event: Vec<u8>| {
             let _ = send.send(event);
         });
         let newest = session(latest.request(create_terminal()).await.unwrap());
@@ -1038,7 +1038,7 @@ async fn workspace_watches_share_definitions_and_keep_access_checks() {
         let remote = guest.to(&host);
         let subscribe = |client: &EngineClient| {
             let (send, stream) = tokio::sync::mpsc::unbounded_channel();
-            client.stream(move |bytes| {
+            client.stream(move |bytes: Vec<u8>| {
                 let event: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
                 if event["event"] == "workspace.changed" {
                     let _ = send.send(bytes.len());

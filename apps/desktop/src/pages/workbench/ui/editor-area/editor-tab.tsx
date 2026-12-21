@@ -42,6 +42,7 @@ import { firstNotice, PanelNoticesContext } from '../../model/notices'
 import type { EditorSnapshot, ViewerSnapshot } from '../../model/workspace-tabs'
 import { isTextFile } from '../../model/documents'
 import { isMarkdown, TabActions } from '../../model/tab-actions'
+import { commandName } from '../../model/shortcuts'
 import type { Reveal } from '../editor/reveal'
 import { focusContentOnPress } from './focus-tab'
 
@@ -74,6 +75,16 @@ export interface EditorTabParams {
   /** A match to select in a file panel, such as a match of the search. */
   reveal?: Reveal
 }
+
+/**
+ * The tooltip of a tab keeps its side when it fits and else takes the other
+ * one; it moves only along the tab strip, never over the tab.
+ */
+const tabTooltipCollision = {
+  side: 'flip',
+  align: 'shift',
+  fallbackAxisSide: 'none',
+} as const
 
 const fileKinds = new Set<EditorTabParams['kind']>([
   'file',
@@ -316,10 +327,17 @@ export function EditorTab({
               )}
             </span>
           </TooltipTrigger>
+          {/*
+            One line above the tab, toward the title bar: the title, then the
+            path. It never covers the tab, nor the page of a browser tab, which
+            a webview keeps over the web UI. When the line does not fit above
+            the tab, it opens under the tab.
+          */}
           <TooltipContent
-            side="bottom"
+            side="top"
             align="start"
-            className="flex-col items-start gap-0.5 wrap-anywhere"
+            collisionAvoidance={tabTooltipCollision}
+            className="max-w-(--available-width) items-baseline gap-2 wrap-anywhere"
           >
             <span>{title}</span>
             {detail && <span className="text-muted-foreground">{detail}</span>}
@@ -487,7 +505,7 @@ function TabMenuItems({
               Open preview
             </ContextMenuItem>
             <ContextMenuItem onClick={() => openPreview(worktree, path, true)}>
-              Preview to the side
+              {commandName('markdown-split')}
             </ContextMenuItem>
           </>
         )}

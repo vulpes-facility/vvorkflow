@@ -1,6 +1,6 @@
 import { renderPopup } from './popup'
 import { ContextMenu as ContextMenuPrimitive } from '@base-ui/react/context-menu'
-import { cn } from 'cn'
+import { cn } from '@/shared/lib'
 import { useId } from 'react'
 
 import { keepMovedFocus } from './final-focus'

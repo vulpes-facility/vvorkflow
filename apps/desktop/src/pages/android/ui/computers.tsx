@@ -66,13 +66,11 @@ export function Computers({
   async function open(pc: Computer) {
     setBusy(true)
     setError(undefined)
-    try {
-      opened(await connect(pc))
-    } catch (reason) {
-      setError(reason)
-    } finally {
-      setBusy(false)
-    }
+    await Promise.resolve()
+      .then(() => connect(pc))
+      .then(opened)
+      .catch((reason: unknown) => setError(reason))
+      .finally(() => setBusy(false))
   }
   async function start() {
     if (busy || attempt.current) return
@@ -80,15 +78,11 @@ export function Computers({
     attempt.current = id
     setError(undefined)
     setBusy(true)
+    const label = name.trim() || address.trim().replace(/^wss:\/\//, '')
     try {
-      const pc = await pair(
-        id,
-        name.trim() || address.trim().replace(/^wss:\/\//, ''),
-        address.trim(),
-        (value) => {
-          if (attempt.current === id) setCode(value)
-        },
-      )
+      const pc = await pair(id, label, address.trim(), (value) => {
+        if (attempt.current === id) setCode(value)
+      })
       void cache.invalidateQueries({ queryKey })
       if (attempt.current !== id) return
       attempt.current = undefined
@@ -121,17 +115,19 @@ export function Computers({
     if (!removing || busy || drafts.isPending) return
     setBusy(true)
     setError(undefined)
-    try {
-      await forget(removing.id)
-      setRemoving(undefined)
-      await saved.refetch()
-    } catch (reason) {
-      // Some backups can be gone: show the new count with the error.
-      void drafts.refetch()
-      setError(reason)
-    } finally {
-      setBusy(false)
-    }
+    const { id } = removing
+    await Promise.resolve()
+      .then(() => forget(id))
+      .then(() => {
+        setRemoving(undefined)
+        return saved.refetch()
+      })
+      .catch((reason: unknown) => {
+        // Some backups can be gone: show the new count with the error.
+        void drafts.refetch()
+        setError(reason)
+      })
+      .finally(() => setBusy(false))
   }
 
   return (

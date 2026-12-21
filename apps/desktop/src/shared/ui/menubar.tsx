@@ -1,7 +1,7 @@
 import { renderPopup } from './popup'
 import { Menu as MenuPrimitive } from '@base-ui/react/menu'
 import { Menubar as MenubarPrimitive } from '@base-ui/react/menubar'
-import { cn } from 'cn'
+import { cn } from '@/shared/lib'
 import { useId } from 'react'
 
 import { keepMovedFocus } from './final-focus'
