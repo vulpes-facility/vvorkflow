@@ -220,7 +220,7 @@ async fn the_session_of_an_engine_of_an_earlier_release_stays_until_it_ends() {
         command
     });
     let (sink, mut stream) = mpsc::unbounded_channel();
-    router.stream(move |bytes| {
+    router.stream(move |bytes: Vec<u8>| {
         let _ = sink.send(bytes);
     });
     let list = || Request::ListSessions(ListSessions::default());

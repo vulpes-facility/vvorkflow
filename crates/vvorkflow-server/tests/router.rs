@@ -121,7 +121,7 @@ fn ids(list: &Value) -> Vec<String> {
 
 fn stream_of(router: &EngineRouter) -> mpsc::UnboundedReceiver<Vec<u8>> {
     let (sink, stream) = mpsc::unbounded_channel();
-    router.stream(move |bytes| {
+    router.stream(move |bytes: Vec<u8>| {
         let _ = sink.send(bytes);
     });
     stream

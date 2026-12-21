@@ -98,9 +98,7 @@ fn stream(
     pcs: State<'_, Computers>,
     channel: Channel<InvokeResponseBody>,
 ) -> Result<(), EngineError> {
-    pcs.client()?.stream(move |bytes| {
-        let _ = channel.send(InvokeResponseBody::Raw(bytes));
-    });
+    pcs.client()?.stream(crate::stream::sink(channel));
     Ok(())
 }
 
