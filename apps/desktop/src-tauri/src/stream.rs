@@ -15,8 +15,10 @@ use tokio::sync::Notify;
 use vvorkflow_server::StreamSink;
 
 /// The least time between two batches while the web UI did not take the
-/// last one.
-const FRAME_TIME: Duration = Duration::ZERO;
+/// last one: the frame time of a display at 60 Hz. The web UI shows the
+/// output at most once in each frame, so a second batch in one frame costs
+/// CPU and shows nothing sooner (`docs/architecture/limits.md`).
+const FRAME_TIME: Duration = Duration::from_millis(16);
 
 /// The most bytes of the messages of one batch, with their lengths, unless
 /// one message alone is larger: the bytes that the web UI can have to take
