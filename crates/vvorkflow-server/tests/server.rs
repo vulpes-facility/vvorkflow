@@ -789,6 +789,54 @@ async fn create_session(socket: &mut Socket) -> String {
     answer["result"]["id"].as_str().unwrap().to_owned()
 }
 
+/// A client hides its terminal of an attached session, and attaches again
+/// for the screen. A session that the client did not attach has nothing to
+/// hide.
+#[tokio::test]
+async fn a_client_hides_its_terminal_and_attaches_again_for_the_screen() {
+    let place = place();
+    let _server = start(&place, limits());
+    let mut socket = connect(&place.endpoint).await;
+    hello(&mut socket, PROTOCOL_VERSION).await;
+    let session = create_session(&mut socket).await;
+    let answer = |id: u64| move |_: &str, texts: &[Value]| texts.iter().any(|t| t["id"] == id);
+    let find = |texts: Vec<Value>, id: u64| texts.into_iter().find(|t| t["id"] == id).unwrap();
+
+    send(
+        &mut socket,
+        json!({"id": 3, "method": "session.hide", "params": {"session": session}}),
+    )
+    .await;
+    let (_, texts) = receive_until(&mut socket, answer(3)).await;
+    assert_eq!(find(texts, 3)["error"]["code"], "notFound");
+
+    send(
+        &mut socket,
+        json!({"id": 4, "method": "session.attach", "params": {"session": session}}),
+    )
+    .await;
+    receive_until(&mut socket, answer(4)).await;
+    send(
+        &mut socket,
+        json!({"id": 5, "method": "session.hide", "params": {"session": session}}),
+    )
+    .await;
+    let (_, texts) = receive_until(&mut socket, answer(5)).await;
+    assert_eq!(find(texts, 5)["result"], json!({}));
+
+    send(
+        &mut socket,
+        json!({"id": 6, "method": "session.attach", "params": {"session": session}}),
+    )
+    .await;
+    receive_until(&mut socket, answer(6)).await;
+    let Some(Received::Binary(screen)) = receive_any(&mut socket).await else {
+        panic!("the screen comes after the attach");
+    };
+    assert_eq!(screen[0], 1);
+    assert_eq!(&screen[1..17], session.as_bytes());
+}
+
 /// A client attaches to a session: it gets the screen, then the output of
 /// its input, the change of the size, and the end of the session.
 #[tokio::test]
