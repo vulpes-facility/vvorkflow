@@ -6,6 +6,7 @@ declare global {
     openedLinks?: string[]
     sizeRequests?: [number, number, { width: number; height: number }?][]
     terminalOutput?: (data: string, passive?: boolean) => Promise<void>
+    webglContexts?: () => { live: number; evicted: number }
   }
 }
 
@@ -605,6 +606,71 @@ test('WebGL can return the live terminal to DOM rendering after context loss', a
   })
   await page.evaluate(() => window.terminalOutput!('\r\nafter context loss'))
   await expect(page.locator('.xterm-rows')).toContainText('after context loss')
+})
+
+test('only a terminal that shows holds a WebGL context, also with 20 tabs', async ({
+  page,
+}) => {
+  // Count each WebGL context, and each loss that the terminal did not ask
+  // for: Chromium takes the oldest live context from a page that has 16.
+  await page.addInitScript(() => {
+    const contexts = new Set<WebGL2RenderingContext>()
+    const released = new WeakSet<WebGL2RenderingContext>()
+    let evicted = 0
+    const getContext = HTMLCanvasElement.prototype.getContext
+    HTMLCanvasElement.prototype.getContext = function (
+      this: HTMLCanvasElement,
+      ...args: Parameters<typeof getContext>
+    ) {
+      const context = getContext.apply(this, args)
+      if (
+        args[0] === 'webgl2' &&
+        context instanceof WebGL2RenderingContext &&
+        !contexts.has(context)
+      ) {
+        contexts.add(context)
+        this.addEventListener('webglcontextlost', () => {
+          if (!released.has(context)) evicted += 1
+        })
+        const loss = context.getExtension('WEBGL_lose_context')
+        if (loss) {
+          const lose = loss.loseContext.bind(loss)
+          loss.loseContext = () => {
+            released.add(context)
+            lose()
+          }
+        }
+      }
+      return context
+    } as typeof getContext
+    window.webglContexts = () => ({
+      live: [...contexts].filter((context) => !context.isContextLost()).length,
+      evicted,
+    })
+  })
+  await page.goto(
+    '/iframe.html?id=screens-workbench--terminal-tabs&viewMode=story&globals=a11y.manual:!true&args=platform:windows',
+  )
+  const supported = await page.evaluate(() => {
+    const probe = document.createElement('canvas').getContext('webgl2')
+    probe?.getExtension('WEBGL_lose_context')?.loseContext()
+    return !!probe
+  })
+  test.skip(!supported, 'WebGL is unavailable on this runner')
+  for (let index = 1; index <= 20; index++) {
+    const tab = page.getByRole('tab', {
+      name: new RegExp(`^zsh ${index}(?!\\d)`),
+    })
+    await tab.click()
+    await expect(tab).toHaveAttribute('aria-selected', 'true')
+    await expect(
+      page.locator('[data-terminal]:visible .xterm-screen canvas:not([class])'),
+    ).toHaveCount(1)
+  }
+  expect(await page.evaluate(() => window.webglContexts!())).toEqual({
+    live: 1,
+    evicted: 0,
+  })
 })
 
 test('a passive terminal draws output and sends input but only the designated terminal answers', async ({

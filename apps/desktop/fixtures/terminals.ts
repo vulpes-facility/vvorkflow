@@ -185,6 +185,16 @@ export const longTitleTerminal: TerminalSession = transcript(
   ],
 )
 
+/** Twenty shells, more than the 16 WebGL contexts of a Chromium page. */
+export const twentyTerminals: TerminalSession[] = Array.from(
+  { length: 20 },
+  (_, index) =>
+    transcript(`shell-${index + 1}`, `zsh ${index + 1}`, [
+      `${prompt('~/code/vvorkflow', 'develop')}echo shell ${index + 1}`,
+      `shell ${index + 1}`,
+    ]),
+)
+
 /** Two terminal sessions; the last one is the active tab. */
 export const terminals: TerminalSession[] = [
   transcript('agent-explorer', 'codex feat/explorer', [
