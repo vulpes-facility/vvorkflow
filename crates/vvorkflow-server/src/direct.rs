@@ -230,6 +230,47 @@ impl Trust {
     }
 }
 
+/// A read of the trust file, which `put` turns into the trust of the listener
+/// (`Trust`).
+#[cfg(feature = "host")]
+struct Reading {
+    entries: Result<Vec<Entry>, String>,
+}
+
+#[cfg(feature = "host")]
+impl Reading {
+    /// Reads `path` with `read` under the file lock.
+    fn new(
+        file: &Mutex<()>,
+        path: &Path,
+        read: impl FnOnce(&Path) -> Result<Vec<Entry>, String>,
+    ) -> Self {
+        let _file = file.lock().unwrap();
+        Self {
+            entries: read(path),
+        }
+    }
+
+    /// Puts the trust of the read in place. A file that is not valid gives the
+    /// default trust, which refuses every device.
+    fn put(self, trust: &Mutex<Trust>, device: &Device) -> Result<(), String> {
+        let mut current = trust.lock().unwrap();
+        let next = self
+            .entries
+            .and_then(|entries| current.next(entries, device));
+        match next {
+            Ok(next) => {
+                *current = next;
+                Ok(())
+            }
+            Err(e) => {
+                *current = Trust::default();
+                Err(e)
+            }
+        }
+    }
+}
+
 #[cfg(feature = "host")]
 pub struct DirectListener {
     listener: TcpListener,
@@ -286,13 +327,11 @@ impl DirectListener {
 
     pub fn new(listener: TcpListener, device: Device, path: PathBuf) -> Result<Self, String> {
         let trust = Arc::new(Mutex::new(Trust::default()));
-        let state = trust.clone();
-        let file_lock = Arc::new(Mutex::new(()));
-        let reading = file_lock.clone();
+        let file = Arc::new(Mutex::new(()));
         let folder = path.parent().ok_or("Missing trust directory.")?.to_owned();
         let device = Arc::new(device);
-        let identity = device.clone();
-        let file = path.clone();
+        let (state, lock, watched, identity) =
+            (trust.clone(), file.clone(), path.clone(), device.clone());
         let changed = Arc::new(tokio::sync::Notify::new());
         let wake = changed.clone();
         let mut watcher =
@@ -300,33 +339,26 @@ impl DirectListener {
                 if matches!(&event, Ok(event) if matches!(event.kind, EventKind::Access(_))) {
                     return;
                 }
-                let entries = event.map_err(|e| e.to_string()).and_then(|_| {
-                    let _file = reading.lock().unwrap();
-                    Trust::entries(&file)
-                });
-                let mut current = state.lock().unwrap();
-                *current = entries
-                    .and_then(|entries| current.next(entries, &identity))
-                    .unwrap_or_else(|e| {
-                        eprintln!("Direct access disabled: {e}");
-                        Trust::default()
-                    });
+                let read = |path: &Path| {
+                    event
+                        .map_err(|e| e.to_string())
+                        .and_then(|_| Trust::entries(path))
+                };
+                if let Err(e) = Reading::new(&lock, &watched, read).put(&state, &identity) {
+                    eprintln!("Direct access disabled: {e}");
+                }
                 wake.notify_one();
             })
             .map_err(|e| e.to_string())?;
         watcher
             .watch(&folder, RecursiveMode::NonRecursive)
             .map_err(|e| e.to_string())?;
-        {
-            let entries = Trust::entries(&path)?;
-            let mut current = trust.lock().unwrap();
-            *current = current.next(entries, &device)?;
-        }
+        Reading::new(&file, &path, Trust::entries).put(&trust, &device)?;
         Ok(Self {
             listener,
             trust,
             path,
-            file: file_lock,
+            file,
             device,
             _watch: watcher,
             changed,
