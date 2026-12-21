@@ -80,7 +80,21 @@ pub const STREAM_LIMIT: usize = 1024 * 1024;
 const MAX_ENGINE_MESSAGE: usize = 33 * 1024 * 1024;
 
 /// Where the client passes each event and each binary frame on: the web UI.
-type Sink = Arc<dyn Fn(Vec<u8>) + Send + Sync>;
+pub trait StreamSink: Send + Sync {
+    /// Passes one event or binary frame on.
+    fn send(&self, bytes: Vec<u8>);
+
+    /// Tells that the web UI took `bytes` of what the sink passed on.
+    fn taken(&self, _bytes: usize) {}
+}
+
+impl<F: Fn(Vec<u8>) + Send + Sync> StreamSink for F {
+    fn send(&self, bytes: Vec<u8>) {
+        self(bytes);
+    }
+}
+
+type Sink = Arc<dyn StreamSink>;
 type OnEnd = Arc<dyn Fn(String) + Send + Sync>;
 
 /// The stream to the web UI, and the bytes on it that the web UI did not
@@ -110,7 +124,7 @@ impl Flow {
         self.room.notify_waiters();
     }
 
-    /// Takes away `bytes` that the web UI took.
+    /// Takes away `bytes` that the web UI took, and tells the sink.
     pub(crate) fn ack(&self, bytes: usize) {
         let _ = self
             .unread
@@ -118,13 +132,16 @@ impl Flow {
                 Some(unread.saturating_sub(bytes))
             });
         self.room.notify_waiters();
+        if let Some(sink) = self.sink() {
+            sink.taken(bytes);
+        }
     }
 
     /// Passes bytes on, and counts them until the web UI takes them.
     fn pass(&self, bytes: Vec<u8>) {
         if let Some(sink) = self.sink() {
             self.unread.fetch_add(bytes.len(), Ordering::AcqRel);
-            sink(bytes);
+            sink.send(bytes);
         }
     }
 
@@ -364,11 +381,11 @@ impl EngineClient {
     }
 
     /// Sets the stream of the web UI: each event and each binary frame of the
-    /// engine goes to `sink`, in the order of the connection. An event is its
-    /// JSON text, and a frame is its bytes, so the first byte tells them
-    /// apart: `{` starts an event. A new stream replaces the last one, and
-    /// starts with no bytes to take.
-    pub fn stream(&self, sink: impl Fn(Vec<u8>) + Send + Sync + 'static) {
+    /// engine goes to `sink`, in the order of the connection, and the sink
+    /// hears of each [`Self::ack`]. An event is its JSON text, and a frame is
+    /// its bytes, so the first byte tells them apart: `{` starts an event. A
+    /// new stream replaces the last one, and starts with no bytes to take.
+    pub fn stream(&self, sink: impl StreamSink + 'static) {
         self.flow.stream(Arc::new(sink));
     }
 
@@ -967,6 +984,26 @@ mod tests {
             let _ = sink.send(bytes);
         }));
         (flow, stream)
+    }
+
+    /// The sink of the web UI hears of each acknowledgment.
+    #[test]
+    fn the_sink_hears_of_the_bytes_that_the_web_ui_took() {
+        #[derive(Default)]
+        struct Taken(Mutex<Vec<usize>>);
+        impl StreamSink for Taken {
+            fn send(&self, _bytes: Vec<u8>) {}
+
+            fn taken(&self, bytes: usize) {
+                self.0.lock().unwrap().push(bytes);
+            }
+        }
+        let flow = Flow::default();
+        let taken = Arc::new(Taken::default());
+        flow.stream(taken.clone());
+        flow.ack(5);
+        flow.ack(7);
+        assert_eq!(*taken.0.lock().unwrap(), [5, 7]);
     }
 
     fn is_closed(bytes: &[u8]) -> bool {

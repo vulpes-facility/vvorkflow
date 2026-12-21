@@ -831,7 +831,7 @@ async fn exchange(left: &Terminal, right: &Terminal, address: String, credential
     let room_b = |args: &[&str]| right.room("CLAUDE_CODE_SESSION_ID", &b, args);
     let send = || run(&["dm", "send", &to[..4], "check build", "--key", "key"]);
     let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
-    mac.stream(move |bytes| {
+    mac.stream(move |bytes: Vec<u8>| {
         let _ = tx.send(bytes);
     });
     let before = mac.request(view()).await.unwrap();
@@ -1059,7 +1059,7 @@ async fn status_line_keeps_stdin_and_updates_only_the_authenticated_engine() {
         panic!("engine already running")
     });
     let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
-    client.stream(move |bytes| {
+    client.stream(move |bytes: Vec<u8>| {
         let _ = tx.send(bytes);
     });
     let read = || {
