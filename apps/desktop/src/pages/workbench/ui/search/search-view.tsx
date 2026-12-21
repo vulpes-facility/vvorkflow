@@ -121,7 +121,6 @@ export function SearchView({
   const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(new Set())
   const [active, setActive] = useState<string>()
   const run = useRef(0)
-  const items = useRef(new Map<string, HTMLElement>())
   const alert = useId()
 
   function reset() {
@@ -220,7 +219,11 @@ export function SearchView({
   const tabStop = rows.find((row) => row.id === active)?.id ?? rows[0]?.id
   // The engine stops at 2,000 matches; only the rows near the scroll area
   // render, and the tab stop of the tree always does.
-  const { ref: list, items: shown } = useVirtualRows({
+  const {
+    ref: list,
+    items: shown,
+    focus: focusRow,
+  } = useVirtualRows({
     ids: rows.map((row) => row.id),
     kindOf: (index) => rows[index]!.kind,
     // The rows are at least as high as a target (WCAG 2.2 SC 2.5.8).
@@ -254,20 +257,10 @@ export function SearchView({
 
   // A row that the keyboard moves to may not have rendered yet: it gets the
   // focus after the render that makes it the tab stop.
-  const pendingFocus = useRef<string>(undefined)
-  useEffect(() => {
-    const id = pendingFocus.current
-    const element = id && items.current.get(id)
-    if (!element) return
-    pendingFocus.current = undefined
-    element.focus()
-  })
   const focus = (id: string | undefined) => {
     if (!id) return
     setActive(id)
-    const element = items.current.get(id)
-    if (element) element.focus()
-    else pendingFocus.current = id
+    focusRow(id)
   }
   const setOpen = (file: SearchFile, open: boolean) => {
     const id = fileId(file)
@@ -627,10 +620,6 @@ export function SearchView({
                 <li
                   key={row.id}
                   role="treeitem"
-                  ref={(element) => {
-                    if (element) items.current.set(row.id, element)
-                    else items.current.delete(row.id)
-                  }}
                   aria-level={1}
                   aria-expanded={open}
                   aria-selected={row.id === tabStop}
@@ -693,10 +682,6 @@ export function SearchView({
               <li
                 key={row.id}
                 role="treeitem"
-                ref={(element) => {
-                  if (element) items.current.set(row.id, element)
-                  else items.current.delete(row.id)
-                }}
                 aria-level={2}
                 aria-selected={row.id === tabStop}
                 onClick={() => onOpenMatch(row.file.worktree, match)}

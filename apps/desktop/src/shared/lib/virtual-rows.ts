@@ -36,6 +36,9 @@ function scrollParent(element: HTMLElement): HTMLElement | undefined {
  *   change of size of the list or of the content around it move the window,
  *   in steps of half the overscan, so a scroll renders again only when it
  *   can show other rows.
+ * - `focus` moves the focus to a row: at once when it rendered, else after
+ *   the render that renders it, such as the render that makes it `keep`. The
+ *   focus scrolls the row into view.
  */
 export function useVirtualRows({
   ids,
@@ -47,8 +50,27 @@ export function useVirtualRows({
   /** The ref of the list, whose children are the rows and the spaces. */
   ref: (element: HTMLElement | null) => void
   items: VirtualItem[]
+  focus: (id: string) => void
 } {
   const [element, setElement] = useState<HTMLElement | null>(null)
+  const pendingFocus = useRef<string>(undefined)
+  const rowOf = (id: string) =>
+    [...(element?.children ?? [])].find(
+      (child): child is HTMLElement =>
+        child instanceof HTMLElement && child.dataset.rowId === id,
+    )
+  const focus = (id: string) => {
+    const row = rowOf(id)
+    if (row) row.focus()
+    else pendingFocus.current = id
+  }
+  useEffect(() => {
+    const id = pendingFocus.current
+    const row = id === undefined ? undefined : rowOf(id)
+    if (!row) return
+    pendingFocus.current = undefined
+    row.focus()
+  })
   const [view, setView] = useState({ top: 0, bottom: overscan })
   const [heights, setHeights] = useState<ReadonlyMap<string, number>>(
     () => new Map(),
@@ -174,5 +196,5 @@ export function useVirtualRows({
     at = to
   }
   space(count)
-  return { ref: setElement, items }
+  return { ref: setElement, items, focus }
 }
