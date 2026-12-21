@@ -60,14 +60,12 @@ export function AccessSettings({
   async function turnOff() {
     setSaving(true)
     onBusy(true)
-    try {
-      await bind(null)
-    } catch (reason) {
-      setProblem(String(reason))
-    } finally {
-      setSaving(false)
-      onBusy(false)
-    }
+    await bind(null)
+      .catch((reason: unknown) => setProblem(String(reason)))
+      .finally(() => {
+        setSaving(false)
+        onBusy(false)
+      })
   }
   return (
     <div className="grid min-w-0 gap-3">

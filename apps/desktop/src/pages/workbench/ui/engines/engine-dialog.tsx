@@ -42,14 +42,13 @@ export function EngineDialog({
     submit.current?.focus()
     setPending(true)
     setError(undefined)
-    try {
-      await onSubmit()
-      close()
-    } catch (reason) {
-      setError(reason instanceof Error ? reason.message : String(reason))
-    } finally {
-      setPending(false)
-    }
+    await Promise.resolve()
+      .then(() => onSubmit())
+      .then(() => close())
+      .catch((reason: unknown) =>
+        setError(reason instanceof Error ? reason.message : String(reason)),
+      )
+      .finally(() => setPending(false))
   }
   return (
     <Dialog
