@@ -43,6 +43,26 @@ function writesErrorText(code: string): boolean {
   )
 }
 
+it('finds the text of a value that a rejection handler writes itself', () => {
+  const writes = [
+    'void load().then((value) => show(value), (err) => notice(String(err)))',
+    'load().then(show, function (problem) { notice(String(problem)) })',
+    'function fail(why: unknown) { notice(String(why)) }\nload().then(show, fail)',
+    'class A {\n  failed = (oops: unknown) => notice(String(oops))\n  run() { void load().catch(this.failed) }\n}',
+    "for (const r of await Promise.allSettled(all)) if (r.status === 'rejected') notice(String(r.reason))",
+    'load().catch((e) => notice(`Cannot load: ${e}`))',
+    'try { load() } catch (oops) { notice(String(oops)) }',
+  ]
+  for (const code of writes) expect(writesErrorText(code), code).toBe(true)
+  const reads = [
+    'load().then((value) => notice(String(value)))',
+    'load().then((count) => String(count), (err) => notice(errorText(err)))',
+    'load().then(show, fail)\nfunction show(size: number) { notice(String(size)) }',
+    'notice(`${files.length} files`)',
+  ]
+  for (const code of reads) expect(writesErrorText(code), code).toBe(false)
+})
+
 // One rule gives the text of a thrown value, so that each notice reads a
 // refusal of the app core as well as an error.
 it('no file writes the text of a caught or rejected value itself', () => {
