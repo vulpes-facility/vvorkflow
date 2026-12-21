@@ -197,6 +197,43 @@ test('the Explorer tree has one tab stop and follows the tree keys', async ({
   await expect(dist).toHaveAttribute('aria-expanded', 'false')
 })
 
+// A folder of 2,000 entries renders only the rows near the scroll area, so
+// that it opens in one frame, and each row still tells its place
+// (docs/architecture/limits.md, "Explorer").
+test('a folder of 2,000 entries renders only the rows near the scroll area, and the keys reach each row', async ({
+  page,
+}) => {
+  await page.goto(
+    '/iframe.html?id=screens-workbench--large-folder&viewMode=story&globals=a11y.manual:!true',
+  )
+  const tree = page.getByRole('tree', { name: 'Explorer' })
+  const items = tree.getByRole('treeitem')
+  const folder = tree.getByRole('treeitem', { name: 'big' })
+  await folder.focus()
+  await page.keyboard.press('ArrowRight')
+  await expect(folder).toHaveAttribute('aria-expanded', 'true')
+  await expect(
+    tree.getByRole('treeitem', { name: 'file-0001.ts' }),
+  ).toBeVisible()
+  expect(await items.count()).toBeLessThan(200)
+
+  // End goes to the last row, which tells its place among its siblings.
+  await page.keyboard.press('End')
+  const last = page.locator(':focus')
+  await expect(last).toHaveAttribute('aria-posinset', '2')
+  await page.keyboard.press('ArrowUp')
+  await expect(last).toHaveText('file-2000.ts')
+  await expect(last).toHaveAttribute('aria-posinset', '2000')
+  await expect(last).toHaveAttribute('aria-setsize', '2000')
+  await expect(last).toBeInViewport()
+  expect(await items.count()).toBeLessThan(200)
+
+  // Home goes back to the repository.
+  await page.keyboard.press('Home')
+  await expect(items.first()).toBeFocused()
+  await expect(items.first()).toBeInViewport()
+})
+
 test('a git status has a shape and a name, not only a color', async ({
   page,
 }) => {

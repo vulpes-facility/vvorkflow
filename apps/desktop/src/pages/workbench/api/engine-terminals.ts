@@ -152,7 +152,7 @@ export function useEngineTerminals(
       // A terminal starts in the workspace that the window shows when the
       // user asks for it, and only while the window still shows it.
       const still = hold()
-      try {
+      const work = async () => {
         // A project setting cannot choose the shell that receives a command.
         // Plugin management stays outside the worktree. Harnesses run in it.
         const run = typeof start === 'object' ? start : undefined
@@ -182,9 +182,8 @@ export function useEngineTerminals(
           })
         }
         if (run) await writeSession(info.id, run.command + '\r')
-      } catch (error) {
-        setProblem(String(error))
       }
+      await work().catch((error: unknown) => setProblem(String(error)))
     },
     [folder, key, adopt, layerProfiles, change, cache, hold],
   )

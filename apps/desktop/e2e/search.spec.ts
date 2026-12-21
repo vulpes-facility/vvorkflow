@@ -71,6 +71,42 @@ test('a match that the Search view opens in the drawer of a narrow window closes
   ).toBeFocused()
 })
 
+// The engine stops at 2,000 matches. A list that long renders only the rows
+// near the scroll area, so that a search draws in one frame, and each row
+// still tells its place in the tree (docs/architecture/tools.md, "Search").
+test('a long result list renders only the rows near the scroll area, and the keyboard reaches each row', async ({
+  page,
+}) => {
+  await searchFor(page, 'e')
+  const panel = page.getByRole('tabpanel', { name: 'Search' })
+  await expect(panel.getByRole('status')).toHaveText(
+    '1944 results in 19 files.',
+  )
+  const items = panel
+    .getByRole('tree', { name: 'Results' })
+    .getByRole('treeitem')
+  const first = items.first()
+  await expect(first).toBeVisible()
+  expect(await items.count()).toBeLessThan(200)
+  await expect(first).toHaveAttribute('aria-posinset', '1')
+  await expect(first).toHaveAttribute('aria-setsize', '19')
+
+  // End goes to the last match, which tells its place in its file.
+  await first.focus()
+  await page.keyboard.press('End')
+  const last = page.locator(':focus')
+  await expect(last).toHaveAttribute('aria-level', '2')
+  const size = await last.getAttribute('aria-setsize')
+  await expect(last).toHaveAttribute('aria-posinset', size!)
+  await expect(last).toBeInViewport()
+  expect(await items.count()).toBeLessThan(200)
+
+  // Home goes back to the first file.
+  await page.keyboard.press('Home')
+  await expect(first).toBeFocused()
+  await expect(first).toBeInViewport()
+})
+
 test('a query that is not a valid expression tells why, and no result is no result', async ({
   page,
 }) => {

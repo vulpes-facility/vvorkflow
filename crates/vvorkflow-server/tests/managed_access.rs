@@ -1,6 +1,8 @@
 //! A desktop-managed daemon with its own home, identity and runtime.
 //! Windows Credential Manager does not use HOME, so never use it in this test.
 #![cfg(unix)]
+mod support;
+
 use std::{
     path::{Path, PathBuf},
     process::{Child, Command},
@@ -313,7 +315,7 @@ async fn upgrade(pc: &mut Machine, release: &str) -> (Endpoint, Server) {
     let program = release_program(home, release);
     std::fs::create_dir(program.parent().unwrap()).unwrap();
     std::fs::copy(std::env::current_exe().unwrap(), &program).unwrap();
-    let server = Server(
+    let server = Server(support::start_copy(
         Command::new(&program)
             .args(["--exact", "release_fixture"])
             .env_clear()
@@ -321,10 +323,8 @@ async fn upgrade(pc: &mut Machine, release: &str) -> (Endpoint, Server) {
             .env("PATH", "/usr/bin:/bin")
             .env("HOME", home)
             .env("XDG_RUNTIME_DIR", home)
-            .env("VVORKFLOW_ROOT", home.join("projects"))
-            .spawn()
-            .unwrap(),
-    );
+            .env("VVORKFLOW_ROOT", home.join("projects")),
+    ));
     let next = pc.ep.of_version(release);
     let old = std::mem::replace(&mut pc.ep, next);
     let previous = pc.server.replace(server).unwrap();

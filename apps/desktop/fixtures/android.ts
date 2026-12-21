@@ -1,9 +1,19 @@
+import type { Channel } from '@tauri-apps/api/core'
 import { clearMocks, mockIPC } from '@tauri-apps/api/mocks'
 import { typeScriptFile } from './editor'
+import type { TerminalSession } from '../src/shared/api'
 import { terminals } from './terminals'
 
 const path = '/home/alex/projects/atlas-api'
-export const phoneSession = terminals[1]
+/** A shell on the PC, whose program then sets the title of the terminal (OSC 0). */
+export const phoneSession: TerminalSession = {
+  ...terminals[1],
+  subscribe(sink) {
+    const stop = terminals[1].subscribe(sink)
+    sink.output('\x1b]0;pnpm test\x07', () => {})
+    return stop
+  },
+}
 export const phoneTerminal = {
   ...phoneSession,
   columns: 48,
@@ -12,9 +22,61 @@ export const phoneTerminal = {
   workspace: path,
 }
 
+declare global {
+  interface Window {
+    /** The link to the sample PC, which a test cuts and restores. */
+    phoneLink?: {
+      /** Ends the connection, as the app core does: `connection.closed`. */
+      close: () => void
+      /** The number of the next probes that cannot reach the PC. */
+      unreachable: number
+      /** Whether the PC refuses each probe, as for a revoked trust. */
+      refused: boolean
+      /** Writes a new text of `src/job-queue.ts` on the PC, as another program does. */
+      edit: (text: string) => void
+      /** Sets the projects of the workspace, as another client does. */
+      projects: (paths: string[]) => void
+      /** The worktree of each terminal that the app started. */
+      started: string[]
+      /** The local backup of the workspace, which `workspace.open` gives. */
+      state?: unknown
+    }
+  }
+}
+
 export function phoneIPC(saved: boolean, readOnly: boolean) {
   let text = typeScriptFile.text
   let version = 1
+  let stream: Channel<ArrayBuffer> | undefined
+  const send = (event: string, params: unknown) =>
+    stream?.onmessage(
+      new TextEncoder().encode(JSON.stringify({ event, params })).buffer,
+    )
+  const link = {
+    close: () => send('connection.closed', {}),
+    unreachable: 0,
+    refused: false,
+    edit: (next: string) => {
+      text = next
+      version += 1
+      send('worktree.changed', { worktree: path, paths: ['src/job-queue.ts'] })
+    },
+    projects: (paths: string[]) => {
+      projects = paths
+      send('workspace.changed', {})
+    },
+    started: [] as string[],
+    state: undefined as unknown,
+  }
+  let projects = [path]
+  window.phoneLink = link
+  const welcome = {
+    protocol: 12,
+    root: '/home/alex/projects',
+    permissions: readOnly
+      ? ['files.read']
+      : ['files.read', 'files.write', 'terminal'],
+  }
   let pcs = saved
     ? [
         { id: 'studio', name: 'Studio Mac', address: '100.64.0.2:7879' },
@@ -32,21 +94,34 @@ export function phoneIPC(saved: boolean, readOnly: boolean) {
       pcs = pcs.filter((pc) => pc.id !== id)
       return null
     }
-    if (command === 'pc_connect' || command === 'pc_resume')
-      return {
-        protocol: 12,
-        root: '/home/alex/projects',
-        permissions: readOnly
-          ? ['files.read']
-          : ['files.read', 'files.write', 'terminal'],
-      }
+    if (command === 'pc_connect') return welcome
+    // The app core opens the connection again, which ends the earlier one.
+    if (command === 'pc_resume') {
+      link.close()
+      return welcome
+    }
+    if (command === 'stream') {
+      stream = (args as { channel: Channel<ArrayBuffer> }).channel
+      return null
+    }
     if (command === 'pc_pair')
       throw new Error('Pair with a PC in the Android app.')
     if (command !== 'request') return
     const { request } = args as {
-      request: { method: string; params: { text?: string; path?: string } }
+      request: {
+        method: string
+        params: { text?: string; path?: string; worktree?: string }
+      }
     }
     switch (request.method) {
+      case 'hello':
+        if (link.unreachable > 0) {
+          link.unreachable -= 1
+          throw { code: 'failedPrecondition', message: 'The PC is offline.' }
+        }
+        if (link.refused)
+          throw { code: 'permissionDenied', message: 'Trust was revoked.' }
+        return welcome
       case 'workspace.recent':
         return [{ key: path, name: 'atlas-api', file: null }]
       case 'project.list':
@@ -59,16 +134,19 @@ export function phoneIPC(saved: boolean, readOnly: boolean) {
         return {
           key: path,
           name: 'atlas-api',
-          projects: [path],
+          projects,
           settings: {},
           file: null,
+          state: link.state,
         }
-      case 'folder.open':
+      case 'folder.open': {
+        const folder = request.params.path ?? path
         return {
           git: true,
-          name: 'atlas-api',
-          worktrees: [{ path, branch: 'develop', current: true }],
+          name: folder.slice(folder.lastIndexOf('/') + 1),
+          worktrees: [{ path: folder, branch: 'develop', current: true }],
         }
+      }
       case 'directory.list':
         return request.params.path
           ? [
@@ -96,6 +174,9 @@ export function phoneIPC(saved: boolean, readOnly: boolean) {
         return { version: String(++version) }
       case 'session.list':
         return [phoneTerminal]
+      case 'session.create':
+        link.started.push(request.params.worktree ?? '')
+        return { ...phoneTerminal, id: 'phone-new' }
       default:
         return {}
     }

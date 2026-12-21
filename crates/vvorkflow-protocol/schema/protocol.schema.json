@@ -2582,6 +2582,33 @@
           ]
         },
         {
+          "description": "Hides the terminal of the connection for a session, which continues.\nUntil the next attach, the connection gets no output of the session,\nbut the full screen before its end, a snapshot before each query that\nno other terminal answers, and each title that the program sets.\nAnswers [`Done`], or `notFound` when the connection is not attached\nto the session. Since protocol 14.",
+          "type": "object",
+          "properties": {
+            "method": {
+              "type": "string",
+              "const": "session.hide"
+            },
+            "params": {
+              "description": "Names a terminal session.",
+              "type": "object",
+              "properties": {
+                "session": {
+                  "description": "The id of the session: 16 lowercase hexadecimal digits.",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "session"
+              ]
+            }
+          },
+          "required": [
+            "method",
+            "params"
+          ]
+        },
+        {
           "description": "Sends input to the program of a session. Answers [`Done`] when the\ninput is in the queue of the session.",
           "type": "object",
           "properties": {
@@ -4024,5 +4051,5 @@
     "save_workspace_state",
     "engine_error"
   ],
-  "x-protocol-version": 13
+  "x-protocol-version": 14
 }
