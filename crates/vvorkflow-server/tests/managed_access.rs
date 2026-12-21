@@ -494,6 +494,43 @@ impl Legacy {
 
 // The engine of a new release waits while a legacy engine keeps the saved
 // address. An explicit change of the owner takes it at once.
+/// The ports that the kernel gives as the local port of a connection or of
+/// a bind to port 0.
+fn ephemeral_ports() -> std::ops::RangeInclusive<u16> {
+    #[cfg(target_os = "linux")]
+    let text = std::fs::read_to_string("/proc/sys/net/ipv4/ip_local_port_range").unwrap();
+    #[cfg(target_os = "macos")]
+    let text = String::from_utf8(
+        Command::new("sysctl")
+            .args([
+                "-n",
+                "net.inet.ip.portrange.first",
+                "net.inet.ip.portrange.last",
+            ])
+            .output()
+            .unwrap()
+            .stdout,
+    )
+    .unwrap();
+    let mut ports = text.split_whitespace().map(|port| port.parse().unwrap());
+    ports.next().unwrap()..=ports.next().unwrap()
+}
+
+// A machine stops and starts to listen on its address, for example when a
+// legacy engine gives it back after a failed change. Its port stays free in
+// between: the kernel never gives it to a connection or to a bind to port 0
+// of another test.
+#[tokio::test]
+async fn a_machine_listens_on_a_port_that_the_kernel_never_assigns() {
+    let pc = Machine::start().await;
+    let port: u16 = pc.address.rsplit_once(':').unwrap().1.parse().unwrap();
+    let ephemeral = ephemeral_ports();
+    assert!(
+        !ephemeral.contains(&port),
+        "The port {port} is one of the ephemeral ports {ephemeral:?}"
+    );
+}
+
 async fn waiting_for_a_legacy_engine() -> (Machine, Legacy) {
     let mut pc = Machine::start().await;
     pc.server.take();
