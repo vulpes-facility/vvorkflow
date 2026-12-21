@@ -411,6 +411,31 @@ export const FilesInWorkspace: Story = {
 }
 
 export const QuickOpen: Story = { ...Files }
+
+/**
+ * The sample files with each command of the window available, so that the
+ * palette lists each command that Hotkeys lists.
+ */
+export const AllCommands: Story = {
+  args: { ...Files.args, onOpenWorkspace: fn(), onAddProject: fn() },
+  render: function Render(args) {
+    const [files] = useState(() => sampleFiles())
+    const [settings] = useState(() => sampleSettings())
+    const [engines] = useState(() => sampleEngines(sampleEngineList, false))
+    const [browser] = useState(() => sampleBrowser())
+    return (
+      <SampleWorkbench
+        {...args}
+        settings={settings}
+        files={files}
+        changes={files.changes}
+        engines={engines}
+        browser={browser}
+      />
+    )
+  },
+}
+
 function sampleStatusLine(custom = false) {
   let managed = false
   return async (enabled?: boolean) => {
