@@ -531,10 +531,13 @@ setInterval(() => console.log(String(n++).padStart(8, '0') + ' ' + 'x'.repeat(10
         `${shows} shows`,
       )
     }
-    const samples = {
-      off: { keys: [] as number[], korean: [] as number[] },
-      on: { keys: [] as number[], korean: [] as number[] },
-    }
+    const sample = () => ({
+      keys: [] as number[],
+      korean: [] as number[],
+      burst40: [] as number[],
+      burst15: [] as number[],
+    })
+    const samples = { off: sample(), on: sample() }
     try {
       await opened(session, 'notes.md').catch(async (thrown: unknown) => {
         throw new Error(`${String(thrown)}: ${await describe(session)}`)
@@ -542,10 +545,27 @@ setInterval(() => console.log(String(n++).padStart(8, '0') + ' ' + 'x'.repeat(10
       await runInNewTerminal(session, 'node stream.js', 'xxxxxxxxxx')
       await session.run(`
         window.vvProbe = {}
+        // A burst: the keydowns in their order, and the time of the echo of
+        // each one, which can come with other echoes in one output.
+        window.vvBurst = { on: false, queue: [], results: [] }
+        document.addEventListener('keydown', (event) => {
+          const burst = window.vvBurst
+          if (burst.on && /^[a-p]$/.test(event.key))
+            burst.queue.push({ key: event.key, start: event.timeStamp })
+        }, true)
         window.vvMeasureOutput = (data) => {
           const probe = window.vvProbe
-          if (!probe.waiting) return
           const text = typeof data === 'string' ? data : new TextDecoder().decode(data)
+          const burst = window.vvBurst
+          if (burst.on) {
+            const now = performance.now()
+            for (const [, keys] of text.matchAll(/@@([a-p]+)@@/g))
+              for (const key of keys) {
+                const next = burst.queue.shift()
+                burst.results.push(next && next.key === key ? now - next.start : -1)
+              }
+          }
+          if (!probe.waiting) return
           if (text.includes(probe.waiting)) {
             probe.result = performance.now() - probe.start
             probe.waiting = undefined
@@ -638,6 +658,46 @@ setInterval(() => console.log(String(n++).padStart(8, '0') + ' ' + 'x'.repeat(10
           samples[mode].korean.push(await result())
           await pause(50)
         }
+        // Bursts at the pace of a fast typist: each key goes up just before
+        // the next one goes down, with no wait for an echo.
+        for (const interval of [40, 15] as const) {
+          await session.run(
+            'window.vvBurst = { on: true, queue: [], results: [] }',
+          )
+          const event = (type: string, letter: string) =>
+            cdp('Input.dispatchKeyEvent', {
+              type,
+              key: letter,
+              code: `Key${letter.toUpperCase()}`,
+              windowsVirtualKeyCode: letter.toUpperCase().charCodeAt(0),
+              ...(type === 'keyDown' && { text: letter }),
+            })
+          let previous: string | undefined
+          const count = 30
+          const begin = performance.now()
+          for (let i = 0; i < count; i++) {
+            const letter = letters[i % letters.length]
+            if (previous) await event('keyUp', previous)
+            await event('keyDown', letter)
+            previous = letter
+            const next = begin + (i + 1) * interval
+            await pause(Math.max(0, next - performance.now()))
+          }
+          if (previous) await event('keyUp', previous)
+          await until(
+            () =>
+              session.run<boolean>(
+                'return window.vvBurst.results.length >= arguments[0]',
+                count,
+              ),
+            'the echoes of the burst',
+          ).catch(() => undefined)
+          const results = await session.run<number[]>(
+            'window.vvBurst.on = false; return window.vvBurst.results',
+          )
+          samples[mode][`burst${interval}`].push(...results)
+          await pause(300)
+        }
         await cdp('Input.dispatchKeyEvent', {
           type: 'keyDown',
           key: 'q',
@@ -660,8 +720,13 @@ setInterval(() => console.log(String(n++).padStart(8, '0') + ' ' + 'x'.repeat(10
           Math.min(sorted.length - 1, Math.ceil(q * sorted.length) - 1)
         ]
       }
+      const line = (name: string, values: number[]) =>
+        `${name} n=${values.filter((v) => v >= 0).length} lost=${values.filter((v) => v < 0).length} p50=${quantile(values, 0.5)?.toFixed(1)} p95=${quantile(values, 0.95)?.toFixed(1)} max=${Math.max(...values).toFixed(1)}`
       for (const mode of ['off', 'on'] as const) {
-        const { keys, korean } = samples[mode]
+        const { keys, korean, burst40, burst15 } = samples[mode]
+        console.log(
+          `MEASURE ${mode}: ${line('burst40', burst40)}; ${line('burst15', burst15)}`,
+        )
         console.log(
           `MEASURE ${mode}: keys n=${keys.filter((v) => v >= 0).length} lost=${keys.filter((v) => v < 0).length} p50=${quantile(keys, 0.5).toFixed(1)} p95=${quantile(keys, 0.95).toFixed(1)} max=${Math.max(...keys).toFixed(1)}; korean n=${korean.filter((v) => v >= 0).length} lost=${korean.filter((v) => v < 0).length} p50=${quantile(korean, 0.5).toFixed(1)} p95=${quantile(korean, 0.95).toFixed(1)} max=${Math.max(...korean).toFixed(1)}`,
         )
