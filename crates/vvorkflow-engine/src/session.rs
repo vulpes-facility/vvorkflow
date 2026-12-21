@@ -1460,6 +1460,137 @@ mod tests {
         assert_eq!(taken[1], Delivery::Ended(exit));
     }
 
+    /// The queries that xterm.js and its image add-on answer: the device
+    /// attributes, the status and cursor reports, the mode reports, the
+    /// version, the keyboard flags, the window reports, the graphics
+    /// attributes, the color reports, the status strings, the capabilities,
+    /// and the Kitty graphics.
+    const QUERIES: [&[u8]; 23] = [
+        b"\x1b[c",
+        b"\x1b[0c",
+        b"\x1b[>c",
+        b"\x1b[5n",
+        b"\x1b[6n",
+        b"\x1b[?6n",
+        b"\x1b[?996n",
+        b"\x1b[4$p",
+        b"\x1b[?2004$p",
+        b"\x1b[>q",
+        b"\x1b[>0q",
+        b"\x1b[?u",
+        b"\x1b[14t",
+        b"\x1b[16t",
+        b"\x1b[18t",
+        b"\x1b[?1;1;0S",
+        b"\x1b]4;1;?\x07",
+        b"\x1b]10;?\x07",
+        b"\x1b]11;?\x07",
+        b"\x1b]12;?\x07",
+        b"\x1bP$qr\x1b\\",
+        b"\x1bP+q544e\x1b\\",
+        b"\x1b_Gi=1,a=q;AAAA\x1b\\",
+    ];
+
+    /// A query while the only client is behind gets exactly one answer: the
+    /// engine does not answer it, and the client gets a snapshot of the state
+    /// and then the query, which its terminal answers.
+    #[test]
+    fn a_query_while_the_client_is_behind_goes_to_the_client_after_a_snapshot() {
+        for query in QUERIES {
+            let (mut state, _) = behind();
+            let start = Instant::now();
+            state.take(1, start);
+            let (_, unanswered) = state.read(query, false);
+            assert_eq!(unanswered, b"", "{:?}", String::from_utf8_lossy(query));
+            let taken = state.take(1, start);
+            assert_eq!(
+                taken.len(),
+                2,
+                "{:?}: {taken:?}",
+                String::from_utf8_lossy(query)
+            );
+            assert!(!screen_of(&taken[0]).contains("line 001"));
+            assert_eq!(
+                taken[1],
+                Delivery::Output {
+                    bytes: query.to_vec(),
+                    passive: false
+                },
+                "{:?}",
+                String::from_utf8_lossy(query)
+            );
+        }
+    }
+
+    /// The snapshot before a query has the state of the query, so the
+    /// terminal of the client answers as it would with all the output.
+    #[test]
+    fn the_terminal_of_a_client_that_is_behind_answers_from_the_state_of_the_query() {
+        let (mut state, _) = behind();
+        let start = Instant::now();
+        state.take(1, start);
+        state.read(b"\x1b[3;7H\x1b[6n", false);
+        let mut client = Terminal::new(80, 24);
+        let mut replies = Vec::new();
+        for delivery in state.take(1, start) {
+            match delivery {
+                Delivery::Screen { bytes, .. } => {
+                    client = Terminal::new(80, 24);
+                    client.write(&bytes);
+                }
+                Delivery::Output { bytes, .. } => replies.extend(client.write(&bytes)),
+                other => panic!("{other:?}"),
+            }
+        }
+        assert_eq!(replies, b"\x1b[3;7R");
+    }
+
+    /// A client that waits for its screen answers a query too: it gets a
+    /// snapshot and the query before that screen.
+    #[test]
+    fn a_query_while_the_client_waits_for_its_screen_comes_before_the_screen() {
+        let (mut state, _) = attached();
+        read(&mut state, b"\r\nline 001", OUTPUT_PART);
+        state.take(1, Instant::now());
+        // As `Session::attach` asks for the screen again.
+        state.clients[0].screen = true;
+        let (_, unanswered) = state.read(b"\x1b]11;?\x07", false);
+        assert_eq!(unanswered, b"");
+        let taken = state.take(1, Instant::now());
+        assert_eq!(taken.len(), 3, "{taken:?}");
+        assert!(matches!(taken[0], Delivery::Screen { .. }));
+        assert_eq!(taken[1], output(b"\x1b]11;?\x07"));
+        assert!(screen_of(&taken[2]).contains("line 001"));
+    }
+
+    /// Output that asks nothing changes only the state of a client that is
+    /// behind.
+    #[test]
+    fn output_that_asks_nothing_does_not_go_to_a_client_that_is_behind() {
+        let others: [&[u8]; 8] = [
+            b"\x1b[1m",
+            b"\x1b[2;3H",
+            b"\x1b]0;title\x07",
+            b"\x1b]11;#000000\x07",
+            b"\x1b[22t",
+            b"\x1b[?2026h",
+            b"\x1bPq#0;2;0;0;0\x1b\\",
+            b"\x1b_Xnote\x1b\\",
+        ];
+        for other in others {
+            let (mut state, _) = behind();
+            let start = Instant::now();
+            state.take(1, start);
+            state.read(other, false);
+            assert_eq!(
+                state.take(1, start),
+                [],
+                "{:?}",
+                String::from_utf8_lossy(other)
+            );
+        }
+    }
+
     /// A size change while a client is behind comes with its next snapshot,
     /// which has the new size.
     #[test]
