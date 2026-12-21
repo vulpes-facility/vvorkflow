@@ -360,13 +360,23 @@ test(
     )
     writeFileSync(
       join(folder, 'kitty.js'),
+      // Prints each key of the input, by its bytes and not by its reads: one
+      // read can hold more than one key.
       `process.stdin.setRawMode(true)
 process.stdout.write('\\x1b[>1ukitty-ready\\r\\n')
+let pending = ''
 process.stdin.on('data', (data) => {
-  process.stdout.write('read ' + JSON.stringify(data.toString('latin1')) + '\\r\\n')
-  if (data.includes(0x71)) {
-    process.stdout.write('\\x1b[<u')
-    process.exit(0)
+  pending += data.toString('latin1')
+  for (;;) {
+    const sequence = /^\\x1b\\[[0-?]*[ -\\/]*[@-~]/.exec(pending)
+    const key = sequence ? sequence[0] : pending.startsWith('\\x1b') ? '' : pending[0]
+    if (!key) break
+    pending = pending.slice(key.length)
+    process.stdout.write('key ' + JSON.stringify(key) + '\\r\\n')
+    if (key === 'q') {
+      process.stdout.write('\\x1b[<u')
+      process.exit(0)
+    }
   }
 })
 `,
@@ -395,9 +405,9 @@ process.stdin.on('data', (data) => {
       // The Enter of the keypad is KP_ENTER of the Kitty keys.
       await session.keys([Key.shift, Key.enter])
       await session.keys(['q'])
-      await shows('read "\\u001b[13;2u"')
-      await shows('read "\\r"')
-      await shows('read "\\u001b[57414;2u"')
+      await shows('key "\\u001b[13;2u"')
+      await shows('key "\\r"')
+      await shows('key "\\u001b[57414;2u"')
     } catch (thrown) {
       throw new Error(`${String(thrown)}: ${await screen(session)}`)
     } finally {
