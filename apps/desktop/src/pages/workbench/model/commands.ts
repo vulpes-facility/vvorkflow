@@ -26,6 +26,35 @@ export function matchCommands(commands: Command[], text: string): Command[] {
   })
 }
 
+/** A choice of a list in the command palette, such as a language mode. */
+export interface Choice {
+  id: string
+  name: string
+  /** The other names of the choice, such as the extensions of a language. */
+  aliases?: readonly string[]
+}
+
+/**
+ * The choices whose name or alias is `text`, and then the choices whose names
+ * have each word of `text`, in their order.
+ */
+export function matchChoices<T extends Choice>(
+  options: readonly T[],
+  text: string,
+): T[] {
+  const query = text.trim().toLowerCase()
+  const words = query.split(/\s+/)
+  const exact: T[] = []
+  const matches: T[] = []
+  for (const option of options) {
+    const name = option.name.toLowerCase()
+    if (query && (name === query || option.aliases?.includes(query)))
+      exact.push(option)
+    else if (words.every((word) => name.includes(word))) matches.push(option)
+  }
+  return [...exact, ...matches]
+}
+
 /** Recheck availability when an input runs, including after a palette closes. */
 export function dispatchCommand(
   entries: readonly { id: string; run?: () => void }[],
