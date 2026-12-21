@@ -157,7 +157,9 @@ If the engine refuses a write, the window MUST stay open with the edits and show
 An unexpected exit can lose changes since the last successful write.
 
 The engine keeps one JSON file per workspace in `.vvorkflow/state/` under the projects root.\
-It writes a new file and replaces the old file by rename.\
+It writes a new file with a new name for each write, syncs it to the disk, and replaces the old file by rename; on Unix it then syncs the folder, so that the new name is on the disk too.\
+So a file that a stopped engine left never stops a later write.\
+The engine writes a workspace file in the same way.\
 The file contains plain text, including drafts, and only its owner has access on Unix.\
 The remote workspace list omits entries outside the projects root and the private engine folder.\
 The engine also filters the project paths in a remote workspace.\

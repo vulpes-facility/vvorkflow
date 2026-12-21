@@ -16,7 +16,7 @@ use vvorkflow_protocol::{
     SaveWorkspaceState, Workspace, WorkspaceSettings, WriteWorkspace,
 };
 
-use crate::{Engine, absolute, display, error, io_error};
+use crate::{Engine, absolute, display, error, io_error, open_dir};
 
 /// The end of the name of a workspace file.
 pub const WORKSPACE_EXTENSION: &str = ".vvorkflow-workspace";
@@ -318,6 +318,7 @@ impl Engine {
                 tempfile::NamedTempFile::new_in(&folder).map_err(|e| io_error(e, &request.path))?;
             temporary
                 .write_all(text.as_bytes())
+                .and_then(|()| temporary.as_file().sync_all())
                 .map_err(|e| io_error(e, &request.path))?;
             if let Some(expected) = request.expected_version.filter(|v| !v.is_empty()) {
                 // Reject a symlink substituted for the file, and recheck the
@@ -347,6 +348,7 @@ impl Engine {
                     }
                 })?;
             }
+            sync_folder(&open_dir(&folder)?).map_err(|e| io_error(e, &request.path))?;
         }
         self.open_scoped_workspace(
             OpenWorkspace {
@@ -456,7 +458,9 @@ impl Engine {
         };
         self.projects.dir.create_dir_all(STATE).map_err(failed)?;
         let state = self.projects.dir.open_dir(STATE).map_err(failed)?;
-        let temporary = format!(".{file}.{}", std::process::id());
+        // A new name for each write, so that a file that a stopped engine
+        // left never stops a write.
+        let temporary = format!(".{file}.{}", uuid::Uuid::new_v4().simple());
         let mut options = cap_std::fs::OpenOptions::new();
         options.write(true).create_new(true);
         #[cfg(unix)]
@@ -472,10 +476,26 @@ impl Engine {
                 drop(output);
                 state.rename(&temporary, &state, file)
             })
+            .and_then(|()| sync_folder(&state))
             .map_err(|failure| {
                 let _ = state.remove_file(&temporary);
                 failed(failure)
             })
+    }
+}
+
+/// Syncs a folder after a rename in it, so that the new name is on the disk.
+/// Windows has no sync of a folder through std, and NTFS keeps the rename in
+/// its journal.
+fn sync_folder(folder: &cap_std::fs::Dir) -> std::io::Result<()> {
+    #[cfg(unix)]
+    {
+        folder.try_clone()?.into_std_file().sync_all()
+    }
+    #[cfg(windows)]
+    {
+        let _ = folder;
+        Ok(())
     }
 }
 
