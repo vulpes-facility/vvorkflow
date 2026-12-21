@@ -64,8 +64,8 @@ The receiver checks each message against the schema, at run time.
 11. Over Tauri IPC, the web UI gives the app core one channel.\
     On it, the app core sends each event as JSON and each binary frame as bytes, in the order of the connection.\
     It sends them in batches: one channel message holds the events and the frames that are ready, each after its length as 4 bytes in big-endian order, and the web UI splits it in order.\
-    A batch goes at once when the web UI took every byte of the earlier batches (rule 12).\
-    While it did not, the next batch waits until 16 ms after the last one, so that a busy web UI gets at most one channel message in each frame ([Limits](limits.md#memory-limits)).\
+    The echo and the IME latency come first, so a batch goes at once when the web UI acknowledged every byte of the earlier batches (rule 12).\
+    At most one batch goes in each frame while the web UI is busy: while it did not acknowledge them, the next batch waits until 16 ms after the last one ([Limits](limits.md#memory-limits)).\
     A batch holds at most 1 MiB, or one larger frame.
 12. The web UI writes the frames to its terminal in their order, one after the end of the other, and tells the app core the bytes that the terminal took.\
     When a terminal closes, the web UI MUST tell at once the bytes of each frame that the terminal did not take yet, so that a closed terminal never stops the channel.\
