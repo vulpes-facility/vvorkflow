@@ -79,6 +79,25 @@ test('Alt pressed and released alone gives the focus to the menu bar', async ({
   ).toBeFocused()
 })
 
+test('Alt and F10 in the menu bar with no open menu leave it and give the focus back', async ({
+  page,
+}) => {
+  const welcome = page
+    .getByRole('main', { name: 'Editor' })
+    .getByRole('tab', { name: 'Welcome' })
+  const file = page
+    .getByRole('menubar', { name: 'Menu' })
+    .getByRole('menuitem', { name: 'File' })
+  // As in the menu bars of Windows and GTK: the key ends the menu mode.
+  for (const key of ['Alt', 'F10']) {
+    await welcome.focus()
+    await page.keyboard.press('F10')
+    await expect(file).toBeFocused()
+    await page.keyboard.press(key)
+    await expect(welcome).toBeFocused()
+  }
+})
+
 test('Alt and F10 close an open menu and give the focus back, and F6 stays in it', async ({
   page,
 }) => {
