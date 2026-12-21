@@ -115,6 +115,40 @@ test('a menu and a tooltip over the editor area hide the page while they are ope
   await expect.poll(last).toBe('place true')
 })
 
+// A layer hides the page only where it covers it: a tooltip at the side of
+// the page leaves it shown, so that the page does not flicker.
+test('a tooltip at the side of the page leaves it shown, and a tooltip over it hides it', async ({
+  page,
+}) => {
+  const address = await newBrowserTab(page)
+  await address.fill('example.com')
+  await address.press('Enter')
+  const last = async () => (await calls(page)).at(-1)
+  await expect.poll(last).toBe('place true')
+  const tooltip = page.locator('[data-slot="tooltip-content"]')
+
+  // The tooltip of the activity bar opens over the side bar.
+  await page.getByRole('tab', { name: 'Search' }).hover()
+  await expect(tooltip).toBeVisible()
+  // The tooltip has its place and its size, and the layer watch has run.
+  await page.evaluate(async () => {
+    await Promise.allSettled(
+      document.getAnimations().map((animation) => animation.finished),
+    )
+    await new Promise(requestAnimationFrame)
+    await new Promise(requestAnimationFrame)
+  })
+  expect(await last()).toBe('place true')
+
+  // The tooltip of Reload opens over the top of the page.
+  await page.getByRole('button', { name: 'Reload' }).hover()
+  await expect(tooltip).toContainText('Reload')
+  await expect.poll(last).toBe('place false')
+  await page.mouse.move(0, 0)
+  await expect(tooltip).toHaveCount(0)
+  await expect.poll(last).toBe('place true')
+})
+
 // Only a page that shows follows the layers of the window: a hidden page
 // reads no layout when the window changes.
 test('a hidden page reads no layout when the window changes', async ({
