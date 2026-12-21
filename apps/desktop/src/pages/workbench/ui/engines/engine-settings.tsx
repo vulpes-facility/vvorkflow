@@ -128,18 +128,17 @@ export function EngineSettings({
     if (blocked) return
     setNotice(undefined)
     setBusy(true)
-    try {
+    const work = async () => {
       if (selected) await pick(id)
       else {
         await source.authorize(id)
         clearProblem(id)
         await refresh()
       }
-    } catch (error) {
-      setProblem({ id, message: message(error) })
-    } finally {
-      setBusy(false)
     }
+    await work()
+      .catch((error: unknown) => setProblem({ id, message: message(error) }))
+      .finally(() => setBusy(false))
   }
   // A switch can replace its button. A removal moves the next row to
   // this position, or leaves the previous row at the end of the list.
@@ -151,6 +150,11 @@ export function EngineSettings({
     const row = rows && target && rows[Math.min(target.index, rows.length - 1)]
     if (!(row instanceof HTMLElement)) return refreshButton.current
     return row.querySelector<HTMLButtonElement>('button:enabled') ?? row
+  }
+  // Some backups can be gone: ask the next question with the new count.
+  function refetchAndThrow(error: unknown): never {
+    void drafts.refetch()
+    throw error
   }
   async function apply() {
     if (!confirm?.open || !available) return
@@ -166,16 +170,12 @@ export function EngineSettings({
       cache.setQueryData(['local-access'], next)
       return
     } else if (id !== null) {
-      try {
-        if (action === 'forget') {
-          if (!access || !device) return
-          await access.change({ action: 'forget', id: device.id })
-        } else await source.remove(id)
-      } catch (error) {
-        // Some backups can be gone: ask the next question with the new count.
-        void drafts.refetch()
-        throw error
-      }
+      if (action === 'forget') {
+        if (!access || !device) return
+        await access
+          .change({ action: 'forget', id: device.id })
+          .catch(refetchAndThrow)
+      } else await source.remove(id).catch(refetchAndThrow)
       clearProblem(id)
       await refresh()
     }

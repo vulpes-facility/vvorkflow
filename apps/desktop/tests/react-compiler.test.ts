@@ -18,19 +18,9 @@ const skipped = [
   'pages/android/ui/terminals.tsx',
   'pages/workbench/api/engine-terminals.ts',
   'pages/workbench/api/engine-workspace.ts',
-  'pages/workbench/model/source-control.ts',
-  'pages/workbench/ui/engines/access-settings.tsx',
-  'pages/workbench/ui/engines/add-engine.tsx',
-  'pages/workbench/ui/engines/engine-dialog.tsx',
-  'pages/workbench/ui/engines/engine-settings.tsx',
-  'pages/workbench/ui/explorer/explorer-view.tsx',
-  'pages/workbench/ui/mail/mail-records.tsx',
   'pages/workbench/ui/mail/use-mail-history.ts',
   'pages/workbench/ui/media-viewer/media-viewer.tsx',
-  'pages/workbench/ui/name-dialog/name-dialog.tsx',
-  'pages/workbench/ui/settings/harness-settings.tsx',
   'pages/workbench/ui/settings/settings-view.tsx',
-  'pages/workbench/ui/source-control/partial.tsx',
 ]
 
 /** An event of the logger of the React Compiler. */
