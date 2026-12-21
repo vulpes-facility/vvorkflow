@@ -7,6 +7,7 @@ import type {
   Permission,
 } from '@/shared/api'
 import { Button } from '@/shared/ui'
+import { errorText } from '@/shared/lib'
 
 const choices: [Permission, string][] = [
   ['mail', 'Pager'],
@@ -134,7 +135,7 @@ export function Pairing({
         }
       })
       .catch((reason: unknown) => {
-        if (active.current === id) setProblem(String(reason))
+        if (active.current === id) setProblem(errorText(reason))
       })
       .finally(() => {
         if (active.current === id) reset()
@@ -156,7 +157,7 @@ export function Pairing({
       await access.decide(id, grants)
     } catch (reason) {
       if (active.current === id) {
-        setProblem(String(reason))
+        setProblem(errorText(reason))
         cancel()
       }
     }

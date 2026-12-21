@@ -21,6 +21,7 @@ import {
   type TerminalSession,
 } from '@/shared/api'
 import { sessionHub as hub, sessionList } from './engine-stream'
+import { errorText } from '@/shared/lib'
 
 /**
  * The worktree where a new terminal starts: the worktree `viewed` that the
@@ -183,7 +184,7 @@ export function useEngineTerminals(
         }
         if (run) await writeSession(info.id, run.command + '\r')
       }
-      await work().catch((error: unknown) => setProblem(String(error)))
+      await work().catch((error: unknown) => setProblem(errorText(error)))
     },
     [folder, key, adopt, layerProfiles, change, cache, hold],
   )

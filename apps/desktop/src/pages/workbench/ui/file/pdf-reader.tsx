@@ -10,6 +10,7 @@ import { ChevronLeft, ChevronRight, Minus, Plus, Search } from 'lucide-react'
 import { Button, IconButton } from '@/shared/ui'
 import type { ViewerSnapshot } from '../../model/workspace-tabs'
 import { useViewer } from './use-viewer'
+import { errorText } from '@/shared/lib'
 
 GlobalWorkerOptions.workerSrc = worker
 
@@ -69,7 +70,7 @@ export default function PdfReader({
         setPage((previous) => Math.min(previous, doc.numPages))
       })
       .catch((reason) => {
-        if (!disposed) fail(String(reason))
+        if (!disposed) fail(errorText(reason))
       })
     return () => {
       disposed = true
@@ -125,7 +126,7 @@ export default function PdfReader({
       fail('')
     }
     void draw().catch((reason) => {
-      if (!cancelled) fail(String(reason))
+      if (!cancelled) fail(errorText(reason))
     })
     void pageText(pdf, page)
       .then((value) => {
@@ -156,7 +157,7 @@ export default function PdfReader({
       }
     }
     void scan().catch((reason) => {
-      if (!stopped) fail(String(reason))
+      if (!stopped) fail(errorText(reason))
     })
     return () => {
       stopped = true

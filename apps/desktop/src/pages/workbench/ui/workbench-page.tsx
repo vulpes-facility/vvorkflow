@@ -171,7 +171,7 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
   useLayoutEffect(() => {
     journal.onFailure(setBackupError)
     guard.configure(props.workspace ? journal.flush : undefined, (error) =>
-      setActionError(String(error)),
+      setActionError(errorText(error)),
     )
   }, [journal, guard, props.workspace])
   // The ids of the panels of the editor area.
@@ -838,7 +838,7 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
     }
     setRemoving(true)
     await detach()
-      .catch((error: unknown) => setActionError(String(error)))
+      .catch((error: unknown) => setActionError(errorText(error)))
       .finally(() => setRemoving(false))
   }
   const activeView =

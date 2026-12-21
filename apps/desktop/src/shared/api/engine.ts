@@ -1,6 +1,7 @@
 import { Channel, convertFileSrc, invoke } from '@tauri-apps/api/core'
 import { z } from 'zod'
 import { protocol } from './protocol.gen.ts'
+import { errorText } from '../lib/error-text'
 
 // The types come from `protocol.gen.ts`, which `pnpm generate:protocol` makes
 // from the JSON Schema of the Rust crate `vvorkflow-protocol`.
@@ -156,7 +157,7 @@ function refusal(thrown: unknown): EngineRequestError {
   const refused = types.engine_error.safeParse(thrown)
   return refused.success
     ? new EngineRequestError(refused.data.code, refused.data.message)
-    : new EngineRequestError('invalidResponse', String(thrown))
+    : new EngineRequestError('invalidResponse', errorText(thrown))
 }
 
 /**
@@ -453,7 +454,7 @@ export async function readDocument(
     const bytes = await invoke<ArrayBuffer>('read_document', { worktree, path })
     return new Uint8Array(bytes)
   } catch (reason) {
-    throw new Error(String(reason), { cause: reason })
+    throw new Error(errorText(reason), { cause: reason })
   }
 }
 
