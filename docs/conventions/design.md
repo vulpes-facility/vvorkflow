@@ -330,6 +330,7 @@ An agent runs its real TUI in it (value 3).
 
 1. The terminal uses xterm.js with its WebGL renderer on macOS and Windows.\
    It uses the DOM renderer on other platforms, when WebGL is unavailable, when the drawing resolution does not match the display or when the context cannot recover.\
+   Only a terminal that shows holds a WebGL context.\
    It reads its theme from the color tokens with `readColorToken`, which converts the OKLCH values to sRGB, and it follows the color scheme.\
    It opens after its font loads, so that the cells have the right width.\
    The xterm.js image add-on draws SIXEL and iTerm2 inline images in the same terminal.
@@ -498,8 +499,14 @@ A later change connects them to the files of the Explorer.\
 They get their data through props, and they make no request to the engine.\
 The only loads that they allow are the URLs that the host gives (`resolveImage` and `src`), and the remote images that the user allowed.
 
-1. The preview uses `react-markdown` with `remark-gfm`: tables, task lists, strikethrough, autolinks, and footnotes.\
-   The preview removes raw HTML (`skipHtml`), and MUST NOT use `rehype-raw`.
+1. The preview reads GitHub Flavored Markdown with `remark-gfm`: tables, task lists, strikethrough, autolinks, and footnotes.\
+   `parseMarkdown` parses each change of the text once into one HTML tree.
+   The preview renders that tree with `hast-util-to-jsx-runtime`, and the images of the document, the count of the remote images and the paths of the local images, come from the same tree.\
+   The parse removes raw HTML, and MUST NOT keep it (`allowDangerousHtml` or `rehype-raw`).\
+   The preview of a file reads the draft of its editor after the draft has stayed the same for 300 ms, as the preview of VS Code does.\
+   One worker for each window parses each text (`MarkdownParser`), and the preview keeps its last tree until the next one comes, which renders in a React transition, so a key never waits for a parse or a render.\
+   When the worker cannot start or fails, each text parses on the main thread.\
+   The worker has no DOM, so the build takes the decoder of character references that needs none (`decode-named-character-reference`, an alias in `vite.config.ts`).
 2. A source or a target that has a scheme other than `http`, `https`, and (for a link) `mailto` is blocked, also when the scheme has a tab, capitals, a space, or percent escapes.\
    A remote image or link has one canonical URL (`//host` gets `https`), and the preview loads or opens exactly that URL.\
    A form with two readings, such as `https:name.png` or a URL with a password, is blocked, for a link as for an image.\
@@ -541,6 +548,7 @@ Use the shared design tokens and the system light or dark theme.\
 Keep touch controls at least 48 CSS pixels high and icon buttons at least 48 CSS pixels wide.\
 Keep the editor and the terminal above the on-screen keyboard.\
 Check both portrait and landscape layouts on Android.\
+The screen tests check each Android screen in portrait and in landscape, at 640 × 320 or 844 × 390 CSS pixels: the page does not scroll, each control outside a scroll area is in the window, and the editor and the terminal keep three lines or more in view.\
 The Back gesture MUST leave a terminal running.\
 Show connection and permission errors inline so that they are available without hover.
 

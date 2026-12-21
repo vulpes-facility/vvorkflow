@@ -50,6 +50,7 @@ app core ──WebSocket──► 127.0.0.1:7878 ══secure forwarding══�
    The app core reuses validated credentials in memory until it exits, the user removes the connection or the user turns off remote connections.\
    The credential store can be slow or wait for the user.\
    So the app core MUST NOT hold the list of engines or the credentials in memory while it reads, writes or deletes a credential, and the list of the manager MUST NOT be read on the UI thread.\
+   At start, the app core reads the credential of the first window on a thread of its own and opens that window after the read, so the thread that starts the app and runs its windows never waits for the store.\
    If a read fails, Settings shows **Retry access** for that connection.\
    A retry for mail MUST keep the current workspace on its engine.
 4. The workbench shows one engine at a time.\
@@ -153,6 +154,10 @@ During TLS 1.3 setup, each side MUST validate the certificate chain and match th
 The address selects the route.\
 The certificate identifies the device.\
 The listener loads the device grants from `trusted.json` and watches its folder for replacements.\
+Each handshake reads the grants in memory, so the engine reads and writes `trusted.json`, with its fsync, outside the lock of the grants.\
+A lock of the file covers each read or write of the file and the change of the grants in memory that follows it.\
+The grants in memory then change in the order of the file, so a read of an earlier version of the file never restores a revoked grant.\
+This lock also keeps Windows from refusing to replace a file that another handle reads.\
 Each active connection has a reference to its grant.\
 Removing a grant or changing its permissions closes the affected connections.\
 An invalid trust file disables incoming direct access and paired mail routes.

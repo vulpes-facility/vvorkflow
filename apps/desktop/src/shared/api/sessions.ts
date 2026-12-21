@@ -3,6 +3,7 @@ import {
   attachSession,
   detachSession,
   EngineRequestError,
+  hideSession,
   resizeSession,
   writeSession,
   type SessionInfo,
@@ -62,12 +63,20 @@ export interface TerminalSession {
   resumeInput?: () => void
   /** Tells the process the new size of the terminal. */
   resize?: (columns: number, rows: number, pixels?: TerminalPixels) => void
+  /**
+   * Tells whether the terminal of `sink` shows. While none of the terminals
+   * of the session shows, the session sends no output, but each title of the
+   * program, a snapshot before a query that no other terminal answers, and
+   * its screen before its end; when one shows again, it sends its screen.
+   */
+  setShown?: (sink: TerminalSink, shown: boolean) => void
 }
 
 /** The requests of a session that the hub sends, which a test can replace. */
 export interface SessionRequests {
   attach: (session: string) => Promise<unknown>
   detach: (session: string) => Promise<unknown>
+  hide: (session: string) => Promise<unknown>
   write: (session: string, data: string, binary: boolean) => Promise<unknown>
   resize: typeof resizeSession
   acknowledge: (bytes: number) => void
@@ -78,6 +87,10 @@ interface Entry {
   session: TerminalSession
   /** Each terminal, and the `done` of each frame that it did not take yet. */
   sinks: Map<TerminalSink, Set<() => void>>
+  /** The terminals that do not show. */
+  hiddenSinks: Set<TerminalSink>
+  /** The hub asked the engine to hide the session. */
+  hidden: boolean
   writes: Promise<void>
   sizes: Promise<void>
   nextWrite?: { data: string; binary: boolean; bytes: number }
@@ -92,6 +105,7 @@ interface Entry {
 const engineRequests: SessionRequests = {
   attach: attachSession,
   detach: detachSession,
+  hide: hideSession,
   write: writeSession,
   resize: resizeSession,
   acknowledge,
@@ -136,6 +150,8 @@ export class SessionHub implements RecoveryPart {
     const id = info.id
     const entry: Entry = {
       sinks: new Map(),
+      hiddenSinks: new Set(),
+      hidden: false,
       writes: Promise.resolve(),
       sizes: Promise.resolve(),
       pendingBytes: 0,
@@ -149,14 +165,20 @@ export class SessionHub implements RecoveryPart {
         subscribe: (sink) => {
           if (!entry.sinks.has(sink)) entry.sinks.set(sink, new Set())
           if (entry.inputError) sink.inputError?.(entry.inputError)
-          if (entry.sinks.size === 1 && !entry.ended) this.attach(entry)
+          if (entry.sinks.size === 1 && !entry.ended) {
+            entry.hidden = false
+            this.attach(entry)
+          } else this.showOrHide(entry)
           return () => {
             const untaken = entry.sinks.get(sink)
             if (!untaken) return
             entry.sinks.delete(sink)
+            entry.hiddenSinks.delete(sink)
             if (entry.sinks.size === 0 && entry.ended) this.forget(entry)
-            else if (entry.sinks.size === 0 && !entry.ending)
+            else if (entry.sinks.size === 0 && !entry.ending) {
+              entry.hidden = false
               this.barrier(entry, () => this.requests.detach(id))
+            } else this.showOrHide(entry)
             // A terminal that stops takes no more: its frames count as taken.
             for (const done of [...untaken]) done()
           }
@@ -164,6 +186,12 @@ export class SessionHub implements RecoveryPart {
         write: (data, binary = false) => {
           if (!entry.ended && !entry.inputError && data)
             this.write(entry, data, binary)
+        },
+        setShown: (sink, shown) => {
+          if (!entry.sinks.has(sink)) return
+          if (shown) entry.hiddenSinks.delete(sink)
+          else entry.hiddenSinks.add(sink)
+          this.showOrHide(entry)
         },
         resumeInput: () => {
           if (!entry.inputError || entry.ended) return
@@ -269,8 +297,11 @@ export class SessionHub implements RecoveryPart {
     const live = listed && new Set(listed.map((each) => each.id))
     for (const entry of this.entries.values()) {
       const shown = entry.sinks.size > 0
-      if (shown && !entry.ended) this.attach(entry)
-      else if (!shown && live && !live.has(entry.session.id)) this.forget(entry)
+      if (shown && !entry.ended) {
+        this.attach(entry)
+        if (entry.hidden) this.hide(entry)
+      } else if (!shown && live && !live.has(entry.session.id))
+        this.forget(entry)
     }
   }
 
@@ -285,6 +316,26 @@ export class SessionHub implements RecoveryPart {
           this.end(id, null, null)
       }
     })
+  }
+
+  /**
+   * Hides the session when none of its terminals shows, and attaches it again
+   * when one shows again, so that the screen comes.
+   */
+  private showOrHide(entry: Entry) {
+    const hidden =
+      entry.sinks.size > 0 &&
+      [...entry.sinks.keys()].every((sink) => entry.hiddenSinks.has(sink))
+    if (entry.ended || hidden === entry.hidden) return
+    entry.hidden = hidden
+    if (hidden) this.hide(entry)
+    else this.attach(entry)
+  }
+
+  /** An engine of an earlier version keeps the session attached. */
+  private hide(entry: Entry) {
+    const id = entry.session.id
+    this.barrier(entry, () => this.requests.hide(id))
   }
 
   private end(session: string, code: number | null, signal: number | null) {

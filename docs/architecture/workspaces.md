@@ -178,7 +178,8 @@ The app keeps the undo and redo history of a draft when its serialized length is
 If the original changes, the editor MUST keep the draft and check its original version on Save.\
 If the worktree is unavailable, the app retains the draft until that worktree opens again.\
 The Explorer keeps the expanded folders.\
-Search keeps the query and options and reads new results only from the worktrees in this workspace.
+Search keeps the query and options and reads new results only from the worktrees in this workspace.\
+The expanded folders and the query are a change only when they differ from the kept ones, so a view that shows the state that it restored starts no backup.
 
 Removing a project asks about its edited files and lets the user end its terminals or keep them running.\
 The Welcome tab lists the terminals that the user kept.\

@@ -1,5 +1,5 @@
 import { usePluginNotices } from './settings/use-plugin-notices'
-import { gotoLine } from '@codemirror/search'
+import { gotoLine, openSearchPanel } from '@codemirror/search'
 import { EditorView } from '@codemirror/view'
 import { Navigation } from '../model/navigation'
 import { displayPath, worktreeName } from '../model/display-path'
@@ -90,7 +90,7 @@ import {
   type PaletteSource,
 } from './command-palette/command-palette'
 import { menusFor, type CommandEntry } from '../model/menus'
-import { findInActiveEditor } from './editor/find'
+import { mainEditor } from './editor/main-editor'
 import { showLineHistory } from './editor/line-blame'
 import { currentEngineName } from '../model/engines'
 import { CloseDialog } from './editor-area/close-dialog'
@@ -397,38 +397,29 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
   )
   const instruction = active?.kind === 'file' && !file
   const textFile = (code?.kind === 'file' || instruction) && activePanel
+  // An editor command acts on the main editor of the active tab, as its key
+  // in that editor does: in a diff, on the editable side.
+  const inEditor = (run: (view: EditorView) => unknown) => () => {
+    const view = activePanel && mainEditor(activePanel.view.content.element)
+    if (view) run(view)
+  }
   const table = [
-    ...command(
-      'go-to-line',
-      textFile
-        ? () => {
-            const host =
-              textFile.view.content.element.querySelector<HTMLElement>(
-                '.cm-editor',
-              )
-            const view = host && EditorView.findFromDOM(host)
-            if (view) gotoLine(view)
-          }
-        : undefined,
-    ),
+    ...command('go-to-line', textFile ? inEditor(gotoLine) : undefined),
     ...command(
       'go-back',
-      textFile && active
-        ? () => returnToPrevious(navigation, worktrees, active.dock)
+      active
+        ? () =>
+            returnToPrevious(
+              navigation,
+              worktrees,
+              active.dock,
+              file?.kind === 'file' ? file : undefined,
+            )
         : undefined,
     ),
     ...command(
       'line-history',
-      textFile
-        ? () => {
-            const host =
-              textFile.view.content.element.querySelector<HTMLElement>(
-                '.cm-editor',
-              )
-            const view = host && EditorView.findFromDOM(host)
-            if (view) showLineHistory(view)
-          }
-        : undefined,
+      textFile ? inEditor(showLineHistory) : undefined,
     ),
     ...command('language-mode', chooseMode),
     ...command('markdown-preview', togglePreview),
@@ -513,7 +504,7 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
       : command('exit', closeWindow)),
     ...command(
       'find',
-      code || instruction ? () => void findInActiveEditor() : undefined,
+      code || instruction ? inEditor(openSearchPanel) : undefined,
     ),
     ...command('command-palette', () => setPalette('commands')),
   ]
@@ -661,7 +652,7 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
     [windowControls, guard],
   )
   useTabMenuKeys()
-  useRegionShortcuts(root, getEditor)
+  useRegionShortcuts(root, getEditor, platform)
   // The tabs of the current workspace: they come back from its state when
   // it becomes current, and each change of them goes to the engine, at most
   // once a second (docs/architecture.md, "Workspaces", "Tabs").
@@ -1465,8 +1456,9 @@ function returnToPrevious(
   navigation: Navigation,
   worktrees: string[],
   api: DockviewApi,
+  file: { worktree: string; path: string } | undefined,
 ) {
-  const previous = navigation.back(worktrees)
+  const previous = navigation.back(worktrees, file)
   if (previous)
     openFile(api, previous.worktree, previous.path, 'file', {
       line: previous.line,

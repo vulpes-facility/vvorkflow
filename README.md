@@ -490,7 +490,7 @@ The same mailbox limits apply to messages from another engine.
 ## Remote engine
 
 The engine can run headless on a remote machine with [remote access](docs/architecture/peers.md#remote-access) enabled.\
-The app and the remote engine MUST use the same protocol version (currently 13).\
+The app and the remote engine MUST use the same protocol version (currently 14).\
 When you update from protocol 11 or earlier, rebuild the remote engine from the same release as the app.
 
 On macOS, vvorkflow reads saved connection credentials from Keychain without opening a dialog at startup.\
