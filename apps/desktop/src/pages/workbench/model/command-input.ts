@@ -42,6 +42,8 @@ export function hasModal() {
  * The owner of a key (docs/architecture/workbench.md, "Keyboard").
  * - `'window'`: the shortcuts of the window, `F6`, and `F10` and `Alt` of
  *   the menu bar.
+ * - `'menubar'`: the same, with the focus in the menu bar. On Windows and
+ *   Linux, `F10` and `Alt` leave it (`MenuBar`).
  * - `'menu'`: the open menu that has the focus. It keeps its keys, and on
  *   Windows and Linux, `F10` and `Alt` close it (`MenuBar`).
  * - `undefined`: a control or the IME has the key, a modal dialog is open,
@@ -52,7 +54,7 @@ export function keyOwner(
   event: KeyboardEvent,
   platform: Platform,
   allowRepeat = false,
-): 'window' | 'menu' | undefined {
+): 'window' | 'menubar' | 'menu' | undefined {
   if (!commandKey(event, allowRepeat)) return
   const target = event.target instanceof Element ? event.target : null
   if (target?.closest('[role=menu]')) return 'menu'
@@ -62,16 +64,20 @@ export function keyOwner(
     terminalKeyTarget(event, platform) !== 'workbench'
   )
     return
-  return 'window'
+  return target?.closest('[role=menubar]') ? 'menubar' : 'window'
 }
 
-/** Whether a key goes to the window, by the rule of `keyOwner`. */
+/**
+ * Whether a key goes to the window, also from the menu bar, by the rule of
+ * `keyOwner`.
+ */
 export function windowKey(
   event: KeyboardEvent,
   platform: Platform,
   allowRepeat = false,
 ) {
-  return keyOwner(event, platform, allowRepeat) === 'window'
+  const owner = keyOwner(event, platform, allowRepeat)
+  return owner === 'window' || owner === 'menubar'
 }
 
 /**

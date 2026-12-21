@@ -23,9 +23,10 @@ interface MenuBarProps {
 /**
  * The menu bar of the title bar on Windows and Linux. `F10`, or `Alt`
  * pressed and released alone, gives it the focus, and Escape gives the focus
- * back to the element that had it before, where the edit items act. In an
- * open menu, these keys close the menu, which gives the focus back. A
- * terminal and a dialog keep them, by the rule of `keyOwner`.
+ * back to the element that had it before, where the edit items act. In the
+ * menu bar, these keys give the focus back too, and in an open menu, they
+ * close the menu, which gives the focus back. A terminal and a dialog keep
+ * them, by the rule of `keyOwner`.
  */
 export function MenuBar({ menus, platform, onCommand }: MenuBarProps) {
   const root = useRef<HTMLDivElement>(null)
@@ -46,6 +47,12 @@ export function MenuBar({ menus, platform, onCommand }: MenuBarProps) {
     before.current.isConnected
       ? before.current
       : true
+  // The focus leaves the menu bar for the element that had it before.
+  const leave = (target: EventTarget | null) => {
+    const focus = back()
+    if (focus !== true) focus.focus()
+    else if (target instanceof HTMLElement) target.blur()
+  }
 
   useEffect(() => {
     const enter = () => {
@@ -56,13 +63,15 @@ export function MenuBar({ menus, platform, onCommand }: MenuBarProps) {
     }
     const plain = (event: KeyboardEvent) =>
       !event.ctrlKey && !event.shiftKey && !event.metaKey
-    // The window gives the focus to the menu bar. An open menu closes, as
-    // in the menus of Windows and GTK, and gives the focus back.
+    // The window gives the focus to the menu bar. As in the menus of
+    // Windows and GTK, the menu bar gives the focus back, and an open menu
+    // closes and gives the focus back.
     const act = (event: KeyboardEvent) => {
       const owner = keyOwner(event, platform)
       if (!owner) return
       event.preventDefault()
       if (owner === 'window') enter()
+      else if (owner === 'menubar') leave(event.target)
       else closeMenus()
     }
     let altAlone = false
@@ -96,9 +105,7 @@ export function MenuBar({ menus, platform, onCommand }: MenuBarProps) {
           !target.matches('[data-slot="menubar-trigger"]')
         )
           return
-        const focus = back()
-        if (focus !== true) focus.focus()
-        else if (target instanceof HTMLElement) target.blur()
+        leave(target)
       }}
     >
       {menus.map((menu) => (
