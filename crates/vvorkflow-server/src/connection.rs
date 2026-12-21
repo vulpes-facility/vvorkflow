@@ -715,6 +715,21 @@ async fn read<S>(
                 }
                 answer(send, id, Ok(Response::Done(Done {}))).await;
             }
+            Request::HideSession(target) => {
+                let hidden = attached
+                    .sessions()
+                    .get(&target.session)
+                    .is_some_and(|session| session.hide(attached.client));
+                let value = if hidden {
+                    Ok(Response::Done(Done {}))
+                } else {
+                    Err(refusal(
+                        ErrorCode::NotFound,
+                        "The connection is not attached to this session.".into(),
+                    ))
+                };
+                answer(send, id, value).await;
+            }
             Request::WriteSession(write) => {
                 let value = base64::engine::general_purpose::STANDARD
                     .decode(&write.data)
