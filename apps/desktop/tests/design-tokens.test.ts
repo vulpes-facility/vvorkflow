@@ -134,6 +134,13 @@ describe('the source outside tokens.css', () => {
     expect(linesMatching(rawColor)).toEqual([])
   })
 
+  it('has no raw length in an arbitrary value, which a token gives', () => {
+    // A size, a font size or a radius comes from a utility of the theme or a
+    // `--vv-*` token, also inside `min()` or `calc()`.
+    const rawLength = /\[[^\]]*\d(?:px|r?em|vh|vw|vmin|vmax|ch|pt)\b[^\]]*\]/
+    expect(linesMatching(rawLength)).toEqual([])
+  })
+
   it('draws focus indicators with the opaque ring color', () => {
     // An opacity modifier would lower the 3:1 contrast of WCAG 2.2 SC 1.4.11.
     expect(linesMatching(/\b(?:ring|outline|border)-ring\/\d+/)).toEqual([])
