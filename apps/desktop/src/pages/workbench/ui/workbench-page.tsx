@@ -409,8 +409,14 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
     ...command(
       'go-back',
       'Go back',
-      textFile && active
-        ? () => returnToPrevious(navigation, worktrees, active.dock)
+      active
+        ? () =>
+            returnToPrevious(
+              navigation,
+              worktrees,
+              active.dock,
+              file?.kind === 'file' ? file : undefined,
+            )
         : undefined,
     ),
     ...command(
@@ -1476,8 +1482,9 @@ function returnToPrevious(
   navigation: Navigation,
   worktrees: string[],
   api: DockviewApi,
+  file: { worktree: string; path: string } | undefined,
 ) {
-  const previous = navigation.back(worktrees)
+  const previous = navigation.back(worktrees, file)
   if (previous)
     openFile(api, previous.worktree, previous.path, 'file', {
       line: previous.line,
