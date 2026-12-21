@@ -246,6 +246,16 @@ jobs:
           VVORKFLOW_LONG_VIDEO: ${{ runner.temp }}\long.webm
         run: pnpm --filter @vvorkflow/desktop test:app
 
+      # TEMPORARY: the echo time of the keys with the keyboard modes of
+      # Windows off and on, in one run.
+      - name: Measure the echo time of the keys
+        if: ${{ !cancelled() }}
+        env:
+          VVORKFLOW_APP: ${{ github.workspace }}\target\debug\vvorkflow-desktop.exe
+          VVORKFLOW_MEASURE_KEYS: "1"
+        working-directory: apps/desktop
+        run: node --test --test-name-pattern="measure the echo time" e2e-app/app.test.ts
+
   # The app core with WKWebView on macOS, which no WebDriver drives: the app
   # runs with the page of apps/desktop/e2e-app/macos-page/ in the place of
   # the web UI (apps/desktop/e2e-app/macos.test.ts).
