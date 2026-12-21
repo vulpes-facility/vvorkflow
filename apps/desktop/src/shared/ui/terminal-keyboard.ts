@@ -19,6 +19,9 @@
  *    record also has no Caps Lock, Num Lock, and Scroll Lock states, which
  *    Windows gives (pull request 21044 of microsoft/terminal fixed the
  *    character with Caps Lock in Windows Terminal).
+ * 4. It sends a record for the keyup of a key of an IME composition. The IME
+ *    owns these keys (the keyboard rule, rule 1), and a write before the
+ *    text of the IME makes that text wait for the answer of the write.
  */
 
 /** The options of xterm.js that the keyboard modes need. */
@@ -38,6 +41,7 @@ interface KeyboardService {
   readonly useKitty: boolean
   readonly useWin32InputMode: boolean
   _getWin32InputMode(): Win32Encoder
+  evaluateKeyUp(event: KeyboardEvent): unknown
 }
 
 interface Core {
@@ -63,7 +67,12 @@ const layoutKeyCode = (event: KeyboardEvent) =>
  */
 export function keyboardParts(terminal: object) {
   const service = (terminal as Core)._core?._keyboardService
-  if (!service || typeof service._getWin32InputMode !== 'function') return
+  if (
+    !service ||
+    typeof service._getWin32InputMode !== 'function' ||
+    typeof service.evaluateKeyUp !== 'function'
+  )
+    return
   const records = Object.getOwnPropertyDescriptor(
     Object.getPrototypeOf(service),
     'useWin32InputMode',
@@ -108,6 +117,11 @@ export function windowsKeys(terminal: KeyboardTerminal): boolean {
       return !this.useKitty && records.call(this)
     },
   })
+  const keyUp = service.evaluateKeyUp
+  service.evaluateKeyUp = (event) =>
+    event.isComposing || event.keyCode === 229
+      ? undefined
+      : keyUp.call(service, event)
   const position = encoder._getVirtualKeyCode
   const character = encoder._getUnicodeChar
   const state = encoder._getControlKeyState
