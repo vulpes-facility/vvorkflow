@@ -16,7 +16,7 @@ use vvorkflow_protocol::{
     SaveWorkspaceState, Workspace, WorkspaceSettings, WriteWorkspace,
 };
 
-use crate::{Engine, absolute, display, error, io_error, open_dir};
+use crate::{Engine, absolute, display, error, io_error};
 
 /// The end of the name of a workspace file.
 pub const WORKSPACE_EXTENSION: &str = ".vvorkflow-workspace";
@@ -348,7 +348,10 @@ impl Engine {
                     }
                 })?;
             }
-            sync_folder(&open_dir(&folder)?).map_err(|e| io_error(e, &request.path))?;
+            match cap_std::fs::Dir::open_ambient_dir(&folder, cap_std::ambient_authority()) {
+                Ok(folder) => sync_folder(&folder),
+                Err(error) => refused_sync(&error),
+            }
         }
         self.open_scoped_workspace(
             OpenWorkspace {
@@ -476,26 +479,37 @@ impl Engine {
                 drop(output);
                 state.rename(&temporary, &state, file)
             })
-            .and_then(|()| sync_folder(&state))
             .map_err(|failure| {
                 let _ = state.remove_file(&temporary);
                 failed(failure)
-            })
+            })?;
+        sync_folder(&state);
+        Ok(())
     }
 }
 
 /// Syncs a folder after a rename in it, so that the new name is on the disk.
-/// Windows has no sync of a folder through std, and NTFS keeps the rename in
-/// its journal.
-fn sync_folder(folder: &cap_std::fs::Dir) -> std::io::Result<()> {
+/// The sync goes through a handle that reads the folder: on Linux, a handle
+/// of cap-std to a folder can be `O_PATH`, which cannot sync. Windows has no
+/// sync of a folder through std, and NTFS keeps the rename in its journal.
+fn sync_folder(folder: &cap_std::fs::Dir) {
     #[cfg(unix)]
     {
-        folder.try_clone()?.into_std_file().sync_all()
+        if let Err(error) = folder.open(".").and_then(|handle| handle.sync_all()) {
+            refused_sync(&error);
+        }
     }
     #[cfg(windows)]
-    {
-        let _ = folder;
-        Ok(())
+    let _ = folder;
+}
+
+/// A folder sync that fails never fails the write: the file is already on
+/// the disk under its new name, and some file systems refuse the sync of a
+/// folder (`EINVAL`). The engine logs the first failure only.
+fn refused_sync(error: &std::io::Error) {
+    static LOGGED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    if !LOGGED.swap(true, std::sync::atomic::Ordering::Relaxed) {
+        eprintln!("The engine cannot sync a folder after it replaced a file in it: {error}.");
     }
 }
 

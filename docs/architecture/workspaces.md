@@ -158,6 +158,7 @@ An unexpected exit can lose changes since the last successful write.
 
 The engine keeps one JSON file per workspace in `.vvorkflow/state/` under the projects root.\
 It writes a new file with a new name for each write, syncs it to the disk, and replaces the old file by rename; on Unix it then syncs the folder, so that the new name is on the disk too.\
+A folder that refuses that sync, as some file systems do, does not fail the write, because the file is already on the disk under its new name; the engine logs the first such refusal.\
 So a file that a stopped engine left never stops a later write.\
 The engine writes a workspace file in the same way.\
 The file contains plain text, including drafts, and only its owner has access on Unix.\
