@@ -89,3 +89,11 @@ export function terminalWorktree(
   const worktrees = opened[0]?.worktrees ?? []
   return (worktrees.find((worktree) => worktree.current) ?? worktrees[0])?.path
 }
+
+/** Ends the terminals of `ids`, one after the other. */
+export async function endTerminals(
+  ids: readonly string[],
+  end: (id: string) => unknown,
+) {
+  for (const id of ids) await end(id)
+}

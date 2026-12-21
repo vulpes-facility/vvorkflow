@@ -117,7 +117,7 @@ import {
   worktreeOfNode,
   type ExplorerRepository,
 } from '../model/explorer'
-import { worktreeOf } from '../model/terminal-owner'
+import { endTerminals, worktreeOf } from '../model/terminal-owner'
 import { ChangesContext, useReadAfterChanges } from '../model/changes'
 import { useWorkbenchCommands } from '../model/use-workbench-commands'
 import { useFocusRescue } from '../model/use-focus-rescue'
@@ -845,8 +845,11 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
           'project-removed',
         )
       await journal.flush()
-      if (choice === 'end')
-        for (const session of related) await props.onKillTerminal?.(session.id)
+      if (choice === 'end' && props.onKillTerminal)
+        await endTerminals(
+          related.map((session) => session.id),
+          props.onKillTerminal,
+        )
     }
     setRemoving(true)
     await detach()
