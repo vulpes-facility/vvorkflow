@@ -6,9 +6,15 @@ import { Terminal, type ITheme } from '@xterm/xterm'
 import '@xterm/xterm/css/xterm.css'
 import { useEffect, useId, useRef, useState } from 'react'
 import type { TerminalSession, TerminalSink } from '@/shared/api'
-import { readColorToken, readPixelToken, readToken } from '@/shared/lib'
+import {
+  isWindowsPath,
+  readColorToken,
+  readPixelToken,
+  readToken,
+} from '@/shared/lib'
 import { Button } from './button'
 import { bridgeHangulComposition } from './hangul-composition'
+import { windowsKeys } from './terminal-keyboard'
 import { limitRepeat } from './terminal-repeat'
 
 /** The theme of the terminal, from the color tokens of the current scheme. */
@@ -144,6 +150,11 @@ export function TerminalSurface({
         },
       },
     })
+    // A session on Windows runs in ConPTY, which asks for win32 input records
+    // (DECSET 9001), and its programs can ask for the Kitty keyboard protocol,
+    // as in Windows Terminal 1.25. Terminal.app and GNOME Terminal have
+    // neither, so a session on macOS or Linux does not either.
+    if (isWindowsPath(session.folder ?? '')) windowsKeys(terminal)
     terminalRef.current = terminal
     const fit = new FitAddon()
     terminal.loadAddon(fit)

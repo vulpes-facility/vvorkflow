@@ -57,3 +57,4 @@ export {
   TooltipTrigger,
 } from './tooltip'
 export { TerminalSurface, type TerminalSurfaceProps } from './terminal-surface'
+export { legacyKeys } from './terminal-keyboard'
