@@ -1,4 +1,5 @@
 /// <reference types="vitest/config" />
+import { createRequire } from 'node:module'
 import { fileURLToPath, URL } from 'node:url'
 import react, { reactCompilerPreset } from '@vitejs/plugin-react'
 import babel from '@rolldown/plugin-babel'
@@ -22,7 +23,15 @@ export default defineConfig(({ mode }) => ({
     tailwindcss(),
   ],
   resolve: {
-    alias: { '@': fileURLToPath(new URL('./src', import.meta.url)) },
+    alias: {
+      '@': fileURLToPath(new URL('./src', import.meta.url)),
+      // The Markdown parser runs in a worker, which has no DOM: take the
+      // decoder of character references that needs none, and not the one of
+      // the `browser` condition, which reads them with `document`.
+      'decode-named-character-reference': createRequire(
+        import.meta.url,
+      ).resolve('decode-named-character-reference'),
+    },
   },
   // Keep the Rust errors of `tauri dev` on the screen.
   clearScreen: false,

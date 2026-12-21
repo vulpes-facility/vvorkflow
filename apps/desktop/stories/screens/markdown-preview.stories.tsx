@@ -7,7 +7,20 @@ import {
   longLines,
   remoteImagesDocument,
 } from '../../fixtures/markdown'
-import { MarkdownPreview } from '../../src/pages/workbench/ui/markdown-preview/markdown-preview'
+import {
+  MarkdownPreview,
+  type MarkdownPreviewProps,
+} from '../../src/pages/workbench/ui/markdown-preview/markdown-preview'
+import { useMarkdown } from '../../src/pages/workbench/ui/markdown-preview/use-markdown'
+
+/** The preview of a Markdown text, which the stories give as an arg. */
+function TextPreview({
+  text,
+  ...props
+}: Omit<MarkdownPreviewProps, 'markdown'> & { text: string }) {
+  const markdown = useMarkdown(text)
+  return markdown ? <MarkdownPreview {...props} markdown={markdown} /> : null
+}
 
 /** What the stories record, for the e2e test to read. */
 interface Recorded {
@@ -26,7 +39,7 @@ function resolveImage(path: string) {
 
 const meta = {
   title: 'Screens/MarkdownPreview',
-  component: MarkdownPreview,
+  component: TextPreview,
   decorators: [
     (Story) => (
       <div style={{ height: '100vh' }}>
@@ -45,7 +58,7 @@ const meta = {
       recorded.openedLinks = [...(recorded.openedLinks ?? []), url]
     },
   },
-} satisfies Meta<typeof MarkdownPreview>
+} satisfies Meta<typeof TextPreview>
 
 export default meta
 type Story = StoryObj<typeof meta>
@@ -71,7 +84,7 @@ export const RemoteBlocked: Story = {
 export const RemoteAllowed: Story = {
   args: { remoteImages: true },
   render: (args) => (
-    <MarkdownPreview
+    <TextPreview
       {...args}
       text={remoteImagesDocument(globalThis.location.origin)}
     />
@@ -98,18 +111,16 @@ export const TwoPreviews: Story = {
       style={{ display: 'grid', gridTemplateRows: '1fr 1fr', height: '100vh' }}
     >
       <div style={{ minHeight: 0 }}>
-        <MarkdownPreview {...args} />
+        <TextPreview {...args} />
       </div>
       <div style={{ minHeight: 0 }}>
-        <MarkdownPreview {...args} />
+        <TextPreview {...args} />
       </div>
     </div>
   ),
 }
 
-function ImageUrlChangeDemo(
-  args: React.ComponentProps<typeof MarkdownPreview>,
-) {
+function ImageUrlChangeDemo(args: React.ComponentProps<typeof TextPreview>) {
   const [good, setGood] = useState(false)
   return (
     <div style={{ height: '100vh' }}>
@@ -117,7 +128,7 @@ function ImageUrlChangeDemo(
         Fix the image
       </button>
       <div style={{ height: '80vh' }}>
-        <MarkdownPreview
+        <TextPreview
           {...args}
           resolveImage={() => (good ? '/media/photo.jpg' : '/media/broken.png')}
         />

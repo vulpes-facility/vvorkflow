@@ -112,6 +112,8 @@ On macOS and Windows, the terminal loads the xterm.js WebGL add-on after it open
 The add-on draws block and box characters to the edges of their cells.\
 If WebGL cannot start, the display scale is inconsistent or the context cannot recover, the existing terminal switches to the DOM renderer and fits the grid again.\
 The session and buffer MUST survive this switch.\
+Only a terminal that shows holds a WebGL context, because a page has at most 16 and Chromium takes the oldest one from a terminal that shows.\
+A terminal that stops to show, such as in a hidden tab, releases its context and hides its session (Attach, output, and input, rule 2), and loads the add-on again when it shows; so a terminal that lost its context tries WebGL again when it shows.\
 An attached terminal uses the xterm.js image add-on to draw SIXEL, iTerm2 and Kitty inline images.\
 The add-on reports SIXEL support in the primary device attributes (DA1) and answers Kitty graphics queries.\
 Kitty programs MUST send the bytes directly (`t=d`).
@@ -135,7 +137,8 @@ An existing shell keeps its host until the session ends.
    the cursor, its saved copy, and the scroll region;\
    the colors and the styles;\
    the title;\
-   and the modes that change the input or the output, such as bracketed paste, the mouse modes, the focus events, the application cursor keys, and the keyboard protocol.
+   and the modes that change the input or the output, such as bracketed paste, the mouse modes, the focus events, the application cursor keys and keypad, and the reports of a change of the color scheme (DECSET 2031).\
+   The terminal of the web UI does not take the Kitty keyboard protocol, the win32 input mode (DECSET 9001), or modifyOtherKeys, so the engine keeps none of them, and a program that asks for one of them gets the keys of a terminal without it.
 2. From this state the engine makes the screen bytes: bytes that draw the same state in a terminal that was reset to the size of the session.\
    The terminal of the web UI is xterm.js, so the measure is xterm.js:\
    for each recorded output in `crates/vvorkflow-engine/tests/screens/`, a terminal that gets the screen bytes of a position and then the output after it MUST show the same as a terminal that gets all the output.\
@@ -147,7 +150,8 @@ An existing shell keeps its host until the session ends.
 4. The screen bytes have at most 32 MiB.\
    When they would be larger, the engine leaves out the oldest lines of the scrollback.\
    That is always sufficient: a cell keeps at most 32 bytes of text, so the two screens of the largest size, with each style on each cell, and the other state without the scrollback, are less than 32 MiB.\
-   A test makes the screen bytes of that largest state.
+   A test makes the screen bytes of that largest state.\
+   An overload snapshot (Attach, output, and input, rule 4) is the screen bytes with no line of the scrollback.
 5. Known limits of the state:\
    a cell keeps the combining characters only up to its 32 bytes;\
    an empty cell keeps only its background color;\
@@ -164,10 +168,14 @@ An existing shell keeps its host until the session ends.
 6. For each block of output, the engine selects one attached client to answer the queries of the program.\
    The client uses its terminal for the answers, for example the cursor position, device attributes and colors.\
    The engine selects the first queue that can receive the block, with priority for a client that cannot read passive output.\
-   A client that watches only for the end, waits for a screen or would exceed the queue limit cannot answer.\
+   A client that watches only for the end, waits for a screen, is behind (Attach, output, and input, rule 4), hid its terminal (Attach, output, and input, rule 2) or would exceed the queue limit cannot receive the block.\
    After a detach, the next block uses the remaining queues.\
    The block that completes a split query sets which client answers it.\
-   If no queue can receive the block, the engine answers only the cursor position and device attributes.\
+   If no queue can receive the block, a client that waits for a screen, is behind, or hid its terminal answers its queries, so that each query gets exactly one answer; a terminal that shows comes first:\
+   the engine queues for that client a snapshot of the state after the block, then the bytes of the queries, before the screen that the client waits for, and does not answer them itself.\
+   The queries are the requests that xterm.js and its image add-on answer: the device attributes, the device status and the cursor position, a mode (DECRQM), the version (XTVERSION), the size of the window or of a cell, the graphics attributes, a color (OSC 4, 10, 11, and 12), a status string (DECRQSS), a capability (XTGETTCAP), and the Kitty graphics commands.\
+   Known limit: the answer comes from the state after the block of at most 64 bytes, not from the state at the query, and a query string of more than 4 KiB is not given.\
+   If no client is attached for the output, the engine answers only the cursor position and device attributes.\
    If the selected client loses the output or disconnects before it answers, the engine does not replay the query.
 
 ### Attach, output, and input
@@ -186,12 +194,18 @@ An existing shell keeps its host until the session ends.
    From protocol 6, the router sets `watchEnds` to true in `session.list` for other local engine versions.\
    Each listed session sends the connection one `session.ended` even if the terminal never attaches or detaches before it ends.\
    An end watch alone receives no output and leaves terminal queries to the engine.\
-   Closing the connection removes the watch and the session continues.
+   Closing the connection removes the watch and the session continues.\
+   From protocol 14, `session.hide` hides the terminal of an attached client, which does not show, for example in a hidden tab.\
+   Until the next `session.attach`, which brings the full screen, the engine queues no output and no size change of that session for that client.\
+   It queues only what the hidden terminal needs: the title sequence (OSC 2) after each read that sets a title, so that the tab shows it; a snapshot and the query for each query that no other client answers (Screen state, rule 6); and the full screen before the end of the session, so that the terminal shows the last output.\
+   A client that is not attached gets `notFound`, also for a session of an engine of an earlier version, which keeps sending the output of the session to the terminal.\
+   The web UI hides a session while none of its terminals shows, and attaches it again when one shows; after `connection.closed`, it attaches each session again and hides it again if no terminal of it shows.
 3. Terminal output is a binary frame.\
    Byte 0 is the kind, and bytes 1 to 16 are the session id.\
    Kind 0 is output: the other bytes are the next bytes of the program.\
    Kind 1 is a screen: bytes 17 and 18 are the columns, bytes 19 and 20 are the rows, each as a big-endian number, and the other bytes are the screen bytes.\
    The client sets its terminal to that size, resets it, and then writes the screen bytes.\
+   The screen bytes set the modes of the program again, but the terminal sends no focus report for the focus mode (1004) that they set, because the focus did not change.\
    Kind 2 has the same bytes as kind 0 after the first byte.\
    The engine MUST send kind 2 only to a client that set `passiveOutput` to true.\
    All views draw the output, but only the first view of the client that receives kind 0 answers queries.\
@@ -201,7 +215,12 @@ An existing shell keeps its host until the session ends.
    It reads each read into the state in parts of at most 64 bytes, each in one hold of the lock of the session, and each other thread that waits for the lock gets it before the next part.\
    So the writer of a connection and the requests of the session wait for at most one part: about 20 ms on a current desktop computer for the output that makes the most work for its size, such as RIS, ED, or REP.\
    The parts of one read go to a client as one output frame, unless the writer of the connection takes the frame before the last part.\
-   When a queue is full, the engine discards it, and asks for a screen for that client, as an attach does; the frames that the writer of the connection already took stay in their order.\
+   When a queue is full, the client falls behind: the engine discards the queue, and the frames that the writer of the connection already took stay in their order.\
+   While a client is behind, the output and the size changes change only the state, and the client gets overload snapshots: screen frames of the visible rows, with no line of the scrollback.\
+   The engine makes a snapshot when output or a size change came after the last one, at most one in each 50 ms ([Limits](limits.md#memory-limits), `SNAPSHOT_TIME`), and the writer of the connection wakes at the time of the next one.\
+   A snapshot wakes the writer again, so that it takes again after it sent the snapshot.\
+   When that take finds no output after the snapshot, the client took the last snapshot, and the overload ends with the full screen, with the scrollback; the end of the session also ends the overload with the full screen.\
+   So a terminal in a flood skips frames, as a standard terminal does, and its end state is the same as after a full screen.\
    A screen frame does not count for the limit.
 5. `session.write` sends input to the program.\
    Each view MUST send the input of the user, even if the bytes are the same as an answer.\
@@ -221,7 +240,7 @@ An existing shell keeps its host until the session ends.
    The output before the event is for the size before it: a terminal that changes its size first draws that output in the wrong cells, and its screen is no longer the screen of the engine.\
    So the web UI asks for the size of the tab with `session.resize`, and its terminal keeps the size of the session until the event.\
    Known limit: the engine and the terminal each wrap the long lines of the scrollback again by their own rules, so these lines can differ until the next screen frame.
-7. The engine does `session.attach`, `session.detach`, `session.write`, and `session.resize` when it reads them, in the order of the connection, and they never wait for the pseudo-terminal.\
+7. The engine does `session.attach`, `session.detach`, `session.hide`, `session.write`, and `session.resize` when it reads them, in the order of the connection, and they never wait for the pseudo-terminal.\
    The web UI sends the input of each session in order.\
    While it waits for a reply, it combines consecutive writes with the same encoding.\
    It sends size changes independently and keeps only the last size that it did not send.\

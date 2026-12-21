@@ -7,6 +7,7 @@ export {
   ContextMenuSeparator,
   ContextMenuTrigger,
 } from './context-menu'
+export { closeMenus } from './open-menus'
 export {
   Menubar,
   MenubarContent,

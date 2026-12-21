@@ -232,6 +232,13 @@ export function Workspace({
                   }
                 />
               ))}
+            {atTop && drafts.unreadable && (
+              <Note>
+                {drafts.unreadable === 'drafts'
+                  ? 'Some unsaved drafts on this device cannot be read. They stay in the backup.'
+                  : 'The backup of this workspace comes from another version of the app. It stays unchanged, and new edits are not backed up.'}
+              </Note>
+            )}
             {atTop && edits.length > 0 && (
               <Section title="Unsaved changes">
                 {edits.map((draft) => (

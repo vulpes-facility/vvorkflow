@@ -420,6 +420,32 @@ test('the menu of a file tab opens its diff with the text of HEAD', async ({
   )
 })
 
+test('Find of the window searches the editable side of a wide diff', async ({
+  page,
+}) => {
+  await page.goto(story)
+  await page.getByRole('treeitem', { name: /^editor-area\.tsx/ }).focus()
+  await page.keyboard.press('Enter')
+  await expect(
+    page.getByRole('textbox', { name: /editor-area\.tsx$/ }),
+  ).toBeFocused()
+  await page.getByRole('tab', { name: /^editor-area\.tsx$/ }).focus()
+  await page.keyboard.press('Shift+F10')
+  await page.getByRole('menuitem', { name: 'Open changes' }).click()
+  const diffTab = page.getByRole('tab', { name: 'editor-area.tsx (changes)' })
+  await expect(page.locator('.cm-mergeView')).toBeVisible()
+
+  // The command of the menus, the palette and the shortcut, outside the
+  // editor, opens the search where mod+F in the editor opens it.
+  await diffTab.focus()
+  await page.keyboard.press('Meta+f')
+  const sides = page.locator('.cm-mergeViewEditor')
+  await expect(
+    sides.last().getByRole('textbox', { name: 'Find' }),
+  ).toBeFocused()
+  await expect(sides.first().locator('.cm-search')).toHaveCount(0)
+})
+
 test('a link with a scheme in the preview opens outside the app', async ({
   page,
 }) => {
@@ -518,6 +544,68 @@ test('Ctrl+Shift+V toggles a full-width live preview and keeps the draft', async
     preview.getByRole('heading', { name: 'New heading' }),
   ).toBeVisible()
   expect(await disk(page)).toBe(before)
+})
+
+// The preview parses the draft only after a pause in typing, so that a key
+// never waits for a parse (docs/conventions/design.md, "Markdown preview and
+// media viewer"). The clock of the page is fake, so the test controls the
+// pause. The worker answers on its own time, so the test counts the texts
+// that the preview sends to it, and waits for the document of the last one.
+test('the preview to the side reads the draft after a pause in typing, not on each key', async ({
+  page,
+}) => {
+  await page.addInitScript(() => {
+    const post = Worker.prototype.postMessage as (
+      this: Worker,
+      ...message: unknown[]
+    ) => void
+    const counted = window as { parses?: number }
+    Worker.prototype.postMessage = function (this: Worker, ...message) {
+      counted.parses = (counted.parses ?? 0) + 1
+      post.apply(this, message)
+    }
+  })
+  const parses = () =>
+    page.evaluate(() => (window as { parses?: number }).parses ?? 0)
+  await page.clock.install()
+  const editor = await openScratch(page)
+  await tab(page).click({ button: 'right' })
+  await page.getByRole('menuitem', { name: 'Preview to the side' }).click()
+  const preview = page.getByRole('region', { name: 'Markdown preview' })
+  await expect(
+    preview.getByRole('heading', { name: 'Job queue' }),
+  ).toBeVisible()
+  // The menu has closed and the preview has the keyboard, so no move of the
+  // focus waits when the clock stops.
+  await expect(preview).toBeFocused()
+  const parsed = await parses()
+  await page.clock.pauseAt((await page.evaluate(() => Date.now())) + 1000)
+
+  /** Runs the tasks that wait, such as a render of React, but no timer. */
+  const settle = () =>
+    page.evaluate(async () => {
+      for (let round = 0; round < 20; round++)
+        await new Promise((done) => {
+          const channel = new MessageChannel()
+          channel.port1.onmessage = done
+          channel.port2.postMessage(undefined)
+        })
+    })
+  await editor.press('Control+Home')
+  await page.keyboard.press('Shift+End')
+  await page.keyboard.type('# Typed title')
+  await expect(editor).toContainText('# Typed title')
+  await settle()
+  expect(await parses()).toBe(parsed)
+  await page.clock.runFor(299)
+  await settle()
+  expect(await parses()).toBe(parsed)
+  await expect(preview).not.toContainText('Typed title')
+  await page.clock.runFor(1)
+  await expect(
+    preview.getByRole('heading', { name: 'Typed title' }),
+  ).toBeVisible()
+  expect(await parses()).toBe(parsed + 1)
 })
 
 test('a shortcut can be changed and reset without stealing Save', async ({
@@ -900,6 +988,25 @@ test('Go back crosses file tabs without saving the draft', async ({ page }) => {
     page.locator('.cm-lineNumbers:visible .cm-activeLineGutter'),
   ).toHaveText('2')
   expect(await disk(page)).not.toContain('draft text')
+})
+
+test('Go back from a media tab returns to the last place in a text editor', async ({
+  page,
+}) => {
+  const editor = await openScratch(page)
+  await editor.press('Control+g')
+  const line = page.locator('.cm-goto-line input[name=line]')
+  await line.fill('3')
+  await line.press('Enter')
+  await page.getByRole('treeitem', { name: /^photo\.jpg/ }).focus()
+  await page.keyboard.press('Enter')
+  const viewer = page.locator('[data-viewer-focus]:visible')
+  await expect(viewer).toBeFocused()
+  await viewer.press('Control+Alt+b')
+  await expect(editor).toBeFocused()
+  await expect(
+    page.locator('.cm-lineNumbers:visible .cm-activeLineGutter'),
+  ).toHaveText('3')
 })
 
 test('a move leaves an unsaved file and its draft in place', async ({

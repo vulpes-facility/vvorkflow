@@ -1,13 +1,6 @@
 import { commandKey } from '../../model/command-input'
 import { FileAudio, Maximize2, Scan, ZoomIn, ZoomOut } from 'lucide-react'
-import {
-  useCallback,
-  useEffect,
-  useId,
-  useLayoutEffect,
-  useRef,
-  useState,
-} from 'react'
+import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import { ErrorMark, IconButton } from '@/shared/ui'
 import {
   fitScale,
@@ -60,34 +53,37 @@ export function MediaViewer({ kind, src, name, active }: MediaViewerProps) {
   // that control is kept ('' for a control without a label, such as the scroll
   // area), so that the new content can give the focus back (WCAG 2.2 SC
   // 2.4.3). A viewer that did not have the focus does not take it.
+  // Each kept label is a new object, so that the same label gives the focus
+  // back again.
   const [seen, setSeen] = useState(identity)
-  const [refocus, setRefocus] = useState<string>()
-  const focusedLabel = () => {
+  const [refocus, setRefocus] = useState<{ label: string }>()
+  const keepFocus = () => {
     const active = document.activeElement
-    return active?.closest(`[data-viewer="${viewerId}"]`)
-      ? (active.getAttribute('aria-label') ?? '')
-      : undefined
+    setRefocus(
+      active?.closest(`[data-viewer="${viewerId}"]`)
+        ? { label: active.getAttribute('aria-label') ?? '' }
+        : undefined,
+    )
   }
   if (seen !== identity) {
     setSeen(identity)
-    setRefocus(focusedLabel())
+    keepFocus()
   }
-  const fail = useCallback(() => {
-    setRefocus(focusedLabel())
+  const fail = () => {
+    keepFocus()
     setFailedIdentity(identity)
-    // oxlint-disable-next-line react/exhaustive-deps
-  }, [identity, viewerId])
+  }
 
   useLayoutEffect(() => {
-    if (refocus === undefined) return
-    setRefocus(undefined)
+    if (!refocus) return
     const container = root.current
     if (!container) return
     // The same control, when the new content has it; else the focus target of
     // the content: the scroll area, the media element, or the error icon.
     const same = [...container.querySelectorAll('button')].find(
       (button) =>
-        refocus !== '' && button.getAttribute('aria-label') === refocus,
+        refocus.label !== '' &&
+        button.getAttribute('aria-label') === refocus.label,
     )
     ;(
       same ?? container.querySelector<HTMLElement>('[data-viewer-focus]')
@@ -184,6 +180,17 @@ function ImageViewer({
   const scale =
     zoom.kind === 'scale' ? zoom.scale : natural ? fitScale(natural, view) : 1
 
+  /** The middle of the view, in the coordinates of the window. */
+  function viewCenter() {
+    const element = area.current
+    if (!element) return undefined
+    const box = element.getBoundingClientRect()
+    return {
+      x: box.left + element.clientLeft + element.clientWidth / 2,
+      y: box.top + element.clientTop + element.clientHeight / 2,
+    }
+  }
+
   function zoomTo(next: Zoom) {
     // The point of the image in the middle of the view, as fractions of the
     // image itself: the padding and the margins are not part of it.
@@ -195,17 +202,6 @@ function ImageViewer({
         y: clamp((center.y - bounds.top) / bounds.height),
       }
     setZoom(next)
-  }
-
-  /** The middle of the view, in the coordinates of the window. */
-  function viewCenter() {
-    const element = area.current
-    if (!element) return undefined
-    const box = element.getBoundingClientRect()
-    return {
-      x: box.left + element.clientLeft + element.clientWidth / 2,
-      y: box.top + element.clientTop + element.clientHeight / 2,
-    }
   }
 
   // After a zoom, the same point of the image is in the middle of the view.

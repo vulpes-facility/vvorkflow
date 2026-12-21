@@ -7,7 +7,7 @@ import { protocol } from './protocol.gen.ts'
 const types = protocol.shape
 
 /** The protocol version of this client, which `hello` sends to the engine. */
-export const PROTOCOL_VERSION = 13
+export const PROTOCOL_VERSION = 14
 
 /**
  * The params and the value of each method of the engine. The generator types
@@ -77,6 +77,7 @@ export const methods = {
     result: types.session_info,
   },
   'session.detach': { params: types.session_ref, result: types.done },
+  'session.hide': { params: types.session_ref, result: types.done },
   'session.write': { params: types.write_session, result: types.done },
   'session.resize': { params: types.resize_session, result: types.done },
   'session.kill': { params: types.session_ref, result: types.done },
@@ -925,6 +926,17 @@ export function attachSession(session: string): Promise<SessionInfo> {
 /** Detaches the connection from a session, which continues. */
 export async function detachSession(session: string): Promise<void> {
   await request('session.detach', { session })
+}
+
+/**
+ * Hides the terminal of the connection for a session until the next attach:
+ * the session sends no output, but its full screen before its end, a
+ * snapshot before a query that no other terminal answers, and each title of
+ * the program. Throws `notFound` when the connection is not attached, for
+ * example to a session of an engine of an earlier version.
+ */
+export async function hideSession(session: string): Promise<void> {
+  await request('session.hide', { session })
 }
 
 /** The Base64 of bytes, with padding. */

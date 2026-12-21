@@ -243,6 +243,53 @@ test('a page takes one request at a time, and its close comes after its open', a
   ])
 })
 
+// The address bar keeps what the user types, as in Chrome and Firefox: an
+// address that the page tells meanwhile does not replace it, and the end of
+// the edit, with Escape or a focus that leaves the field, shows the address
+// of the page again.
+test('a page address that comes during an edit keeps the typed text, and the end of the edit shows the page address', async ({
+  page,
+}) => {
+  await page.addInitScript(() => {
+    window.holdBrowserOpens = true
+  })
+  const address = await newBrowserTab(page)
+  await address.fill('example.com')
+  await address.press('Enter')
+  await expect
+    .poll(() => calls(page))
+    .toContain('open https://example.com/ true')
+
+  // The user types another address while the page opens, and then the page
+  // tells its address.
+  await address.fill('other.example')
+  await page.evaluate(() => window.releaseBrowserOpens?.())
+  await expect(page.getByRole('tab', { name: 'example.com' })).toBeVisible()
+  await expect(address).toHaveValue('other.example')
+
+  await address.press('Escape')
+  await expect(address).toHaveValue('https://example.com/')
+  await expect(address).toBeFocused()
+
+  await address.fill('third.example')
+  await address.press('Tab')
+  await expect(address).not.toBeFocused()
+  await expect(address).toHaveValue('https://example.com/')
+
+  // A refused address stays with its error, so that its warning mark can
+  // tell why, until Escape.
+  await address.fill('file:///etc/passwd')
+  await address.press('Enter')
+  const mark = page.getByRole('button', { name: 'Address error' })
+  await expect(mark).toBeVisible()
+  await address.press('Tab')
+  await expect(address).toHaveValue('file:///etc/passwd')
+  await expect(mark).toBeVisible()
+  await address.press('Escape')
+  await expect(address).toHaveValue('https://example.com/')
+  await expect(mark).toHaveCount(0)
+})
+
 // A native dialog changes only its `open` attribute when it opens or closes,
 // and the page follows that change too.
 test('a native dialog hides the page while it is open', async ({ page }) => {

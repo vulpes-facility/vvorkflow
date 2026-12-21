@@ -126,6 +126,50 @@ export const repositories: SampleRepository[] = [
   },
 ]
 
+/**
+ * A repository with a folder of 2,000 files, as many as the engine sends for
+ * a large folder, for the Explorer that renders only the rows near its
+ * scroll area.
+ */
+const largePath = '~/code/large'
+export const largeRepositories: SampleRepository[] = [
+  {
+    id: 'large',
+    name: 'large',
+    worktrees: [
+      {
+        id: 'large/main',
+        branch: 'main',
+        path: largePath,
+        current: true,
+        children: [
+          folder(
+            'large/big',
+            'big',
+            Array.from({ length: 2000 }, (_, index) =>
+              file(
+                `large/big/${index}`,
+                `file-${String(index + 1).padStart(4, '0')}.ts`,
+              ),
+            ),
+          ),
+          file('large/readme', 'README.md'),
+        ],
+      },
+    ],
+  },
+]
+
+/** The nodes that the large story shows open: the repository and its worktree. */
+export const largeExpandedPaths = [
+  repositoryNodeId({
+    name: 'large',
+    git: true,
+    worktrees: [{ path: largePath }],
+  }),
+  worktreeNodeId(largePath),
+]
+
 /** The nodes that the Explorer story shows open: the current worktree, down to the deep folder. */
 const current = '~/code/vvorkflow.terminal-tabs'
 export const expandedPaths = [

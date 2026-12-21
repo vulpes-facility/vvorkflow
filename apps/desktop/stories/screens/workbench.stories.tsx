@@ -5,6 +5,8 @@ import { WorkbenchPage, type WorkspaceTabs } from '../../src/pages/workbench'
 import { MacTrafficLights } from '../../fixtures/mac-traffic-lights'
 import {
   expandedPaths,
+  largeExpandedPaths,
+  largeRepositories,
   repositories,
   sampleSource,
 } from '../../fixtures/repositories'
@@ -29,6 +31,7 @@ import {
   startProfile,
   terminalProfiles,
   terminals,
+  twentyTerminals,
 } from '../../fixtures/terminals'
 import {
   createProject,
@@ -306,6 +309,11 @@ export const Reflow320: Story = {}
  * worktree is open down to a deep folder, and it shows every git status.
  */
 export const Explorer: Story = { args: { repositories, expandedPaths } }
+
+/** A folder of 2,000 files, closed: the Explorer renders only the rows near its scroll area. */
+export const LargeFolder: Story = {
+  args: { repositories: largeRepositories, expandedPaths: largeExpandedPaths },
+}
 
 /** A linked checkout waits for the user's approval before the Explorer opens it. */
 export const LinkedWorktree: Story = {
@@ -887,6 +895,11 @@ export const Terminal: Story = {
 export const TerminalSizes: Story = {
   render: TerminalScreenReader.render,
   args: { repositories, expandedPaths, terminals: [lateSizeTerminal] },
+}
+
+/** Twenty terminal tabs, more than the WebGL contexts of a page. */
+export const TerminalTabs: Story = {
+  args: { repositories, expandedPaths, terminals: twentyTerminals },
 }
 
 /** The same terminal tabs in the light theme. */

@@ -1,9 +1,9 @@
+import { toJsxRuntime } from 'hast-util-to-jsx-runtime'
 import { ImageDown } from 'lucide-react'
-import { useLayoutEffect, useId, useMemo, useRef } from 'react'
-import Markdown from 'react-markdown'
-import remarkGfm from 'remark-gfm'
+import { useLayoutEffect, useMemo, useRef } from 'react'
+import { Fragment, jsx, jsxs } from 'react/jsx-runtime'
 import { IconButton } from '@/shared/ui'
-import { markInlineLinks } from '../../model/markdown-links'
+import type { MarkdownDocument } from '../../model/markdown-document'
 import { countRemoteImages } from '../../model/markdown-urls'
 import { markdownComponents } from './markdown-components'
 import { PreviewContext, type PreviewState } from './preview-context'
@@ -12,8 +12,8 @@ import { PreviewContext, type PreviewState } from './preview-context'
 export interface MarkdownPreviewProps {
   initialTop?: number
   onScroll?: (change: { top: number }) => void
-  /** The Markdown text of the document. */
-  text: string
+  /** The parsed document, which `useMarkdown` parses once for each change of its text. */
+  markdown: MarkdownDocument
   /**
    * Gives the URL that shows a local image, from its path as the document
    * wrote it. Without it, or when it returns undefined, a local image is a
@@ -55,7 +55,7 @@ export interface MarkdownPreviewProps {
 export function MarkdownPreview({
   initialTop,
   onScroll,
-  text,
+  markdown,
   resolveImage,
   remoteImages,
   onAllowRemoteImages,
@@ -77,9 +77,21 @@ export function MarkdownPreview({
     restore()
     return () => observer.disconnect()
   }, [])
-  // The id of a React instance has characters that a footnote id should not have.
-  const prefix = `md-${useId().replace(/\W/g, '')}-`
-  const remoteCount = useMemo(() => countRemoteImages(text), [text])
+  const { prefix } = markdown
+  const remoteCount = countRemoteImages(markdown.images)
+  const content = useMemo(
+    () =>
+      toJsxRuntime(markdown.tree, {
+        Fragment,
+        jsx,
+        jsxs,
+        components: markdownComponents,
+        ignoreInvalidStyle: true,
+        passKeys: true,
+        passNode: true,
+      }),
+    [markdown.tree],
+  )
   const context = useMemo<PreviewState>(
     () => ({ region, prefix, remoteImages, resolveImage, onOpenLink }),
     [prefix, remoteImages, resolveImage, onOpenLink],
@@ -111,17 +123,8 @@ export function MarkdownPreview({
               />
             </div>
           )}
-          <Markdown
-            remarkPlugins={[remarkGfm]}
-            rehypePlugins={[markInlineLinks]}
-            remarkRehypeOptions={{ clobberPrefix: prefix }}
-            skipHtml
-            // The preview checks each URL itself, in the elements below.
-            urlTransform={(url) => url}
-            components={markdownComponents}
-          >
-            {text}
-          </Markdown>
+          {/* The preview checks each URL itself, in the elements of the tree. */}
+          {content}
         </article>
       </div>
     </PreviewContext.Provider>
