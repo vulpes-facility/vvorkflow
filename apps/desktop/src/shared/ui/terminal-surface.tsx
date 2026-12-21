@@ -323,9 +323,14 @@ export function TerminalSurface({
     let fontReady = false
     let webglEnabled = webgl
     let renderer: WebglAddon | undefined
-    function restoreDomRenderer() {
+    // Only a terminal that shows holds a WebGL context: a page has at most
+    // 16, and Chromium takes the oldest from a terminal that shows.
+    function releaseRenderer() {
       renderer?.dispose()
       renderer = undefined
+    }
+    function restoreDomRenderer() {
+      releaseRenderer()
       if (
         !disposed &&
         element?.isConnected &&
@@ -333,6 +338,18 @@ export function TerminalSurface({
         element.clientHeight
       )
         fitHost()
+    }
+    function loadRenderer() {
+      if (!webglEnabled || renderer) return
+      // WebGL draws block and box characters to the cell edges. Disposing
+      // the add-on restores xterm's DOM renderer on the same live buffer.
+      try {
+        renderer = new WebglAddon()
+        renderer.onContextLoss(restoreDomRenderer)
+        terminal.loadAddon(renderer)
+      } catch {
+        restoreDomRenderer()
+      }
     }
 
     function tabWhilePaused(event: KeyboardEvent) {
@@ -348,17 +365,7 @@ export function TerminalSurface({
       terminal.open(element)
       // A paused terminal must let Tab reach the resume button.
       element.addEventListener('keydown', tabWhilePaused, true)
-      if (webglEnabled) {
-        // WebGL draws block and box characters to the cell edges. Disposing
-        // the add-on restores xterm's DOM renderer on the same live buffer.
-        try {
-          renderer = new WebglAddon()
-          renderer.onContextLoss(restoreDomRenderer)
-          terminal.loadAddon(renderer)
-        } catch {
-          restoreDomRenderer()
-        }
-      }
+      loadRenderer()
       terminal.textarea?.setAttribute('data-tab-focus', '')
       terminal.textarea?.setAttribute('aria-describedby', hint)
       const commit = bridgeHangulComposition(terminal, bindings.signal)
@@ -366,9 +373,14 @@ export function TerminalSurface({
       fitHost()
     }
     // A hidden tab has no size; a fit would squeeze the grid to 2 columns.
+    // It holds no renderer either, and takes one again when it shows.
+    let hidden = false
     const resize = new ResizeObserver(([entry]) => {
       const { width, height } = entry.contentRect
-      if (!width || !height) return
+      if (!width || !height) {
+        hidden = true
+        return releaseRenderer()
+      }
       // In a scaled webview Chromium can report a physical canvas smaller
       // than xterm's drawing buffer, clipping whole rows of text.
       const pixels = entry.devicePixelContentBoxSize?.[0]
@@ -380,8 +392,10 @@ export function TerminalSurface({
         webglEnabled = false
         if (renderer) return restoreDomRenderer()
       }
-      if (opened) fitHost()
-      else openWhenReady()
+      if (!opened) return openWhenReady()
+      if (hidden) loadRenderer()
+      hidden = false
+      fitHost()
     })
     resize.observe(element)
     // A terminal that the user selects must have its input before the next
