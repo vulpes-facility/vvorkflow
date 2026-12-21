@@ -71,6 +71,7 @@ The app MUST conform to WCAG 2.2 Level AA.
    At `--vv-narrow-max-w` (640 px) and less the side bar closes by itself.\
    There the activity bar and `mod+B` open it as a drawer under the header row and over the editor area.\
    The editor area and the status bar are inert until Escape or the activity bar closes the drawer, and the header row with the window buttons stays usable.\
+   Each tab that the drawer or the palette opens, such as a file of the Explorer, a match of the Search view or a change of Source Control, closes the drawer first, so that the tab shows and takes the focus.\
    In a wider window the side bar cannot make the editor area narrower than `--vv-editor-min-w`.\
    The Welcome tab lays out by the width of the editor area, and the status bar items wrap to more rows.\
    The editor content and the terminal are two-dimensional content, which the criterion leaves out.

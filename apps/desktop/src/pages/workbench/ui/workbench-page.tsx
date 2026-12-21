@@ -872,10 +872,17 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
   )
   useFocusRescue(root, { sideBarOpen, drawer, view, contentFocusable })
   const projectErrors = props.projectErrors ?? []
-  function openAgentFile(tree: string | undefined, path: string) {
+  /**
+   * Opens a tab from the side bar or the palette. The drawer of a narrow
+   * window closes first, so that the tab shows and takes the focus.
+   */
+  function openTab(open: (api: DockviewApi) => void) {
     if (!editor.current) return
     if (drawer) setSideBarOpen(false)
-    openFile(editor.current, tree, path)
+    open(editor.current)
+  }
+  function openAgentFile(tree: string | undefined, path: string) {
+    openTab((api) => openFile(api, tree, path))
   }
   // The Agents view needs the settings and, with engines, the current engine.
   const agentsReady =
@@ -939,8 +946,8 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
                 }
                 onOpenFile={(id) => {
                   const entry = entryOfNodeId(id)
-                  if (props.files && entry && editor.current)
-                    openFile(editor.current, entry.worktree, entry.path)
+                  if (props.files && entry)
+                    openTab((api) => openFile(api, entry.worktree, entry.path))
                   props.onOpenFile?.(id)
                 }}
               />
@@ -1014,14 +1021,12 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
                   guard.has(panel.id),
               )
             }
-            open={(tree, path, comparison) => {
-              if (editor.current) {
-                if (drawer) setSideBarOpen(false)
-                if (comparison)
-                  openReview(editor.current, tree, path, comparison)
-                else openFile(editor.current, tree, path)
-              }
-            }}
+            open={(tree, path, comparison) =>
+              openTab((api) => {
+                if (comparison) openReview(api, tree, path, comparison)
+                else openFile(api, tree, path)
+              })
+            }
           />
         ) : (
           <EmptyState icon={GitBranch} title="No Git repository open" />
@@ -1045,13 +1050,15 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
                   guard.has(filePanelId('diff', tree, path))
                 }
                 onOpenMatch={(worktree, { path, line, column, length }) => {
-                  if (props.files && editor.current)
-                    openFile(editor.current, worktree, path, 'file', {
-                      line,
-                      column,
-                      length,
-                      at: Date.now(),
-                    })
+                  if (props.files)
+                    openTab((api) =>
+                      openFile(api, worktree, path, 'file', {
+                        line,
+                        column,
+                        length,
+                        at: Date.now(),
+                      }),
+                    )
                 }}
               />
             )}
@@ -1070,10 +1077,8 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
         worktrees,
         list: listFiles,
         open: (worktree, path) => {
-          if (editor.current && worktrees.includes(worktree)) {
-            if (drawer) setSideBarOpen(false)
-            openFile(editor.current, worktree, path)
-          }
+          if (worktrees.includes(worktree))
+            openTab((api) => openFile(api, worktree, path))
         },
       },
     }
