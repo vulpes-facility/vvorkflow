@@ -176,6 +176,44 @@ mod tests {
         batch
     }
 
+    /// While the web UI did not take the last batch, the messages of the
+    /// next frame time wait, and go in their order as one batch when it
+    /// ends.
+    #[test]
+    fn the_messages_of_one_frame_go_as_one_batch_while_the_web_ui_is_busy() {
+        let mut batches = Batches::default();
+        let start = Instant::now();
+        batches.push(b"{\"event\":1}".to_vec());
+        assert_eq!(batches.take(start), Some(batch(&[b"{\"event\":1}"])));
+        batches.push(b"\x00output 1".to_vec());
+        batches.push(b"\x00output 2".to_vec());
+        assert_eq!(batches.take(start + FRAME_TIME / 2), None);
+        assert_eq!(batches.due(), Some(start + FRAME_TIME));
+        assert_eq!(
+            batches.take(start + FRAME_TIME),
+            Some(batch(&[b"\x00output 1", b"\x00output 2"]))
+        );
+        assert_eq!(batches.due(), None);
+    }
+
+    /// When the web UI took every earlier batch, the next one goes at once,
+    /// so an echo waits for no frame time.
+    #[test]
+    fn a_batch_goes_at_once_when_the_web_ui_took_the_earlier_ones() {
+        let mut batches = Batches::default();
+        let start = Instant::now();
+        batches.push(b"\x00output 1".to_vec());
+        assert!(batches.take(start).is_some());
+        batches.push(b"\x00echo".to_vec());
+        let soon = start + Duration::from_millis(2);
+        assert_eq!(batches.take(soon), None);
+        batches.taken(4);
+        assert_eq!(batches.take(soon), None);
+        batches.taken(5);
+        assert_eq!(batches.due(), None);
+        assert_eq!(batches.take(soon), Some(batch(&[b"\x00echo"])));
+    }
+
     /// A batch holds at most [`BATCH_LIMIT`] bytes, or one larger message.
     /// The rest goes in the next frame.
     #[test]
