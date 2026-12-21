@@ -4,6 +4,7 @@ import type {
   MailRecord,
   MailSource,
 } from '../../model/mail'
+import { errorText } from '@/shared/lib'
 
 interface Pages {
   /** The ledger or room log that the pages are of. */
@@ -14,9 +15,6 @@ interface Pages {
   count: number
   problem: string
 }
-
-const messageOf = (error: unknown) =>
-  error instanceof Error ? error.message : String(error)
 
 /**
  * The records of one agent or room, newest first. A change of the history
@@ -68,7 +66,7 @@ export function useMailHistory(
     }
     void readPages().then(
       () => show(''),
-      (error: unknown) => show(messageOf(error)),
+      (error: unknown) => show(errorText(error)),
     )
     return () => {
       closed = true

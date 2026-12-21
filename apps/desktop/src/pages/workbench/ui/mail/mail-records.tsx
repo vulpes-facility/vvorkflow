@@ -25,7 +25,7 @@ import {
   PopoverTitle,
   PopoverTrigger,
 } from '@/shared/ui'
-import { counted, plural } from '@/shared/lib'
+import { counted, errorText, plural } from '@/shared/lib'
 import {
   deliveryState,
   type DeliveryState,
@@ -353,9 +353,7 @@ export function ClearHistory({
     await Promise.resolve()
       .then(() => clear(named.target))
       .then(() => setOpen(false))
-      .catch((error: unknown) =>
-        report(error instanceof Error ? error.message : String(error)),
-      )
+      .catch((error: unknown) => report(errorText(error)))
       .finally(() => setPending(false))
   }
   return (

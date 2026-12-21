@@ -3,6 +3,7 @@ import { ArrowLeft } from 'lucide-react'
 import { Button, Input } from '@/shared/ui'
 import type { EngineSource } from '../../model/engines'
 import { Pairing } from './pairing'
+import { errorText } from '@/shared/lib'
 
 export type Method = 'pair' | 'certificate' | 'token'
 
@@ -50,9 +51,7 @@ export function AddEngine({
       done()
     }
     await work()
-      .catch((reason: unknown) =>
-        setProblem(reason instanceof Error ? reason.message : String(reason)),
-      )
+      .catch((reason: unknown) => setProblem(errorText(reason)))
       .finally(() => setBusy(false))
   }
   return (

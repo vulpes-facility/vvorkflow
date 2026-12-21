@@ -2,6 +2,7 @@ import { invoke } from '@tauri-apps/api/core'
 import { z } from 'zod'
 import { EngineRequestError } from './engine'
 import { onWindowEvent } from './window'
+import { errorText } from '../lib/error-text'
 
 /** The area of a page in the window, in CSS pixels. */
 export interface PageBounds {
@@ -22,7 +23,7 @@ async function command(name: string, args: Record<string, unknown>) {
       .safeParse(thrown)
     throw refused.success
       ? new Error(refused.data.message)
-      : new EngineRequestError('invalidResponse', String(thrown))
+      : new EngineRequestError('invalidResponse', errorText(thrown))
   }
 }
 

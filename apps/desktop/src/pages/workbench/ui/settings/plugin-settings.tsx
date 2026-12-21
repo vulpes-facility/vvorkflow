@@ -18,6 +18,7 @@ import {
 } from '../../model/harnesses'
 import type { Settings } from '../../model/settings'
 import type { Home, Plugin, PluginNotices } from '../../model/plugin-notices'
+import { errorText } from '@/shared/lib'
 
 function pluginCommand({ command, installed }: Plugin) {
   return 'vv plugin ' + (installed ? 'uninstall ' : 'install ') + command
@@ -98,11 +99,7 @@ export function PluginSettings({
             {incompatible && (
               <ErrorMark
                 label={names[incompatible.command] + ' Pager warning'}
-                message={
-                  compatibility.error instanceof Error
-                    ? compatibility.error.message
-                    : String(compatibility.error)
-                }
+                message={errorText(compatibility.error)}
               />
             )}
             <IconButton

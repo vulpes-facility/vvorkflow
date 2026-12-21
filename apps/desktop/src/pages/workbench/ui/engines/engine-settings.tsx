@@ -8,7 +8,7 @@ import {
   Trash2,
 } from 'lucide-react'
 import { useContext, useRef, useState } from 'react'
-import { draftWarning } from '@/shared/lib'
+import { draftWarning, errorText } from '@/shared/lib'
 import { Button, DialogDescription, IconButton } from '@/shared/ui'
 import { CloseGuardContext } from '../../model/close-guard'
 import { AccessSettings } from './access-settings'
@@ -40,10 +40,6 @@ const questions = {
 }
 
 type EngineAction = keyof typeof questions | 'permissions'
-
-function message(error: unknown) {
-  return error instanceof Error ? error.message : String(error)
-}
 
 function mailStatus(mail: AccessState['mail'], address: string) {
   if (!mail) return 'Pager status unavailable'
@@ -137,7 +133,7 @@ export function EngineSettings({
       }
     }
     await work()
-      .catch((error: unknown) => setProblem({ id, message: message(error) }))
+      .catch((error: unknown) => setProblem({ id, message: errorText(error) }))
       .finally(() => setBusy(false))
   }
   // A switch can replace its button. A removal moves the next row to
@@ -265,7 +261,7 @@ export function EngineSettings({
                 role="alert"
                 className="text-xs wrap-anywhere text-destructive"
               >
-                {message(local.error)}
+                {errorText(local.error)}
               </p>
               <Button
                 size="sm"
@@ -311,7 +307,7 @@ export function EngineSettings({
           {list.isLoading && <p role="status">Loading engines…</p>}
           {list.error && (
             <p role="alert" className="wrap-anywhere text-destructive">
-              {message(list.error)}
+              {errorText(list.error)}
             </p>
           )}
           {list.data && (

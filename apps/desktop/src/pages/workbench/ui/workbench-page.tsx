@@ -32,7 +32,7 @@ import {
   type ReactNode,
 } from 'react'
 import type { Menu, TerminalSession } from '@/shared/api'
-import { readPixelToken } from '@/shared/lib'
+import { errorText, readPixelToken } from '@/shared/lib'
 import {
   Button,
   Dialog,
@@ -171,7 +171,7 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
   useLayoutEffect(() => {
     journal.onFailure(setBackupError)
     guard.configure(props.workspace ? journal.flush : undefined, (error) =>
-      setActionError(String(error)),
+      setActionError(errorText(error)),
     )
   }, [journal, guard, props.workspace])
   // The ids of the panels of the editor area.
@@ -439,11 +439,7 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
         ? () => {
             void windowControls
               .newWindow()
-              .catch((error: unknown) =>
-                setActionError(
-                  error instanceof Error ? error.message : String(error),
-                ),
-              )
+              .catch((error: unknown) => setActionError(errorText(error)))
           }
         : undefined,
     ),
@@ -612,11 +608,7 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
               .confirmAll()
               .then((confirmed) => (confirmed ? updates?.install() : undefined))
               .finally(() => setInstalling(false))
-              .catch((thrown: unknown) =>
-                setUpdateProblem(
-                  thrown instanceof Error ? thrown.message : String(thrown),
-                ),
-              )
+              .catch((thrown: unknown) => setUpdateProblem(errorText(thrown)))
           },
         },
       ]
@@ -819,7 +811,7 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
     }
     setRemoving(true)
     await detach()
-      .catch((error: unknown) => setActionError(String(error)))
+      .catch((error: unknown) => setActionError(errorText(error)))
       .finally(() => setRemoving(false))
   }
   const activeView =

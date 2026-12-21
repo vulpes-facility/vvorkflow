@@ -32,6 +32,7 @@ import { ChangesContext } from '../../model/changes'
 import { NameDialog } from '../name-dialog/name-dialog'
 import { ExplorerTree, type RowActions } from './explorer-tree'
 import { TrashDialog } from './trash-dialog'
+import { errorText } from '@/shared/lib'
 
 interface ExplorerViewProps {
   platform: Platform
@@ -197,7 +198,7 @@ export function ExplorerView({
           target.current = place.path
             ? entryNodeId(place.worktree, place.path)
             : worktreeNodeId(place.worktree)
-          setOpenError(error instanceof Error ? error.message : String(error))
+          setOpenError(errorText(error))
         },
       )
     })
@@ -304,9 +305,7 @@ export function ExplorerView({
           }),
         ]),
       )
-      .catch((error: unknown) =>
-        setOpenError(error instanceof Error ? error.message : String(error)),
-      )
+      .catch((error: unknown) => setOpenError(errorText(error)))
       .finally(() => {
         setApproving(false)
         select(undefined)

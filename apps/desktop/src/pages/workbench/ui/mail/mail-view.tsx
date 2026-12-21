@@ -13,7 +13,7 @@ import {
   TooltipContent,
   TooltipTrigger,
 } from '@/shared/ui'
-import { plural } from '@/shared/lib'
+import { errorText, plural } from '@/shared/lib'
 import {
   pagerAgents,
   pagerRooms,
@@ -35,9 +35,6 @@ interface Read {
   index?: MailHistory
   unavailable: string
 }
-
-const messageOf = (error: unknown) =>
-  error instanceof Error ? error.message : String(error)
 
 /**
  * The Pager: the rooms and the agents of the engine now and in its history,
@@ -84,7 +81,7 @@ export function MailView({
               (index) => ({ index, unavailable: '' }),
               (error: unknown) => ({
                 index: undefined,
-                unavailable: messageOf(error),
+                unavailable: errorText(error),
               }),
             ),
           ])
@@ -94,7 +91,7 @@ export function MailView({
             report('')
           }
         } catch (error) {
-          if (!closed) report(messageOf(error))
+          if (!closed) report(errorText(error))
         }
       } while (dirty && !closed)
       reading = false
