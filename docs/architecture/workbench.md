@@ -86,8 +86,9 @@ The position is only the fallback.
 `apps/desktop/tests/keyboard-layouts.test.ts` checks the rule with one layout for each class: Korean (not Latin, with an IME), English (US), English (US, international) with dead keys, German (AltGr text), French AZERTY (moved Latin letters) and Russian (not Latin, with no Latin letters).
 
 A key goes to the window, that is, to its shortcuts, to `F6` and to the keys of the menu bar, only when no control and no IME has it, no modal dialog is open, and the focus is not in a key recorder, a menu or an inert part.\
+An open menu keeps its keys, and on Windows and Linux, `F10` and `Alt` close it (see "Menus").\
 A terminal keeps each key that `terminalKeyTarget` does not give to the workbench.\
-`windowKey` in `apps/desktop/src/pages/workbench/model/command-input.ts` has this rule.
+`keyOwner` in `apps/desktop/src/pages/workbench/model/command-input.ts` has this rule.
 
 ## Command palette
 
@@ -127,7 +128,10 @@ A terminal keeps each key that `terminalKeyTarget` does not give to the workbenc
    The shortcut of an item is its key equivalent, so the menu takes the key, and the app core sends the web UI the id of the command; Save, Close tab, and Find then act on the active tab, as their keys did.\
    The edit items are the items of the system, which act on the element of the focus in the webview.
 5. On Windows and Linux, the menu bar follows the menubar pattern of the WAI-ARIA Authoring Practices: `F10`, or `Alt` pressed and released alone, gives it the focus, the arrow keys move in it, and Escape gives the focus back.\
-   A terminal, an open menu and a modal dialog keep `F10` and `Alt`, by the rule of the window keys in "Keyboard".\
+   In an open menu, `F10` and `Alt` close the menu and give the focus back to the element where the menu opened, as in the menus of Windows and GTK.\
+   They do not give the focus to the menu bar.\
+   On macOS, they do nothing in a menu, and `F6` does nothing in an open menu on each system.\
+   A terminal and a modal dialog keep `F10` and `Alt`, by the rule of the window keys in "Keyboard".\
    The shortcuts stay with the web UI, and the menus show them.\
    The edit items act on the element of the focus: Paste reads the clipboard through the Clipboard API, which the app core allows only for the webview `main`.
 

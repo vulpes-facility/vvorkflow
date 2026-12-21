@@ -39,24 +39,39 @@ export function hasModal() {
 }
 
 /**
- * Whether a key goes to the window: to its shortcuts, to `F6`, and to `F10`
- * and `Alt` of the menu bar (docs/architecture/workbench.md, "Keyboard").
- * A key that a control or the IME has, a key under a modal dialog, and a key
- * in a key recorder, a menu or an inert part stay there. A terminal keeps
- * each key that `terminalKeyTarget` does not give to the workbench.
+ * The owner of a key (docs/architecture/workbench.md, "Keyboard").
+ * - `'window'`: the shortcuts of the window, `F6`, and `F10` and `Alt` of
+ *   the menu bar.
+ * - `'menu'`: the open menu that has the focus. It keeps its keys, and on
+ *   Windows and Linux, `F10` and `Alt` close it (`MenuBar`).
+ * - `undefined`: a control or the IME has the key, a modal dialog is open,
+ *   the focus is in a key recorder or an inert part, or a terminal keeps the
+ *   key: each key that `terminalKeyTarget` does not give to the workbench.
  */
+export function keyOwner(
+  event: KeyboardEvent,
+  platform: Platform,
+  allowRepeat = false,
+): 'window' | 'menu' | undefined {
+  if (!commandKey(event, allowRepeat)) return
+  const target = event.target instanceof Element ? event.target : null
+  if (target?.closest('[role=menu]')) return 'menu'
+  if (hasModal() || target?.closest('[data-record-key], [inert]')) return
+  if (
+    target?.closest('.xterm') &&
+    terminalKeyTarget(event, platform) !== 'workbench'
+  )
+    return
+  return 'window'
+}
+
+/** Whether a key goes to the window, by the rule of `keyOwner`. */
 export function windowKey(
   event: KeyboardEvent,
   platform: Platform,
   allowRepeat = false,
 ) {
-  if (!commandKey(event, allowRepeat) || hasModal()) return false
-  const target = event.target instanceof Element ? event.target : null
-  if (target?.closest('[data-record-key], [role=menu], [inert]')) return false
-  return (
-    !target?.closest('.xterm') ||
-    terminalKeyTarget(event, platform) === 'workbench'
-  )
+  return keyOwner(event, platform, allowRepeat) === 'window'
 }
 
 /**

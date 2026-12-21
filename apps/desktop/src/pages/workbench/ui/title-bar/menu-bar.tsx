@@ -2,6 +2,7 @@ import { useEffect, useRef } from 'react'
 import type { Menu } from '@/shared/api'
 import { formatShortcut, type Platform } from '@/shared/lib'
 import {
+  closeMenus,
   focusOrigin,
   Menubar,
   MenubarContent,
@@ -10,7 +11,7 @@ import {
   MenubarSeparator,
   MenubarTrigger,
 } from '@/shared/ui'
-import { windowKey } from '../../model/command-input'
+import { keyOwner } from '../../model/command-input'
 import { runEditAction } from '../edit-action'
 
 interface MenuBarProps {
@@ -22,8 +23,9 @@ interface MenuBarProps {
 /**
  * The menu bar of the title bar on Windows and Linux. `F10`, or `Alt`
  * pressed and released alone, gives it the focus, and Escape gives the focus
- * back to the element that had it before, where the edit items act. A
- * terminal, a menu and a dialog keep these keys, by the rule of `windowKey`.
+ * back to the element that had it before, where the edit items act. In an
+ * open menu, these keys close the menu, which gives the focus back. A
+ * terminal and a dialog keep them, by the rule of `keyOwner`.
  */
 export function MenuBar({ menus, platform, onCommand }: MenuBarProps) {
   const root = useRef<HTMLDivElement>(null)
@@ -53,23 +55,24 @@ export function MenuBar({ menus, platform, onCommand }: MenuBarProps) {
         ?.focus()
     }
     const plain = (event: KeyboardEvent) =>
-      !event.ctrlKey &&
-      !event.shiftKey &&
-      !event.metaKey &&
-      windowKey(event, platform)
+      !event.ctrlKey && !event.shiftKey && !event.metaKey
+    // The window gives the focus to the menu bar. An open menu closes, as
+    // in the menus of Windows and GTK, and gives the focus back.
+    const act = (event: KeyboardEvent) => {
+      const owner = keyOwner(event, platform)
+      if (!owner) return
+      event.preventDefault()
+      if (owner === 'window') enter()
+      else closeMenus()
+    }
     let altAlone = false
     const down = (event: KeyboardEvent) => {
-      altAlone = event.key === 'Alt' && plain(event)
-      if (event.key === 'F10' && !event.altKey && plain(event)) {
-        event.preventDefault()
-        enter()
-      }
+      altAlone =
+        event.key === 'Alt' && plain(event) && !!keyOwner(event, platform)
+      if (event.key === 'F10' && !event.altKey && plain(event)) act(event)
     }
     const up = (event: KeyboardEvent) => {
-      if (event.key === 'Alt' && altAlone && plain(event)) {
-        event.preventDefault()
-        enter()
-      }
+      if (event.key === 'Alt' && altAlone && plain(event)) act(event)
       altAlone = false
     }
     window.addEventListener('keydown', down)
