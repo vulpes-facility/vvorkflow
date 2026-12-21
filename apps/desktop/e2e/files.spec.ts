@@ -567,6 +567,23 @@ test('an image and a video of the Explorer open in the media viewer', async ({
   await expect(page.locator('video[src="/media/clip.webm"]')).toBeVisible()
 })
 
+test('a preview that shows again takes the focus, as a new preview does', async ({
+  page,
+}) => {
+  const editor = await openScratch(page)
+  const preview = page.getByRole('region', { name: 'Markdown preview' })
+  const showPreview = async () => {
+    await tab(page).focus()
+    await page.keyboard.press('Shift+F10')
+    await page.getByRole('menuitem', { name: 'Preview to the side' }).click()
+  }
+  await showPreview()
+  await expect(preview).toBeFocused()
+  await editor.click()
+  await showPreview()
+  await expect(preview).toBeFocused()
+})
+
 test('the menu of a Markdown tab opens its preview, which shows each save', async ({
   page,
 }) => {
