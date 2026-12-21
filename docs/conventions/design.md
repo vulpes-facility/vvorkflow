@@ -363,6 +363,7 @@ An agent runs its real TUI in it (value 3).
      If the program requests mouse events, give it the mouse unless the user holds Shift.\
      Only registered Ctrl+Shift letter shortcuts run workbench commands. Send other Ctrl+Shift letters to the program.\
      An IME keeps its keys during composition. A character from AltGr stays a character.\
+     A terminal of a session on Windows sends the keys as Windows Terminal 1.25: win32 input records, and the Kitty keys after a program pushes flags ([Keys on Windows](../architecture/terminals.md#keys-on-windows)).\
      Use the same rules for all programs and clipboard formats. Remote programs have no access to the local clipboard through this feature.
    - On Linux, follow GNOME Terminal. Selecting text sets PRIMARY and leaves CLIPBOARD unchanged.\
      Ctrl+Shift+C and Ctrl+Insert copy to CLIPBOARD. Ctrl+Shift+V and Ctrl+Shift+Insert paste CLIPBOARD.\

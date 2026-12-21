@@ -69,7 +69,9 @@ The W3C UI Events specification gives the attributes of the rule.\
 `key` is the character of the key in the current layout, and the specification uses it for shortcuts.\
 With Control held, `key` is the character without Control, with Shift and AltGr.\
 `code` is the physical position of the key, with the name of the key at that position on a US layout.\
-`getModifierState('AltGraph')` tells AltGr, and `isComposing` is true for the keys of an IME composition.
+`getModifierState('AltGraph')` tells AltGr, and `isComposing` is true for the keys of an IME composition.\
+`keyCode` is a legacy attribute: on Windows, Chromium gives in it the virtual-key code of the current layout.\
+Only the win32 input records of a terminal use it ([Keys on Windows](terminals.md#keys-on-windows)).
 
 A shortcut follows the character that the current layout prints, as the native menus of macOS, Windows and GTK and CodeMirror do.\
 The position is only the fallback.
