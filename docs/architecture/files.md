@@ -170,7 +170,8 @@ M5 adds three error codes: `conflict`, the state is not the state that the clien
 
 Status: `file.read`, `file.write`, and `git.show` are done (M5), in `crates/vvorkflow-engine/src/files.rs`, with the three error codes and the messages of 32 MiB.\
 The web UI opens a text file of the Explorer in a tab, saves it with `mod+S` from the version that its edits started from, asks after a `conflict`, asks before a tab with unsaved edits closes, and reads an open file again when the window gets the focus and when its tab shows (Text, rules 6 to 8, and Changes, rule 8).\
-Open changes in the menu of a file tab opens its diff with the text of `HEAD` (Text, rule 10), and Open preview opens the preview of a Markdown file, with its local images.\
+Open changes in the menu of a tab of a text file opens its diff with the text of `HEAD` (Text, rule 10); a media file and a document have no Open changes, because they do not open in the text editor.\
+Open preview opens the preview of a Markdown file, with its local images.\
 `file.readRange` and the scheme `vvfile` are done (Ranges, rules 1 to 6): an image, a video, or a sound of the Explorer opens in the media viewer.\
 `directory.create`, `entry.copy`, `entry.rename`, and `entry.delete` are done (Entries), in `crates/vvorkflow-engine/src/entries.rs`: the menu of a row of the Explorer makes a file or a folder, renames an entry, and moves it to the trash, after a question.\
 The watch is done (Changes): the engine watches in `crates/vvorkflow-engine/src/watch.rs`, the connection sends `worktree.changed`, and the web UI watches each worktree before its first read, in `apps/desktop/src/shared/api/worktrees.ts`, and reads again after each change, in `apps/desktop/src/pages/workbench/model/changes.ts`.\

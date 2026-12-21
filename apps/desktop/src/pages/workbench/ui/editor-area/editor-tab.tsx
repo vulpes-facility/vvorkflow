@@ -40,7 +40,7 @@ import { CloseGuardContext } from '../../model/close-guard'
 import { childPath, displayPath } from '../../model/display-path'
 import { firstNotice, PanelNoticesContext } from '../../model/notices'
 import type { EditorSnapshot, ViewerSnapshot } from '../../model/workspace-tabs'
-import { isDocument } from '../../model/documents'
+import { isTextFile } from '../../model/documents'
 import { isMarkdown, TabActions } from '../../model/tab-actions'
 import type { Reveal } from '../editor/reveal'
 import { focusContentOnPress } from './focus-tab'
@@ -450,10 +450,10 @@ function TabMenuItems({
         </ContextMenuItem>
       )}
       {openChanges &&
-        !isDocument(path ?? '') &&
         params.kind === 'file' &&
         worktree !== undefined &&
-        path && (
+        path &&
+        isTextFile(path) && (
           <>
             <ContextMenuSeparator />
             <ContextMenuItem onClick={() => openChanges(worktree, path)}>

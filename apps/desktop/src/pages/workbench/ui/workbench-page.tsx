@@ -109,8 +109,7 @@ import {
   type CloseRequest,
 } from '../model/close-guard'
 import { languageChoices, languageOf } from '../model/languages'
-import { isDocument } from '../model/documents'
-import { mediaKind } from '../model/media'
+import { isTextFile } from '../model/documents'
 import { localKey, hasModal } from '../model/command-input'
 import { LiveDocuments, isMarkdown, TabActions } from '../model/tab-actions'
 import {
@@ -383,8 +382,7 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
   const associations = settings.data?.associations
   const code =
     file &&
-    (file.kind === 'diff' ||
-      (file.kind === 'file' && !mediaKind(file.path) && !isDocument(file.path)))
+    (file.kind === 'diff' || (file.kind === 'file' && isTextFile(file.path)))
       ? file
       : undefined
   const chooseMode = code ? () => setPalette('language') : undefined
