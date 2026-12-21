@@ -263,6 +263,20 @@ fn the_state_of_a_workspace_comes_back_with_it_and_only_with_it() {
     assert_eq!(names, ["api", "web"]);
 }
 
+/// A temporary file that a stopped engine with the same process id left in
+/// the state folder never stops a write: each write takes a new name.
+#[test]
+fn a_temporary_file_that_a_stopped_engine_left_never_stops_a_write() {
+    let place = place();
+    let state = place.root.join(".vvorkflow/state");
+    std::fs::create_dir_all(&state).unwrap();
+    let left = state.join(format!(".recent.json.{}", std::process::id()));
+    std::fs::write(&left, "{").unwrap();
+    let api = open(&place, &place.root.join("api"));
+    let recent = place.engine.list_recent_workspaces(ListRecentWorkspaces {});
+    assert_eq!(recent[0].key, api.key);
+}
+
 #[test]
 fn a_state_of_more_than_16_mib_is_refused() {
     let place = place();
