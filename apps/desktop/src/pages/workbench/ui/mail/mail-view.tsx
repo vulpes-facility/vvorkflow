@@ -108,6 +108,10 @@ export function MailView({
   const agents = read ? pagerAgents(read.snapshot, read.index) : []
   const room = rooms.find((item) => item.id === roomId)
   const agent = agents.find((item) => item.id === agentId)
+  // A room or an agent that is gone ends its selection, so that a later one
+  // with the same id starts unselected.
+  if (read && roomId !== undefined && !room) chooseRoom(undefined)
+  if (read && agentId !== undefined && !agent) chooseAgent(undefined)
   // A room reads its room log, which also has the agents of other
   // engines; an agent alone reads its ledger.
   const target: MailHistoryTarget | undefined = room

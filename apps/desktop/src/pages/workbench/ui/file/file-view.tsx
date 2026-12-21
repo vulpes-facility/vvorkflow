@@ -187,7 +187,7 @@ export function FileView({
       <ConflictDialog
         open={file.conflict !== undefined}
         name={name}
-        onOverwrite={() => void file.overwrite()}
+        onOverwrite={file.overwrite}
         onUseDisk={takeDisk}
         onCancel={file.cancelConflict}
       />

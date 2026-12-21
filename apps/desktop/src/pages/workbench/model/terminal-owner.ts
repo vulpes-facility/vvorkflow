@@ -89,3 +89,18 @@ export function terminalWorktree(
   const worktrees = opened[0]?.worktrees ?? []
   return (worktrees.find((worktree) => worktree.current) ?? worktrees[0])?.path
 }
+
+/**
+ * Ends each terminal of `ids`, also after one that fails, as the close of
+ * terminal tabs does, and then throws the first failure.
+ */
+export async function endTerminals(
+  ids: readonly string[],
+  end: (id: string) => unknown,
+) {
+  const results = await Promise.allSettled(ids.map(async (id) => end(id)))
+  const failed = results.find(
+    (result): result is PromiseRejectedResult => result.status === 'rejected',
+  )
+  if (failed) throw failed.reason
+}

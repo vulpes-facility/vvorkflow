@@ -182,6 +182,7 @@ Search keeps the query and options and reads new results only from the worktrees
 The expanded folders and the query are a change only when they differ from the kept ones, so a view that shows the state that it restored starts no backup.
 
 Removing a project asks about its edited files and lets the user end its terminals or keep them running.\
+End terminals ends each terminal of the project, also after one that fails, and then shows the first error.\
 The Welcome tab lists the terminals that the user kept.\
 A failed terminal close shows the error and leaves the tab available.
 

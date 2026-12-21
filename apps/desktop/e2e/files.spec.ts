@@ -16,6 +16,8 @@ declare global {
     }
     /** The links that the previews opened outside the app. */
     openedLinks?: string[]
+    /** Lets a held write of the sample files go on. */
+    finishWrite?: () => void
   }
 }
 
@@ -237,6 +239,44 @@ async function openScratchAgain(page: Page) {
   await editor.press('Control+Home')
 }
 
+test('the question before a close lists two unsaved files of the same name', async ({
+  page,
+}) => {
+  const errors: string[] = []
+  page.on('console', (message) => {
+    if (message.type() === 'error') errors.push(message.text())
+  })
+  await page.goto(story)
+  // The main worktree has a README.md too.
+  await page
+    .getByRole('treeitem', { name: 'main ~/code/vvorkflow', exact: true })
+    .focus()
+  await page.keyboard.press('ArrowRight')
+  const rows = page.getByRole('treeitem', { name: /^README\.md/ })
+  await expect(rows).toHaveCount(2)
+  const focused = page.locator('.cm-content:focus')
+  for (const index of [0, 1]) {
+    await rows.nth(index).focus()
+    await page.keyboard.press('Enter')
+    await expect(focused).toHaveCount(1)
+    await page.keyboard.type('Edit. ')
+    await expect(focused).toContainText('Edit. ')
+  }
+  await expect(
+    page.getByRole('tab', { name: 'README.md', exact: true }),
+  ).toHaveCount(2)
+  await page.getByRole('tab', { name: 'Welcome' }).click({ button: 'right' })
+  await page.getByRole('menuitem', { name: 'Close others' }).click()
+  const dialog = page.getByRole('dialog', {
+    name: 'Save the changes to 2 files?',
+  })
+  await expect(dialog.getByRole('listitem')).toHaveText([
+    'README.md',
+    'README.md',
+  ])
+  expect(errors.filter((text) => text.includes('same key'))).toEqual([])
+})
+
 test('a save over a file that another program changed asks first', async ({
   page,
 }) => {
@@ -267,6 +307,42 @@ test('a save over a file that another program changed asks first', async ({
   await dialog.getByRole('button', { name: 'Use disk version' }).click()
   await expect(editor).toHaveText('Theirs.')
   await expect(tab(page)).toHaveAccessibleDescription('')
+})
+
+test('the question of a conflict stays, with its buttons disabled, until the overwrite ends', async ({
+  page,
+}) => {
+  const editor = await openScratch(page)
+  await editor.press('Control+Home')
+  await page.keyboard.type('Mine. ')
+  await page.evaluate(() =>
+    window.sampleFiles!.change('scratch.md', 'Other.\n'),
+  )
+  await page.keyboard.press('Meta+S')
+  const dialog = page.getByRole('dialog', {
+    name: 'scratch.md changed on the disk',
+  })
+  await expect(dialog).toBeVisible()
+  // The write of the overwrite waits until the test lets it go.
+  await page.evaluate(() => {
+    const files = window.sampleFiles!
+    const write = files.write
+    files.write = (...args) =>
+      new Promise((resolve, reject) => {
+        window.finishWrite = () => void write(...args).then(resolve, reject)
+      })
+  })
+  await dialog.getByRole('button', { name: 'Overwrite' }).click()
+  for (const name of ['Cancel', 'Use disk version', 'Overwrite'])
+    await expect(dialog.getByRole('button', { name })).toBeDisabled()
+  await page.keyboard.press('Escape')
+  await expect(dialog).toBeVisible()
+
+  await page.evaluate(() => window.finishWrite!())
+  await expect(dialog).toBeHidden()
+  await expect(editor).toBeFocused()
+  await expect(tab(page)).toHaveAccessibleDescription('')
+  expect(await disk(page)).toMatch(/^Mine\. # Job queue/)
 })
 
 for (const restored of [false, true]) {
@@ -420,6 +496,24 @@ test('the menu of a file tab opens its diff with the text of HEAD', async ({
   )
 })
 
+test('the menu of a media tab has no Open changes, which only a text file has', async ({
+  page,
+}) => {
+  await page.goto(story)
+  await page.getByRole('treeitem', { name: /^photo\.jpg/ }).focus()
+  await page.keyboard.press('Enter')
+  await expect(page.getByRole('img', { name: 'photo.jpg' })).toBeVisible()
+  await page.getByRole('tab', { name: 'photo.jpg', exact: true }).focus()
+  await page.keyboard.press('Shift+F10')
+  const menu = page.getByRole('menu')
+  await expect(
+    menu.getByRole('menuitem', { name: 'Close', exact: true }),
+  ).toBeVisible()
+  await expect(
+    menu.getByRole('menuitem', { name: 'Open changes' }),
+  ).toHaveCount(0)
+})
+
 test('Find of the window searches the editable side of a wide diff', async ({
   page,
 }) => {
@@ -471,6 +565,20 @@ test('a link with a scheme in the preview opens outside the app', async ({
   ])
 })
 
+test('a file that the Explorer opens in the drawer of a narrow window closes the drawer', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 320, height: 480 })
+  await page.goto(story)
+  const explorer = page.getByRole('tab', { name: 'Explorer' })
+  await expect(explorer).toHaveAttribute('aria-expanded', 'false')
+  await explorer.click()
+  await page.getByRole('treeitem', { name: /^scratch\.md/ }).focus()
+  await page.keyboard.press('Enter')
+  await expect(page.getByRole('tabpanel', { name: 'Explorer' })).toBeHidden()
+  await expect(page.getByRole('textbox', { name: 'scratch.md' })).toBeFocused()
+})
+
 test('an image and a video of the Explorer open in the media viewer', async ({
   page,
 }) => {
@@ -483,6 +591,23 @@ test('an image and a video of the Explorer open in the media viewer', async ({
   await page.getByRole('treeitem', { name: /^clip\.webm/ }).focus()
   await page.keyboard.press('Enter')
   await expect(page.locator('video[src="/media/clip.webm"]')).toBeVisible()
+})
+
+test('a preview that shows again takes the focus, as a new preview does', async ({
+  page,
+}) => {
+  const editor = await openScratch(page)
+  const preview = page.getByRole('region', { name: 'Markdown preview' })
+  const showPreview = async () => {
+    await tab(page).focus()
+    await page.keyboard.press('Shift+F10')
+    await page.getByRole('menuitem', { name: 'Preview to the side' }).click()
+  }
+  await showPreview()
+  await expect(preview).toBeFocused()
+  await editor.click()
+  await showPreview()
+  await expect(preview).toBeFocused()
 })
 
 test('the menu of a Markdown tab opens its preview, which shows each save', async ({

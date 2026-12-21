@@ -372,3 +372,20 @@ for (const { name, platform, click, keys, opened, close } of [
     await expect(trigger).toBeFocused()
   })
 }
+
+test('a room that ends ends its selection, so that a new room of its name starts unselected', async ({
+  page,
+}) => {
+  const toggle = () =>
+    page.evaluate(() => window.dispatchEvent(new Event('sample-room')))
+  const standup = room(page, 'standup 1 member')
+  await toggle()
+  await standup.click()
+  await expect(standup).toHaveAttribute('aria-pressed', 'true')
+  await expect(agents(page)).toHaveCount(1)
+  await toggle()
+  await expect(standup).toHaveCount(0)
+  await toggle()
+  await expect(standup).toHaveAttribute('aria-pressed', 'false')
+  await expect(agents(page)).toHaveCount(4)
+})
