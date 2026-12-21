@@ -98,7 +98,11 @@ class Player {
   }
 }
 
-/** A terminal with the options of the terminal view of the web UI. */
+/**
+ * A terminal with the options of the terminal view of the web UI, and with
+ * the keyboard modes of a session on Windows: the win32 input mode and the
+ * Kitty keyboard protocol. A terminal without them ignores their sequences.
+ */
 function newTerminal(cols: number, rows: number): Terminal {
   const terminal = new Terminal({
     cols,
@@ -106,6 +110,7 @@ function newTerminal(cols: number, rows: number): Terminal {
     scrollback: 5000,
     cursorBlink: false,
     allowProposedApi: true,
+    vtExtensions: { win32InputMode: true, kittyKeyboard: true },
   })
   terminal.loadAddon(new Unicode11Addon())
   terminal.unicode.activeVersion = '11'
@@ -132,6 +137,14 @@ interface Core {
       cursorStyle?: string
       cursorBlink?: boolean
       colorSchemeUpdates: boolean
+      win32InputMode: boolean
+    }
+    kittyKeyboard: {
+      flags: number
+      mainFlags: number
+      altFlags: number
+      mainStack: number[]
+      altStack: number[]
     }
   }
   mouseStateService: { activeEncoding: string }
@@ -212,6 +225,10 @@ function state(terminal: Terminal): unknown {
     // The program hears of a change of the color scheme (DECSET 2031).
     colorSchemeUpdates:
       internals.coreService.decPrivateModes.colorSchemeUpdates,
+    // The keyboard modes: the win32 input mode (DECSET 9001), and the Kitty
+    // keyboard flags of the program, with the stack of each screen.
+    win32InputMode: internals.coreService.decPrivateModes.win32InputMode,
+    kitty: structuredClone(internals.coreService.kittyKeyboard),
     hidden: internals.coreService.isCursorHidden,
     shape: internals.coreService.decPrivateModes.cursorStyle,
     shapeBlink: internals.coreService.decPrivateModes.cursorBlink,

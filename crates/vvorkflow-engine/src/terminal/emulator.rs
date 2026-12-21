@@ -2,7 +2,10 @@
 //! of xterm.js 6.0.0 does it (MIT License, Copyright (c) 2014-2018 The
 //! xterm.js authors), with the options of the terminal of the web UI: the
 //! terminal name `xterm`, the scrollback of 5,000 lines, no window options, and
-//! the character widths of Unicode 11.
+//! the character widths of Unicode 11. It also keeps the keyboard modes of
+//! xterm.js 6.1 as its options `vtExtensions.win32InputMode` and
+//! `vtExtensions.kittyKeyboard` keep them; a terminal without these options
+//! ignores their sequences.
 
 use super::buffer::{
     Attr, BG_DIM, BG_ITALIC, BG_OVERLINE, BG_PROTECTED, Buffer, CM_MASK, CM_P16, CM_P256, CM_RGB,
@@ -21,6 +24,10 @@ pub(super) const SCROLLBACK: usize = 5000;
 /// (`docs/architecture/terminals.md`, "Screen state"). The terminal of the web
 /// UI has the same limit (`apps/desktop/src/shared/ui/terminal-repeat.ts`).
 const REPEAT_LINES: usize = 1;
+
+/// The most entries of each stack of the Kitty keyboard flags: a push to a
+/// full stack removes its oldest entry, as in xterm.js.
+const KITTY_STACK: usize = 16;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(super) enum MouseProtocol {
@@ -55,6 +62,9 @@ pub(super) struct Modes {
     /// The terminal tells the program each change of the color scheme
     /// (DECSET 2031).
     pub color_scheme_updates: bool,
+    /// The terminal sends each key as a win32 input record (DECSET 9001),
+    /// which ConPTY sets.
+    pub win32_input: bool,
     /// The shape of the cursor (DECSCUSR): 1 block, 3 underline, 5 bar.
     pub cursor_shape: Option<u8>,
     pub cursor_shape_blink: Option<bool>,
@@ -73,6 +83,7 @@ impl Default for Modes {
             reverse_wraparound: false,
             send_focus: false,
             color_scheme_updates: false,
+            win32_input: false,
             bracketed_paste: false,
             synchronized: false,
             cursor_shape: None,
@@ -80,6 +91,37 @@ impl Default for Modes {
             mouse_protocol: MouseProtocol::None,
             mouse_encoding: MouseEncoding::Default,
         }
+    }
+}
+
+/// The Kitty keyboard flags of the program, as xterm.js keeps them: the flags
+/// in use, the flags that each screen saves while the other screen is in use,
+/// and a stack for each screen.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(super) struct Kitty {
+    pub flags: i32,
+    /// The flags of the normal screen, which the switch to the alternate
+    /// screen saves.
+    pub main_flags: i32,
+    /// The flags of the alternate screen, which the switch to the normal
+    /// screen saves.
+    pub alt_flags: i32,
+    pub main_stack: Vec<i32>,
+    pub alt_stack: Vec<i32>,
+}
+
+impl Kitty {
+    /// A switch to the alternate screen. xterm.js swaps the flags at each
+    /// switch, also when the screen is in use already.
+    fn enter_alt(&mut self) {
+        self.main_flags = self.flags;
+        self.flags = self.alt_flags;
+    }
+
+    /// A switch to the normal screen, also when it is in use already.
+    fn leave_alt(&mut self) {
+        self.alt_flags = self.flags;
+        self.flags = self.main_flags;
     }
 }
 
@@ -93,6 +135,7 @@ pub(super) struct Emulator {
     pub alt_active: bool,
     pub cur: Attr,
     pub modes: Modes,
+    pub kitty: Kitty,
     /// These three are options of xterm.js, which a full reset keeps.
     pub convert_eol: bool,
     pub cursor_blink: bool,
@@ -187,6 +230,7 @@ impl Emulator {
             alt_active: false,
             cur: Attr::default(),
             modes: Modes::default(),
+            kitty: Kitty::default(),
             convert_eol: false,
             cursor_blink: false,
             cursor_hidden: false,
@@ -809,20 +853,77 @@ impl Emulator {
                 1048 => self.restore_cursor(),
                 1049 if on => {
                     self.save_cursor();
+                    self.kitty.enter_alt();
                     self.activate_alt_buffer();
                 }
-                47 | 1047 if on => self.activate_alt_buffer(),
+                47 | 1047 if on => {
+                    self.kitty.enter_alt();
+                    self.activate_alt_buffer();
+                }
                 1049 => {
+                    self.kitty.leave_alt();
                     self.activate_normal_buffer();
                     self.restore_cursor();
                 }
-                47 | 1047 => self.activate_normal_buffer(),
+                47 | 1047 => {
+                    self.kitty.leave_alt();
+                    self.activate_normal_buffer();
+                }
                 2004 => self.modes.bracketed_paste = on,
                 2026 => self.modes.synchronized = on,
                 2031 => self.modes.color_scheme_updates = on,
+                9001 => self.modes.win32_input = on,
                 _ => {}
             }
         }
+    }
+
+    // The Kitty keyboard flags.
+
+    fn kitty_stack(&mut self) -> &mut Vec<i32> {
+        if self.alt_active {
+            &mut self.kitty.alt_stack
+        } else {
+            &mut self.kitty.main_stack
+        }
+    }
+
+    /// `CSI = flags ; mode u`: mode 1 (or none) sets the flags, mode 2 adds
+    /// them, and mode 3 removes them.
+    fn kitty_set(&mut self, params: &Params) {
+        let flags = params.get(0);
+        let mode = match params.len() {
+            0 | 1 => 1,
+            _ => params.get(1),
+        };
+        match mode {
+            0 | 1 => self.kitty.flags = flags,
+            2 => self.kitty.flags |= flags,
+            3 => self.kitty.flags &= !flags,
+            _ => {}
+        }
+    }
+
+    /// `CSI > flags u`: puts the flags in use on the stack of the screen, and
+    /// uses the new flags.
+    fn kitty_push(&mut self, params: &Params) {
+        let flags = std::mem::replace(&mut self.kitty.flags, params.get(0));
+        let stack = self.kitty_stack();
+        if stack.len() >= KITTY_STACK {
+            stack.remove(0);
+        }
+        stack.push(flags);
+    }
+
+    /// `CSI < count u`: takes `count` entries (at least 1) from the stack of
+    /// the screen, and uses the last one; an empty stack gives no flags.
+    fn kitty_pop(&mut self, params: &Params) {
+        let count = usize::try_from(params.get(0)).unwrap_or(0).max(1);
+        let stack = self.kitty_stack();
+        let keep = stack.len().saturating_sub(count);
+        let flags = if keep == 0 { 0 } else { stack[keep] };
+        stack.truncate(keep);
+        self.kitty.flags = flags;
     }
 
     pub(super) fn activate_alt_buffer(&mut self) {
@@ -1045,6 +1146,7 @@ impl Emulator {
             mouse_encoding: self.modes.mouse_encoding,
             ..Modes::default()
         };
+        self.kitty = Kitty::default();
         self.reset_charsets();
         let buffer = self.buffer_mut();
         buffer.saved_x = 0;
@@ -1315,6 +1417,9 @@ impl Perform for Emulator {
             (b"", b'r') => self.set_scroll_region(params),
             (b"", b's') => self.save_cursor(),
             (b"", b'u') => self.restore_cursor(),
+            (b"=", b'u') => self.kitty_set(params),
+            (b">", b'u') => self.kitty_push(params),
+            (b"<", b'u') => self.kitty_pop(params),
             (b"'", b'}') => {
                 let n = Self::count(params, 0);
                 let x = self.buffer().x;
