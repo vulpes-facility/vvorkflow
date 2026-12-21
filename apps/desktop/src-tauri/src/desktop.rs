@@ -768,8 +768,17 @@ pub fn run() {
                         .build(),
                 )?;
             }
-            workbenches::open(app.handle(), true, None)
-                .map_err(|e| std::io::Error::other(e.message))?;
+            let (handle, settings) = (app.handle().clone(), config.join("settings.json"));
+            let reader = handle.clone();
+            workbenches::first(
+                move || workbenches::picked(&reader.state::<Engines>(), &settings),
+                move |picked| {
+                    if let Err(error) = workbenches::open_first(&handle, picked) {
+                        eprintln!("The app cannot open its window: {}", error.message);
+                        handle.exit(1);
+                    }
+                },
+            )?;
             Ok(())
         })
         .run(tauri::generate_context!())
