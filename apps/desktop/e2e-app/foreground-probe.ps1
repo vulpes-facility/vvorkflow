@@ -10,10 +10,11 @@
 #    file -Done when it stops.
 #
 # For each, it prints as JSON the presses of an Alt key that another
-# process sent, and the program in the foreground when the start stopped.
-# It takes the foreground and presses a key, so it does nothing when the
-# user gave input in the last 5 minutes.
-param([string]$Exe, [string]$Folder, [string]$Ready, [string]$Done, [int]$App)
+# process sent, the program in the foreground when the start stopped, and
+# whether the taskbar button of the app flashed. It takes the foreground and
+# presses a key, so it does nothing when the user gave input in the last 5
+# minutes. With -Check, it only prints the seconds since the last input.
+param([string]$Exe, [string]$Folder, [string]$Ready, [string]$Done, [int]$App, [switch]$Check)
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.Windows.Forms
 Add-Type -TypeDefinition @'
@@ -62,10 +63,44 @@ public static class ForegroundProbe {
     hook = SetWindowsHookEx(13, keep, GetModuleHandle(null), 0);
   }
   public static void Unwatch() { UnhookWindowsHookEx(hook); }
+
+  /// The flashes of a taskbar button of the app, which the shell reports to
+  /// a window that registers as a shell hook window.
+  public static int Flashes;
+  delegate IntPtr WndProc(IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam);
+  [DllImport("user32.dll", EntryPoint = "SetWindowLongPtrW")] static extern IntPtr SetWindowProc(IntPtr hWnd, int index, WndProc proc);
+  [DllImport("user32.dll")] static extern IntPtr CallWindowProc(IntPtr previous, IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam);
+  [DllImport("user32.dll")] static extern bool RegisterShellHookWindow(IntPtr hWnd);
+  [DllImport("user32.dll")] static extern bool DeregisterShellHookWindow(IntPtr hWnd);
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern uint RegisterWindowMessage(string name);
+  static WndProc keepProc;
+  static IntPtr previousProc;
+  public static void WatchFlashes(IntPtr window, uint app) {
+    var shell = RegisterWindowMessage("SHELLHOOK");
+    keepProc = (hWnd, msg, wParam, lParam) => {
+      // HSHELL_FLASH: the taskbar button of the window lParam flashes.
+      if (msg == shell && (long)wParam == 0x8006) {
+        uint pid;
+        GetWindowThreadProcessId(lParam, out pid);
+        if (pid == app) Flashes++;
+      }
+      return CallWindowProc(previousProc, hWnd, msg, wParam, lParam);
+    };
+    // GWLP_WNDPROC
+    previousProc = SetWindowProc(window, -4, keepProc);
+    RegisterShellHookWindow(window);
+  }
+  public static void UnwatchFlashes(IntPtr window) { DeregisterShellHookWindow(window); }
+
+  [DllImport("user32.dll")] static extern bool SystemParametersInfo(uint action, uint param, ref uint value, uint flags);
+  /// The time after the last input in which the system keeps the foreground
+  /// for the program that got it (SPI_GETFOREGROUNDLOCKTIMEOUT).
+  public static uint LockTimeout() { uint value = 0; SystemParametersInfo(0x2000, 0, ref value, 0); return value; }
 }
 '@
 
 $idle = [ForegroundProbe]::IdleSeconds()
+if ($Check) { @{ idle = $idle } | ConvertTo-Json -Compress; exit 0 }
 if ($idle -lt 300) { @{ skipped = "the user gave input $idle s ago" } | ConvertTo-Json -Compress; exit 0 }
 $before = [ForegroundProbe]::GetForegroundWindow()
 $form = [System.Windows.Forms.Form]::new()
@@ -73,14 +108,20 @@ $form.Text = 'Foreground probe'
 $form.Width = 360; $form.Height = 100; $form.StartPosition = 'CenterScreen'; $form.TopMost = $true
 $box = [System.Windows.Forms.TextBox]::new(); $box.Dock = 'Fill'
 $form.Controls.Add($box)
-$result = [ordered]@{}
+$result = [ordered]@{ lockTimeout = [ForegroundProbe]::LockTimeout() }
+function Foreground {
+  if ([ForegroundProbe]::GetForegroundWindow() -eq $form.Handle) { 'probe' }
+  elseif ([ForegroundProbe]::ForegroundProcess() -eq $App) { 'app' }
+  else { 'other' }
+}
 function Note-Foreground([string]$name) {
-  $foreground = [ForegroundProbe]::GetForegroundWindow()
   $result[$name] = [ordered]@{
     syntheticAlt = [ForegroundProbe]::SyntheticAlt
-    foreground = if ($foreground -eq $form.Handle) { 'probe' } elseif ([ForegroundProbe]::ForegroundProcess() -eq $App) { 'app' } else { 'other' }
+    foreground = Foreground
+    flashed = [ForegroundProbe]::Flashes -gt 0
   }
   [ForegroundProbe]::SyntheticAlt = 0
+  [ForegroundProbe]::Flashes = 0
 }
 function Take-Foreground {
   [void][ForegroundProbe]::SetForegroundWindow($form.Handle)
@@ -99,6 +140,7 @@ function Type-Key {
   return $false
 }
 function Stop-Probe {
+  [ForegroundProbe]::UnwatchFlashes($form.Handle)
   $timer.Stop(); $form.Close()
 }
 # Each step runs on a tick of the timer once its condition holds.
@@ -136,11 +178,23 @@ $timer.add_Tick({
     }
     'second' { Note-Foreground 'again'; Set-Content -Path $Ready -Value 'ready'; $script:step = 'second stops' }
     'second stops' {
-      if (Test-Path $Done) { Note-Foreground 'fromOther'; Stop-Probe }
+      if (Test-Path $Done) { $script:waited = 0; $script:step = 'flash' }
+    }
+    # When the probe keeps the foreground, the flash of the app can come a
+    # moment after the start stops.
+    'flash' {
+      if ((Foreground) -ne 'probe' -or [ForegroundProbe]::Flashes -gt 0 -or ++$script:waited -ge 50) {
+        Note-Foreground 'fromOther'
+        Stop-Probe
+      }
     }
   }
 })
-$form.add_Shown({ [ForegroundProbe]::Watch(); $timer.Start() })
+$form.add_Shown({
+  [ForegroundProbe]::Watch()
+  [ForegroundProbe]::WatchFlashes($form.Handle, $App)
+  $timer.Start()
+})
 [System.Windows.Forms.Application]::Run($form)
 [ForegroundProbe]::Unwatch()
 [void][ForegroundProbe]::SetForegroundWindow($before)
