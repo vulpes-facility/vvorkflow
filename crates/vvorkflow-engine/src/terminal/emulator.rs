@@ -98,6 +98,8 @@ pub(super) struct Emulator {
     pub glevel: usize,
     pub charset: Option<char>,
     pub title: Option<String>,
+    /// The count of the titles that the program set.
+    pub titles: u64,
     /// The width and the join of the last printed character.
     pub join: u32,
     /// The answers to the queries of the program.
@@ -188,6 +190,7 @@ impl Emulator {
             glevel: 0,
             charset: None,
             title: None,
+            titles: 0,
             join: 0,
             replies: Vec::new(),
             queries: Vec::new(),
@@ -1054,6 +1057,7 @@ impl Emulator {
             cursor_blink: self.cursor_blink,
             cursor_hidden: self.cursor_hidden,
             title: self.title.take(),
+            titles: self.titles,
             replies: std::mem::take(&mut self.replies),
             queries: std::mem::take(&mut self.queries),
             ..fresh
@@ -1364,7 +1368,10 @@ impl Perform for Emulator {
             && osc.payload.split(';').any(|part| part == "?");
         if success && osc.complete() {
             match osc.id {
-                Some(0 | 2) => self.title = Some(osc.payload.clone()),
+                Some(0 | 2) => {
+                    self.title = Some(osc.payload.clone());
+                    self.titles += 1;
+                }
                 Some(8) => self.set_hyperlink(&osc.payload),
                 _ => {}
             }

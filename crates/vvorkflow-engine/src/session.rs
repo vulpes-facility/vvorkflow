@@ -171,6 +171,8 @@ impl Queue {
 struct State {
     terminal: Terminal,
     clients: Vec<Queue>,
+    /// The count of the titles that the hidden terminals got.
+    titles: u64,
     #[cfg(windows)]
     shell_output: bool,
     ended: bool,
@@ -227,15 +229,17 @@ impl State {
     }
 
     /// Reads one part of the output of the program: the state keeps it, and
-    /// each attached client gets it, unless it waits for a screen or is
-    /// behind. A client whose queue is full falls behind. The part continues
+    /// each attached client gets it, unless it waits for a screen, is behind,
+    /// or hid its terminal. A hidden terminal gets each title that the part
+    /// sets. A client whose queue is full falls behind. The part continues
     /// the last output frame of a client when it `continues` the same read
     /// and nothing came after that frame, so that a read stays one frame when
     /// no client takes it before its end.
     ///
-    /// When no client can take the part, a client that waits for a screen or
-    /// is behind still answers its queries: it gets a snapshot of the state
-    /// and then the queries, so that each query gets exactly one answer.
+    /// When no client can take the part, a client that waits for a screen, is
+    /// behind, or hid its terminal still answers its queries: it gets a
+    /// snapshot of the state and then the queries, so that each query gets
+    /// exactly one answer.
     ///
     /// Returns the answers to the queries in the part, and the answers that no
     /// client gives, for the input of the program.
@@ -251,12 +255,13 @@ impl State {
                 q.subscription != Subscription::EndOnly
                     && !q.screen
                     && !q.behind
+                    && !q.hidden
                     && q.bytes + part.len() <= OUTPUT_LIMIT
             })
             .min_by_key(|q| q.accepts_passive)
             .map(|q| q.client);
         for queue in &mut self.clients {
-            if queue.screen || queue.subscription == Subscription::EndOnly {
+            if queue.screen || queue.hidden || queue.subscription == Subscription::EndOnly {
                 continue;
             }
             if queue.behind {
@@ -287,6 +292,7 @@ impl State {
                 }),
             }
         }
+        self.give_title();
         let asked = if responder.is_none() && !queries.is_empty() {
             self.ask(queries)
         } else {
@@ -301,15 +307,18 @@ impl State {
         (answered, unanswered)
     }
 
-    /// Gives `queries` to a client that waits for a screen or is behind,
-    /// after a snapshot of the state, so that its terminal answers them from
-    /// that state. Returns false when no such client is attached.
+    /// Gives `queries` to a client that waits for a screen, is behind, or
+    /// hid its terminal, after a snapshot of the state, so that its terminal
+    /// answers them from that state. A terminal that shows comes first.
+    /// Returns false when no such client is attached.
     fn ask(&mut self, queries: Vec<u8>) -> bool {
         let Some(queue) = self
             .clients
             .iter_mut()
-            .filter(|q| q.subscription != Subscription::EndOnly && (q.screen || q.behind))
-            .min_by_key(|q| q.accepts_passive)
+            .filter(|q| {
+                q.subscription != Subscription::EndOnly && (q.screen || q.behind || q.hidden)
+            })
+            .min_by_key(|q| (q.hidden, q.accepts_passive))
         else {
             return false;
         };
@@ -326,6 +335,28 @@ impl State {
         true
     }
 
+    /// Gives each hidden terminal the title sequence of the program, when it
+    /// set a title since the last one that they got.
+    fn give_title(&mut self) {
+        let titles = self.terminal.titles();
+        if titles == self.titles {
+            return;
+        }
+        self.titles = titles;
+        let mut bytes = b"\x1b]2;".to_vec();
+        bytes.extend_from_slice(self.terminal.title().unwrap_or_default().as_bytes());
+        bytes.push(0x07);
+        for queue in &mut self.clients {
+            if queue.hidden {
+                queue.items.push_back(Delivery::Output {
+                    bytes: bytes.clone(),
+                    passive: true,
+                });
+                queue.changed = true;
+            }
+        }
+    }
+
     /// Tells each client whose queue the read changed, at the end of the read.
     fn wake_changed(&mut self) {
         for queue in &mut self.clients {
@@ -340,7 +371,9 @@ impl State {
     fn resize(&mut self, columns: u16, rows: u16) {
         self.terminal.resize(columns, rows);
         for queue in &mut self.clients {
-            if queue.screen || queue.subscription == Subscription::EndOnly {
+            // The screen that a hidden terminal gets when it shows has the
+            // new size.
+            if queue.screen || queue.hidden || queue.subscription == Subscription::EndOnly {
                 continue;
             }
             // The next snapshot of a client that is behind has the new size.
@@ -377,8 +410,9 @@ impl State {
         let mut out: Vec<Delivery> = queue.items.drain(..).collect();
         // An attach asks for the full screen, and so does the end of an
         // overload: the client took the last snapshot and no output came
-        // after it, or the session ended.
-        if queue.screen || (queue.behind && (!queue.stale || ended)) {
+        // after it, or the session ended. A hidden terminal gets the full
+        // screen before the end, so that it shows the last output.
+        if queue.screen || (queue.behind && (!queue.stale || ended)) || (queue.hidden && ended) {
             queue.screen = false;
             queue.behind = false;
             queue.stale = false;
@@ -1039,6 +1073,7 @@ impl Sessions {
             state: Turns::new(State {
                 terminal: Terminal::new(columns, rows),
                 clients: Vec::new(),
+                titles: 0,
                 #[cfg(windows)]
                 shell_output: false,
                 ended: false,
@@ -1415,6 +1450,7 @@ mod tests {
         let count = Arc::clone(&wakes);
         let state = State {
             terminal: Terminal::new(80, 24),
+            titles: 0,
             clients: vec![Queue::new(
                 Subscription::Output,
                 false,
