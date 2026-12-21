@@ -238,9 +238,9 @@ enum Answer {
     Once(Value),
     Drained(watch::Receiver<()>, Value),
     Forward(tokio::sync::oneshot::Receiver<Result<Value, &'static str>>),
-    /// A page of the history, which its thread reads after the earlier
-    /// changes.
-    Read(oneshot::Receiver<Result<Value, &'static str>>),
+    /// An answer that a thread of the mailbox gives after its earlier work,
+    /// such as a page of the history after the earlier changes.
+    Later(oneshot::Receiver<Result<Value, &'static str>>),
     Broadcast(Vec<(Uuid, Result<Answer, &'static str>)>),
     Listen(watch::Receiver<Signal>),
     Turn(tokio::sync::oneshot::Receiver<()>),
@@ -337,7 +337,7 @@ impl Mail {
             if let (Some(origin), Some((_, target, _))) = (&mut member.origin, &local) {
                 origin.narrow(target)?;
             }
-            return Ok((id, None, local.map(|_| self.credentials.done())));
+            return Ok((id, None, local.map(|_| self.credentials.after(Ok(())))));
         }
         let (credential, written) = local
             .as_ref()
@@ -456,7 +456,7 @@ impl Mail {
             }
             Command::History { cursor, limit } => {
                 let page = self.history.page(address, None, cursor, limit);
-                return page.map(Answer::Read);
+                return page.map(Answer::Later);
             }
             Command::RoomHistory {
                 room,
@@ -465,7 +465,7 @@ impl Mail {
             } => {
                 rooms::validate(&room)?;
                 let page = self.history.page(address, Some(&room), cursor, limit);
-                return page.map(Answer::Read);
+                return page.map(Answer::Later);
             }
             Command::Rooms(None) => {
                 let joined = member.rooms.keys().collect::<Vec<_>>();
@@ -943,8 +943,11 @@ pub(crate) async fn serve<S: AsyncRead + AsyncWrite + Unpin>(
             };
             write(&mut ws, reply).await;
         }
-        Ok(Answer::Read(rx)) => {
-            let reply = match rx.await.unwrap_or(Err(history::UNAVAILABLE)) {
+        Ok(Answer::Later(rx)) => {
+            let reply = match rx
+                .await
+                .unwrap_or(Err("The engine stopped before it answered."))
+            {
                 Ok(value) => Response::Data(value),
                 Err(reason) => Response::Error(reason.into()),
             };

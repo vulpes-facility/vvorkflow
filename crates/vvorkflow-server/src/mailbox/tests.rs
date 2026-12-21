@@ -41,7 +41,7 @@ fn data(mail: &Mail, access: Access, command: Command) -> Value {
 fn result(mail: &Mail, access: Access, command: Command) -> Result<Value, &'static str> {
     match mail.call(access, command)? {
         Answer::Once(value) => Ok(value),
-        Answer::Read(page) => page.blocking_recv().unwrap(),
+        Answer::Later(page) => page.blocking_recv().unwrap(),
         _ => panic!("missing answer"),
     }
 }

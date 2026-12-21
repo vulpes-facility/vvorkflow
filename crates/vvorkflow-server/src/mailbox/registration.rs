@@ -118,13 +118,13 @@ impl Credentials {
         (credential, answered)
     }
 
-    /// Answers when the earlier writes and removals are done.
-    pub(super) fn done(&self) -> Written {
+    /// Gives `value` back when the earlier writes and removals are done.
+    pub(super) fn after<T: Send + 'static>(&self, value: T) -> oneshot::Receiver<T> {
         let (answer, answered) = oneshot::channel();
         run(
             self.jobs(),
             Box::new(move || {
-                let _ = answer.send(Ok(()));
+                let _ = answer.send(value);
             }),
         );
         answered
