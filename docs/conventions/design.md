@@ -9,14 +9,17 @@ There is no separate design file.
 2. Give each primitive its role with a semantic variable, in both the light theme (`:root`) and the dark theme (`.dark`).\
    A semantic variable MUST refer to one primitive with `var(--vv-*)`.
 3. Use the semantic variables only through the Tailwind utilities of `src/app/styles/index.css`, for example `bg-editor` and `text-muted-foreground`.\
-   Do not write a raw color in a component, and do not use an arbitrary color class.
+   Do not write a raw color in a component, and do not use an arbitrary color class.\
+   A size, a font size or a radius also comes from a utility of the theme or a `--vv-*` token, also inside `min()` or `calc()`: do not write a raw length, such as `text-[0.8rem]`, in an arbitrary value.\
+   Merge classes only with `cn` of `src/shared/lib`, which knows each name that the theme adds, such as the font size `text-ui` and the size `h-row`; a later class of a group replaces an earlier one, and a class of another group with the same prefix, such as the color of `text-primary-foreground`, stays.
+   oxlint refuses an import of the `cn` package in `src/`, and `apps/desktop/tests/class-names.test.ts` checks each name of the theme.
 4. Map each third-party theme, such as dockview, to the semantic variables, as `src/app/styles/dockview-theme.css` does.
 5. The app icon is the exception to rule 1, because an icon file cannot read `tokens.css`.\
    Its source, `apps/desktop/src-tauri/icons/icon.svg`, keeps the sRGB values of the tokens that it uses.\
    After a change to it, run `pnpm --filter @vvorkflow/desktop tauri icon src-tauri/icons/icon.svg -o src-tauri/icons`, and keep only the desktop sizes.
 6. `apps/desktop/tests/design-tokens.test.ts` checks these rules in part:\
-   the structure of `tokens.css` (rules 1 and 2), raw color values and Tailwind palette colors in `src/` (rule 3), and the contrast rules below.\
-   It does not check raw sizes or opacity modifiers such as `bg-primary/80`, so check those in review.\
+   the structure of `tokens.css` (rules 1 and 2), raw color values, raw lengths in arbitrary values and Tailwind palette colors in `src/` (rule 3), and the contrast rules below.\
+   It does not check opacity modifiers such as `bg-primary/80`, so check those in review.\
    When you add a semantic color, add its pairs to that test.
 
 ## Related information
@@ -38,6 +41,7 @@ The app MUST conform to WCAG 2.2 Level AA.
    When a hairline is also a control, such as the separator of the side bar, a grip with the `--grip` color identifies the control.
 2. Each pointer target MUST be 24 by 24 CSS pixels or more.\
    This is why a list row is 24 px high.\
+   A check box is the shared `Checkbox`, which is 24 by 24 CSS pixels, so a row with a check box, such as a line of partial staging, is 24 px high too.\
    Keep the root font size at the default 16 px, because the Tailwind sizes are in rem.\
    `pnpm screens` measures each target of each screen.\
    Mark a target that is not a control, such as the close icon of a tab, with `data-pointer-target`.
@@ -179,8 +183,9 @@ The shell follows value 5 of the [core values](../core-values.md).
    A shortcut that moves the focus out of the popover, or opens another layer such as the palette, a dialog or a menu, closes it.\
    Such a shortcut acts from the trigger of the popover (`focusOrigin`): the layer gives the focus back to the trigger when it closes, and F6 moves from the region of the trigger.\
    Its targets are 24 by 24 CSS pixels or more, it uses only the design tokens, and it stays in a window of 320 CSS pixels.\
-   Content that shows on hover or keyboard focus, such as the tooltip of its control, follows WCAG 2.2 SC 1.4.13: Escape closes it, the pointer can move onto it, and it stays until the user moves away.
-4. A browser page hides while a popover is open, because a webview stays over the web UI ([Browser panel](../architecture/workbench.md#browser-panel)).
+   Content that shows on hover or keyboard focus, such as the tooltip of its control, follows WCAG 2.2 SC 1.4.13: Escape closes it, the pointer can move onto it, and it stays until the user moves away.\
+   A tooltip slides in by no more than its offset from its control, so it never moves over the control where the pointer rests.
+4. A browser page hides while a popover covers it, because a webview stays over the web UI ([Browser panel](../architecture/workbench.md#browser-panel)).
 5. `e2e/details.spec.ts` checks these rules on the `Screens/Details` stories: the place of each row before and after a popover or a dialog opens, the keyboard, the focus, the window of 320 CSS pixels, and the browser page.
 
 ## Editor tabs
@@ -194,12 +199,14 @@ These rules apply to each kind of tab in each group of the editor area: a file, 
    A suffix is `(changes)`, `(preview)`, `(read-only)` or the comparison of a review.\
    A suffix that is longer than the tab, such as a commit range, leaves `--vv-tab-name-min-w` for the start of the name.
 3. The accessible name of a tab is its whole title.
-4. A hover, after the delay of the tooltips, and a keyboard focus of a tab show its tooltip: the whole title, and under it the path of a file or the address of a page.\
+4. A hover, after the delay of the tooltips, and a keyboard focus of a tab show its tooltip: the whole title, and after it the path of a file or the address of a page, on one line above the tab.\
+   When the line does not fit above the tab, as in a narrow window or with a long path, the tooltip opens under the tab.\
+   The tooltip never covers its tab, also while it slides in.\
    A terminal, Settings and Welcome show only the title.\
    Two files with the same name are different in the paths of their tooltips.\
    Escape closes the tooltip, and the pointer can move onto it (WCAG 2.2 SC 1.4.13).\
    The close icon keeps its own tooltip, and the tab menu and a drag close the tooltip of the tab.\
-   A browser page hides while a tooltip is open, because a webview stays over the web UI ([Browser panel](../architecture/workbench.md#browser-panel)).
+   A browser page hides while a tooltip covers it, because a webview stays over the web UI; a tooltip at the side of the page, such as the tooltip of its tab above the tab, leaves it shown ([Browser panel](../architecture/workbench.md#browser-panel)).
 5. A row with more tabs than it shows scrolls on one line.\
    The selected tab of each group and the focused tab show in their row.\
    The count of the hidden tabs keeps its width, so that a scroll does not change the width of the row.

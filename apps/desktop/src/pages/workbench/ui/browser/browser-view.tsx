@@ -1,4 +1,4 @@
-import { hasLayer, localKey } from '../../model/command-input'
+import { localKey } from '../../model/command-input'
 import type { DockviewPanelApi } from 'dockview-react'
 import { ArrowLeft, ArrowRight, Globe, RotateCw } from 'lucide-react'
 import { useEffect, useId, useRef, useState } from 'react'
@@ -9,7 +9,7 @@ import {
   type Bounds,
   type BrowserSource,
 } from '../../model/browser'
-import { watchLayers } from './window-layers'
+import { watchCover, type Cover } from './window-layers'
 
 interface BrowserViewProps {
   /** The id of the tab, which names its page. */
@@ -39,8 +39,8 @@ const messageOf = (thrown: unknown) =>
  * end of the edit, which Escape, a focus that leaves the field, or an
  * address that opens makes; a refused address stays with its error until
  * Escape or a change. The page shows only while the
- * tab shows and no layer of the window is open, because a webview stays over
- * the web UI. The requests of the page go one after another, and the address
+ * tab shows and no layer of the window covers it, because a webview stays
+ * over the web UI. The requests of the page go one after another, and the address
  * bar takes no address while one has not ended. The parameters of the panel
  * keep the address of the page.
  */
@@ -104,10 +104,11 @@ export function BrowserView({ id, url, source, panel }: BrowserViewProps) {
     // Only a new place goes to the app core.
     let bounds: Bounds = { x: 0, y: 0, width: 0, height: 0 }
     let last = ''
+    let cover: Cover | undefined
     const place = () => {
       const shown = panel.isVisible
       if (shown) bounds = boundsOf(element)
-      const visible = shown && bounds.width > 0 && !hasLayer()
+      const visible = shown && bounds.width > 0 && !cover?.covered()
       const key = JSON.stringify([bounds, visible])
       if (key === last) return
       last = key
@@ -117,15 +118,20 @@ export function BrowserView({ id, url, source, panel }: BrowserViewProps) {
     const follow = () => {
       unwatch()
       unwatch = () => {}
-      place()
-      if (!panel.isVisible) return
+      if (!panel.isVisible) {
+        place()
+        return
+      }
       const size = new ResizeObserver(place)
       size.observe(element)
-      const layers = watchLayers(place)
+      const watch = watchCover(element, place)
+      cover = watch
       window.addEventListener('resize', place)
+      place()
       unwatch = () => {
         size.disconnect()
-        layers()
+        watch.stop()
+        cover = undefined
         window.removeEventListener('resize', place)
       }
     }

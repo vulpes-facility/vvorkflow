@@ -1,5 +1,5 @@
 import AxeBuilder from '@axe-core/playwright'
-import { expect, test, type Page } from '@playwright/test'
+import { expect, test, type Locator, type Page } from '@playwright/test'
 import { tabToControl } from './keyboard.js'
 
 // A text file of the Explorer in a tab of the editor area: the edits, the
@@ -762,6 +762,35 @@ test('a PDF preview renders pages, zooms and finds text without an editor', asyn
     'Page 1',
   )
   await expect(page.locator('.cm-editor')).toHaveCount(0)
+})
+
+test('the fields of the PDF reader show the focus as the other fields do', async ({
+  page,
+}) => {
+  await page.goto(story)
+  await page.getByRole('treeitem', { name: /^report\.pdf/ }).press('Enter')
+  const preview = page.getByRole('region', { name: 'Document preview' })
+  await expect(preview.locator('canvas')).toHaveAttribute(
+    'aria-label',
+    'Page 1',
+  )
+  const focusRing = (field: Locator) =>
+    field.evaluate((element: HTMLElement) => {
+      element.focus()
+      return getComputedStyle(element).boxShadow
+    })
+  // A field of the Search view, which is the shared input.
+  await page.getByRole('tab', { name: 'Search' }).click()
+  await page.getByRole('button', { name: 'Filters', exact: true }).click()
+  const expected = await focusRing(
+    page.getByRole('textbox', { name: 'Files to include' }),
+  )
+  expect(expected).not.toBe('none')
+  for (const field of [
+    preview.getByRole('spinbutton', { name: 'Page number' }),
+    preview.getByRole('searchbox', { name: 'Find in document' }),
+  ])
+    expect(await focusRing(field)).toBe(expected)
 })
 
 test('invalid input cannot open a file or close the current tab', async ({
