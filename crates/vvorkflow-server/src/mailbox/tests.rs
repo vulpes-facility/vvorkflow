@@ -9,7 +9,7 @@ impl Mail {
         agent: Agent,
     ) -> (Uuid, Access, watch::Receiver<Signal>) {
         let (key, native) = (Uuid::new_v4(), Uuid::new_v4());
-        let (id, rx) = self
+        let (id, rx, _) = self
             .register(workspace, agent, (key, native), None, None, None)
             .unwrap();
         (id, (agent, key, native), rx.unwrap())
@@ -1049,11 +1049,9 @@ fn restart_removes_only_stale_credentials_from_its_own_endpoint() {
         crate::Endpoint::in_folder(base.path().canonicalize().unwrap().join("vvorkflow"));
     endpoint.prepare().unwrap();
     let _lock = endpoint.lock().unwrap();
-    let stale = registration::issue(&endpoint, Agent::Codex, Uuid::new_v4(), Uuid::new_v4())
-        .unwrap()
-        .keep()
-        .unwrap();
-    let live = registration::issue(
+    let stale =
+        registration::store(&endpoint, Agent::Codex, Uuid::new_v4(), Uuid::new_v4()).unwrap();
+    let live = registration::store(
         &endpoint.of_version("0.0.9"),
         Agent::Claude,
         Uuid::new_v4(),

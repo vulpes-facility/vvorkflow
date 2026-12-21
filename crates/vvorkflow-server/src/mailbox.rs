@@ -207,7 +207,7 @@ struct Member {
     agent: Agent,
     workspace: String,
     binding: (Uuid, Uuid),
-    _credential: Option<tempfile::TempPath>,
+    _credential: Option<registration::Credential>,
     origin: Option<registration::Workspace>,
     monitor_key: Option<Uuid>,
     pending: VecDeque<Letter>,
@@ -229,6 +229,9 @@ pub(crate) struct Mail {
     peers: peers::Peers,
     activity: activity::Activity,
     history: history::History,
+    // The runs give their credential files back to this one, so it goes
+    // after them.
+    credentials: registration::Credentials,
 }
 
 enum Answer {
@@ -292,6 +295,14 @@ impl Member {
     }
 }
 
+/// The run of a registration, the signal of a new run, and the answer of its
+/// credential file, which the caller awaits after the lock of the mailbox.
+type Registered = (
+    Uuid,
+    Option<watch::Receiver<Signal>>,
+    Option<registration::Written>,
+);
+
 impl Mail {
     fn members(&self) -> std::sync::MutexGuard<'_, HashMap<Uuid, Member>> {
         self.runs.lock().unwrap_or_else(|p| p.into_inner())
@@ -307,7 +318,7 @@ impl Mail {
         local: Option<(&crate::Endpoint, registration::Workspace, Uuid)>,
         monitor_key: Option<Uuid>,
         saved: Option<history::Restored>,
-    ) -> Result<(Uuid, Option<watch::Receiver<Signal>>), &'static str> {
+    ) -> Result<Registered, &'static str> {
         let mut members = self.members();
         if let Some((&id, member)) = members
             .iter_mut()
@@ -319,13 +330,12 @@ impl Mail {
             if let (Some(origin), Some((_, target, _))) = (&mut member.origin, &local) {
                 origin.narrow(target)?;
             }
-            return Ok((id, None));
+            return Ok((id, None, local.map(|_| self.credentials.done())));
         }
-        let credential = local
+        let (credential, written) = local
             .as_ref()
-            .map(|(ep, _, _)| registration::issue(ep, agent, binding.1, binding.0))
-            .transpose()
-            .map_err(|_| "Cannot keep the local mail credential.")?;
+            .map(|(ep, _, _)| self.credentials.issue(ep, agent, binding.1, binding.0))
+            .unzip();
         let id = Uuid::new_v4();
         let address = local.as_ref().map_or(id, |(_, _, address)| *address);
         let marker = local
@@ -367,7 +377,7 @@ impl Mail {
         if agent == Agent::Claude {
             self.registered.notify_waiters();
         }
-        Ok((id, Some(rx)))
+        Ok((id, Some(rx), written))
     }
 
     // Claude can start its monitor before SessionStart. A monitor receives

@@ -33,17 +33,68 @@ pub(super) fn key(agent: Agent, native: Uuid) -> Result<Uuid, String> {
     Uuid::from_slice(&bytes).map_err(|_| "Invalid local mail credential.".into())
 }
 
-pub(super) fn issue(
+/// Stores the local mail credential of a conversation and returns its path.
+pub(super) fn store(
     endpoint: &Endpoint,
     agent: Agent,
     native: Uuid,
     key: Uuid,
-) -> std::io::Result<tempfile::TempPath> {
+) -> std::io::Result<PathBuf> {
     let file = path(endpoint, agent, native)?;
     let mut temp = tempfile::NamedTempFile::new_in(endpoint.folder())?;
     temp.write_all(key.as_bytes())?;
     temp.persist(&file)?;
-    tempfile::TempPath::try_from_path(file)
+    Ok(file)
+}
+
+/// The answer of a write of the credential files.
+pub(super) type Written = oneshot::Receiver<std::io::Result<()>>;
+
+/// The files of the local mail credentials.
+#[derive(Default)]
+pub(super) struct Credentials;
+
+impl Credentials {
+    /// Writes the credential of a conversation. The answer comes when the
+    /// file is written.
+    pub(super) fn issue(
+        &self,
+        endpoint: &Endpoint,
+        agent: Agent,
+        native: Uuid,
+        key: Uuid,
+    ) -> (Credential, Written) {
+        let (answer, answered) = oneshot::channel();
+        let _ = answer.send(store(endpoint, agent, native, key).map(drop));
+        let credential = Credential {
+            endpoint: endpoint.clone(),
+            agent,
+            native,
+        };
+        (credential, answered)
+    }
+
+    /// Answers when the earlier writes and removals are done.
+    pub(super) fn done(&self) -> Written {
+        let (answer, answered) = oneshot::channel();
+        let _ = answer.send(Ok(()));
+        answered
+    }
+}
+
+/// The credential file of a run, which goes away with the run.
+pub(super) struct Credential {
+    endpoint: Endpoint,
+    agent: Agent,
+    native: Uuid,
+}
+
+impl Drop for Credential {
+    fn drop(&mut self) {
+        if let Ok(file) = path(&self.endpoint, self.agent, self.native) {
+            let _ = std::fs::remove_file(file);
+        }
+    }
 }
 
 // The engine holds this version's endpoint lock before calling this.
@@ -272,7 +323,7 @@ pub(super) async fn join<S: AsyncRead + AsyncWrite + Unpin>(
     let saved = saved.await.ok().flatten();
     let end = workspace.end.clone();
     let key = Uuid::new_v4();
-    let (id, rx) = shared.mail.register(
+    let (id, rx, written) = shared.mail.register(
         workspace.key.clone(),
         agent,
         (key, native),
@@ -280,10 +331,19 @@ pub(super) async fn join<S: AsyncRead + AsyncWrite + Unpin>(
         monitor,
         saved,
     )?;
+    // The answer goes after the credential file of the conversation.
+    let kept = match written {
+        Some(written) => matches!(written.await, Ok(Ok(()))),
+        None => true,
+    };
     let Some(rx) = rx else {
         write(ws, Response::Data(json!({"id":address,"existing":true}))).await;
         return Ok(());
     };
+    if !kept {
+        shared.mail.unregister(&mut shared.mail.members(), id);
+        return Err("Cannot keep the local mail credential.".into());
+    }
     if write(ws, Response::Data(json!({"id":address}))).await {
         let closed = async {
             loop {
@@ -328,7 +388,7 @@ mod tests {
         let key = Uuid::new_v4();
         let saved = mail.history.saved(address, Agent::Claude, "alpha".into());
         let saved = saved.blocking_recv().ok().flatten();
-        let (run, rx) = mail
+        let (run, rx, written) = mail
             .register(
                 "alpha".into(),
                 Agent::Claude,
@@ -338,6 +398,7 @@ mod tests {
                 saved,
             )
             .unwrap();
+        written.unwrap().blocking_recv().unwrap().unwrap();
         (address, run, (Agent::Claude, key, native), rx.unwrap())
     }
 
