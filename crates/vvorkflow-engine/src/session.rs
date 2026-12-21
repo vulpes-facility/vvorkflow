@@ -121,6 +121,9 @@ struct Queue {
     stale: bool,
     /// The time of the last overload snapshot of the client.
     snapshot_at: Option<Instant>,
+    /// The terminal of the client does not show. Until the client attaches
+    /// again, its queue takes no output.
+    hidden: bool,
     /// The output of the current read changed the queue: the end of the read
     /// calls `wake`.
     changed: bool,
@@ -145,9 +148,23 @@ impl Queue {
             behind: false,
             stale: false,
             snapshot_at: None,
+            hidden: false,
             changed: false,
             wake,
         }
+    }
+
+    /// Drops the output of the queue, and the state of an overload or of a
+    /// hidden terminal: only the end stays.
+    fn clear(&mut self) {
+        self.items.retain(|item| matches!(item, Delivery::Ended(_)));
+        self.bytes = 0;
+        self.screen = false;
+        self.behind = false;
+        self.stale = false;
+        self.snapshot_at = None;
+        self.hidden = false;
+        self.changed = false;
     }
 }
 
@@ -160,6 +177,45 @@ struct State {
 }
 
 impl State {
+    /// Attaches `client` for the output: its queue waits for a screen, also
+    /// when the client was attached, so that the next take gives the full
+    /// screen.
+    fn attach(&mut self, client: ClientId, wake: Waker, accepts_passive: bool) {
+        match self.clients.iter_mut().find(|queue| queue.client == client) {
+            Some(queue) => {
+                queue.clear();
+                queue.screen = true;
+                if queue.subscription == Subscription::EndOnly {
+                    queue.subscription = Subscription::OutputAndEndWatch;
+                }
+                queue.accepts_passive = accepts_passive;
+                queue.wake = wake;
+            }
+            None => self.clients.push(Queue::new(
+                Subscription::Output,
+                accepts_passive,
+                client,
+                true,
+                wake,
+            )),
+        }
+    }
+
+    /// Hides the terminal of `client` until the client attaches again.
+    /// Returns false when the client is not attached for the output.
+    fn hide(&mut self, client: ClientId) -> bool {
+        let Some(queue) = self
+            .clients
+            .iter_mut()
+            .find(|queue| queue.client == client && queue.subscription != Subscription::EndOnly)
+        else {
+            return false;
+        };
+        queue.clear();
+        queue.hidden = true;
+        true
+    }
+
     /// Notes a read with no query that the engine answered. ConPTY asks for
     /// the cursor position before the shell starts: that query alone is not
     /// output from a running shell.
@@ -539,36 +595,8 @@ impl Session {
             if state.ended {
                 return Err(self.gone());
             }
-            match state
-                .clients
-                .iter_mut()
-                .find(|queue| queue.client == client)
-            {
-                Some(queue) => {
-                    queue
-                        .items
-                        .retain(|item| matches!(item, Delivery::Ended(_)));
-                    queue.bytes = 0;
-                    queue.screen = true;
-                    queue.behind = false;
-                    queue.stale = false;
-                    queue.snapshot_at = None;
-                    // The caller takes the screen after the answer.
-                    queue.changed = false;
-                    if queue.subscription == Subscription::EndOnly {
-                        queue.subscription = Subscription::OutputAndEndWatch;
-                    }
-                    queue.accepts_passive = accepts_passive;
-                    queue.wake = wake;
-                }
-                None => state.clients.push(Queue::new(
-                    Subscription::Output,
-                    accepts_passive,
-                    client,
-                    true,
-                    wake,
-                )),
-            }
+            // The caller takes the screen after the answer.
+            state.attach(client, wake, accepts_passive);
         }
         Ok(self.info())
     }
@@ -608,15 +636,17 @@ impl Session {
             return false;
         }
         queue.subscription = Subscription::EndOnly;
-        queue.screen = false;
-        queue.behind = false;
-        queue.stale = false;
-        queue.changed = false;
-        queue
-            .items
-            .retain(|item| matches!(item, Delivery::Ended(_)));
-        queue.bytes = 0;
+        queue.clear();
         true
+    }
+
+    /// Hides the terminal of `client`: until the client attaches again, it
+    /// gets no output, but the full screen before the end, a snapshot before
+    /// each query that no other client answers, and each title that the
+    /// program sets (`docs/architecture/terminals.md`). Returns false when
+    /// the client is not attached for the output.
+    pub fn hide(&self, client: ClientId) -> bool {
+        self.state.lock().hide(client)
     }
 
     /// Removes a client. The session continues.
