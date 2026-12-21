@@ -66,6 +66,9 @@ test('a dialog hides the page, another scheme is refused, and the close of the t
   await address.fill('example.com')
   await address.press('Enter')
   await expect.poll(() => calls(page)).toContain('place true')
+  // The page tells its address after a moment, and the address bar takes it;
+  // the next address waits for that.
+  await expect(page.getByRole('tab', { name: 'example.com' })).toBeVisible()
 
   // The palette is a dialog over the page, which a webview would cover.
   await page.locator('body').press('F1')
