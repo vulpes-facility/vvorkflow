@@ -195,7 +195,9 @@ test('the selected tab of each group and a focused tab show in their row', async
   await expect.poll(() => shown(first)).toBe(true)
 })
 
-test('a browser page hides while a tooltip is open over it', async ({
+// A tooltip of the tab strip opens above the tab, so it leaves the page of a
+// browser tab shown; a tooltip over the page hides it.
+test('the tooltip of a browser tab leaves the page shown, and a tooltip over the page hides it', async ({
   page,
 }) => {
   await page.goto(story('browser'))
@@ -210,10 +212,25 @@ test('a browser page hides while a tooltip is open over it', async ({
   const last = () =>
     page.evaluate(() => (window.browserCalls ?? []).at(-1) ?? '')
   await expect.poll(last).toBe('place true')
+  const open = tooltip(page).and(page.locator('[data-open]'))
 
   const tab = page.getByRole('tab', { name: 'example.com' })
   await tab.locator('[data-slot="tooltip-trigger"]').hover()
-  await expect(tooltip(page)).toHaveText('example.comhttps://example.com/')
+  await expect(open).toHaveText('example.comhttps://example.com/')
+  // The tooltip has its place and its size, and the layer watch has run.
+  await page.evaluate(async () => {
+    await Promise.allSettled(
+      document.getAnimations().map((animation) => animation.finished),
+    )
+    await new Promise(requestAnimationFrame)
+    await new Promise(requestAnimationFrame)
+  })
+  expect(await last()).toBe('place true')
+  await expect(open).toHaveAttribute('data-side', 'top')
+
+  // The tooltip of Reload opens over the top of the page.
+  await page.getByRole('button', { name: 'Reload' }).hover()
+  await expect(open).toHaveText('Reload')
   await expect.poll(last).toBe('place false')
   await page.mouse.move(0, 0)
   await expect(tooltip(page)).toHaveCount(0)
