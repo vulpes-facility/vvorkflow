@@ -80,6 +80,14 @@ impl Credentials {
         let _ = answer.send(Ok(()));
         answered
     }
+
+    /// Holds the writes and removals that come later, as a disk that does
+    /// not answer does. They go on when the sender drops.
+    #[cfg(test)]
+    pub(super) fn hold(&self) -> std::sync::mpsc::Sender<()> {
+        // The caller writes and removes the files itself, so nothing waits.
+        std::sync::mpsc::channel().0
+    }
 }
 
 /// The credential file of a run, which goes away with the run.
@@ -370,11 +378,11 @@ pub(super) async fn join<S: AsyncRead + AsyncWrite + Unpin>(
 mod tests {
     use super::*;
 
-    fn register(
-        mail: &Mail,
-        ep: &Endpoint,
-        native: Uuid,
-    ) -> (Uuid, Uuid, (Agent, Uuid, Uuid), watch::Receiver<Signal>) {
+    type Registration = (Uuid, Uuid, (Agent, Uuid, Uuid), watch::Receiver<Signal>);
+
+    /// A new registration of a Claude Code conversation in `alpha`, and the
+    /// answer of its credential file.
+    fn start(mail: &Mail, ep: &Endpoint, native: Uuid) -> (Registration, Written) {
         let workspace = Workspace {
             key: "alpha".into(),
             sessions: vec![],
@@ -398,8 +406,65 @@ mod tests {
                 saved,
             )
             .unwrap();
-        written.unwrap().blocking_recv().unwrap().unwrap();
-        (address, run, (Agent::Claude, key, native), rx.unwrap())
+        let access = (Agent::Claude, key, native);
+        ((address, run, access, rx.unwrap()), written.unwrap())
+    }
+
+    fn register(mail: &Mail, ep: &Endpoint, native: Uuid) -> Registration {
+        let (registration, written) = start(mail, ep, native);
+        written.blocking_recv().unwrap().unwrap();
+        registration
+    }
+
+    fn endpoint() -> (tempfile::TempDir, Endpoint) {
+        let root = tempfile::tempdir().unwrap();
+        let endpoint = Endpoint::in_folder(root.path().join("private"));
+        endpoint.prepare().unwrap();
+        (root, endpoint)
+    }
+
+    // The lock of the mailbox guards memory only. A registration MUST answer
+    // while the disk of the credential files does not, and the answer of its
+    // file MUST come when the disk goes on.
+    #[test]
+    fn a_registration_answers_while_the_credential_disk_does_not() {
+        let (_root, endpoint) = endpoint();
+        let mail = Mail::default();
+        let native = Uuid::new_v4();
+        let file = path(&endpoint, Agent::Claude, native).unwrap();
+        let disk = mail.credentials.hold();
+        let ((_, _, (_, key, _), _), written) = start(&mail, &endpoint, native);
+        assert!(
+            !file.exists(),
+            "the registration waited for its credential file"
+        );
+        assert!(mail.runs.try_lock().is_ok());
+        drop(disk);
+        written.blocking_recv().unwrap().unwrap();
+        assert_eq!(std::fs::read(&file).unwrap(), key.as_bytes());
+    }
+
+    // The credential files of a conversation change in the order of its runs,
+    // so the removal for an ended run never deletes the file of the next run.
+    #[test]
+    fn the_credential_file_of_a_conversation_follows_the_order_of_its_runs() {
+        let (_root, endpoint) = endpoint();
+        let mail = Mail::default();
+        let native = Uuid::new_v4();
+        let file = path(&endpoint, Agent::Claude, native).unwrap();
+        let disk = mail.credentials.hold();
+        let ((_, first, _, _), _) = start(&mail, &endpoint, native);
+        mail.unregister(&mut mail.members(), first);
+        let ((_, second, (_, key, _), _), written) = start(&mail, &endpoint, native);
+        drop(disk);
+        written.blocking_recv().unwrap().unwrap();
+        assert_eq!(std::fs::read(&file).unwrap(), key.as_bytes());
+        mail.unregister(&mut mail.members(), second);
+        drop(mail);
+        assert!(
+            !file.exists(),
+            "the file of the last run stays after the run"
+        );
     }
 
     fn send(mail: &Mail, to: Uuid, key: &str) -> Result<Answer, &'static str> {
