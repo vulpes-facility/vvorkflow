@@ -282,6 +282,8 @@ impl Marker {
     }
 }
 
+// The marker is the one file that the engine changes under the lock of the
+// mailbox: a delivery needs the result of `acquire` at once.
 impl Member {
     pub(super) fn protect_mail(&mut self) -> Result<(), &'static str> {
         if let Some(marker) = &mut self.marker {
