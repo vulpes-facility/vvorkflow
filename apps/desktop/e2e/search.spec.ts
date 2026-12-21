@@ -55,6 +55,22 @@ test('the Search view finds a text, and a match opens its file with the match se
   await expect(items.first()).toHaveAttribute('aria-expanded', 'false')
 })
 
+test('a match that the Search view opens in the drawer of a narrow window closes the drawer', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 320, height: 480 })
+  await searchFor(page, 'RETRY_DELAY_MS')
+  const items = page
+    .getByRole('tree', { name: 'Results' })
+    .getByRole('treeitem')
+  await items.nth(1).focus()
+  await page.keyboard.press('Enter')
+  await expect(page.getByRole('tabpanel', { name: 'Search' })).toBeHidden()
+  await expect(
+    page.locator('.cm-content[contenteditable="true"]').first(),
+  ).toBeFocused()
+})
+
 test('a query that is not a valid expression tells why, and no result is no result', async ({
   page,
 }) => {

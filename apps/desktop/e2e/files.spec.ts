@@ -445,6 +445,20 @@ test('a link with a scheme in the preview opens outside the app', async ({
   ])
 })
 
+test('a file that the Explorer opens in the drawer of a narrow window closes the drawer', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 320, height: 480 })
+  await page.goto(story)
+  const explorer = page.getByRole('tab', { name: 'Explorer' })
+  await expect(explorer).toHaveAttribute('aria-expanded', 'false')
+  await explorer.click()
+  await page.getByRole('treeitem', { name: /^scratch\.md/ }).focus()
+  await page.keyboard.press('Enter')
+  await expect(page.getByRole('tabpanel', { name: 'Explorer' })).toBeHidden()
+  await expect(page.getByRole('textbox', { name: 'scratch.md' })).toBeFocused()
+})
+
 test('an image and a video of the Explorer open in the media viewer', async ({
   page,
 }) => {
