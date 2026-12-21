@@ -36,7 +36,7 @@ The projects root, workspace files, tabs, backups and terminal ownership.\
 ### [Engine lifetime](architecture/engine.md)
 
 Process startup, shutdown and the handover between engine versions.\
-[Engine process](architecture/engine.md#engine-process), [Engine versions](architecture/engine.md#engine-versions).
+[Engine process](architecture/engine.md#engine-process), [Engine versions](architecture/engine.md#engine-versions), [Child processes](architecture/engine.md#child-processes).
 
 ### [Terminals](architecture/terminals.md)
 

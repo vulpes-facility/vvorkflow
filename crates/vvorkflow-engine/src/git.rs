@@ -7,17 +7,11 @@ use std::process::{Command, Stdio};
 
 use vvorkflow_protocol::{ChangedPath, EngineError, ErrorCode, GitStatus};
 
-// An engine without a console must not open one for Git. Returning focus
-// to the workbench would start another status read. An optional index write
-// would also wake the worktree watch.
+// Git is a helper (crate::process): it opens no window, which would also
+// return focus to the workbench and start another status read. An optional
+// index write would also wake the worktree watch.
 fn background(program: impl AsRef<std::ffi::OsStr>) -> Command {
-    let mut command = Command::new(program);
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        use windows_sys::Win32::System::Threading::CREATE_NO_WINDOW;
-        command.creation_flags(CREATE_NO_WINDOW);
-    }
+    let mut command = crate::process::helper(program);
     command
         .env("GIT_OPTIONAL_LOCKS", "0")
         .env("GIT_TERMINAL_PROMPT", "0")

@@ -7,7 +7,9 @@
 //! parent has no console, as the app and the engine have none. A helper
 //! starts with a console without a window (`CREATE_NO_WINDOW`), which each
 //! program that it starts in turn shares, unless that program asks for a
-//! console or a window of its own.
+//! console or a window of its own. A program with windows in the tree of a
+//! helper has no console to share, so a console program that it starts
+//! without that flag still gets a window: no setting of this spawn stops it.
 
 use std::ffi::OsStr;
 use std::process::Command;
