@@ -23,6 +23,8 @@ declare global {
       unreachable: number
       /** Whether the PC refuses each probe, as for a revoked trust. */
       refused: boolean
+      /** Writes a new text of `src/job-queue.ts` on the PC, as another program does. */
+      edit: (text: string) => void
     }
   }
 }
@@ -31,15 +33,19 @@ export function phoneIPC(saved: boolean, readOnly: boolean) {
   let text = typeScriptFile.text
   let version = 1
   let stream: Channel<ArrayBuffer> | undefined
+  const send = (event: string, params: unknown) =>
+    stream?.onmessage(
+      new TextEncoder().encode(JSON.stringify({ event, params })).buffer,
+    )
   const link = {
-    close: () =>
-      stream?.onmessage(
-        new TextEncoder().encode(
-          JSON.stringify({ event: 'connection.closed', params: {} }),
-        ).buffer,
-      ),
+    close: () => send('connection.closed', {}),
     unreachable: 0,
     refused: false,
+    edit: (next: string) => {
+      text = next
+      version += 1
+      send('worktree.changed', { worktree: path, paths: ['src/job-queue.ts'] })
+    },
   }
   window.phoneLink = link
   const welcome = {

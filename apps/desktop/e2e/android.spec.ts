@@ -3,7 +3,12 @@ import { expect, test } from '@playwright/test'
 declare global {
   interface Window {
     /** The link to the sample PC (`fixtures/android.ts`). */
-    phoneLink?: { close: () => void; unreachable: number; refused: boolean }
+    phoneLink?: {
+      close: () => void
+      unreachable: number
+      refused: boolean
+      edit: (text: string) => void
+    }
   }
 }
 
@@ -105,4 +110,33 @@ test('a probe that the PC refuses shows its failure, and Retry opens the connect
   await page.clock.runFor(10_000)
   await expect(page.getByText('Reconnecting…')).toHaveCount(0)
   await expect(failure).toHaveCount(0)
+})
+
+// An open composition is an unsaved edit, as in the editor of the desktop
+// (docs/conventions/design.md, "Editor", rule 8): a new text of the PC does
+// not replace the content, which becomes a draft of the version it came from.
+test('a new text of the PC during a composition keeps the content and shows the conflict', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.goto(editor)
+  const text = page.getByRole('textbox', { name: 'job-queue.ts' })
+  await expect(text).toBeVisible()
+  const before = await text.textContent()
+  await text.click()
+  await text.evaluate((element) =>
+    element.dispatchEvent(
+      new CompositionEvent('compositionstart', { bubbles: true, data: '' }),
+    ),
+  )
+  await page.evaluate(() => window.phoneLink!.edit('from the PC\n'))
+  await expect(page.getByText('The file changed on the PC.')).toBeVisible()
+  await expect(text).toHaveText(before!)
+  await text.evaluate((element) =>
+    element.dispatchEvent(
+      new CompositionEvent('compositionend', { bubbles: true, data: '' }),
+    ),
+  )
+  await expect(text).toHaveText(before!)
+  await expect(page.getByRole('button', { name: 'Save' })).toBeDisabled()
 })
