@@ -307,7 +307,7 @@ export function LineHistory({
         if (!v) close()
       }}
     >
-      <DialogContent className="max-h-[80vh] overflow-auto">
+      <DialogContent>
         <DialogTitle className="truncate pr-6">{path}</DialogTitle>
         <DialogDescription>
           {note.commit ? note.summary : 'Uncommitted line'} on {note.branch}
