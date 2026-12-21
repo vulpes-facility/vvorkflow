@@ -347,10 +347,12 @@ impl State {
         bytes.extend_from_slice(self.terminal.title().unwrap_or_default().as_bytes());
         bytes.push(0x07);
         for queue in &mut self.clients {
+            // The title answers nothing, but only a client that takes
+            // passive output gets it as passive output.
             if queue.hidden {
                 queue.items.push_back(Delivery::Output {
                     bytes: bytes.clone(),
-                    passive: true,
+                    passive: queue.accepts_passive,
                 });
                 queue.changed = true;
             }
