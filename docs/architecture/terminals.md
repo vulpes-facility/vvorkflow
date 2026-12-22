@@ -137,8 +137,12 @@ An existing shell keeps its host until the session ends.
    the cursor, its saved copy, and the scroll region;\
    the colors and the styles;\
    the title;\
-   and the modes that change the input or the output, such as bracketed paste, the mouse modes, the focus events, the application cursor keys and keypad, and the reports of a change of the color scheme (DECSET 2031).\
-   The terminal of the web UI does not take the Kitty keyboard protocol, the win32 input mode (DECSET 9001), or modifyOtherKeys, so the engine keeps none of them, and a program that asks for one of them gets the keys of a terminal without it.
+   the modes that change the input or the output, such as bracketed paste, the mouse modes, the focus events, the application cursor keys and keypad, the reports of a change of the color scheme (DECSET 2031), and the win32 input mode (DECSET 9001);\
+   and the Kitty keyboard flags of the program, as xterm.js keeps them: the flags in use, the flags that each screen saves at a switch, and a stack of at most 16 entries for each screen, with the push, the pop, and the set of the program.\
+   ConPTY sets the win32 input mode at its start and after each full reset.\
+   The screen bytes set these keyboard modes again, so that a terminal that takes them sends the same keys after an attach, after a new connection, and when it shows again after `session.hide`.\
+   The terminal of the web UI does not turn on these modes in xterm.js (`vtExtensions`), so it ignores their sequences, and a program that asks for one of them gets the keys of a terminal without it.\
+   xterm.js has no modifyOtherKeys, so the engine does not keep it.
 2. From this state the engine makes the screen bytes: bytes that draw the same state in a terminal that was reset to the size of the session.\
    The terminal of the web UI is xterm.js, so the measure is xterm.js:\
    for each recorded output in `crates/vvorkflow-engine/tests/screens/`, a terminal that gets the screen bytes of a position and then the output after it MUST show the same as a terminal that gets all the output.\
