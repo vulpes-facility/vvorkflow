@@ -266,6 +266,7 @@ const appSettings = z.object({
   hotkeys: z.record(z.string(), z.string()).optional(),
   colorTheme: z.enum(['system', 'light', 'dark']),
   stopEngineWhenIdle: z.boolean().optional(),
+  previewTabs: z.boolean().optional(),
   terminalScreenReader: z.boolean(),
   terminalProfile: z.string().nullable(),
   externalTerminal: z.string().nullable(),

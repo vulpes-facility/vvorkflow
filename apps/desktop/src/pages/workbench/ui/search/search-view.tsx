@@ -57,8 +57,11 @@ interface SearchViewProps {
     query: string,
     options: SearchOptions,
   ) => AsyncIterable<SearchResult>
-  /** Opens the file of a match, with the match selected. */
-  onOpenMatch: (worktree: string, match: SearchMatch) => void
+  /**
+   * Opens the file of a match, with the match selected: in preview on a
+   * click or on Enter, and as a normal tab on a double-click.
+   */
+  onOpenMatch: (worktree: string, match: SearchMatch, preview: boolean) => void
 }
 
 /** One row of the tree of the results: a file, or a match in it. */
@@ -306,7 +309,7 @@ export function SearchView({
         break
       case 'Enter':
         if (row.kind === 'file') setOpen(row.file, !fileOpen)
-        else onOpenMatch(row.file.worktree, row.match)
+        else onOpenMatch(row.file.worktree, row.match, true)
         break
       default:
         return
@@ -690,7 +693,10 @@ export function SearchView({
                 role="treeitem"
                 aria-level={2}
                 aria-selected={row.id === tabStop}
-                onClick={() => onOpenMatch(row.file.worktree, match)}
+                onClick={() => onOpenMatch(row.file.worktree, match, true)}
+                onDoubleClick={() =>
+                  onOpenMatch(row.file.worktree, match, false)
+                }
                 {...props}
                 className={cn(props.className, 'gap-2 pl-3')}
               >

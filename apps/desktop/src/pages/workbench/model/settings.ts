@@ -14,6 +14,11 @@ export interface Settings {
   agentCommands?: Record<string, { program: string; args: string | string[] }>
   hotkeys?: Record<string, string>
   stopEngineWhenIdle?: boolean
+  /**
+   * Whether a file that a single click, a match of the search or Quick Open
+   * opens shows in the preview tab of its group, which the next one replaces.
+   */
+  previewTabs?: boolean
   colorTheme: ColorTheme
   /** Whether the terminals keep a text for screen readers. */
   terminalScreenReader: boolean
@@ -29,13 +34,14 @@ export interface Settings {
   externalTerminal: string | null
 }
 
-export const DEFAULT_SETTINGS: Settings = {
+export const DEFAULT_SETTINGS = {
   stopEngineWhenIdle: false,
+  previewTabs: true,
   colorTheme: 'system',
   terminalScreenReader: false,
   terminalProfile: null,
   externalTerminal: null,
-}
+} satisfies Settings
 
 /** A terminal app of the computer, which opens a folder outside the app. */
 export interface ExternalTerminalApp {

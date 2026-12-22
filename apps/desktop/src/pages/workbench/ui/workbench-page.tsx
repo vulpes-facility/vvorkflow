@@ -70,6 +70,7 @@ import {
   showTab,
   stepTab,
   moveTab,
+  keepTab,
   openSettings,
   openTerminals,
   openWelcome,
@@ -86,7 +87,7 @@ import { SideBar } from './side-bar/side-bar'
 import { NameDialog } from './name-dialog/name-dialog'
 import { AboutDialog } from './about/about-dialog'
 import { aboutQuery } from '../model/about'
-import type { SettingsRequest } from '../model/settings'
+import { DEFAULT_SETTINGS, type SettingsRequest } from '../model/settings'
 import { Agents, AgentsRefresh } from './agents/agents'
 import { MailView } from './mail/mail-view'
 import { SourceControl } from './source-control/source-control'
@@ -138,6 +139,7 @@ import { commandName, shortcutOf, type CommandId } from '../model/shortcuts'
 import { views } from '../model/views'
 import { JournalContext, WorkspaceJournal } from '../model/workspace-journal'
 import { parseTabs, tabOf, type WorkspaceTabs } from '../model/workspace-tabs'
+import type { Reveal } from './editor/reveal'
 const sideBarId = 'workbench-side-bar'
 
 /** The content of each panel kind of the editor area. */
@@ -428,6 +430,19 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
       }
     : undefined
   const associations = settings.data?.associations
+  // Preview tabs (docs/architecture/workbench.md, "Tabs"), a setting that is
+  // on by default. A preview tab with unsaved edits is a normal tab, and with
+  // the setting off each one is, also each one that a workspace brings back.
+  const previewTabs = settings.data?.previewTabs ?? DEFAULT_SETTINGS.previewTabs
+  useEffect(() => {
+    const keep = () => {
+      for (const panel of editor.current?.panels ?? [])
+        if (!previewTabs || guard.has(panel.id)) keepTab(panel)
+    }
+    keep()
+    const stop = guard.subscribe(keep)
+    return () => void stop()
+  }, [guard, previewTabs, tabIds])
   const code =
     file &&
     (file.kind === 'diff' || (file.kind === 'file' && isTextFile(file.path)))
@@ -543,6 +558,10 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
     ...command('close-tab', activePanel && (() => guard.close([activePanel]))),
     ...command('next-tab', activePanel && (() => stepTab(activePanel, 1))),
     ...command('previous-tab', activePanel && (() => stepTab(activePanel, -1))),
+    ...command(
+      'keep-tab-open',
+      activePanel?.params?.preview ? () => keepTab(activePanel) : undefined,
+    ),
     ...command(
       'move-tab-left',
       activePanel && (() => moveTab(activePanel, -1)),
@@ -707,7 +726,8 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
       },
       openChanges: canDiff
         ? (worktree: string, path: string) => {
-            if (editor.current) openFile(editor.current, worktree, path, 'diff')
+            if (editor.current)
+              openFile(editor.current, worktree, path, { kind: 'diff' })
           }
         : undefined,
       documents,
@@ -833,6 +853,8 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
       )
       api.onDidLayoutChange(journal.changed)
       api.onDidRemovePanel(journal.changed)
+      // A drag or a move of a tab keeps it open, as a normal tab.
+      api.onDidMovePanel(({ panel }) => keepTab(panel))
     },
     [showWorkspace, openNewTerminals, journal, lastTabs, setPalette],
   )
@@ -934,6 +956,24 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
   function openAgentFile(tree: string | undefined, path: string) {
     openTab((api) => openFile(api, tree, path))
   }
+  /**
+   * Opens a file as the user asked: in the preview tab of the active group
+   * for a single click, a match of the search or Quick Open (`preview`),
+   * while the setting is on, and else in a normal tab.
+   */
+  function openFileTab(
+    api: DockviewApi,
+    worktree: string,
+    path: string,
+    { preview, reveal }: { preview: boolean; reveal?: Reveal },
+  ) {
+    openFile(
+      api,
+      worktree,
+      path,
+      preview && previewTabs ? { reveal, preview: true, guard } : { reveal },
+    )
+  }
   // The files that the programs of the terminals name, on the engine of the
   // workspace (docs/architecture/terminals.md, "Links").
   const [revealed, setRevealed] = useState<{
@@ -953,20 +993,17 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
             }),
           openFile: (worktree, path, line, column) =>
             openTab((api) =>
-              openFile(
-                api,
-                worktree,
-                path,
-                'file',
-                line === undefined
-                  ? undefined
-                  : {
-                      line,
-                      column: Math.max((column ?? 1) - 1, 0),
-                      length: 0,
-                      at: Date.now(),
-                    },
-              ),
+              openFile(api, worktree, path, {
+                reveal:
+                  line === undefined
+                    ? undefined
+                    : {
+                        line,
+                        column: Math.max((column ?? 1) - 1, 0),
+                        length: 0,
+                        at: Date.now(),
+                      },
+              }),
             ),
           showFolder: (worktree, path) => {
             setChosen({ worktree })
@@ -1038,10 +1075,12 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
                     worktree: worktreeOfNode(id, repositories ?? []),
                   })
                 }
-                onOpenFile={(id) => {
+                onOpenFile={(id, preview) => {
                   const entry = entryOfNodeId(id)
                   if (props.files && entry)
-                    openTab((api) => openFile(api, entry.worktree, entry.path))
+                    openTab((api) =>
+                      openFileTab(api, entry.worktree, entry.path, { preview }),
+                    )
                   props.onOpenFile?.(id)
                 }}
               />
@@ -1143,14 +1182,16 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
                   guard.has(filePanelId('file', tree, path)) ||
                   guard.has(filePanelId('diff', tree, path))
                 }
-                onOpenMatch={(worktree, { path, line, column, length }) => {
+                onOpenMatch={(
+                  worktree,
+                  { path, line, column, length },
+                  preview,
+                ) => {
                   if (props.files)
                     openTab((api) =>
-                      openFile(api, worktree, path, 'file', {
-                        line,
-                        column,
-                        length,
-                        at: Date.now(),
+                      openFileTab(api, worktree, path, {
+                        preview,
+                        reveal: { line, column, length, at: Date.now() },
                       }),
                     )
                 }}
@@ -1172,7 +1213,9 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
         list: listFiles,
         open: (worktree, path) => {
           if (worktrees.includes(worktree))
-            openTab((api) => openFile(api, worktree, path))
+            openTab((api) =>
+              openFileTab(api, worktree, path, { preview: true }),
+            )
         },
       },
     }
@@ -1611,10 +1654,12 @@ function returnToPrevious(
 ) {
   const previous = navigation.back(worktrees, file)
   if (previous)
-    openFile(api, previous.worktree, previous.path, 'file', {
-      line: previous.line,
-      column: previous.column,
-      length: 0,
-      at: performance.now(),
+    openFile(api, previous.worktree, previous.path, {
+      reveal: {
+        line: previous.line,
+        column: previous.column,
+        length: 0,
+        at: performance.now(),
+      },
     })
 }

@@ -1,4 +1,4 @@
-import { expect, type Page } from '@playwright/test'
+import { expect, type Locator, type Page } from '@playwright/test'
 
 // The tab strip of the sample of the actions of an agent, for the checks of
 // the keys and the moves of the tabs (docs/architecture/workbench.md, "Tabs").
@@ -77,4 +77,30 @@ export async function open(page: Page, platform: 'macos' | 'windows') {
   await page.evaluate(() => {
     window.terminalInput = []
   })
+}
+
+/** The names of the tabs of each group, in the order of the groups. */
+export const groups = (page: Page) =>
+  page.evaluate(() =>
+    [...document.querySelectorAll('.dv-groupview')].map((group) =>
+      [...group.querySelectorAll('[role="tab"]')].map((tab) =>
+        (tab.getAttribute('aria-label') ?? tab.textContent ?? '').trim(),
+      ),
+    ),
+  )
+
+/**
+ * Drags `from` onto the left part of `to` with the mouse. The drag of the tabs
+ * is of pointer events, which starts after a move of a few pixels and finds
+ * its target with the next moves.
+ */
+export async function drag(page: Page, from: Locator, to: Locator) {
+  const start = (await from.boundingBox())!
+  const end = (await to.boundingBox())!
+  const y = (box: typeof start) => box.y + box.height / 2
+  await page.mouse.move(start.x + start.width / 2, y(start))
+  await page.mouse.down()
+  await page.mouse.move(start.x + start.width / 2 - 16, y(start), { steps: 4 })
+  await page.mouse.move(end.x + 6, y(end), { steps: 12 })
+  await page.mouse.up()
 }

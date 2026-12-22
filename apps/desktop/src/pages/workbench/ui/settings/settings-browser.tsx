@@ -17,7 +17,12 @@ import { ChoiceButton } from '../command-palette/command-palette'
 
 const groups = [
   { id: 'appearance', name: 'Appearance', icon: Palette, items: ['theme'] },
-  { id: 'editor', name: 'Editor', icon: FileCode2, items: ['languages'] },
+  {
+    id: 'editor',
+    name: 'Editor',
+    icon: FileCode2,
+    items: ['previews', 'languages'],
+  },
   {
     id: 'terminal',
     name: 'Terminal',
