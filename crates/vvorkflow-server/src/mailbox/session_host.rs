@@ -33,7 +33,7 @@ impl Registration {
                 .as_ref()
                 .is_none_or(|key| Some(key) == info.workspace.as_ref())
             && self.cwd.is_absolute()
-            && self.cwd.starts_with(&info.folder)
+            && registration::folder_depth(&self.cwd, &info.folder).is_some()
     }
 }
 
@@ -116,7 +116,17 @@ pub(super) async fn serve<S: AsyncRead + AsyncWrite + Unpin>(
         return;
     }
     let local = shared.engine.sessions();
-    let mut matches = local.matches(&req);
+    // A detached registration can need filesystem lookups. Keep those
+    // off the async runtime and off the path of short commands.
+    let mut matches = if req.registration.is_some() {
+        let sessions = Arc::clone(local);
+        let Ok(result) = tokio::task::spawn_blocking(move || sessions.matches(&req)).await else {
+            return;
+        };
+        result
+    } else {
+        local.matches(&req)
+    };
     let end = Arc::new(Notify::new());
     let mut watched = Vec::new();
     matches.sessions.retain(|info| {
@@ -227,7 +237,7 @@ impl Hosts {
             restore: Default::default(),
             monitor_key: monitor,
             registration: registration.map(|(_, scope)| Registration {
-                cwd: scope.cwd.canonicalize().unwrap_or_default(),
+                cwd: scope.cwd.clone(),
                 workspace: scope.workspace.clone(),
                 terminal: scope.terminal.clone(),
             }),
@@ -390,6 +400,38 @@ mod tests {
     use super::*;
     use crate::{Endpoint, Limits, access, serve_configured};
     use vvorkflow_engine::Engine;
+
+    #[test]
+    fn a_detached_registration_matches_a_noncanonical_shell_folder() {
+        let dir = tempfile::tempdir().unwrap();
+        let actual = dir.path().join("project");
+        std::fs::create_dir_all(actual.join("src")).unwrap();
+        #[cfg(unix)]
+        let folder = {
+            let alias = dir.path().join("alias");
+            std::os::unix::fs::symlink(&actual, &alias).unwrap();
+            alias
+        };
+        #[cfg(windows)]
+        let folder = actual.join("src").join("..");
+        let mut registration = Registration {
+            cwd: actual.join("src").canonicalize().unwrap(),
+            workspace: Some("alpha".into()),
+            terminal: None,
+        };
+        let info = vvorkflow_engine::session::Info {
+            id: "test".into(),
+            title: String::new(),
+            folder: folder.to_string_lossy().into_owned(),
+            rows: 24,
+            columns: 80,
+            workspace: Some("alpha".into()),
+            launched: None,
+        };
+        assert!(registration.includes(&info));
+        registration.cwd = dir.path().canonicalize().unwrap();
+        assert!(!registration.includes(&info));
+    }
 
     // This binary is also the shell of the disposable PTY. On both systems
     // the process and the key come from that terminal, not the test runner.

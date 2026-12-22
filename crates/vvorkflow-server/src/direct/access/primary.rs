@@ -7,6 +7,7 @@ use ring::{
     rand::{SecureRandom, SystemRandom},
 };
 use std::sync::atomic::{AtomicBool, Ordering};
+use subtle::ConstantTimeEq;
 
 pub(super) const DEADLINE: Duration = Duration::from_secs(4);
 pub(crate) const SECONDARY: &str =
@@ -84,12 +85,20 @@ impl Profile {
         hmac::verify(key, input.as_bytes(), proof).is_ok()
     }
 
+    fn locked_grants(&self) -> std::sync::MutexGuard<'_, Grants> {
+        self.grants.lock().unwrap_or_else(|p| p.into_inner())
+    }
+
     pub(crate) fn grants(&self) -> Grants {
-        self.grants.lock().unwrap().clone()
+        self.locked_grants().clone()
     }
 
     pub(crate) fn permits(&self, token: &[u8; 32]) -> bool {
-        !self.active() && self.grants.lock().unwrap().get(self.endpoint.name()) == Some(token)
+        !self.active()
+            && self
+                .locked_grants()
+                .get(self.endpoint.name())
+                .is_some_and(|expected| expected.ct_eq(token).into())
     }
 
     pub(crate) fn active(&self) -> bool {
@@ -239,7 +248,7 @@ impl Manager {
             grants,
         }) = previous
         {
-            *profile.grants.lock().unwrap() = grants;
+            *profile.locked_grants() = grants;
             self.snapshot = snapshot;
             let _ = timeout(Duration::from_secs(1), async {
                 send(&mut ws, &true).await?;
@@ -296,7 +305,7 @@ impl Manager {
         if result.is_err() {
             profile.active.store(true, Ordering::Release);
         } else if let Some(token) = token {
-            let mut grants = profile.grants.lock().unwrap();
+            let mut grants = profile.locked_grants();
             grants.insert(profile.endpoint.name().into(), token);
             return Ok(Reply::Hosts(grants.clone()));
         }
@@ -350,11 +359,7 @@ impl Manager {
             let profile = self.profile.clone().ok_or(SECONDARY)?;
             self.primary = profile.claim()?;
             if self.primary.is_some() {
-                profile
-                    .grants
-                    .lock()
-                    .unwrap()
-                    .remove(profile.endpoint.name());
+                profile.locked_grants().remove(profile.endpoint.name());
                 self.restore(direct).await;
                 profile.active.store(true, Ordering::Release);
             }
@@ -612,6 +617,9 @@ mod tests {
         };
         let token = grants[profile.endpoint.name()];
         assert!(profile.permits(&token));
+        let mut wrong = token;
+        wrong[31] ^= 1;
+        assert!(!profile.permits(&wrong));
         manager
             .change(Change::Finish(false), &mut direct)
             .await
