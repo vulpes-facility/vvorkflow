@@ -139,8 +139,15 @@ test('the tooltip of a tab shows the whole title and the path, stays under the p
   await expect(tooltip(page)).toHaveCount(0)
   await review.locator('[data-slot="tooltip-trigger"]').hover()
   await expect(tooltip(page)).toBeVisible()
-  await review.dispatchEvent('dragstart')
+  // A drag of pointer events starts after a move of a few pixels.
+  const box = (await review.boundingBox())!
+  const [x, y] = [box.x + box.width / 2, box.y + box.height / 2]
+  await page.mouse.move(x, y)
+  await page.mouse.down()
+  await page.mouse.move(x + 24, y, { steps: 6 })
   await expect(tooltip(page)).toHaveCount(0)
+  await page.mouse.move(x, y, { steps: 6 })
+  await page.mouse.up()
 })
 
 // A tab tooltip is one line above the tab, so it covers neither the tab nor

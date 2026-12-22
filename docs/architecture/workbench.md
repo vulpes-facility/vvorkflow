@@ -133,8 +133,19 @@ A terminal keeps each key that `terminalKeyTarget` does not give to the workbenc
 4. The content of the new tab MUST get the keyboard focus in the event of the key, as at a press on a tab: the input of a terminal or of an editor, or else the first control of the content.\
    Thus the keys after the key go to the new tab.\
    From the command palette, the content gets the focus when the palette closes.
+5. **Move tab left** and **Move tab right** move the active tab one place in the tab strip of its group, with `Ctrl+Shift+PageUp` and `Ctrl+Shift+PageDown` on each system, as in VS Code and the browsers.\
+   They stop at the ends of the strip and do not wrap.\
+   The tab stays active, and its content keeps the keyboard focus.\
+   A terminal gives these keys to the workbench too.
+6. A drag of a tab with the mouse MUST move the tab in its strip and to another group, on each system.\
+   The tab drags use the pointer events of dockview (`dndStrategy: 'pointer'`), not HTML5 drag and drop.\
+   A press on a tab gives the focus to its content in the event of the press, and a webview starts no HTML5 drag after a focus that moves in that event, in Chromium and in WebKit.\
+   A drag of pointer events needs no drop handler of the system, so the drop handler of Tauri stays for the files that the user drags from the system into the window, until a feature takes their paths from its `DragDropEvent`.
+7. The order after a move or a drag goes to the state of the workspace, as each other change of the tabs ([Workspaces](workspaces.md#workspaces)).
 
-`adjacentTab` in `apps/desktop/src/pages/workbench/model/tab-order.ts` has the order, and `apps/desktop/e2e/tab-switch.spec.ts` checks the keys from a terminal tab and from an editor tab.
+`adjacentTab` and `movedIndex` in `apps/desktop/src/pages/workbench/model/tab-order.ts` have the order.\
+`apps/desktop/e2e/tab-switch.spec.ts` and `apps/desktop/e2e/tab-move.spec.ts` check the keys from a terminal tab and from an editor tab, the drags, and the state of the workspace.\
+`apps/desktop/e2e-app/system-input.test.ts` checks a real drag of the mouse and real keys of the keyboard in the app on Windows, only on a runner of CI.
 
 ## Command palette
 

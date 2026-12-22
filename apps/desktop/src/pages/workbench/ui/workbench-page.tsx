@@ -69,6 +69,7 @@ import {
   showPreview,
   showTab,
   stepTab,
+  moveTab,
   openSettings,
   openTerminals,
   openWelcome,
@@ -542,6 +543,14 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
     ...command('close-tab', activePanel && (() => guard.close([activePanel]))),
     ...command('next-tab', activePanel && (() => stepTab(activePanel, 1))),
     ...command('previous-tab', activePanel && (() => stepTab(activePanel, -1))),
+    ...command(
+      'move-tab-left',
+      activePanel && (() => moveTab(activePanel, -1)),
+    ),
+    ...command(
+      'move-tab-right',
+      activePanel && (() => moveTab(activePanel, 1)),
+    ),
     ...(platform === 'macos'
       ? command('close-window', closeWindow)
       : command('exit', closeWindow)),
