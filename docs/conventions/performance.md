@@ -44,6 +44,7 @@ The echo of S4b and S4c goes from the key to the title of the echo, the throughp
 `startup.usable` and each other phase of S1 that the harness sees take the clock of the harness, because the process starts before its page has a clock.\
 A part that starts in one process and ends in another, such as a part of the echo path, `startup.document`, `startup.engineAnswer`, `startup.paint` and `frame.lag`, which compares the time of a frame in the generator with its arrival in the page, has `diagnostic` in the result.\
 The summary leaves out the diagnostic series; they only help to find where a total spends its time.
+The processor time of each group has its part in the kernel, `cpu.kernel`, such as the opens and the reads of files, which is diagnostic too.
 
 The phases of S1, each from the start of the process:
 
@@ -79,6 +80,12 @@ The generator of S4b waits for one turn of its event loop after each block of 64
 The variant `blocking generator` does not wait, and shows how a program that blocks in its writes holds its own keys.\
 The variant `keys to the engine` writes each letter with `session.write` from the probe client of the engine, with no page and no app core on its path; `input.core` then starts at that client.\
 The same blocking program holds its keys in any terminal, such as Windows Terminal.
+
+The engine notes the parts of each search of S5 in the file that `VVORKFLOW_SEARCH_TRACE` names, only in the runs of the baseline (`crates/vvorkflow-engine/src/search_trace.rs`).\
+The line has the count of the listed and of the read files, the readers, and the time of each part, never a path or a text.\
+The parts are `search.list`, the list of the files before the first read, `search.check`, the check of the folders of each file for git data, `search.open`, the open of each file, `search.read`, the read and the check of its text, and `search.match`, the matcher.\
+The readers run at the same time, and each part is the sum of their times, so a part can be longer than the search.\
+The parts come from the clock of the engine and the total from the clock of the page, so each part is diagnostic.
 
 ## Result
 

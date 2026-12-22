@@ -226,15 +226,25 @@ function recordSpan(
       unit: 'bytes',
       samples: spanList.map((span) => span.memory[group].workingSet.median),
     })
-    if (cpu)
-      record({
-        scenario: scenarioName,
-        metric: 'cpu',
-        variant,
-        group,
-        unit: 'ms',
-        samples: spanList.map((span) => span.cpu[group]),
-      })
+    if (!cpu) continue
+    record({
+      scenario: scenarioName,
+      metric: 'cpu',
+      variant,
+      group,
+      unit: 'ms',
+      samples: spanList.map((span) => span.cpu[group]),
+    })
+    // The part in the kernel only tells where the time goes.
+    record({
+      scenario: scenarioName,
+      metric: 'cpu.kernel',
+      variant,
+      group,
+      unit: 'ms',
+      samples: spanList.map((span) => span.kernel[group]),
+      diagnostic: true,
+    })
   }
 }
 
@@ -394,6 +404,40 @@ const SCROLL_TO_END = `(() => {
   return true
 })()`
 
+/** The variable of the trace of the parts of a search in the engine. */
+const SEARCH_TRACE_VARIABLE = 'VVORKFLOW_SEARCH_TRACE'
+/** The parts of a search in its trace, each summed over the readers. */
+const SEARCH_PARTS = ['list', 'check', 'open', 'read_ms', 'match'] as const
+
+/**
+ * The fields of the last line of the search trace `file` past its line
+ * `from`, which the engine writes when a search ends, or undefined when no
+ * search ended in 5 s.
+ */
+async function searchTraceLine(file: string, from: number) {
+  const deadline = now() + 5000
+  for (;;) {
+    const lines = existsSync(file)
+      ? readFileSync(file, 'utf8').split('\n').filter(Boolean)
+      : []
+    const line = lines.slice(from).at(-1)
+    if (line)
+      return Object.fromEntries(
+        [...line.matchAll(/(\w+)=([\d.]+)/g)].map(([, name, value]) => [
+          name,
+          Number(value),
+        ]),
+      )
+    if (now() > deadline) return undefined
+    await pause(50)
+  }
+}
+
+const traceLines = (file: string) =>
+  existsSync(file)
+    ? readFileSync(file, 'utf8').split('\n').filter(Boolean).length
+    : 0
+
 // S5: the Explorer, Quick Open, the search and the git status of 100,000 files.
 await scenario('S5 large folder', 25, async () => {
   const metrics: Record<string, number[]> = {}
@@ -401,9 +445,12 @@ await scenario('S5 large folder', 25, async () => {
     (metrics[metric] ??= []).push(value)
   const notes: string[] = []
   const searches: Span[] = []
+  const parts: Record<string, number[]> = {}
   for (let rep = 0; rep < 6; rep++) {
     const values: Record<string, number> = {}
     const own = profile()
+    const searchTrace = join(own.base, 'search-trace.log')
+    own.env[SEARCH_TRACE_VARIABLE] = searchTrace
     await withApp(own, async (started) => {
       const { cdp } = started
       values['explorer.open'] = await openProject(cdp, LARGE, WIDE)
@@ -458,6 +505,7 @@ await scenario('S5 large folder', 25, async () => {
         `(() => { const field = document.querySelector('textarea[aria-label="Search text"]'); field.focus(); field.select() })()`,
       )
       await insert(cdp, NEEDLE)
+      const traced = traceLines(searchTrace)
       const searched = now()
       at = await pageNow(cdp)
       await enter(cdp)
@@ -473,6 +521,16 @@ await scenario('S5 large folder', 25, async () => {
         )) - at
       // The processor time of the search, after the warm-up.
       if (rep > 0) searches.push(processes.span(searched, now()))
+      // The parts of the search in the engine, only from an engine that
+      // writes them (`crates/vvorkflow-engine/src/search_trace.rs`).
+      const trace = await searchTraceLine(searchTrace, traced)
+      if (trace && rep > 0)
+        for (const part of SEARCH_PARTS)
+          (parts[part] ??= []).push(trace[part] ?? NaN)
+      if (trace && rep === 0)
+        notes.push(
+          `search trace: ${trace['files']} files, ${trace['read']} read, ${trace['readers']} readers.`,
+        )
       if (rep === 0)
         notes.push(
           `search: ${await cdp.evaluate<string>(`[...document.querySelectorAll('p[role="status"]')].map((p) => p.textContent).join(' ')`)}`,
@@ -505,6 +563,15 @@ await scenario('S5 large folder', 25, async () => {
     })
   }
   recordSpan('S5', 'search', searches, true)
+  for (const [part, samples] of Object.entries(parts))
+    record({
+      scenario: 'S5',
+      metric: `search.${part.replace('_ms', '')}`,
+      unit: 'ms',
+      samples,
+      // The time of each reader, summed, from the clock of the engine.
+      diagnostic: true,
+    })
 })
 
 // S3: the memory with the large folder and five terminals, and after.

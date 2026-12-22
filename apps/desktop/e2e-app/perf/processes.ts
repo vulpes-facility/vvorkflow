@@ -17,6 +17,7 @@ interface Sample {
   ws: number
   private: number
   cpu: number
+  kernel: number
 }
 
 /** The memory of a group in a span: the median and the largest sum. */
@@ -29,6 +30,8 @@ export interface Span {
   memory: Record<Group | 'total', Memory>
   /** The processor time of each group in the span, in ms. */
   cpu: Record<Group | 'total', number>
+  /** The part of `cpu` in the kernel, such as opens and reads of files. */
+  kernel: Record<Group | 'total', number>
 }
 
 /**
@@ -102,7 +105,8 @@ export class Processes {
       number,
       Record<string, { private: number; ws: number }>
     >()
-    const cpu = new Map<number, { group: Group; first: number; last: number }>()
+    type Times = Pick<Sample, 'cpu' | 'kernel'>
+    const cpu = new Map<number, { group: Group; first: Times; last: Times }>()
     for (const sample of samples) {
       const group = groupOf(sample, this.engines)
       const tick =
@@ -114,8 +118,8 @@ export class Processes {
         tick[key].ws += sample.ws
       }
       const seen = cpu.get(sample.pid)
-      if (seen) seen.last = sample.cpu
-      else cpu.set(sample.pid, { group, first: sample.cpu, last: sample.cpu })
+      if (seen) seen.last = sample
+      else cpu.set(sample.pid, { group, first: sample, last: sample })
     }
     const all = [...ticks.values()]
     const memory = Object.fromEntries(
@@ -134,15 +138,19 @@ export class Processes {
         ]
       }),
     ) as Record<Group | 'total', Memory>
-    const time = Object.fromEntries(keys.map((key) => [key, 0])) as Record<
-      Group | 'total',
-      number
-    >
+    const zero = () =>
+      Object.fromEntries(keys.map((key) => [key, 0])) as Record<
+        Group | 'total',
+        number
+      >
+    const [time, kernel] = [zero(), zero()]
     for (const { group, first, last } of cpu.values()) {
-      time[group] += last - first
-      time.total += last - first
+      for (const key of [group, 'total'] as const) {
+        time[key] += last.cpu - first.cpu
+        kernel[key] += last.kernel - first.kernel
+      }
     }
-    return { memory, cpu: time }
+    return { memory, cpu: time, kernel }
   }
 
   /** Stops the sampler, at the latest after its next sample. */
