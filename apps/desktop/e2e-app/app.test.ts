@@ -38,6 +38,7 @@ import {
   startDriver,
   stopDriver,
   until,
+  warmWebView,
 } from './webdriver.ts'
 
 /** The app of this commit, built without a bundle. */
@@ -51,6 +52,8 @@ const driver = 'http://127.0.0.1:4444'
 // A temporary folder only when the tests run.
 const base = app ? mkdtempSync(join(tmpdir(), 'vv-app-')) : ''
 const root = join(base, 'projects')
+/** The run folder of the warm start of the app on Windows (`warmWebView`). */
+const warm = join(base, 'warm')
 let tauriDriver: ChildProcess | undefined
 
 /**
@@ -104,6 +107,14 @@ before(async () => {
     mkdirSync(shapes)
     writeFileSync(join(shapes, 'agy.cmd'), fakeAgy.replaceAll('\n', '\r\n'))
   }
+  if (process.platform === 'win32') {
+    // The first start of WebView2 and of the new build on a computer takes
+    // much longer than a later start, so it happens here, in a folder of its
+    // own, and not in the time of the first test. Each run tells its time.
+    const took = await warmWebView(app, runEnvironment(warm))
+    console.log(`# The warm start of WebView2 took ${Math.round(took)} ms.`)
+    stopRun([], warm, app)
+  }
   // The apps and their engines get these folders from the driver.
   tauriDriver = await startDriver(driver, environment())
 })
@@ -112,6 +123,7 @@ after(() => {
   if (!app) return
   stopDriver(tauriDriver)
   stopRun([], base, app)
+  if (process.platform === 'win32') stopRun([], warm, app)
 })
 
 /** The titles of the tabs and the text of the Welcome tab, for an error. */

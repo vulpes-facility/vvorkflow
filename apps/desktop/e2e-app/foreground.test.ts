@@ -13,6 +13,7 @@ import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { test } from 'node:test'
 import { runEnvironment, stopRun } from './profile.ts'
+import { startApp } from './webdriver.ts'
 
 const app = process.env.VVORKFLOW_APP
 const probe = join(
@@ -54,7 +55,7 @@ test(
       return path
     }
     const started: ChildProcess[] = []
-    const first = spawn(app!, [folder('first')], { env, stdio: 'ignore' })
+    const first = startApp(app!, [folder('first')], env)
     started.push(first)
     try {
       // The app listens for later starts before it opens its window.
@@ -102,7 +103,7 @@ test(
       // foreground, so Windows decides whether the app gets the foreground.
       while (!existsSync(ready) && watch.exitCode === null) await pause(100)
       if (existsSync(ready)) {
-        const third = spawn(app!, [folder('third')], { env, stdio: 'ignore' })
+        const third = startApp(app!, [folder('third')], env)
         started.push(third)
         await new Promise((resolve) => third.on('exit', resolve))
         writeFileSync(done, 'done')
