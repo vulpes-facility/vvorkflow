@@ -248,6 +248,45 @@ fn parse(args: &[&str]) -> Result<Command, String> {
     }
 }
 
+/// The plugin monitor of a Claude Code session (docs/architecture/mail.md,
+/// "Agent registration"): it prints the fixed notice for each new batch of
+/// mail, and nothing else, until Claude Code stops it with the session. It
+/// never ends by itself: when the engine is away or the connection ends, it
+/// connects again after a pause, and without the variables of a workspace
+/// terminal it waits silently.
+async fn monitor() -> ! {
+    let monitor = ClaudeMonitor {
+        conversation: env_id("CLAUDE_CODE_SESSION_ID").ok(),
+        terminal: env_id("VVORKFLOW_MAILBOX_KEY").ok(),
+    };
+    let endpoint = Endpoint::of_user().ok();
+    let (Some(endpoint), true) = (
+        endpoint,
+        monitor.conversation.is_some() || monitor.terminal.is_some(),
+    ) else {
+        std::future::pending::<()>().await;
+        unreachable!();
+    };
+    let mut pause = Duration::from_millis(250);
+    loop {
+        if let Ok(mut ws) = request(&endpoint, Request::Monitor(monitor)).await {
+            while let Ok(Response::Notice) = read(&mut ws).await {
+                pause = Duration::from_millis(250);
+                let mut out = std::io::stdout();
+                if writeln!(out, "{NOTICE}")
+                    .and_then(|()| out.flush())
+                    .is_err()
+                {
+                    // Claude Code stopped reading: the session ended.
+                    std::process::exit(0);
+                }
+            }
+        }
+        tokio::time::sleep(pause).await;
+        pause = (pause * 2).min(Duration::from_secs(5));
+    }
+}
+
 /// Run a local mailbox command without starting a second engine.
 pub async fn cli(group: &str, args: Vec<OsString>) -> Result<(), String> {
     let args: Vec<_> = args
@@ -271,6 +310,7 @@ pub async fn cli(group: &str, args: Vec<OsString>) -> Result<(), String> {
         ["--help" | "-h" | "help"] => return help(&[group]),
         [name, "--help" | "-h"] | ["help", name] if group != "ack" => return help(&[group, name]),
         _ if group != "agent" => {}
+        ["monitor"] if binding.is_none() => monitor().await,
         ["hook", name] => return hooks::hook(name, None).await,
         ["hook", "agy", parent] => return hooks::hook("agy", Some(parent)).await,
         ["owner", name, id, parent, scope] => {
@@ -317,18 +357,8 @@ pub async fn cli(group: &str, args: Vec<OsString>) -> Result<(), String> {
         Command::Send { key, .. } | Command::Broadcast { key, .. } => Some(key.clone()),
         _ => None,
     };
-    let monitor = group == "agent" && args == ["monitor"];
-    let mut ws = if monitor {
-        let monitor = if std::env::var_os("CLAUDE_CODE_SESSION_ID").is_some() {
-            ClaudeMonitor::Conversation(env_id("CLAUDE_CODE_SESSION_ID")?)
-        } else {
-            ClaudeMonitor::Terminal(env_id("VVORKFLOW_MAILBOX_KEY")?)
-        };
-        request(&Endpoint::of_user()?, Request::Monitor(monitor)).await?
-    } else {
-        let caller = binding.is_none();
-        hooks::call(binding, Some(command), caller).await?
-    };
+    let caller = binding.is_none();
+    let mut ws = hooks::call(binding, Some(command), caller).await?;
     loop {
         let reply = read(&mut ws).await.map_err(|e| match &retry {
             Some(key) => format!("{e} Retry key {}", json!(key)),
@@ -342,7 +372,7 @@ pub async fn cli(group: &str, args: Vec<OsString>) -> Result<(), String> {
                     return Ok(());
                 }
             }
-            Response::Ended if monitor || args == ["listen"] => return Ok(()),
+            Response::Ended if args == ["listen"] => return Ok(()),
             Response::Data(mut value) => {
                 if let Some(key) = &retry {
                     value["key"] = json!(key);

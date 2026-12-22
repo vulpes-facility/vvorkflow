@@ -1,5 +1,5 @@
 {
-  "version": "1.9.0",
+  "version": "1.9.1",
   "minimumEngine": {
     "claude": "0.15.0",
     "codex": "0.15.0",
