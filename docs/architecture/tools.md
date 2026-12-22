@@ -41,7 +41,7 @@
 
 On Windows, Git commands that the engine starts MUST NOT open a console window.\
 This includes folder and worktree discovery, status after a file change, history, comparisons, and index changes.\
-The engine starts Git through one command builder because the detached engine has no console to share.\
+The engine starts Git as a helper ([Child processes](engine.md#child-processes)).\
 Status checks MUST skip optional index writes so that a check does not trigger another worktree refresh.\
 The engine MUST keep the input, output, and errors of these commands.\
 This rule does not apply to a terminal session or to **Open in external terminal**.\

@@ -30,9 +30,7 @@ pub(crate) fn program(command: &str) -> Option<PathBuf> {
 // The engine reads or discards the output of a helper. A helper never uses
 // the console of its caller, also when a hook or the CLI starts it.
 pub(crate) fn background(path: &Path) -> tokio::process::Command {
-    let mut child = agent(path);
-    #[cfg(windows)]
-    child.creation_flags(windows_sys::Win32::System::Threading::CREATE_NO_WINDOW);
+    let mut child = tokio::process::Command::from(agent(vvorkflow_engine::process::helper(path)));
     child
         .kill_on_drop(true)
         .stdin(std::process::Stdio::null())
@@ -42,22 +40,14 @@ pub(crate) fn background(path: &Path) -> tokio::process::Command {
 
 // A command that the user starts in a terminal. It shares the console of
 // that terminal for its prompts, output and errors, and Ctrl+C stops it with
-// its caller. A caller without a console window starts it without a window,
-// because Windows would otherwise open a new console window for it.
+// its caller.
 pub(crate) fn foreground(path: &Path) -> std::process::Command {
-    #[cfg_attr(not(windows), allow(unused_mut))]
-    let mut child = agent(path);
-    #[cfg(windows)]
-    if unsafe { windows_sys::Win32::System::Console::GetConsoleWindow() }.is_null() {
-        child.creation_flags(windows_sys::Win32::System::Threading::CREATE_NO_WINDOW);
-    }
-    child.into_std()
+    agent(vvorkflow_engine::process::in_terminal(path))
 }
 
 // An agent CLI never receives the mail credentials or the session of its
 // caller.
-fn agent(path: &Path) -> tokio::process::Command {
-    let mut child = tokio::process::Command::new(path);
+fn agent(mut child: std::process::Command) -> std::process::Command {
     if let Some(home) = dirs::home_dir() {
         child.current_dir(home);
     }
