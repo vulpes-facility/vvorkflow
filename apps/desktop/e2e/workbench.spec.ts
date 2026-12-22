@@ -4,6 +4,7 @@ declare global {
   interface Window {
     /** Each action of the Workspaces view (`fixtures/workspaces.ts`). */
     workspaceActions?: [string, string | null, string][]
+    reorderWorkspaces?: (keys: string[]) => void
   }
 }
 
@@ -258,6 +259,51 @@ test('the Workspaces view switches with Enter and keeps a workspace with a termi
       ['forget', null, '~/code/notes'],
       ['window', 'build', '/srv/ci/runner'],
     ])
+})
+
+// A new read of the list can move the rows, as when another window opens a
+// workspace: the focused workspace stays the active row, and Enter acts on
+// it. A workspace that leaves the list gives the tab stop to the first row.
+test('a new order of the Workspaces view keeps the focused workspace active', async ({
+  page,
+}) => {
+  await page.goto(
+    '/iframe.html?id=screens-workbench--workspace-switch&viewMode=story&globals=a11y.manual:!true',
+  )
+  await page.getByRole('tab', { name: 'Workspaces' }).click()
+  const local = page.getByRole('listbox', { name: 'Local engine' })
+  const rows = local.getByRole('option')
+  const row = (name: string) =>
+    local.getByRole('option', { name: new RegExp(`^${name}`) })
+  await row('atlas-web').focus()
+  await expect(row('atlas-web')).toHaveAttribute('aria-selected', 'true')
+  const key = (name: string) => `~/code/${name}`
+  await page.evaluate(
+    (keys) => window.reorderWorkspaces!(keys),
+    [
+      key('atlas-web'),
+      key('vvorkflow.vvorkflow-workspace'),
+      key('atlas-api'),
+      key('notes'),
+    ],
+  )
+  await expect(rows.first()).toHaveText(/^atlas-web/)
+  await expect(row('atlas-web')).toBeFocused()
+  await expect(row('atlas-web')).toHaveAttribute('aria-selected', 'true')
+  await expect(row('atlas-web')).toHaveAttribute('tabindex', '0')
+  await expect(rows.nth(2)).toHaveAttribute('aria-selected', 'false')
+  await page.keyboard.press('Enter')
+  await expect
+    .poll(() => page.evaluate(() => window.workspaceActions))
+    .toEqual([['switch', null, key('atlas-web')]])
+
+  await page.evaluate(
+    (keys) => window.reorderWorkspaces!(keys),
+    [key('atlas-api'), key('notes')],
+  )
+  await expect(rows).toHaveCount(2)
+  await expect(rows.first()).toHaveAttribute('tabindex', '0')
+  await expect(rows.first()).toHaveAttribute('aria-selected', 'true')
 })
 
 // A folder of 2,000 entries renders only the rows near the scroll area, so

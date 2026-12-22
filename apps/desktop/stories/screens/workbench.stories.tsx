@@ -1,5 +1,11 @@
 import type { Meta, StoryObj } from '@storybook/react-vite'
-import { useEffect, useMemo, useRef, useState } from 'react'
+import {
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from 'react'
 import { fn } from 'storybook/test'
 import { WorkbenchPage, type WorkspaceTabs } from '../../src/pages/workbench'
 import { MacTrafficLights } from '../../fixtures/mac-traffic-lights'
@@ -60,8 +66,8 @@ import {
   recentWorkspaces,
   removeProject,
   sampleLayers,
-  sampleWorkspaceList,
   workspaceEngines,
+  workspaceListStore,
   showTerminal,
   workspaceStates,
   workspaceTerminals,
@@ -1134,6 +1140,9 @@ export const RecentWorkspacesLight: Story = {
   globals: { colorScheme: 'light' },
 }
 
+/** The list of the Workspaces stories, which a test can change. */
+const workspaceSwitch = workspaceListStore()
+
 /**
  * The Workspaces view, which the screen capture opens: the recent
  * workspaces of the local engine and of two remote engines that the windows
@@ -1141,29 +1150,39 @@ export const RecentWorkspacesLight: Story = {
  * second remote engine does not answer.
  */
 export const WorkspaceSwitch: Story = {
+  beforeEach: () => workspaceSwitch.reset(),
   render: function Render(args) {
     const [engines] = useState(() => sampleEngines(workspaceEngines))
-    const [list] = useState(sampleWorkspaceList)
+    const list = useSyncExternalStore(
+      workspaceSwitch.subscribe,
+      workspaceSwitch.get,
+    )
     return <SampleWorkbench {...args} engines={engines} workspaceList={list} />
   },
 }
 
 /** The same view in the light theme. */
 export const WorkspaceSwitchLight: Story = {
+  beforeEach: WorkspaceSwitch.beforeEach,
   render: WorkspaceSwitch.render,
   globals: { colorScheme: 'light' },
 }
 
 /** The menu of a workspace with a terminal, which it cannot remove. */
-export const WorkspaceSwitchMenu: Story = { render: WorkspaceSwitch.render }
+export const WorkspaceSwitchMenu: Story = {
+  beforeEach: WorkspaceSwitch.beforeEach,
+  render: WorkspaceSwitch.render,
+}
 
 /** The view in the drawer of a window 320 pixels wide. */
 export const WorkspaceSwitchReflow320: Story = {
+  beforeEach: WorkspaceSwitch.beforeEach,
   render: WorkspaceSwitch.render,
 }
 
 /** The Switch workspace list of the palette. */
 export const WorkspaceSwitchPalette: Story = {
+  beforeEach: WorkspaceSwitch.beforeEach,
   render: WorkspaceSwitch.render,
 }
 

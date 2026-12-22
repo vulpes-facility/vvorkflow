@@ -86,12 +86,18 @@ function WorkspaceRows({
   onError: (message: string) => void
 }) {
   const { entries } = group
-  const [active, setActive] = useState(0)
+  // The active row is a workspace, not a place in the list, so that it
+  // stays when a new read of the list moves it. A workspace that leaves the
+  // list gives the place to the first row.
+  const [active, setActive] = useState<string>()
   const [menu, setMenu] = useState<WorkspaceEntry>()
   const items = useRef(new Map<string, HTMLLIElement>())
-  const current = Math.min(active, entries.length - 1)
+  const current = Math.max(
+    entries.findIndex((entry) => entry.key === active),
+    0,
+  )
   function focus(index: number) {
-    setActive(index)
+    setActive(entries[index].key)
     items.current.get(entries[index].key)?.focus()
   }
   function run(action: WorkspaceAction, entry: WorkspaceEntry) {
@@ -182,7 +188,7 @@ function WorkspaceRows({
                 aria-selected={index === current}
                 aria-current={entry.window === 'this' || undefined}
                 tabIndex={index === current ? 0 : -1}
-                onFocus={() => setActive(index)}
+                onFocus={() => setActive(entry.key)}
                 onClick={() => {
                   focus(index)
                   run(list.switchTo, entry)

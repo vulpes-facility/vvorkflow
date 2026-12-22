@@ -26,6 +26,11 @@ declare global {
     layerProfiles?: Record<string, string | null>
     /** Each action of the Workspaces view: its name, engine and key. */
     workspaceActions?: [string, string | null, string][]
+    /**
+     * Gives the local engine of the sample workspace list these workspaces,
+     * in this order, as a new read of the list would.
+     */
+    reorderWorkspaces?: (keys: string[]) => void
   }
 }
 
@@ -36,6 +41,43 @@ export const workspaceEngines: EngineList = {
     { id: 'lab', name: 'Lab server', address: '127.0.0.1:7879' },
   ],
   current: null,
+}
+
+/**
+ * The sample workspace list in a store. After `reset`,
+ * `window.reorderWorkspaces` changes it as a new read of the list would: the
+ * local workspaces of its keys, in their order, and the others leave the
+ * list.
+ */
+export function workspaceListStore() {
+  let list = sampleWorkspaceList()
+  const listeners = new Set<() => void>()
+  return {
+    get: () => list,
+    subscribe: (listener: () => void) => {
+      listeners.add(listener)
+      return () => void listeners.delete(listener)
+    },
+    reset: () => {
+      list = sampleWorkspaceList()
+      window.reorderWorkspaces = (keys) => {
+        list = {
+          ...list,
+          groups: list.groups.map((group) =>
+            group.engine === null
+              ? {
+                  ...group,
+                  entries: keys.flatMap((key) =>
+                    group.entries.filter((entry) => entry.key === key),
+                  ),
+                }
+              : group,
+          ),
+        }
+        for (const listener of listeners) listener()
+      }
+    },
+  }
 }
 
 /**
