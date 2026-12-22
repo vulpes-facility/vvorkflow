@@ -2,7 +2,16 @@
 // app through `tauri-driver` (docs/conventions/tooling.md). It sends each
 // command with `fetch`, so the tests need no package of their own.
 import { spawn, spawnSync, type ChildProcess } from 'node:child_process'
+import {
+  appendFileSync,
+  closeSync,
+  existsSync,
+  openSync,
+  readFileSync,
+} from 'node:fs'
 import { connect } from 'node:net'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 
 /** The key of an element in the answers of WebDriver. */
 const ELEMENT = 'element-6066-11e4-a52e-4f735466cecf'
@@ -95,6 +104,138 @@ function exited(app: ChildProcess) {
 }
 
 /**
+ * The file that takes the standard error of each app that a test starts on
+ * Windows: `app-stderr.log` in the temporary folder of its environment, which
+ * is in the run folder of the tests (`runEnvironment`).
+ */
+export function appLog(environment: NodeJS.ProcessEnv): string {
+  return join(environment.TEMP ?? tmpdir(), 'app-stderr.log')
+}
+
+/**
+ * Starts the app on Windows, with its standard error at the end of its log
+ * (`appLog`), after a line that names the start.
+ */
+export function startApp(
+  application: string,
+  args: string[],
+  environment: NodeJS.ProcessEnv,
+): ChildProcess {
+  const log = appLog(environment)
+  appendFileSync(
+    log,
+    `--- ${new Date().toISOString()} ${[application, ...args].join(' ')}\n`,
+  )
+  const stderr = openSync(log, 'a')
+  try {
+    return spawn(application, args, {
+      stdio: ['ignore', 'ignore', stderr],
+      env: environment,
+    })
+  } finally {
+    closeSync(stderr)
+  }
+}
+
+/**
+ * What a failed attach can tell: whether the app runs, each browser process
+ * of WebView2 with whether it has the port of remote debugging, and the end
+ * of the log of the app.
+ */
+function attachState(app: ChildProcess | undefined, log: string | undefined) {
+  const browsers = spawnSync(
+    'powershell.exe',
+    [
+      '-NoProfile',
+      '-Command',
+      "Get-CimInstance Win32_Process -Filter \"Name='msedgewebview2.exe'\" | Where-Object { $_.CommandLine -notmatch '--type=' } | ForEach-Object { 'process ' + $_.ProcessId + ' of ' + $_.ParentProcessId + ', port of remote debugging: ' + ($_.CommandLine -match '--remote-debugging-port') }",
+    ],
+    { encoding: 'utf8' },
+  ).stdout?.trim()
+  const tail =
+    log && existsSync(log)
+      ? readFileSync(log, 'utf8').trimEnd().split('\n').slice(-20).join('\n')
+      : ''
+  return [
+    `app: ${app ? (exited(app) ? `exited (${app.signalCode ?? app.exitCode})` : `runs (${app.pid})`) : 'not started by the test'}`,
+    `browser processes of WebView2: ${browsers || 'none'}`,
+    `end of the log of the app:\n${tail || '(empty)'}`,
+  ].join('\n')
+}
+
+/**
+ * Waits until WebView2 listens for the driver on `port`, for at most
+ * `budget` milliseconds, and stops early when `app` exits. A timeout tells
+ * the state of the app and of WebView2 (`attachState`).
+ */
+async function webViewListens(
+  port: string,
+  budget: number,
+  app?: ChildProcess,
+  log?: string,
+) {
+  const url = `http://127.0.0.1:${port}/json/version`
+  const stopped = new AbortController()
+  const stop = () => stopped.abort()
+  app?.once('exit', stop)
+  try {
+    await until(
+      async () => {
+        if (app && exited(app)) return true
+        const signal = AbortSignal.any([
+          stopped.signal,
+          AbortSignal.timeout(2000),
+        ])
+        try {
+          const response = await fetch(url, { signal })
+          await response.body?.cancel()
+          return response.ok
+        } catch (error) {
+          if (stopped.signal.aborted) return true
+          throw error
+        }
+      },
+      `WebView2 listens for the driver at ${url}`,
+      budget,
+    ).catch((thrown: unknown) => {
+      throw new Error(`${String(thrown)}\n${attachState(app, log)}`)
+    })
+  } finally {
+    app?.off('exit', stop)
+  }
+  // WebView2 can answer even if the app exited during the request.
+  if (app && exited(app))
+    throw new Error(
+      `App exited before WebView2 was ready (${app.signalCode ?? app.exitCode}).`,
+    )
+}
+
+/**
+ * Starts the app once and waits for WebView2 for at most `budget`
+ * milliseconds, then closes the app. The first start of WebView2 and of a new
+ * build on a computer can take much longer than a later start, so a warm
+ * start before the tests keeps that time out of the time of a test.
+ *
+ * @returns The time until WebView2 listened, in milliseconds.
+ */
+export async function warmWebView(
+  application: string,
+  environment: NodeJS.ProcessEnv,
+  budget = 180_000,
+): Promise<number> {
+  const port = process.env.VVORKFLOW_WEBVIEW2_PORT
+  if (!port) throw new Error('VVORKFLOW_WEBVIEW2_PORT names no port.')
+  const started = performance.now()
+  const app = startApp(application, [], environment)
+  try {
+    await webViewListens(port, budget, app, appLog(environment))
+    return performance.now() - started
+  } finally {
+    await closeApp(app)
+  }
+}
+
+/**
  * Closes the windows of an app that the test started, as a user does, and
  * waits until it ends; an app that stays after 20 seconds ends by force.
  * Only the app ends: its engine is another process, and keeps its sessions.
@@ -168,9 +309,9 @@ export class Session {
       async () => !(await listens(Number(port))),
       'the previous WebView2 releases the driver port',
     )
-    const app = spawn(application, args, { stdio: 'ignore', env: environment })
+    const app = startApp(application, args, environment)
     try {
-      return await Session.attachWebView(driver, port, app)
+      return await Session.attachWebView(driver, port, app, appLog(environment))
     } catch (error) {
       // The caller has no Session to close if the driver fails to attach.
       await closeApp(app)
@@ -178,46 +319,18 @@ export class Session {
     }
   }
 
-  /** Attach to WebView2 even if the updater started the new process. */
+  /**
+   * Attach to WebView2 even if the updater started the new process. Each
+   * start has the budget of one WebDriver command; the warm start before
+   * the tests takes the first start of WebView2 (`warmWebView`).
+   */
   static async attachWebView(
     driver: string,
     port: string,
     app?: ChildProcess,
+    log?: string,
   ): Promise<Session> {
-    // Give a cold WebView2 the same budget as one WebDriver command.
-    // Stop waiting if the process we started has already exited.
-    const url = `http://127.0.0.1:${port}/json/version`
-    const stopped = new AbortController()
-    const stop = () => stopped.abort()
-    app?.once('exit', stop)
-    try {
-      await until(
-        async () => {
-          if (app && exited(app)) return true
-          const signal = AbortSignal.any([
-            stopped.signal,
-            AbortSignal.timeout(2000),
-          ])
-          try {
-            const response = await fetch(url, { signal })
-            await response.body?.cancel()
-            return response.ok
-          } catch (error) {
-            if (stopped.signal.aborted) return true
-            throw error
-          }
-        },
-        `WebView2 listens for the driver at ${url}`,
-        60_000,
-      )
-    } finally {
-      app?.off('exit', stop)
-    }
-    // WebView2 can answer even if the app exited during the request.
-    if (app && exited(app))
-      throw new Error(
-        `App exited before WebView2 was ready (${app.signalCode ?? app.exitCode}).`,
-      )
+    await webViewListens(port, 60_000, app, log)
     const started = await command<{ sessionId: string }>(
       `${driver}/session`,
       'POST',
