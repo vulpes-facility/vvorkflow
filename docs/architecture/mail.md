@@ -147,11 +147,10 @@ See the [README](../../README.md#install-the-pager-plugin) for installation and 
    The monitor can start before registration, and the engine keeps its request until a run matches.\
    It follows the run of its conversation: the native session ID at its start, and then the conversation of the last run that it followed.\
    The engine sends that conversation to the monitor, which asks for it when it connects again.\
-   The run of its conversation wins whenever it exists, also when it registers after the start of the monitor.\
    When the run that it followed ends, as at a `/clear` or a `/resume`, the engine keeps the request for the next run of the session.\
-   That run is the run of its conversation, or else the only Claude Code run with the validated key of its terminal that registered after that end.\
+   That run is the run of its conversation, or else the only Claude Code run with the validated key of its terminal that registered after the run that it followed.\
+   So the monitor never takes the run of another conversation that registered before, and never chooses between two runs: it waits.\
    A monitor without a native session ID follows the only Claude Code run with the key of its terminal.\
-   So the monitor never takes the run of another conversation that registered before, and never chooses between two runs: it waits, and the engine looks again at each registration and end of a Claude Code run.\
    A batch gets its notice only once.\
    When the engine is not available or the connection ends, the monitor connects again without output, after a pause that grows from 250 ms to at most five seconds.\
    Outside a workspace terminal, or without a usable `vv`, the command of the plugin monitor waits silently with `sleep` instead of ending.\
