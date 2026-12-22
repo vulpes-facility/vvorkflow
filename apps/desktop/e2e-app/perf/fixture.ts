@@ -16,6 +16,8 @@ export const FILES = 100_000
 export const WIDE = 'wide'
 /** The text that every 100th file has, for the search. */
 export const NEEDLE = 'needle-perf'
+/** The name of a file in `tree`, for Quick Open. */
+export const QUICK_OPEN = 'file-10000'
 /** The changed and the new files after the commit. */
 export const CHANGED = 1000
 export const UNTRACKED = 500

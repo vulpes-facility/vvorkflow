@@ -45,7 +45,14 @@ import {
   type Started,
 } from './app.ts'
 import type { Cdp } from './cdp.ts'
-import { makeLargeFolder, NEEDLE, touch, untouch, WIDE } from './fixture.ts'
+import {
+  makeLargeFolder,
+  NEEDLE,
+  QUICK_OPEN,
+  touch,
+  untouch,
+  WIDE,
+} from './fixture.ts'
 import { arrivalOf, EngineProbe, PAGE_PROBE } from './probe.ts'
 import { GROUPS, Processes, type Span } from './processes.ts'
 import { summarize, type Stats } from './stats.ts'
@@ -386,13 +393,15 @@ await scenario('S5 large folder', 25, async () => {
         cdp,
         `document.activeElement?.getAttribute('role') === 'combobox'`,
       )
+      // Quick Open lists the first 20,000 paths in their order, which have
+      // this file and not those of `wide`.
       at = now()
-      await insert(cdp, 'file-99999')
+      await insert(cdp, QUICK_OPEN)
       try {
         values['quickOpen'] =
           (await when(
             cdp,
-            withText('[role="option"]', 'file-99999.txt'),
+            withText('[role="option"]', `${QUICK_OPEN}.txt`),
             60_000,
           )) - at
       } catch (error) {
@@ -408,8 +417,10 @@ await scenario('S5 large folder', 25, async () => {
         cdp,
         `document.querySelector('textarea[aria-label="Search text"]')`,
       )
+      // The state of the workspace keeps the text of the last search, which
+      // the new text replaces.
       await cdp.evaluate(
-        `document.querySelector('textarea[aria-label="Search text"]').focus()`,
+        `(() => { const field = document.querySelector('textarea[aria-label="Search text"]'); field.focus(); field.select() })()`,
       )
       await insert(cdp, NEEDLE)
       at = now()
