@@ -1,0 +1,93 @@
+// The large folder of the performance baseline
+// (docs/conventions/performance.md): the same files in each run, with no
+// download. 90 folders of 10 folders of 100 files, and one folder of 10,000
+// files, so 100,000 files of 1 to 8 KiB, in a git repository with one commit
+// of all of them, then 1,000 changed files and 500 new files.
+import { spawnSync } from 'node:child_process'
+import { mkdirSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
+
+export const FILES = 100_000
+/** The folder with 10,000 files. */
+export const WIDE = 'wide'
+/** The text that every 100th file has, for the search. */
+export const NEEDLE = 'needle-perf'
+/** The changed and the new files after the commit. */
+export const CHANGED = 1000
+export const UNTRACKED = 500
+
+const name = (index: number) => `file-${String(index).padStart(5, '0')}.txt`
+
+/** The path of file `index`, relative to the folder. */
+export function filePath(index: number): string {
+  if (index >= 90_000) return join(WIDE, name(index))
+  const folder = Math.floor(index / 1000)
+  const sub = Math.floor(index / 100) % 10
+  return join(`d${String(folder).padStart(2, '0')}`, `s${sub}`, name(index))
+}
+
+/** The text of file `index`: 1 to 8 KiB, the same in each run. */
+function text(index: number): string {
+  const size = 1024 + ((index * 2_654_435_761) % 7169)
+  const lines = [`${name(index)} of the performance baseline`]
+  if (index % 100 === 0) lines.push(`this file has the ${NEEDLE} text`)
+  let length = lines.join('\n').length
+  for (let line = 0; length < size; line++) {
+    const next = `line ${line} lorem ipsum dolor sit amet consectetur ${index}`
+    lines.push(next)
+    length += next.length + 1
+  }
+  return `${lines.join('\n')}\n`
+}
+
+function git(folder: string, ...args: string[]) {
+  const result = spawnSync('git', args, {
+    cwd: folder,
+    encoding: 'utf8',
+    maxBuffer: 64 * 1024 * 1024,
+  })
+  if (result.status !== 0)
+    throw new Error(`git ${args.join(' ')}: ${result.stderr}`)
+}
+
+/** The files that a step changes: every 100th file, from `offset`. */
+const every = (offset: number) =>
+  Array.from({ length: CHANGED }, (_, n) => n * 100 + offset)
+
+/** Makes the large folder at `folder`, and returns the ms that it took. */
+export function makeLargeFolder(folder: string): number {
+  const started = performance.now()
+  for (let index = 0; index < FILES; index++) {
+    const path = join(folder, filePath(index))
+    if (index % 100 === 0) mkdirSync(join(path, '..'), { recursive: true })
+    writeFileSync(path, text(index))
+  }
+  git(folder, 'init', '--quiet', '--initial-branch=main')
+  git(folder, 'config', 'user.name', 'vvorkflow performance')
+  git(folder, 'config', 'user.email', 'perf@vvorkflow.invalid')
+  git(folder, 'config', 'core.autocrlf', 'false')
+  git(folder, 'add', '--all')
+  git(folder, 'commit', '--quiet', '--message', 'The large folder')
+  for (const index of every(1))
+    writeFileSync(join(folder, filePath(index)), `${text(index)}changed\n`)
+  // The new files are in a folder that git tracks, so that git lists each
+  // one, and the last row of the tree stays the last file of the wide one.
+  for (let n = 0; n < UNTRACKED; n++)
+    writeFileSync(
+      join(folder, 'd00', 's0', `untracked-${n}.txt`),
+      `new file ${n}\n`,
+    )
+  return performance.now() - started
+}
+
+/** Changes 1,000 more files, as a build or a formatter does. */
+export function touch(folder: string) {
+  for (const index of every(2))
+    writeFileSync(join(folder, filePath(index)), `${text(index)}touched\n`)
+}
+
+/** Takes back the change of `touch`. */
+export function untouch(folder: string) {
+  for (const index of every(2))
+    writeFileSync(join(folder, filePath(index)), text(index))
+}
