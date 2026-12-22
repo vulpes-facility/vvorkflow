@@ -138,12 +138,10 @@ A terminal keeps each key that `terminalKeyTarget` does not give to the workbenc
    The tab stays active, and its content keeps the keyboard focus.\
    A terminal gives these keys to the workbench too.
 6. A drag of a tab with the mouse MUST move the tab in its strip and to another group, on each system.\
-   The tabs use the drag of pointer events of dockview (`dndStrategy: 'pointer'`), not HTML5 drag and drop.\
+   The tab drags use the pointer events of dockview (`dndStrategy: 'pointer'`), not HTML5 drag and drop.\
    A press on a tab gives the focus to its content in the event of the press, and a webview starts no HTML5 drag after a focus that moves in that event, in Chromium and in WebKit.\
-   The drag of pointer events also needs no drop handler of the system.
+   A drag of pointer events needs no drop handler of the system, so the drop handler of Tauri stays for the files that the user drags from the system into the window, until a feature takes their paths from its `DragDropEvent`.
 7. The order after a move or a drag goes to the state of the workspace, as each other change of the tabs ([Workspaces](workspaces.md#workspaces)).
-8. The windows have no drop handler of Tauri (`dragDropEnabled: false`), because on Windows that handler takes the place of the drag and drop of the page.\
-   The page refuses each drag of files from the system before any part of the page sees it, so a dropped file never opens in the place of the app and never goes into a document.
 
 `adjacentTab` and `movedIndex` in `apps/desktop/src/pages/workbench/model/tab-order.ts` have the order.\
 `apps/desktop/e2e/tab-switch.spec.ts` and `apps/desktop/e2e/tab-move.spec.ts` check the keys from a terminal tab and from an editor tab, the drags, and the state of the workspace.\

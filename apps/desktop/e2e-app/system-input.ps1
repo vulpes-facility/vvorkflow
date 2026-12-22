@@ -3,7 +3,9 @@
 # window on top. A press on the window gives it the foreground, as a press of
 # a user does. It sends the steps of the JSON list in VVORKFLOW_INPUT_STEPS
 # to the main window of the process -App. Each point is in CSS pixels of the
-# page, which fills the window, and -Scale is the device pixels of one:
+# page, which fills the window, and -Scale is the device pixels of one. The
+# thread of the script is per-monitor DPI aware, as the app is, so a display
+# with a scale other than 100% gets no virtualized coordinates:
 #   { "click": [x, y] }           a press and a release of the left button
 #   { "drag": [x1, y1, x2, y2] }  a press, moves in small steps, a release
 #   { "keys": ["Control", "Tab"] } keys that go down together and then up
@@ -24,6 +26,14 @@ public static class SystemInput {
   [DllImport("user32.dll")] static extern bool SetWindowPos(IntPtr window, IntPtr after, int x, int y, int width, int height, uint flags);
   [DllImport("user32.dll")] static extern int GetSystemMetrics(int index);
   [DllImport("user32.dll")] static extern uint MapVirtualKey(uint code, uint type);
+  [DllImport("user32.dll")] static extern IntPtr SetThreadDpiAwarenessContext(IntPtr context);
+
+  /// Makes the coordinates of this thread device pixels on each display.
+  public static void DpiAware() {
+    // DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2
+    if (SetThreadDpiAwarenessContext(new IntPtr(-4)) == IntPtr.Zero)
+      throw new InvalidOperationException("The thread cannot be DPI aware.");
+  }
 
   static void Send(INPUT input) {
     if (SendInput(1, new[] { input }, Marshal.SizeOf(typeof(INPUT))) != 1)
@@ -80,6 +90,7 @@ public static class SystemInput {
 '@
 
 $codes = @{ Control = 0x11; Shift = 0x10; Tab = 0x09; PageUp = 0x21; PageDown = 0x22 }
+[SystemInput]::DpiAware()
 $window = (Get-Process -Id $App).MainWindowHandle
 if ($window -eq [IntPtr]::Zero) { throw "The process $App has no main window." }
 [SystemInput]::Top($window)
