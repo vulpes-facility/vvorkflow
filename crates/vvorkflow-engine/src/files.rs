@@ -588,6 +588,12 @@ mod tests {
         }
         // A linked worktree or a submodule has a `.git` file.
         std::fs::write(root.join("sub/.git"), "gitdir: ../.git").unwrap();
+        // A link to the git data that stays in the root. Windows makes a
+        // junction, with the full path of its target, which the handle of the
+        // root refuses.
+        #[cfg(unix)]
+        std::os::unix::fs::symlink("../.git", root.join("src/into-git")).unwrap();
+        #[cfg(windows)]
         link_folder(&root.join(".git"), &root.join("src").join("into-git"));
         let dir = Dir::open_ambient_dir(root, ambient_authority()).unwrap();
         let mut checks = GitChecks::new(&dir);
@@ -609,5 +615,36 @@ mod tests {
         // A search reads no link and no folder.
         assert!(!checks.searchable(Path::new("src/into-git"), "src/into-git"));
         assert!(!checks.searchable(Path::new("deep/x"), "deep/x"));
+    }
+
+    #[test]
+    fn a_folder_that_becomes_a_link_after_the_check_never_leads_out_of_the_root() {
+        let base = tempfile::tempdir().unwrap();
+        let root = base.path().join("root");
+        let outside = base.path().join("outside");
+        for folder in [root.join("src"), outside.clone()] {
+            std::fs::create_dir_all(folder).unwrap();
+        }
+        std::fs::write(root.join("src").join("a.txt"), "inside").unwrap();
+        std::fs::write(outside.join("a.txt"), "outside").unwrap();
+        let dir = Dir::open_ambient_dir(&root, ambient_authority()).unwrap();
+        let mut checks = GitChecks::new(&dir);
+        let path = Path::new("src/a.txt");
+        let read = || {
+            let mut text = String::new();
+            open_file(&dir, path, "src/a.txt", false)
+                .map(|mut file| file.read_to_string(&mut text).map(|_| text))
+        };
+        assert!(checks.searchable(path, "src/a.txt"));
+        assert_eq!(read().unwrap().unwrap(), "inside");
+        // Another process swaps the folder for a link out of the root between
+        // the check and the open: the path now leads out of the root, and the
+        // open through the handle of the root refuses it, whatever the checks
+        // keep.
+        std::fs::remove_dir_all(root.join("src")).unwrap();
+        link_folder(&outside, &root.join("src"));
+        let swapped = std::fs::read_to_string(root.join("src").join("a.txt"));
+        assert_eq!(swapped.unwrap(), "outside");
+        assert!(read().is_err(), "the search read a file outside the root");
     }
 }

@@ -35,3 +35,10 @@ These rules keep each request of the protocol inside the folders that the user o
 9. The engine also reaches the workspace files that the user opens, and `.vvorkflow/state/` in the projects root, only to read and write the workspaces and their state.\
    A remote client reaches only the workspace files in the projects root.\
    [Projects and workspaces](../architecture/workspaces.md#workspaces) gives the rules of the workspaces.
+10. A search of the text of a worktree checks each folder once for git data, and keeps the result until the search ends.\
+    So a file costs only the check of its own entry, not a check of each folder above it.\
+    The kept results decide only which files are git data.\
+    The search still opens each file through the handle of the root, as rule 3 says, so a kept result never lets a read out of the root.\
+    Known limit: while a search runs, another process that runs as the user can change a folder that the search checked into a link to the git data of the root, as rule 5 says.\
+    The search can then read a file of the git data one time, and show its lines.\
+    It never reads a file outside the root.
