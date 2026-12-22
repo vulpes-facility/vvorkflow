@@ -775,6 +775,28 @@ mod tests {
             },
         )
         .await;
+        let hold = |ep: Endpoint, action| async move {
+            let mut ws = cli::request(
+                &ep,
+                Request::Hold {
+                    agent: Agent::Claude,
+                    native,
+                    key,
+                    action,
+                },
+            )
+            .await
+            .unwrap();
+            assert!(matches!(cli::read(&mut ws).await, Ok(Response::Data(_))));
+        };
+        hold(
+            old.clone(),
+            holds::Action::Enter {
+                id: "question".into(),
+                kind: holds::Kind::Question,
+            },
+        )
+        .await;
         let primary = start(&new, &second, &settings).await;
         assert_eq!(
             discovery::resolve(old.clone(), None)
@@ -868,6 +890,28 @@ mod tests {
             },
         )
         .await;
+        for socket in [&mut listener, &mut watching] {
+            assert!(
+                timeout(Duration::from_millis(100), cli::read(socket))
+                    .await
+                    .is_err()
+            );
+        }
+        assert_eq!(
+            call(new.clone(), 1, Command::Inbox)
+                .await
+                .as_array()
+                .unwrap()
+                .len(),
+            1
+        );
+        hold(
+            new.clone(),
+            holds::Action::Leave {
+                id: "question".into(),
+            },
+        )
+        .await;
         assert!(matches!(
             timeout(Duration::from_secs(3), cli::read(&mut listener)).await,
             Ok(Ok(Response::Notice))
@@ -909,5 +953,149 @@ mod tests {
         .await
         .unwrap();
         primary.abort();
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 3)]
+    async fn the_live_mailbox_defers_an_event_wait_and_a_codex_queue_until_clear() {
+        #[cfg(unix)]
+        let dir = tempfile::tempdir_in("/tmp").unwrap();
+        #[cfg(windows)]
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        let settings = root.join("config/settings.json");
+        std::fs::create_dir_all(settings.parent().unwrap()).unwrap();
+        let ep = Endpoint::in_folder(root.join("run"));
+        let engine = Arc::new(Engine::new(&root).unwrap());
+        let server = start(&ep, &engine, &settings).await;
+        let session = engine
+            .create_session(vvorkflow_protocol::CreateSession {
+                columns: 80,
+                rows: 24,
+                profile: None,
+                worktree: None,
+                workspace: Some("alpha".into()),
+            })
+            .unwrap();
+        let profile = discovery::resolve(ep.clone(), None)
+            .unwrap()
+            .profile
+            .unwrap();
+        let mut agents = vec![];
+        for agent in [Agent::Claude, Agent::Codex, Agent::Agy] {
+            let native = Uuid::new_v4();
+            let mut ws = cli::request(
+                &ep,
+                Request::Register {
+                    scope: registration::Scope {
+                        cwd: root.clone(),
+                        workspace: None,
+                        terminal: None,
+                        processes: vec![],
+                        cleared: false,
+                        resumed: false,
+                    },
+                    agent,
+                    native,
+                    monitor: None,
+                },
+            )
+            .await
+            .unwrap();
+            let Ok(Response::Data(value)) = cli::read(&mut ws).await else {
+                panic!()
+            };
+            let file = registration::path(&ep, Some(&profile), agent, native).unwrap();
+            let key = Uuid::from_slice(&std::fs::read(file).unwrap()).unwrap();
+            agents.push((
+                agent,
+                native,
+                key,
+                value["id"].as_str().unwrap().to_owned(),
+                ws,
+            ));
+        }
+        let (sender, from, proof, _, _) = agents[0];
+        for (agent, native, key, address, mut owner) in agents.drain(1..) {
+            let hold = |action| Request::Hold {
+                agent,
+                native,
+                key,
+                action,
+            };
+            let plugin = |command| Request::Plugin {
+                processes: vec![],
+                agent,
+                native,
+                key,
+                command: Some(command),
+            };
+            let mut enter = cli::request(
+                &ep,
+                hold(holds::Action::Enter {
+                    id: "prompt".into(),
+                    kind: holds::Kind::Permission,
+                }),
+            )
+            .await
+            .unwrap();
+            assert!(matches!(cli::read(&mut enter).await, Ok(Response::Data(_))));
+            let mut listener = cli::request(&ep, plugin(Command::Listen)).await.unwrap();
+            for index in 0..2 {
+                let mut send = cli::request(
+                    &ep,
+                    Request::Plugin {
+                        processes: vec![],
+                        agent: sender,
+                        native: from,
+                        key: proof,
+                        command: Some(Command::Send {
+                            target: Target::Agent(address.clone()),
+                            key: format!("{address}-{index}"),
+                            body: "during a prompt".into(),
+                        }),
+                    },
+                )
+                .await
+                .unwrap();
+                assert!(matches!(cli::read(&mut send).await, Ok(Response::Data(_))));
+            }
+            let mut inbox = cli::request(&ep, plugin(Command::Inbox)).await.unwrap();
+            let Ok(Response::Data(pending)) = cli::read(&mut inbox).await else {
+                panic!()
+            };
+            assert_eq!(pending.as_array().unwrap().len(), 2);
+            for socket in [&mut listener, &mut owner] {
+                assert!(
+                    timeout(Duration::from_millis(75), cli::read(socket))
+                        .await
+                        .is_err()
+                );
+            }
+            let mut release = cli::request(&ep, hold(holds::Action::ClearAll))
+                .await
+                .unwrap();
+            assert!(matches!(
+                cli::read(&mut release).await,
+                Ok(Response::Data(_))
+            ));
+            assert!(matches!(
+                timeout(Duration::from_secs(2), cli::read(&mut listener)).await,
+                Ok(Ok(Response::Notice))
+            ));
+            if agent == Agent::Codex {
+                assert!(
+                    matches!(timeout(Duration::from_secs(2),cli::read(&mut owner)).await, Ok(Ok(Response::Queue(id))) if id == native)
+                );
+            }
+            for socket in [&mut listener, &mut owner] {
+                assert!(
+                    timeout(Duration::from_millis(50), cli::read(socket))
+                        .await
+                        .is_err()
+                );
+            }
+        }
+        engine.sessions().get(&session.id).unwrap().kill();
+        server.abort();
     }
 }
