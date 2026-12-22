@@ -11,6 +11,8 @@ mod files;
 mod git;
 pub mod input_trace;
 mod locale;
+pub mod paths;
+pub use paths::RealPath;
 pub mod process;
 mod profiles;
 pub use profiles::agents as agent_programs;
@@ -131,7 +133,7 @@ struct Root {
     projects_root: bool,
     /// Other checkouts inside this one, relative to this root.
     nested: Vec<PathBuf>,
-    path: PathBuf,
+    path: RealPath,
     /// The folder, opened when the user opened it. The engine reads through
     /// this handle, so a path that changes later, for example to a symbolic
     /// link, cannot lead a read out of the folder.
@@ -235,7 +237,7 @@ impl Root {
 /// requests can reach.
 pub struct Engine {
     projects: Projects,
-    roots: Mutex<BTreeMap<PathBuf, Arc<Root>>>,
+    roots: Mutex<BTreeMap<RealPath, Arc<Root>>>,
     sessions: Arc<Sessions>,
     /// The watches of the worktrees.
     watches: watch::Watches,
@@ -254,14 +256,14 @@ struct Projects {
     path: PathBuf,
     /// The path after its symbolic links, which the paths of the roots are
     /// in when they are in the projects root.
-    canonical: PathBuf,
+    canonical: RealPath,
     dir: Dir,
 }
 
 impl Engine {
     /// Canonical root for the server's device configuration boundary.
     pub fn canonical_projects_root(&self) -> &Path {
-        &self.projects.canonical
+        self.projects.canonical.as_path()
     }
 
     /// Starts the engine on a projects root from [`projects_root`].
@@ -275,9 +277,7 @@ impl Engine {
                 format!("{} is not an absolute path.", projects_root.display()),
             ));
         }
-        let canonical = projects_root
-            .canonicalize()
-            .map_err(|error| io_error(error, &projects_root.to_string_lossy()))?;
+        let canonical = resolved(projects_root, &projects_root.to_string_lossy())?;
         Ok(Engine {
             projects: Projects {
                 dir: open_dir(projects_root)?,
@@ -347,7 +347,10 @@ impl Engine {
                 let path = absolute(&write.path)?;
                 let folder = self.remote_real(path.parent().unwrap_or(&path), &write.path)?;
                 // A workspace file may sit directly in the projects root.
-                let file = folder.join(path.file_name().unwrap_or_default());
+                let file = path
+                    .file_name()
+                    .and_then(|name| folder.child(name.to_str()?))
+                    .ok_or_else(|| not_shared(&write.path))?;
                 self.remote_project(&file, &write.path)?;
                 for project in &write.projects {
                     self.check_remote_project(project)?;
@@ -414,8 +417,8 @@ impl Engine {
     /// one answer whether or not it exists (`permissionDenied`): the engine
     /// tells that a path is missing only when the part that exists is in the
     /// root.
-    fn remote_real(&self, path: &Path, name: &str) -> Result<PathBuf, EngineError> {
-        match path.canonicalize() {
+    fn remote_real(&self, path: &Path, name: &str) -> Result<RealPath, EngineError> {
+        match RealPath::resolve(path) {
             Ok(real) => {
                 self.remote_project(&real, name)?;
                 Ok(real)
@@ -424,7 +427,7 @@ impl Engine {
                 let shared = path
                     .ancestors()
                     .skip(1)
-                    .find_map(|folder| folder.canonicalize().ok())
+                    .find_map(|folder| RealPath::resolve(folder).ok())
                     .is_some_and(|real| self.remote_project(&real, name).is_ok());
                 Err(if shared {
                     io_error(failed, name)
@@ -436,10 +439,10 @@ impl Engine {
     }
 
     // Some owners use a repository itself as the projects root.
-    fn remote_project(&self, path: &Path, name: &str) -> Result<(), EngineError> {
+    fn remote_project(&self, path: &RealPath, name: &str) -> Result<(), EngineError> {
         if path
-            .strip_prefix(&self.projects.canonical)
-            .is_ok_and(|relative| !is_private_folder(relative))
+            .relative_to(&self.projects.canonical)
+            .is_some_and(|relative| !is_private_folder(relative))
         {
             Ok(())
         } else {
@@ -588,13 +591,13 @@ impl Engine {
         let folder = match &request.worktree {
             Some(worktree) => {
                 let root = self.root(worktree)?;
-                if !same_folder(&root.dir, &root.path) {
+                if !same_folder(&root.dir, root.path.as_path()) {
                     return Err(error(
                         ErrorCode::PermissionDenied,
-                        format!("{} is no longer the open folder.", root.path.display()),
+                        format!("{} is no longer the open folder.", root.path.as_str()),
                     ));
                 }
-                root.path.clone()
+                root.path.as_path().to_path_buf()
             }
             None => {
                 if !same_folder(&self.projects.dir, &self.projects.path) {
@@ -699,7 +702,7 @@ impl Engine {
                     .dir
                     .symlink_metadata(Path::new(&name).join(".git"))
                     .is_ok(),
-                path: display(&root.path.join(&name)),
+                path: display(&root.path.as_path().join(&name)),
                 name,
             })
             .collect();
@@ -721,7 +724,7 @@ impl Engine {
         // The answer gives the path of the project, which `folder.open`
         // takes: it is the new folder only while the path of the root leads
         // to the handle.
-        if !same_folder(&root.dir, &root.path) {
+        if !same_folder(&root.dir, root.path.as_path()) {
             return Err(error(
                 ErrorCode::FailedPrecondition,
                 format!("{} is no longer the projects root.", root.path.display()),
@@ -746,7 +749,7 @@ impl Engine {
         }
         Ok(Project {
             name: name.to_owned(),
-            path: display(&root.path.join(name)),
+            path: display(&root.path.as_path().join(name)),
             git: false,
         })
     }
@@ -773,82 +776,77 @@ impl Engine {
         remote: bool,
     ) -> Result<Repository, EngineError> {
         let path = absolute(&request.path)?;
-        let folder = path
-            .canonicalize()
-            .map_err(|error| io_error(error, &request.path))?;
-        utf8(&folder)?;
-        if !folder.is_dir() {
+        let folder = resolved(&path, &request.path)?;
+        if !folder.as_path().is_dir() {
             return Err(error(
                 ErrorCode::NotFound,
                 format!("{} is not a folder.", request.path),
             ));
         }
-        files::refuse_git_name(&folder, &request.path)?;
+        files::refuse_git_name(folder.as_path(), &request.path)?;
         if remote {
             self.remote_project(&folder, &request.path)?;
         }
-        let (repository, roots) = match git::toplevel(&folder) {
+        let (repository, roots) = match git::toplevel(folder.as_path()) {
             Some(top) => {
                 if remote {
                     self.remote_project(&top, &request.path)?;
                 }
                 // Compare canonical checkout paths to the base selected earlier.
-                // Do not follow a replacement symlink at the managed base.
-                let managed = request
-                    .worktree_root
-                    .as_deref()
-                    .map(PathBuf::from)
-                    .unwrap_or_else(|| self.projects.canonical.join(".worktrees"));
-                let entries = git::worktrees(&top)?;
+                // Do not follow a replacement symlink at the managed base: the
+                // app core wrote its text from a resolved path, and a text in
+                // another form matches no worktree.
+                let managed = match request.worktree_root.as_deref() {
+                    Some(text) => RealPath::issued(text),
+                    None => self.projects.canonical.child(".worktrees"),
+                };
+                let approved: Vec<RealPath> = request
+                    .approved
+                    .iter()
+                    .filter_map(|text| RealPath::issued(text))
+                    .collect();
+                let entries = git::worktrees(top.as_path())?;
                 // Each registered worktree, also one that this open leaves
                 // out or keeps pending, stays out of the requests of the
                 // worktrees around it.
-                let registered: Vec<PathBuf> =
+                let registered: Vec<RealPath> =
                     entries.iter().map(|(path, _)| path.clone()).collect();
                 let main = entries.first().map_or(&top, |entry| &entry.0);
-                let common = git::common_dir(&git::git_dir(&top)?, &top)?;
+                let common = git::common_dir(&git::git_dir(top.as_path())?, top.as_path())?;
                 let mut repository = Repository {
                     repository_id: Some(files::version(common.as_os_str().as_encoded_bytes())),
-                    name: name_of(
-                        if (remote && !main.starts_with(&self.projects.canonical))
-                            || main.to_str().is_none()
-                        {
-                            &top
-                        } else {
-                            main
-                        },
-                    ),
+                    name: name_of(if remote && !main.starts_with(&self.projects.canonical) {
+                        top.as_path()
+                    } else {
+                        main.as_path()
+                    }),
                     git: true,
                     worktrees: Vec::new(),
                     pending: Vec::new(),
                 };
                 let mut roots = Vec::new();
                 for (path, branch) in entries {
-                    // A worktree whose path is not UTF-8 has no exact text in
-                    // the protocol.
-                    let Ok(shown) = utf8(&path) else {
-                        continue;
-                    };
+                    let shown = path.as_str().to_owned();
                     if (remote && self.remote_project(&path, &request.path).is_err())
-                        || files::refuse_git_name(&path, &shown).is_err()
-                        || !path.is_dir()
+                        || files::refuse_git_name(path.as_path(), &shown).is_err()
+                        || !path.as_path().is_dir()
                     {
                         continue;
                     }
                     if !path.starts_with(&top)
-                        && !(managed.is_absolute() && path.starts_with(&managed))
-                        && !request.approved.contains(&shown)
+                        && !managed.as_ref().is_some_and(|base| path.starts_with(base))
+                        && !approved.contains(&path)
                     {
                         repository.pending.push(shown);
                         continue;
                     }
                     // A stale registration can now point at a different checkout.
                     let open = || -> Result<Root, EngineError> {
-                        let dir = open_dir(&path)?;
-                        let git_dir = git::git_dir(&path)?;
+                        let dir = open_dir(path.as_path())?;
+                        let git_dir = git::git_dir(path.as_path())?;
                         if path != top
-                            && (git::toplevel(&path).as_ref() != Some(&path)
-                                || git::common_dir(&git_dir, &path)? != common)
+                            && (git::toplevel(path.as_path()).as_ref() != Some(&path)
+                                || git::common_dir(&git_dir, path.as_path())? != common)
                         {
                             return Err(error(
                                 ErrorCode::PermissionDenied,
@@ -879,7 +877,7 @@ impl Engine {
                 for root in &mut roots {
                     root.nested = registered
                         .iter()
-                        .filter_map(|tree| tree.strip_prefix(&root.path).ok())
+                        .filter_map(|tree| tree.relative_to(&root.path))
                         .filter(|path| !path.as_os_str().is_empty())
                         .map(Path::to_owned)
                         .collect();
@@ -890,17 +888,17 @@ impl Engine {
                 let root = Root {
                     projects_root: folder == self.projects.canonical,
                     nested: Vec::new(),
-                    dir: open_dir(&folder)?,
+                    dir: open_dir(folder.as_path())?,
                     git_dir: None,
                     path: folder.clone(),
                 };
                 let repository = Repository {
                     repository_id: None,
-                    name: name_of(&folder),
+                    name: name_of(folder.as_path()),
                     git: false,
                     pending: Vec::new(),
                     worktrees: vec![Worktree {
-                        path: display(&folder),
+                        path: folder.as_str().to_owned(),
                         branch: None,
                         current: true,
                     }],
@@ -981,7 +979,7 @@ impl Engine {
         let _changes = self.changes();
         let shown = &request.path;
         let (path, kind) = if shown.is_empty() {
-            (root.path.clone(), EntryKind::Folder)
+            (root.path.as_path().to_path_buf(), EntryKind::Folder)
         } else {
             let path = files::file_path(shown)?;
             root.check_entry(path, shown)?;
@@ -1003,12 +1001,12 @@ impl Engine {
                     format!("{shown} is not a file or folder."),
                 ));
             };
-            (root.path.join(relative), kind)
+            (root.path.as_path().join(relative), kind)
         };
-        if !same_folder(&root.dir, &root.path) {
+        if !same_folder(&root.dir, root.path.as_path()) {
             return Err(error(
                 ErrorCode::PermissionDenied,
-                format!("{} is no longer the open folder.", root.path.display()),
+                format!("{} is no longer the open folder.", root.path.as_str()),
             ));
         }
         let path = path.into_os_string().into_string().map_err(|_| {
@@ -1036,13 +1034,13 @@ impl Engine {
         };
         // Git takes a path, not the handle: check that the path is still the
         // opened folder just before git runs.
-        if !same_folder(&root.dir, &root.path) {
+        if !same_folder(&root.dir, root.path.as_path()) {
             return Err(error(
                 ErrorCode::PermissionDenied,
-                format!("{} is no longer the open folder.", root.path.display()),
+                format!("{} is no longer the open folder.", root.path.as_str()),
             ));
         }
-        let mut changed = git::status(git_dir, &root.path)?;
+        let mut changed = git::status(git_dir, root.path.as_path())?;
         changed.retain(|change| root.shows_git_path(&change.path));
         Ok(changed)
     }
@@ -1165,21 +1163,21 @@ impl Engine {
     ) -> Result<Option<Arc<file_lists::FileList>>, EngineError> {
         // Git takes a path, not the handle: check that the path is still the
         // opened folder just before git runs.
-        if !same_folder(&root.dir, &root.path) {
+        if !same_folder(&root.dir, root.path.as_path()) {
             return Err(error(
                 ErrorCode::PermissionDenied,
-                format!("{} is no longer the open folder.", root.path.display()),
+                format!("{} is no longer the open folder.", root.path.as_str()),
             ));
         }
         // The watch leaves out the ignored files, so only a list without
         // them stays current with it.
-        let name = display(&root.path);
+        let name = root.path.as_str().to_owned();
         let (key, generation) = if include_ignored {
             (format!("{name}\0ignored"), None)
         } else {
             (name.clone(), self.watches.generation(&name))
         };
-        let (git_dir, worktree) = (git_dir.to_path_buf(), root.path.clone());
+        let (git_dir, worktree) = (git_dir.to_path_buf(), root.path.as_path().to_path_buf());
         self.file_lists.get(&key, generation, stop, move |process| {
             git::file_list(&git_dir, &worktree, include_ignored, process)
         })
@@ -1367,16 +1365,16 @@ impl Engine {
         let Some(git_dir) = &root.git_dir else {
             return Err(error(
                 ErrorCode::NotFound,
-                format!("{} is not in a git repository.", root.path.display()),
+                format!("{} is not in a git repository.", root.path.as_str()),
             ));
         };
-        if !same_folder(&root.dir, &root.path) {
+        if !same_folder(&root.dir, root.path.as_path()) {
             return Err(error(
                 ErrorCode::PermissionDenied,
-                format!("{} is no longer the open folder.", root.path.display()),
+                format!("{} is no longer the open folder.", root.path.as_str()),
             ));
         }
-        let bytes = git::show(git_dir, &root.path, revision, shown, TEXT_LIMIT)?;
+        let bytes = git::show(git_dir, root.path.as_path(), revision, shown, TEXT_LIMIT)?;
         let version = files::version(&bytes);
         Ok(FileText {
             text: files::text(bytes, shown)?,
@@ -1445,7 +1443,7 @@ impl Engine {
             root.protect_worktrees(path)?;
             root.check_entry(path, shown)?;
         }
-        entries::copy(&root.dir, &root.path, from, to)
+        entries::copy(&root.dir, root.path.as_path(), from, to)
     }
 
     /// Gives a file, a folder, or a symbolic link of an opened worktree a new
@@ -1467,7 +1465,7 @@ impl Engine {
         root.check_entry_itself(to, &request.to)?;
         entries::rename(
             &root.dir,
-            &root.path,
+            root.path.as_path(),
             (from, &request.from),
             (to, &request.to),
         )
@@ -1488,7 +1486,7 @@ impl Engine {
         let _changes = self.changes();
         root.check_entry_itself(path, shown)?;
         root.protect_worktrees(path)?;
-        entries::delete(&root.dir, &root.path, path, shown)
+        entries::delete(&root.dir, root.path.as_path(), path, shown)
     }
 
     /// Adds a client to the watch of an opened worktree
@@ -1506,12 +1504,13 @@ impl Engine {
     ) -> Result<(), EngineError> {
         let root = self.root(worktree)?;
         let git = root.git_dir.as_ref().map(|git_dir| {
-            let common = git::common_dir(git_dir, &root.path).unwrap_or_else(|_| git_dir.clone());
+            let common =
+                git::common_dir(git_dir, root.path.as_path()).unwrap_or_else(|_| git_dir.clone());
             (git_dir.clone(), common)
         });
         let spot = watch::Spot {
-            worktree: display(&root.path),
-            root: root.path.clone(),
+            worktree: root.path.as_str().to_owned(),
+            root: root.path.as_path().to_path_buf(),
             dir: root
                 .dir
                 .try_clone()
@@ -1564,10 +1563,10 @@ impl Engine {
             watch: None,
             path: key.to_owned(),
         })?;
-        let projects: Vec<PathBuf> = workspace
+        let projects: Vec<RealPath> = workspace
             .projects
             .iter()
-            .filter_map(|project| Path::new(project).canonicalize().ok())
+            .filter_map(|project| RealPath::resolve(project).ok())
             .collect();
         let roots: Vec<Arc<Root>> = self
             .roots
@@ -1578,7 +1577,7 @@ impl Engine {
             .collect();
         let common = |root: &Root| {
             let git_dir = root.git_dir.as_ref()?;
-            git::common_dir(git_dir, &root.path).ok()
+            git::common_dir(git_dir, root.path.as_path()).ok()
         };
         let shared: Vec<PathBuf> = roots
             .iter()
@@ -1593,19 +1592,23 @@ impl Engine {
                     .any(|project| root.path.starts_with(project))
                     || (!shared.is_empty() && common(root).is_some_and(|c| shared.contains(&c)))
             })
-            .map(|root| display(&root.path))
+            .map(|root| root.path.as_str().to_owned())
             .collect())
     }
 
+    /// The open folder of a worktree text that the engine gave, with no call
+    /// to the file system: a text in another form names no open folder.
     fn root(&self, path: &str) -> Result<Arc<Root>, EngineError> {
-        let path = absolute(path)?;
+        absolute(path)?;
         let roots = self.roots.lock().expect("the roots lock is never poisoned");
-        roots.get(&path).cloned().ok_or_else(|| {
-            error(
-                ErrorCode::PermissionDenied,
-                format!("{} is not an open folder.", path.display()),
-            )
-        })
+        RealPath::issued(path)
+            .and_then(|real| roots.get(&real).cloned())
+            .ok_or_else(|| {
+                error(
+                    ErrorCode::PermissionDenied,
+                    format!("{path} is not an open folder."),
+                )
+            })
     }
 }
 
@@ -1743,20 +1746,25 @@ fn display(path: &Path) -> String {
     path.to_string_lossy().into_owned()
 }
 
-/// The text of a path, which the protocol sends as UTF-8. The engine never
-/// puts a replacement character in a path or a name, so it refuses a path
-/// that is not UTF-8 (`invalidArgument`).
-fn utf8(path: &Path) -> Result<String, EngineError> {
-    path.to_str().map(str::to_owned).ok_or_else(|| {
-        error(
-            ErrorCode::InvalidArgument,
-            format!("{} is not a valid UTF-8 path.", path.display()),
-        )
-    })
-}
-
 pub(crate) fn error(code: ErrorCode, message: String) -> EngineError {
     EngineError { code, message }
+}
+
+/// The real path of `path`, the form of the keys and comparisons of the
+/// engine ([`RealPath`]): `notFound` for a missing path, and
+/// `invalidArgument` for a path that is not UTF-8. The engine never puts a
+/// replacement character in a path, as the protocol sends exact UTF-8.
+pub(crate) fn resolved(path: &Path, name: &str) -> Result<RealPath, EngineError> {
+    RealPath::resolve(path).map_err(|failed| {
+        if failed.kind() == std::io::ErrorKind::InvalidData {
+            error(
+                ErrorCode::InvalidArgument,
+                format!("{name} is not a valid UTF-8 path."),
+            )
+        } else {
+            io_error(failed, name)
+        }
+    })
 }
 
 pub(crate) fn io_error(error: std::io::Error, path: &str) -> EngineError {

@@ -206,6 +206,43 @@ fn a_project_that_is_gone_stays_in_its_workspace() {
     );
 }
 
+/// A project that is gone on this computer keeps the exact entry of the file
+/// when the workspace saves, so that a file that other computers share or
+/// that git tracks does not change.
+#[test]
+fn a_save_keeps_the_entry_of_a_gone_project_as_the_file_has_it() {
+    let place = place();
+    let file = place.root.join("app.vvorkflow-workspace");
+    std::fs::write(
+        &file,
+        r#"{"projects": [{"path": "api"}, {"path": "web"}, {"path": "./gone/../lost"}]}"#,
+    )
+    .unwrap();
+    std::fs::remove_dir(place.root.join("web")).unwrap();
+    let before = open(&place, &file);
+    place
+        .engine
+        .write_workspace(WriteWorkspace {
+            path: before.key.clone(),
+            expected_version: before.version.clone(),
+            projects: before.projects.clone(),
+            settings: WorkspaceSettings {
+                terminal_profile: Some("sh".to_owned()),
+            },
+        })
+        .unwrap();
+    let written: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&file).unwrap()).unwrap();
+    assert_eq!(
+        written,
+        json!({
+            "projects": [{"path": "api"}, {"path": "web"}, {"path": "./gone/../lost"}],
+            "settings": {"terminalProfile": "sh"},
+        })
+    );
+    assert_eq!(open(&place, &file).projects, before.projects);
+}
+
 /// A remote client gets a gone project in the projects root, as the owner
 /// does, with the version of the file, and can save that list back. Only a
 /// project outside the root leaves its list.
