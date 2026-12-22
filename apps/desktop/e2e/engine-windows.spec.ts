@@ -183,6 +183,28 @@ test('a folder of the command line opens when the engine refuses the recent work
   await expect(project(page, 'atlas-api')).toHaveCount(0)
 })
 
+test('a failed reopen of the last workspace shows in the status bar, and Retry reopens it', async ({
+  context,
+}) => {
+  const engine = new FakeEngine([api, web], [api])
+  engine.startup.set('main', [])
+  engine.refusals.set('workspace.recent', {
+    code: 'failedPrecondition',
+    message: 'The engine did not start in time.',
+  })
+  const page = await openWindow(context, engine, 'main')
+  const notice = page.locator('[data-slot="status-notice"]')
+  await expect(notice).toContainText(
+    'The last workspace did not reopen. The engine did not start in time.',
+  )
+  await expect(project(page, 'atlas-api')).toHaveCount(0)
+  engine.refusals.delete('workspace.recent')
+  await notice.getByRole('button', { name: 'Retry' }).click()
+  await expect(project(page, 'atlas-api')).toBeVisible()
+  // The place of the notice stays, so the layout does not move.
+  await expect(notice).not.toContainText('did not reopen')
+})
+
 test('a change of the workspace during a slow start leaves no terminal in the previous one', async ({
   context,
 }) => {
