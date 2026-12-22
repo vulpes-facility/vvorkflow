@@ -1223,6 +1223,16 @@ export const protocol = z.object({
       }),
     ),
   }),
+  match_processes: z
+    .object({
+      monitorKey: z.union([z.string(), z.null()]).optional(),
+      processes: z.array(z.number().int().gte(0)),
+      profile: z.string(),
+      watchEnds: z.boolean(),
+    })
+    .describe(
+      'Local mail RPC `session.matchProcesses`. Only the session host checks the\nprocesses and monitor key. This RPC is absent from the workbench API.',
+    ),
   open_folder: z
     .object({
       approved: z
@@ -1280,6 +1290,118 @@ export const protocol = z.object({
     })
     .describe('Opens a workspace (`docs/architecture.md`, "Workspaces").'),
   patch: z.object({ patch: z.string(), revision: z.string() }),
+  process_matches: z
+    .object({
+      admitted: z.array(z.string()),
+      sessions: z.array(
+        z
+          .object({
+            columns: z.number().int().gte(0).lte(65535),
+            folder: z
+              .string()
+              .describe(
+                'The absolute path of the folder where the shell started.',
+              ),
+            id: z.string(),
+            launched: z
+              .union([
+                z
+                  .object({
+                    depth: z
+                      .number()
+                      .int()
+                      .gte(0)
+                      .lte(255)
+                      .describe(
+                        '1: a launched session never launches another one.',
+                      ),
+                    effort: z.union([z.string(), z.null()]).optional(),
+                    id: z.string().describe('The ID of the launch.'),
+                    launchedMs: z
+                      .number()
+                      .int()
+                      .gte(0)
+                      .describe('UTC milliseconds.'),
+                    model: z.union([z.string(), z.null()]).optional(),
+                    parentAgent: z
+                      .union([
+                        z
+                          .string()
+                          .describe(
+                            'The public mail ID of the agent that launched it, if it had one.',
+                          ),
+                        z
+                          .null()
+                          .describe(
+                            'The public mail ID of the agent that launched it, if it had one.',
+                          ),
+                      ])
+                      .describe(
+                        'The public mail ID of the agent that launched it, if it had one.',
+                      )
+                      .optional(),
+                    parentId: z
+                      .string()
+                      .describe(
+                        'The terminal session of the agent that launched it.',
+                      ),
+                    parentProgram: z
+                      .union([
+                        z.literal('claude'),
+                        z.literal('codex'),
+                        z.literal('agy'),
+                        z.literal(null),
+                      ])
+                      .describe('The program of the agent that launched it.')
+                      .optional(),
+                    profile: z
+                      .string()
+                      .describe(
+                        'The launch profile: `claude`, `codex`, `agy` or `shell`.',
+                      ),
+                  })
+                  .describe(
+                    'The launch of an agent that started the session, or none for a\nterminal of the user. Since protocol 15.',
+                  ),
+                z
+                  .null()
+                  .describe(
+                    'The launch of an agent that started the session, or none for a\nterminal of the user. Since protocol 15.',
+                  ),
+              ])
+              .describe(
+                'The launch of an agent that started the session, or none for a\nterminal of the user. Since protocol 15.',
+              )
+              .optional(),
+            rows: z.number().int().gte(0).lte(65535),
+            title: z
+              .string()
+              .describe(
+                'The last title that the program set, or the name of the shell program,\nor the launch profile of a session that an agent launched.',
+              ),
+            workspace: z
+              .union([
+                z
+                  .string()
+                  .describe(
+                    'The key of the workspace that the session belongs to, or none. Since\nprotocol 5.',
+                  ),
+                z
+                  .null()
+                  .describe(
+                    'The key of the workspace that the session belongs to, or none. Since\nprotocol 5.',
+                  ),
+              ])
+              .describe(
+                'The key of the workspace that the session belongs to, or none. Since\nprotocol 5.',
+              )
+              .optional(),
+          })
+          .describe('A terminal session.'),
+      ),
+      shells: z.array(z.string()),
+    })
+    .describe('The matches on one engine. Never returns a monitor key.'),
   project: z
     .object({
       git: z.boolean().describe('True when the folder has a `.git` entry.'),

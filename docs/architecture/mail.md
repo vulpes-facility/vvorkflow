@@ -48,6 +48,10 @@ See the [README](../../README.md#install-the-pager-plugin) for installation and 
    It MUST NOT capture ancestors if it cannot read its console processes.\
    Other harnesses use only their Unix session or Windows console, because a shared Codex daemon can be the child of the shell of a different terminal.\
    The engine matches that information to a live terminal's shell process.\
+   The primary asks each earlier engine of the same profile to match the processes and the monitor key.\
+   Only the local mailbox accepts `session.matchProcesses`. It returns the matching session IDs and, for a registration, the workspace sessions and their `session.ended` events.\
+   The primary keeps the engine name with each session ID.\
+   If a session host stops, only the sessions of that host end.\
    If it matches more than one shell, the engine refuses the request.\
    Several agents can share a terminal, and terminals in the same folder have independent lifetimes.\
    When no captured process matches a shell, the engine matches the canonical working directory to the deepest enclosing start folder of a live workspace terminal.\

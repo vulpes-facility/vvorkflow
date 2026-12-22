@@ -1,12 +1,12 @@
 //! The local CLI addresses a run by harness and conversation. The public mail
 //! address never grants access. A shared app server can inherit another
 //! terminal's environment, so use the hook's working directory for routing.
+use super::session_host::{Hosts, Terminal};
 use super::*;
 use crate::Endpoint;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::{OnceLock, mpsc};
-use vvorkflow_engine::session::{Session, Sessions};
 
 #[derive(Serialize, Deserialize)]
 pub(super) struct Scope {
@@ -262,8 +262,7 @@ pub(crate) fn clear_stale_credentials(
 
 pub(super) struct Workspace {
     key: String,
-    sessions: Vec<Arc<Session>>,
-    client: u64,
+    sessions: Vec<Terminal>,
     end: Arc<Notify>,
     exact: bool,
     captured: bool,
@@ -272,8 +271,10 @@ pub(super) struct Workspace {
 }
 
 impl Workspace {
-    pub(super) fn includes(&self, terminal: &str) -> bool {
-        self.sessions.iter().any(|s| s.id() == terminal)
+    pub(super) fn includes(&self, (engine, terminal): (&str, &str)) -> bool {
+        self.sessions
+            .iter()
+            .any(|s| s.engine == engine && s.id() == terminal && !s.has_ended())
     }
 
     pub(super) fn terminal(&self) -> Option<&str> {
@@ -294,9 +295,9 @@ impl Workspace {
     }
 
     /// The session of the [`Workspace::verified`] terminal.
-    pub(super) fn verified_session(&self) -> Option<&Arc<Session>> {
+    pub(super) fn verified_session(&self) -> Option<&vvorkflow_protocol::SessionInfo> {
         match self.sessions.as_slice() {
-            [only] if self.captured => Some(only),
+            [only] if self.captured => Some(&only.info),
             _ => None,
         }
     }
@@ -320,63 +321,39 @@ impl Workspace {
         let Some(target) = other.terminal() else {
             return Ok(());
         };
-        if !self.includes(target) {
+        let same = |s: &Terminal| s.id() == target && s.engine == other.sessions[0].engine;
+        if !self.sessions.iter().any(same) {
             return Err("This conversation belongs to another terminal.");
         }
-        self.sessions.retain(|s| {
-            if s.id() == target {
-                return true;
-            }
-            s.detach(self.client);
-            false
-        });
+        self.sessions.retain(same);
         Ok(())
     }
-}
-
-impl Drop for Workspace {
-    fn drop(&mut self) {
-        for session in &self.sessions {
-            session.detach(self.client);
-        }
-    }
-}
-
-pub(super) fn calling_terminal(
-    sessions: &Sessions,
-    processes: &[u32],
-) -> Result<Option<String>, &'static str> {
-    if processes.is_empty() {
-        return Ok(None);
-    }
-    let mut origins = sessions.shells_in(processes);
-    if origins.len() > 1 {
-        return Err("Multiple terminal shells share this console.");
-    }
-    Ok(origins.pop())
 }
 
 pub(super) const MISSING: &str = "Open a vvorkflow workspace terminal in this folder first.";
 /// A caller in a terminal that the bound conversation does not use.
 pub(super) const OTHER_TERMINAL: &str =
     "The inferred conversation belongs to another terminal. Check vv help agent.";
-fn resolve(sessions: &Sessions, scope: Scope, client: u64) -> Result<Workspace, String> {
+fn resolve(hosts: Hosts, scope: Scope) -> Result<Workspace, String> {
     if !scope.cwd.is_absolute() {
         return Err(MISSING.into());
     }
     let cwd = scope.cwd.canonicalize().map_err(|_| MISSING)?;
-    let caller = calling_terminal(sessions, &scope.processes)?;
-    let origin = caller.as_deref();
+    let caller = hosts.caller()?;
+    let origin = caller.map(|(_, id)| id);
     if let (Some(found), Some(target)) = (origin, scope.terminal.as_deref())
         && found != target
     {
         return Err("The selected terminal differs from the calling terminal.".into());
     }
     let target = origin.or(scope.terminal.as_deref());
-    let mut matching = HashMap::<String, Vec<String>>::new();
+    let mut matching = HashMap::<String, Vec<(String, String)>>::new();
     let mut depth = 0;
-    for info in sessions.list() {
-        if target.is_some_and(|id| info.id != id) {
+    for session in &hosts.sessions {
+        let info = &session.info;
+        if caller.is_some_and(|(engine, _)| engine != session.engine)
+            || target.is_some_and(|id| info.id != id)
+        {
             continue;
         }
         let Some(key) = info.workspace.as_ref().filter(|s| !s.trim().is_empty()) else {
@@ -400,7 +377,7 @@ fn resolve(sessions: &Sessions, scope: Scope, client: u64) -> Result<Workspace, 
             matching
                 .entry(key.clone())
                 .or_default()
-                .push(info.id.clone());
+                .push((session.engine.clone(), info.id.clone()));
         }
     }
     if matching.len() > 1 {
@@ -414,19 +391,18 @@ fn resolve(sessions: &Sessions, scope: Scope, client: u64) -> Result<Workspace, 
     let mut workspace = Workspace {
         key,
         sessions: vec![],
-        client,
-        end: Arc::new(Notify::new()),
+        end: hosts.end.clone(),
         exact: target.is_some(),
         captured: caller.is_some(),
         cleared: scope.cleared,
         resumed: scope.resumed,
     };
-    for id in ids {
-        let Ok(session) = sessions.get(&id) else {
-            continue;
-        };
-        let end = workspace.end.clone();
-        if session.watch_end(client, Arc::new(move || end.notify_one())) {
+    for session in hosts.sessions {
+        if ids
+            .iter()
+            .any(|(engine, id)| engine == &session.engine && id == session.id())
+            && !session.has_ended()
+        {
             workspace.sessions.push(session);
         }
     }
@@ -455,19 +431,18 @@ pub(super) async fn join<S: AsyncRead + AsyncWrite + Unpin>(
             .find(|m| m.agent == agent && m.binding.1 == native)
             .map(|m| m.workspace.clone());
     }
-    let sessions = shared.engine.sessions().clone();
+    let hosts = Hosts::collect(shared, &scope.processes, monitor, Some(client)).await;
     let endpoint = shared.endpoint.clone();
     let (workspace, address) = tokio::task::spawn_blocking(move || {
-        let workspace = resolve(&sessions, scope, client)?;
+        let workspace = resolve(hosts, scope)?;
         let address = identity::address(&endpoint, agent, native)
             .map_err(|err| format!("Cannot load mail identity: {err}"))?;
         Ok::<_, String>((workspace, address))
     })
     .await
     .map_err(|_| "Could not resolve the workspace.")??;
-    let monitor = monitor.filter(|key| {
-        agent == Agent::Claude && workspace.sessions.iter().any(|s| s.admits_mailbox(*key))
-    });
+    let monitor =
+        monitor.filter(|_| agent == Agent::Claude && workspace.sessions.iter().any(|s| s.admitted));
     // The history files are read on their thread, never under the lock of
     // the mailbox.
     let saved = shared
@@ -532,7 +507,6 @@ mod tests {
         let workspace = Workspace {
             key: "alpha".into(),
             sessions: vec![],
-            client: 1,
             end: Arc::new(Notify::new()),
             exact: true,
             captured: false,

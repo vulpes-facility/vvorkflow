@@ -2,8 +2,9 @@
 //! agent that calls, the agents of its workspace, and the record of each
 //! terminal that an agent launches in its ledger.
 use super::*;
-use vvorkflow_engine::session::{LaunchOrigin, Session};
+use vvorkflow_engine::session::LaunchOrigin;
 use vvorkflow_protocol::MailLaunch;
+use vvorkflow_protocol::SessionInfo;
 
 /// A caller that is not one terminal of the registration.
 pub(crate) const NOT_VERIFIED: &str = "Run vv ide in the one workspace terminal of this agent. Its own processes must name the terminal.";
@@ -15,19 +16,22 @@ pub(crate) struct IdeCaller {
     pub(crate) agent: Agent,
     pub(crate) address: Uuid,
     pub(crate) workspace: String,
-    pub(crate) session: Arc<Session>,
+    pub(crate) session: SessionInfo,
 }
 
 impl IdeCaller {
     /// 0 for a terminal of the user, 1 for a launched one.
     pub(crate) fn depth(&self) -> u8 {
-        self.session.launched().map_or(0, |_| LaunchOrigin::DEPTH)
+        self.session
+            .launched
+            .as_ref()
+            .map_or(0, |_| LaunchOrigin::DEPTH)
     }
 }
 
 /// The launch fields of a terminal for the JSON of `vv ide`.
-pub(crate) fn launch_fields(session: Option<&Session>) -> Value {
-    match session.and_then(|session| session.launched()) {
+pub(crate) fn launch_fields(session: Option<&SessionInfo>) -> Value {
+    match session.and_then(|session| session.launched.as_ref()) {
         Some(launch) => json!({
             "launchedBy": launch.parent_agent,
             "profile": launch.profile,
@@ -49,7 +53,7 @@ impl Mail {
         agent: Agent,
         key: Uuid,
         native: Uuid,
-        terminal: Option<&str>,
+        terminal: Option<(&str, &str)>,
     ) -> Result<IdeCaller, &'static str> {
         let members = self.members();
         let member = members
@@ -59,14 +63,14 @@ impl Mail {
         let session = member
             .origin
             .as_ref()
+            .filter(|origin| terminal.is_some_and(|t| origin.includes(t)))
             .and_then(|origin| origin.verified_session())
-            .filter(|session| terminal == Some(session.id()))
             .ok_or(NOT_VERIFIED)?;
         Ok(IdeCaller {
             agent,
             address: member.address,
             workspace: member.workspace.clone(),
-            session: Arc::clone(session),
+            session: session.clone(),
         })
     }
 
@@ -85,9 +89,9 @@ impl Mail {
                 let mut value = json!({
                     "id": member.address,
                     "agent": member.agent,
-                    "terminal": session.map(|session| session.id()),
+                    "terminal": session.map(|session| session.id.as_str()),
                 });
-                let fields = launch_fields(session.map(Arc::as_ref));
+                let fields = launch_fields(session);
                 if let (Some(value), Value::Object(fields)) = (value.as_object_mut(), fields) {
                     value.extend(fields);
                 }

@@ -13,6 +13,7 @@ pub(crate) mod peers;
 mod registration;
 mod resume;
 mod rooms;
+mod session_host;
 mod subscriptions;
 pub(crate) use activity::now_ms;
 pub use cli::{cli, status_line};
@@ -45,6 +46,8 @@ const QUEUE_TIMEOUT: Duration = Duration::from_secs(10);
 
 #[derive(Serialize, Deserialize)]
 enum Request {
+    #[serde(rename = "session.matchProcesses")]
+    MatchProcesses(vvorkflow_protocol::MatchProcesses),
     Configure(Vec<peers::Destination>),
     ClaudeUsage {
         session: String,
@@ -529,7 +532,7 @@ impl Mail {
         key: Uuid,
         native: Uuid,
         command: Option<Command>,
-        caller: Option<&str>,
+        caller: Option<(&str, &str)>,
     ) -> Result<Answer, &'static str> {
         let mut members = self.members();
         let Some((&id, member)) = members
@@ -698,7 +701,7 @@ impl Mail {
             }
             Command::Listen => return Ok(Answer::Listen(member.signal.subscribe())),
             Command::Clear => {
-                let offer = resume::Handoff::new(member.origin.as_ref(), caller);
+                let offer = resume::Handoff::new(member.origin.as_ref(), caller.map(|(_, id)| id));
                 self.end(&mut members, id, offer);
                 return Ok(Answer::Once(Value::Null));
             }
@@ -1026,14 +1029,19 @@ pub(crate) async fn serve<S: AsyncRead + AsyncWrite + Unpin>(
         shared.mail.peers.discover().await;
     }
     let answer = match request {
+        Request::MatchProcesses(request) => {
+            session_host::serve(&mut ws, shared, client, request).await;
+            return;
+        }
         Request::ClaudeUsage {
             session,
             key,
             report,
         } => {
-            if shared.engine.sessions().get(&session).is_ok_and(|s| {
-                s.admits_mailbox(key) && s.info().workspace.is_some_and(|name| !name.is_empty())
-            }) {
+            if session_host::Hosts::collect(shared, &[], Some(key), None)
+                .await
+                .admits(&session)
+            {
                 shared.usage.report(report);
                 Ok(Answer::Once(Value::Null))
             } else {
@@ -1074,12 +1082,10 @@ pub(crate) async fn serve<S: AsyncRead + AsyncWrite + Unpin>(
             native,
             command,
         } => {
-            let caller = registration::calling_terminal(shared.engine.sessions(), &processes)
-                .and_then(|terminal| {
-                    shared
-                        .mail
-                        .ide_caller(agent, key, native, terminal.as_deref())
-                });
+            let caller = session_host::Hosts::collect(shared, &processes, None, None)
+                .await
+                .caller()
+                .and_then(|terminal| shared.mail.ide_caller(agent, key, native, terminal));
             let response = match caller {
                 Ok(caller) => match crate::ide::commands::run(shared, caller, command).await {
                     Ok(value) => Response::Data(value),
@@ -1096,13 +1102,10 @@ pub(crate) async fn serve<S: AsyncRead + AsyncWrite + Unpin>(
             key,
             native,
             command,
-        } => registration::calling_terminal(shared.engine.sessions(), &processes).and_then(
-            |caller| {
-                shared
-                    .mail
-                    .plugin(agent, key, native, command, caller.as_deref())
-            },
-        ),
+        } => session_host::Hosts::collect(shared, &processes, None, None)
+            .await
+            .caller()
+            .and_then(|caller| shared.mail.plugin(agent, key, native, command, caller)),
     };
     match answer {
         Ok(Answer::Drained(mut rx, result)) => {

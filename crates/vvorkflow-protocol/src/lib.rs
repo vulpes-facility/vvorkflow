@@ -759,6 +759,26 @@ pub struct TerminalProfile {
     pub default: bool,
 }
 
+/// Local mail RPC `session.matchProcesses`. Only the session host checks the
+/// processes and monitor key. This RPC is absent from the workbench API.
+#[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct MatchProcesses {
+    pub profile: String,
+    pub processes: Vec<u32>,
+    pub monitor_key: Option<String>,
+    pub watch_ends: bool,
+}
+
+/// The matches on one engine. Never returns a monitor key.
+#[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct ProcessMatches {
+    pub shells: Vec<String>,
+    pub admitted: Vec<String>,
+    pub sessions: Vec<SessionInfo>,
+}
+
 /// Lists the terminal sessions.
 #[derive(Clone, Debug, Default, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
@@ -1647,6 +1667,8 @@ pub fn schema() -> schemars::Schema {
         changed_path: ChangedPath,
         create_session: CreateSession,
         list_sessions: ListSessions,
+        match_processes: MatchProcesses,
+        process_matches: ProcessMatches,
         list_profiles: ListProfiles,
         list_agents: ListAgents,
         read_agent_usage: ReadAgentUsage,

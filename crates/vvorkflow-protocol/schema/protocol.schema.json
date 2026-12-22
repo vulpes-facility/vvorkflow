@@ -1964,6 +1964,37 @@
         "runs"
       ]
     },
+    "match_processes": {
+      "description": "Local mail RPC `session.matchProcesses`. Only the session host checks the\nprocesses and monitor key. This RPC is absent from the workbench API.",
+      "type": "object",
+      "properties": {
+        "monitorKey": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "processes": {
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "format": "uint32",
+            "minimum": 0
+          }
+        },
+        "profile": {
+          "type": "string"
+        },
+        "watchEnds": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "profile",
+        "processes",
+        "watchEnds"
+      ]
+    },
     "open_folder": {
       "description": "Opens a folder: a git repository, or a plain folder.\nOnly the selected folder and the admitted worktrees become roots.",
       "type": "object",
@@ -2024,6 +2055,148 @@
       "required": [
         "revision",
         "patch"
+      ]
+    },
+    "process_matches": {
+      "description": "The matches on one engine. Never returns a monitor key.",
+      "type": "object",
+      "properties": {
+        "admitted": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "sessions": {
+          "type": "array",
+          "items": {
+            "description": "A terminal session.",
+            "type": "object",
+            "properties": {
+              "columns": {
+                "type": "integer",
+                "format": "uint16",
+                "maximum": 65535,
+                "minimum": 0
+              },
+              "folder": {
+                "description": "The absolute path of the folder where the shell started.",
+                "type": "string"
+              },
+              "id": {
+                "type": "string"
+              },
+              "launched": {
+                "description": "The launch of an agent that started the session, or none for a\nterminal of the user. Since protocol 15.",
+                "type": [
+                  "object",
+                  "null"
+                ],
+                "properties": {
+                  "depth": {
+                    "description": "1: a launched session never launches another one.",
+                    "type": "integer",
+                    "format": "uint8",
+                    "maximum": 255,
+                    "minimum": 0
+                  },
+                  "effort": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "id": {
+                    "description": "The ID of the launch.",
+                    "type": "string"
+                  },
+                  "launchedMs": {
+                    "description": "UTC milliseconds.",
+                    "type": "integer",
+                    "format": "uint64",
+                    "minimum": 0
+                  },
+                  "model": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "parentAgent": {
+                    "description": "The public mail ID of the agent that launched it, if it had one.",
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "parentId": {
+                    "description": "The terminal session of the agent that launched it.",
+                    "type": "string"
+                  },
+                  "parentProgram": {
+                    "description": "The program of the agent that launched it.",
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "enum": [
+                      "claude",
+                      "codex",
+                      "agy",
+                      null
+                    ]
+                  },
+                  "profile": {
+                    "description": "The launch profile: `claude`, `codex`, `agy` or `shell`.",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "id",
+                  "parentId",
+                  "profile",
+                  "depth",
+                  "launchedMs"
+                ]
+              },
+              "rows": {
+                "type": "integer",
+                "format": "uint16",
+                "maximum": 65535,
+                "minimum": 0
+              },
+              "title": {
+                "description": "The last title that the program set, or the name of the shell program,\nor the launch profile of a session that an agent launched.",
+                "type": "string"
+              },
+              "workspace": {
+                "description": "The key of the workspace that the session belongs to, or none. Since\nprotocol 5.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "id",
+              "title",
+              "folder",
+              "columns",
+              "rows"
+            ]
+          }
+        },
+        "shells": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "shells",
+        "admitted",
+        "sessions"
       ]
     },
     "project": {
@@ -4978,6 +5151,8 @@
     "changed_path",
     "create_session",
     "list_sessions",
+    "match_processes",
+    "process_matches",
     "list_profiles",
     "list_agents",
     "read_agent_usage",
