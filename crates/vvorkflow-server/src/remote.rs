@@ -162,9 +162,27 @@ impl fmt::Debug for Token {
 
 #[cfg(test)]
 mod tests {
-    use super::{Remote, Token};
+    use super::{Remote, RemoteListener, Token};
 
     const TEXT: &str = "abcdefghijklmnopqrstuvwxyz0123456789-_";
+
+    /// A listener on all addresses would send the token to the network. The
+    /// socket is bound but does not listen, so it reaches no network.
+    #[tokio::test]
+    async fn the_remote_access_refuses_a_listener_that_is_not_on_loopback() {
+        use socket2::{Domain, Socket, Type};
+        let token = || Token::new(TEXT).unwrap();
+        let socket = Socket::new(Domain::IPV4, Type::STREAM, None).unwrap();
+        socket
+            .bind(&std::net::SocketAddr::from(([0, 0, 0, 0], 0)).into())
+            .unwrap();
+        socket.set_nonblocking(true).unwrap();
+        let all = tokio::net::TcpListener::from_std(socket.into()).unwrap();
+        let refused = RemoteListener::new(all, token()).err().unwrap();
+        assert!(refused.contains("only on this computer"), "{refused}");
+        let loopback = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        assert!(RemoteListener::new(loopback, token()).is_ok());
+    }
 
     #[test]
     fn a_token_has_32_to_256_safe_characters() {
