@@ -24,7 +24,7 @@ import { dirname, join } from 'node:path'
 import { after, before, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { engineIds, running, runEnvironment, stopRun } from './profile.ts'
-import { activeTitle, screen, typeInTerminal } from './terminal.ts'
+import { activePanel, activeTitle, screen, typeInTerminal } from './terminal.ts'
 import {
   Key,
   listens,
@@ -142,21 +142,28 @@ const printLine = (tail: string) => `node -e "console.log(6*7+'${tail}')"`
 /**
  * Starts a terminal with the shortcut, and runs `line` in it.
  *
- * @returns The title of its tab.
+ * @returns The title of its tab when `shows` shows, and the panel id of the
+ *   tab, which stays when the program changes the title.
  */
 async function runInNewTerminal(
   session: Session,
   line: string,
   shows: string,
-): Promise<string> {
+): Promise<{ title: string; panel: string }> {
   await ready(session)
+  const before = await activePanel(session)
   await session.keys([Key.control, Key.shift, 't'])
+  // The tab of the new terminal is active before the line runs.
+  const panel = await until(async () => {
+    const id = await activePanel(session)
+    return id.startsWith('terminal:') && id !== before ? id : undefined
+  }, 'the new terminal is active')
   await typeInTerminal(session, line)
   await until(
     async () => (await screen(session)).includes(shows),
     `${shows} shows`,
   )
-  return activeTitle(session)
+  return { title: await activeTitle(session), panel }
 }
 
 /** Opens a file of the Explorer with the keyboard. */
@@ -772,7 +779,7 @@ test(
     let title = ''
     try {
       await openFile(session, 'notes.md')
-      title = await runInNewTerminal(session, printLine('-vv'), '42-vv')
+      title = (await runInNewTerminal(session, printLine('-vv'), '42-vv')).title
       // The state of the tabs goes to the engine at most once a second.
       await new Promise((resolve) => setTimeout(resolve, 1500))
     } finally {
@@ -825,7 +832,7 @@ test(
     const session = await Session.start(driver, app!, [folder], environment())
     try {
       await openFile(session, 'notes.md')
-      const terminal = await runInNewTerminal(
+      const { title: terminal } = await runInNewTerminal(
         session,
         printLine('-tabs'),
         '42-tabs',
@@ -1285,10 +1292,14 @@ writeFileSync(${JSON.stringify(answers)}, JSON.stringify(answered))
 console.log('agent ' + 'done')
 `
 
-/** The tabs of the editor area: each title, and whether it is the active one. */
+/**
+ * The tabs of the editor area: the panel id and the title of each one, and
+ * whether it is the active one.
+ */
 const editorTabs = (session: Session) =>
-  session.run<{ title: string; active: boolean }[]>(
+  session.run<{ panel: string; title: string; active: boolean }[]>(
     `return [...document.querySelectorAll('.dv-tab')].map((tab) => ({
+      panel: tab.dataset.tabPanelId,
       title: tab.textContent.trim(),
       active: tab.classList.contains('dv-active-tab'),
     }))`,
@@ -1314,7 +1325,9 @@ test(
           .then(() => done('set'), (error) => done(JSON.stringify(error)))`,
       )
       assert.equal(policy, 'set')
-      const caller = await runInNewTerminal(
+      // The tab of the agent by its panel id: cmd.exe gives the tab its own
+      // title again when the agent ends.
+      const { panel: caller } = await runInNewTerminal(
         session,
         `node "${agent}"`,
         'agent done',
@@ -1337,8 +1350,9 @@ test(
         throw new Error(`${String(thrown)}: ${await describe(session)}`)
       })
       assert.deepEqual(
-        tabs.filter((tab) => tab.active).map((tab) => tab.title),
+        tabs.filter((tab) => tab.active).map((tab) => tab.panel),
         [caller],
+        JSON.stringify(tabs),
       )
       assert.ok(
         tabs.some((tab) => tab.title === 'notes.md' && !tab.active),
@@ -1366,7 +1380,7 @@ test(
         async () => (await screen(session)).includes('42-kept'),
         'the terminal of the agent runs the next line',
       )
-      assert.equal(await activeTitle(session), caller)
+      assert.equal(await activePanel(session), caller)
     } finally {
       await session.close()
     }

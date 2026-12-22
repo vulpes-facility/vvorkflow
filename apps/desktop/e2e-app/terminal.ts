@@ -20,6 +20,15 @@ export const activeTitle = (session: Session) =>
     `return document.querySelector('.dv-active-group [role="tab"][aria-selected="true"]')?.textContent ?? ''`,
   )
 
+/**
+ * The panel id of the active tab, which stays when its program changes the
+ * title, as cmd.exe does when a program in it ends.
+ */
+export const activePanel = (session: Session) =>
+  session.run<string>(
+    `return document.querySelector('.dv-active-group [role="tab"][aria-selected="true"]')?.dataset.tabPanelId ?? ''`,
+  )
+
 /** Wait for the active terminal to paint before sending input. */
 export async function typeInTerminal(session: Session, line: string) {
   const input = await session.wait(
