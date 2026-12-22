@@ -4,6 +4,7 @@ import type { Platform } from '@/shared/lib'
 import type { BrowserSource } from '../model/browser'
 import type { ChangeSource } from '../model/changes'
 import type { EngineSource } from '../model/engines'
+import type { AgentActionSource } from '../model/ide-actions'
 import type {
   ExplorerRepository,
   ExplorerSource,
@@ -109,6 +110,11 @@ export interface WorkbenchPageProps {
    * and the git status read again after each change.
    */
   changes?: ChangeSource
+  /**
+   * The actions of agents in the workspace. With it, an agent opens a file
+   * or a terminal in a background tab, with a notice in the status bar.
+   */
+  agentActions?: AgentActionSource
   /**
    * The engines of the connection manager. With it, the status bar starts
    * with the engine that the app uses, which opens Settings at Engine.

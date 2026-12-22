@@ -121,13 +121,23 @@ mod tests {
 
     #[test]
     fn check_the_selected_harness_and_semantic_version_before_install() {
+        // The minimum engine comes from the release, so that a new minimum
+        // changes no test.
+        let release: MailRelease = serde_json::from_slice(RELEASE).unwrap();
         for command in ["claude", "codex", "agy"] {
-            check_release(RELEASE, command, "0.15.0+build").unwrap();
-            for old in ["0.9.0", "0.14.9", "0.15.0-rc.1"] {
+            let minimum = &release.minimum_engine[command];
+            check_release(RELEASE, command, &format!("{minimum}+build")).unwrap();
+            let earlier = minimum
+                .minor
+                .checked_sub(1)
+                .map(|minor| semver::Version::new(minimum.major, minor, 9).to_string());
+            let old = ["0.0.1".to_owned(), format!("{minimum}-rc.1")];
+            for old in old.into_iter().chain(earlier) {
                 assert!(
-                    check_release(RELEASE, command, old)
+                    check_release(RELEASE, command, &old)
                         .unwrap_err()
-                        .contains("requires engine 0.15.0")
+                        .contains(&format!("requires engine {minimum}")),
+                    "{old}"
                 );
             }
         }

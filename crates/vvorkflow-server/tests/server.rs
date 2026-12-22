@@ -1745,7 +1745,7 @@ async fn the_launch_policy_notices_its_change_and_a_watch_gets_each_new_terminal
     let policy = ask(&mut watcher, 2, "agent.launchPolicy", json!({})).await;
     assert_eq!(policy["result"]["enabled"], false);
     assert_eq!(policy["result"]["maxConcurrent"], 2);
-    let watch = ask(&mut watcher, 3, "ide.watch", json!({})).await;
+    let watch = ask(&mut watcher, 3, "ide.watch", json!({"workspace": "w"})).await;
     assert_eq!(watch["result"], json!({}));
 
     let bad = ask(
@@ -1771,17 +1771,29 @@ async fn the_launch_policy_notices_its_change_and_a_watch_gets_each_new_terminal
         json!({"event": "agent.launchPolicyChanged", "params": {}})
     );
 
-    let session = create_session(&mut owner).await;
+    // A session of another workspace, and then one of the watched one.
+    let in_workspace = |workspace: &str| json!({"columns": 80, "rows": 24, "workspace": workspace});
+    let other = ask(&mut owner, 5, "session.create", in_workspace("x")).await;
+    let session = ask(&mut owner, 6, "session.create", in_workspace("w")).await;
+    let session = session["result"]["id"].as_str().unwrap().to_owned();
     let created = receive(&mut watcher).await.unwrap();
     assert_eq!(created["event"], "session.created");
     assert_eq!(created["params"]["id"], session.as_str());
     assert!(created["params"].get("launched").is_none());
+    // A watch of no workspace ends the watch: the next session gives no
+    // event, so the next message is the next answer.
+    let none = ask(&mut watcher, 5, "ide.watch", json!({"workspace": null})).await;
+    assert_eq!(none["result"], json!({}));
+    let later = ask(&mut owner, 7, "session.create", in_workspace("w")).await;
     // One notice for each read: the next change waits for a read.
     let again = ask(&mut owner, 4, "agent.setLaunchPolicy", json!({})).await;
     assert_eq!(again["result"]["enabled"], false);
     let catalog = ask(&mut watcher, 4, "agent.catalog", json!({})).await;
     assert_eq!(catalog["id"], 4);
     assert_eq!(catalog["result"].as_array().unwrap().len(), 3);
+    for id in [&other["result"]["id"], &later["result"]["id"]] {
+        engine.sessions().get(id.as_str().unwrap()).unwrap().kill();
+    }
     engine.sessions().get(&session).unwrap().kill();
     let stop = json!({"id": 9, "method": "shutdown", "params": {"force": true}});
     send(&mut owner, stop).await;

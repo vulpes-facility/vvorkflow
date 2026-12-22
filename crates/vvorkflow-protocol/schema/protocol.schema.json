@@ -885,6 +885,19 @@
               "description": "A file or a diff that an agent asks the workbench to open.",
               "type": "object",
               "properties": {
+                "agent": {
+                  "description": "The program of the agent that asks.",
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "enum": [
+                    "claude",
+                    "codex",
+                    "agy",
+                    null
+                  ]
+                },
                 "column": {
                   "description": "The column, from 1.",
                   "type": [
@@ -1008,6 +1021,19 @@
                       "description": "The terminal session of the agent that launched it.",
                       "type": "string"
                     },
+                    "parentProgram": {
+                      "description": "The program of the agent that launched it.",
+                      "type": [
+                        "string",
+                        "null"
+                      ],
+                      "enum": [
+                        "claude",
+                        "codex",
+                        "agy",
+                        null
+                      ]
+                    },
                     "profile": {
                       "description": "The launch profile: `claude`, `codex`, `agy` or `shell`.",
                       "type": "string"
@@ -1028,7 +1054,7 @@
                   "minimum": 0
                 },
                 "title": {
-                  "description": "The last title that the program set, or the name of the shell program.",
+                  "description": "The last title that the program set, or the name of the shell program,\nor the launch profile of a session that an agent launched.",
                   "type": "string"
                 },
                 "workspace": {
@@ -4326,7 +4352,7 @@
           ]
         },
         {
-          "description": "Sends the IDE events of a workspace to this connection: `ide.open`,\nand `session.created` to a connection that also runs terminals.\nAnswers [`Done`]. Since protocol 15.",
+          "description": "Sends the IDE events of a workspace to this connection, in place of\nthose of the last watch: `ide.open`, and `session.created` to a\nconnection that also runs terminals. With no workspace, the\nconnection gets none. Answers [`Done`]. Since protocol 15.",
           "type": "object",
           "properties": {
             "method": {
@@ -4334,7 +4360,7 @@
               "const": "ide.watch"
             },
             "params": {
-              "description": "Sends the IDE events of one workspace, or of each workspace, to this\nconnection.",
+              "description": "Sends the IDE events of one workspace to this connection, or with no\nworkspace ends the watch.",
               "type": "object",
               "properties": {
                 "workspace": {
@@ -4706,6 +4732,19 @@
               "description": "The terminal session of the agent that launched it.",
               "type": "string"
             },
+            "parentProgram": {
+              "description": "The program of the agent that launched it.",
+              "type": [
+                "string",
+                "null"
+              ],
+              "enum": [
+                "claude",
+                "codex",
+                "agy",
+                null
+              ]
+            },
             "profile": {
               "description": "The launch profile: `claude`, `codex`, `agy` or `shell`.",
               "type": "string"
@@ -4726,7 +4765,7 @@
           "minimum": 0
         },
         "title": {
-          "description": "The last title that the program set, or the name of the shell program.",
+          "description": "The last title that the program set, or the name of the shell program,\nor the launch profile of a session that an agent launched.",
           "type": "string"
         },
         "workspace": {
@@ -4820,7 +4859,7 @@
       ]
     },
     "watch_ide": {
-      "description": "Sends the IDE events of one workspace, or of each workspace, to this\nconnection.",
+      "description": "Sends the IDE events of one workspace to this connection, or with no\nworkspace ends the watch.",
       "type": "object",
       "properties": {
         "workspace": {

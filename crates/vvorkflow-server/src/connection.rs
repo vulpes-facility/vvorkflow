@@ -42,7 +42,7 @@ use vvorkflow_engine::Engine;
 use vvorkflow_engine::session::{ClientId, Delivery, Session};
 use vvorkflow_protocol::{
     ClientMessage, Done, EngineError, ErrorCode, Event, Frame, MAX_OPEN_REQUESTS, Request,
-    Response, ServerMessage, SessionEnded, SessionResized, WorktreeChanged,
+    Response, ServerMessage, SessionEnded, SessionResized, WatchIde, WorktreeChanged,
 };
 
 use crate::{Client, MAX_MESSAGE, Stop, Token};
@@ -103,6 +103,9 @@ pub(crate) struct Shared {
     pub(crate) launch: Arc<crate::agent_tools::launch::LaunchPolicy>,
     pub(crate) catalog: Arc<crate::agent_tools::catalog::Catalog>,
     pub(crate) ide: Arc<crate::ide::Ide>,
+    /// The settings file of the app (`--app-settings`), with the commands of
+    /// the agent programs that the owner set, or none.
+    pub(crate) settings: Option<std::path::PathBuf>,
     pub(crate) engine: Arc<Engine>,
     /// The blocking threads of all clients.
     pub(crate) workers: Arc<Semaphore>,
@@ -691,6 +694,11 @@ async fn read<S>(
                 watching_launch = true;
                 answer(send, id, Ok(Response::LaunchPolicy(shared.launch.get()))).await;
             }
+            Request::WatchIde(WatchIde { workspace: None }) => {
+                // A watch of no workspace ends the watch of the connection.
+                ide = None;
+                answer(send, id, Ok(Response::Done(Done {}))).await;
+            }
             Request::WatchIde(watch) => {
                 let value = if attached.remote.is_some() {
                     let request = Request::WatchIde(watch.clone());
@@ -706,10 +714,10 @@ async fn read<S>(
                         .as_ref()
                         .is_none_or(|rights| rights.0.contains(&crate::Permission::Terminal));
                     let scope = crate::ide::IdeScope {
-                        workspace: watch.workspace,
+                        workspace: watch.workspace.unwrap_or_default(),
                         terminal,
                     };
-                    ide = Some((shared.ide.watch(), scope));
+                    ide = Some(shared.ide.watch(scope));
                     Response::Done(Done {})
                 });
                 answer(send, id, value).await;
@@ -929,8 +937,9 @@ async fn read<S>(
                             Request::ReadAgentCatalog(read) if read.refresh == Some(true) => {
                                 Ok(Response::AgentCatalogs(catalog.refresh()))
                             }
+                            // A read reads a program again after its update.
                             Request::ReadAgentCatalog(_) => {
-                                Ok(Response::AgentCatalogs(catalog.read()))
+                                Ok(Response::AgentCatalogs(catalog.read_current()))
                             }
                             _ => unreachable!(),
                         })

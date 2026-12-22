@@ -70,6 +70,55 @@ impl From<&Entry> for MailRecord {
     }
 }
 
+impl From<&LaunchEntry> for MailRecord {
+    fn from(launch: &LaunchEntry) -> Self {
+        Self {
+            kind: MailRecordKind::Launch,
+            id: launch.id.to_string(),
+            time_ms: launch.time_ms,
+            from: party(&launch.from),
+            to: Vec::new(),
+            room: None,
+            broadcast: false,
+            reply_to: None,
+            body: None,
+            description: None,
+            launch: Some(launch.launch.clone()),
+        }
+    }
+}
+
+/// A record of a ledger: a message or a launch.
+enum LedgerItem<'a> {
+    Message(&'a Entry),
+    Launch(&'a LaunchEntry),
+}
+
+impl LedgerItem<'_> {
+    fn id(&self) -> Uuid {
+        match self {
+            Self::Message(entry) => entry.id,
+            Self::Launch(launch) => launch.id,
+        }
+    }
+
+    fn time_ms(&self) -> u64 {
+        match self {
+            Self::Message(entry) => entry.time_ms,
+            Self::Launch(launch) => launch.time_ms,
+        }
+    }
+}
+
+impl From<&LedgerItem<'_>> for MailRecord {
+    fn from(item: &LedgerItem<'_>) -> Self {
+        match item {
+            LedgerItem::Message(entry) => (*entry).into(),
+            LedgerItem::Launch(launch) => (*launch).into(),
+        }
+    }
+}
+
 impl From<&Record> for MailRecord {
     fn from(record: &Record) -> Self {
         let (kind, agent, description) = match record {
@@ -193,7 +242,18 @@ impl Archive {
         let (records, next) = match ledgers(target)? {
             (Kind::Agent, id) => {
                 let ledger: Ledger = self.shard(Kind::Agent, &id).map_err(shard)?;
-                page(ledger.entries.iter().rev(), |e| e.id, cursor, limit)?
+                // The messages and the launches, the newest first.
+                let mut items: Vec<LedgerItem<'_>> = ledger
+                    .entries
+                    .iter()
+                    .map(LedgerItem::Message)
+                    .chain(ledger.launches.iter().map(LedgerItem::Launch))
+                    .collect();
+                // A stable sort keeps the later of two records at one time
+                // first, as the ledger has them.
+                items.reverse();
+                items.sort_by_key(|item| std::cmp::Reverse(item.time_ms()));
+                page(items.iter(), LedgerItem::id, cursor, limit)?
             }
             (Kind::Room, id) => {
                 let log: RoomLog = self.shard(Kind::Room, &id).map_err(shard)?;

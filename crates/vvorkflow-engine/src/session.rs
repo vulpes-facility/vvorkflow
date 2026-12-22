@@ -116,6 +116,8 @@ pub struct LaunchOrigin {
     pub parent: String,
     /// The public mail ID of that agent, if it had one.
     pub parent_agent: Option<String>,
+    /// The program of that agent.
+    pub parent_program: Option<vvorkflow_protocol::MailAgent>,
     /// `claude`, `codex`, `agy` or `shell`.
     pub profile: String,
     pub model: Option<String>,
@@ -137,6 +139,9 @@ pub struct Launch {
     pub max_concurrent: usize,
     pub earlier: usize,
     pub now: Instant,
+    /// The variables that the launch sets, or removes with none, after those
+    /// of each session.
+    pub env: Vec<(String, Option<String>)>,
 }
 
 /// Admits a launch when fewer than `max` launched sessions, at most
@@ -1175,6 +1180,12 @@ impl Sessions {
         if let Some((name, value)) = crate::locale::shell_locale() {
             command.env(name, value);
         }
+        for (name, value) in launch.iter().flat_map(|launch| &launch.env) {
+            match value {
+                Some(value) => command.env(name, value),
+                None => command.env_remove(name),
+            }
+        }
         let mut child = pair
             .slave
             .spawn_command(command)
@@ -1188,9 +1199,14 @@ impl Sessions {
             }
         };
 
-        let name = Path::new(&program)
-            .file_name()
-            .map_or(program.clone(), |name| name.to_string_lossy().into_owned());
+        // A launched session has the name of its profile until its program
+        // sets a title.
+        let name = match &launch {
+            Some(launch) => launch.origin.profile.clone(),
+            None => Path::new(&program)
+                .file_name()
+                .map_or(program.clone(), |name| name.to_string_lossy().into_owned()),
+        };
         let session = Arc::new(Session {
             mailbox_key,
             id,
@@ -1375,6 +1391,7 @@ fn a_launched_session_has_its_origin_and_counts_apart_from_the_others() {
             id: id.into(),
             parent: "parent".into(),
             parent_agent: Some("agent".into()),
+            parent_program: Some(vvorkflow_protocol::MailAgent::Codex),
             profile: "shell".into(),
             model: None,
             effort: None,
@@ -1383,11 +1400,14 @@ fn a_launched_session_has_its_origin_and_counts_apart_from_the_others() {
         max_concurrent: 1,
         earlier: 0,
         now: start + Duration::from_secs(seconds),
+        env: Vec::new(),
     };
     let first = sessions
         .create_launched(root.path(), 80, 24, &profile, None, Some(launch("a", 0)))
         .unwrap();
     assert_eq!(first.launched.as_ref().map(|l| l.id.as_str()), Some("a"));
+    // Its tab has the name of the profile until the program sets a title.
+    assert_eq!(first.title, "shell");
     assert!(
         sessions
             .create_launched(root.path(), 80, 24, &profile, None, Some(launch("b", 10)))
@@ -1398,6 +1418,7 @@ fn a_launched_session_has_its_origin_and_counts_apart_from_the_others() {
         .create(root.path(), 80, 24, &profile, None)
         .unwrap();
     assert_eq!(manual.launched, None);
+    assert_eq!(manual.title, "cat");
     let killed = sessions.get(&first.id).unwrap();
     killed.kill();
     for _ in 0..200 {

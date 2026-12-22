@@ -148,7 +148,7 @@ The shell follows value 5 of the [core values](../core-values.md).
 8. A notice of the workbench, such as a failed workspace backup, a failed save, a file that changed on the disk, a problem with the workspace file, a failed action or a terminal problem, MUST NOT move or resize the editor area, the content of a tab or another region.\
    It shows in the status bar (`Notice`), never as a row above or below a region.\
    The status bar shows one notice at a time, by one rule (`firstNotice`).\
-   It shows first the notice that can lose edits, then the result of the last action, and then the state of a file, the workspace or a terminal.\
+   It shows first the notice that can lose edits, then the result of the last action, also an action of an agent, and then the state of a file, the workspace or a terminal.\
    A notice of a tab, such as a change on the disk, shows only while its tab is active (`PanelNotices`).\
    Until then it waits on the tab: the tab shows the icon of the notice in the place of the unsaved mark, and gives the message after "Unsaved changes" in its description.\
    The notice takes only the free space after the start items, on their row, so it never adds a row to the status bar.\

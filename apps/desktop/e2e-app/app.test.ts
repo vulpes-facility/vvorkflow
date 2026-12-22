@@ -1136,6 +1136,122 @@ async function endProcess(pid: number) {
   await until(async () => !alive(pid), `the process ${pid} ends`)
 }
 
+/** The conversation of the fake agent, as Claude Code names it. */
+const conversation = '33333333-3333-4333-8333-333333333333'
+
+/**
+ * A fake agent for a terminal of a workspace: it registers as Claude Code
+ * does at its start, opens a file of its project and launches a shell
+ * through `vv ide` (docs/architecture/workbench.md, "IDE actions of
+ * agents"), and writes each answer to `answers`.
+ */
+const fakeAgent = (
+  answers: string,
+) => `import { spawnSync } from 'node:child_process'
+import { writeFileSync } from 'node:fs'
+const env = { ...process.env, CLAUDE_CODE_SESSION_ID: '${conversation}' }
+const run = (args, input) => {
+  const done = spawnSync(process.env.VVORKFLOW_CLI, args, { env, input, encoding: 'utf8' })
+  return { args, status: done.status, out: done.stdout, err: done.stderr }
+}
+const start = { hook_event_name: 'SessionStart', session_id: '${conversation}' }
+const answered = [
+  run(['agent', 'hook', 'claude'], JSON.stringify(start)),
+  run(['ide', 'open', 'notes.md:1:3']),
+  run(['ide', 'launch', 'shell']),
+]
+writeFileSync(${JSON.stringify(answers)}, JSON.stringify(answered))
+console.log('agent ' + 'done')
+`
+
+/** The tabs of the editor area: each title, and whether it is the active one. */
+const editorTabs = (session: Session) =>
+  session.run<{ title: string; active: boolean }[]>(
+    `return [...document.querySelectorAll('.dv-tab')].map((tab) => ({
+      title: tab.textContent.trim(),
+      active: tab.classList.contains('dv-active-tab'),
+    }))`,
+  )
+
+test(
+  'an agent opens a file and a terminal behind its own terminal, which keeps the keyboard',
+  { skip: !app, timeout },
+  async () => {
+    const folder = project('agent-actions')
+    const answers = join(base, 'agent-answers.json')
+    const agent = join(base, 'agent.mjs')
+    writeFileSync(agent, fakeAgent(answers))
+    const session = await Session.start(driver, app!, [folder], environment())
+    try {
+      await opened(session, 'agent-actions')
+      // The owner lets agents launch a shell (docs/architecture/limits.md).
+      const policy = await session.runAsync<string>(
+        `const done = arguments[arguments.length - 1]
+        const params = { enabled: true, maxConcurrent: 1, profiles: { shell: { enabled: true } } }
+        window.__TAURI_INTERNALS__
+          .invoke('request', { request: { method: 'agent.setLaunchPolicy', params } })
+          .then(() => done('set'), (error) => done(JSON.stringify(error)))`,
+      )
+      assert.equal(policy, 'set')
+      const caller = await runInNewTerminal(
+        session,
+        `node "${agent}"`,
+        'agent done',
+      )
+      const answered = JSON.parse(readFileSync(answers, 'utf8')) as {
+        status: number
+        out: string
+      }[]
+      const said = JSON.stringify(answered)
+      assert.equal(answered[0]?.status, 0, said)
+      assert.match(answered[1]?.out ?? '', /"opened":\s*true/, said)
+      assert.match(answered[2]?.out ?? '', /"launched":\s*true/, said)
+
+      // Both tabs open behind the terminal of the agent, which stays the
+      // active tab: Welcome, the agent, the file and the launched shell.
+      const tabs = await until(async () => {
+        const all = await editorTabs(session)
+        return all.length === 4 ? all : undefined
+      }, 'the tabs of the agent open').catch(async (thrown: unknown) => {
+        throw new Error(`${String(thrown)}: ${await describe(session)}`)
+      })
+      assert.deepEqual(
+        tabs.filter((tab) => tab.active).map((tab) => tab.title),
+        [caller],
+      )
+      assert.ok(
+        tabs.some((tab) => tab.title === 'notes.md' && !tab.active),
+        JSON.stringify(tabs),
+      )
+      await until(
+        () =>
+          session.findText(
+            '[data-slot="status-notice"]',
+            'claude started a terminal',
+          ),
+        'the status bar tells the launch',
+      )
+
+      // The keyboard stays in the terminal of the agent, which runs the next
+      // line.
+      const focus = await session.run<string>(
+        `const input = document.activeElement
+        return input?.getAttribute('aria-label') === 'Terminal input' &&
+          input.closest('.dv-active-group') ? 'terminal' : String(input?.outerHTML).slice(0, 120)`,
+      )
+      assert.equal(focus, 'terminal')
+      await typeInTerminal(session, printLine('-kept'))
+      await until(
+        async () => (await screen(session)).includes('42-kept'),
+        'the terminal of the agent runs the next line',
+      )
+      assert.equal(await activeTitle(session), caller)
+    } finally {
+      await session.close()
+    }
+  },
+)
+
 // It runs last: each later start of the app uses the remote engine.
 test(
   'the connection manager changes only this window and remembers its engine',

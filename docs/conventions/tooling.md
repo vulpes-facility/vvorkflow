@@ -52,7 +52,7 @@ This file gives only the rules that are different from that plugin, or that it d
     The [Android build](../../README.md#android-preview) uses its own frontend entry and the client features of the Rust library.\
     It MUST omit the sidecar and the local engine.
 14. The `lint` and `test` scripts of `apps/desktop` check the whole Cargo workspace.\
-    The `crates` job of CI also runs clippy on `vvorkflow-server` on Windows without its default features, the features that the app core of Android uses, so that an item whose `cfg` is wider than the `cfg` of its users fails there.\
+    The `crates` job of CI also runs clippy on `vvorkflow-server` on macOS and Windows without its default features, the features that the app core of Android uses, so that an item whose `cfg` is wider than the `cfg` of its users fails there.\
     `apps/desktop/turbo.json` MUST include `crates/**` and the mail plugin in both tasks.
     The three mail plugins share one skill and have separate manifests.
     The server MUST include the files in `crates/vvorkflow-server/mail/` in the IDE package.\

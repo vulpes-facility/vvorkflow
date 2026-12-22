@@ -1,8 +1,8 @@
 {
-  "version": "1.9.1",
+  "version": "1.10.0",
   "minimumEngine": {
-    "claude": "0.15.0",
-    "codex": "0.15.0",
-    "agy": "0.15.0"
+    "claude": "0.16.0",
+    "codex": "0.16.0",
+    "agy": "0.16.0"
   }
 }

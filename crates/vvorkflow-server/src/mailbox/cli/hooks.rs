@@ -57,6 +57,27 @@ pub(super) async fn call(
     .await
 }
 
+/// Sends a `vv ide` command with the processes of this terminal, which the
+/// engine checks against the one terminal of the registration.
+pub(super) async fn call_ide(
+    binding: Option<(Agent, Uuid)>,
+    command: crate::ide::commands::IdeCommand,
+) -> Result<Socket, String> {
+    let (agent, native) = identity(binding)?;
+    let key = registration::key(agent, native)?;
+    request(
+        &Endpoint::of_user()?,
+        Request::Ide {
+            processes: terminal_processes(agent),
+            agent,
+            key,
+            native,
+            command,
+        },
+    )
+    .await
+}
+
 #[cfg(unix)]
 mod unix;
 #[cfg(unix)]

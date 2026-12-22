@@ -188,7 +188,7 @@ A failed terminal close shows the error and leaves the tab available.
 
 ### Terminals of a workspace
 
-1. A session belongs to the workspace in which the user starts it.\
+1. A session belongs to the workspace in which the user starts it, and a session that an agent launches belongs to the workspace of that agent.\
    `session.create` takes the key of the current workspace, and `session.list` answers the key of each session.\
    Both fields have been optional since protocol 5, as rule 6 of [Engine versions](engine.md#engine-versions) allows.
 2. One rule gives each session at most one window: a session shows only in the window that owns the workspace of its key.\
@@ -207,6 +207,7 @@ A failed terminal close shows the error and leaves the tab available.
    A window owns a workspace that it continues only when no other window owns it.\
    If another window owns it, the sessions of that workspace show only in that window.
 4. When a workspace becomes current, each of its sessions has a tab.\
+   The window, not the engine, writes the tab of each session in the state of the workspace, also the tab of a session that an agent launched, which opens behind the active tab ([IDE actions of agents](workbench.md#ide-actions-of-agents)).\
    The close of a terminal tab ends its session, after a question with two choices, End terminal and Cancel; the close of the window and a change of the workspace close no session ([Decisions](../core-values.md#decisions)).\
    A tab and its session are one: when the shell of a session ends, its tab closes with no question, and the session leaves the command palette and the list of terminals of the Welcome tab.\
    The command palette has Show terminal for each session of the current workspace that has no tab.
