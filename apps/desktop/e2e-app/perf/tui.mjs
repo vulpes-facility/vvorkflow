@@ -7,8 +7,9 @@
 // the frames.
 //
 // Usage: node tui.mjs <seconds> <frames per second> <log file>
-// Titles: "vvperf tui f=<frame>@<t>", with "k=<keys>@<t>" after a key, and
-// "vvperf tui exit" when it ends.
+// Titles: "vvperf tui f=<frame>@<t>", with "k=<keys>@<t>" after a key,
+// "vvperf tui done=<t>" after the last frame, and "vvperf tui exit" when it
+// ends.
 import { writeFileSync } from 'node:fs'
 import { echo, now, quiet, title } from './keys.mjs'
 
@@ -62,6 +63,9 @@ for (let due = start; due - start < Number(seconds) * 1000; due += interval) {
   n++
 }
 process.stdout.write('\x1b[?25h\x1b[?1049l')
+// The page sends no key after this title, so that the keys go quiet.
+state.phase = `tui done=${now().toFixed(1)}`
+title(state)
 await quiet(keys, 2000)
 writeFileSync(
   log,

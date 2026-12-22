@@ -18,9 +18,12 @@ try {
     }
     if ($ids.Count -gt 0) {
       $children = @{}
+      # CIM gives UInt32 ids, and a hashtable never matches them with the
+      # Int32 ids of Get-Process: each key is an Int32.
       foreach ($p in Get-CimInstance Win32_Process -Property ProcessId, ParentProcessId) {
-        if (-not $children.ContainsKey($p.ParentProcessId)) { $children[$p.ParentProcessId] = @() }
-        $children[$p.ParentProcessId] += [int]$p.ProcessId
+        $parentId = [int]$p.ParentProcessId
+        if (-not $children.ContainsKey($parentId)) { $children[$parentId] = @() }
+        $children[$parentId] += [int]$p.ProcessId
       }
       $processes = @{}
       foreach ($p in Get-Process) { $processes[$p.Id] = $p }
@@ -31,6 +34,7 @@ try {
         $queue.Enqueue(@($root, 0))
         while ($queue.Count -gt 0) {
           $id, $parent = $queue.Dequeue()
+          $id = [int]$id
           if ($seen.ContainsKey($id) -or -not $processes.ContainsKey($id)) { continue }
           $seen[$id] = $true
           $p = $processes[$id]

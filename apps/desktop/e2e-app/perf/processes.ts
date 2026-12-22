@@ -82,7 +82,9 @@ export class Processes {
   /** Samples the app `app` and the engines `engines` from now on. */
   track(app: number | undefined, engines: number[]) {
     for (const engine of engines) this.engines.add(engine)
-    const ids = [...(app ? [app] : []), ...engines]
+    // The engines go first: a process belongs to the first tree that has it,
+    // and an engine that the app started is in the tree of the app too.
+    const ids = [...engines, ...(app ? [app] : [])]
     writeFileSync(this.roots, ids.join('\n'))
   }
 

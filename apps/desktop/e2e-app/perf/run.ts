@@ -329,7 +329,10 @@ await scenario('S5 large folder', 25, async () => {
             60_000,
           )) - at
       } catch (error) {
-        notes.push(`Quick Open: ${String(error)}`)
+        failures.push({
+          scenario: `S5 Quick Open ${rep}`,
+          message: String(error),
+        })
       }
       await escape(cdp)
 
@@ -367,7 +370,7 @@ await scenario('S5 large folder', 25, async () => {
       values['git.afterChange'] = (await when(cdp, changes(2500))) - at
     })
       .catch((error: unknown) =>
-        notes.push(`repetition ${rep}: ${String(error)}`),
+        failures.push({ scenario: `S5 ${rep}`, message: String(error) }),
       )
       .finally(() => untouch(large))
     for (const [metric, value] of Object.entries(values))
@@ -494,14 +497,21 @@ async function titleShows(
   }
 }
 
-/** Sends a key every 500 ms until `done` is true: letters, Korean, or both. */
+/**
+ * Sends a key every 500 ms until `done` is true: letters, Korean, or both.
+ * Fails after `limit` ms.
+ */
 async function sendKeys(
   cdp: Cdp,
   kind: 'ascii' | 'ime' | 'both',
   done: () => Promise<boolean>,
+  limit: number,
 ) {
   const sent: Sent[] = []
+  const deadline = now() + limit
   for (let n = 0; !(await done()); n++) {
+    if (now() > deadline)
+      throw new Error(`The generator did not finish in ${limit / 1000} s.`)
     const korean = kind === 'ime' || (kind === 'both' && n % 2 === 1)
     if (korean) {
       const syllable = SYLLABLES[n % SYLLABLES.length]
@@ -543,12 +553,17 @@ async function generate(
   const sent =
     keys === 'none'
       ? []
-      : await sendKeys(cdp, keys, async () => {
-          finished ||= Boolean(
-            firstTitle(await fresh(), /done=|tui exit|vvperf \w+ exit/),
-          )
-          return finished
-        })
+      : await sendKeys(
+          cdp,
+          keys,
+          async () => {
+            finished ||= Boolean(
+              firstTitle(await fresh(), /done=|vvperf \w+ exit/),
+            )
+            return finished
+          },
+          300_000,
+        )
   await titleShows(cdp, new RegExp(`vvperf ${name} exit`), before)
   const shown = await fresh()
   const result = JSON.parse(readFileSync(log, 'utf8')) as {
