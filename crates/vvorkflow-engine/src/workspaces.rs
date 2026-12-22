@@ -4,6 +4,7 @@
 //! state of the tabs of each workspace, and the recent workspaces, in
 //! `.vvorkflow/state/` of the projects root, through the handle of the root.
 
+use std::collections::HashMap;
 use std::io::{Read as _, Write as _};
 use std::path::{Component, Path, PathBuf};
 
@@ -193,22 +194,10 @@ impl Engine {
             };
             let (file, version) = read_workspace_file(canonical.as_path(), &request.path)?;
             let folder = canonical.as_path().parent().unwrap_or(canonical.as_path());
-            // A project that is gone keeps its text, which compares with no
-            // path (`Engine::workspace_worktrees` resolves each project).
             let projects = file
                 .projects
-                .into_iter()
-                .map(|project| {
-                    let path = Path::new(&project.path);
-                    let path = if path.is_absolute() {
-                        path.to_path_buf()
-                    } else {
-                        folder.join(path)
-                    };
-                    RealPath::resolve(&path)
-                        .map(|real| real.as_str().to_owned())
-                        .unwrap_or_else(|_| display(&plain(&path)))
-                })
+                .iter()
+                .map(|project| project_text(entry_path(folder, &project.path)))
                 .collect();
             Workspace {
                 key: key.clone(),
@@ -269,17 +258,36 @@ impl Engine {
             })?
             .to_owned();
         let folder = resolved(path.parent().unwrap_or(&path), &request.path)?;
+        let file = folder
+            .child(&file_name)
+            .ok_or_else(|| crate::not_shared(&request.path))?;
+        // A project that is gone keeps the exact entry of the file, so that a
+        // file that other computers share or that git tracks does not change
+        // where one computer misses the folder. The version check below
+        // refuses the write when the file changed after this read.
+        let gone: HashMap<String, String> = read_workspace_file(file.as_path(), &request.path)
+            .map(|(current, _)| {
+                current
+                    .projects
+                    .into_iter()
+                    .filter_map(|entry| {
+                        let lost = entry_path(folder.as_path(), &entry.path).err()?;
+                        Some((display(&lost), entry.path))
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
         let projects = request
             .projects
             .iter()
             .map(|project| {
                 let path = absolute(project)?;
-                // A project that is gone keeps its text, and is never
-                // compared with the folder of the file.
+                // A project that is gone is never compared with the folder of
+                // the file.
                 let Ok(real) = RealPath::resolve(&path) else {
-                    return Ok(ProjectEntry {
-                        path: display(&plain(&path)),
-                    });
+                    let lost = display(&plain(&path));
+                    let path = gone.get(&lost).cloned().unwrap_or(lost);
+                    return Ok(ProjectEntry { path });
                 };
                 let relative = match real.relative_to(&folder) {
                     Some(inside) if inside.as_os_str().is_empty() => ".".to_owned(),
@@ -306,9 +314,6 @@ impl Engine {
                 "A workspace file has at most 1 MiB.".to_owned(),
             ));
         }
-        let file = folder
-            .child(&file_name)
-            .ok_or_else(|| crate::not_shared(&request.path))?;
         {
             let _changes = self.changes();
             if peer.is_some() {
@@ -580,6 +585,26 @@ fn scoped_state_file(key: &str, peer: Option<&[u8; 32]>) -> String {
 /// The name of the file of the state of a workspace: the SHA-256 of its key.
 fn state_file(key: &str) -> String {
     format!("{:x}.json", Sha256::digest(key.as_bytes()))
+}
+
+/// The project of the entry `entry` of a workspace file in `folder`: its
+/// real path, or, for a project that is gone, its path with no `.` and no
+/// `..`.
+fn entry_path(folder: &Path, entry: &str) -> Result<RealPath, PathBuf> {
+    let path = Path::new(entry);
+    let path = if path.is_absolute() {
+        path.to_path_buf()
+    } else {
+        folder.join(path)
+    };
+    RealPath::resolve(&path).map_err(|_| plain(&path))
+}
+
+/// The text of a project in a workspace. A project that is gone keeps the
+/// text of its path, which compares with no path
+/// (`Engine::workspace_worktrees` resolves each project).
+fn project_text(project: Result<RealPath, PathBuf>) -> String {
+    project.map_or_else(|lost| display(&lost), |real| real.as_str().to_owned())
 }
 
 /// A path with no `.` and no `..`, for a project that is gone, whose path
