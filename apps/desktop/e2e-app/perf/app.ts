@@ -40,6 +40,14 @@ export function stopApps() {
   apps.clear()
 }
 
+/**
+ * The version of WebView2 that the port of remote debugging gave at the last
+ * start (`Browser` of `/json/version`, such as `Edg/158.0.4370.61`), or
+ * unknown before a start.
+ */
+let browser = 'unknown'
+export const webviewVersion = () => browser.split('/').pop() ?? browser
+
 /** A started app, its page, and the times of its start. */
 export interface Started {
   child: ChildProcess
@@ -82,8 +90,11 @@ export async function start(
       const response = await fetch(version, {
         signal: AbortSignal.timeout(1000),
       })
-      await response.body?.cancel()
-      if (response.ok) webview = now()
+      if (response.ok) {
+        const answer = (await response.json()) as { Browser?: string }
+        browser = answer.Browser ?? browser
+        webview = now()
+      } else await response.body?.cancel()
     } catch {
       await pause(10)
     }

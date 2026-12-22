@@ -41,6 +41,7 @@ import {
   stopApps,
   SYLLABLES,
   titles,
+  webviewVersion,
   when,
   withText,
   type Started,
@@ -55,10 +56,19 @@ import {
   WIDE,
 } from './fixture.ts'
 import {
+  echoes,
+  exact,
+  matchKeys,
+  type InputErrors,
+  type Matched,
+  type Sent,
+} from './echo.ts'
+import {
   arrivalOf,
   EngineProbe,
   PAGE_PROBE,
   readTrace,
+  traceEnd,
   tracedAt,
   type Traced,
 } from './probe.ts'
@@ -612,51 +622,6 @@ await scenario('S3 loaded memory', 15, async () => {
   recordSpan('S3', 'after the app closes', engine)
 })
 
-/** A key that the baseline sent, and when. */
-interface Sent {
-  at: number
-  text: string
-  latin?: string
-}
-
-/** The keys that a generator got, from its log, against the keys sent. */
-function classify(sent: Sent[], received: string) {
-  const chars = [...received]
-  const counts = { ok: 0, lost: 0, repeated: 0, latin: 0, other: 0 }
-  let p = 0
-  for (const [index, key] of sent.entries()) {
-    if (chars[p] === key.text) {
-      counts.ok++
-      p++
-      while (chars[p] === key.text && sent[index + 1]?.text !== key.text) {
-        counts.repeated++
-        p++
-      }
-    } else if (
-      key.latin &&
-      chars.slice(p, p + key.latin.length).join('') === key.latin
-    ) {
-      counts.latin++
-      p += key.latin.length
-    } else counts.lost++
-  }
-  counts.other = chars.length - p
-  return counts
-}
-
-/**
- * The time that the echo of each key arrived in the page: the first title
- * with a count of keys at least its number.
- */
-function echoes(sent: Sent[], log: [number, string][]) {
-  const arrived: number[] = []
-  for (const [at, title] of log) {
-    const count = Number(/k=(\d+)@/.exec(title)?.[1] ?? 0)
-    while (arrived.length < count) arrived.push(at)
-  }
-  return sent.map((key, index) => (arrived[index] ?? NaN) - key.at)
-}
-
 const firstTitle = (log: [number, string][], pattern: RegExp) => {
   for (const [at, title] of log) {
     const match = pattern.exec(title)
@@ -799,6 +764,10 @@ async function generate(
     `node "${join(GENERATORS, script)}" ${args.join(' ')} "${log}"`,
   )
   await titleShows(cdp, new RegExp(`vvperf ${name}`), before, 60_000)
+  // The input of the command that started the generator is in the trace
+  // before its first title, so the keys start at the end of the trace now:
+  // a place in the file, and no time of another clock.
+  const traceFrom = probe ? traceEnd(inputTrace(probe)) : 0
   let finished = false
   const sent =
     keys === 'none'
@@ -835,16 +804,17 @@ async function generate(
   await pause(2000)
   await key(cdp, 'w', 'KeyW', 87, ['ctrl'])
   await pause(500)
-  const echo = echoes(sent, shown)
+  const matched = matchKeys(sent, result.keys.map(([, text]) => text).join(''))
+  const echo = echoes(sent, matched, shown)
   const trace =
-    probe && sent.length ? readTrace(inputTrace(probe), sent[0].at - 1) : []
+    probe && sent.length ? readTrace(inputTrace(probe), traceFrom) : []
   return {
     result,
     shown,
     sent,
     echo,
-    stages: probes && stages(sent, echo, result.keys, probes, trace),
-    errors: classify(sent, result.keys.map(([, text]) => text).join('')),
+    stages: probes && stages(sent, matched, echo, result.keys, probes, trace),
+    errors: matched.errors,
   }
 }
 
@@ -874,44 +844,52 @@ type Stage = (typeof STAGES)[number]
  * from the engine to its write into the PTY (`input.engine`), and from that
  * write to the read of the generator (`input.read`). `blocked` is the time
  * of the generator in its own writes before the read.
+ *
+ * Each key takes the times of the character that the generator read for it
+ * (`matchKeys`), and a key with no character of its own has no times. The input
+ * trace counts bytes and not keys, so its parts count only in a run where
+ * the generator read each key once, as it was sent.
  */
 function stages(
   sent: Sent[],
+  matched: Matched,
   echo: number[],
   reads: [number, string, (number | null)?, number?][],
   probes: { engine: [number, number][]; page: [number, number][] },
   trace: Traced[],
 ): Record<Stage, number>[] {
+  // The times of each character that the generator read.
   const read: number[] = []
   const written: number[] = []
   const blocked: number[] = []
-  let count = 0
-  for (const [at, text, wrote, busy] of reads) {
-    count += [...text].length
-    while (read.length < Math.min(count, sent.length)) {
+  for (const [at, text, wrote, busy] of reads)
+    for (const _ of text) {
       read.push(at)
       written.push(wrote ?? NaN)
       blocked.push(busy ?? NaN)
     }
-  }
-  const engineAt = arrivalOf(probes.engine, sent.length)
-  const pageAt = arrivalOf(probes.page, sent.length)
+  const engineAt = arrivalOf(probes.engine, read.length)
+  const pageAt = arrivalOf(probes.page, read.length)
   const [core, received, pty] = ['app', 'engine', 'pty'].map((part) =>
-    tracedAt(trace, part, sent),
+    exact(matched) ? tracedAt(trace, part, sent) : sent.map(() => NaN),
   )
-  return sent.map((key, index) => ({
-    input: (read[index] ?? NaN) - key.at,
-    'input.page': core[index] - key.at,
-    'input.core':
-      received[index] - (Number.isNaN(core[index]) ? key.at : core[index]),
-    'input.engine': pty[index] - received[index],
-    'input.read': (read[index] ?? NaN) - pty[index],
-    blocked: blocked[index] ?? NaN,
-    console: (written[index] ?? NaN) - (read[index] ?? NaN),
-    engine: engineAt[index] - (written[index] ?? NaN),
-    app: pageAt[index] - engineAt[index],
-    terminal: key.at + echo[index] - pageAt[index],
-  }))
+  return sent.map((key, index) => {
+    const char = matched.read[index]
+    const at = (times: number[]) => (char < 0 ? NaN : (times[char] ?? NaN))
+    return {
+      input: at(read) - key.at,
+      'input.page': core[index] - key.at,
+      'input.core':
+        received[index] - (Number.isNaN(core[index]) ? key.at : core[index]),
+      'input.engine': pty[index] - received[index],
+      'input.read': at(read) - pty[index],
+      blocked: at(blocked),
+      console: at(written) - at(read),
+      engine: at(engineAt) - at(written),
+      app: at(pageAt) - at(engineAt),
+      terminal: key.at + echo[index] - at(pageAt),
+    }
+  })
 }
 
 /**
@@ -925,14 +903,17 @@ function recordKeys(
     sent: Sent[]
     echo: number[]
     stages?: Record<Stage, number>[]
-    errors: ReturnType<typeof classify>
+    errors: InputErrors
   }[],
 ) {
   for (const kind of ['ascii', 'ime'] as const) {
     const ofKind = (_: unknown, index: number, sent: Sent[]) =>
       (sent[index].latin !== undefined) === (kind === 'ime')
+    // A key that the generator did not read has no echo.
     const latencies = runs.flatMap(({ sent, echo }) =>
-      echo.filter((_, index) => ofKind(_, index, sent)),
+      echo.filter(
+        (value, index) => ofKind(value, index, sent) && Number.isFinite(value),
+      ),
     )
     if (!latencies.length) continue
     record({
@@ -1077,20 +1058,6 @@ await scenario('S4c agent TUI', 12, async () => {
 })
 
 await processes.stop()
-
-/** The version of WebView2 from its key, or unknown. */
-function webviewVersion() {
-  const result = spawnSync(
-    'pwsh',
-    [
-      '-NoProfile',
-      '-Command',
-      `(Get-ItemProperty 'HKLM:\\SOFTWARE\\WOW6432Node\\Microsoft\\EdgeUpdate\\Clients\\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}').pv`,
-    ],
-    { encoding: 'utf8' },
-  )
-  return result.stdout.trim() || 'unknown'
-}
 
 const result = {
   schema: 1,

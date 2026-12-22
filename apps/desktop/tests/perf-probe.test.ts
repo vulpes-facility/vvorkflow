@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
+import { appendFileSync, mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -9,6 +9,7 @@ import {
   EngineProbe,
   PAGE_PROBE,
   readTrace,
+  traceEnd,
   tracedAt,
 } from '../e2e-app/perf/probe'
 
@@ -146,13 +147,19 @@ describe('the probes of the echo path', () => {
     const folder = mkdtempSync(join(tmpdir(), 'vv-trace-'))
     const file = join(folder, 'input-trace.log')
     expect(readTrace(file, 0)).toEqual([])
-    // An earlier line, two keys that the page sent together, a Korean
-    // syllable of three bytes, and a torn last line.
-    writeFileSync(
+    expect(traceEnd(file)).toBe(0)
+    // The input of the command of the generator, with a later time than the
+    // keys from another clock: the keys start at the end of the trace when
+    // the generator starts, and not at a time.
+    writeFileSync(file, 'app 50.0 9\nengine 51.0 9\n')
+    const from = traceEnd(file)
+    // Two keys that the page sent together, a Korean syllable of three
+    // bytes, and a torn last line.
+    appendFileSync(
       file,
-      'app 5.0 9\napp 10.0 2\nengine 11.5 1\nengine 12.0 1\napp 20.0 3\nengine 21.0 3\npty 22',
+      'app 10.0 2\nengine 11.5 1\nengine 12.0 1\napp 20.0 3\nengine 21.0 3\npty 22',
     )
-    const trace = readTrace(file, 10)
+    const trace = readTrace(file, from)
     expect(trace).toHaveLength(5)
     const sent = [{ text: 'a' }, { text: 'b' }, { text: '한' }, { text: 'c' }]
     expect(tracedAt(trace, 'app', sent)).toEqual([10, 10, 20, NaN])

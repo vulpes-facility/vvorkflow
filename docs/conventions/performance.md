@@ -8,13 +8,15 @@ It has no limits that fail a run yet: it records where the app is, so that a lat
 1. The baseline MUST run only on a CI runner, or on another computer that it can use alone.\
    It MUST NOT run as a load on the computer of the owner, because it shows the app and keeps the processor busy.
 2. On Windows, `.github/workflows/perf.yml` runs it on the `windows-2025` runner of GitHub, only when someone starts the workflow (`workflow_dispatch`).\
-   No pull request and no push waits for it, so it is not one of the checks of a merge.\
-   GitHub starts `workflow_dispatch` only for a workflow on the default branch, so until the workflow is on `main`, a push to its feature branch also starts it.
+   No pull request and no push starts it, so it is not one of the checks of a merge.\
+   GitHub starts `workflow_dispatch` only for a workflow that is on the default branch, so the workflow runs only after it is on `main`, and a run can then name another branch.
 3. It uses a release build without a bundle (`tauri build --no-bundle`), its own folders and its own engine (`apps/desktop/e2e-app/profile.ts`), and a large folder that it makes in each run, with no download.
 4. It drives only the WebView2 of the app, through the port of remote debugging of CI (Chrome DevTools Protocol): keys, IME edits and waits in the page.\
    It never presses a key of the system and never takes the foreground.
 5. A passive sampler (`apps/desktop/e2e-app/perf/sampler.ps1`) reads the private bytes, the working set and the processor time of each process every second, in four groups: the app, its WebView2, the engine, and the processes of the terminal sessions.\
-   It shows no window.
+   It shows no window.\
+   The processor time of a group in a span is the sum, for each process, of its time at its last sample in the span less its time at its first sample.\
+   Thus a process that starts and ends between two samples, such as a short `git.exe` of the engine, is not in it, and the time of a process before its first sample in the span is not in it either.
 6. macOS fills the same result later, and a run with a remote engine (O1) names the engine in the same result.
 
 ## Scenarios
@@ -70,8 +72,15 @@ The parts of the echo path of S4b, in the order that an echo takes them:
 
 The probes send each output twice from the engine and scan each batch of the page, so the S4b runs are not runs of S4.
 
+A lost, repeated or Latin key shifts each character after it, so the baseline matches the keys with the characters that the generator read by their text, with the fewest errors (`apps/desktop/e2e-app/perf/echo.ts`).\
+A key has an echo and the times of its path only when the generator read its own character.\
+A lost key and a key that the IME left as Latin letters have none, and a repeated or another character gives no key a time.\
+Each error counts in `input.lost`, `input.repeated`, `input.latin` or `input.other`.
+
 The app core and the engine note the parts of the input in the file that `VVORKFLOW_INPUT_TRACE` names, only in the runs of the baseline (`crates/vvorkflow-engine/src/input_trace.rs`).\
 Each line has the part, the time and the count of the key bytes, never the bytes.\
+The keys of a run start at the end of the file when the generator shows its first title, after the input of its command: a place in the file, and not a time, because the times of the file come from other clocks than the time of the first key.\
+The file counts bytes and not keys, so its parts count only in a run where the generator read each key once, as it was sent.\
 The answers of the terminal to the queries of a program, such as the place of the cursor, are escape sequences, and they also go to the engine as input, so the bytes in escape sequences do not count.\
 The parts come from the clocks of the page, the harness, the app core, the engine and the generator, so a part can be a few milliseconds below 0, and each part is diagnostic.\
 `blocked` is the time that the generator spent in its own writes before each read.\

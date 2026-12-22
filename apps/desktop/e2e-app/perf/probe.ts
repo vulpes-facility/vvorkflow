@@ -8,7 +8,7 @@
 // the first output with each count, so a run tells where the echo waits: in
 // the console, in the engine, on the way to the page, or in the terminal.
 import { randomBytes } from 'node:crypto'
-import { existsSync, readFileSync } from 'node:fs'
+import { existsSync, readFileSync, statSync } from 'node:fs'
 import { connect, type Socket } from 'node:net'
 import { join } from 'node:path'
 import { enginePipes } from '../profile.ts'
@@ -268,10 +268,20 @@ export interface Traced {
   bytes: number
 }
 
-/** The lines of the input trace in `file` from the time `since` on. */
-export function readTrace(file: string, since: number): Traced[] {
+/** The end of the input trace in `file`: a place in it, in bytes. */
+export const traceEnd = (file: string) =>
+  existsSync(file) ? statSync(file).size : 0
+
+/**
+ * The lines of the input trace in `file` after the place `from`, from
+ * `traceEnd`. A place in the file, and not a time, starts the lines, because
+ * the app core and the engine write their times with their own clocks.
+ */
+export function readTrace(file: string, from: number): Traced[] {
   if (!existsSync(file)) return []
-  return readFileSync(file, 'utf8')
+  return readFileSync(file)
+    .subarray(from)
+    .toString('utf8')
     .split('\n')
     .map((line) => line.split(' '))
     .filter((fields) => fields.length === 3)
@@ -280,7 +290,6 @@ export function readTrace(file: string, since: number): Traced[] {
       at: Number(at),
       bytes: Number(bytes),
     }))
-    .filter(({ at }) => at >= since)
 }
 
 /**
