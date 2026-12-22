@@ -1,7 +1,6 @@
-//! Test-only times of the parts of a search for the performance baseline
-//! (`docs/conventions/performance.md`, "Search parts"). With
-//! `VVORKFLOW_SEARCH_TRACE` naming a file, each search appends one line to
-//! it: the count of the listed and of the read files, the readers, and the
+//! Test-only times of the parts of a search for the performance baseline.
+//! With `VVORKFLOW_SEARCH_TRACE` naming a file, each search that is not
+//! stopped appends one line to it: the count of the listed and of the read files, the readers, and the
 //! time of each part in milliseconds, each with a name that ends in `_ms`. The line has no path and no text.
 //! Without the variable, a search takes no time and writes nothing.
 use std::fs::{File, OpenOptions};
@@ -102,13 +101,19 @@ impl SearchTimes {
         )
     }
 
-    /// Writes the line of the search, when the trace is on.
-    pub(crate) fn finish(&self, readers: usize, total: Duration) {
-        if !self.on {
-            return;
-        }
-        if let Some(Ok(mut file)) = trace().map(Mutex::lock) {
-            let _ = writeln!(file, "{}", self.line(readers, total));
+    /// The line of the trace of a search, when the trace is on and the
+    /// search was not stopped: a stopped search, as at each new key of a
+    /// query, gives no time of a whole search.
+    fn entry(&self, readers: usize, total: Duration, stopped: bool) -> Option<String> {
+        (self.on && !stopped).then(|| self.line(readers, total))
+    }
+
+    /// Writes the line of the search, by [`SearchTimes::entry`].
+    pub(crate) fn finish(&self, readers: usize, total: Duration, stopped: bool) {
+        if let Some(line) = self.entry(readers, total, stopped)
+            && let Some(Ok(mut file)) = trace().map(Mutex::lock)
+        {
+            let _ = writeln!(file, "{line}");
         }
     }
 }
@@ -137,6 +142,18 @@ mod tests {
             .parse()
             .unwrap();
         assert!(read >= 5.0, "{line}");
+    }
+
+    #[test]
+    fn a_stopped_search_writes_no_line() {
+        let times = SearchTimes::with(true);
+        times.count(true);
+        assert!(times.entry(1, Duration::from_millis(3), false).is_some());
+        assert_eq!(times.entry(1, Duration::from_millis(3), true), None);
+        assert_eq!(
+            SearchTimes::with(false).entry(1, Duration::ZERO, false),
+            None
+        );
     }
 
     #[test]

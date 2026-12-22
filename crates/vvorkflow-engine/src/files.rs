@@ -96,6 +96,8 @@ pub(crate) struct GitChecks<'a> {
     clean: HashMap<PathBuf, bool>,
     /// The identity of the `.git` entry of each real folder, if it has one.
     gits: HashMap<PathBuf, Option<Rc<same_file::Handle>>>,
+    /// The identity of an open file: [`file_entry`], which a test replaces.
+    entry_of: fn(&File) -> io::Result<same_file::Handle>,
 }
 
 impl<'a> GitChecks<'a> {
@@ -105,6 +107,7 @@ impl<'a> GitChecks<'a> {
             real: HashMap::new(),
             clean: HashMap::new(),
             gits: HashMap::new(),
+            entry_of: file_entry,
         }
     }
 
@@ -145,11 +148,7 @@ impl<'a> GitChecks<'a> {
             return Some(file);
         }
         let again = open_file(self.dir, path, shown, false).ok()?;
-        let entry = |file: &File| {
-            file.try_clone()
-                .and_then(|file| same_file::Handle::from_file(file.into_std()))
-                .ok()
-        };
+        let entry = |file: &File| (self.entry_of)(file).ok();
         (entry(&file)? == entry(&again)?).then_some(again)
     }
 
@@ -179,14 +178,12 @@ impl<'a> GitChecks<'a> {
             return Err(in_git_data(shown));
         }
         // Only a folder with a `.git` entry has a file that can be that
-        // entry under another name; a copy of the handle opens nothing.
-        if let Some(git) = self.git(&folder).map_err(failed)? {
-            let found = file
-                .try_clone()
-                .and_then(|file| same_file::Handle::from_file(file.into_std()));
-            if found.is_ok_and(|found| found == *git) {
-                return Err(in_git_data(shown));
-            }
+        // entry under another name. A file with no identity can be that
+        // entry, so the check fails closed and refuses it.
+        if let Some(git) = self.git(&folder).map_err(failed)?
+            && (self.entry_of)(file).map_err(failed)? == *git
+        {
+            return Err(in_git_data(shown));
         }
         Ok(())
     }
@@ -215,9 +212,11 @@ impl<'a> GitChecks<'a> {
             return Ok(*known);
         }
         let parent = folder.parent().unwrap_or(Path::new(""));
+        // A folder with no identity can be the `.git` entry: the check fails
+        // closed, as for a file.
         let clean = self.clean(parent)?
             && match self.git(parent)? {
-                Some(git) => !identity(self.dir, folder).is_ok_and(|found| found == *git),
+                Some(git) => identity(self.dir, folder)? != *git,
                 None => true,
             };
         self.clean.insert(folder.to_owned(), clean);
@@ -309,6 +308,12 @@ fn in_git_data(shown: &str) -> EngineError {
         ErrorCode::PermissionDenied,
         format!("{shown} is in the git data of the worktree."),
     )
+}
+
+/// The entry of the file system of an open file, as [`identity`] gives it
+/// for a path. A copy of the handle opens nothing.
+fn file_entry(file: &File) -> io::Result<same_file::Handle> {
+    same_file::Handle::from_file(file.try_clone()?.into_std())
 }
 
 /// The entry of the file system that a path reaches, which does not change
@@ -664,6 +669,41 @@ mod tests {
                 .is_none()
         );
         assert!(checks.open(Path::new("deep/x"), "deep/x").is_none());
+    }
+
+    #[test]
+    fn a_search_refuses_a_file_whose_identity_it_cannot_read_beside_a_git_entry() {
+        let base = tempfile::tempdir().unwrap();
+        let root = base.path();
+        for folder in [".git", "src", "sub"] {
+            std::fs::create_dir_all(root.join(folder)).unwrap();
+        }
+        for file in ["top.txt", "src/a.txt", "sub/b.txt"] {
+            std::fs::write(root.join(file), "text").unwrap();
+        }
+        std::fs::write(root.join("sub/.git"), "gitdir: ../.git").unwrap();
+        let dir = Dir::open_ambient_dir(root, ambient_authority()).unwrap();
+        let mut checks = GitChecks::new(&dir);
+        checks.entry_of = |_| Err(io::Error::other("no identity"));
+        // A file beside a `.git` entry can be that entry under another name,
+        // so with no identity the check refuses it. A folder with no `.git`
+        // entry needs no identity of its files.
+        for (path, allowed) in [
+            ("top.txt", false),
+            ("sub/b.txt", false),
+            ("src/a.txt", true),
+        ] {
+            let shown = path;
+            let path = Path::new(path);
+            assert_eq!(checks.open(path, shown).is_some(), allowed, "{shown}");
+            assert_eq!(
+                checks
+                    .refuse_file(path, &dir.open(path).unwrap(), shown)
+                    .is_ok(),
+                allowed,
+                "{shown}"
+            );
+        }
     }
 
     #[test]

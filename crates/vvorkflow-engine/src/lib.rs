@@ -1243,8 +1243,9 @@ impl Engine {
                 !full
             },
         );
-        times.finish(search::reader_count(), started.elapsed());
-        Ok(full || stop.load(std::sync::atomic::Ordering::Relaxed))
+        let stopped = stop.load(std::sync::atomic::Ordering::Relaxed);
+        times.finish(search::reader_count(), started.elapsed(), stopped);
+        Ok(full || stopped)
     }
 
     pub fn replace_matches(
