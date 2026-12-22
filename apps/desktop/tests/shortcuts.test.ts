@@ -29,8 +29,8 @@ function press(
   const letter = parts.pop() ?? ''
   const mac = platform === 'macos'
   const positions: Record<string, string> = {
-    '{': 'BracketLeft',
-    '}': 'BracketRight',
+    '[': 'BracketLeft',
+    ']': 'BracketRight',
   }
   return {
     key: letter,
@@ -71,10 +71,51 @@ describe('the table of the keys', () => {
             commandOf(chord(press(key, platform), platform)!, platform),
             `${platform} ${key}`,
           ).toBe(id)
-    const brace = chord(press('ctrl+shift+}', 'windows'), 'windows')
-    expect(brace).toBe('mod+shift+}')
-    expect(commandOf(brace!, 'windows')).toBeUndefined()
+    const bracket = chord(press('ctrl+shift+]', 'windows'), 'windows')
+    expect(bracket).toBe('mod+shift+]')
+    expect(commandOf(bracket!, 'windows')).toBeUndefined()
   })
+
+  it.each([
+    ['Control', { ctrlKey: true }],
+    ['Shift', { ctrlKey: true, shiftKey: true }],
+    ['Alt', { ctrlKey: true, altKey: true }],
+    ['Meta', { metaKey: true }],
+    ['Dead', { ctrlKey: true }],
+    ['Unidentified', { ctrlKey: true }],
+    ['Process', { ctrlKey: true }],
+    ['Enter', { ctrlKey: true }],
+    ['F13', { ctrlKey: true }],
+  ])(
+    'gives no key for %s, a name that the table does not use',
+    (key, modifiers) => {
+      for (const platform of platforms) {
+        const event = {
+          key,
+          code: '',
+          metaKey: false,
+          ctrlKey: false,
+          altKey: false,
+          shiftKey: false,
+          ...modifiers,
+        }
+        // Command is a modifier of macOS only.
+        if (event.metaKey && platform !== 'macos') continue
+        expect(chord(event, platform), platform).toBeUndefined()
+      }
+    },
+  )
+
+  it.each(['Tab', 'PageUp', 'PageDown'])(
+    'gives a key for %s, a name that the table uses',
+    (key) => {
+      for (const platform of platforms)
+        expect(
+          chord({ ...press('ctrl+' + key, platform), code: '' }, platform),
+          platform,
+        ).toBe(normalize('ctrl+' + key, platform))
+    },
+  )
 
   it('moves between the tabs by the keys of the terminals of each system', () => {
     const keys = (id: string, platform: (typeof platforms)[number]) =>
@@ -89,17 +130,17 @@ describe('the table of the keys', () => {
         'mod+PageUp',
       ])
     }
-    // Control+Tab, Control+PageDown, and Command+} (Command+Shift+] on a
-    // US layout).
+    // Control+Tab, Control+PageDown, and Command+Shift+], whose key is `]`
+    // in WKWebView.
     expect(keys('next-tab', 'macos')).toEqual([
       'ctrl+Tab',
       'ctrl+PageDown',
-      'mod+shift+}',
+      'mod+shift+]',
     ])
     expect(keys('previous-tab', 'macos')).toEqual([
       'ctrl+shift+Tab',
       'ctrl+PageUp',
-      'mod+shift+{',
+      'mod+shift+[',
     ])
     // A terminal gives these keys to the workbench.
     for (const platform of platforms)
@@ -120,8 +161,8 @@ describe('the table of the keys', () => {
     expect(conflict('go-back', 'ctrl+PageDown', changes, 'windows')).toBe(
       'Next tab',
     )
-    expect(conflict('go-back', 'mod+shift+}', {}, 'macos')).toBe('Next tab')
-    expect(conflict('go-back', 'mod+shift+}', {}, 'windows')).toBeUndefined()
+    expect(conflict('go-back', 'mod+shift+]', {}, 'macos')).toBe('Next tab')
+    expect(conflict('go-back', 'mod+shift+]', {}, 'windows')).toBeUndefined()
   })
 
   it('records only Ctrl or Command with a letter, a digit or the comma', () => {
@@ -129,7 +170,7 @@ describe('the table of the keys', () => {
     expect(recordable('mod+1')).toBe(true)
     expect(recordable('mod+,')).toBe(true)
     expect(recordable('mod+Tab')).toBe(false)
-    expect(recordable('mod+shift+}')).toBe(false)
+    expect(recordable('mod+shift+]')).toBe(false)
   })
 
   it('gives the line history a key of the workbench, which a terminal keeps for no program', () => {

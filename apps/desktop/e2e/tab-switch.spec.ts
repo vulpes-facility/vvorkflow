@@ -83,12 +83,43 @@ async function open(page: Page, platform: 'macos' | 'windows') {
 }
 
 /**
+ * Command+Shift+] and Command+Shift+[ as WKWebView gives them: the key
+ * without Shift (docs/architecture/workbench.md, "Keyboard"). The keyboard
+ * of Playwright gives `}` and `{` there, as Chromium does, so the test sends
+ * these keydowns itself.
+ */
+const wkWebView: Record<string, { key: string; code: string }> = {
+  'Meta+Shift+]': { key: ']', code: 'BracketRight' },
+  'Meta+Shift+[': { key: '[', code: 'BracketLeft' },
+}
+
+/** Presses a key, or sends the keydown and keyup of WKWebView for it. */
+async function send(page: Page, key: string) {
+  const sent = wkWebView[key]
+  if (!sent) return page.keyboard.press(key)
+  await page.evaluate((sent) => {
+    const target = document.activeElement ?? document.body
+    for (const type of ['keydown', 'keyup'])
+      target.dispatchEvent(
+        new KeyboardEvent(type, {
+          ...sent,
+          shiftKey: true,
+          metaKey: true,
+          bubbles: true,
+          cancelable: true,
+          composed: true,
+        }),
+      )
+  }, sent)
+}
+
+/**
  * Presses each key, and checks after each one the selected tab, and that the
  * focus is in its content.
  */
 async function press(page: Page, presses: [key: string, tab: string][]) {
   for (const [key, tab] of presses) {
-    await page.keyboard.press(key)
+    await send(page, key)
     await expect
       .poll(() => state(page), `${key} shows ${tab}`)
       .toMatchObject({ selected: tab, focus: content[tab] })
@@ -126,13 +157,13 @@ test('on macOS, Control+Tab and Command+Shift+] move to the next tab, and Contro
   await open(page, 'macos')
   await press(page, [
     ['Control+Tab', 'status-bar.tsx'],
-    ['Meta+Shift+BracketRight', 'claude'],
+    ['Meta+Shift+]', 'claude'],
     ['Control+PageDown', 'Welcome'],
-    ['Meta+Shift+BracketLeft', 'claude'],
+    ['Meta+Shift+[', 'claude'],
     ['Control+Shift+Tab', 'status-bar.tsx'],
     ['Control+PageUp', 'codex feat/explorer'],
-    ['Meta+Shift+BracketLeft', 'Welcome'],
-    ['Meta+Shift+BracketRight', 'codex feat/explorer'],
+    ['Meta+Shift+[', 'Welcome'],
+    ['Meta+Shift+]', 'codex feat/explorer'],
   ])
   expect(await page.evaluate(() => window.terminalInput)).toEqual([])
   await page.keyboard.type('ok')

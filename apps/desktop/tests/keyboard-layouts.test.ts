@@ -68,8 +68,8 @@ const us = keys({
   '`': ['`', 'Backquote', '~'],
   "'": ["'", 'Quote', '"'],
   // The keys that print { and } with Shift.
-  '{': ['[', 'BracketLeft', '{'],
-  '}': [']', 'BracketRight', '}'],
+  '[': ['[', 'BracketLeft', '{'],
+  ']': [']', 'BracketRight', '}'],
   // The keys with a name, which each layout has.
   Tab: ['Tab', 'Tab', 'Tab'],
   PageUp: ['PageUp', 'PageUp', 'PageUp'],
@@ -190,14 +190,19 @@ type Modifiers = Partial<
   Record<'ctrlKey' | 'metaKey' | 'altKey' | 'shiftKey', boolean>
 >
 
-/** The keydown of a printed key with modifiers, as a plain object. */
+/**
+ * The keydown of a printed key with modifiers, as a plain object. With
+ * Command, WKWebView gives the character of the key without Shift:
+ * Command+Shift+] gives `]`.
+ */
 function keydown(
   printed: Printed,
   modifiers: Modifiers = {},
   extra: { altGraph?: boolean; isComposing?: boolean; keyCode?: number } = {},
 ) {
   return {
-    key: modifiers.shiftKey ? printed.shifted : printed.key,
+    key:
+      modifiers.shiftKey && !modifiers.metaKey ? printed.shifted : printed.key,
     code: printed.code,
     ctrlKey: false,
     metaKey: false,

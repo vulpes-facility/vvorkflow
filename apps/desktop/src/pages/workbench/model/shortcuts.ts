@@ -30,15 +30,15 @@ export const assignable = {
   'new-terminal': { name: 'New terminal', keys: ['mod+shift+t'] },
   'new-browser-tab': { name: 'New browser tab' },
   // The keys of the tabs of Windows Terminal and GNOME Terminal, and on
-  // macOS also of Terminal.app: Command+} and Command+{ are Command+Shift+]
-  // and Command+Shift+[ on a US layout.
+  // macOS also of Terminal.app. With Command, WKWebView gives the key of
+  // Command+Shift+] as `]`.
   'next-tab': {
     name: 'Next tab',
-    keys: ['ctrl+Tab', 'ctrl+PageDown', 'cmd+shift+}'],
+    keys: ['ctrl+Tab', 'ctrl+PageDown', 'cmd+shift+]'],
   },
   'previous-tab': {
     name: 'Previous tab',
-    keys: ['ctrl+shift+Tab', 'ctrl+PageUp', 'cmd+shift+{'],
+    keys: ['ctrl+shift+Tab', 'ctrl+PageUp', 'cmd+shift+['],
   },
   engines: { name: 'Engine settings' },
   settings: { name: 'Settings', keys: ['mod+,'] },
@@ -210,13 +210,23 @@ export function shortcutKey(
   return event.key
 }
 
+/** The names of the keys that the table uses, such as `Tab`. */
+const namedKeys = new Set(
+  Object.values(bindings).flatMap(({ keys = [] }) =>
+    keys
+      .map((key) => key.slice(key.lastIndexOf('+') + 1))
+      .filter((key) => key.length > 1),
+  ),
+)
+
 /**
  * The key of a keydown with Ctrl or Command, such as `mod+shift+t`, for the
- * commands of the table: a letter, a digit or the comma; the name of a key,
- * such as `Tab`; or another ASCII character of `key` without Alt, because
- * Alt with a character makes text: Windows can give AltGr as Ctrl+Alt, and
- * Option makes text on macOS. Thus the US character of the position of a
- * dead key is no key here.
+ * commands of the table: a letter, a digit or the comma; the name of a key
+ * that the table uses, such as `Tab`, and no other name, such as `Shift`,
+ * `Dead` or `Unidentified`; or another ASCII character of `key` without Alt,
+ * because Alt with a character makes text: Windows can give AltGr as
+ * Ctrl+Alt, and Option makes text on macOS. Thus the US character of the
+ * position of a dead key is no key here.
  */
 export function chord(event: KeyPress, platform: Platform) {
   const key = shortcutKey(event, platform)
@@ -224,7 +234,7 @@ export function chord(event: KeyPress, platform: Platform) {
     !key ||
     !(
       /^[a-z0-9,]$/.test(key) ||
-      key.length > 1 ||
+      namedKeys.has(key) ||
       (/^[\x21-\x7e]$/.test(key) && key === event.key && !event.altKey)
     ) ||
     (!event.ctrlKey && !event.metaKey) ||

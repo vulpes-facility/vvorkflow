@@ -93,10 +93,14 @@ The position is only the fallback.
    Thus a layout that is not Latin keeps the shortcuts in their places.
 6. Each other key is its name, such as `F1`, `Enter` or `Insert`.
 
-A shortcut is Ctrl or Command with a letter, a digit, the comma, or a key with a name, such as `Tab`.\
-Another ASCII character, such as `}`, makes a shortcut only when `key` has the character and Alt is not down, because Alt with a character makes text: AltGr on Windows, and Option on macOS.\
+A shortcut is Ctrl or Command with a letter, a digit, the comma, or a key with a name that the table uses, such as `Tab`.\
+Another name, such as `Shift`, `Dead`, `Process` or `Unidentified`, makes no shortcut.\
+Another ASCII character, such as `]`, makes a shortcut only when `key` has the character and Alt is not down, because Alt with a character makes text: AltGr on Windows, and Option on macOS.\
 Thus the position of a dead key makes no shortcut.\
-With Shift, the character is the character that the key gives with Shift: on a US layout, Command+Shift+] is the shortcut `cmd+shift+}`.
+The character is the value of `key` as the webview of the system gives it, and the rule has no case for a webview.\
+In the app on macOS, WKWebView gives Command+Shift+] as `key` `]` with `shiftKey` and `metaKey` (`code` `BracketRight`), and Command+Shift+[ as `[`, so their shortcuts are `cmd+shift+]` and `cmd+shift+[`.\
+It gives Control+Tab as `key` `Tab` with `ctrlKey`.\
+Chromium gives `}` and `{` for the same keys with Shift.
 
 `apps/desktop/tests/keyboard-layouts.test.ts` checks the rule with one layout for each class: Korean (not Latin, with an IME), English (US), English (US, international) with dead keys, German (AltGr text), French AZERTY (moved Latin letters) and Russian (not Latin, with no Latin letters).
 
@@ -112,12 +116,12 @@ A terminal keeps each key that `terminalKeyTarget` does not give to the workbenc
    The order is the order of the strip, not the order of the last use.
 2. Their keys are the keys of the tabs of the terminals of each system:
 
-   | Command      | Windows and Linux               | macOS                                                      |
-   | ------------ | ------------------------------- | ---------------------------------------------------------- |
-   | Next tab     | `Ctrl+Tab`, `Ctrl+PageDown`     | `Control+Tab`, `Control+PageDown`, `Cmd+Shift+]` (`}`)     |
-   | Previous tab | `Ctrl+Shift+Tab`, `Ctrl+PageUp` | `Control+Shift+Tab`, `Control+PageUp`, `Cmd+Shift+[` (`{`) |
+   | Command      | Windows and Linux               | macOS                                                |
+   | ------------ | ------------------------------- | ---------------------------------------------------- |
+   | Next tab     | `Ctrl+Tab`, `Ctrl+PageDown`     | `Control+Tab`, `Control+PageDown`, `Cmd+Shift+]`     |
+   | Previous tab | `Ctrl+Shift+Tab`, `Ctrl+PageUp` | `Control+Shift+Tab`, `Control+PageUp`, `Cmd+Shift+[` |
 
-   On macOS, Command and Shift go with the key that gives `}` or `{`, by the [keyboard rule](#keyboard).\
+   On macOS, the key of Command+Shift+] and Command+Shift+[ is the character that WKWebView gives with Command and Shift, `]` and `[` on a US layout, by the [keyboard rule](#keyboard).\
    The user can change the keys in Hotkeys ([Settings](#settings), item 8).
 
 3. The keys MUST work from each tab, also from a terminal tab: the terminal gives them to the workbench ([Terminal](../conventions/design.md#terminal)).\

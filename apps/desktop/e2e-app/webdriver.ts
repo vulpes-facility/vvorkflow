@@ -16,6 +16,9 @@ export const Key = {
   control: '',
   shift: '',
   escape: '',
+  tab: '\uE004',
+  pageUp: '\uE00E',
+  pageDown: '\uE00F',
 } as const
 
 interface Answer<T> {
