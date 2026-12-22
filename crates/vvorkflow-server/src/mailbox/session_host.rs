@@ -98,7 +98,13 @@ impl Drop for LocalWatch {
 
 fn watch(session: Arc<Session>, client: u64, end: Arc<Notify>) -> Option<LocalWatch> {
     session
-        .watch_end(client, Arc::new(move || end.notify_one()))
+        .watch_end(
+            client,
+            Arc::new(move || {
+                end.notify_waiters();
+                end.notify_one();
+            }),
+        )
         .then_some(LocalWatch { session, client })
 }
 
@@ -777,6 +783,9 @@ mod tests {
                 .name(),
             new.name()
         );
+        // The terminal still owns both runs after a handover, even when
+        // the original registration sockets can no longer serve them.
+        tokio::time::sleep(Duration::from_secs(11)).await;
         assert_eq!(
             call(old.clone(), 1, Command::Whoami).await["id"],
             agents[1].2
