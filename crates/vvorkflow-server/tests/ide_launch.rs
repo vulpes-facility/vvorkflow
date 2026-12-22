@@ -1,0 +1,339 @@
+//! `vv ide launch` on a real engine (`docs/architecture/workbench.md`, "IDE
+//! actions of agents"): an agent in its own workspace terminal launches a
+//! fake agent program. The child gets its variables and its model, registers
+//! itself, names its parent, wakes on a Pager message and exits, which frees
+//! its place for the next launch.
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::Duration;
+
+use serde_json::{Value, json};
+use vvorkflow_engine::Engine;
+use vvorkflow_protocol::{
+    AgentLaunchPolicy, AgentLaunchProfile, LaunchProfiles, OpenFolder, OpenWorkspace, ReadMail,
+    Request, ShellLaunchProfile,
+};
+use vvorkflow_server::{Endpoint, EngineClient, Limits, serve_configured};
+
+const PARENT: &str = "11111111-1111-4111-8111-111111111111";
+const CHILD: &str = "22222222-2222-4222-8222-222222222222";
+const CLI: &str = env!("CARGO_BIN_EXE_vvorkflow-server");
+
+/// Waits up to 60 s for `check` to give a value, and else fails with the
+/// files that the shells of `root` wrote.
+async fn until<T>(root: &Path, what: &str, mut check: impl FnMut() -> Option<T>) -> T {
+    for _ in 0..600 {
+        if let Some(value) = check() {
+            return value;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    let mut files = String::new();
+    for entry in std::fs::read_dir(root).unwrap().flatten() {
+        let path = entry.path();
+        if path.is_file() {
+            let text = std::fs::read_to_string(&path).unwrap_or_default();
+            files += &format!("\n--- {}\n{text}", path.display());
+        }
+    }
+    panic!("Timed out: {what}{files}");
+}
+
+/// The text of a file that a shell wrote, once it is there and not empty.
+fn text(path: &Path) -> Option<String> {
+    std::fs::read_to_string(path)
+        .ok()
+        .filter(|text| !text.trim().is_empty())
+}
+
+/// The JSON of a file that a shell wrote, once it is whole.
+fn json_file(path: &Path) -> Option<Value> {
+    serde_json::from_str(&text(path)?).ok()
+}
+
+/// A program of the test that runs `lines` in the shell of the system.
+fn script(root: &Path, name: &str, lines: &[String]) -> PathBuf {
+    #[cfg(windows)]
+    {
+        let path = root.join(format!("{name}.cmd"));
+        let body: String = lines.iter().map(|line| format!("{line}\r\n")).collect();
+        std::fs::write(&path, format!("@echo off\r\n{body}")).unwrap();
+        path
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let path = root.join(name);
+        std::fs::write(&path, format!("#!/bin/sh\n{}\n", lines.join("\n"))).unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        path
+    }
+}
+
+/// The lines that point the mail CLI to the engine of the test, as the
+/// variable `name` names a conversation.
+fn environment(root: &Path, native: &str) -> Vec<String> {
+    let root = root.display();
+    if cfg!(windows) {
+        vec![
+            format!("set LOCALAPPDATA={root}"),
+            format!("set CLAUDE_CODE_SESSION_ID={native}"),
+        ]
+    } else {
+        vec![format!(
+            "export XDG_RUNTIME_DIR='{root}' LOCALAPPDATA='{root}' CLAUDE_CODE_SESSION_ID={native}"
+        )]
+    }
+}
+
+/// The line that runs the mail CLI with `args`, and writes its output to
+/// `out` and its errors to `out.err`.
+fn cli(root: &Path, args: &str, input: Option<&str>, out: &str) -> String {
+    let root = root.display();
+    let separator = if cfg!(windows) { '\\' } else { '/' };
+    let input = input.map_or(String::new(), |input| {
+        format!(" < \"{root}{separator}{input}\"")
+    });
+    format!(
+        "\"{CLI}\" {args}{input} > \"{root}{separator}{out}\" 2> \"{root}{separator}{out}.err\""
+    )
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_launched_agent_registers_wakes_by_pager_and_frees_its_place() {
+    #[cfg(windows)]
+    let base = tempfile::tempdir().unwrap();
+    // A short path for the socket of the engine.
+    #[cfg(unix)]
+    let base = tempfile::tempdir_in("/tmp").unwrap();
+    #[cfg(windows)]
+    let root = std::path::absolute(base.path()).unwrap();
+    #[cfg(unix)]
+    let root = base.path().canonicalize().unwrap();
+    let project = root.join("project");
+    std::fs::create_dir(&project).unwrap();
+    for (name, native) in [("hook-parent.json", PARENT), ("hook-child.json", CHILD)] {
+        let hook = json!({"hook_event_name": "SessionStart", "session_id": native});
+        std::fs::write(root.join(name), hook.to_string()).unwrap();
+    }
+
+    // The fake agent: it keeps its variables and its arguments, registers
+    // as Claude Code does at its start, and waits for one Pager notice.
+    let mut lines = environment(&root, CHILD);
+    if cfg!(windows) {
+        lines.push(format!(
+            "set > \"{}\"",
+            root.join("child-env.txt").display()
+        ));
+        lines.push(format!(
+            "echo %* > \"{}\"",
+            root.join("child-args.txt").display()
+        ));
+    } else {
+        lines.push(format!("env > '{}'", root.join("child-env.txt").display()));
+        lines.push(format!(
+            "printf '%s\\n' \"$@\" > '{}'",
+            root.join("child-args.txt").display()
+        ));
+    }
+    lines.push(cli(
+        &root,
+        "agent hook claude",
+        Some("hook-child.json"),
+        "child-hook.json",
+    ));
+    lines.push(cli(&root, "event wait", None, "child-wait.txt"));
+    let fake = script(&root, "fake-claude", &lines);
+    let config = root.join("config");
+    std::fs::create_dir(&config).unwrap();
+    let settings = config.join("settings.json");
+    let commands = json!({"agentCommands": {"local:claude": {"program": fake, "args": []}}});
+    std::fs::write(&settings, commands.to_string()).unwrap();
+
+    let endpoint = Endpoint::in_folder(root.join("vvorkflow"));
+    let engine = Arc::new(Engine::new(&root).unwrap());
+    let server = {
+        let (endpoint, engine) = (endpoint.clone(), Arc::clone(&engine));
+        tokio::spawn(async move {
+            serve_configured(
+                &endpoint,
+                engine,
+                Limits::default(),
+                None,
+                None,
+                Some(settings),
+            )
+            .await
+        })
+    };
+    for _ in 0..200 {
+        if endpoint.connect().await.is_ok() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    let client = EngineClient::new(endpoint.clone(), || panic!("engine already running"));
+    let policy = AgentLaunchPolicy {
+        enabled: true,
+        max_concurrent: 1,
+        profiles: LaunchProfiles {
+            claude: AgentLaunchProfile {
+                enabled: true,
+                models: vec!["sonnet[1m]".into()],
+                default_model: None,
+                efforts: vec!["high".into()],
+                default_effort: None,
+            },
+            shell: ShellLaunchProfile { enabled: true },
+            ..LaunchProfiles::default()
+        },
+    };
+    client
+        .request(Request::SetLaunchPolicy(policy))
+        .await
+        .unwrap();
+
+    // The terminal of the parent, in its open workspace.
+    let project_path = project.to_str().unwrap().to_owned();
+    engine
+        .open_folder(OpenFolder {
+            path: project_path.clone(),
+            worktree_root: None,
+            approved: Vec::new(),
+        })
+        .unwrap();
+    let workspace = engine
+        .open_workspace(OpenWorkspace {
+            watch: None,
+            path: project_path,
+        })
+        .unwrap()
+        .key;
+    let mut lines = environment(&root, PARENT);
+    lines.push(cli(
+        &root,
+        "agent hook claude",
+        Some("hook-parent.json"),
+        "parent-hook.json",
+    ));
+    // zsh reads `[1m]` as a pattern without quotes; cmd.exe keeps them.
+    let model = if cfg!(windows) {
+        "sonnet[1m]"
+    } else {
+        "'sonnet[1m]'"
+    };
+    lines.push(cli(
+        &root,
+        &format!("ide launch claude --model {model} --effort high"),
+        None,
+        "launch-1.json",
+    ));
+    let parent_script = script(&root, "parent", &lines);
+    let mut profile = engine
+        .list_profiles(vvorkflow_protocol::ListProfiles {})
+        .into_iter()
+        .find(|profile| profile.default)
+        .unwrap();
+    if cfg!(windows) {
+        // cmd.exe runs the script and keeps reading its input.
+        profile.program = "cmd.exe".into();
+        profile.arguments = vec!["/D".into(), "/Q".into(), "/K".into()];
+        profile.arguments.push(parent_script.display().to_string());
+    } else {
+        profile.arguments = vec![
+            "-c".into(),
+            format!(". '{}'; exec sh", parent_script.display()),
+        ];
+    }
+    let parent = engine
+        .sessions()
+        .create(&project, 120, 30, &profile, Some(workspace))
+        .unwrap();
+    let shell = engine.sessions().get(&parent.id).unwrap();
+
+    let launch = until(&root, "the first launch", || {
+        json_file(&root.join("launch-1.json"))
+    })
+    .await;
+    assert_eq!(launch["launched"], true, "{launch}");
+    assert_eq!(launch["model"], "sonnet[1m]");
+    let child_session = launch["session"].as_str().unwrap().to_owned();
+
+    // The child registers in its own terminal, and names its parent.
+    until(&root, "the registration of the child", || {
+        text(&root.join("child-hook.json"))
+    })
+    .await;
+    let parent_id = until(&root, "the parent and the child in the mail", || {
+        let snapshot: Value = tokio::task::block_in_place(|| {
+            tokio::runtime::Handle::current()
+                .block_on(client.request(Request::ReadMail(ReadMail {})))
+        })
+        .ok()?;
+        let runs = snapshot["runs"].as_array()?;
+        let child = runs
+            .iter()
+            .find(|run| run["terminal"] == child_session.as_str())?;
+        let parent = runs
+            .iter()
+            .find(|run| run["terminal"] == parent.id.as_str())?;
+        (child["launchedBy"] == parent["id"]).then(|| {
+            (
+                parent["id"].as_str().unwrap().to_owned(),
+                child["id"].as_str().unwrap().to_owned(),
+            )
+        })
+    })
+    .await;
+    let (parent_id, child_id) = parent_id;
+    let env = text(&root.join("child-env.txt")).unwrap();
+    assert!(
+        env.contains(&format!("VVORKFLOW_SESSION={child_session}")),
+        "{env}"
+    );
+    assert!(!env.contains("KITTY_WINDOW_ID=") && !env.contains("CLAUDE_CODE_EFFORT_LEVEL="));
+    let args = text(&root.join("child-args.txt")).unwrap();
+    assert!(
+        args.contains("sonnet[1m]") && args.contains("high"),
+        "{args}"
+    );
+
+    // The one place is taken.
+    let write = |line: String| {
+        let end = if cfg!(windows) { "\r" } else { "\n" };
+        shell.write(format!("{line}{end}").as_bytes()).unwrap();
+    };
+    write(cli(&root, "ide launch shell", None, "launch-2.json"));
+    let refused = until(&root, "the refused launch", || {
+        text(&root.join("launch-2.json.err"))
+    })
+    .await;
+    assert!(refused.contains("At most 1"), "{refused}");
+
+    // A Pager message wakes the child, which exits and frees its place.
+    write(cli(
+        &root,
+        &format!("dm send {child_id} hello"),
+        None,
+        "sent.json",
+    ));
+    until(&root, "the wake of the child", || {
+        text(&root.join("child-wait.txt"))
+    })
+    .await;
+    until(&root, "the end of the child", || {
+        (engine.sessions().count_launched() == 0).then_some(())
+    })
+    .await;
+    tokio::time::sleep(Duration::from_secs(3)).await;
+    write(cli(&root, "ide launch shell", None, "launch-3.json"));
+    let again = until(&root, "the launch after the end", || {
+        json_file(&root.join("launch-3.json"))
+    })
+    .await;
+    assert_eq!(again["launched"], true, "{again}");
+    assert!(!parent_id.is_empty());
+
+    engine.sessions().end_all();
+    server.abort();
+}
