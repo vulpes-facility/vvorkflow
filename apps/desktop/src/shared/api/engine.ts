@@ -109,7 +109,7 @@ export const methods = {
   },
   'worktree.watch': { params: types.worktree_ref, result: types.done },
   'worktree.unwatch': { params: types.worktree_ref, result: types.done },
-  'search.files': { params: types.worktree_ref, result: types.file_list },
+  'search.files': { params: types.search_files, result: types.file_matches },
   'search.replace': {
     params: types.replace_matches,
     result: types.file_version,
@@ -622,8 +622,15 @@ export function replaceMatches(edit: z.input<typeof types.replace_matches>) {
   return request('search.replace', edit)
 }
 
-export function searchFiles(worktree: string) {
-  return request('search.files', { worktree })
+/**
+ * The best files of an open worktree for the text of Quick Open, at most
+ * 100, the best first, and stops the list before it on the connection.
+ *
+ * @throws {EngineRequestError} `failedPrecondition` when a newer text
+ *   replaced this one.
+ */
+export function searchFiles(worktree: string, query: string) {
+  return request('search.files', { worktree, query })
 }
 
 /**

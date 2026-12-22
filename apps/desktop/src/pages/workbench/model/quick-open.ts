@@ -1,42 +1,23 @@
-export interface FileIndex {
+/** The best files of one worktree for the text of Quick Open. */
+export interface RankedFiles {
   worktree: string
-  paths: string[]
+  /** The rank of the engine, the lowest first, and the best files first. */
+  files: { path: string; score: number }[]
 }
 
-/** Rank exact names, prefixes and path fragments before sparse matches. */
-export function matchFiles(index: FileIndex[], query: string) {
-  const needle = query.trim().toLowerCase().replaceAll('\\', '/')
-  const hits: { worktree: string; path: string; score: number }[] = []
-  for (const { worktree, paths } of index)
-    for (const path of paths) {
-      const value = path.toLowerCase()
-      const name = value.slice(value.lastIndexOf('/') + 1)
-      let score =
-        name === needle
-          ? 0
-          : name.startsWith(needle)
-            ? 1
-            : name.includes(needle)
-              ? 2
-              : value.includes(needle)
-                ? 3
-                : 4
-      if (score === 4) {
-        let offset = 0
-        for (const char of needle) {
-          const at = value.indexOf(char, offset)
-          if (at < 0) {
-            offset = -1
-            break
-          }
-          offset = at + char.length
-        }
-        if (offset < 0) continue
-        score += offset
-      }
-      hits.push({ worktree, path, score })
-    }
-  return hits
+/** The files that Quick Open shows. */
+const SHOWN = 100
+
+/**
+ * The best files of the worktrees, which the engine ranks for each
+ * worktree: the lowest rank first, then the shorter path, then the order of
+ * the worktrees and of the files of each.
+ */
+export function bestFiles(lists: RankedFiles[]) {
+  return lists
+    .flatMap(({ worktree, files }) =>
+      files.map(({ path, score }) => ({ worktree, path, score })),
+    )
     .sort((a, b) => a.score - b.score || a.path.length - b.path.length)
-    .slice(0, 100)
+    .slice(0, SHOWN)
 }

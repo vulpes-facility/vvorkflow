@@ -153,9 +153,10 @@ pub enum Request {
     /// 15.
     #[serde(rename = "search.cancel")]
     CancelSearch(SearchRef),
-    /// Lists the files for Quick Open.
+    /// Answers the best files of a worktree for the text of Quick Open, a
+    /// [`FileMatches`], and stops the list before it on the connection.
     #[serde(rename = "search.files")]
-    SearchFiles(WorktreeRef),
+    SearchFiles(SearchFiles),
     #[serde(rename = "search.replace")]
     ReplaceMatches(ReplaceMatches),
     /// Opens a workspace: a workspace file or a folder. Answers its
@@ -249,6 +250,7 @@ pub enum Response {
     Range(FileRange),
     Search(SearchResult),
     Files(FileList),
+    FileMatches(FileMatches),
     Workspace(Workspace),
     RecentWorkspaces(Vec<RecentWorkspace>),
     LaunchPolicy(AgentLaunchPolicy),
@@ -1547,6 +1549,39 @@ pub struct SearchResult {
     pub truncated: bool,
 }
 
+/// The text of Quick Open in one open worktree.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct SearchFiles {
+    /// The absolute path of the worktree, as `folder.open` answered it.
+    pub worktree: String,
+    /// At most 1,000 characters. An empty text lists the shortest paths.
+    /// Since protocol 15.
+    #[serde(default)]
+    pub query: String,
+}
+
+/// The best files of a worktree for the text of Quick Open, at most 100,
+/// the best first. Since protocol 15.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct FileMatches {
+    pub files: Vec<FileMatch>,
+}
+
+/// A file of [`FileMatches`].
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct FileMatch {
+    /// The file, relative to the worktree, with `/` between the names.
+    pub path: String,
+    /// The rank of the match, the lowest first: 0 for the name, 1 for the
+    /// start of the name, 2 for a part of the name, 3 for a part of the
+    /// path, and 4 and more for the letters of the text in order in the
+    /// path. Between equal ranks, the shorter path comes first.
+    pub score: u32,
+}
+
 /// Names the search of the connection. Since protocol 15.
 #[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
@@ -1694,6 +1729,8 @@ pub fn schema() -> schemars::Schema {
         replace_matches: ReplaceMatches,
         search_result: SearchResult,
         search_ref: SearchRef,
+        search_files: SearchFiles,
+        file_matches: FileMatches,
         open_workspace: OpenWorkspace,
         write_workspace: WriteWorkspace,
         workspace_settings: WorkspaceSettings,

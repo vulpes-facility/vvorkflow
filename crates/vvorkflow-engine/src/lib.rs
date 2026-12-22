@@ -11,6 +11,7 @@ mod git;
 mod locale;
 pub mod process;
 mod profiles;
+mod quick_open;
 mod search;
 pub mod session;
 mod source_control;
@@ -310,7 +311,7 @@ impl Engine {
                 search: SearchText { worktree, .. },
                 ..
             })
-            | Request::SearchFiles(WorktreeRef { worktree })
+            | Request::SearchFiles(vvorkflow_protocol::SearchFiles { worktree, .. })
             | Request::SearchText(SearchText { worktree, .. })
             | Request::WatchWorktree(WorktreeRef { worktree })
             | Request::UnwatchWorktree(WorktreeRef { worktree })
@@ -499,7 +500,6 @@ impl Engine {
             Request::ShowFile(show) => Response::Text(self.show_file(show)?),
             Request::ReadRange(read) => Response::Range(self.read_range(read)?),
             Request::ReplaceMatches(edit) => Response::Version(self.replace_matches(edit)?),
-            Request::SearchFiles(tree) => Response::Files(self.search_files(&tree.worktree)?),
             Request::CreateDirectory(create) => {
                 self.create_directory(create)?;
                 Response::Done(Done {})
@@ -541,6 +541,7 @@ impl Engine {
             | Request::SetLaunchPolicy(_)
             | Request::ReadAgentCatalog(_)
             | Request::WatchIde(_)
+            | Request::SearchFiles(_)
             | Request::SearchText(_)
             | Request::SearchMore(_)
             | Request::CancelSearch(_) => {
@@ -1024,37 +1025,66 @@ impl Engine {
         Ok(changed)
     }
 
-    /// List regular files only. Git can also list deleted files and submodules.
+    /// The best files of an opened worktree for the text of Quick Open, at
+    /// most 100, the best first ([`quick_open::best`]), from the files of the
+    /// search, with no limit of files. Git also lists files that are gone,
+    /// links and submodules: the engine checks only the best files, through
+    /// the handle of the root, and a file that is not a regular file gives
+    /// its place to the next one. Refuses a text of more than 1,000
+    /// characters (`invalidArgument`), and a worktree that is not open
+    /// (`permissionDenied`); stops when `stop` is set (`failedPrecondition`).
     pub fn search_files(
         &self,
-        worktree: &str,
-    ) -> Result<vvorkflow_protocol::FileList, EngineError> {
-        self.selected_files(worktree, &SearchText::default())
-    }
-
-    fn selected_files(
-        &self,
-        worktree: &str,
-        options: &SearchText,
-    ) -> Result<vvorkflow_protocol::FileList, EngineError> {
-        let root = self.root(worktree)?;
-        let stop = AtomicBool::new(false);
-        let mut paths: Vec<String> = self
-            .candidates(&root, options, &stop)?
-            .take(search::FILES_LIMIT + 1)
-            .collect();
-        let truncated = paths.len() > search::FILES_LIMIT;
-        paths.truncate(search::FILES_LIMIT);
-        if root.git_dir.is_some() {
-            paths.retain(|shown| {
-                files::file_path(shown).is_ok_and(|path| {
-                    root.dir
-                        .symlink_metadata(path)
-                        .is_ok_and(|metadata| metadata.is_file())
-                })
-            });
+        request: &vvorkflow_protocol::SearchFiles,
+        stop: &AtomicBool,
+    ) -> Result<vvorkflow_protocol::FileMatches, EngineError> {
+        if request.query.chars().count() > 1_000 {
+            return Err(error(
+                ErrorCode::InvalidArgument,
+                "The text of Quick Open has at most 1,000 characters.".to_owned(),
+            ));
         }
-        Ok(vvorkflow_protocol::FileList { paths, truncated })
+        let root = self.root(&request.worktree)?;
+        let needle = quick_open::needle(&request.query);
+        let options = SearchText::default();
+        let files = match root.git_dir {
+            Some(_) => {
+                let paths: Vec<String> = self.candidates(&root, &options, stop)?.collect();
+                let mut left_out = std::collections::HashSet::new();
+                loop {
+                    let rest = paths.iter().filter(|path| !left_out.contains(*path));
+                    let best = quick_open::best(&needle, rest.cloned(), quick_open::SHOWN, stop);
+                    let before = left_out.len();
+                    for found in &best {
+                        let regular = files::file_path(&found.path).is_ok_and(|path| {
+                            root.dir
+                                .symlink_metadata(path)
+                                .is_ok_and(|metadata| metadata.is_file())
+                        });
+                        if !regular {
+                            left_out.insert(found.path.clone());
+                        }
+                    }
+                    if left_out.len() == before {
+                        break best;
+                    }
+                }
+            }
+            // A plain folder gives only regular files.
+            None => quick_open::best(
+                &needle,
+                self.candidates(&root, &options, stop)?,
+                quick_open::SHOWN,
+                stop,
+            ),
+        };
+        if stop.load(std::sync::atomic::Ordering::Relaxed) {
+            return Err(error(
+                ErrorCode::FailedPrecondition,
+                "A newer text of Quick Open replaced this one.".to_owned(),
+            ));
+        }
+        Ok(vvorkflow_protocol::FileMatches { files })
     }
 
     /// The files of a worktree for the search, in a fixed order: those that

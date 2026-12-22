@@ -1,7 +1,7 @@
 import { displayPath, childPath } from '../../model/display-path'
 import { Check, ChevronDown } from 'lucide-react'
-import { useQueries } from '@tanstack/react-query'
-import { matchFiles } from '../../model/quick-open'
+import { keepPreviousData, useQueries } from '@tanstack/react-query'
+import { bestFiles } from '../../model/quick-open'
 import type { ExplorerSource } from '../../model/explorer'
 import { localKey } from '../../model/command-input'
 import { useCallback, useEffect, useId, useRef, useState } from 'react'
@@ -182,37 +182,39 @@ function Palette({
   )
   const list = useId()
   const optionId = (index: number) => `${list}-${index}`
+  // The engine ranks the files for each text; the list of the text before
+  // stays until the new one comes.
   const lists = useQueries({
     queries: (files?.worktrees ?? []).map((worktree) => ({
-      queryKey: ['quick-open', files?.source, worktree],
-      queryFn: async () => ({ worktree, ...(await files!.list(worktree)) }),
+      queryKey: ['quick-open', files?.source, worktree, text],
+      queryFn: async () => ({
+        worktree,
+        ...(await files!.list(worktree, text)),
+      }),
       gcTime: 0,
       retry: false,
       refetchOnWindowFocus: false,
+      placeholderData: keepPreviousData,
     })),
   })
   const notice = lists.some((item) => item.isPending)
     ? 'Finding files…'
-    : (lists.find((item) => item.error)?.error?.message ??
-      (lists.some((item) => item.data?.truncated)
-        ? 'File limit reached. Some paths are omitted.'
-        : ''))
+    : (lists.find((item) => item.error)?.error?.message ?? '')
   const shown: (Command & { detail?: string })[] =
     'files' in source
-      ? matchFiles(
-          lists.flatMap((item) => (item.data ? [item.data] : [])),
-          text,
-        ).map(({ worktree, path }) => ({
-          id: worktree + '\0' + path,
-          name: path.split('/').at(-1)!,
-          detail: displayPath(
-            childPath(
-              source.files.worktrees.length > 1 ? worktree : '',
-              path.split('/').slice(0, -1).join('/'),
+      ? bestFiles(lists.flatMap((item) => (item.data ? [item.data] : []))).map(
+          ({ worktree, path }) => ({
+            id: worktree + '\0' + path,
+            name: path.split('/').at(-1)!,
+            detail: displayPath(
+              childPath(
+                source.files.worktrees.length > 1 ? worktree : '',
+                path.split('/').slice(0, -1).join('/'),
+              ),
             ),
-          ),
-          run: () => source.files.open(worktree, path),
-        }))
+            run: () => source.files.open(worktree, path),
+          }),
+        )
       : 'choices' in source
         ? matchChoices(source.choices.options, text).map(({ id, name }) => ({
             id,

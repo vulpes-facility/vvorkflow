@@ -19,9 +19,6 @@ pub const FILE_LIMIT: usize = 1024 * 1024;
 /// The most matches of a search.
 pub const MATCH_LIMIT: usize = 2_000;
 
-/// The most files of Quick Open.
-pub const FILES_LIMIT: usize = 20_000;
-
 /// The threads that read the files of a search.
 const READERS: usize = 4;
 

@@ -833,6 +833,32 @@ async fn read<S>(
                     close(send, CloseCode::Policy, "Too many open requests.").await;
                     return;
                 }
+                if let Request::SearchFiles(files) = request {
+                    let stop = searches.list();
+                    let engine = Arc::clone(&shared.engine);
+                    let workers = Arc::clone(&shared.workers);
+                    let (send, remote) = (send.clone(), attached.remote.is_some());
+                    requests.spawn(async move {
+                        let Ok(worker) = workers.acquire_owned().await else {
+                            return;
+                        };
+                        let value = tokio::task::spawn_blocking(move || {
+                            let _worker = worker;
+                            if remote {
+                                let request = Request::SearchFiles(files.clone());
+                                engine.refuse_outside_projects(&request)?;
+                            }
+                            engine.search_files(&files, &stop)
+                        })
+                        .await
+                        .unwrap_or_else(|error| {
+                            let message = format!("The request stopped: {error}");
+                            Err(refusal(ErrorCode::FailedPrecondition, message))
+                        });
+                        answer(&send, id, value.map(Response::FileMatches)).await;
+                    });
+                    continue;
+                }
                 if let Request::SearchText(_) | Request::SearchMore(_) | Request::CancelSearch(_) =
                     &request
                 {

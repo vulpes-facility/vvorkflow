@@ -6,7 +6,7 @@ use std::process::Command;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use vvorkflow_engine::Engine;
-use vvorkflow_protocol::{OpenFolder, SearchMatch, SearchText};
+use vvorkflow_protocol::{OpenFolder, SearchFiles, SearchMatch, SearchText};
 
 fn git(directory: &Path, arguments: &[&str]) {
     let status = Command::new("git")
@@ -78,6 +78,18 @@ fn search(engine: &Engine, worktree: &str, query: &str) -> Found {
     collect(engine, &request)
 }
 
+/// The paths that Quick Open lists for `query`, the best first.
+fn quick_open(engine: &Engine, worktree: &str, query: &str) -> Vec<String> {
+    let request = SearchFiles {
+        worktree: worktree.to_owned(),
+        query: query.to_owned(),
+    };
+    let found = engine
+        .search_files(&request, &AtomicBool::new(false))
+        .unwrap();
+    found.files.into_iter().map(|file| file.path).collect()
+}
+
 fn paths(result: &Found) -> Vec<(String, u32)> {
     result
         .matches
@@ -99,11 +111,10 @@ fn a_repository_leaves_out_the_ignored_binary_large_and_linked_files() {
         .unwrap();
     let result = search(&engine, &worktree, "job");
     assert!(!result.truncated);
-    let listed = engine.search_files(&worktree).unwrap();
-    assert!(listed.paths.iter().any(|p| p == "src/queue.ts"));
+    let listed = quick_open(&engine, &worktree, "");
+    assert!(listed.iter().any(|p| p == "src/queue.ts"));
     assert!(
         !listed
-            .paths
             .iter()
             .any(|p| p.starts_with("node_modules/") || p == "secret.txt")
     );
@@ -248,4 +259,51 @@ fn a_search_gives_the_matches_of_each_file_as_it_reads_it_and_stops_when_asked()
         .unwrap();
     assert!(truncated);
     assert_eq!(files, ["f00.txt", "f01.txt", "f02.txt"]);
+}
+
+#[test]
+fn quick_open_ranks_in_the_engine_and_a_listed_file_that_is_gone_gives_its_place() {
+    let base = tempfile::tempdir().unwrap();
+    let root = base.path().join("ranked");
+    std::fs::create_dir_all(root.join("src")).unwrap();
+    for file in ["main.rs", "src/main.rs", "src/domain.rs", "notes.md"] {
+        std::fs::write(root.join(file), "fn main() {}\n").unwrap();
+    }
+    git(&root, &["init", "-q"]);
+    git(&root, &["add", "-A"]);
+    git(&root, &["commit", "-q", "-m", "first"]);
+    // Git still lists a file of its index that is gone.
+    std::fs::remove_file(root.join("main.rs")).unwrap();
+    let worktree = root.canonicalize().unwrap().to_string_lossy().into_owned();
+    let engine = Engine::new(&std::env::temp_dir().canonicalize().unwrap()).unwrap();
+    engine
+        .open_folder(OpenFolder {
+            path: worktree.clone(),
+            ..Default::default()
+        })
+        .unwrap();
+    assert_eq!(
+        quick_open(&engine, &worktree, "main"),
+        ["src/main.rs", "src/domain.rs"]
+    );
+    assert_eq!(quick_open(&engine, &worktree, "zzz"), Vec::<String>::new());
+    // A newer text stops the list.
+    let request = SearchFiles {
+        worktree: worktree.clone(),
+        query: "main".into(),
+    };
+    let stopped = engine.search_files(&request, &AtomicBool::new(true));
+    assert_eq!(
+        stopped.unwrap_err().code,
+        vvorkflow_protocol::ErrorCode::FailedPrecondition
+    );
+    let long = SearchFiles {
+        worktree,
+        query: "a".repeat(1_001),
+    };
+    let refused = engine.search_files(&long, &AtomicBool::new(false));
+    assert_eq!(
+        refused.unwrap_err().code,
+        vvorkflow_protocol::ErrorCode::InvalidArgument
+    );
 }

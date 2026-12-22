@@ -10,6 +10,17 @@ use vvorkflow_protocol::{
     Response,
 };
 
+/// The paths that Quick Open lists with no text, or its error.
+fn listed(engine: &Engine, worktree: &str) -> Result<Vec<String>, vvorkflow_protocol::EngineError> {
+    let request = vvorkflow_protocol::SearchFiles {
+        worktree: worktree.to_owned(),
+        query: String::new(),
+    };
+    let stop = std::sync::atomic::AtomicBool::new(false);
+    let found = engine.search_files(&request, &stop)?;
+    Ok(found.files.into_iter().map(|file| file.path).collect())
+}
+
 /// Runs git in `directory` without the global or system settings of the
 /// machine, such as commit signing. An argument need not be UTF-8.
 fn git<S: AsRef<std::ffi::OsStr>>(directory: &Path, arguments: &[S]) -> bool {
@@ -89,7 +100,7 @@ fn a_repository_opens_with_its_worktrees_and_the_current_one() {
     assert_eq!(initial.pending, std::slice::from_ref(&sibling));
     assert_eq!(initial.worktrees.len(), 1);
     assert_eq!(
-        engine.search_files(&sibling).unwrap_err().code,
+        listed(&engine, &sibling).unwrap_err().code,
         ErrorCode::PermissionDenied
     );
 
@@ -879,10 +890,8 @@ fn linked_checkouts_are_separate_from_their_parent_and_git_data() {
     assert_eq!(opened.worktrees.len(), 3);
     for path in [&nested, &managed] {
         assert!(
-            engine
-                .search_files(&text(path))
+            listed(&engine, &text(path))
                 .unwrap()
-                .paths
                 .contains(&"README.md".into())
         );
     }
@@ -905,10 +914,8 @@ fn linked_checkouts_are_separate_from_their_parent_and_git_data() {
     assert_eq!(entries.len(), 1);
     assert_eq!(entries[0].name, "notes.txt");
     assert!(
-        !engine
-            .search_files(&text(&main))
+        !listed(&engine, &text(&main))
             .unwrap()
-            .paths
             .iter()
             .any(|p| p.starts_with(".claude/worktrees/task/"))
     );
@@ -1114,7 +1121,7 @@ fn remote_discovery_omits_even_approved_paths_outside_the_projects_root() {
     assert_eq!(opened.worktrees.len(), 1);
     assert!(opened.pending.is_empty());
     assert_eq!(
-        engine.search_files(&outside).unwrap_err().code,
+        listed(&engine, &outside).unwrap_err().code,
         ErrorCode::PermissionDenied
     );
 }

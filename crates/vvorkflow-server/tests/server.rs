@@ -1209,6 +1209,28 @@ async fn a_search_answers_in_pages_and_a_new_search_stops_the_one_before() {
     let expected: Vec<String> = (0..300).map(|n| format!("f{n:03}.txt")).collect();
     assert_eq!(paths, expected);
 
+    // Quick Open ranks the files in the engine: the name first, then the
+    // shorter path.
+    let list = json!({"id": 80, "method": "search.files", "params": {"worktree": worktree, "query": "F29"}});
+    send(&mut socket, list).await;
+    let listed = answer_of(&mut socket, 80, &mut others).await;
+    let files = listed["result"]["files"].as_array().unwrap();
+    let starts: Vec<String> = (290..300).map(|n| format!("f{n}.txt")).collect();
+    assert_eq!(
+        files[..10]
+            .iter()
+            .map(|f| f["path"].as_str().unwrap())
+            .collect::<Vec<_>>(),
+        starts
+    );
+    assert!(files[..10].iter().all(|f| f["score"] == 1));
+    // Then the files with the letters in order, such as f029.txt.
+    assert!(
+        files[10..]
+            .iter()
+            .all(|f| f["score"].as_u64().unwrap() >= 4)
+    );
+
     // A search that is not the search of the connection has no page, and a
     // cancel of it changes nothing.
     let more = json!({"id": 90, "method": "search.more", "params": {"search": 1}});

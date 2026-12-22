@@ -1,8 +1,10 @@
-//! The text searches of a connection (`docs/architecture/tools.md`,
-//! "Search"). A search runs on a worker, and keeps the matches that it finds
-//! until the client asks for the next page, so the client sees the first
-//! matches before the search ends. A connection has one search: a new one,
-//! `search.cancel` and the end of the connection stop it.
+//! The text searches and the Quick Open lists of a connection
+//! (`docs/architecture/tools.md`, "Search"). A search runs on a worker, and
+//! keeps the matches that it finds until the client asks for the next page,
+//! so the client sees the first matches before the search ends. A
+//! connection has one search: a new one, `search.cancel` and the end of the
+//! connection stop it. A new Quick Open list, and the end of the connection,
+//! stop the list before it.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -104,14 +106,25 @@ impl TextSearch {
     }
 }
 
-/// The search of a connection.
+/// The search and the Quick Open list of a connection.
 #[derive(Default)]
 pub(crate) struct Searches {
     count: u32,
     current: Option<Arc<TextSearch>>,
+    /// The stop of the Quick Open list that runs.
+    listing: Option<Arc<AtomicBool>>,
 }
 
 impl Searches {
+    /// The stop of a new Quick Open list, which stops the list before it.
+    pub(crate) fn list(&mut self) -> Arc<AtomicBool> {
+        let stop = Arc::new(AtomicBool::new(false));
+        if let Some(before) = self.listing.replace(Arc::clone(&stop)) {
+            before.store(true, Ordering::Relaxed);
+        }
+        stop
+    }
+
     /// A new search, which stops the search before it.
     pub(crate) fn start(&mut self) -> Arc<TextSearch> {
         self.stop_current();
@@ -146,6 +159,9 @@ impl Searches {
 impl Drop for Searches {
     fn drop(&mut self) {
         self.stop_current();
+        if let Some(listing) = &self.listing {
+            listing.store(true, Ordering::Relaxed);
+        }
     }
 }
 
@@ -200,7 +216,7 @@ mod tests {
     }
 
     #[test]
-    fn a_new_search_and_the_end_of_the_connection_stop_the_search_before() {
+    fn a_new_search_or_list_and_the_end_of_the_connection_stop_the_one_before() {
         let mut searches = Searches::default();
         let first = searches.start();
         let second = searches.start();
@@ -210,7 +226,12 @@ mod tests {
         searches.stop(first.id);
         assert!(!second.stop.load(Ordering::Relaxed));
         assert!(searches.get(second.id).is_some());
+        // A new Quick Open list stops the one before, and only that one.
+        let (older, newer) = (searches.list(), searches.list());
+        assert!(older.load(Ordering::Relaxed) && !newer.load(Ordering::Relaxed));
+        assert!(!second.stop.load(Ordering::Relaxed));
         drop(searches);
         assert!(second.stop.load(Ordering::Relaxed));
+        assert!(newer.load(Ordering::Relaxed));
     }
 }

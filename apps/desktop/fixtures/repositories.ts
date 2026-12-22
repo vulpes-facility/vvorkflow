@@ -219,6 +219,47 @@ export function sampleRepositories(
  * The id stays the same for new samples, so the queries keep their answers
  * until they read again.
  */
+/**
+ * The rank of Quick Open that the engine gives, for the sample files: the
+ * name, its start, a part of it, a part of the path, then the letters in
+ * order, and the best 100, the shorter path first.
+ */
+function rankFiles(paths: string[], query: string) {
+  const needle = query.trim().toLowerCase().replaceAll('\\', '/')
+  const ranked: { path: string; score: number }[] = []
+  for (const path of paths) {
+    const value = path.toLowerCase()
+    const name = value.slice(value.lastIndexOf('/') + 1)
+    let score =
+      name === needle
+        ? 0
+        : name.startsWith(needle)
+          ? 1
+          : name.includes(needle)
+            ? 2
+            : value.includes(needle)
+              ? 3
+              : 4
+    if (score === 4) {
+      let offset = 0
+      for (const char of needle) {
+        const at = value.indexOf(char, offset)
+        if (at < 0) {
+          offset = -1
+          break
+        }
+        offset = at + char.length
+      }
+      if (offset < 0) continue
+      score += offset
+    }
+    ranked.push({ path, score })
+  }
+  return ranked
+    .sort((a, b) => a.score - b.score || a.path.length - b.path.length)
+    .slice(0, 100)
+}
+
 export function sampleSource(
   original: SampleRepository[],
   read?: FileSource['read'],
@@ -330,9 +371,8 @@ export function sampleSource(
     id: 'sample',
     searchFiles:
       read &&
-      (async (path) => ({
-        paths: filesOf(worktree(path)?.children ?? []),
-        truncated: false,
+      (async (path, query) => ({
+        files: rankFiles(filesOf(worktree(path)?.children ?? []), query),
       })),
     replaceMatches:
       read &&
