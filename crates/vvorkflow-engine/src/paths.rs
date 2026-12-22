@@ -39,17 +39,17 @@ impl RealPath {
     /// approved, with no call to the file system. A link at the path after
     /// it was written is not followed, so it cannot widen any access.
     ///
-    /// Refuses a text that is not in that form: a relative path, a `.` or
-    /// `..`, a doubled separator, or a separator at the end of a path other
-    /// than a root. A text that someone changed can only match less.
+    /// Refuses a text that is not in that form: a relative path, on Windows
+    /// a path without the prefix `\\?\`, a `.` or `..`, a doubled separator,
+    /// or a separator at the end of a path other than a root. A text that
+    /// someone changed can only match less.
     pub(crate) fn issued(text: &str) -> Option<RealPath> {
         let path = Path::new(text);
         let strict = path.is_absolute()
-            && path.components().all(|part| {
-                matches!(
-                    part,
-                    Component::Prefix(_) | Component::RootDir | Component::Normal(_)
-                )
+            && path.components().all(|part| match part {
+                Component::Prefix(prefix) => prefix.kind().is_verbatim(),
+                Component::RootDir | Component::Normal(_) => true,
+                Component::CurDir | Component::ParentDir => false,
             })
             && path.components().collect::<PathBuf>().as_os_str() == path.as_os_str();
         strict.then(|| RealPath(text.to_owned()))
@@ -57,10 +57,12 @@ impl RealPath {
 
     /// The entry `name` in this folder, with no call to the file system: a
     /// link at that name is not followed. Refuses a name that is not exactly
-    /// one plain name.
+    /// one plain name, also one with a separator or a `/.` at its end, which
+    /// the components of a path leave out.
     pub(crate) fn child(&self, name: &str) -> Option<RealPath> {
         let mut parts = Path::new(name).components();
-        let plain = matches!(parts.next(), Some(Component::Normal(_))) && parts.next().is_none();
+        let plain = matches!(parts.next(), Some(Component::Normal(part)) if part == name)
+            && parts.next().is_none();
         plain.then(|| {
             RealPath(
                 self.as_path()
@@ -249,9 +251,11 @@ mod tests {
         assert_eq!(root.parent(), None);
         assert_eq!(root.depth(), 1);
         assert_eq!(RealPath::issued("/a/b").unwrap().depth(), 3);
-        for name in ["", ".", "..", "a/b", "/a"] {
+        for name in ["", ".", "..", "a/b", "/a", "a/", "a/."] {
             assert_eq!(root.child(name), None, "{name}");
         }
+        // A backslash is a character of a name on Unix.
+        assert_eq!(root.child(r"a\").unwrap().as_str(), r"/a\");
         assert_eq!(root.for_external(), Path::new("/"));
     }
 
@@ -265,11 +269,15 @@ mod tests {
         assert_eq!(root.parent(), None);
         assert_eq!(RealPath::issued(r"\\?\C:\dir").unwrap(), folder);
         assert_eq!(folder.for_external(), Path::new(r"C:\dir"));
-        for name in ["", ".", "..", r"a\b", "a/b", r"C:\a"] {
+        for name in ["", ".", "..", r"a\b", "a/b", r"C:\a", "a/", "a/.", r"a\"] {
             assert_eq!(root.child(name), None, "{name}");
         }
         assert_eq!(RealPath::issued(r"\\?\C:\dir\"), None);
         assert_eq!(RealPath::issued(r"C:/dir"), None);
+        // Only `std::fs::canonicalize` writes the text of a value.
+        assert_eq!(RealPath::issued(r"C:\dir"), None);
+        assert_eq!(RealPath::issued(r"\\server\share\dir"), None);
+        assert!(RealPath::issued(r"\\?\UNC\server\share\dir").is_some());
     }
 
     #[test]
