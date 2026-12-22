@@ -525,7 +525,7 @@ export const protocol = z.object({
             params: z.object({ agent: z.enum(['claude', 'codex', 'agy']) }),
           })
           .describe(
-            'The last status line report changed. Carry no account data.',
+            'The engine has a new or stale allowance report. Carry no account data.',
           ),
         z
           .object({
@@ -1448,7 +1448,13 @@ export const protocol = z.object({
     .describe(
       'Reads the models and the efforts that the agent programs offer.',
     ),
-  read_agent_usage: z.object({ agent: z.enum(['claude', 'codex', 'agy']) }),
+  read_agent_usage: z.object({
+    agent: z.enum(['claude', 'codex', 'agy']),
+    refresh: z
+      .boolean()
+      .describe('Read a pull provider even when the engine has a fresh report.')
+      .optional(),
+  }),
   read_file: z
     .object({
       path: z
@@ -2027,7 +2033,15 @@ export const protocol = z.object({
         z
           .object({
             method: z.literal('agent.usage'),
-            params: z.object({ agent: z.enum(['claude', 'codex', 'agy']) }),
+            params: z.object({
+              agent: z.enum(['claude', 'codex', 'agy']),
+              refresh: z
+                .boolean()
+                .describe(
+                  'Read a pull provider even when the engine has a fresh report.',
+                )
+                .optional(),
+            }),
           })
           .describe(
             "Read the provider's allowance on this engine, without starting a turn.",

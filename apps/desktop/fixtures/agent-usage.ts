@@ -4,13 +4,16 @@ declare global {
   interface Window {
     /** The requests that reached the sample engine. */
     usageReads?: string[]
+    usageRefreshes?: string[]
   }
 }
 
 export function sampleUsage(): UsageSource {
+  let codexLeft = 6200
   let statusLine: 'waiting' | 'limits' | undefined
   return {
-    async read(agent) {
+    async read(agent, options) {
+      if (options?.refresh) (window.usageRefreshes ??= []).push(agent)
       ;(window.usageReads ??= []).push(agent)
       const now = Math.floor(Date.now() / 1000)
       if (agent === 'claude') {
@@ -67,7 +70,7 @@ export function sampleUsage(): UsageSource {
         stale: false,
         updatedAt: now,
         windows: [
-          { period: '5h', remainingBps: 6200, resetsAt: now + 3600 },
+          { period: '5h', remainingBps: codexLeft, resetsAt: now + 3600 },
           { period: 'Weekly', remainingBps: 8800, resetsAt: now + 259200 },
         ],
         details: { lifetimeTokens: 23000 },
@@ -81,8 +84,16 @@ export function sampleUsage(): UsageSource {
             : 'limits'
         notify('claude')
       }
+      const refreshed = () => {
+        codexLeft = 4100
+        notify('codex')
+      }
+      window.addEventListener('example-usage-refresh', refreshed)
       window.addEventListener('example-status-line', receive)
-      return () => window.removeEventListener('example-status-line', receive)
+      return () => {
+        window.removeEventListener('example-status-line', receive)
+        window.removeEventListener('example-usage-refresh', refreshed)
+      }
     },
   }
 }

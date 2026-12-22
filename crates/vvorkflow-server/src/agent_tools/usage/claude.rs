@@ -100,7 +100,7 @@ mod tests {
     #[tokio::test]
     async fn status_reports_send_only_numbers_and_repeated_values_coalesce() {
         let usage = Usage::default();
-        let mut rx = usage.updates();
+        let mut rx = usage.claude.subscribe();
         let status = json!({
             "workspace":{"current_dir":"/private/project"},"session_id":"private",
             "rate_limits":{"five_hour":{"used_percentage":23.5, "resets_at":123},"seven_day":{"used_percentage":100}},
@@ -110,13 +110,20 @@ mod tests {
         let parse = || serde_json::from_value::<ClaudeReport>(status.clone()).unwrap();
         assert_eq!(parse().summary(), "5h 76.5% left  Weekly 0% left");
         assert!(!json!(parse()).to_string().contains("private"));
-        assert!(usage.read(Agent::Claude).await.updated_at.is_none());
+        assert!(
+            usage
+                .read(Agent::Claude, false)
+                .await
+                .1
+                .updated_at
+                .is_none()
+        );
         usage.report(parse());
         assert!(rx.has_changed().unwrap());
         rx.borrow_and_update();
         usage.report(parse());
         assert!(!rx.has_changed().unwrap());
-        let result = usage.read(Agent::Claude).await;
+        let result = usage.read(Agent::Claude, false).await.1;
         assert_eq!(result.windows[1].remaining_bps, 0);
         assert_eq!(
             result.details.unwrap().session_cost_micros_usd,
@@ -142,19 +149,22 @@ mod tests {
             .unwrap()
         };
         usage.report(partial());
-        assert!(usage.read(Agent::Claude).await.windows.is_empty());
+        assert!(usage.read(Agent::Claude, false).await.1.windows.is_empty());
         usage.report(full(75));
         usage
             .claude
-            .send_modify(|last| last.as_mut().unwrap().updated_at = Some(123));
-        let rx = usage.updates();
-        let before = usage.read(Agent::Claude).await;
+            .send_modify(|(_, last)| last.as_mut().unwrap().updated_at = Some(123));
+        let rx = usage.claude.subscribe();
+        let before = usage.read(Agent::Claude, false).await.1;
         usage.report(partial());
         assert!(!rx.has_changed().unwrap());
-        assert_eq!(usage.read(Agent::Claude).await, before);
+        assert_eq!(usage.read(Agent::Claude, false).await.1, before);
         usage.report(full(100));
         assert!(rx.has_changed().unwrap());
-        assert_eq!(usage.read(Agent::Claude).await.windows[0].remaining_bps, 0);
+        assert_eq!(
+            usage.read(Agent::Claude, false).await.1.windows[0].remaining_bps,
+            0
+        );
     }
 
     #[test]

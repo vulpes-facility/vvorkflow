@@ -844,7 +844,7 @@
           ]
         },
         {
-          "description": "The last status line report changed. Carry no account data.",
+          "description": "The engine has a new or stale allowance report. Carry no account data.",
           "type": "object",
           "properties": {
             "event": {
@@ -2367,6 +2367,10 @@
             "codex",
             "agy"
           ]
+        },
+        "refresh": {
+          "description": "Read a pull provider even when the engine has a fresh report.",
+          "type": "boolean"
         }
       },
       "required": [
@@ -3300,6 +3304,10 @@
                     "codex",
                     "agy"
                   ]
+                },
+                "refresh": {
+                  "description": "Read a pull provider even when the engine has a fresh report.",
+                  "type": "boolean"
                 }
               },
               "required": [

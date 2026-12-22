@@ -212,7 +212,7 @@ mod tests {
     async fn installed_providers_report_quota_without_a_turn() {
         let usage = Usage::default();
         for agent in [Agent::Codex, Agent::Agy] {
-            let report = usage.read(agent).await;
+            let (_, report) = usage.read(agent, false).await;
             assert!(!report.windows.is_empty(), "No allowance from {agent:?}");
             assert!(report.updated_at.is_some() && !report.stale);
             assert!(report.windows.iter().any(|w| w.resets_at.is_some()));

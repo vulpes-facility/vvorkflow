@@ -9,6 +9,7 @@ import {
 } from '@/shared/ui'
 import {
   usageAgent,
+  usageReader,
   usageFreshFor,
   type AgentUsage,
   type UsageSource,
@@ -62,13 +63,7 @@ export function AgentAllowance({
   usage,
 }: Props) {
   const read =
-    usage && usageAgent(agent)
-      ? async () => {
-          const report = await usage.read(agent)
-          if (report.agent !== agent) throw new Error('Unexpected provider')
-          return report
-        }
-      : skipToken
+    usage && usageAgent(agent) ? usageReader(usage, agent) : skipToken
   const query = useQuery({
     queryKey: ['agent-usage', engine, agent],
     queryFn: read,

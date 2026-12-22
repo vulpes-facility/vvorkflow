@@ -91,6 +91,7 @@ mod tests {
     #[test]
     fn account_usage_requires_the_terminal_grant() {
         let request = Request::ReadAgentUsage(ReadAgentUsage {
+            refresh: false,
             agent: MailAgent::Codex,
         });
         for permission in [

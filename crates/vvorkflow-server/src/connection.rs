@@ -519,7 +519,6 @@ async fn read<S>(
     let mut mail = shared.mail.updates();
     let mut watching_mail = false;
     let mut usage = shared.usage.updates();
-    let mut watching_usage = false;
     // The launch policy and the catalog work as the mail does.
     let mut launch = shared.launch.updates();
     let mut watching_launch = false;
@@ -556,9 +555,8 @@ async fn read<S>(
                 if send.send(event(Event::WorkspaceChanged(Done {}))).await.is_err() { return; }
                 continue;
             }
-            _ = usage.changed(), if watching_usage => {
-                watching_usage = false;
-                let changed = vvorkflow_protocol::ReadAgentUsage { agent: vvorkflow_protocol::MailAgent::Claude };
+            agent = usage.changed() => {
+                let changed = vvorkflow_protocol::AgentUsageChanged { agent };
                 if send.send(event(Event::AgentUsageChanged(changed))).await.is_err() { return; }
                 continue;
             }
@@ -965,17 +963,16 @@ async fn read<S>(
                     continue;
                 }
                 if let Request::ReadAgentUsage(query) = request {
-                    if query.agent == vvorkflow_protocol::MailAgent::Claude {
-                        usage.borrow_and_update();
-                        watching_usage = true;
-                    }
+                    let complete = usage.begin(query.agent);
                     // Each provider allows one in-flight read. Keep the
                     // worker pool and this connection free for terminal I/O.
                     let usage = Arc::clone(&shared.usage);
                     let send = send.clone();
                     requests.spawn(async move {
-                        let value = usage.read(query.agent).await;
+                        let (version, value) = usage.read(query.agent, query.refresh).await;
                         answer(&send, id, Ok(Response::AgentUsage(value))).await;
+                        // Queue this reply before an event for a newer version.
+                        complete(version);
                     });
                     continue;
                 }

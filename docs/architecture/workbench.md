@@ -236,12 +236,28 @@ A project file cannot change these commands.
 For each detected agent with its default command, the view also calls `agent.usage` on the active engine.\
 The engine resolves the built-in provider name again and uses its own working directory.\
 Direct peers MUST have the terminal grant.\
-Each provider shares one request across concurrent reads, with a ten-second deadline.\
-A failed read keeps the previous in-memory result and marks it stale.\
-The window keeps each report in memory by engine and agent after the user leaves **Agents**.\
-The client marks the report stale at the first reset or after 15 minutes.\
-Returning to the view or the window refreshes expired reports.\
-The user can refresh all reports at any time.
+The engine keeps one report per agent in memory for the life of its process.\
+Windows and Android clients on the same engine share this report.\
+A new window or an app restart can use it as long as the engine still runs.\
+The engine MUST read Codex and Antigravity again on the first request after a limit resets or after 15 minutes, whichever comes first.\
+A missing timestamp or a stale report also requires another read.\
+Concurrent requests share one provider read with a ten-second deadline.\
+A failed read keeps the last report and marks it stale.\
+Repeated failures MUST NOT send the same change again.
+
+A request MAY set `refresh` to `true` to read a provider before the report expires.\
+The default is `false`.\
+**Refresh** in **Agents** requests fresh reports for active Codex and Antigravity rows.\
+Claude Code supplies reports through its status line and ignores this flag.\
+The client uses the time of the report to show its age and to request a report again when the view opens after expiry.
+
+After a connection reads an agent, `agent.usageChanged` tells it when that report changes.\
+The event carries only the agent name.\
+The engine waits for outstanding reads of that agent on that connection before comparing versions.\
+It sends no event for a version that the connection already received.\
+One event covers all changes until the next read.\
+An active view reads the report again on the event.\
+A closed view waits until it opens again.
 
 - Codex reads [account limits](https://developers.openai.com/codex/app-server/) and optional lifetime tokens from a short-lived app server over standard input and output.\
   The app server MUST run with plugins disabled so that a usage check cannot update a marketplace or replace a cached plugin.\
@@ -253,9 +269,7 @@ The user can refresh all reports at any time.
   This adapter also works with a custom start command because the engine only reads the report.\
   The most recent report with limits supplies the balance and session totals.\
   Until the first such report, the view can show the latest session totals alone.\
-  Later reports without limits MUST NOT erase a balance or change its timestamp.\
-  An `agent.usageChanged` event refreshes the cached Claude report even when the user has closed the view.\
-  The stream carries only the agent name.
+  Later reports without limits MUST NOT erase a balance or change its timestamp.
 
 The view MUST distinguish missing data from zero.\
 It MUST NOT poll, start a model turn, read a provider credential file or run user-configured commands to get usage.\
