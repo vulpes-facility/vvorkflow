@@ -18,7 +18,8 @@ fn leave(id: String) -> Action {
 fn claude(event: &str, input: &Value) -> Vec<Action> {
     let question = || id("tool", &[&input["tool_use_id"]]);
     // Claude omits tool_use_id from PermissionRequest. Use the tool and
-    // its input on both sides. The late notification has no tool fields.
+    // its input on both sides. Delayed notifications can arrive after
+    // completion and must never open a hold.
     let permission = || id("permission", &[&input["tool_name"], &input["tool_input"]]);
     let elicitation = || {
         id(
@@ -34,21 +35,14 @@ fn claude(event: &str, input: &Value) -> Vec<Action> {
         "PreToolUse" if interactive => vec![enter(question(), Kind::Question)],
         "PermissionRequest" => vec![enter(permission(), Kind::Permission)],
         "PostToolUse" | "PostToolUseFailure" | "PermissionDenied" => {
-            let mut actions = vec![leave(permission()), leave("permission-prompt".into())];
+            let mut actions = vec![leave(permission())];
             if interactive {
                 actions.push(leave(question()));
             }
             actions
         }
         "Elicitation" => vec![enter(elicitation(), Kind::Elicitation)],
-        "ElicitationResult" => vec![leave(elicitation()), leave("elicitation-dialog".into())],
-        "Notification" => match input["notification_type"].as_str() {
-            Some("permission_prompt") => vec![enter("permission-prompt".into(), Kind::Permission)],
-            Some("elicitation_dialog" | "elicitation_url_dialog") => {
-                vec![enter("elicitation-dialog".into(), Kind::Elicitation)]
-            }
-            _ => vec![],
-        },
+        "ElicitationResult" => vec![leave(elicitation())],
         "UserPromptSubmit" if !is_notice(input) => vec![Action::ClearAll],
         "SessionStart" | "Stop" => vec![Action::ClearAll],
         _ => vec![],
@@ -70,7 +64,17 @@ pub(super) fn is_notice(input: &Value) -> bool {
     input["prompt"].as_str().is_some_and(|s| s.trim() == NOTICE)
 }
 
-pub(super) async fn update(
+pub(super) async fn update(agent: Agent, native: Uuid, event: &str, input: &Value) {
+    // Prompt tracking is optional. One shared deadline bounds every
+    // connection and reply without blocking the harness on a stale engine.
+    let _ = timeout(
+        Duration::from_secs(1),
+        send_updates(agent, native, event, input),
+    )
+    .await;
+}
+
+async fn send_updates(
     agent: Agent,
     native: Uuid,
     event: &str,
@@ -130,13 +134,6 @@ mod tests {
                 let start = claude("PermissionRequest", &permission);
                 assert!(!serde_json::to_string(&start).unwrap().contains("private"));
                 paired(start, claude(end, &input));
-                paired(
-                    claude(
-                        "Notification",
-                        &json!({"notification_type":"permission_prompt"}),
-                    ),
-                    claude(end, &input),
-                );
             }
         }
         let input = json!({"mcp_server_name":"files","elicitation_id":"prompt"});
@@ -144,19 +141,27 @@ mod tests {
             claude("Elicitation", &input),
             claude("ElicitationResult", &input),
         );
-        for name in ["elicitation_dialog", "elicitation_url_dialog"] {
-            paired(
-                claude("Notification", &json!({"notification_type":name})),
-                claude("ElicitationResult", &input),
-            );
-        }
-        assert!(claude("Notification", &json!({"notification_type":"idle_prompt"})).is_empty());
         assert!(claude("UserPromptSubmit", &json!({"prompt":NOTICE})).is_empty());
         for event in ["Stop", "UserPromptSubmit", "SessionStart"] {
             assert!(matches!(
                 claude(event, &json!({"prompt":"yes"})).as_slice(),
                 [Action::ClearAll]
             ));
+        }
+    }
+
+    #[test]
+    fn a_late_notification_cannot_restore_a_completed_hold() {
+        for (end, kind) in [
+            ("PostToolUse", "permission_prompt"),
+            ("ElicitationResult", "elicitation_dialog"),
+            ("ElicitationResult", "elicitation_url_dialog"),
+        ] {
+            assert!(matches!(
+                claude(end, &json!({})).as_slice(),
+                [Action::Leave { .. }]
+            ));
+            assert!(claude("Notification", &json!({"notification_type":kind})).is_empty());
         }
     }
 

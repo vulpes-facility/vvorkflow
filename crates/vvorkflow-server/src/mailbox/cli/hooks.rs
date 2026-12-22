@@ -456,7 +456,7 @@ pub(super) async fn hook(name: &str, parent: Option<&str>) -> Result<(), String>
                 }
                 Err(reason) => return Err(reason),
             };
-            prompts::update(agent, native, "SessionStart", &input).await?;
+            prompts::update(agent, native, "SessionStart", &input).await;
             if agent == Agent::Agy {
                 let notice = format!(
                     "Workspace mail ID {id}. {WAIT} Use one direct vv command per run_command."
@@ -492,7 +492,7 @@ pub(super) async fn hook(name: &str, parent: Option<&str>) -> Result<(), String>
                 }
             }
         }
-        Some(name) if agent != Agent::Codex => prompts::update(agent, native, name, &input).await?,
+        Some(name) if agent != Agent::Codex => prompts::update(agent, native, name, &input).await,
         _ => return Err("Unsupported mailbox hook.".into()),
     }
     Ok(())
