@@ -222,6 +222,44 @@ See the [README](../../README.md#install-the-pager-plugin) for installation and 
    The CLI tracks the exit of its hook's parent with a kernel event on macOS and Linux.\
    The agent shell needs access to the local credential and engine endpoint.
 
+## Waiting for a person
+
+A mail notice MUST NEVER count as an answer, a choice, an approval or a cancellation.\
+The agent MUST keep the question open until the user answers it.\
+This rule also applies when a harness cannot report that it waits for a person.
+
+A registered run can hold its notices for a question, a permission request, an elicitation or other user input.\
+The engine checks the registration key, agent and conversation for each change.\
+Each hold has an ID. Repeated requests with the same ID count once.\
+A hold has no time limit. The primary engine transfers the holds with the live run during handover.\
+Mail still reaches the inbox. The user or agent can read and acknowledge it.
+
+While any hold remains, the engine MUST suppress monitor, listener, turn and queue notices.\
+If Codex already has a queued notice, the engine asks its owner to withdraw it.\
+The owner MUST check the submission ID, client ID, input and metadata before deletion.\
+When the last hold ends, a pending batch that needs a notice gets one notice. An empty inbox gets none.
+
+A session start or a turn stop clears stale holds. Claude Code and Codex also clear them on a user prompt, except for the fixed mail notice.\
+An ordinary question in the final text of a turn has no distinct hook in any of the three harnesses.
+
+- [Claude Code hooks](https://code.claude.com/docs/en/hooks) report `AskUserQuestion` and `ExitPlanMode` before tool use.
+  Completion or failure releases the matching hold.\
+  `PermissionRequest` starts a hold. There is no separate approval hook.
+  Completion, failure or `PermissionDenied` releases it.
+  Identical tool names and inputs share a permission ID when the request has no tool use ID.\
+  `ElicitationResult` ends an `Elicitation` hold.
+  Delayed permission and elicitation notifications provide a second signal for the dialog.
+- [Codex hooks](https://developers.openai.com/codex/hooks/) report `PermissionRequest`.
+  `PostToolUse` releases the matching permission. An interrupt clears the holds.\
+  Before it adds a notice, the owner uses [the app server](https://developers.openai.com/codex/app-server/) to read the thread without turns.
+  If the active flags include `waitingOnApproval` or `waitingOnUserInput`, it removes its own notice, skips the addition and reports a hold until tool completion or a turn or session boundary.\
+  An older CLI with only `codex queue` cannot check these flags or withdraw a notice.
+  A separate app server can report an unloaded thread.
+  An input widget without a hook can also open while an asynchronous turn wait is active.
+- Antigravity pairs the start and end of `ask_question` by tool call ID.
+  Every stop reason clears the holds, including cancellation and error.\
+  The harness has no hook for a tool approval or an artifact review.
+
 ## Event subscriptions
 
 1. `event list` reports the active topics of a registered run.\

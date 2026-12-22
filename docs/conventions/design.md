@@ -271,7 +271,7 @@ These rules apply to each kind of tab in each group of the editor area: a file, 
    It shows **Install** or **Uninstall** beside the version, and **Use** with the IDE version when a switch is available.\
    A dot on **Settings** and an icon beside each agent show what needs attention.\
    On hover and keyboard focus, the dot shows a summary, and the icon shows the agent, the versions, the session information, and the action.\
-   For Pager in Codex, the `/hooks` action stays until Codex confirms the approval of all six hooks.\
+   For Pager in Codex, the `/hooks` action stays until Codex confirms the approval of all seven hooks.\
    A failure to read the approval state shows its reason.\
    Both marks go away when the problem is solved.
 9. **Settings > Plugins** shows the usage source and the last Claude Code report.\

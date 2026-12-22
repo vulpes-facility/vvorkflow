@@ -56,6 +56,11 @@ enum Request {
         key: Uuid,
         report: crate::agent_tools::usage::ClaudeReport,
     },
+    QueueHeld {
+        native: Uuid,
+        key: Uuid,
+        kind: holds::Kind,
+    },
     Hold {
         agent: Agent,
         native: Uuid,
@@ -1162,6 +1167,20 @@ pub(crate) async fn serve<S: AsyncRead + AsyncWrite + Unpin>(
         shared.mail.peers.discover().await;
     }
     let answer = match request {
+        // The reporting owner has already removed its queue entry.
+        // Waiting here for the owner's own Withdraw would deadlock it.
+        Request::QueueHeld { native, key, kind } => shared
+            .mail
+            .hold(
+                Agent::Codex,
+                native,
+                key,
+                holds::Action::Enter {
+                    id: holds::QUEUE.into(),
+                    kind,
+                },
+            )
+            .map(|_| Answer::Once(Value::Null)),
         Request::Hold {
             agent,
             native,

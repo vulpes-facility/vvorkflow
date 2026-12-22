@@ -1023,15 +1023,19 @@ mod tests {
                 key,
                 command: Some(command),
             };
-            let mut enter = cli::request(
-                &ep,
+            let request = if agent == Agent::Codex {
+                Request::QueueHeld {
+                    native,
+                    key,
+                    kind: holds::Kind::UserInput,
+                }
+            } else {
                 hold(holds::Action::Enter {
                     id: "prompt".into(),
                     kind: holds::Kind::Permission,
-                }),
-            )
-            .await
-            .unwrap();
+                })
+            };
+            let mut enter = cli::request(&ep, request).await.unwrap();
             assert!(matches!(cli::read(&mut enter).await, Ok(Response::Data(_))));
             let mut listener = cli::request(&ep, plugin(Command::Listen)).await.unwrap();
             for index in 0..2 {
@@ -1065,9 +1069,14 @@ mod tests {
                         .is_err()
                 );
             }
-            let mut release = cli::request(&ep, hold(holds::Action::ClearAll))
-                .await
-                .unwrap();
+            let release = if agent == Agent::Codex {
+                holds::Action::Leave {
+                    id: holds::QUEUE.into(),
+                }
+            } else {
+                holds::Action::ClearAll
+            };
+            let mut release = cli::request(&ep, hold(release)).await.unwrap();
             assert!(matches!(
                 cli::read(&mut release).await,
                 Ok(Response::Data(_))
