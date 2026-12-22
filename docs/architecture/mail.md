@@ -20,7 +20,7 @@ See the [README](../../README.md#install-the-pager-plugin) for installation and 
    The engine MUST refuse a folder that is a link, that another user owns, or that other users can write, and a folder above it that other users can replace.
    It makes a new folder with mode `0700` and does not change the mode of an existing folder.
    Claude Code and Antigravity skip hooks outside a workspace terminal.
-   The Claude Code monitor also skips those terminals, even when the host supplies a conversation ID.
+   The Claude Code monitor stays silent in those terminals, even when the host supplies a conversation ID (rule 8).
    Antigravity has one command for both shells. In `sh`, the part after `#` is a comment.
    In `cmd.exe`, the part before `&` sets a temporary variable in the hook process.
    Both shells run only the executable in `VVORKFLOW_CLI`.
@@ -140,9 +140,20 @@ See the [README](../../README.md#install-the-pager-plugin) for installation and 
    The new run receives any saved rooms and pending items for this workspace.\
    If a room still exists, its current description takes precedence.\
    The plugin uses no MCP server.
-8. The Claude Code monitor can start before registration.\
-   It uses the native session ID or, if absent, the validated terminal key for a unique Claude Code run.\
-   The monitor receives only the fixed notice.\
+8. Claude Code starts the plugin monitor when a session starts, and tells the model when it ends.\
+   So the monitor MUST run until Claude Code stops it with the session, and MUST NOT end by itself.\
+   It MUST stay silent and keep running through a resume or `/clear` into another conversation, a compaction, a registration before or after its start, a repeated registration, the end of a run, an engine restart or handover, an app update and a short engine outage.\
+   The only output of the monitor is the fixed notice, once for each new batch.\
+   The monitor can start before registration, and the engine keeps its request until a run matches.\
+   It follows the run of its conversation: the native session ID at its start, and then the conversation of the last run that it followed.\
+   The engine sends that conversation to the monitor, which asks for it when it connects again.\
+   When the run that it followed ends, as at a `/clear` or a `/resume`, the engine keeps the request for the next run of the session.\
+   That run is the run of its conversation, or else the only Claude Code run with the validated key of its terminal that registered after the run that it followed.\
+   So the monitor never takes the run of another conversation that registered before, and never chooses between two runs: it waits.\
+   A monitor without a native session ID follows the only Claude Code run with the key of its terminal.\
+   A batch gets its notice only once.\
+   When the engine is not available or the connection ends, the monitor connects again without output, after a pause that grows from 250 ms to at most five seconds.\
+   Outside a workspace terminal, or without a usable `vv`, the command of the plugin monitor waits silently with `sleep` instead of ending.\
    The Codex plugin starts one asynchronous wait on `UserPromptSubmit`.\
    The engine MUST match the registration credential and the Codex session ID, and keep the wait with its turn ID.\
    The first new batch completes the wait with the fixed notice for the next model request.\

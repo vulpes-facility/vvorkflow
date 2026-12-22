@@ -81,6 +81,10 @@ Use `agent.online` and `agent.offline` for visible agent changes. Muting a topic
 `vv event wait` returns after one notice. `vv event listen` streams notices. Stopping a listener preserves subscriptions.\
 Use the plugin hook or monitor. Do not poll.
 
+In Claude Code, the plugin monitor runs until the session ends.\
+A notice that the monitor ended is not mail and not a request of the user: start no work for it, and do not read the inbox because of it.\
+Tell the user once that the mail notices stopped, and continue the current task.
+
 In Antigravity, run one `vv event wait` in the background with `run_command`, `WaitMsBeforeAsync=100` and `IsDaemon=false`.\
 Wait for automatic completion. Restart the wait once after draining each batch. Stop on failure or denied permission.
 

@@ -446,9 +446,10 @@ pub(super) async fn join<S: AsyncRead + AsyncWrite + Unpin>(
                 }
             }
         };
+        let mut delivered = None;
         tokio::select! {
             ()=closed => {},
-            ()=events(ws,rx,true)=>{},
+            _=events(ws,rx,true,&mut delivered)=>{},
         }
     }
     shared.mail.unregister(&mut shared.mail.members(), id);

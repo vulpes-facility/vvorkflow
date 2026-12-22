@@ -69,10 +69,12 @@ enum Request {
     },
 }
 
-#[derive(Serialize, Deserialize)]
-enum ClaudeMonitor {
-    Conversation(Uuid),
-    Terminal(Uuid),
+/// The plugin monitor of a Claude Code session: the conversation that the
+/// session had when it started the monitor, and the key of its terminal.
+#[derive(Serialize, Deserialize, Clone, Copy)]
+struct ClaudeMonitor {
+    conversation: Option<Uuid>,
+    terminal: Option<Uuid>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -210,6 +212,9 @@ struct Member {
     _credential: Option<registration::Credential>,
     origin: Option<registration::Workspace>,
     monitor_key: Option<Uuid>,
+    // The order of the last registration of a Claude Code run, new or
+    // repeated, among all of them.
+    registration: u64,
     pending: VecDeque<Letter>,
     marker: Option<resume::Marker>,
     unavailable: Option<Uuid>,
@@ -225,7 +230,9 @@ pub(crate) struct Mail {
     runs: Mutex<HashMap<Uuid, Member>>,
     // Always take the live registry lock before this one.
     resumes: Mutex<resume::Resumes>,
-    registered: Notify,
+    // Wakes the monitors when a Claude Code run registers or ends.
+    claude_runs: Notify,
+    registrations: std::sync::atomic::AtomicU64,
     peers: peers::Peers,
     activity: activity::Activity,
     history: history::History,
@@ -337,6 +344,10 @@ impl Mail {
             if let (Some(origin), Some((_, target, _))) = (&mut member.origin, &local) {
                 origin.narrow(target)?;
             }
+            if agent == Agent::Claude {
+                member.registration = self.next_registration();
+                self.claude_runs.notify_waiters();
+            }
             return Ok((id, None, local.map(|_| self.credentials.after(Ok(())))));
         }
         let (credential, written) = local
@@ -364,6 +375,7 @@ impl Mail {
                 _credential: credential,
                 origin: local.map(|(_, origin, _)| origin),
                 monitor_key,
+                registration: self.next_registration(),
                 pending: VecDeque::new(),
                 marker,
                 unavailable: None,
@@ -378,33 +390,58 @@ impl Mail {
         self.peers.changed();
         self.activity.changed();
         if agent == Agent::Claude {
-            self.registered.notify_waiters();
+            self.claude_runs.notify_waiters();
         }
         Ok((id, Some(rx), written))
     }
 
-    // Claude can start its monitor before SessionStart. A monitor receives
-    // only a fixed notice. Never choose between two possible conversations.
-    async fn monitor(&self, monitor: ClaudeMonitor) -> Result<Answer, &'static str> {
+    fn next_registration(&self) -> u64 {
+        self.registrations
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+            + 1
+    }
+
+    /// The next run of the session of a Claude Code monitor, with its
+    /// conversation and the order of its registration
+    /// (docs/architecture/mail.md, "Agent registration"). Claude Code starts
+    /// the monitor once for the session, also before the SessionStart hook,
+    /// and keeps it through a /clear or a /resume into another conversation.
+    /// The next run is the run of the conversation of the monitor. Without
+    /// it, after the run `after` that the monitor followed, it is the only
+    /// Claude Code run with the key of the terminal of the monitor that
+    /// registered later, as at the SessionStart after a /clear. A monitor
+    /// without a conversation takes the only Claude Code run of its terminal.
+    /// It never takes a run of another conversation that registered before,
+    /// and never chooses between two runs: it waits.
+    async fn monitor(
+        &self,
+        monitor: ClaudeMonitor,
+        after: Option<u64>,
+    ) -> (watch::Receiver<Signal>, Uuid, u64) {
         loop {
-            let registered = self.registered.notified();
+            let changed = self.claude_runs.notified();
             {
                 let members = self.members();
-                let mut runs = members.values().filter(|m| {
-                    m.agent == Agent::Claude
-                        && match monitor {
-                            ClaudeMonitor::Conversation(id) => id == m.binding.1,
-                            ClaudeMonitor::Terminal(key) => m.monitor_key == Some(key),
-                        }
-                });
-                if let Some(run) = runs.next() {
-                    if runs.next().is_some() {
-                        return Err("Ambiguous Claude Code session.");
+                let claude = || members.values().filter(|m| m.agent == Agent::Claude);
+                let own = monitor
+                    .conversation
+                    .and_then(|id| claude().find(|m| m.binding.1 == id));
+                let next = || {
+                    if after.is_none() && monitor.conversation.is_some() {
+                        return None;
                     }
-                    return Ok(Answer::Listen(run.signal.subscribe()));
+                    let mut runs = claude().filter(|m| {
+                        monitor.terminal.is_some()
+                            && m.monitor_key == monitor.terminal
+                            && after.is_none_or(|after| m.registration > after)
+                    });
+                    runs.next().filter(|_| runs.next().is_none())
+                };
+                if let Some(run) = own.or_else(next) {
+                    return (run.signal.subscribe(), run.binding.1, run.registration);
                 }
             }
-            registered.await;
+            changed.await;
         }
     }
 
@@ -414,6 +451,9 @@ impl Mail {
 
     fn end(&self, members: &mut HashMap<Uuid, Member>, id: Uuid, offer: Option<resume::Handoff>) {
         if let Some(member) = members.remove(&id) {
+            if member.agent == Agent::Claude {
+                self.claude_runs.notify_waiters();
+            }
             self.resumes.lock().unwrap().keep(member, offer);
             self.refresh_subscriptions(members, None);
             self.peers.changed();
@@ -771,20 +811,54 @@ async fn settled<S: AsyncRead + AsyncWrite + Unpin>(ws: &mut WebSocketStream<S>)
     )
 }
 
-// The owner socket relays Codex notices to the plugin. A monitor
-// instead gets a fixed signal without the thread id or any sender text.
+/// The notices of a Claude Code monitor while its session lives
+/// (docs/architecture/mail.md, "Agent registration"): it follows each run of
+/// its session in turn, and ends only with its connection. A run that ends
+/// ends no monitor, and a batch gets its notice once.
+async fn follow<S: AsyncRead + AsyncWrite + Unpin>(
+    ws: &mut WebSocketStream<S>,
+    shared: &Shared,
+    mut monitor: ClaudeMonitor,
+) {
+    let (mut delivered, mut after) = (None, None);
+    loop {
+        let (rx, conversation, registration) = tokio::select! {
+            _ = ws.next() => return,
+            run = shared.mail.monitor(monitor, after) => run,
+        };
+        if monitor.conversation != Some(conversation) {
+            monitor.conversation = Some(conversation);
+            // The monitor asks for this conversation when it connects again.
+            if !write(ws, Response::Data(json!({ "conversation": conversation }))).await {
+                return;
+            }
+        }
+        after = Some(registration);
+        // A listening agent can receive the mail of the other machines.
+        shared.mail.peers.listening();
+        if !events(ws, rx, false, &mut delivered).await {
+            return;
+        }
+    }
+}
+
+/// Sends the notices of the signal `rx` until its run ends, and returns
+/// whether the client is still connected then. `delivered` is the batch of
+/// the last notice. The owner socket relays Codex notices to the plugin. A
+/// monitor instead gets a fixed signal without the thread id or any sender
+/// text.
 async fn events<S: AsyncRead + AsyncWrite + Unpin>(
     ws: &mut WebSocketStream<S>,
     mut rx: watch::Receiver<Signal>,
     owner: bool,
-) {
-    let mut delivered = None;
+    delivered: &mut Option<Uuid>,
+) -> bool {
     loop {
         let signal = rx.borrow_and_update().clone();
         let wanted = signal
             .batch
             .filter(|_| !owner || (signal.thread.is_some() && !signal.via_hook));
-        if wanted != delivered {
+        if wanted != *delivered {
             let reply = match (owner, signal.thread, wanted) {
                 (false, _, Some(_)) => Some(Response::Notice),
                 (true, Some(thread), Some(_)) => Some(Response::Queue(thread)),
@@ -794,23 +868,23 @@ async fn events<S: AsyncRead + AsyncWrite + Unpin>(
             if let Some(reply) = reply {
                 let withdraw = matches!(reply, Response::Withdraw(_));
                 if !write(ws, reply).await {
-                    return;
+                    return false;
                 }
                 // A fast turn can finish and consume the notice as soon
                 // as ack returns. Wait for this owner to process Withdraw,
                 // including any earlier Queue still in flight.
                 if withdraw && !settled(ws).await {
-                    return;
+                    return false;
                 }
             }
-            delivered = wanted;
+            *delivered = wanted;
         }
         if owner && let Some(done) = signal.settled {
             done.send_replace(());
         }
         tokio::select! {
-            _ = ws.next() => return,
-            result = rx.changed() => if result.is_err() { return; }
+            _ = ws.next() => return false,
+            result = rx.changed() => if result.is_err() { return true; }
         }
     }
 }
@@ -884,10 +958,10 @@ pub(crate) async fn serve<S: AsyncRead + AsyncWrite + Unpin>(
             turn,
             event,
         } => Ok(shared.mail.codex(key, native, turn, event)),
-        Request::Monitor(monitor) => tokio::select! {
-            _=ws.next()=>return,
-            result=timeout(Duration::from_secs(30),shared.mail.monitor(monitor))=>result.unwrap_or(Err("Claude Code did not register.")),
-        },
+        Request::Monitor(monitor) => {
+            follow(&mut ws, shared, monitor).await;
+            return;
+        }
         Request::Plugin {
             processes,
             agent,
@@ -918,7 +992,7 @@ pub(crate) async fn serve<S: AsyncRead + AsyncWrite + Unpin>(
         }
         Ok(Answer::Listen(rx)) => {
             shared.mail.peers.listening();
-            events(&mut ws, rx, false).await;
+            events(&mut ws, rx, false, &mut None).await;
             write(&mut ws, Response::Ended).await;
         }
         Ok(Answer::Broadcast(deliveries)) => {

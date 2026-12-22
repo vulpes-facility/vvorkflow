@@ -255,10 +255,84 @@ fn execute(command: Command, args: &[&str], input: Option<Value>) -> Value {
     finish(command, args, input).value()
 }
 
+/// Waits until the engine `server` listens on `endpoint`. A hook that cannot
+/// reach the engine is silent, so a terminal is ready only then.
+async fn listening(endpoint: &Endpoint, server: &mut tokio::task::JoinHandle<Result<(), String>>) {
+    let listens = tokio::time::timeout(Duration::from_secs(10), async {
+        loop {
+            if endpoint.connect().await.is_ok() {
+                return Ok(());
+            }
+            if server.is_finished() {
+                return Err(server.await);
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await;
+    match listens {
+        Ok(Ok(())) => {}
+        Ok(Err(ended)) => panic!("The engine ended before it listened: {ended:?}"),
+        Err(_) => panic!("The engine did not listen within 10 seconds"),
+    }
+}
+
+/// The engine of a terminal. A terminal that restarts its engine runs it on
+/// its own runtime, so that the end of the runtime closes each connection,
+/// as the end of the engine process does.
+struct Server {
+    task: tokio::task::JoinHandle<Result<(), String>>,
+    runtime: Option<tokio::runtime::Runtime>,
+}
+
+impl Server {
+    fn start(
+        endpoint: &Endpoint,
+        engine: &Arc<Engine>,
+        remote: Option<Remote>,
+        direct: Option<DirectListener>,
+        restartable: bool,
+    ) -> Self {
+        let (listen, shared) = (endpoint.clone(), engine.clone());
+        let serve = async move {
+            serve_with_direct(&listen, shared, Limits::default(), remote, direct).await
+        };
+        if !restartable {
+            return Self {
+                task: tokio::spawn(serve),
+                runtime: None,
+            };
+        }
+        let runtime = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(2)
+            .enable_all()
+            .build()
+            .unwrap();
+        Self {
+            task: runtime.spawn(serve),
+            runtime: Some(runtime),
+        }
+    }
+
+    fn stop(&mut self) {
+        self.task.abort();
+        if let Some(runtime) = self.runtime.take() {
+            runtime.shutdown_background();
+        }
+    }
+}
+
+impl Drop for Server {
+    fn drop(&mut self) {
+        self.stop();
+    }
+}
+
 struct Terminal {
     _base: tempfile::TempDir,
     endpoint: Endpoint,
-    server: tokio::task::JoinHandle<Result<(), String>>,
+    engine: Arc<Engine>,
+    server: Server,
     shell: Arc<vvorkflow_engine::session::Session>,
     session: String,
     key: String,
@@ -267,16 +341,26 @@ struct Terminal {
 impl Drop for Terminal {
     fn drop(&mut self) {
         self.shell.kill();
-        self.server.abort();
+        self.server.stop();
     }
 }
 
 impl Terminal {
     async fn new(workspace: &str, remote: Option<Remote>) -> Self {
-        Self::open(workspace, remote, None).await
+        Self::open(workspace, remote, None, false).await
     }
 
-    async fn open(workspace: &str, remote: Option<Remote>, direct: Option<DirectListener>) -> Self {
+    /// A terminal whose engine can restart ([`Terminal::restart`]).
+    async fn restartable(workspace: &str) -> Self {
+        Self::open(workspace, None, None, true).await
+    }
+
+    async fn open(
+        workspace: &str,
+        remote: Option<Remote>,
+        direct: Option<DirectListener>,
+        restartable: bool,
+    ) -> Self {
         #[cfg(windows)]
         let base = tempfile::tempdir().unwrap();
         #[cfg(unix)]
@@ -289,30 +373,8 @@ impl Terminal {
         let root = base.path().canonicalize().unwrap();
         let endpoint = Endpoint::in_folder(root.join("vvorkflow"));
         let engine = Arc::new(Engine::new(&root).unwrap());
-        let listen = endpoint.clone();
-        let shared = engine.clone();
-        let mut server = tokio::spawn(async move {
-            serve_with_direct(&listen, shared, Limits::default(), remote, direct).await
-        });
-        // A hook that cannot reach the engine is silent, so the terminal is
-        // ready only when the engine listens.
-        let listens = tokio::time::timeout(Duration::from_secs(10), async {
-            loop {
-                if endpoint.connect().await.is_ok() {
-                    return Ok(());
-                }
-                if server.is_finished() {
-                    return Err((&mut server).await);
-                }
-                tokio::time::sleep(Duration::from_millis(20)).await;
-            }
-        })
-        .await;
-        match listens {
-            Ok(Ok(())) => {}
-            Ok(Err(ended)) => panic!("The engine ended before it listened: {ended:?}"),
-            Err(_) => panic!("The engine did not listen within 10 seconds"),
-        }
+        let mut server = Server::start(&endpoint, &engine, remote, direct, restartable);
+        listening(&endpoint, &mut server.task).await;
         #[cfg(windows)]
         let session = {
             // ConPTY can consume the first input while it negotiates the
@@ -363,6 +425,7 @@ impl Terminal {
         Self {
             _base: base,
             endpoint,
+            engine,
             server,
             shell,
             session: session.id,
@@ -431,6 +494,26 @@ impl Terminal {
             "SessionStart registered no agent: {report}"
         );
     }
+    /// Runs the hook of Claude Code with `input`, such as a SessionStart of
+    /// a resumed conversation, and returns its output.
+    fn hook_input(&self, input: Value) -> Value {
+        execute(self.agents(), &["hook", "claude"], Some(input))
+    }
+
+    /// Stops the engine of this terminal with each of its connections, for
+    /// `outage`, and starts it again on the same endpoint with the same
+    /// sessions and an empty mailbox, as a short outage of the engine.
+    async fn restart(&mut self, outage: Duration) {
+        assert!(
+            self.server.runtime.is_some(),
+            "Only a restartable terminal restarts its engine"
+        );
+        self.server.stop();
+        tokio::time::sleep(outage).await;
+        self.server = Server::start(&self.endpoint, &self.engine, None, None, true);
+        listening(&self.endpoint, &mut self.server.task).await;
+    }
+
     fn event(&self, native: &str) -> Command {
         let mut c = self.command(env!("CARGO_BIN_EXE_vvorkflow-server"));
         c.arg("event").env("CLAUDE_CODE_SESSION_ID", native);
@@ -671,19 +754,19 @@ async fn hooks_and_cli_exchange_mail_and_release_registrations() {
     .unwrap();
     // The session marks a workspace shell. Only the conversation ID
     // can identify the monitor when the private key is unavailable.
-    let by_conversation = process("sh")
-        .env_remove("VVORKFLOW_CLI")
-        .env_remove("VVORKFLOW_MAILBOX_KEY")
-        .env("CLAUDE_CODE_SESSION_ID", &claude)
-        .args(["-c", command])
-        .stdout(Stdio::piped())
-        .spawn()
-        .unwrap();
-    let monitor = process("sh")
-        .args(["-c", command])
-        .stdout(Stdio::piped())
-        .spawn()
-        .unwrap();
+    let mut by_conversation = {
+        let mut sh = process("sh");
+        sh.env_remove("VVORKFLOW_CLI")
+            .env_remove("VVORKFLOW_MAILBOX_KEY")
+            .env("CLAUDE_CODE_SESSION_ID", &claude)
+            .args(["-c", command]);
+        Monitor::start(sh)
+    };
+    let mut monitor = {
+        let mut sh = process("sh");
+        sh.args(["-c", command]);
+        Monitor::start(sh)
+    };
     let start = hook("claude", &claude, "SessionStart");
     assert_eq!(start, hook("claude", &claude, "SessionStart"));
     hook("codex", &codex, "SessionStart");
@@ -728,12 +811,12 @@ async fn hooks_and_cli_exchange_mail_and_release_registrations() {
     );
     assert_eq!(inbox[0]["body"], "hello");
     hook("claude", &claude, "SessionEnd");
-    for listener in [monitor, by_conversation] {
-        let result = listener.wait_with_output().unwrap();
-        assert!(result.status.success());
-        let notice = String::from_utf8(result.stdout).unwrap();
-        assert_eq!(notice.lines().collect::<Vec<_>>(), ["vvorkflow: new mail."]);
+    // A monitor runs until Claude Code stops it with the session, also after
+    // the run ends (docs/architecture/mail.md, "Agent registration").
+    for listener in [&mut monitor, &mut by_conversation] {
+        listener.runs(1, "SessionEnd").await;
     }
+    drop((monitor, by_conversation));
     let remaining = execute(
         terminal.cli(),
         &["--session", "agy", &agy, "agent", "list"],
@@ -806,12 +889,14 @@ async fn direct_mail_only_peers_retry_without_duplicate_delivery() {
         "code",
         None,
         Some(DirectListener::new(a, source, local).unwrap()),
+        false,
     )
     .await;
     let right = Terminal::open(
         "checks",
         None,
         Some(DirectListener::new(b, target, remote).unwrap()),
+        false,
     )
     .await;
     exchange(&left, &right, address, credential).await;
@@ -1825,7 +1910,6 @@ async fn mail_hooks_are_silent_outside_a_workspace_even_in_the_same_folder() {
         for line in [
             &plugin["hooks"]["SessionStart"][0]["hooks"][0]["command"],
             &plugin["hooks"]["SessionEnd"][0]["hooks"][0]["command"],
-            &monitors[0]["command"],
         ] {
             let output = outside(t.command("/bin/sh"))
                 .args(["-c", line.as_str().unwrap()])
@@ -1837,6 +1921,12 @@ async fn mail_hooks_are_silent_outside_a_workspace_even_in_the_same_folder() {
                 "{output:?}"
             );
         }
+        // The monitor stays silent until Claude Code stops it.
+        let mut sh = outside(t.command("/bin/sh"));
+        sh.args(["-c", monitors[0]["command"].as_str().unwrap()]);
+        Monitor::start(sh)
+            .runs(0, "a start outside a workspace")
+            .await;
     }
     for agent in ["claude", "codex", "agy"] {
         let event = json!({"hook_event_name":"SessionStart","session_id":native,"hookEventName":"SessionStart","conversationId":native,"cwd":t._base.path()});
@@ -1918,8 +2008,8 @@ async fn antigravity_qualifies_only_its_own_vv_commands() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn the_fixture_fails_a_session_start_that_registers_no_agent() {
     let mut terminal = Terminal::new("no-engine", None).await;
-    terminal.server.abort();
-    let _ = (&mut terminal.server).await;
+    terminal.server.task.abort();
+    let _ = (&mut terminal.server.task).await;
     let native = Uuid::new_v4().to_string();
     let failed = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         terminal.hook(&native, "SessionStart");
@@ -2078,4 +2168,321 @@ async fn two_engines_resume_with_a_pending_batch() {
     assert_eq!(joined, json!(["test-team"]));
     assert_eq!(before, after);
     configure_mail(&left.endpoint, vec![]).await.unwrap();
+}
+
+/// A `vv agent monitor` as Claude Code starts it for the plugin: it runs
+/// until the session ends, and Claude Code shows each line of its output
+/// and its end to the model.
+struct Monitor {
+    child: std::process::Child,
+    output: Arc<std::sync::Mutex<String>>,
+}
+
+impl Monitor {
+    fn start(mut command: Command) -> Self {
+        use std::io::Read;
+        only_standard_streams(&mut command);
+        let mut child = command
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let output = Arc::new(std::sync::Mutex::new(String::new()));
+        let streams: [Box<dyn Read + Send>; 2] = [
+            Box::new(child.stdout.take().unwrap()),
+            Box::new(child.stderr.take().unwrap()),
+        ];
+        for mut stream in streams {
+            let output = output.clone();
+            std::thread::spawn(move || {
+                let mut buffer = [0; 1024];
+                while let Ok(n @ 1..) = stream.read(&mut buffer) {
+                    output
+                        .lock()
+                        .unwrap()
+                        .push_str(&String::from_utf8_lossy(&buffer[..n]));
+                }
+            });
+        }
+        Self { child, output }
+    }
+
+    /// The monitor of the Claude Code conversation `native` in `terminal`.
+    fn of(terminal: &Terminal, native: &str) -> Self {
+        let mut command = terminal.cli();
+        command
+            .env("CLAUDE_CODE_SESSION_ID", native)
+            .args(["agent", "monitor"]);
+        Self::start(command)
+    }
+
+    /// Checks, after a moment for a late end or line, that the monitor still
+    /// runs and gave only `notices` notices of new mail.
+    async fn runs(&mut self, notices: usize, after: &str) {
+        tokio::time::sleep(Duration::from_millis(700)).await;
+        let output = self.output.lock().unwrap().clone();
+        assert!(
+            self.child.try_wait().unwrap().is_none(),
+            "The monitor ended after {after}: {output:?}"
+        );
+        assert_eq!(
+            output.lines().collect::<Vec<_>>(),
+            vec!["vvorkflow: new mail."; notices],
+            "after {after}"
+        );
+    }
+
+    /// Waits for `notices` notices of new mail, at most 10 seconds.
+    async fn notified(&mut self, notices: usize) {
+        let output = self.output.clone();
+        let _ = tokio::time::timeout(Duration::from_secs(10), async {
+            while output.lock().unwrap().lines().count() < notices {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        })
+        .await;
+        self.runs(notices, "new mail").await;
+    }
+}
+
+impl Drop for Monitor {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+/// Sends a message from the Claude Code conversation `from` to the one of
+/// `to`, which both run in `terminal`.
+fn mail(terminal: &Terminal, from: &str, to: &str) {
+    let address = terminal.list("CLAUDE_CODE_SESSION_ID", to)["self"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let key = Uuid::new_v4().to_string();
+    let sent = execute(
+        sender(terminal, from, "dm"),
+        &["send", &address, "hello", "--key", &key],
+        None,
+    );
+    assert!(sent["id"].is_string(), "{sent}");
+}
+
+/// A command of the Codex run `native`, without the variables of the
+/// terminal, so that the run never has the key of a Claude Code monitor.
+fn sender(terminal: &Terminal, native: &str, group: &str) -> Command {
+    let mut command = terminal.command(env!("CARGO_BIN_EXE_vvorkflow-server"));
+    command
+        .env_remove("VVORKFLOW_CLI")
+        .env_remove("VVORKFLOW_MAILBOX_KEY")
+        .env_remove("VVORKFLOW_SESSION")
+        .args(["--session", "codex", native, group]);
+    command
+}
+
+/// Registers the Codex run `native`, which sends the mail of a test.
+fn register_sender(terminal: &Terminal, native: &str) {
+    let registered = execute(sender(terminal, native, "agent"), &["register"], None);
+    assert!(registered["id"].is_string(), "{registered}");
+}
+
+// Claude Code keeps the plugin monitor of a session when the user resumes
+// another conversation in it: the conversation of the monitor ends, and the
+// resumed one registers in the same terminal. The monitor follows it, with
+// no output (docs/architecture/mail.md, "Agent registration").
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_mail_monitor_follows_a_resumed_conversation_without_output() {
+    let terminal = Terminal::new("resume", None).await;
+    let (first, resumed, sender) = (
+        Uuid::new_v4().to_string(),
+        Uuid::new_v4().to_string(),
+        Uuid::new_v4().to_string(),
+    );
+    register_sender(&terminal, &sender);
+    let mut monitor = Monitor::of(&terminal, &first);
+    monitor.runs(0, "a start before the registration").await;
+    terminal.hook(&first, "SessionStart");
+    monitor.runs(0, "SessionStart").await;
+    terminal.hook(&first, "SessionEnd");
+    monitor.runs(0, "SessionEnd").await;
+    terminal.hook_input(json!({
+        "hook_event_name":"SessionStart","session_id":resumed,"source":"resume"
+    }));
+    monitor
+        .runs(0, "the SessionStart of the resumed conversation")
+        .await;
+    mail(&terminal, &sender, &resumed);
+    monitor.notified(1).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_mail_monitor_follows_a_cleared_conversation_without_output() {
+    let terminal = Terminal::new("clear", None).await;
+    let (first, cleared, sender) = (
+        Uuid::new_v4().to_string(),
+        Uuid::new_v4().to_string(),
+        Uuid::new_v4().to_string(),
+    );
+    register_sender(&terminal, &sender);
+    let mut monitor = Monitor::of(&terminal, &first);
+    monitor.runs(0, "a start before the registration").await;
+    terminal.hook(&first, "SessionStart");
+    terminal.hook_input(json!({
+        "hook_event_name":"SessionEnd","session_id":first,"reason":"clear"
+    }));
+    terminal.hook_input(json!({
+        "hook_event_name":"SessionStart","session_id":cleared,"source":"clear"
+    }));
+    monitor.runs(0, "/clear").await;
+    mail(&terminal, &sender, &cleared);
+    monitor.notified(1).await;
+}
+
+// Claude Code gives the SessionEnd hook a short time, so the SessionStart
+// of the next conversation can reach the engine before the end of the run
+// of the previous one. The monitor follows the next conversation in either
+// order.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_mail_monitor_follows_the_next_conversation_when_its_session_end_comes_late() {
+    let terminal = Terminal::new("late-end", None).await;
+    let (first, cleared, sender) = (
+        Uuid::new_v4().to_string(),
+        Uuid::new_v4().to_string(),
+        Uuid::new_v4().to_string(),
+    );
+    register_sender(&terminal, &sender);
+    terminal.hook(&first, "SessionStart");
+    let mut monitor = Monitor::of(&terminal, &first);
+    monitor.runs(0, "SessionStart").await;
+    terminal.hook_input(json!({
+        "hook_event_name":"SessionStart","session_id":cleared,"source":"clear"
+    }));
+    mail(&terminal, &sender, &cleared);
+    monitor
+        .runs(0, "the SessionStart of the next conversation")
+        .await;
+    terminal.hook_input(json!({
+        "hook_event_name":"SessionEnd","session_id":first,"reason":"clear"
+    }));
+    monitor.notified(1).await;
+}
+
+// The monitor can start before the SessionStart hook registers the
+// conversation, also long before it, and a compaction or a repeated
+// SessionStart registers it again.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_mail_monitor_waits_for_a_late_and_repeated_registration() {
+    let terminal = Terminal::new("late", None).await;
+    let (native, sender) = (Uuid::new_v4().to_string(), Uuid::new_v4().to_string());
+    register_sender(&terminal, &sender);
+    let mut monitor = Monitor::of(&terminal, &native);
+    // The engine once gave up on a monitor after 30 seconds without a run.
+    tokio::time::sleep(Duration::from_secs(32)).await;
+    monitor
+        .runs(0, "a start long before the registration")
+        .await;
+    terminal.hook(&native, "SessionStart");
+    terminal.hook_input(json!({
+        "hook_event_name":"SessionStart","session_id":native,"source":"compact"
+    }));
+    terminal.hook(&native, "SessionStart");
+    monitor.runs(0, "repeated registrations").await;
+    mail(&terminal, &sender, &native);
+    monitor.notified(1).await;
+}
+
+// Another Claude Code run in the same terminal, such as a parent session,
+// never gives notices to a monitor whose conversation registers later. The
+// run of its own conversation wins as soon as it exists.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_mail_monitor_takes_its_own_conversation_and_never_another_run_of_its_terminal() {
+    let terminal = Terminal::new("own", None).await;
+    let (other, own, sender) = (
+        Uuid::new_v4().to_string(),
+        Uuid::new_v4().to_string(),
+        Uuid::new_v4().to_string(),
+    );
+    register_sender(&terminal, &sender);
+    terminal.hook(&other, "SessionStart");
+    let mut monitor = Monitor::of(&terminal, &own);
+    monitor.runs(0, "a start before the registration").await;
+    mail(&terminal, &sender, &other);
+    monitor.runs(0, "mail for another conversation").await;
+    terminal.hook(&own, "SessionStart");
+    mail(&terminal, &sender, &own);
+    monitor.notified(1).await;
+    mail(&terminal, &sender, &other);
+    monitor.runs(1, "more mail for another conversation").await;
+}
+
+// A monitor without a conversation waits while two Claude Code runs have the
+// key of its terminal, and takes the one that is left when the other ends.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_mail_monitor_takes_the_only_run_left_in_its_terminal() {
+    let terminal = Terminal::new("left", None).await;
+    let (first, second, sender) = (
+        Uuid::new_v4().to_string(),
+        Uuid::new_v4().to_string(),
+        Uuid::new_v4().to_string(),
+    );
+    register_sender(&terminal, &sender);
+    terminal.hook(&first, "SessionStart");
+    terminal.hook(&second, "SessionStart");
+    let mut monitor = Monitor::start({
+        let mut command = terminal.cli();
+        command.args(["agent", "monitor"]);
+        command
+    });
+    mail(&terminal, &sender, &second);
+    monitor.runs(0, "mail while two runs have the key").await;
+    terminal.hook(&first, "SessionEnd");
+    monitor.notified(1).await;
+}
+
+// A short outage of the engine, such as a restart or a handover, loses the
+// connection of the monitor. It connects again without output, and follows
+// the next registration of its conversation.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_mail_monitor_outlives_a_short_outage_of_the_engine() {
+    let mut terminal = Terminal::restartable("outage").await;
+    let (native, sender) = (Uuid::new_v4().to_string(), Uuid::new_v4().to_string());
+    terminal.hook(&native, "SessionStart");
+    let mut monitor = Monitor::of(&terminal, &native);
+    monitor.runs(0, "SessionStart").await;
+    terminal.restart(Duration::from_secs(2)).await;
+    monitor.runs(0, "an outage of the engine").await;
+    register_sender(&terminal, &sender);
+    terminal.hook(&native, "SessionStart");
+    mail(&terminal, &sender, &native);
+    monitor.notified(1).await;
+}
+
+// Outside a workspace terminal, the command of the plugin monitor gives no
+// notice at all: it stays silent until Claude Code ends it with the session.
+#[test]
+fn the_monitor_command_stays_silent_without_a_workspace_terminal() {
+    let monitors: Value = serde_json::from_str(include_str!("../mail/monitors.json")).unwrap();
+    let command = monitors[0]["command"].as_str().unwrap();
+    let mut sh = Command::new("sh");
+    sh.env_clear()
+        .env("PATH", std::env::var_os("PATH").unwrap_or_default())
+        .args(["-c", command]);
+    if let Some(home) = std::env::var_os("HOME") {
+        sh.env("HOME", home);
+    }
+    // Claude Code runs the command in Git Bash on Windows; a computer without
+    // sh cannot run it.
+    if Command::new("sh").arg("-c").arg("exit 0").status().is_err() {
+        eprintln!("No sh on this computer: the test does nothing.");
+        return;
+    }
+    let mut monitor = Monitor::start(sh);
+    std::thread::sleep(Duration::from_secs(2));
+    let output = monitor.output.lock().unwrap().clone();
+    assert!(
+        monitor.child.try_wait().unwrap().is_none(),
+        "The command ended: {output:?}"
+    );
+    assert_eq!(output, "");
 }
