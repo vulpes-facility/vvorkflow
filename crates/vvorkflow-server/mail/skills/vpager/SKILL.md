@@ -88,6 +88,22 @@ Tell the user once that the mail notices stopped, and continue the current task.
 In Antigravity, run one `vv event wait` in the background with `run_command`, `WaitMsBeforeAsync=100` and `IsDaemon=false`.\
 Wait for automatic completion. Restart the wait once after draining each batch. Stop on failure or denied permission.
 
+## IDE actions
+
+`vv ide` works only in your own workspace terminal and only in the open worktrees of its workspace.
+
+| Command | Result |
+| --- | --- |
+| `vv ide terminals` | Terminals of this workspace, with `launchedBy`, `profile`, `model`, `effort` and `depth` |
+| `vv ide agents` | Agents of this workspace, and in `launch` the profiles, models, efforts and defaults that you may launch |
+| `vv ide open <path> [--line N] [--col N] [--diff]` | Open a file, or its diff in Git, in a background tab |
+| `vv ide launch <claude\|codex\|agy\|shell> [--worktree <path>] [--profile <shell>] [--model <id>] [--effort <level>]` | Launch a terminal that the owner allows |
+
+`open` takes an absolute or relative path, a file URL, or `path:line[:col]`, and returns `opened` and a `reason` when it did not open.\
+Launch only when the user or the task asks for another agent, and only with a profile, a model and an effort from `vv ide agents`.\
+A launched agent registers itself. Find its ID with `vv agent list`, then give it instructions only by DM or a room: `vv ide` never types into a terminal, closes one or changes a setting.\
+A launched terminal cannot launch another one.
+
 ## Registration and recovery
 
 The startup hook registers this conversation. Its public agent ID stays the same when you resume it on the same profile.\
