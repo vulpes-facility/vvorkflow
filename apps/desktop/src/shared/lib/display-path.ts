@@ -8,3 +8,12 @@ export function displayPath(path: string): string {
     ? normal.replaceAll('/', '\\')
     : path
 }
+
+/**
+ * Whether an absolute path of an engine is a path of Windows: a drive, a UNC
+ * name, or a device namespace. A path of macOS or Linux starts with one `/`.
+ * So the folder of a terminal session tells the system that runs it.
+ */
+export function isWindowsPath(path: string): boolean {
+  return /^(?:[a-z]:[/\\]|\\\\|\/\/[?.]\/)/i.test(path)
+}

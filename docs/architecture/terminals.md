@@ -106,6 +106,38 @@ The keyboard shortcuts and the middle button follow the [rules of each system](.
    If an element that is not editable, such as a row of the Explorer, has the focus, and the user presses a terminal and types while the page is busy, these keys skip the IME.\
    This does not yet meet the requirement that Hangul input stays correct while the computer is slow.
 
+### Keys on Windows
+
+1. A terminal of a session that runs on Windows sends the keys as Windows Terminal 1.25 sends them.\
+   The folder of the session tells the system of the engine: a path of Windows is a drive, a UNC name or a device namespace.\
+   The engine gives the folder as its own absolute path, the open folder or the projects root where the shell starts, also for a WSL profile and for a folder of a WSL distribution (`\\wsl.localhost\...`).\
+   So each session of an engine on Windows, which runs through ConPTY, has a path of Windows, and a session of an engine on macOS or Linux has a path that starts with `/`.\
+   A terminal of a session on macOS or Linux takes neither mode below, as Terminal.app and GNOME Terminal: for example, Shift+Enter sends CR.
+2. ConPTY asks for the win32 input mode (DECSET 9001) at its start and after each full reset.\
+   In this mode, the terminal sends a win32 input record (`CSI Vk ; Sc ; Uc ; Kd ; Cs ; Rc _`) for each keydown and each keyup, also for a modifier key alone.\
+   So a program that reads key records, such as PSReadLine or a crossterm program such as Codex, gets Shift+Enter, Ctrl+Enter, and Alt+Enter.\
+   A lone key-up record goes with the next write of the session, or after at most 100 ms when no other input comes (`KEY_UP_HOLD` in `apps/desktop/src/shared/ui/terminal-keyboard.ts`), and the order of the records and the text does not change.\
+   The reason is the one write in flight of a session (Attach, output, and input, rule 7): a keydown that comes during a write of a key-up waits for its answer, and in the app-windows job, keys at 40 ms then came about 7 ms later with the mode than without it.\
+   The limit is longer than the time between the keys of a fast typist, and short enough that a program that follows the release of a key gets it within 0.1 s.
+3. A program can push Kitty keyboard flags (`CSI > flags u`), as Claude Code does.\
+   While the flags of the screen in use are not 0, the terminal sends the Kitty keys and no records, for the keydown and for the keyup, as `HandleKey` in `src/terminal/input/terminalInput.cpp` of Windows Terminal does.\
+   ConPTY gives them to the program: for example, Shift+Enter sends `CSI 13 ; 2 u`.
+4. A record has these values:
+   - the virtual-key code of the active layout, which Chromium gives in `keyCode` on Windows, or the code of the position when `keyCode` is 0 or 229: on French AZERTY, the key on the position of Q gives the code of A;
+   - the scan code of the position (`code`);
+   - the character of the key, with Caps Lock, or for Ctrl and a letter, the control character of the letter of the virtual-key code, as Windows gives it, also on a layout that is not Latin, such as Korean;
+   - the states of Shift, Ctrl, Alt, and the enhanced keys, and of Caps Lock, Num Lock, and Scroll Lock.
+5. The [keyboard rule](workbench.md#keyboard) does not change: an IME keeps its keys, and its text goes as text, as the text of AltGr and of a paste.\
+   The IME also keeps the keyups of its keys (`isComposing`, or the key code 229): no record goes before its text, so the text does not wait for the answer of an earlier write.\
+   The keyups of the keys of AltGr text go as records, and the programs ignore them.\
+   Plain CR is Enter in each mode, so the Pager and the paste still end a line with CR.\
+   The terminal sends a Ctrl+Shift letter or a Ctrl+Alt letter itself only without either mode, because each mode sends these keys.
+6. xterm.js 6.1 has both modes, but it sends records before the Kitty keys, its record has the code of the US position and no lock states, and it sends records for the keyups of the keys of an IME.\
+   `apps/desktop/src/shared/ui/terminal-keyboard.ts` changes these private parts of xterm.js once for each terminal of a session on Windows, as the limit of REP uses a private function (Screen state, rule 5).\
+   If a later version does not have one of them, the terminal takes the Kitty keyboard protocol only and sends no records, the app writes one warning to the log, and `apps/desktop/tests/terminal-keyboard.test.ts` fails for the installed xterm.js package.
+7. `apps/desktop/e2e/terminal-keyboard-modes.spec.ts` checks the records and the Kitty keys of Enter, Shift+Enter, Ctrl+Enter, and Alt+Enter in Chromium, with one layout for each class: English (US), German (AltGr text), French (AZERTY), and Korean (2-set) with a composition.\
+   The `app-windows` job of CI runs a reader of key records and a Kitty program in the real app.
+
 ### Inline images
 
 On macOS and Windows, the terminal loads the xterm.js WebGL add-on after it opens.\
@@ -141,7 +173,8 @@ An existing shell keeps its host until the session ends.
    and the Kitty keyboard flags of the program, as xterm.js keeps them: the flags in use, the flags that each screen saves at a switch, and a stack of at most 16 entries for each screen, with the push, the pop, and the set of the program.\
    ConPTY sets the win32 input mode at its start and after each full reset.\
    The screen bytes set these keyboard modes again, so that a terminal that takes them sends the same keys after an attach, after a new connection, and when it shows again after `session.hide`.\
-   The terminal of the web UI does not turn on these modes in xterm.js (`vtExtensions`), so it ignores their sequences, and a program that asks for one of them gets the keys of a terminal without it.\
+   A terminal of a session on Windows takes these modes ([Keys on Windows](#keys-on-windows)).\
+   A terminal of a session on macOS or Linux does not turn them on in xterm.js (`vtExtensions`), so it ignores their sequences, and a program that asks for one of them gets the keys of a terminal without it.\
    xterm.js has no modifyOtherKeys, so the engine does not keep it.
 2. From this state the engine makes the screen bytes: bytes that draw the same state in a terminal that was reset to the size of the session.\
    The terminal of the web UI is xterm.js, so the measure is xterm.js:\
@@ -168,7 +201,8 @@ An existing shell keeps its host until the session ends.
    A program repeats a character in one line, so its output does not change.\
    Without the limit, one REP in the engine could print 2.6 million cells under the lock of the session, and xterm.js copies all the characters into one array before it prints them, so that a count of 2,147,483,647 blocks the window for about a minute.\
    For a larger count, xterm.js without the limit prints more lines, and moves more lines into the scrollback.\
-   For the limit, the terminal of the web UI uses the private function `_core._inputHandler.repeatPrecedingCharacter` of xterm.js: if a later version does not have it, a REP with a larger count prints nothing, so that the line can differ from the engine until the next screen frame, and `apps/desktop/tests/terminal-repeat.test.ts` fails for each installed xterm.js package.
+   For the limit, the terminal of the web UI uses the private function `_core._inputHandler.repeatPrecedingCharacter` of xterm.js: if a later version does not have it, a REP with a larger count prints nothing, so that the line can differ from the engine until the next screen frame, and `apps/desktop/tests/terminal-repeat.test.ts` fails for each installed xterm.js package.\
+   The keys of a terminal of a session on Windows also use private parts of xterm.js, with the same kind of test ([Keys on Windows](#keys-on-windows), rule 6).
 6. For each block of output, the engine selects one attached client to answer the queries of the program.\
    The client uses its terminal for the answers, for example the cursor position, device attributes and colors.\
    The engine selects the first queue that can receive the block, with priority for a client that cannot read passive output.\

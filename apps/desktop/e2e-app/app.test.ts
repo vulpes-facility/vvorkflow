@@ -352,6 +352,92 @@ test(
 )
 
 test(
+  'Windows gives Shift+Enter to a reader of key records and to a Kitty program',
+  { skip: !app || process.platform !== 'win32', timeout },
+  async () => {
+    // As in Windows Terminal 1.25 (docs/architecture/terminals.md, "Keys on
+    // Windows"): ConPTY asks for win32 input records, so a reader of key
+    // records, such as PSReadLine, gets Shift; a program that pushes Kitty
+    // flags, such as Claude Code, gets the Kitty key; plain Enter is CR.
+    const folder = project('terminal-keys')
+    writeFileSync(
+      join(folder, 'records.ps1'),
+      [
+        "Write-Host 'records-ready'",
+        'do {',
+        '  $key = [Console]::ReadKey($true)',
+        "  Write-Host ('key {0} {1} {2}' -f $key.Key, [int]$key.KeyChar, $key.Modifiers)",
+        "} until ($key.Key -eq 'Q')",
+      ].join('\r\n'),
+    )
+    writeFileSync(
+      join(folder, 'kitty.js'),
+      // Prints each key of the input, by its bytes and not by its reads: one
+      // read can hold more than one key.
+      `process.stdin.setRawMode(true)
+process.stdout.write('\\x1b[>1ukitty-ready\\r\\n')
+let pending = ''
+process.stdin.on('data', (data) => {
+  pending += data.toString('latin1')
+  for (;;) {
+    const sequence = /^\\x1b\\[[0-?]*[ -\\/]*[@-~]/.exec(pending)
+    const key = sequence ? sequence[0] : pending.startsWith('\\x1b') ? '' : pending[0]
+    if (!key) break
+    pending = pending.slice(key.length)
+    process.stdout.write('key ' + JSON.stringify(key) + '\\r\\n')
+    if (key === 'q') {
+      process.stdout.write('\\x1b[<u')
+      process.exit(0)
+    }
+  }
+})
+`,
+    )
+    const session = await Session.start(driver, app!, [folder], environment())
+    const shows = (text: string) =>
+      until(async () => (await screen(session)).includes(text), `${text} shows`)
+    try {
+      await opened(session, 'notes.md')
+      await runInNewTerminal(
+        session,
+        'powershell -NoProfile -ExecutionPolicy Bypass -File records.ps1',
+        'records-ready',
+      )
+      await session.keys([Key.return])
+      await session.keys([Key.shift, Key.return])
+      await session.keys([Key.control, Key.return])
+      await session.keys(['q'])
+      await shows('key Enter 13 0')
+      await shows('key Enter 13 Shift')
+      await shows('key Enter 10 Control')
+      await typeInTerminal(session, 'node kitty.js')
+      await shows('kitty-ready')
+      await session.keys([Key.shift, Key.return])
+      await session.keys([Key.return])
+      // The Enter of the keypad is KP_ENTER of the Kitty keys.
+      await session.keys([Key.shift, Key.enter])
+      await session.keys(['q'])
+      await shows('key "\\u001b[13;2u"')
+      await shows('key "\\r"')
+      await shows('key "\\u001b[57414;2u"')
+    } catch (thrown) {
+      throw new Error(`${String(thrown)}: ${await screen(session)}`)
+    } finally {
+      const selector = '.dv-active-group textarea[aria-label="Terminal input"]'
+      const input = await session.find(selector)
+      if (input) {
+        await input.type(`exit${Key.enter}`)
+        await until(
+          async () => !(await session.find(selector)),
+          'the test shell exits',
+        )
+      }
+      await session.close()
+    }
+  },
+)
+
+test(
   'a terminal and the tabs of a workspace stay when the app starts again',
   { skip: !app, timeout },
   async () => {

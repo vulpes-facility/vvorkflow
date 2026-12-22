@@ -1,6 +1,7 @@
 import type { Terminal } from '@xterm/xterm'
 import { readTerminalSelection } from '@/shared/api'
 import type { Platform } from '@/shared/lib'
+import { legacyKeys } from '@/shared/ui'
 import { localKey } from '../../model/command-input'
 import { controlLetter, terminalKeyTarget } from '../../model/terminal-keys'
 import { orderedPaste, type Send } from './ordered-paste'
@@ -179,8 +180,9 @@ export function terminalBindings(
       if (platform === 'macos') return target !== 'workbench'
       if (platform === 'linux' && event.altKey) return true
       // Registered shortcuts have already run in the window capture phase.
+      // The keyboard modes send these keys themselves.
       const data = controlLetter(event, platform)
-      if (data && !terminal.modes.win32InputMode) {
+      if (data && legacyKeys(terminal)) {
         event.preventDefault()
         terminal.input(data)
         return false
