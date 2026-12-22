@@ -593,7 +593,7 @@ async fn codex_plugin_uses_the_host_hook_command_and_only_joins_workspace_termin
     let manifest: Value = serde_json::from_str(include_str!("../mail/codex.json")).unwrap();
     let id = Uuid::new_v4().to_string();
     let turn = Uuid::new_v4();
-    let start = |event: &str, workspace: bool| {
+    let start = |event: &str, workspace: bool, drained: bool| {
         eprintln!("Checking Codex {event} with workspace={workspace}");
         let handler = &manifest["hooks"]["hooks"][event][0]["hooks"][0];
         #[cfg(windows)]
@@ -636,11 +636,12 @@ async fn codex_plugin_uses_the_host_hook_command_and_only_joins_workspace_termin
             &[handler[field].as_str().unwrap()],
             Some(json!({
                 "hook_event_name":event, "session_id":id, "turn_id":turn, "cwd":cwd,
-                "tool_name":"Bash", "tool_response":"{\"remaining\":0}\n"
+                "prompt": if event == "UserPromptSubmit" { "vvorkflow: new mail." } else { "" },
+                "tool_name":"Bash", "tool_response":if drained { "{\"remaining\":0}\n" } else { "" }
             })),
         )
     };
-    let hook = async |event: &str, workspace: bool| start(event, workspace).await.value();
+    let hook = async |event: &str, workspace: bool| start(event, workspace, true).await.value();
     assert!(hook("SessionStart", false).await.is_null());
     let registered = hook("SessionStart", true).await;
     assert_eq!(
@@ -669,11 +670,16 @@ async fn codex_plugin_uses_the_host_hook_command_and_only_joins_workspace_termin
             manifest["hooks"]["hooks"][event][0]["hooks"][0]["async"],
             true
         );
+        if event == "UserPromptSubmit" {
+            // The queued notice starts a real turn but cannot answer the
+            // permission prompt that was already open when the turn began.
+            assert!(hook("PermissionRequest", true).await.is_null());
+        }
         // One of two identical subscriptions must return immediately. This
         // gives us a readiness barrier without sleeps or a real Codex client.
-        let (returned, waiting) = match futures_util::future::select(
-            Box::pin(start(event, true)),
-            Box::pin(start(event, true)),
+        let (returned, mut waiting) = match futures_util::future::select(
+            Box::pin(start(event, true, true)),
+            Box::pin(start(event, true, true)),
         )
         .await
         {
@@ -686,6 +692,9 @@ async fn codex_plugin_uses_the_host_hook_command_and_only_joins_workspace_termin
             let waiting = waiting.await;
             panic!("No subscription returned at once.\n{returned}\n{waiting}");
         }
+        if event == "PostToolUse" {
+            assert!(hook("PermissionRequest", true).await.is_null());
+        }
         let sent = run(
             terminal.agent(&sender),
             &["dm", "send", recipient, "private", "--key", event],
@@ -693,6 +702,12 @@ async fn codex_plugin_uses_the_host_hook_command_and_only_joins_workspace_termin
         )
         .await
         .value();
+        assert!(
+            tokio::time::timeout(std::time::Duration::from_millis(150), &mut waiting)
+                .await
+                .is_err()
+        );
+        assert!(start("PostToolUse", true, false).await.value().is_null());
         assert_eq!(
             waiting.await.value(),
             json!({"hookSpecificOutput":{
@@ -2800,9 +2815,11 @@ fn optional_hooks_are_silent_when_an_older_cli_rejects_the_event() {
     std::fs::set_permissions(&cli, std::fs::Permissions::from_mode(0o700)).unwrap();
     let claude: Value = serde_json::from_str(include_str!("../mail/claude.json")).unwrap();
     let agy: Value = serde_json::from_str(include_str!("../mail/hooks.json")).unwrap();
+    let codex: Value = serde_json::from_str(include_str!("../mail/codex.json")).unwrap();
     assert!(claude["hooks"].get("Notification").is_none());
     for handler in [
         &claude["hooks"]["PermissionRequest"][0]["hooks"][0],
+        &codex["hooks"]["hooks"]["PermissionRequest"][0]["hooks"][0],
         &agy["vpager"]["PostToolUse"][0]["hooks"][0],
         &agy["vpager"]["Stop"][0],
     ] {

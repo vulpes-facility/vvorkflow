@@ -967,7 +967,7 @@ test('Pager keeps the Codex approval notice until hooks/list confirms approval',
   await page.mouse.move(800, 400)
   await tabToControl(page)
   await settings.focus()
-  await expect(tip).toContainText('six vpager hooks')
+  await expect(tip).toContainText('seven vpager hooks')
   await settingsPlugins(page)
   const icon = page.getByRole('button', { name: 'Codex Pager status' })
   await icon.hover()
@@ -975,7 +975,7 @@ test('Pager keeps the Codex approval notice until hooks/list confirms approval',
   await page.mouse.move(800, 400)
   await tabToControl(page)
   await icon.focus()
-  await expect(tip).toContainText('six vpager hooks')
+  await expect(tip).toContainText('seven vpager hooks')
   await page.evaluate(() =>
     document.documentElement.setAttribute('data-approved', ''),
   )

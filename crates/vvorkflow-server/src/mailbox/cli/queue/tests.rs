@@ -101,3 +101,81 @@ stream_max_retries = 0
     assert_eq!(page["data"][1]["input"][0]["text"], "edited by user");
     server.close().await;
 }
+
+struct Fixture {
+    thread: Uuid,
+    flags: Value,
+    items: Vec<Value>,
+    methods: Vec<String>,
+}
+
+impl QueueServer for Fixture {
+    async fn request(&mut self, method: &str, params: Value) -> Result<Value, Error> {
+        assert_eq!(params["threadId"], json!(self.thread));
+        self.methods.push(method.to_owned());
+        match method {
+            "thread/read" => {
+                assert_eq!(params["includeTurns"], false);
+                Ok(json!({"thread":{"status":{"type":"active","activeFlags":self.flags}}}))
+            }
+            "thread/queue/list" => Ok(json!({"data":self.items})),
+            "thread/queue/add" => {
+                let item = json!({"id":"own","clientUserMessageId":params["clientUserMessageId"],"input":params["input"]});
+                self.items.push(item.clone());
+                Ok(json!({"queuedSubmission":item}))
+            }
+            "thread/queue/delete" => {
+                assert_eq!(params["queuedSubmissionId"], "own");
+                self.items.retain(|i| i["id"] != "own");
+                Ok(json!({}))
+            }
+            _ => panic!("unexpected method {method}"),
+        }
+    }
+}
+
+#[tokio::test]
+async fn pending_prompts_prevent_add_and_withdraw_only_the_owned_notice() {
+    let thread = Uuid::new_v4();
+    let user = json!({"id":"user","clientUserMessageId":Uuid::new_v4(),"input":input()});
+    let mut server = Fixture {
+        thread,
+        flags: json!(["waitingOnUserInput"]),
+        items: vec![user.clone()],
+        methods: vec![],
+    };
+    let mut queue = Queue::default();
+    assert!(matches!(
+        queue.reconcile(&mut server, thread, true).await.unwrap(),
+        Outcome::Held(Kind::UserInput)
+    ));
+    assert_eq!(server.methods, ["thread/read"]);
+    server.flags = json!([]);
+    for _ in 0..2 {
+        assert!(matches!(
+            queue.reconcile(&mut server, thread, true).await.unwrap(),
+            Outcome::Updated
+        ));
+    }
+    assert_eq!(server.items.len(), 2);
+    server.flags = json!(["waitingOnApproval"]);
+    assert!(matches!(
+        queue.reconcile(&mut server, thread, true).await.unwrap(),
+        Outcome::Held(Kind::Permission)
+    ));
+    assert_eq!(server.items, [user]);
+    assert!(queue.pending.is_none());
+    assert_eq!(
+        server.methods,
+        [
+            "thread/read",
+            "thread/read",
+            "thread/queue/add",
+            "thread/read",
+            "thread/queue/list",
+            "thread/read",
+            "thread/queue/list",
+            "thread/queue/delete"
+        ]
+    );
+}

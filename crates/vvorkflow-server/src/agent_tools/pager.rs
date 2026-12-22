@@ -18,9 +18,10 @@ pub enum PagerHooks {
     NoProgram,
 }
 
-const EVENTS: [&str; 6] = [
+const EVENTS: [&str; 7] = [
     "sessionStart",
     "userPromptSubmit",
+    "permissionRequest",
     "postToolUse",
     "stop",
     "interrupt",
@@ -183,7 +184,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn require_all_six_enabled_trusted_hooks_for_the_active_pager() {
+    fn require_all_seven_enabled_trusted_hooks_for_the_active_pager() {
         use PagerHooks::*;
         let hooks: Vec<_> = EVENTS
             .iter()

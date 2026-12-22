@@ -313,7 +313,7 @@ It MUST NOT start this check with the user's plugin cache or marketplace sources
 The desktop removes the temporary folder when Codex and its child processes release it.\
 The desktop returns only a status to the webview.\
 It checks the default user configuration, which cannot confirm overrides in a specific running session.\
-The approval notice stays until Codex reports all six expected events exactly once with enabled and trusted hooks.\
+The approval notice stays until Codex reports all seven expected events exactly once with enabled and trusted hooks.\
 A hook that Codex reports as modified needs a new approval in `/hooks`.\
 Check again when the window gets focus or the user opens **Settings** or **Plugins**.\
 The app MUST NOT start Codex on a timer to check the hooks.\
@@ -348,7 +348,7 @@ A path in a different form for the same folder, such as `\\?\C:\...` on Windows,
 The Claude Code CLI disables the previous user registration and installs from the local folder.\
 Codex switches the registration in one configuration file write and retains other plugins, cached versions and hook approvals.\
 The Antigravity CLI disables `vvorkflow-mail` before it installs Pager from the local folder.\
-The user MUST review and approve the six `vpager` hooks in Codex `/hooks` after the switch from `vvorkflow-mail`.\
+The user MUST review and approve the seven `vpager` hooks in Codex `/hooks` after the switch from `vvorkflow-mail`.\
 An older or newer installed version can switch to the IDE version with the same command.\
 The app MUST NOT approve hooks or accept an installation source from a project.\
 While the view is open it checks for a change for up to 30 seconds.\
