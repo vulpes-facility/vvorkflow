@@ -28,6 +28,12 @@ use crate::terminal::{COLUMNS, ROWS, Terminal};
 
 /// The most sessions of an engine.
 pub const MAX_SESSIONS: usize = 64;
+/// The most sessions that agents launched, which run at once over this engine
+/// and the earlier engines, whatever the policy says
+/// (`docs/architecture/limits.md`). They count toward [`MAX_SESSIONS`] too.
+pub const MAX_LAUNCHED: usize = 4;
+/// The least time between two accepted launches.
+pub const LAUNCH_GAP: Duration = Duration::from_secs(3);
 /// The most bytes of output frames that wait for one client of one session.
 pub const OUTPUT_LIMIT: usize = 1024 * 1024;
 /// The most bytes of input that wait for the pseudo-terminal.
@@ -94,6 +100,74 @@ pub struct Info {
     pub rows: u16,
     /// The key of the workspace that the session belongs to.
     pub workspace: Option<String>,
+    /// The launch of an agent that started the session.
+    pub launched: Option<LaunchOrigin>,
+}
+
+/// How an agent launched a session. The session keeps it, never its
+/// environment, so each agent in the session, also after `/clear`, `/resume`
+/// or a nested agent, is at the depth of the session, [`LaunchOrigin::DEPTH`],
+/// and launches no other session.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LaunchOrigin {
+    /// The ID of the launch.
+    pub id: String,
+    /// The session of the agent that launched it.
+    pub parent: String,
+    /// The public mail ID of that agent, if it had one.
+    pub parent_agent: Option<String>,
+    /// `claude`, `codex`, `agy` or `shell`.
+    pub profile: String,
+    pub model: Option<String>,
+    pub effort: Option<String>,
+    /// UTC milliseconds.
+    pub launched_ms: u64,
+}
+
+impl LaunchOrigin {
+    /// The depth of each launched session. A terminal of the user is at 0.
+    pub const DEPTH: u8 = 1;
+}
+
+/// A launch that [`Sessions::create_launched`] admits: its origin, the most
+/// launched sessions of the policy, those that the earlier engines run, and
+/// the time of the request.
+pub struct Launch {
+    pub origin: LaunchOrigin,
+    pub max_concurrent: usize,
+    pub earlier: usize,
+    pub now: Instant,
+}
+
+/// Admits a launch when fewer than `max` launched sessions, at most
+/// [`MAX_LAUNCHED`], run over this engine (`live`) and the earlier engines
+/// (`earlier`), and [`LAUNCH_GAP`] passed since the last accepted launch.
+fn admit_launch(
+    live: usize,
+    earlier: usize,
+    max: usize,
+    last: Option<Instant>,
+    now: Instant,
+) -> Result<(), EngineError> {
+    let max = max.clamp(1, MAX_LAUNCHED);
+    if live + earlier >= max {
+        return Err(refused(
+            ErrorCode::FailedPrecondition,
+            format!("At most {max} launched terminals run at once: close one first."),
+        ));
+    }
+    if let Some(last) = last
+        && now < last + LAUNCH_GAP
+    {
+        return Err(refused(
+            ErrorCode::FailedPrecondition,
+            format!(
+                "Launches are at least {} seconds apart: try again later.",
+                LAUNCH_GAP.as_secs()
+            ),
+        ));
+    }
+    Ok(())
 }
 
 /// A watch can outlive the terminal view that consumes output.
@@ -469,6 +543,7 @@ pub struct Session {
     folder: String,
     shell: String,
     workspace: Option<String>,
+    launched: Option<LaunchOrigin>,
     state: Turns<State>,
     ended: Condvar,
     input: Arc<Input>,
@@ -573,7 +648,13 @@ impl Session {
             columns: state.terminal.columns(),
             rows: state.terminal.rows(),
             workspace: self.workspace.clone(),
+            launched: self.launched.clone(),
         }
+    }
+
+    /// How an agent launched the session, or none for a terminal of the user.
+    pub fn launched(&self) -> Option<&LaunchOrigin> {
+        self.launched.as_ref()
     }
 
     /// Reads one read of the output of the program, in parts of
@@ -873,6 +954,9 @@ impl Session {
     }
 }
 
+/// Gets each new session, after its start.
+pub type Created = Arc<dyn Fn(Info) + Send + Sync>;
+
 /// The sessions of one engine, in the order of their start.
 #[derive(Default)]
 pub struct Sessions {
@@ -880,8 +964,11 @@ pub struct Sessions {
     list: Mutex<Vec<Arc<Session>>>,
     changed: Condvar,
     on_empty: Mutex<Option<Waker>>,
+    on_created: Mutex<Option<Created>>,
     closed: Mutex<bool>,
     next: AtomicU64,
+    /// The time of the last accepted launch.
+    last_launch: Mutex<Option<Instant>>,
 }
 
 /// A new id: 16 lowercase hexadecimal digits from a random number, so that
@@ -917,6 +1004,12 @@ impl Sessions {
         *lock(&self.on_empty) = Some(wake);
     }
 
+    /// Tells `created` of each new session, a terminal of the user or a
+    /// launch.
+    pub fn on_created(&self, created: Created) {
+        *lock(&self.on_created) = Some(created);
+    }
+
     /// Reserve a non-forced shutdown. A concurrent start must either finish
     /// before this check or see the closed gate before it spawns a shell.
     pub fn close_if_idle(&self) -> Result<(), EngineError> {
@@ -946,6 +1039,14 @@ impl Sessions {
         lock(&self.list)
             .iter()
             .filter(|session| !session.has_ended())
+            .count()
+    }
+
+    /// The launched sessions whose shell did not end.
+    pub fn count_launched(&self) -> usize {
+        lock(&self.list)
+            .iter()
+            .filter(|session| session.launched.is_some() && !session.has_ended())
             .count()
     }
 
@@ -981,6 +1082,22 @@ impl Sessions {
         profile: &TerminalProfile,
         workspace: Option<String>,
     ) -> Result<Info, EngineError> {
+        self.create_launched(folder, columns, rows, profile, workspace, None)
+    }
+
+    /// Starts a session as [`Sessions::create`] does, for the launch of an
+    /// agent. The count and the gap of the launches (`admit_launch`) are
+    /// checked, and the session is added, under the one lock of the starts,
+    /// so two launches never pass the check together.
+    pub fn create_launched(
+        self: &Arc<Self>,
+        folder: &Path,
+        columns: u16,
+        rows: u16,
+        profile: &TerminalProfile,
+        workspace: Option<String>,
+        launch: Option<Launch>,
+    ) -> Result<Info, EngineError> {
         check_size(columns, rows)?;
         let closed = lock(&self.closed);
         if *closed {
@@ -991,6 +1108,15 @@ impl Sessions {
                 ErrorCode::FailedPrecondition,
                 format!("The engine keeps at most {MAX_SESSIONS} sessions: close one first."),
             ));
+        }
+        if let Some(launch) = &launch {
+            admit_launch(
+                self.count_launched(),
+                launch.earlier,
+                launch.max_concurrent,
+                *lock(&self.last_launch),
+                launch.now,
+            )?;
         }
         let failed = |error: &dyn std::fmt::Display| {
             refused(
@@ -1071,6 +1197,7 @@ impl Sessions {
             folder: folder.display().to_string(),
             shell: name,
             workspace,
+            launched: launch.as_ref().map(|launch| launch.origin.clone()),
             ended: Condvar::new(),
             state: Turns::new(State {
                 terminal: Terminal::new(columns, rows),
@@ -1092,6 +1219,9 @@ impl Sessions {
         });
         let info = session.info();
         lock(&self.list).push(Arc::clone(&session));
+        if let Some(launch) = &launch {
+            *lock(&self.last_launch) = Some(launch.now);
+        }
         drop(closed);
 
         // The reader: it never waits for a client.
@@ -1142,6 +1272,9 @@ impl Sessions {
                 wake();
             }
         });
+        if let Some(created) = lock(&self.on_created).clone() {
+            created(info.clone());
+        }
         Ok(info)
     }
 
@@ -1201,6 +1334,81 @@ fn a_client_can_set_the_pixel_extent_without_changing_the_grid() {
     session.resize(90, 25, None).unwrap();
     let legacy = size();
     assert_eq!((legacy.pixel_width, legacy.pixel_height), (0, 0));
+    sessions.end_all();
+}
+
+// The launched sessions: at most the policy's count at once over this
+// engine and the earlier ones, a gap of LAUNCH_GAP after an accepted launch,
+// and never more than MAX_LAUNCHED (docs/architecture/limits.md).
+#[test]
+fn launches_keep_their_count_and_their_gap() {
+    let start = Instant::now();
+    let later = |seconds| start + Duration::from_secs(seconds);
+    assert!(admit_launch(0, 0, 2, None, start).is_ok());
+    assert!(admit_launch(1, 0, 2, Some(start), later(3)).is_ok());
+    // The count of this engine and the earlier engines together.
+    let full = admit_launch(1, 1, 2, Some(start), later(9)).unwrap_err();
+    assert_eq!(full.code, ErrorCode::FailedPrecondition);
+    assert!(full.message.contains("2 launched"), "{}", full.message);
+    // A policy above the hard cap counts as the cap.
+    assert!(admit_launch(3, 0, 8, Some(start), later(9)).is_ok());
+    assert!(admit_launch(4, 0, 8, Some(start), later(9)).is_err());
+    // Three seconds between two accepted launches.
+    let soon = admit_launch(0, 0, 4, Some(start), start + Duration::from_millis(2999));
+    assert_eq!(soon.unwrap_err().code, ErrorCode::FailedPrecondition);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_launched_session_has_its_origin_and_counts_apart_from_the_others() {
+    let root = tempfile::tempdir().unwrap();
+    let sessions = Arc::new(Sessions::default());
+    let profile = TerminalProfile {
+        name: "cat".into(),
+        program: "/bin/cat".into(),
+        arguments: vec![],
+        default: false,
+    };
+    let start = Instant::now();
+    let launch = |id: &str, seconds| Launch {
+        origin: LaunchOrigin {
+            id: id.into(),
+            parent: "parent".into(),
+            parent_agent: Some("agent".into()),
+            profile: "shell".into(),
+            model: None,
+            effort: None,
+            launched_ms: 1,
+        },
+        max_concurrent: 1,
+        earlier: 0,
+        now: start + Duration::from_secs(seconds),
+    };
+    let first = sessions
+        .create_launched(root.path(), 80, 24, &profile, None, Some(launch("a", 0)))
+        .unwrap();
+    assert_eq!(first.launched.as_ref().map(|l| l.id.as_str()), Some("a"));
+    assert!(
+        sessions
+            .create_launched(root.path(), 80, 24, &profile, None, Some(launch("b", 10)))
+            .is_err()
+    );
+    // A terminal of the user is not a launch.
+    let manual = sessions
+        .create(root.path(), 80, 24, &profile, None)
+        .unwrap();
+    assert_eq!(manual.launched, None);
+    let killed = sessions.get(&first.id).unwrap();
+    killed.kill();
+    for _ in 0..200 {
+        if killed.has_ended() {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(25));
+    }
+    // The gap counts from the last accepted launch, not from a refused one.
+    let next = sessions.create_launched(root.path(), 80, 24, &profile, None, Some(launch("c", 11)));
+    assert!(next.is_ok(), "{next:?}");
     sessions.end_all();
 }
 

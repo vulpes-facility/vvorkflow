@@ -316,6 +316,9 @@ fn machine_labels_are_optional_and_do_not_include_the_domain() {
     let peer = snapshot.runs[0].remote.as_ref().unwrap();
     assert_eq!(peer.machine.as_deref(), Some("build-pc"));
     assert_eq!(peer.workspace, "other");
+    // The terminal and the launch of a run stay on its engine.
+    assert_eq!(snapshot.runs[0].terminal, None);
+    assert_eq!(snapshot.runs[0].launched_by, None);
 }
 
 #[tokio::test]

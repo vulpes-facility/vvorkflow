@@ -248,6 +248,14 @@ impl Workspace {
         self.terminal().filter(|_| self.captured)
     }
 
+    /// The session of the [`Workspace::verified`] terminal.
+    pub(super) fn verified_session(&self) -> Option<&Arc<Session>> {
+        match self.sessions.as_slice() {
+            [only] if self.captured => Some(only),
+            _ => None,
+        }
+    }
+
     pub(super) fn cleared(&self) -> bool {
         self.cleared
     }

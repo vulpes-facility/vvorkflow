@@ -5,7 +5,7 @@ use super::*;
 use std::time::{SystemTime, UNIX_EPOCH};
 use vvorkflow_protocol::MailSnapshot;
 
-pub(super) fn now_ms() -> u64 {
+pub(crate) fn now_ms() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .unwrap_or_default()
@@ -34,12 +34,23 @@ pub(super) fn label(workspace: &str) -> String {
         .collect()
 }
 
+/// A run of this engine for `mail.read` of the owner: with its verified
+/// terminal, and the agent that launched that terminal. A peer never gets
+/// them (`peers.rs`).
 pub(super) fn local(member: &Member) -> MailRun {
+    let session = member
+        .origin
+        .as_ref()
+        .and_then(|origin| origin.verified_session());
     MailRun {
         id: member.address.to_string(),
         agent: member.agent,
         workspace: Some(label(&member.workspace)),
         remote: None,
+        launched_by: session
+            .and_then(|session| session.launched())
+            .and_then(|launch| launch.parent_agent.clone()),
+        terminal: session.map(|session| session.id().to_owned()),
     }
 }
 

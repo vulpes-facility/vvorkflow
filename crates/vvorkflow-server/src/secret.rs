@@ -34,6 +34,21 @@ pub(crate) fn file(
     Ok(data)
 }
 
+/// The contents of the private file at `path`, with the checks of [`file`],
+/// or none when no file is there.
+#[cfg(any(unix, feature = "host"))]
+pub(crate) fn read_private(path: &Path) -> io::Result<Option<Vec<u8>>> {
+    match open(path) {
+        Ok(mut file) => {
+            let mut data = Vec::new();
+            file.read_to_end(&mut data)?;
+            Ok(Some(data))
+        }
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(error),
+    }
+}
+
 fn exposed() -> io::Error {
     io::Error::new(
         io::ErrorKind::PermissionDenied,

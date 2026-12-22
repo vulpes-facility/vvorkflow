@@ -12,6 +12,7 @@ mod registration;
 mod resume;
 mod rooms;
 mod subscriptions;
+pub(crate) use activity::now_ms;
 pub use cli::{cli, status_line};
 pub(crate) use registration::clear_stale_credentials;
 
