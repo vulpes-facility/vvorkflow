@@ -5,6 +5,11 @@ import { spawnSync, type ChildProcess } from 'node:child_process'
 import { existsSync, mkdirSync, readdirSync, readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 
+/** The folder of the user of a run on Windows. */
+const home = (base: string) => join(base, 'home')
+/** LOCALAPPDATA of a run on Windows, where an engine has its endpoint. */
+const localAppData = (base: string) => join(home(base), 'AppData', 'Local')
+
 /**
  * The environment of the apps and their engines of one run, with its
  * folders in `base`: the projects root, and the folders of the user. Linux
@@ -13,11 +18,6 @@ import { dirname, join } from 'node:path'
  * LOCALAPPDATA. The variables of a vvorkflow terminal that runs the tests do
  * not pass on.
  */
-/** The folder of the user of a run on Windows. */
-const home = (base: string) => join(base, 'home')
-/** LOCALAPPDATA of a run on Windows, where an engine has its endpoint. */
-const localAppData = (base: string) => join(home(base), 'AppData', 'Local')
-
 export function runEnvironment(base: string): NodeJS.ProcessEnv {
   const inherited = Object.fromEntries(
     Object.entries(process.env).filter(([key]) => !/^VVORKFLOW/i.test(key)),

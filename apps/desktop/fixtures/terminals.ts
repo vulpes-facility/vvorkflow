@@ -259,6 +259,36 @@ export const twentyTerminals: TerminalSession[] = Array.from(
     ]),
 )
 
+/**
+ * A shell in a worktree whose program names files, as Claude Code and Codex
+ * do: each line holds one reference, a path with a line and a column, a file
+ * hyperlink (OSC 8), a folder, a file outside the open folders, and a file
+ * that is not there.
+ */
+export function fileLinkTerminal(windows: boolean): TerminalSession {
+  const root = windows
+    ? 'C:\\code\\vvorkflow.terminal-tabs'
+    : '/code/vvorkflow.terminal-tabs'
+  const path = (relative: string) =>
+    windows ? relative.replaceAll('/', '\\') : relative
+  const url = (relative: string) =>
+    `file://${windows ? '/' : ''}${root.replaceAll('\\', '/')}/${relative}`
+  return {
+    ...transcript('file-links', windows ? 'pwsh' : 'zsh', [
+      `${windows ? '> ' : prompt(root, 'feat/terminal-tabs')}pnpm test`,
+      path('apps/desktop/src/pages/workbench/editor-area.tsx:3:5'),
+      link(url('scratch.md'), 'scratch.md'),
+      `${root}${path('/apps/desktop/src')}`,
+      link(
+        windows ? 'file:///C:/Windows/win.ini' : 'file:///etc/hosts',
+        'hosts',
+      ),
+      path('apps/desktop/src/gone.tsx:1'),
+    ]),
+    folder: root,
+  }
+}
+
 /** Two terminal sessions; the last one is the active tab. */
 export const terminals: TerminalSession[] = [
   transcript('agent-explorer', 'codex feat/explorer', [

@@ -25,6 +25,7 @@ import { sampleUpdates } from '../../fixtures/updates'
 import {
   defaultTerminalProfile,
   externalTerminals,
+  fileLinkTerminal,
   lateSizeTerminal,
   windowsTerminal,
   longTitleTerminal,
@@ -922,6 +923,43 @@ export const Terminal: Story = {
     onOpenLink: (url) => {
       window.openedLinks = [...(window.openedLinks ?? []), url]
     },
+  },
+}
+
+/**
+ * A terminal whose program names files of the workspace, on an engine with
+ * absolute paths: Command+click on macOS, or Ctrl+click elsewhere, opens a
+ * file at its line, shows a folder in the Explorer, and tells in the status
+ * bar why a file outside the open folders does not open.
+ */
+export const TerminalFileLinks: Story = {
+  args: { repositories: fileRepositories, onOpenSettings: undefined },
+  render: function Render(args) {
+    const windows = args.platform === 'windows'
+    const [files] = useState(() => sampleFiles())
+    const [terminal] = useState(() => fileLinkTerminal(windows))
+    const absolute = useMemo(
+      () =>
+        args.repositories?.map((repository) => ({
+          ...repository,
+          worktrees: repository.worktrees.map((worktree) => ({
+            ...worktree,
+            path: windows
+              ? worktree.path.replace('~', 'C:').replaceAll('/', '\\')
+              : worktree.path.replace('~', ''),
+          })),
+        })),
+      [args.repositories, windows],
+    )
+    return (
+      <SampleWorkbench
+        {...args}
+        repositories={absolute}
+        terminals={[terminal]}
+        files={files}
+        changes={files.changes}
+      />
+    )
   },
 }
 
