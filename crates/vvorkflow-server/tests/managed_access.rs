@@ -18,8 +18,8 @@ use tokio::{
     time::{sleep, timeout},
 };
 use vvorkflow_protocol::{
-    CreateSession, ErrorCode, Hello, ListProjects, ListSessions, PROTOCOL_VERSION, Request,
-    SessionRef,
+    CreateSession, ErrorCode, ForgetWorkspace, Hello, ListProjects, ListSessions, PROTOCOL_VERSION,
+    Request, SessionRef,
 };
 use vvorkflow_server::{
     Device, DirectClient, Endpoint, EngineClient, Permission, Permissions,
@@ -655,6 +655,36 @@ async fn a_secondary_retires_when_its_last_shell_exits_without_a_workbench() {
     drop(local);
     retired(&mut old).await;
     assert_eq!(read(&pc.ep).await.address, Some(pc.address.clone()));
+}
+
+/// The engine of a newer release keeps a workspace in its recent list while
+/// a terminal of an earlier engine runs in it, and forgets it after that
+/// terminal ends (`docs/architecture/workspaces.md`, "Workspace", rule 11).
+#[tokio::test]
+async fn forget_waits_for_the_terminal_of_an_earlier_engine() {
+    let mut pc = Machine::start().await;
+    let earlier = EngineClient::new(pc.ep.clone(), || panic!("engine is running"));
+    let session = earlier.request(create_terminal()).await.unwrap();
+    let (_, _old) = upgrade(&mut pc, "1.10.0-d12").await;
+    assert_eq!(read(&pc.ep).await.address, Some(pc.address.clone()));
+    let current = EngineClient::new(pc.ep.clone(), || panic!("engine is running"));
+    let forget = || Request::ForgetWorkspace(ForgetWorkspace { key: "demo".into() });
+    let refused = current.request(forget()).await.unwrap_err();
+    assert_eq!(refused.code, ErrorCode::FailedPrecondition);
+    assert_eq!(refused.message, "A terminal of this workspace runs.");
+    earlier
+        .request(Request::KillSession(SessionRef {
+            session: session["id"].as_str().unwrap().to_owned(),
+        }))
+        .await
+        .unwrap();
+    timeout(Duration::from_secs(6), async {
+        while current.request(forget()).await.is_err() {
+            sleep(Duration::from_millis(30)).await;
+        }
+    })
+    .await
+    .expect("the workspace goes after the terminal of the earlier engine ends");
 }
 
 #[tokio::test(flavor = "multi_thread")]
