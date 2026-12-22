@@ -42,6 +42,11 @@ const FILES: &[(&str, &[u8])] = &[
         include_bytes!("../../mail/monitors.json"),
     ),
     ("hooks.json", include_bytes!("../../mail/hooks.json")),
+    // cmd.exe runs it for the hooks of Antigravity (`hooks.json`).
+    (
+        "scripts/agy.cmd",
+        include_bytes!("../../mail/scripts/agy.cmd"),
+    ),
     (
         "skills/vpager/SKILL.md",
         include_bytes!("../../mail/skills/vpager/SKILL.md"),
@@ -539,6 +544,19 @@ approval = "keep""#;
         assert!(matches_payload(&current));
         assert_eq!(fs::read_to_string(live).unwrap(), "keep");
         preserved(&fs::read_to_string(path).unwrap());
+    }
+
+    // The check after `agy install` refuses an installed folder without the
+    // script that the hooks of Antigravity run in cmd.exe.
+    #[test]
+    fn an_antigravity_install_without_the_hook_script_is_not_the_bundle() {
+        let tmp = tempfile::tempdir().unwrap();
+        let installed = tmp.path().join(NAME);
+        publish(&installed, &payload()).unwrap();
+        assert!(installed.join("scripts").join("agy.cmd").is_file());
+        assert!(matches_payload(&installed));
+        fs::remove_file(installed.join("scripts").join("agy.cmd")).unwrap();
+        assert!(!matches_payload(&installed));
     }
 
     #[test]
