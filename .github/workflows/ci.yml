@@ -360,10 +360,10 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm build
       # The app core of Android uses the engine crate without its default
-      # features. On Windows, an item that only Unix code or the host feature
-      # uses is then unused, so its cfg must match the cfg of its users.
+      # features. An item that only Unix code or the host feature uses is
+      # then unused, on Windows or on macOS, so its cfg must match the cfg of
+      # its users.
       - name: Check the engine crate without its default features
-        if: runner.os == 'Windows'
         run: cargo clippy -p vvorkflow-server --no-default-features --locked -- -D warnings
       - run: cargo test --locked --no-fail-fast --workspace
         env:

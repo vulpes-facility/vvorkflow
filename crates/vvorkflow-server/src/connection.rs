@@ -100,6 +100,9 @@ pub(crate) struct Shared {
     pub(crate) greeted: AtomicBool,
     pub(crate) mail: Arc<crate::mailbox::Mail>,
     pub(crate) usage: Arc<crate::agent_tools::usage::Usage>,
+    pub(crate) launch: Arc<crate::agent_tools::launch::LaunchPolicy>,
+    pub(crate) catalog: Arc<crate::agent_tools::catalog::Catalog>,
+    pub(crate) ide: Arc<crate::ide::Ide>,
     pub(crate) engine: Arc<Engine>,
     /// The blocking threads of all clients.
     pub(crate) workers: Arc<Semaphore>,
@@ -514,6 +517,13 @@ async fn read<S>(
     let mut watching_mail = false;
     let mut usage = shared.usage.updates();
     let mut watching_usage = false;
+    // The launch policy and the catalog work as the mail does.
+    let mut launch = shared.launch.updates();
+    let mut watching_launch = false;
+    let mut catalog = shared.catalog.updates();
+    let mut watching_catalog = false;
+    // The IDE events stay on until the connection ends or watches again.
+    let mut ide = None;
     let workspace = Arc::new(Mutex::new(vvorkflow_engine::WorkspaceWatch::default()));
     let changed = Arc::new(Notify::new());
     let mut watching_workspace = false;
@@ -551,6 +561,26 @@ async fn read<S>(
             _ = mail.changed(), if watching_mail => {
                 watching_mail = false;
                 if send.send(event(Event::MailChanged(vvorkflow_protocol::MailChanged {}))).await.is_err() { return; }
+                continue;
+            }
+            _ = launch.changed(), if watching_launch => {
+                watching_launch = false;
+                let changed = Event::LaunchPolicyChanged(vvorkflow_protocol::LaunchPolicyChanged {});
+                if send.send(event(changed)).await.is_err() { return; }
+                continue;
+            }
+            _ = catalog.changed(), if watching_catalog => {
+                watching_catalog = false;
+                let changed = Event::AgentCatalogChanged(vvorkflow_protocol::AgentCatalogChanged {});
+                if send.send(event(changed)).await.is_err() { return; }
+                continue;
+            }
+            next = crate::ide::next(&mut ide) => {
+                let Some(next) = next else {
+                    ide = None;
+                    continue;
+                };
+                if send.send(event(next)).await.is_err() { return; }
                 continue;
             }
         };
@@ -654,6 +684,34 @@ async fn read<S>(
                 watching_mail = true;
                 let snapshot = shared.mail.snapshot();
                 answer(send, id, Ok(Response::Mail(snapshot))).await;
+            }
+            Request::ReadLaunchPolicy(_) => {
+                launch.borrow_and_update();
+                watching_launch = true;
+                answer(send, id, Ok(Response::LaunchPolicy(shared.launch.get()))).await;
+            }
+            Request::WatchIde(watch) => {
+                let value = if attached.remote.is_some() {
+                    let request = Request::WatchIde(watch.clone());
+                    shared.engine.refuse_outside_projects(&request)
+                } else {
+                    Ok(())
+                }
+                .map(|()| {
+                    // A peer gets `session.created` only with the terminal
+                    // grant; a local client has each grant.
+                    let terminal = attached
+                        .permissions
+                        .as_ref()
+                        .is_none_or(|rights| rights.0.contains(&crate::Permission::Terminal));
+                    let scope = crate::ide::IdeScope {
+                        workspace: watch.workspace,
+                        terminal,
+                    };
+                    ide = Some((shared.ide.watch(), scope));
+                    Response::Done(Done {})
+                });
+                answer(send, id, value).await;
             }
             Request::ListSessions(list) => {
                 // Register before returning each id. A shell that already
@@ -794,6 +852,38 @@ async fn read<S>(
                                 .map(|()| Response::Done(Done {})),
                             _ => unreachable!(),
                         };
+                        answer(&send, id, value).await;
+                    });
+                    continue;
+                }
+                if let Request::SetLaunchPolicy(_) | Request::ReadAgentCatalog(_) = &request {
+                    if let Request::ReadAgentCatalog(_) = &request {
+                        catalog.borrow_and_update();
+                        watching_catalog = true;
+                    }
+                    // A write of a private file, or a refresh that runs the
+                    // agent programs, waits on a blocking thread.
+                    let (launch, catalog) =
+                        (Arc::clone(&shared.launch), Arc::clone(&shared.catalog));
+                    let send = send.clone();
+                    requests.spawn(async move {
+                        let value = tokio::task::spawn_blocking(move || match request {
+                            Request::SetLaunchPolicy(policy) => {
+                                launch.set(policy).map(Response::LaunchPolicy)
+                            }
+                            Request::ReadAgentCatalog(read) if read.refresh == Some(true) => {
+                                Ok(Response::AgentCatalogs(catalog.refresh()))
+                            }
+                            Request::ReadAgentCatalog(_) => {
+                                Ok(Response::AgentCatalogs(catalog.read()))
+                            }
+                            _ => unreachable!(),
+                        })
+                        .await
+                        .unwrap_or_else(|error| {
+                            let message = format!("The request stopped: {error}");
+                            Err(refusal(ErrorCode::FailedPrecondition, message))
+                        });
                         answer(&send, id, value).await;
                     });
                     continue;

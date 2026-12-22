@@ -348,7 +348,20 @@ impl Engine {
             | Request::ResizeSession(_)
             | Request::KillSession(_)
             | Request::ListRecentWorkspaces(_)
+            | Request::ReadLaunchPolicy(_)
+            | Request::SetLaunchPolicy(_)
+            | Request::ReadAgentCatalog(_)
             | Request::Shutdown(_) => return Ok(()),
+            // The events of a workspace carry the paths of its worktrees.
+            Request::WatchIde(watch) => {
+                return match &watch.workspace {
+                    Some(key) => self.check_remote_workspace(key),
+                    None => Err(error(
+                        ErrorCode::PermissionDenied,
+                        "A remote client names the workspace that it watches.".to_owned(),
+                    )),
+                };
+            }
         };
         let root = self.root(worktree)?;
         self.remote_project(&root.path, worktree)
@@ -520,7 +533,11 @@ impl Engine {
             | Request::DetachSession(_)
             | Request::HideSession(_)
             | Request::WriteSession(_)
-            | Request::ResizeSession(_) => {
+            | Request::ResizeSession(_)
+            | Request::ReadLaunchPolicy(_)
+            | Request::SetLaunchPolicy(_)
+            | Request::ReadAgentCatalog(_)
+            | Request::WatchIde(_) => {
                 return Err(error(
                     ErrorCode::FailedPrecondition,
                     "Only the engine process does this request.".to_owned(),
@@ -1410,6 +1427,18 @@ pub fn session_info(info: session::Info) -> SessionInfo {
         columns: info.columns,
         rows: info.rows,
         workspace: info.workspace,
+        launched: info
+            .launched
+            .map(|origin| vvorkflow_protocol::SessionLaunch {
+                id: origin.id,
+                parent_id: origin.parent,
+                parent_agent: origin.parent_agent,
+                profile: origin.profile,
+                model: origin.model,
+                effort: origin.effort,
+                depth: session::LaunchOrigin::DEPTH,
+                launched_ms: origin.launched_ms,
+            }),
     }
 }
 

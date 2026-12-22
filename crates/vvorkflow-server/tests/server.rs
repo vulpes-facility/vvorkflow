@@ -1583,3 +1583,76 @@ async fn a_local_client_connects_while_the_listener_manager_waits() {
     legacy.abort();
     server.abort();
 }
+
+/// Protocol 15: a read of the launch policy arms one notice of its next
+/// change, the policy is in a private file beside the settings, and a watch
+/// of the IDE events gets each new terminal.
+#[tokio::test]
+async fn the_launch_policy_notices_its_change_and_a_watch_gets_each_new_terminal() {
+    let place = place();
+    let engine = Arc::new(Engine::new(&place.root).unwrap());
+    let shared = engine.clone();
+    let endpoint = place.endpoint.clone();
+    let config = place._base.path().join("config");
+    let settings = config.join("settings.json");
+    let server = tokio::spawn(async move {
+        vvorkflow_server::serve_configured(&endpoint, shared, limits(), None, None, Some(settings))
+            .await
+    });
+    let ask = async |socket: &mut Socket, id: u64, method: &str, params: Value| {
+        send(
+            socket,
+            json!({"id": id, "method": method, "params": params}),
+        )
+        .await;
+        receive(socket).await.unwrap()
+    };
+    let mut owner = connect(&place.endpoint).await;
+    hello(&mut owner, PROTOCOL_VERSION).await;
+    let mut watcher = connect(&place.endpoint).await;
+    hello(&mut watcher, PROTOCOL_VERSION).await;
+    let policy = ask(&mut watcher, 2, "agent.launchPolicy", json!({})).await;
+    assert_eq!(policy["result"]["enabled"], false);
+    assert_eq!(policy["result"]["maxConcurrent"], 2);
+    let watch = ask(&mut watcher, 3, "ide.watch", json!({})).await;
+    assert_eq!(watch["result"], json!({}));
+
+    let bad = ask(
+        &mut owner,
+        2,
+        "agent.setLaunchPolicy",
+        json!({"maxConcurrent": 9}),
+    )
+    .await;
+    assert_eq!(bad["error"]["code"], "invalidArgument");
+    let set = ask(
+        &mut owner,
+        3,
+        "agent.setLaunchPolicy",
+        json!({"enabled": true, "maxConcurrent": 3}),
+    )
+    .await;
+    assert_eq!(set["result"]["maxConcurrent"], 3);
+    assert!(config.join("agent-launch.json").is_file());
+    let notice = receive(&mut watcher).await.unwrap();
+    assert_eq!(
+        notice,
+        json!({"event": "agent.launchPolicyChanged", "params": {}})
+    );
+
+    let session = create_session(&mut owner).await;
+    let created = receive(&mut watcher).await.unwrap();
+    assert_eq!(created["event"], "session.created");
+    assert_eq!(created["params"]["id"], session.as_str());
+    assert!(created["params"].get("launched").is_none());
+    // One notice for each read: the next change waits for a read.
+    let again = ask(&mut owner, 4, "agent.setLaunchPolicy", json!({})).await;
+    assert_eq!(again["result"]["enabled"], false);
+    let catalog = ask(&mut watcher, 4, "agent.catalog", json!({})).await;
+    assert_eq!(catalog["id"], 4);
+    assert_eq!(catalog["result"].as_array().unwrap().len(), 3);
+    engine.sessions().get(&session).unwrap().kill();
+    let stop = json!({"id": 9, "method": "shutdown", "params": {"force": true}});
+    send(&mut owner, stop).await;
+    server.await.unwrap().unwrap();
+}

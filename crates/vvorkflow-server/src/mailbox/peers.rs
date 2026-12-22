@@ -175,6 +175,9 @@ impl Route {
                 platform: self.platform.clone(),
                 workspace: run.workspace.clone(),
             }),
+            // The terminal and the launch of a run stay on its engine.
+            launched_by: None,
+            terminal: None,
         }
     }
 }

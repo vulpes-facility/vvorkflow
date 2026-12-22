@@ -65,6 +65,7 @@ impl From<&Entry> for MailRecord {
             reply_to: entry.reply_to.map(|id| id.to_string()),
             body: Some(entry.body.clone()),
             description: None,
+            launch: None,
         }
     }
 }
@@ -90,6 +91,7 @@ impl From<&Record> for MailRecord {
             reply_to: None,
             body: None,
             description,
+            launch: None,
         }
     }
 }

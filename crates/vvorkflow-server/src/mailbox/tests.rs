@@ -232,6 +232,8 @@ fn the_workbench_snapshot_has_live_state_and_each_delivery_changes_it() {
     assert!(changes.has_changed().unwrap());
     let view = mail.snapshot();
     assert_eq!(view.runs.len(), 3);
+    // A run without one verified terminal names no terminal.
+    assert!(view.runs.iter().all(|run| run.terminal.is_none()));
     assert!(!json!(view).to_string().contains("private-key"));
 }
 
