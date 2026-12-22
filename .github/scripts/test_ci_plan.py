@@ -86,9 +86,11 @@ class SelectTests(unittest.TestCase):
             self.assertEqual(ci.plan(event, is_pr, "tree"), "native" if is_pr else "changed")
             git.side_effect = ["docs/architecture.md\0"]
             self.assertEqual(ci.plan(event, is_pr, "tree"), "docs")
+        # The first push of develop has no base to select the browser tests
+        # from, and Playwright refuses the zero commit, so it skips them.
         git.side_effect = None
         self.assertEqual(ci.plan({"ref": "refs/heads/develop", "before": "0" * 40}, False, "tree"),
-                         "changed")
+                         "native")
         verified.assert_not_called()
 
     @patch("ci_plan.verified")
@@ -105,10 +107,13 @@ class SelectTests(unittest.TestCase):
 
     @patch("ci_plan.version_only", return_value=True)
     @patch("ci_plan.git")
-    def test_the_release_please_pull_request_keeps_its_version_mode(self, git, _version):
-        git.side_effect = ["\0".join(sorted(ci.VERSION_FILES)) + "\0"]
-        event = {"action": "synchronize", "pull_request": {"base": {"sha": "main", "ref": "main"}}}
-        self.assertEqual(ci.plan(event, True, "tree"), "version")
+    def test_only_the_release_please_pull_request_keeps_its_version_mode(self, git, _version):
+        for head, mode in (("release-please--branches--main--components--vvorkflow", "version"),
+                           ("release/0.16.0", "full"), ("hotfix/0.16.0", "full")):
+            git.side_effect = ["\0".join(sorted(ci.VERSION_FILES)) + "\0"]
+            event = {"action": "synchronize",
+                     "pull_request": {"base": {"sha": "main", "ref": "main"}, "head": {"ref": head}}}
+            self.assertEqual(ci.plan(event, True, "tree"), mode, head)
 
     @patch.dict("os.environ", GITHUB_REPOSITORY="repo")
     @patch("ci_plan.verified", side_effect=[False, True])
