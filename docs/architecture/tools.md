@@ -8,6 +8,7 @@
    Its params are `{worktree, query, matchCase, wholeWord, regex, folder, include, exclude, includeIgnored}`, and its answer is the first page of the search, `{search, matches, done, truncated}`.\
    The search goes on after the first page, and `search.more {search}` answers the next page, until the page with `done`.\
    A page answers when the search ends, or when it has matches and 100 ms passed since the page before it, so the first matches show before the search ends.\
+   Between two pages the search goes on, and keeps its matches for the next page, at most the 2,000 of rule 4; a search that no client asks a page of for 30 seconds stops, and then uses no processor time.\
    The matches of a file are on one page.\
    A connection has one search: a new `search.text`, `search.cancel {search}`, the end of the connection, and 30 seconds with no request for a page stop it, and its last page then has `done` and `truncated`.\
    `search.more` for a search that is not the search of the connection is refused (`notFound`).\
@@ -52,7 +53,9 @@
    Between equal scores, the shorter path comes first, then the earlier path.\
    The engine keeps only the best files, in a bounded heap, and checks only those through the handle of the root: a listed file that is gone or is not a regular file gives its place to the next one.\
    A new `search.files` on the connection stops the list before it, which the engine then refuses (`failedPrecondition`).\
-   The web UI asks again for each text, keeps the list of the text before until the new one comes, and merges the lists of the worktrees by score, then by the shorter path.
+   The web UI asks again for each text after a pause of 50 ms in the typing, so fast typing does not list the worktree for each key.\
+   It keeps the list of the text before until the new one comes, and Enter then waits for the list of the text and opens its first file.\
+   It merges the lists of the worktrees by score, then by the shorter path.
 
 ## Source Control
 

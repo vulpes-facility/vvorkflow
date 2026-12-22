@@ -34,6 +34,7 @@ import {
 import {
   replaceResults,
   type ReplaceMatches,
+  eachPage,
   withPage,
   type SearchFile,
   type SearchMatch,
@@ -155,11 +156,12 @@ export function SearchView({
       try {
         // Each page shows as it comes; a newer search leaves the pages of
         // this one, which stops it.
-        for await (const page of search(worktree.path, text, next)) {
-          if (run.current !== current) return
+        await eachPage(search(worktree.path, text, next), (page) => {
+          if (run.current !== current) return false
           setFiles((shown) => withPage(shown, worktree.path, page.matches))
           if (page.truncated) setTruncated(true)
-        }
+          return true
+        })
         if (run.current !== current) return
       } catch (thrown) {
         if (run.current !== current) return

@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest'
-import { withPage } from '../src/pages/workbench/model/search'
+import { eachPage, withPage } from '../src/pages/workbench/model/search'
 
 const found = (path: string, line: number) => ({
   version: 'v1',
@@ -30,4 +30,23 @@ it('adds the matches of a page to the files of the result, by file, in the order
   const other = withPage(second, '/v', [found('b.ts', 2)])
   expect(other.map(({ worktree }) => worktree)).toEqual(['/w', '/w', '/v'])
   expect(withPage(other, '/v', [])).toBe(other)
+})
+
+it('stops a search when the reader leaves its pages before the last one', async () => {
+  let stopped = false
+  async function* pages() {
+    try {
+      for (let n = 0; n < 5; n++)
+        yield { matches: [found(`${n}.ts`, 1)], truncated: false }
+    } finally {
+      stopped = true
+    }
+  }
+  const taken: string[] = []
+  await eachPage(pages(), (page) => {
+    taken.push(page.matches[0]!.path)
+    return taken.length < 2
+  })
+  expect(taken).toEqual(['0.ts', '1.ts'])
+  expect(stopped).toBe(true)
 })

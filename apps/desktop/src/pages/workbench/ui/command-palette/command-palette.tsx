@@ -5,6 +5,7 @@ import { bestFiles } from '../../model/quick-open'
 import type { ExplorerSource } from '../../model/explorer'
 import { localKey } from '../../model/command-input'
 import { useCallback, useEffect, useId, useRef, useState } from 'react'
+import { flushSync } from 'react-dom'
 import { cn, type Platform } from '@/shared/lib'
 import {
   Button,
@@ -160,6 +161,9 @@ export function CommandPalette({ source, onClose }: CommandPaletteProps) {
   )
 }
 
+/** The pause in the typing, in milliseconds, before Quick Open asks the engine. */
+const QUICK_OPEN_PAUSE = 50
+
 function Palette({
   source,
   onFocus,
@@ -182,14 +186,21 @@ function Palette({
   )
   const list = useId()
   const optionId = (index: number) => `${list}-${index}`
-  // The engine ranks the files for each text; the list of the text before
-  // stays until the new one comes.
+  // The engine ranks the files for each text, which waits for a pause in
+  // the typing, so that fast typing does not list the worktree for each key.
+  // The list of the text before stays until the new one comes.
+  const [asked, setAsked] = useState(text)
+  useEffect(() => {
+    if (!files) return
+    const timer = setTimeout(() => setAsked(text), QUICK_OPEN_PAUSE)
+    return () => clearTimeout(timer)
+  }, [files, text])
   const lists = useQueries({
     queries: (files?.worktrees ?? []).map((worktree) => ({
-      queryKey: ['quick-open', files?.source, worktree, text],
+      queryKey: ['quick-open', files?.source, worktree, asked],
       queryFn: async () => ({
         worktree,
-        ...(await files!.list(worktree, text)),
+        ...(await files!.list(worktree, asked)),
       }),
       gcTime: 0,
       retry: false,
@@ -225,6 +236,22 @@ function Palette({
   const title = choices?.label ?? (files ? 'Quick Open' : 'Commands')
   const current = Math.min(active, shown.length - 1)
   const input = useRef<HTMLInputElement>(null)
+  // The files of the text before can still show: Enter then waits for the
+  // files of the text, and runs the first of them.
+  const stale =
+    !!files &&
+    (asked !== text ||
+      lists.some((item) => item.isPending || item.isPlaceholderData))
+  const chosen = useRef(false)
+  useEffect(() => {
+    const command = shown[current]
+    if (!chosen.current || stale || !command) return
+    chosen.current = false
+    // As after the key press, the palette closes and the file opens in one
+    // update, so that the dialog gives the focus back before the editor
+    // takes it.
+    setTimeout(() => flushSync(() => onRun(command)))
+  })
 
   // Base UI focuses a popup only at its next frame, which a busy window draws
   // late. The combobox takes the focus when it mounts, so that the keys typed
@@ -274,6 +301,7 @@ function Palette({
         onChange={(event) => {
           setText(event.target.value)
           setActive(0)
+          chosen.current = false
         }}
         onKeyDown={(event) => {
           // Portals still bubble to the enclosing form or Search view.
@@ -284,6 +312,8 @@ function Palette({
             setActive((current + 1) % count)
           } else if (event.key === 'ArrowUp' && count > 0) {
             setActive((current - 1 + count) % count)
+          } else if (event.key === 'Enter' && stale) {
+            chosen.current = true
           } else if (event.key === 'Enter' && shown[current]) {
             onRun(shown[current])
           } else {

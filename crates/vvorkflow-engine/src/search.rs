@@ -22,10 +22,10 @@ pub const MATCH_LIMIT: usize = 2_000;
 /// The most threads that read the files of a search.
 const READERS: usize = 4;
 
-/// The threads that read the files of a search: at most [`READERS`], and at
-/// most half of the cores, so that a search never takes the whole machine.
-fn readers() -> usize {
-    let cores = std::thread::available_parallelism().map_or(1, |cores| cores.get());
+/// The threads that read the files of a search on a machine of `cores`
+/// cores: at most [`READERS`], and at most half of the cores, so that a
+/// search never takes the whole machine.
+fn readers(cores: usize) -> usize {
     (cores / 2).clamp(1, READERS)
 }
 
@@ -261,7 +261,8 @@ pub fn in_order<R, F>(
                 }
             }
         });
-        for _ in 0..readers() {
+        let cores = std::thread::available_parallelism().map_or(1, |cores| cores.get());
+        for _ in 0..readers(cores) {
             let (done, queue, reader) = (done.clone(), &queue, &reader);
             scope.spawn(move || {
                 let mut read = reader();
@@ -447,7 +448,7 @@ pub fn replace(
 mod tests {
     use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
-    use super::{AHEAD, Filter, MATCH_LIMIT, PlainFiles, find, in_order, matcher};
+    use super::{AHEAD, Filter, MATCH_LIMIT, PlainFiles, find, in_order, matcher, readers};
     use cap_std::ambient_authority;
     use cap_std::fs::Dir;
     use vvorkflow_protocol::SearchText;
@@ -517,6 +518,12 @@ mod tests {
         assert!(matcher(&request(&"a".repeat(1_001), false, false, false)).is_err());
         assert!(matcher(&request("(", false, false, true)).is_err());
         assert!(matcher(&request("(", false, false, false)).is_ok());
+    }
+
+    #[test]
+    fn a_search_reads_with_at_most_half_of_the_cores_and_at_most_four_threads() {
+        let counts: Vec<usize> = [1, 2, 3, 4, 6, 8, 16, 64].map(readers).into();
+        assert_eq!(counts, [1, 1, 1, 2, 3, 4, 4, 4]);
     }
 
     #[test]

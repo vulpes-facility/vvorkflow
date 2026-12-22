@@ -66,6 +66,17 @@ export function withPage(
   return next
 }
 
+/**
+ * Gives each page of a search to `take` while it returns true. Leaving the
+ * pages before the last one stops the search.
+ */
+export async function eachPage(
+  pages: AsyncIterable<SearchResult>,
+  take: (page: SearchResult) => boolean,
+) {
+  for await (const page of pages) if (!take(page)) return
+}
+
 export type ReplaceMatches = (request: {
   search: SearchOptions & { query: string; worktree: string }
   path: string
