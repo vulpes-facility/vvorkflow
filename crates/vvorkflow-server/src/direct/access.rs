@@ -13,6 +13,7 @@ use tokio::{
 };
 use tokio_tungstenite::{WebSocketStream, tungstenite::Message};
 use uuid::Uuid;
+use vvorkflow_engine::RealPath;
 mod primary;
 pub(crate) use primary::{Profile, SECONDARY};
 
@@ -311,14 +312,14 @@ pub(crate) struct Manager<M: MailHandover> {
     delay: u64,
     generation: Uuid,
     problem: Option<String>,
-    root: PathBuf,
+    root: RealPath,
     // An unconfirmed grant never survives a handover.
     unconfirmed: Vec<Unconfirmed>,
 }
 impl<M: MailHandover> Manager<M> {
     pub async fn start(
         endpoint: Option<&Endpoint>,
-        root: &Path,
+        root: &RealPath,
         settings: Option<&Path>,
         direct: &mut Option<DirectListener>,
     ) -> Result<Self, String> {
@@ -328,7 +329,7 @@ impl<M: MailHandover> Manager<M> {
         let mut manager = Self {
             profile: endpoint
                 .zip(file.as_deref())
-                .map(|(ep, path)| Arc::new(Profile::new(ep, root, path))),
+                .map(|(ep, path)| Arc::new(Profile::new(ep, root.as_path(), path))),
             primary: None,
             cold: true,
             snapshot: None,
@@ -341,7 +342,7 @@ impl<M: MailHandover> Manager<M> {
             delay: 1,
             generation: Uuid::new_v4(),
             problem: None,
-            root: root.to_owned(),
+            root: root.clone(),
             unconfirmed: Vec::new(),
         };
         manager.start_primary(direct).await?;
@@ -396,7 +397,11 @@ impl<M: MailHandover> Manager<M> {
                 }
                 format!("Cannot listen on {address}: {e}")
             })?;
-            *direct = Some(DirectListener::from_bound(&self.root, listener, false)?);
+            *direct = Some(DirectListener::from_bound(
+                self.root.as_path(),
+                listener,
+                false,
+            )?);
             self.delay = 1;
             Ok::<(), String>(())
         }
@@ -503,9 +508,9 @@ impl<M: MailHandover> Manager<M> {
                     let preferred = next.or(self.preferred);
                     let changed = async {
                         let listener = match next {
-                            Some(address) => {
-                                Some(DirectListener::open(&self.root, address, true).await?)
-                            }
+                            Some(address) => Some(
+                                DirectListener::open(self.root.as_path(), address, true).await?,
+                            ),
                             None => None,
                         };
                         let preference = Preference::Remote {

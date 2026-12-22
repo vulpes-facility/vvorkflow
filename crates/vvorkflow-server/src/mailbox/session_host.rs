@@ -2,6 +2,7 @@
 //! Mail asks it for proofs and end events, never terminal input or output.
 use super::*;
 use std::sync::atomic::{AtomicBool, Ordering};
+use vvorkflow_engine::RealPath;
 use vvorkflow_engine::session::{Session, Sessions};
 use vvorkflow_protocol::{Event, SessionEnded, SessionInfo};
 
@@ -33,7 +34,10 @@ impl Registration {
                 .as_ref()
                 .is_none_or(|key| Some(key) == info.workspace.as_ref())
             && self.cwd.is_absolute()
-            && registration::folder_depth(&self.cwd, &info.folder).is_some()
+            && RealPath::resolve(&self.cwd)
+                .ok()
+                .zip(RealPath::resolve(&info.folder).ok())
+                .is_some_and(|(cwd, folder)| registration::folder_depth(&cwd, &folder).is_some())
     }
 }
 

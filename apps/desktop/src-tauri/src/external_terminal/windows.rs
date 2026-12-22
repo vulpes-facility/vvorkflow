@@ -10,7 +10,6 @@ pub(super) enum Launch {
 
 impl Launch {
     pub(super) fn command(&self, folder: &Path) -> Command {
-        let folder = dunce::simplified(folder);
         let mut command = match self {
             Self::Console(program, args) => {
                 let mut command = visible(program);
@@ -84,7 +83,7 @@ mod tests {
             (Launch::Terminal("wt.exe".into()), vec!["-d", "."]),
         ] {
             let command = launch.command(&folder);
-            assert_eq!(command.get_current_dir(), Some(dunce::simplified(&folder)));
+            assert_eq!(command.get_current_dir(), Some(folder.as_path()));
             assert_eq!(command.get_args().collect::<Vec<_>>(), expected);
         }
     }

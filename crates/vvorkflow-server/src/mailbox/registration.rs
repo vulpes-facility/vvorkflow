@@ -5,8 +5,9 @@ use super::session_host::{Hosts, Terminal};
 use super::*;
 use crate::Endpoint;
 use std::io::Write;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::{OnceLock, mpsc};
+use vvorkflow_engine::RealPath;
 
 #[derive(Serialize, Deserialize)]
 pub(super) struct Scope {
@@ -346,15 +347,16 @@ pub(super) const MISSING: &str = "Open a vvorkflow workspace terminal in this fo
 pub(super) const OTHER_TERMINAL: &str =
     "The inferred conversation belongs to another terminal. Check vv help agent.";
 
-/// Both hosts compare the same canonical working directory to a canonical
-/// shell folder, including a Windows verbatim path or a symlink on Unix.
-pub(super) fn folder_depth(cwd: &Path, folder: &str) -> Option<usize> {
-    let folder = Path::new(folder).canonicalize().ok()?;
-    cwd.starts_with(&folder)
-        .then(|| folder.components().count())
+/// The depth of the folder of a shell when the working directory is in it.
+/// Both paths are real paths, so a Windows verbatim path and a link on Unix
+/// compare as the folder that they name.
+pub(super) fn folder_depth(cwd: &RealPath, folder: &RealPath) -> Option<usize> {
+    cwd.starts_with(folder).then(|| folder.depth())
 }
 
-fn resolve(hosts: Hosts, scope: Scope) -> Result<Workspace, String> {
+/// The folders of the shells resolve here, on a blocking thread: the folder
+/// of a shell of an earlier engine is text of another release.
+fn resolve(hosts: Hosts, scope: Scope, cwd: &RealPath) -> Result<Workspace, String> {
     let caller = hosts.caller()?;
     let origin = caller.map(|(_, id)| id);
     if let (Some(found), Some(target)) = (origin, scope.terminal.as_deref())
@@ -378,7 +380,10 @@ fn resolve(hosts: Hosts, scope: Scope) -> Result<Workspace, String> {
         if scope.workspace.as_ref().is_some_and(|value| value != key) {
             continue;
         }
-        let Some(count) = folder_depth(&scope.cwd, &info.folder) else {
+        let Some(count) = RealPath::resolve(&info.folder)
+            .ok()
+            .and_then(|folder| folder_depth(cwd, &folder))
+        else {
             continue;
         };
         if count > depth {
@@ -446,13 +451,17 @@ pub(super) async fn join<S: AsyncRead + AsyncWrite + Unpin>(
     if !scope.cwd.is_absolute() {
         return Err(MISSING.into());
     }
-    scope.cwd = tokio::fs::canonicalize(&scope.cwd)
+    let given = scope.cwd.clone();
+    let cwd = tokio::task::spawn_blocking(move || RealPath::resolve(given))
         .await
+        .map_err(|_| MISSING)?
         .map_err(|_| MISSING)?;
+    // An earlier engine gets the same text of the folder.
+    scope.cwd = cwd.as_path().to_path_buf();
     let hosts = Hosts::collect(shared, &scope.processes, monitor, Some((client, &scope))).await;
     let endpoint = shared.endpoint.clone();
     let (workspace, address) = tokio::task::spawn_blocking(move || {
-        let workspace = resolve(hosts, scope)?;
+        let workspace = resolve(hosts, scope, &cwd)?;
         let address = identity::address(&endpoint, agent, native)
             .map_err(|err| format!("Cannot load mail identity: {err}"))?;
         Ok::<_, String>((workspace, address))
@@ -570,9 +579,10 @@ mod tests {
     async fn a_delayed_drop_cannot_remove_the_next_owners_credential() {
         let (root, endpoint) = endpoint();
         let settings = root.path().join("settings.json");
+        let projects = RealPath::resolve(root.path()).unwrap();
         let manager = crate::access::Manager::<Mail>::start(
             Some(&endpoint),
-            root.path(),
+            &projects,
             Some(&settings),
             &mut None,
         )
@@ -591,7 +601,7 @@ mod tests {
         let new = endpoint.of_version("999.0.0");
         let next = crate::access::Manager::<Mail>::start(
             Some(&new),
-            root.path(),
+            &projects,
             Some(&settings),
             &mut None,
         )
