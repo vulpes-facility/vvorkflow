@@ -21,6 +21,9 @@ const engineRequests: WatchRequests = {
  */
 export class WorktreeWatch implements RecoveryPart {
   private readonly requests: WatchRequests
+  private reopen?: (worktree?: string) => Promise<void>
+  private opening?: Promise<void>
+  private connection = 0
   private readonly stopping = new Map<string, Promise<void>>()
   /** The worktrees that the web UI watches, also after a connection ends. */
   private readonly wanted = new Set<string>()
@@ -42,6 +45,14 @@ export class WorktreeWatch implements RecoveryPart {
    */
   watch(worktree: string): Promise<void> {
     this.wanted.add(worktree)
+    // A tab can become visible while the project folders are opening.
+    if (this.opening) {
+      const connection = this.connection
+      return this.opening.then(() => {
+        if (connection === this.connection && this.wanted.has(worktree))
+          return this.watch(worktree)
+      })
+    }
     const known = this.watched.get(worktree)
     if (known) return known
     const previous = this.stopping.get(worktree)
@@ -81,24 +92,47 @@ export class WorktreeWatch implements RecoveryPart {
     return () => this.listeners.delete(listener)
   }
 
+  /** Reopen the projects of a changed worktree, or all projects on reconnect. */
+  onReopen(reopen: (worktree?: string) => Promise<void>) {
+    this.reopen = reopen
+    return () => {
+      if (this.reopen === reopen) this.reopen = undefined
+    }
+  }
+
   /** Takes the event `worktree.changed`. */
   receive(change: WorktreeChange): void {
+    if (change.paths === null) void this.reopen?.(change.worktree)
+    this.notify(change)
+  }
+
+  private notify(change: WorktreeChange) {
     for (const listener of this.listeners) listener(change)
   }
 
   /** The connection ended, and its watches with it. */
   closed(): void {
+    this.connection++
+    this.opening = undefined
     this.watched.clear()
   }
 
   /**
-   * The engine answers again: each worktree is watched again, and then each
-   * path of it can be new, because the changes in between are lost.
+   * A fresh engine has no open folders. Wait for folder.open before the
+   * watches and the reads they trigger. Changes during the gap are unknown.
    */
-  restored(): void {
+  async restored(): Promise<void> {
+    const connection = this.connection
+    if (this.reopen) {
+      this.opening = this.reopen().catch(() => {})
+      await this.opening
+      if (connection !== this.connection) return
+      this.opening = undefined
+    }
     for (const worktree of this.wanted)
-      void this.watch(worktree).then(() =>
-        this.receive({ worktree, paths: null }),
-      )
+      void this.watch(worktree).then(() => {
+        if (connection === this.connection && this.wanted.has(worktree))
+          this.notify({ worktree, paths: null })
+      })
   }
 }
