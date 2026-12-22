@@ -1051,10 +1051,17 @@ fn restart_removes_only_stale_credentials_from_its_own_endpoint() {
         crate::Endpoint::in_folder(base.path().canonicalize().unwrap().join("vvorkflow"));
     endpoint.prepare().unwrap();
     let _lock = endpoint.lock().unwrap();
-    let stale =
-        registration::store(&endpoint, Agent::Codex, Uuid::new_v4(), Uuid::new_v4()).unwrap();
+    let stale = registration::store(
+        &endpoint,
+        None,
+        Agent::Codex,
+        Uuid::new_v4(),
+        Uuid::new_v4(),
+    )
+    .unwrap();
     let live = registration::store(
         &endpoint.of_version("0.0.9"),
+        None,
         Agent::Claude,
         Uuid::new_v4(),
         Uuid::new_v4(),
@@ -1064,7 +1071,7 @@ fn restart_removes_only_stale_credentials_from_its_own_endpoint() {
         .folder()
         .join(format!("{}-mail-Codex-not-a-key", endpoint.name()));
     std::fs::write(&unrelated, "keep").unwrap();
-    clear_stale_credentials(&endpoint).unwrap();
+    clear_stale_credentials(&endpoint, None).unwrap();
     assert!(!stale.exists());
     assert!(live.exists());
     assert!(unrelated.exists());
