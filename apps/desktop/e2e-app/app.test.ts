@@ -317,11 +317,27 @@ async function observeWindows(): Promise<Observer> {
           .filter(Boolean)
           .map((line) => JSON.parse(line) as Seen)
       : []
+  // The observer compiles its C# with Add-Type before it observes, which
+  // can take longer than the other steps on a busy runner. An observer that
+  // ends before it is ready fails the test at once.
+  const exited = new Promise<never>((_, reject) =>
+    observer.once('exit', (code, signal) =>
+      reject(
+        new Error(
+          `The observer of the windows ended with ${code ?? signal} before it was ready.`,
+        ),
+      ),
+    ),
+  )
+  const started = until(
+    async () => existsSync(ready),
+    'the observer of the windows starts',
+    60_000,
+  )
+  // The promise that loses the race fails later with no one to wait for it.
+  for (const late of [exited, started]) late.catch(() => {})
   try {
-    await until(
-      async () => existsSync(ready),
-      'the observer of the windows starts',
-    )
+    await Promise.race([started, exited])
   } catch (thrown) {
     await ended(observer, 0)
     throw thrown
