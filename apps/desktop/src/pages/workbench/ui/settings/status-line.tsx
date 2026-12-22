@@ -1,8 +1,11 @@
 import { useRef, useState } from 'react'
+import { Check, Copy } from 'lucide-react'
 import { usageFreshFor, type UsageSource } from '../../model/agent-usage'
 import { skipToken, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Button, DialogDescription, ErrorMark } from '@/shared/ui'
+import { errorText } from '@/shared/lib'
 import type { Home } from '../../model/plugin-notices'
+import { statusLinePrompt } from '../../model/status-line'
 import { EngineDialog } from '../engines/engine-dialog'
 
 export function StatusLine({
@@ -57,15 +60,7 @@ export function StatusLine({
             {status.path}
           </span>
           {status.state === 'custom' ? (
-            <>
-              <span>
-                Existing status line. To keep it, pass its input through this
-                command first.
-              </span>
-              <code className="text-xs wrap-anywhere select-text">
-                {status.passthrough}
-              </code>
-            </>
+            <KeepPrompt prompt={statusLinePrompt(status.passthrough)} />
           ) : (
             <>
               <div>
@@ -114,5 +109,49 @@ export function StatusLine({
         <span role="status">Checking status line…</span>
       )}
     </section>
+  )
+}
+
+/**
+ * The prompt that keeps an existing status line and reports the usage, with
+ * a button that copies it.
+ */
+function KeepPrompt({ prompt }: { prompt: string }) {
+  const [copied, setCopied] = useState(false)
+  const [failed, setFailed] = useState<string>()
+  return (
+    <>
+      <p>
+        Paste this into Claude Code to keep your status line and report usage to
+        vvorkflow.
+      </p>
+      <code className="block rounded-md border bg-muted px-2 py-1 text-xs wrap-anywhere select-text">
+        {prompt}
+      </code>
+      <div className="flex items-center gap-1">
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          onClick={() => {
+            setFailed(undefined)
+            navigator.clipboard.writeText(prompt).then(
+              () => setCopied(true),
+              (error: unknown) => {
+                setCopied(false)
+                setFailed(errorText(error))
+              },
+            )
+          }}
+        >
+          {copied ? <Check aria-hidden /> : <Copy aria-hidden />}
+          Copy prompt
+        </Button>
+        <span role="status" className="sr-only">
+          {copied ? 'Copied' : ''}
+        </span>
+        {failed && <ErrorMark label="Copy error" message={failed} />}
+      </div>
+    </>
   )
 }

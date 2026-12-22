@@ -77,6 +77,9 @@ const screens = [
   'screens-workbench--settings-plugins',
   'screens-workbench--settings-plugins-light',
   'screens-workbench--settings-plugins-reflow-320',
+  'screens-workbench--settings-plugins-custom-line',
+  'screens-workbench--settings-plugins-custom-line-light',
+  'screens-workbench--settings-plugins-custom-line-reflow-320',
   'screens-workbench--settings-harnesses',
   'screens-workbench--settings-harnesses-light',
   'screens-workbench--notice',
@@ -202,6 +205,10 @@ const viewports: Record<string, { width: number; height: number }> = {
   'screens-editor--search-reflow-320': { width: 320, height: 320 },
   'screens-workbench--settings-reflow-320': { width: 320, height: 560 },
   'screens-workbench--settings-plugins-reflow-320': {
+    width: 320,
+    height: 640,
+  },
+  'screens-workbench--settings-plugins-custom-line-reflow-320': {
     width: 320,
     height: 640,
   },
@@ -502,7 +509,15 @@ for (const id of screens) {
           await page
             .getByRole('button', { name: 'Plugins', exact: true })
             .click()
-        await page.getByRole('button', { name: 'Enable status line' }).waitFor()
+        const statusLine = page.getByRole('button', {
+          name: id.includes('custom-line')
+            ? 'Copy prompt'
+            : 'Enable status line',
+        })
+        await statusLine.waitFor()
+        // The capture of the custom status line shows its prompt.
+        if (id.includes('custom-line'))
+          await statusLine.scrollIntoViewIfNeeded()
       }
       if (id.includes('settings-harnesses')) {
         if (viewport) {
