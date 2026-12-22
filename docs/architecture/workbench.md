@@ -94,13 +94,17 @@ The position is only the fallback.
 6. Each other key is its name, such as `F1`, `Enter` or `Insert`.
 
 A shortcut is Ctrl or Command with a letter, a digit, the comma, or a key with a name that the table uses, such as `Tab`.\
-Another name, such as `Shift`, `Dead`, `Process` or `Unidentified`, makes no shortcut.\
+When `key` is `Unidentified`, the rule also accepts `code` for the named keys `Tab`, `PageUp` and `PageDown`.\
+Another name, such as `Shift`, `Dead` or `Process`, makes no shortcut.\
 Another ASCII character, such as `]`, makes a shortcut only when `key` has the character and Alt is not down, because Alt with a character makes text: AltGr on Windows, and Option on macOS.\
 Thus the position of a dead key makes no shortcut.\
 The character is the value of `key` as the webview of the system gives it, and the rule has no case for a webview.\
 In the app on macOS, WKWebView gives Command+Shift+] as `key` `]` with `shiftKey` and `metaKey` (`code` `BracketRight`), and Command+Shift+[ as `[`, so their shortcuts are `cmd+shift+]` and `cmd+shift+[`.\
 It gives Control+Tab as `key` `Tab` with `ctrlKey`.\
-Chromium gives `}` and `{` for the same keys with Shift.
+Chromium gives `}` and `{` for the same keys with Shift.\
+On Linux, GTK gives Ctrl+Shift+Tab as `ISO_Left_Tab`.
+With a text area in focus, WebKitGTK 2.54.3 gives the page `key` `Unidentified`, `code` `Tab`, `ctrlKey` and `shiftKey`.\
+For Ctrl+Tab, Ctrl+PageUp and Ctrl+PageDown, both `key` and `code` are `Tab`, `PageUp` and `PageDown`, respectively.
 
 `apps/desktop/tests/keyboard-layouts.test.ts` checks the rule with one layout for each class: Korean (not Latin, with an IME), English (US), English (US, international) with dead keys, German (AltGr text), French AZERTY (moved Latin letters) and Russian (not Latin, with no Latin letters).
 

@@ -117,6 +117,38 @@ describe('the table of the keys', () => {
     },
   )
 
+  it('uses the named code of an unidentified tab key in the terminal and the workbench', () => {
+    // Ctrl+Shift+Tab in WebKitGTK with the terminal input in focus.
+    const event = {
+      key: 'Unidentified',
+      code: 'Tab',
+      ctrlKey: true,
+      shiftKey: true,
+      metaKey: false,
+      altKey: false,
+      keyCode: 9,
+    }
+    for (const platform of platforms) {
+      expect(terminalKeyTarget(event, platform)).toBe('workbench')
+      expect(commandOf(chord(event, platform) ?? '', platform)).toBe(
+        'previous-tab',
+      )
+      for (const code of ['PageUp', 'PageDown']) {
+        const page = { ...event, code, shiftKey: false }
+        expect(chord(page, platform)).toBe(normalize('ctrl+' + code, platform))
+      }
+      for (const change of [
+        { code: 'Enter' },
+        { key: 'Dead' },
+        { key: 'Process' },
+        { isComposing: true },
+        { keyCode: 229 },
+        { getModifierState: () => true },
+      ])
+        expect(chord({ ...event, ...change }, platform)).toBeUndefined()
+    }
+  })
+
   it('moves between the tabs by the keys of the terminals of each system', () => {
     const keys = (id: string, platform: (typeof platforms)[number]) =>
       keysOf(id, platform).map((key) => normalize(key, platform))

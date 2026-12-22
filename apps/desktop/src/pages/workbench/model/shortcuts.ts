@@ -203,6 +203,12 @@ export function shortcutKey(
   // Windows can give AltGr as Ctrl+Alt: there the character decides.
   const altGraph = platform === 'windows' && event.ctrlKey && event.altKey
   const code = event.code ?? ''
+  // A webview can identify a navigation key only by its code.
+  if (
+    event.key === 'Unidentified' &&
+    (code === 'Tab' || code === 'PageUp' || code === 'PageDown')
+  )
+    return code
   if (!altGraph && /^Digit[0-9]$/.test(code)) return code.slice(5)
   if (/^[\x20-\x7e]$/.test(event.key)) return event.key.toLowerCase()
   const position = usCharacters[code]
