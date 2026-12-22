@@ -296,3 +296,11 @@ export const terminals: TerminalSession[] = [
   ]),
   transcript('shell-terminal-tabs', 'zsh feat/terminal-tabs', shellLines),
 ]
+
+/** A terminal that an agent launched, which opens behind the active tab. */
+export const launchedTerminal: TerminalSession = {
+  ...transcript('launched-claude', 'claude', [
+    `${prompt('~/code/vvorkflow.terminal-tabs', 'feat/terminal-tabs')}claude --model sonnet`,
+  ]),
+  fromAgent: true,
+}

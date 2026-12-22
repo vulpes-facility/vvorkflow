@@ -64,8 +64,10 @@ export function FileView({
   const name = path.split('/').at(-1) ?? path
   const [changed, setChanged] = useState(false)
 
+  const [visible, setVisible] = useState(() => panel.isVisible)
   useEffect(() => {
     const visibility = panel.onDidVisibilityChange(({ isVisible }) => {
+      setVisible(isVisible)
       if (isVisible) void reread()
     })
     return () => visibility.dispose()
@@ -84,15 +86,16 @@ export function FileView({
     return () => guard.mark(panel.id, undefined)
   }, [guard, panel, name, initial?.draft])
 
-  // A match shows once the editor has the text; the same match again shows
-  // again, with a new `at`.
+  // A match shows once the editor has the text and its tab shows, so that a
+  // line that an agent opens in a background tab shows when the user opens
+  // it; the same match again shows again, with a new `at`.
   const shown = useRef<number | undefined>(undefined)
   const ready = file.disk !== undefined
   useEffect(() => {
-    if (!reveal || !ready || shown.current === reveal.at) return
+    if (!reveal || !ready || !visible || shown.current === reveal.at) return
     shown.current = reveal.at
     editor.current?.reveal(reveal)
-  }, [reveal, ready])
+  }, [reveal, ready, visible])
 
   // The user drops the edits: the editor takes the text of a new read.
   const takeDisk = () => {

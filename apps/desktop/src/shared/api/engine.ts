@@ -656,6 +656,15 @@ export async function unwatchWorktree(worktree: string): Promise<void> {
   await request('worktree.unwatch', { worktree })
 }
 
+/**
+ * Sends the IDE events of `workspace` to this connection, in place of those
+ * of the last watch (`docs/architecture/protocol.md`, "IDE actions of
+ * agents").
+ */
+export async function watchIde(workspace: string): Promise<void> {
+  await request('ide.watch', { workspace })
+}
+
 export function readStatus(worktree: string): Promise<ChangedPath[]> {
   return request('git.status', { worktree })
 }

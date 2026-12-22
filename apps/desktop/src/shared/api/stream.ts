@@ -1,4 +1,5 @@
 import { acknowledge, type readAgentUsage, type StreamMessage } from './engine'
+import type { IdeWatch } from './ide'
 import type { Recovery } from './recovery'
 import type { SessionHub } from './sessions'
 import type { WorktreeWatch } from './worktrees'
@@ -8,6 +9,8 @@ export interface StreamParts {
   hub: SessionHub
   watch: WorktreeWatch
   recovery: Recovery
+  /** The IDE events of the workspace of a workbench window, if it has one. */
+  ide?: IdeWatch
   /** Tells the app core the bytes of a message that the web UI took. */
   taken?: (bytes: number) => void
   mailChanged?: () => void
@@ -19,12 +22,14 @@ export interface StreamParts {
  * Sends each message of the stream of the app core to its part: a change of
  * a worktree to the watches, the frames and the events of the sessions to
  * the session hub, which tells the app core when the terminals took them,
- * and the end of the connection to the recovery, which restores each part.
+ * the actions of agents to the IDE watch, and the end of the connection to
+ * the recovery, which restores each part.
  */
 export function routeStream({
   hub,
   watch,
   recovery,
+  ide,
   taken = acknowledge,
   mailChanged,
   usageChanged,
@@ -36,6 +41,11 @@ export function routeStream({
       if (event.event === 'worktree.changed') {
         const { worktree, paths } = event.params
         watch.receive({ worktree, paths: paths ?? null })
+        taken(message.size)
+        return
+      }
+      if (event.event === 'ide.open' || event.event === 'session.created') {
+        ide?.receive(event)
         taken(message.size)
         return
       }

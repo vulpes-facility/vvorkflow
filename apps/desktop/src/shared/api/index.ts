@@ -73,6 +73,7 @@ export {
   startupFolders,
   claimWorkspace,
   unwatchWorktree,
+  watchIde,
   watchWorktree,
   writeFile,
   writeSession,
@@ -126,6 +127,7 @@ export {
 export { Recovery, unreachable, type RecoveryPart } from './recovery'
 export { SessionList } from './session-list'
 export { routeStream, type StreamParts } from './stream'
+export { IdeWatch, type IdeEvent, type IdeOpen } from './ide'
 export { WorktreeWatch, type WatchRequests } from './worktrees'
 export {
   deviceAccess,
