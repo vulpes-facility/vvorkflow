@@ -194,7 +194,9 @@ pub async fn serve_configured(
         ))),
         catalog: Arc::new(crate::agent_tools::catalog::Catalog::load(
             beside(crate::agent_tools::catalog::FILE),
-            None,
+            Some(Box::new(crate::agent_tools::discovery::Discovery::new(
+                settings.clone(),
+            ))),
         )),
         ide,
         settings: settings.clone(),

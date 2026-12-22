@@ -28,7 +28,7 @@ fn invalid(message: impl Into<String>) -> EngineError {
 
 /// A model ID: 1 to 128 bytes of `[A-Za-z0-9._:/@+\[\]-]`, which begins with
 /// a letter or a digit, so it never reads as an option of a program.
-fn is_model(id: &str) -> bool {
+pub(crate) fn is_model(id: &str) -> bool {
     let mut bytes = id.bytes();
     (1..=128).contains(&id.len())
         && bytes.next().is_some_and(|b| b.is_ascii_alphanumeric())
@@ -37,7 +37,7 @@ fn is_model(id: &str) -> bool {
 
 /// An effort: 1 to 32 bytes of `[a-z0-9_-]` that begin with a letter, and
 /// none of the words that a program could read as a boolean or a number.
-fn is_effort(effort: &str) -> bool {
+pub(crate) fn is_effort(effort: &str) -> bool {
     let mut bytes = effort.bytes();
     (1..=32).contains(&effort.len())
         && bytes.next().is_some_and(|b| b.is_ascii_lowercase())

@@ -877,8 +877,9 @@ async fn read<S>(
                             Request::ReadAgentCatalog(read) if read.refresh == Some(true) => {
                                 Ok(Response::AgentCatalogs(catalog.refresh()))
                             }
+                            // A read reads a program again after its update.
                             Request::ReadAgentCatalog(_) => {
-                                Ok(Response::AgentCatalogs(catalog.read()))
+                                Ok(Response::AgentCatalogs(catalog.read_current()))
                             }
                             _ => unreachable!(),
                         })

@@ -3,6 +3,7 @@
 mod bundle;
 pub(crate) mod catalog;
 pub(crate) mod codex;
+pub(crate) mod discovery;
 pub(crate) mod launch;
 mod pager;
 mod private_file;

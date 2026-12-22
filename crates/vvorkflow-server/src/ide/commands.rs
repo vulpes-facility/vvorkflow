@@ -329,6 +329,15 @@ async fn open(
     Ok(answer(Some(&worktree), Some(&relative), None))
 }
 
+/// The name of the program and of the launch profile of `agent`.
+pub(crate) fn agent_name(agent: MailAgent) -> &'static str {
+    match agent {
+        MailAgent::Claude => "claude",
+        MailAgent::Codex => "codex",
+        MailAgent::Agy => "agy",
+    }
+}
+
 /// The agent of a launch profile.
 fn agent_of(profile: &str) -> Option<MailAgent> {
     match profile {
@@ -341,7 +350,7 @@ fn agent_of(profile: &str) -> Option<MailAgent> {
 
 /// The program and the arguments of `agent` that the owner set for the local
 /// engine in the settings of the app, or the program that the engine finds.
-fn owner_command(settings: Option<&Path>, agent: &str) -> (String, spawn::Args) {
+pub(crate) fn owner_command(settings: Option<&Path>, agent: &str) -> (String, spawn::Args) {
     #[derive(Deserialize)]
     struct Command {
         #[serde(default)]
