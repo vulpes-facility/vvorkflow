@@ -5,11 +5,15 @@
 //! - Codex: `model/list` of its app server, with its plugins off: at most
 //!   [`PAGES`] pages and [`MODELS`] models, without the hidden ones.
 //! - Antigravity: `agy models`, one model on each line with tabs between the
-//!   fields, and the choices of `--effort` in `agy --help`.
+//!   fields, and the choices of `--effort` in `agy --help`, which prints its
+//!   help on its errors.
 //! - Claude Code: the choices of `--effort` in `claude --help`, and the model
 //!   aliases that its documentation names, as the source `aliases`.
 use std::path::{Path, PathBuf};
+use std::process::Stdio;
 use std::time::Duration;
+
+use tokio::io::{AsyncRead, AsyncReadExt};
 
 use serde_json::{Value, json};
 use vvorkflow_protocol::{AgentCatalogSource, CatalogModel, MailAgent};
@@ -23,6 +27,8 @@ const PAGES: usize = 10;
 const MODELS: usize = 256;
 /// The most bytes of the output of one program that a read takes.
 const OUTPUT: usize = 1024 * 1024;
+/// The most bytes of the errors of a help that a read takes.
+const HELP_ERRORS: usize = 64 * 1024;
 
 /// The model aliases of the documentation of Claude Code.
 const CLAUDE_ALIASES: [&str; 5] = ["opus", "sonnet", "haiku", "sonnet[1m]", "opusplan"];
@@ -44,25 +50,71 @@ impl Discovery {
     }
 }
 
+/// Reads `pipe` to its end and keeps only its first `most` bytes, so that a
+/// program that prints more takes no more memory: the rest is read and
+/// dropped.
+async fn capped(pipe: Option<impl AsyncRead + Unpin>, most: usize) -> std::io::Result<Vec<u8>> {
+    let Some(mut pipe) = pipe else {
+        return Ok(Vec::new());
+    };
+    let mut kept = Vec::new();
+    let mut buffer = [0; 8192];
+    loop {
+        let read = pipe.read(&mut buffer).await?;
+        if read == 0 {
+            return Ok(kept);
+        }
+        let room = most.saturating_sub(kept.len());
+        kept.extend_from_slice(&buffer[..read.min(room)]);
+    }
+}
+
+/// The output of `program` with `args`, at most [`OUTPUT`] bytes, and with
+/// `errors` also its errors, at most [`HELP_ERRORS`] bytes, within the
+/// deadline. Both pipes are read at once; the program dies at the deadline.
+fn run(program: &Path, args: &[&str], errors: bool) -> Result<(String, String), String> {
+    let failed = |error: std::io::Error| format!("{} does not start: {error}", program.display());
+    let read = async {
+        let mut command = super::background(program);
+        command.args(args).stdout(Stdio::piped()).stderr(if errors {
+            Stdio::piped()
+        } else {
+            Stdio::null()
+        });
+        let mut child = command.spawn().map_err(failed)?;
+        let (out, err, status) = tokio::join!(
+            capped(child.stdout.take(), OUTPUT),
+            capped(child.stderr.take(), HELP_ERRORS),
+            child.wait(),
+        );
+        Ok::<_, String>((
+            out.map_err(failed)?,
+            err.map_err(failed)?,
+            status.map_err(failed)?,
+        ))
+    };
+    // A late program ends with its future: the child dies on its drop.
+    let (out, err, status) = block_on(async { tokio::time::timeout(DEADLINE, read).await })
+        .map_err(|_| format!("{} did not answer in time.", program.display()))??;
+    if !status.success() {
+        return Err(format!("{} ended with {status}.", program.display()));
+    }
+    let text = |bytes: Vec<u8>| String::from_utf8_lossy(&bytes).into_owned();
+    Ok((text(out), text(err)))
+}
+
 /// The output of `program` with `args`, within the deadline.
 fn output(program: &Path, args: &[&str]) -> Result<String, String> {
-    let run = async {
-        let mut command = super::background(program);
-        command.args(args).stdout(std::process::Stdio::piped());
-        tokio::time::timeout(DEADLINE, command.output()).await
-    };
-    let output = block_on(run)
-        .map_err(|_| format!("{} did not answer in time.", program.display()))?
-        .map_err(|error| format!("{} does not start: {error}", program.display()))?;
-    if !output.status.success() {
-        return Err(format!(
-            "{} ended with {}.",
-            program.display(),
-            output.status
-        ));
-    }
-    let take = output.stdout.len().min(OUTPUT);
-    Ok(String::from_utf8_lossy(&output.stdout[..take]).into_owned())
+    run(program, args, false).map(|(out, _)| out)
+}
+
+/// The help of `program`: its output, or its errors when only they have the
+/// option `--effort`, as `agy --help` prints them.
+fn help(program: &Path) -> Result<String, String> {
+    let (out, errors) = run(program, &["--help"], true)?;
+    let on_errors =
+        option_block(&out, "--effort").is_none() && option_block(&errors, "--effort").is_some();
+    Ok(if on_errors { errors } else { out })
 }
 
 /// Runs `future` on the runtime of the engine from a blocking thread, or on
@@ -308,7 +360,7 @@ impl Source for Discovery {
                     cli_version: None,
                     updated_at: 0,
                     source: AgentCatalogSource::Cli,
-                    efforts: effort_choices(&output(&program, &["--help"])?),
+                    efforts: effort_choices(&help(&program)?),
                     models,
                 }
             }
@@ -316,7 +368,7 @@ impl Source for Discovery {
                 cli_version: None,
                 updated_at: 0,
                 source: AgentCatalogSource::Aliases,
-                efforts: effort_choices(&output(&program, &["--help"])?),
+                efforts: effort_choices(&help(&program)?),
                 models: CLAUDE_ALIASES
                     .iter()
                     .map(|alias| CatalogModel {
@@ -465,12 +517,28 @@ mod tests {
 
     /// A fake program that prints `text` for any arguments.
     fn fake(folder: &Path, name: &str, text: &str) -> PathBuf {
+        fake_to(folder, name, text, false)
+    }
+
+    /// A fake program that prints `text` for any arguments, on its errors
+    /// with `errors`, and exits with 0.
+    fn fake_to(folder: &Path, name: &str, text: &str, errors: bool) -> PathBuf {
         #[cfg(windows)]
         {
             let path = folder.join(format!("{name}.cmd"));
+            let to = if errors { " 1>&2" } else { "" };
             let lines: String = text
                 .lines()
-                .map(|line| format!("echo {line}\r\n"))
+                .map(|line| {
+                    let mut kept = String::new();
+                    for c in line.chars() {
+                        if "^|<>&".contains(c) {
+                            kept.push('^');
+                        }
+                        kept.push(c);
+                    }
+                    format!("echo {kept}{to}\r\n")
+                })
                 .collect();
             std::fs::write(&path, format!("@echo off\r\n{lines}")).unwrap();
             path
@@ -479,10 +547,84 @@ mod tests {
         {
             use std::os::unix::fs::PermissionsExt;
             let path = folder.join(name);
-            std::fs::write(&path, format!("#!/bin/sh\ncat <<'EOF'\n{text}\nEOF\n")).unwrap();
+            let to = if errors { " >&2" } else { "" };
+            let script = format!("#!/bin/sh\ncat <<'EOF'{to}\n{text}\nEOF\n");
+            std::fs::write(&path, script).unwrap();
             std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
             path
         }
+    }
+
+    /// A fake program that prints the file `out` on its output and the file
+    /// `errors` on its errors, and exits with 0.
+    fn fake_files(folder: &Path, out: &Path, errors: &Path) -> PathBuf {
+        #[cfg(windows)]
+        {
+            let path = folder.join("loud.cmd");
+            let script = format!(
+                "@echo off\r\ntype \"{}\"\r\ntype \"{}\" 1>&2\r\n",
+                out.display(),
+                errors.display()
+            );
+            std::fs::write(&path, script).unwrap();
+            path
+        }
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let path = folder.join("loud");
+            let script = format!(
+                "#!/bin/sh\ncat '{}'\ncat '{}' >&2\n",
+                out.display(),
+                errors.display()
+            );
+            std::fs::write(&path, script).unwrap();
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+            path
+        }
+    }
+
+    #[test]
+    fn a_read_keeps_only_the_first_bytes_of_a_program_that_prints_far_more() {
+        let root = tempfile::tempdir().unwrap();
+        // 8 MiB on each stream: the output has no option, and the errors
+        // start with the help.
+        let filler = "x".repeat(63) + "\n";
+        let more = filler.repeat(8 * 1024 * 1024 / filler.len());
+        let out = root.path().join("out.txt");
+        let errors = root.path().join("errors.txt");
+        std::fs::write(&out, &more).unwrap();
+        std::fs::write(
+            &errors,
+            format!("  --effort <level>  The effort (low|max)\n{more}"),
+        )
+        .unwrap();
+        let program = fake_files(root.path(), &out, &errors);
+        let (kept, kept_errors) = run(&program, &["--help"], true).unwrap();
+        assert_eq!(kept.len(), OUTPUT);
+        assert_eq!(kept_errors.len(), HELP_ERRORS);
+        assert_eq!(effort_choices(&help(&program).unwrap()), ["low", "max"]);
+        // Without `errors`, the errors are not read at all.
+        assert_eq!(run(&program, &["--help"], false).unwrap().1, "");
+    }
+
+    #[test]
+    fn a_help_on_the_errors_gives_its_efforts_as_agy_prints_it() {
+        let root = tempfile::tempdir().unwrap();
+        // agy 1.6.1 exits with 0 and prints its help only on its errors.
+        let agy = fake_to(root.path(), "agy", AGY_1_6_1, true);
+        assert_eq!(output(&agy, &["--help"]).unwrap(), "");
+        assert_eq!(
+            effort_choices(&help(&agy).unwrap()),
+            ["none", "low", "medium", "high", "xhigh", "max"]
+        );
+        // The output wins when it has the option, as Claude Code prints it.
+        let claude = fake(
+            root.path(),
+            "claude",
+            "  --effort <level>  The effort (low|max)",
+        );
+        assert_eq!(effort_choices(&help(&claude).unwrap()), ["low", "max"]);
     }
 
     #[test]

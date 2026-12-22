@@ -301,7 +301,7 @@ A peer engine and a remote client never reach them.
    The ledger of the agent that launched it keeps a `launch` record.
 8. `agent.catalog` reads the models and the efforts of the programs in the background with no window, each at most 10 seconds, the three at once ([Protocol](protocol.md#ide-actions-of-agents)).\
    Codex answers `model/list` of its app server with its plugins off, at most 10 pages and 256 models, without the hidden ones.\
-   Antigravity answers `agy models` and the choices of `--effort` in `agy --help`.\
+   Antigravity answers `agy models` and the choices of `--effort` in `agy --help`, which prints its help on its errors: a help takes its errors, at most 64 KiB, when only they have the option.\
    Claude Code answers the choices of `--effort` in `claude --help`, and the catalog adds the model aliases of its documentation with the source `aliases`.\
    The choices are in the line of the option or in the more indented lines after it, up to the next option: `(a, b)`, `(a|b)`, `{a,b}`, and `possible values:`, `choices:` or `one of:` before them.\
    Only a refresh reads a program first; later, a read of the catalog reads a program again when its `--version` changed, which it checks at most once a minute.
