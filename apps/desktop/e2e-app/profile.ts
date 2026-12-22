@@ -2,7 +2,7 @@
 // folders of the user, so that the apps of the run have their own settings,
 // WebView2 data and engine (docs/conventions/tooling.md, rule 18).
 import { spawnSync, type ChildProcess } from 'node:child_process'
-import { mkdirSync, readdirSync, readFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readdirSync, readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 
 /**
@@ -13,8 +13,12 @@ import { dirname, join } from 'node:path'
  * LOCALAPPDATA. The variables of a vvorkflow terminal that runs the tests do
  * not pass on.
  */
+/** The folder of the user of a run on Windows. */
+const home = (base: string) => join(base, 'home')
+/** LOCALAPPDATA of a run on Windows, where an engine has its endpoint. */
+const localAppData = (base: string) => join(home(base), 'AppData', 'Local')
+
 export function runEnvironment(base: string): NodeJS.ProcessEnv {
-  const home = join(base, 'home')
   const inherited = Object.fromEntries(
     Object.entries(process.env).filter(([key]) => !/^VVORKFLOW/i.test(key)),
   )
@@ -25,10 +29,10 @@ export function runEnvironment(base: string): NodeJS.ProcessEnv {
     XDG_CONFIG_HOME: join(base, 'config'),
     XDG_DATA_HOME: join(base, 'data'),
     ...(process.platform === 'win32' && {
-      HOME: home,
-      USERPROFILE: home,
-      APPDATA: join(home, 'AppData', 'Roaming'),
-      LOCALAPPDATA: join(home, 'AppData', 'Local'),
+      HOME: home(base),
+      USERPROFILE: home(base),
+      APPDATA: join(home(base), 'AppData', 'Roaming'),
+      LOCALAPPDATA: localAppData(base),
       TEMP: join(base, 'tmp'),
       TMP: join(base, 'tmp'),
     }),
@@ -46,15 +50,20 @@ export function runEnvironment(base: string): NodeJS.ProcessEnv {
 
 /**
  * The process ids of the engines of a run on Windows, from the records of
- * their pipes in `base`. Each engine writes its process id on the second
- * line of the record.
+ * their pipes, `engine-<version>.pipe` in the endpoint folder of the run
+ * (docs/architecture/engine.md, "Engine process"). Each engine writes its
+ * process id on the second line of the record.
  */
 export function engineIds(base: string): number[] {
-  return readdirSync(base, { recursive: true, encoding: 'utf8' })
-    .filter((file) => file.endsWith('.pipe'))
+  const endpoints = join(localAppData(base), 'vvorkflow')
+  if (!existsSync(endpoints)) return []
+  return readdirSync(endpoints)
+    .filter((file) => /^engine-.+\.pipe$/.test(file))
     .map((file) => {
       try {
-        return Number(readFileSync(join(base, file), 'utf8').split('\n')[1])
+        return Number(
+          readFileSync(join(endpoints, file), 'utf8').split('\n')[1],
+        )
       } catch {
         return NaN
       }
@@ -85,9 +94,10 @@ export function running(ids: number[], programs: string[]): number[] {
 /**
  * Stops what a run started, and nothing else: the processes in `started`
  * that still run, and the engines of the run. On Windows, an engine is the
- * process id in the record of its pipe in `base`, after a check that it runs
- * the engine of `app`, with the shells of its sessions. On Linux, an engine is a process whose environment
- * has the runtime folder of the run. An engine keeps running after its app
+ * process id in the record of its pipe in the endpoint folder of the run
+ * (`engineIds`), after a check that it runs the engine of `app`, with the
+ * shells of its sessions. On Linux, an engine is a process whose
+ * environment has the runtime folder of the run. An engine keeps running after its app
  * closes, and a later run would otherwise meet it.
  */
 export function stopRun(started: ChildProcess[], base: string, app: string) {
@@ -100,8 +110,8 @@ export function stopRun(started: ChildProcess[], base: string, app: string) {
       else child.kill()
     }
   if (process.platform === 'win32') {
-    const programs = [app, join(dirname(app), 'vvorkflow-server.exe')]
-    for (const id of running(engineIds(base), programs))
+    const engine = join(dirname(app), 'vvorkflow-server.exe')
+    for (const id of running(engineIds(base), [engine]))
       spawnSync('taskkill', ['/T', '/F', '/PID', String(id)])
     return
   }
