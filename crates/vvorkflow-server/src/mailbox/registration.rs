@@ -570,10 +570,14 @@ mod tests {
     async fn a_delayed_drop_cannot_remove_the_next_owners_credential() {
         let (root, endpoint) = endpoint();
         let settings = root.path().join("settings.json");
-        let manager =
-            crate::access::Manager::start(Some(&endpoint), root.path(), Some(&settings), &mut None)
-                .await
-                .unwrap();
+        let manager = crate::access::Manager::<Mail>::start(
+            Some(&endpoint),
+            root.path(),
+            Some(&settings),
+            &mut None,
+        )
+        .await
+        .unwrap();
         assert!(manager.cold);
         let profile = manager.profile.clone().unwrap();
         let mut credentials = Credentials::default();
@@ -585,10 +589,14 @@ mod tests {
         drop(first);
         drop(manager);
         let new = endpoint.of_version("999.0.0");
-        let next =
-            crate::access::Manager::start(Some(&new), root.path(), Some(&settings), &mut None)
-                .await
-                .unwrap();
+        let next = crate::access::Manager::<Mail>::start(
+            Some(&new),
+            root.path(),
+            Some(&settings),
+            &mut None,
+        )
+        .await
+        .unwrap();
         assert_eq!(next.profile.as_ref().unwrap().key, profile.key);
         let key = Uuid::new_v4();
         let file = store(&new, Some(&profile.key), Agent::Claude, native, key).unwrap();

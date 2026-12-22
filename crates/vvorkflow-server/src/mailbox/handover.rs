@@ -119,6 +119,30 @@ impl std::io::Write for Buffer {
     }
 }
 
+impl crate::access::MailHandover for Mail {
+    type Snapshot = MailboxSnapshot;
+
+    fn parse_snapshot(text: &str) -> Option<Self::Snapshot> {
+        MailboxSnapshot::parse(text)
+    }
+
+    async fn freeze(&self) -> Result<String, String> {
+        self.freeze().await
+    }
+
+    fn finish_transfer(&self, commit: bool) {
+        self.finish_transfer(commit);
+    }
+
+    fn set_peers(self: &Arc<Self>, enabled: bool, peers: Vec<crate::access::Peer>) {
+        self.set_peers(enabled, peers);
+    }
+
+    async fn connection_status(&self, discover: bool) -> crate::access::MailStatus {
+        self.connection_status(discover).await
+    }
+}
+
 impl Mail {
     pub(super) fn frozen(&self) -> bool {
         *self.transfer.frozen.borrow()
@@ -222,7 +246,11 @@ impl Mail {
                 tokio::pin!(grace);
                 let mut waiting = true;
                 loop {
+                    // Arm every watcher before checking the terminal. A single
+                    // exit can end several registrations on this shared host.
                     let changed = end.notified();
+                    tokio::pin!(changed);
+                    changed.as_mut().enable();
                     {
                         let Some(mail) = weak.upgrade() else { return };
                         let mut members = mail.members();
@@ -248,6 +276,13 @@ impl Mail {
                 }
             });
         }
+        self.adopted();
+    }
+
+    fn adopted(&self) {
+        // Compare against the transferred roster only after all live
+        // origins have been restored. Lost terminals are departures.
+        self.refresh_subscriptions(&mut self.members(), None);
         self.peers.changed();
         self.activity.changed();
     }
@@ -312,6 +347,51 @@ mod tests {
         old.finish_transfer(false);
         assert!(!old.frozen());
         assert!(old.call(recipient, Command::Ack(id.to_string())).is_ok());
+    }
+
+    #[tokio::test]
+    async fn adoption_reports_a_lost_origin_once_to_each_subscription() {
+        let old = Mail::default();
+        let (a, sender, _) = old.join("workspace".into(), Agent::Claude);
+        let (b, recipient, _) = old.join("workspace".into(), Agent::Codex);
+        for access in [sender, recipient] {
+            old.call(
+                access,
+                Command::Join {
+                    room: "shared".into(),
+                    description: None,
+                },
+            )
+            .unwrap();
+        }
+        for topic in ["room.leave", "agent.offline"] {
+            old.call(
+                recipient,
+                Command::Subscribe {
+                    topic: topic.into(),
+                    enabled: true,
+                },
+            )
+            .unwrap();
+        }
+        let mut snapshot = MailboxSnapshot::parse(&old.freeze().await.unwrap()).unwrap();
+        // Only b's terminal was still alive when the hosts answered.
+        snapshot.runs.remove(&a);
+        let new = Mail::default();
+        *new.members() = snapshot.runs;
+        new.adopted();
+        new.adopted();
+        let changes = serde_json::to_value(&new.members()[&b].changes).unwrap();
+        assert_eq!(changes.as_array().unwrap().len(), 2);
+        for topic in ["room.leave", "agent.offline"] {
+            assert!(
+                changes
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|c| c["event"] == topic && c["agent"] == a.to_string())
+            );
+        }
     }
 
     #[tokio::test]

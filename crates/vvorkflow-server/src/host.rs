@@ -136,7 +136,7 @@ pub async fn serve_configured(
         }
         None => None,
     };
-    let mut manager = access::Manager::start(
+    let mut manager = access::Manager::<mailbox::Mail>::start(
         remote.is_none().then_some(endpoint),
         engine.canonical_projects_root(),
         settings.as_deref(),
