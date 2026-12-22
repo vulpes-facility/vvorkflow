@@ -5,14 +5,21 @@
 // terminal with the time it got it, so that the baseline measures the echo
 // of a key while the output runs.
 //
-// Usage: node flood.mjs <ascii|ansi> <megabytes> <log file>
+// Usage: node flood.mjs <ascii|ansi> <megabytes> [block|yield] <log file>
+// A blocking generator writes the next block as soon as the console takes
+// the last one, as a simple program does. A yielding one waits for one turn
+// of its event loop after each block, so it reads the keys between blocks,
+// as a TUI does. Each read notes the time that the generator spent in its
+// own writes since the read before.
 // Titles: "vvperf flood start=<t>", then "... k=<keys>@<t>" for each key,
 // "... done=<t>" after the last byte, and "... exit" when it ends. Each <t>
 // is milliseconds since the epoch.
 import { writeFileSync } from 'node:fs'
 import { echo, now, quiet, title } from './keys.mjs'
 
-const [variant = 'ascii', megabytes = '50', log] = process.argv.slice(2)
+const [variant = 'ascii', megabytes = '50', ...rest] = process.argv.slice(2)
+const log = rest.at(-1)
+const mode = rest.length > 1 ? rest[0] : 'block'
 const total = Number(megabytes) * 1024 * 1024
 
 /** 64 KiB of lines of 100 columns. */
@@ -39,8 +46,13 @@ const keys = echo(state)
 title(state)
 let written = 0
 while (written < total) {
-  if (!process.stdout.write(chunk))
+  const before = now()
+  const flushed = process.stdout.write(chunk)
+  state.blocked += now() - before
+  if (!flushed)
     await new Promise((resolve) => process.stdout.once('drain', resolve))
+  else if (mode === 'yield')
+    await new Promise((resolve) => setImmediate(resolve))
   written += chunk.length
 }
 const done = now()
@@ -49,7 +61,14 @@ title(state)
 await quiet(keys, 2000)
 writeFileSync(
   log,
-  JSON.stringify({ variant, bytes: written, start, done, keys: keys.received }),
+  JSON.stringify({
+    variant,
+    mode,
+    bytes: written,
+    start,
+    done,
+    keys: keys.received,
+  }),
 )
 state.phase = 'flood exit'
 title(state)

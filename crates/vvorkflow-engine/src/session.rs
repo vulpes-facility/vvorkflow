@@ -1122,6 +1122,7 @@ impl Sessions {
                 if !writer.write(&bytes) {
                     return;
                 }
+                crate::input_trace::mark("pty", bytes.len());
             }
         });
 

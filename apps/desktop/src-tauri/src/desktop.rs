@@ -108,6 +108,14 @@ async fn request(
     settings: State<'_, SettingsFile>,
     mut request: Request,
 ) -> Result<serde_json::Value, EngineError> {
+    if let Request::WriteSession(write) = &request {
+        // The Base64 text of the input: four characters for three bytes.
+        let padding = write.data.bytes().rev().take_while(|b| *b == b'=').count();
+        vvorkflow_engine::input_trace::mark(
+            "app",
+            (write.data.len() / 4 * 3).saturating_sub(padding),
+        );
+    }
     let (router, current) = views.route(window.label())?;
     views
         .check_workspace_write(window.label(), current.as_deref(), &request)

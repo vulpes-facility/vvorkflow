@@ -8,6 +8,8 @@ import {
   arrivalOf,
   EngineProbe,
   PAGE_PROBE,
+  readTrace,
+  tracedAt,
 } from '../e2e-app/perf/probe'
 
 const echo = (count: number) => `\x1b]0;vvperf flood k=${count}@1.0\x07`
@@ -139,4 +141,22 @@ describe('the probes of the echo path', () => {
       }
     },
   )
+
+  it('gives each key the time of the line of the input trace that holds it', () => {
+    const folder = mkdtempSync(join(tmpdir(), 'vv-trace-'))
+    const file = join(folder, 'input-trace.log')
+    expect(readTrace(file, 0)).toEqual([])
+    // An earlier line, two keys that the page sent together, a Korean
+    // syllable of three bytes, and a torn last line.
+    writeFileSync(
+      file,
+      'app 5.0 9\napp 10.0 2\nengine 11.5 1\nengine 12.0 1\napp 20.0 3\nengine 21.0 3\npty 22',
+    )
+    const trace = readTrace(file, 10)
+    expect(trace).toHaveLength(5)
+    const sent = [{ text: 'a' }, { text: 'b' }, { text: '한' }, { text: 'c' }]
+    expect(tracedAt(trace, 'app', sent)).toEqual([10, 10, 20, NaN])
+    expect(tracedAt(trace, 'engine', sent)).toEqual([11.5, 12, 21, NaN])
+    expect(tracedAt(trace, 'pty', sent)).toEqual([NaN, NaN, NaN, NaN])
+  })
 })

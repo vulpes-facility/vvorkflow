@@ -53,7 +53,14 @@ import {
   untouch,
   WIDE,
 } from './fixture.ts'
-import { arrivalOf, EngineProbe, PAGE_PROBE } from './probe.ts'
+import {
+  arrivalOf,
+  EngineProbe,
+  PAGE_PROBE,
+  readTrace,
+  tracedAt,
+  type Traced,
+} from './probe.ts'
 import { GROUPS, Processes, type Span } from './processes.ts'
 import { summarize, type Stats } from './stats.ts'
 
@@ -105,7 +112,11 @@ function profile() {
   const base = join(work, `profile-${++profiles}`)
   mkdirSync(base, { recursive: true })
   bases.push(base)
-  return { base, env: { ...runEnvironment(base), VVORKFLOW_ROOT: projects } }
+  const env: NodeJS.ProcessEnv = {
+    ...runEnvironment(base),
+    VVORKFLOW_ROOT: projects,
+  }
+  return { base, env }
 }
 
 /**
@@ -271,8 +282,13 @@ const PAGE_TIMES = `(() => {
 await scenario('S1 startup', 12, async () => {
   const runs: Record<string, Record<string, number[]>> = {}
   const once = async (variant: string, own: ReturnType<typeof profile>) => {
+    // The engine starts after the page asks for it, so the watch goes on
+    // until the window is usable.
     const watch = watchStart(own.base)
-    const started = await start(app, port, own.env).finally(watch.stop)
+    const started = await start(app, port, own.env).catch((error: unknown) => {
+      watch.stop()
+      throw error
+    })
     try {
       const ready = await usable(started.cdp, SMALL)
       watch.stop()
@@ -584,6 +600,7 @@ async function sendKeys(
   kind: 'ascii' | 'ime' | 'both',
   done: () => Promise<boolean>,
   limit: number,
+  direct?: (text: string) => Promise<unknown>,
 ) {
   const sent: Sent[] = []
   const deadline = now() + limit
@@ -598,7 +615,7 @@ async function sendKeys(
     } else {
       const char = String.fromCharCode(97 + (n % 26))
       const at = now()
-      await letter(cdp, char)
+      await (direct ? direct(char) : letter(cdp, char))
       sent.push({ at, text: char })
     }
     await pause(500)
@@ -608,6 +625,11 @@ async function sendKeys(
 
 const GENERATORS = import.meta.dirname
 let generated = 0
+
+/** The variable of the input trace of the app core and the engine. */
+const TRACE_VARIABLE = 'VVORKFLOW_INPUT_TRACE'
+/** The file of the input trace of the profile in `base`. */
+const inputTrace = (base: string) => join(base, 'input-trace.log')
 
 /** The ids of the sessions of the engine of a probe. */
 const sessionIds = async (engine: EngineProbe) =>
@@ -635,7 +657,7 @@ async function attachProbes(cdp: Cdp, base: string, open: () => Promise<void>) {
     if (!(await cdp.evaluate<boolean>(PAGE_PROBE)))
       throw new Error('The page probe found no callbacks of Tauri.')
     await cdp.evaluate(`window.__vvProbeReset(); window.__vvProbe = true`)
-    return engine
+    return { engine, session }
   } catch (error) {
     engine.close()
     throw error
@@ -653,23 +675,35 @@ async function detachProbes(cdp: Cdp, engine: EngineProbe) {
 
 /**
  * Runs a generator in a new terminal, and closes the terminal after it. With
- * `probe`, the profile of the app, the probes of the echo path watch it.
+ * `probe`, the profile of the app, the probes of the echo path watch it, and
+ * the input trace of that profile gives the parts of the input path. The
+ * keys come from the page, or with `direct` from the probe client of the
+ * engine, with no page and no app core on their path.
  */
 async function generate(
   started: Started,
   script: string,
   args: string[],
   name: string,
-  keys: 'none' | 'ascii' | 'ime' | 'both',
+  keys: 'none' | 'ascii' | 'ime' | 'both' | 'direct',
   probe?: string,
 ) {
   const { cdp } = started
   const log = join(work, `${name}-${++generated}.json`)
   const before = (await titles(cdp)).length
   const fresh = async () => (await titles(cdp)).slice(before)
-  const engine = probe
+  const attached = probe
     ? await attachProbes(cdp, probe, () => newTerminal(cdp))
     : (await newTerminal(cdp), undefined)
+  const engine = attached?.engine
+  const direct =
+    keys === 'direct' && attached
+      ? (text: string) =>
+          attached.engine.request('session.write', {
+            session: attached.session,
+            data: Buffer.from(text).toString('base64'),
+          })
+      : undefined
   await run(
     cdp,
     `node "${join(GENERATORS, script)}" ${args.join(' ')} "${log}"`,
@@ -681,7 +715,7 @@ async function generate(
       ? []
       : await sendKeys(
           cdp,
-          keys,
+          keys === 'direct' ? 'ascii' : keys,
           async () => {
             finished ||= Boolean(
               firstTitle(await fresh(), /done=|vvperf \w+ exit/),
@@ -689,6 +723,7 @@ async function generate(
             return finished
           },
           300_000,
+          direct,
         )
   await titleShows(cdp, new RegExp(`vvperf ${name} exit`), before)
   const shown = await fresh()
@@ -699,8 +734,11 @@ async function generate(
     end?: number
     bytes?: number
     frames?: number
-    /** The time of each read, its text, and when the console took its echo. */
-    keys: [number, string, number?][]
+    /**
+     * The time of each read, its text, when the console took its echo, and
+     * the time of the generator in its own writes since the read before.
+     */
+    keys: [number, string, (number | null)?, number?][]
   }
   await focusTerminal(cdp)
   await run(cdp, 'exit')
@@ -708,18 +746,31 @@ async function generate(
   await key(cdp, 'w', 'KeyW', 87, ['ctrl'])
   await pause(500)
   const echo = echoes(sent, shown)
+  const trace =
+    probe && sent.length ? readTrace(inputTrace(probe), sent[0].at - 1) : []
   return {
     result,
     shown,
     sent,
     echo,
-    stages: probes && stages(sent, echo, result.keys, probes),
+    stages: probes && stages(sent, echo, result.keys, probes, trace),
     errors: classify(sent, result.keys.map(([, text]) => text).join('')),
   }
 }
 
 /** The parts of the echo path, in the order that an echo takes them. */
-const STAGES = ['input', 'console', 'engine', 'app', 'terminal'] as const
+const STAGES = [
+  'input',
+  'input.page',
+  'input.core',
+  'input.engine',
+  'input.read',
+  'blocked',
+  'console',
+  'engine',
+  'app',
+  'terminal',
+] as const
 type Stage = (typeof STAGES)[number]
 
 /**
@@ -727,28 +778,45 @@ type Stage = (typeof STAGES)[number]
  * read of the generator (`input`), from the read to the console that takes
  * the echo (`console`), from the console to the engine that sends the echo
  * (`engine`), from the engine to the stream of the page (`app`), and from the
- * stream to the title of the tab (`terminal`).
+ * stream to the title of the tab (`terminal`). The input trace splits
+ * `input`: from the page to the app core (`input.page`), from the app core,
+ * or from the probe client of direct keys, to the engine (`input.core`),
+ * from the engine to its write into the PTY (`input.engine`), and from that
+ * write to the read of the generator (`input.read`). `blocked` is the time
+ * of the generator in its own writes before the read.
  */
 function stages(
   sent: Sent[],
   echo: number[],
-  reads: [number, string, number?][],
+  reads: [number, string, (number | null)?, number?][],
   probes: { engine: [number, number][]; page: [number, number][] },
+  trace: Traced[],
 ): Record<Stage, number>[] {
   const read: number[] = []
   const written: number[] = []
+  const blocked: number[] = []
   let count = 0
-  for (const [at, text, wrote] of reads) {
+  for (const [at, text, wrote, busy] of reads) {
     count += [...text].length
     while (read.length < Math.min(count, sent.length)) {
       read.push(at)
       written.push(wrote ?? NaN)
+      blocked.push(busy ?? NaN)
     }
   }
   const engineAt = arrivalOf(probes.engine, sent.length)
   const pageAt = arrivalOf(probes.page, sent.length)
+  const [core, received, pty] = ['app', 'engine', 'pty'].map((part) =>
+    tracedAt(trace, part, sent),
+  )
   return sent.map((key, index) => ({
     input: (read[index] ?? NaN) - key.at,
+    'input.page': core[index] - key.at,
+    'input.core':
+      received[index] - (Number.isNaN(core[index]) ? key.at : core[index]),
+    'input.engine': pty[index] - received[index],
+    'input.read': (read[index] ?? NaN) - pty[index],
+    blocked: blocked[index] ?? NaN,
     console: (written[index] ?? NaN) - (read[index] ?? NaN),
     engine: engineAt[index] - (written[index] ?? NaN),
     app: pageAt[index] - engineAt[index],
@@ -788,7 +856,8 @@ function recordKeys(
       const samples = runs.flatMap(({ sent, stages }) =>
         (stages ?? [])
           .filter((_, index) => ofKind(_, index, sent))
-          .map((parts) => parts[stage]),
+          .map((parts) => parts[stage])
+          .filter(Number.isFinite),
       )
       if (samples.length)
         record({
@@ -814,14 +883,19 @@ function recordKeys(
 // edits while it runs.
 await scenario('S4 terminal output', 30, async () => {
   const own = profile()
+  own.env[TRACE_VARIABLE] = inputTrace(own.base)
   await withApp(own, async (started) => {
     await openProject(started.cdp, SMALL, 'notes.md')
     track(started, own.base)
-    for (const [variant, keys] of [
-      ['ascii', 'none'],
-      ['ansi', 'none'],
-      ['ascii with keys', 'ascii'],
-      ['ascii with Korean IME', 'ime'],
+    // The yielding generator and the keys straight to the engine tell
+    // whether the generator or the path of the page holds the keys.
+    for (const [variant, keys, mode] of [
+      ['ascii', 'none', 'block'],
+      ['ansi', 'none', 'block'],
+      ['ascii with keys', 'ascii', 'block'],
+      ['ascii with Korean IME', 'ime', 'block'],
+      ['ascii with keys, yielding generator', 'ascii', 'yield'],
+      ['ascii with keys to the engine', 'direct', 'block'],
     ] as const) {
       const throughput: number[] = []
       const spanList: Span[] = []
@@ -830,7 +904,7 @@ await scenario('S4 terminal output', 30, async () => {
         const flood = await generate(
           started,
           'flood.mjs',
-          [variant.startsWith('ansi') ? 'ansi' : 'ascii', '50'],
+          [variant.startsWith('ansi') ? 'ansi' : 'ascii', '50', mode],
           'flood',
           keys,
           keys === 'none' ? undefined : own.base,

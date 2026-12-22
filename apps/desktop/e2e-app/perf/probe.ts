@@ -8,7 +8,7 @@
 // the first output with each count, so a run tells where the echo waits: in
 // the console, in the engine, on the way to the page, or in the terminal.
 import { randomBytes } from 'node:crypto'
-import { readFileSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import { connect, type Socket } from 'node:net'
 import { join } from 'node:path'
 import { enginePipes } from '../profile.ts'
@@ -260,3 +260,47 @@ export const PAGE_PROBE = `(() => {
   callbacks.set = function (id, callback) { return Map.prototype.set.call(this, id, wrap(callback)) }
   return true
 })()`
+
+/** One line of the input trace of the app core and the engine. */
+export interface Traced {
+  part: string
+  at: number
+  bytes: number
+}
+
+/** The lines of the input trace in `file` from the time `since` on. */
+export function readTrace(file: string, since: number): Traced[] {
+  if (!existsSync(file)) return []
+  return readFileSync(file, 'utf8')
+    .split('\n')
+    .map((line) => line.split(' '))
+    .filter((fields) => fields.length === 3)
+    .map(([part, at, bytes]) => ({
+      part,
+      at: Number(at),
+      bytes: Number(bytes),
+    }))
+    .filter(({ at }) => at >= since)
+}
+
+/**
+ * The time when each key reached a part of the input path: the first line
+ * of that part whose bytes, with those before it, hold the key.
+ */
+export function tracedAt(
+  trace: Traced[],
+  part: string,
+  sent: { text: string }[],
+): number[] {
+  const lines = trace.filter((line) => line.part === part)
+  const times: number[] = []
+  let needed = 0
+  let have = 0
+  let index = 0
+  for (const key of sent) {
+    needed += Buffer.byteLength(key.text)
+    while (have < needed && index < lines.length) have += lines[index++].bytes
+    times.push(have >= needed ? lines[index - 1].at : NaN)
+  }
+  return times
+}

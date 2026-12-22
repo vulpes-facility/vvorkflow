@@ -2,8 +2,9 @@
 // (docs/conventions/performance.md): it reads the terminal in raw mode and
 // writes each key that it gets in the title of the terminal, with its count
 // and its time, so that the page sees when the echo of each key arrives. The
-// log of the keys has, for each read, the time of the read, its text, and
-// the time when the console took the title of the echo.
+// log of the keys has, for each read, the time of the read, its text, the
+// time when the console took the title of the echo, and the milliseconds
+// that the generator spent in its own writes since the read before.
 
 /** Milliseconds since the epoch, with a fraction. */
 export const now = () => performance.timeOrigin + performance.now()
@@ -26,16 +27,20 @@ export function title(state, written) {
 export function echo(state) {
   const keys = { received: [], last: now() }
   state.count = 0
+  state.blocked = 0
   if (process.stdin.isTTY) process.stdin.setRawMode(true)
   process.stdin.setEncoding('utf8')
   process.stdin.on('data', (text) => {
     const at = now()
     keys.last = at
-    const entry = [at, text]
+    const entry = [at, text, null, state.blocked]
+    state.blocked = 0
     keys.received.push(entry)
     state.count += [...text].length
     state.at = at
-    title(state, (written) => entry.push(written))
+    title(state, (written) => {
+      entry[2] = written
+    })
   })
   return keys
 }

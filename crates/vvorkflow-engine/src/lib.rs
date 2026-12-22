@@ -8,6 +8,7 @@
 mod entries;
 mod files;
 mod git;
+pub mod input_trace;
 mod locale;
 pub mod process;
 mod profiles;

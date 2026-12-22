@@ -22,15 +22,15 @@ It has no limits that fail a run yet: it records where the app is, so that a lat
 Each scenario repeats.
 A warm-up run, where there is one, is in `discarded` and not in the statistics.
 
-| ID  | Scenario          | What it measures                                                                                                                                                                                                                                                        |
-| --- | ----------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| S1  | Startup           | From the start of the process to each phase of the start (see below): the first start on the runner, 5 cold starts, each on a new profile, 9 warm starts with the engine running, and 5 starts with the engine stopped.                                                 |
-| S2  | Idle memory       | The memory of each group in 30 s of idle time after a start, 5 times.                                                                                                                                                                                                   |
-| S3  | Loaded memory     | The memory with the large folder and 5 terminals, after the terminals end, and of the engine after the app closes, 5 times.                                                                                                                                             |
-| S4  | Terminal output   | 50 MB of output into one terminal, plain or with colors and Korean wide characters: the throughput, and the processor time and memory of each group, 5 times each.                                                                                                      |
-| S4b | Keys under output | During the plain output, a letter or a Korean syllable through IME edits every 500 ms: the time until the echo of the program shows, the time of each part of its path (see below), and each lost, repeated or Latin result.                                            |
-| S4c | Agent TUI         | A program that draws the whole alternate screen 30 times a second for 30 s, with cursor moves, colors and Korean text, and gets a letter or a Korean syllable every 500 ms: the lag of the frames, the echo of each key, and the processor time of each group, 5 times. |
-| S5  | Large folder      | 100,000 files in git: the Explorer opens, expands a folder of 10,000 files and scrolls to its end, Quick Open finds a file, the search finds a text in 1% of the files, and the Source Control view shows 1,500 changes and then 1,000 more, 5 times after a warm-up.   |
+| ID  | Scenario          | What it measures                                                                                                                                                                                                                                                                                                  |
+| --- | ----------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| S1  | Startup           | From the start of the process to each phase of the start (see below): the first start on the runner, 5 cold starts, each on a new profile, 9 warm starts with the engine running, and 5 starts with the engine stopped.                                                                                           |
+| S2  | Idle memory       | The memory of each group in 30 s of idle time after a start, 5 times.                                                                                                                                                                                                                                             |
+| S3  | Loaded memory     | The memory with the large folder and 5 terminals, after the terminals end, and of the engine after the app closes, 5 times.                                                                                                                                                                                       |
+| S4  | Terminal output   | 50 MB of output into one terminal, plain or with colors and Korean wide characters: the throughput, and the processor time and memory of each group, 5 times each.                                                                                                                                                |
+| S4b | Keys under output | During the plain output, a letter or a Korean syllable through IME edits every 500 ms: the time until the echo of the program shows, the time of each part of its path (see below), and each lost, repeated or Latin result. Also with a yielding generator, and with letters that a client of the engine writes. |
+| S4c | Agent TUI         | A program that draws the whole alternate screen 30 times a second for 30 s, with cursor moves, colors and Korean text, and gets a letter or a Korean syllable every 500 ms: the lag of the frames, the echo of each key, and the processor time of each group, 5 times.                                           |
+| S5  | Large folder      | 100,000 files in git: the Explorer opens, expands a folder of 10,000 files and scrolls to its end, Quick Open finds a file, the search finds a text in 1% of the files, and the Source Control view shows 1,500 changes and then 1,000 more, 5 times after a warm-up.                                             |
 
 The generators of the output (`flood.mjs` and `tui.mjs`) read the keys of the terminal in raw mode, as an agent's TUI does.\
 They write the count and the time of each key, and the number and the time of each third frame, in the title of the terminal.\
@@ -49,13 +49,25 @@ The phases of S1, each from the start of the process:
 
 The parts of the echo path of S4b, in the order that an echo takes them:
 
-1. `input`: from the key in the page to the read of the generator.
+1. `input`: from the key in the page to the read of the generator, in four parts:
+   1. `input.page`: from the key to the `request` command of the app core.
+   2. `input.core`: from the app core to the engine, which takes the `session.write`.
+   3. `input.engine`: from the engine to the end of its write into the pseudo-terminal.
+   4. `input.read`: from that write to the read of the generator.
 2. `console`: from the read to the moment when the console took the title of the echo.
 3. `engine`: from that moment to the moment when the engine sends the echo to a probe client, one more client on its local pipe that attaches to the terminal (`apps/desktop/e2e-app/perf/probe.ts`).
 4. `app`: from the engine to the stream of the page, which a probe in the page sees.
 5. `terminal`: from the stream of the page to the title of the tab.
 
 The probes send each output twice from the engine and scan each batch of the page, so the S4b runs are not runs of S4.
+
+The app core and the engine note the parts of the input in the file that `VVORKFLOW_INPUT_TRACE` names, only in the runs of the baseline (`crates/vvorkflow-engine/src/input_trace.rs`).\
+Each line has the part, the time and the count of the bytes, never the bytes.\
+`blocked` is the time that the generator spent in its own writes before each read.\
+Node can write to a console synchronously, and a program that blocks in its writes reads no key until a write returns.\
+The variant `yielding generator` waits for one turn of the event loop of the generator after each block of 64 KiB, as a TUI does.\
+The variant `keys to the engine` writes each letter with `session.write` from the probe client of the engine, with no page and no app core on its path; `input.core` then starts at that client.\
+If only the blocking generator holds the keys, the same program holds them in any terminal, such as Windows Terminal.
 
 ## Result
 
