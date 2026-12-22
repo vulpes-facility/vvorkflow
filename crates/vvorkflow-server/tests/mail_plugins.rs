@@ -277,11 +277,62 @@ async fn listening(endpoint: &Endpoint, server: &mut tokio::task::JoinHandle<Res
     }
 }
 
+/// The engine of a terminal. A terminal that restarts its engine runs it on
+/// its own runtime, so that the end of the runtime closes each connection,
+/// as the end of the engine process does.
+struct Server {
+    task: tokio::task::JoinHandle<Result<(), String>>,
+    runtime: Option<tokio::runtime::Runtime>,
+}
+
+impl Server {
+    fn start(
+        endpoint: &Endpoint,
+        engine: &Arc<Engine>,
+        remote: Option<Remote>,
+        direct: Option<DirectListener>,
+        restartable: bool,
+    ) -> Self {
+        let (listen, shared) = (endpoint.clone(), engine.clone());
+        let serve = async move {
+            serve_with_direct(&listen, shared, Limits::default(), remote, direct).await
+        };
+        if !restartable {
+            return Self {
+                task: tokio::spawn(serve),
+                runtime: None,
+            };
+        }
+        let runtime = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(2)
+            .enable_all()
+            .build()
+            .unwrap();
+        Self {
+            task: runtime.spawn(serve),
+            runtime: Some(runtime),
+        }
+    }
+
+    fn stop(&mut self) {
+        self.task.abort();
+        if let Some(runtime) = self.runtime.take() {
+            runtime.shutdown_background();
+        }
+    }
+}
+
+impl Drop for Server {
+    fn drop(&mut self) {
+        self.stop();
+    }
+}
+
 struct Terminal {
     _base: tempfile::TempDir,
     endpoint: Endpoint,
     engine: Arc<Engine>,
-    server: tokio::task::JoinHandle<Result<(), String>>,
+    server: Server,
     shell: Arc<vvorkflow_engine::session::Session>,
     session: String,
     key: String,
@@ -290,16 +341,26 @@ struct Terminal {
 impl Drop for Terminal {
     fn drop(&mut self) {
         self.shell.kill();
-        self.server.abort();
+        self.server.stop();
     }
 }
 
 impl Terminal {
     async fn new(workspace: &str, remote: Option<Remote>) -> Self {
-        Self::open(workspace, remote, None).await
+        Self::open(workspace, remote, None, false).await
     }
 
-    async fn open(workspace: &str, remote: Option<Remote>, direct: Option<DirectListener>) -> Self {
+    /// A terminal whose engine can restart ([`Terminal::restart`]).
+    async fn restartable(workspace: &str) -> Self {
+        Self::open(workspace, None, None, true).await
+    }
+
+    async fn open(
+        workspace: &str,
+        remote: Option<Remote>,
+        direct: Option<DirectListener>,
+        restartable: bool,
+    ) -> Self {
         #[cfg(windows)]
         let base = tempfile::tempdir().unwrap();
         #[cfg(unix)]
@@ -312,12 +373,8 @@ impl Terminal {
         let root = base.path().canonicalize().unwrap();
         let endpoint = Endpoint::in_folder(root.join("vvorkflow"));
         let engine = Arc::new(Engine::new(&root).unwrap());
-        let listen = endpoint.clone();
-        let shared = engine.clone();
-        let mut server = tokio::spawn(async move {
-            serve_with_direct(&listen, shared, Limits::default(), remote, direct).await
-        });
-        listening(&endpoint, &mut server).await;
+        let mut server = Server::start(&endpoint, &engine, remote, direct, restartable);
+        listening(&endpoint, &mut server.task).await;
         #[cfg(windows)]
         let session = {
             // ConPTY can consume the first input while it negotiates the
@@ -443,18 +500,18 @@ impl Terminal {
         execute(self.agents(), &["hook", "claude"], Some(input))
     }
 
-    /// Stops the engine of this terminal, which then answers no client, for
+    /// Stops the engine of this terminal with each of its connections, for
     /// `outage`, and starts it again on the same endpoint with the same
     /// sessions and an empty mailbox, as a short outage of the engine.
     async fn restart(&mut self, outage: Duration) {
-        self.server.abort();
-        let _ = (&mut self.server).await;
+        assert!(
+            self.server.runtime.is_some(),
+            "Only a restartable terminal restarts its engine"
+        );
+        self.server.stop();
         tokio::time::sleep(outage).await;
-        let (listen, shared) = (self.endpoint.clone(), self.engine.clone());
-        self.server = tokio::spawn(async move {
-            serve_with_direct(&listen, shared, Limits::default(), None, None).await
-        });
-        listening(&self.endpoint, &mut self.server).await;
+        self.server = Server::start(&self.endpoint, &self.engine, None, None, true);
+        listening(&self.endpoint, &mut self.server.task).await;
     }
 
     fn event(&self, native: &str) -> Command {
@@ -832,12 +889,14 @@ async fn direct_mail_only_peers_retry_without_duplicate_delivery() {
         "code",
         None,
         Some(DirectListener::new(a, source, local).unwrap()),
+        false,
     )
     .await;
     let right = Terminal::open(
         "checks",
         None,
         Some(DirectListener::new(b, target, remote).unwrap()),
+        false,
     )
     .await;
     exchange(&left, &right, address, credential).await;
@@ -1944,8 +2003,8 @@ async fn antigravity_qualifies_only_its_own_vv_commands() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn the_fixture_fails_a_session_start_that_registers_no_agent() {
     let mut terminal = Terminal::new("no-engine", None).await;
-    terminal.server.abort();
-    let _ = (&mut terminal.server).await;
+    terminal.server.task.abort();
+    let _ = (&mut terminal.server.task).await;
     let native = Uuid::new_v4().to_string();
     let failed = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         terminal.hook(&native, "SessionStart");
@@ -2266,7 +2325,9 @@ async fn the_mail_monitor_waits_for_a_late_and_repeated_registration() {
     let mut monitor = Monitor::of(&terminal, &native);
     // The engine once gave up on a monitor after 30 seconds without a run.
     tokio::time::sleep(Duration::from_secs(32)).await;
-    monitor.runs(0, "a start long before the registration").await;
+    monitor
+        .runs(0, "a start long before the registration")
+        .await;
     terminal.hook(&native, "SessionStart");
     terminal.hook_input(json!({
         "hook_event_name":"SessionStart","session_id":native,"source":"compact"
@@ -2282,7 +2343,7 @@ async fn the_mail_monitor_waits_for_a_late_and_repeated_registration() {
 // the next registration of its conversation.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn the_mail_monitor_outlives_a_short_outage_of_the_engine() {
-    let mut terminal = Terminal::new("outage", None).await;
+    let mut terminal = Terminal::restartable("outage").await;
     let (native, sender) = (Uuid::new_v4().to_string(), Uuid::new_v4().to_string());
     terminal.hook(&native, "SessionStart");
     let mut monitor = Monitor::of(&terminal, &native);
