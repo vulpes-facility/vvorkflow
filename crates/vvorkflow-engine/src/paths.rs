@@ -87,10 +87,13 @@ impl RealPath {
     /// or stored.
     pub fn for_external(&self) -> &Path {
         #[cfg(windows)]
-        let path = dunce::simplified(self.as_path());
+        {
+            dunce::simplified(self.as_path())
+        }
         #[cfg(not(windows))]
-        let path = self.as_path();
-        path
+        {
+            self.as_path()
+        }
     }
 
     /// Whether this path is `base` or an entry in it.
@@ -132,7 +135,6 @@ impl Serialize for RealPath {
 #[cfg(test)]
 mod tests {
     use super::RealPath;
-    use std::collections::HashSet;
     use std::path::Path;
 
     #[test]
@@ -193,7 +195,8 @@ mod tests {
             folders.iter().all(|folder| folder == &folders[0]),
             "{folders:?}"
         );
-        assert_eq!(folders.iter().collect::<HashSet<_>>().len(), 1);
+        let distinct: std::collections::HashSet<_> = folders.iter().collect();
+        assert_eq!(distinct.len(), 1);
         for name in spellings {
             let file = RealPath::resolve(base.path().join(name).join("NOTES.md")).unwrap();
             assert!(file.starts_with(&folders[0]), "{file:?}");

@@ -95,7 +95,9 @@ pub fn common_dir(git_dir: &Path, worktree: &Path) -> Result<PathBuf, EngineErro
 }
 
 /// The worktrees of the repository of `top`, the main worktree first, each
-/// with its branch. A bare repository has no files, so it is left out.
+/// with its branch, as real paths. A bare repository has no files, so it is
+/// left out, and so is a worktree that is gone or whose path is not UTF-8:
+/// no request of the protocol can name a path in it.
 pub fn worktrees(top: &Path) -> Result<Vec<(RealPath, Option<String>)>, EngineError> {
     let output = git(top, &["worktree", "list", "--porcelain", "-z"])?;
     let mut list = Vec::new();
