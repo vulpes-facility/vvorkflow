@@ -8,7 +8,7 @@
 2. Start each change from the current `develop` on `feature/<topic>`.
    Use lower-case kebab-case for the topic, for example `feature/codex-workspace-mail`.
    Keep independent work on separate branches and open pull requests to `develop`.
-   Before starting a release, verify the combined changes on `develop` on all supported systems.
+   The full CI run of the release pull request into `main`, together with the check of the app on macOS, verifies the combined changes on all supported systems.
 3. Cut `release/<version>` from the tested commit on `develop`.
    Use the expected semantic version without the `v` prefix.
    Accept only release fixes there.
@@ -29,11 +29,15 @@ A title or description edit MUST NOT cancel the tests of a code change.
 Changing the target branch selects the checks again.
 
 - A change to the project documentation alone needs only the plan job.
-- A change to the engine, server, native shell or app tests alone runs the code checks and native app tests on pull requests.
-  The integrated version on `develop` also runs the browser tests.
+- Pull requests into `develop` and pushes to `develop` MUST NOT run the full suite.
+  They run the code checks, the crates on macOS and Windows, and the app tests on Linux, Windows and macOS.
+  The browser tests run only the Playwright tests that the change touches: `--only-changed` from the base of the change, with the dependency graph of Playwright, in Chromium and WebKit, and `--pass-with-no-tests`.
+  A pull request that changes only the engine, server, native shell or app tests skips the browser tests.
+  A screen test that reaches a changed file only through a Storybook page is not in that graph, so the full run of the release finds its failures.
+- Pull requests into `main`, from `release/<version>` or `hotfix/<version>`, MUST run the full suite and MUST NOT reuse another run.
 - A release-please change to only the version in the Tauri configuration, the release manifest and the changelog MUST have one matching version newer than the previous version.
   Other configuration changes require the full suite.
-- Other changes run the full suite.
+- Other changes, in a push to `main`, run the full suite.
   CI MAY reuse a full run from this repository from the last 24 hours if its tested Git tree matches the merge result.
   The tree includes the workflow, tests and dependency locks.
   A partial or skipped run cannot supply this evidence.
