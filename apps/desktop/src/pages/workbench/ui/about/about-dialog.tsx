@@ -1,4 +1,4 @@
-import { useRef } from 'react'
+import { useEffect, useRef } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { Check, Copy } from 'lucide-react'
 import {
@@ -42,7 +42,9 @@ export function AboutDialog({
   const app = useQuery({ ...aboutQuery(read), enabled: open })
   const { copied, failed, copy, reset } = useClipboardCopy()
   const ok = useRef<HTMLButtonElement>(null)
-  if (!open && (copied || failed)) reset()
+  useEffect(() => {
+    if (!open) reset()
+  }, [open, reset])
   return (
     <Dialog
       open={open}

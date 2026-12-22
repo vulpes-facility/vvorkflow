@@ -1,5 +1,5 @@
 import AxeBuilder from '@axe-core/playwright'
-import { expect, test } from '@playwright/test'
+import { expect, test, type Page } from '@playwright/test'
 
 declare global {
   interface Window {
@@ -238,6 +238,16 @@ test('Help ends with About vvorkflow, whose dialog takes the focus, copies its f
   await expect(welcome).toBeFocused()
 })
 
+async function openAbout(page: Page) {
+  await page
+    .getByRole('main', { name: 'Editor' })
+    .getByRole('tab', { name: 'Welcome' })
+    .focus()
+  await page.keyboard.press('F1')
+  await page.getByRole('combobox').fill('About')
+  await page.keyboard.press('Enter')
+}
+
 test('a Copy of About that the clipboard refuses after a copy shows its error, and no longer the copy before it', async ({
   page,
 }) => {
@@ -256,13 +266,7 @@ test('a Copy of About that the clipboard refuses after a copy shows its error, a
   await page.goto(
     '/iframe.html?id=screens-workbench--about&viewMode=story&globals=a11y.manual:!true',
   )
-  await page
-    .getByRole('main', { name: 'Editor' })
-    .getByRole('tab', { name: 'Welcome' })
-    .focus()
-  await page.keyboard.press('F1')
-  await page.getByRole('combobox').fill('About')
-  await page.keyboard.press('Enter')
+  await openAbout(page)
   const dialog = page.getByRole('dialog', { name: 'About vvorkflow' })
   const copy = dialog.getByRole('button', { name: 'Copy', exact: true })
   const status = dialog.getByRole('status')
@@ -280,6 +284,73 @@ test('a Copy of About that the clipboard refuses after a copy shows its error, a
   })
   await copy.click()
   await expect(status).toHaveText('Copied to the clipboard')
+  await expect(dialog.getByRole('button', { name: 'Copy error' })).toHaveCount(
+    0,
+  )
+})
+
+test('About starts a clipboard write in the click and shows a synchronous refusal', async ({
+  page,
+}) => {
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, 'clipboard', {
+      value: {
+        writeText() {
+          document.documentElement.dataset.write = 'started'
+          throw new Error('Clipboard unavailable')
+        },
+      },
+    })
+  })
+  await page.goto(
+    '/iframe.html?id=screens-workbench--about&viewMode=story&globals=a11y.manual:!true',
+  )
+  await openAbout(page)
+  const dialog = page.getByRole('dialog', { name: 'About vvorkflow' })
+  const copy = dialog.getByRole('button', { name: 'Copy', exact: true })
+  const started = await copy.evaluate((button: HTMLButtonElement) => {
+    button.click()
+    return document.documentElement.dataset.write
+  })
+  expect(started).toBe('started')
+  await expect(dialog.getByRole('button', { name: 'Copy error' })).toBeVisible()
+  await expect(dialog.getByRole('status')).toHaveText('')
+})
+
+test('reopening About ignores a pending clipboard write from the previous dialog', async ({
+  page,
+}) => {
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, 'clipboard', {
+      value: {
+        writeText: () =>
+          new Promise<void>((resolve) => {
+            window.addEventListener('finish-copy', () => resolve(), {
+              once: true,
+            })
+            document.documentElement.dataset.write = 'pending'
+          }),
+      },
+    })
+  })
+  await page.goto(
+    '/iframe.html?id=screens-workbench--about&viewMode=story&globals=a11y.manual:!true',
+  )
+  await openAbout(page)
+  const dialog = page.getByRole('dialog', { name: 'About vvorkflow' })
+  await dialog.getByRole('button', { name: 'Copy', exact: true }).click()
+  await expect(page.locator('html')).toHaveAttribute('data-write', 'pending')
+  await dialog.getByRole('button', { name: 'OK' }).click()
+  await expect(dialog).toBeHidden()
+  await openAbout(page)
+  await expect(dialog).toBeVisible()
+  await page.evaluate(async () => {
+    window.dispatchEvent(new Event('finish-copy'))
+    await new Promise<void>((resolve) =>
+      requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+    )
+  })
+  await expect(dialog.getByRole('status')).toHaveText('')
   await expect(dialog.getByRole('button', { name: 'Copy error' })).toHaveCount(
     0,
   )

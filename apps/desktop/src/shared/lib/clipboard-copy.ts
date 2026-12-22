@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react'
+import { useCallback, useRef, useState } from 'react'
 import { errorText } from './error-text'
 
 /**
@@ -12,27 +12,28 @@ export function useClipboardCopy() {
   const [copied, setCopied] = useState(false)
   const [failed, setFailed] = useState<string>()
   const last = useRef(0)
-  const reset = () => {
+  const reset = useCallback(() => {
     last.current++
     setCopied(false)
     setFailed(undefined)
-  }
+  }, [])
   const copy = (text: string) => {
     const attempt = ++last.current
     setFailed(undefined)
-    // A web view with no clipboard throws at once: that is a refusal too.
-    Promise.resolve()
-      .then(() => navigator.clipboard.writeText(text))
-      .then(
-        () => {
-          if (attempt === last.current) setCopied(true)
-        },
-        (error: unknown) => {
-          if (attempt !== last.current) return
-          setCopied(false)
-          setFailed(errorText(error))
-        },
-      )
+    const refuse = (error: unknown) => {
+      if (attempt !== last.current) return
+      setCopied(false)
+      setFailed(errorText(error))
+    }
+    // Start the write while the click still grants clipboard access.
+    // A webview without a clipboard can throw before it gives a promise.
+    try {
+      void navigator.clipboard.writeText(text).then(() => {
+        if (attempt === last.current) setCopied(true)
+      }, refuse)
+    } catch (error) {
+      refuse(error)
+    }
   }
   return { copied, failed, copy, reset }
 }
