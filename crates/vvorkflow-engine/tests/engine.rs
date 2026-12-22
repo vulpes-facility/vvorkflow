@@ -953,10 +953,10 @@ fn add_worktree(main: &Path, path: &Path) {
     assert!(git(main, &[&arguments[..], &[path.as_os_str()]].concat()));
 }
 
-/// The engine keeps each path that git writes exact, and leaves out one that
-/// is not UTF-8 only in its answers. So a registered worktree whose path is
-/// not UTF-8 never stands for an ordinary folder whose name has a
-/// replacement character in its place.
+/// The engine never reads a path that git writes with a replacement
+/// character, and leaves out a worktree whose path is not UTF-8. So a
+/// registered worktree whose path is not UTF-8 never stands for an ordinary
+/// folder whose name has a replacement character in its place.
 #[cfg(target_os = "linux")]
 #[test]
 fn a_worktree_that_is_not_utf8_never_stands_for_another_folder() {
