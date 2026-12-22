@@ -33,6 +33,7 @@ export type {
 } from './model/settings'
 export type { SearchMatch, SearchOptions, SearchResult } from './model/search'
 export type { UsageSource } from './model/agent-usage'
+export type { AppAbout } from './model/about'
 export type {
   AgentCatalog,
   AgentLaunchPolicy,

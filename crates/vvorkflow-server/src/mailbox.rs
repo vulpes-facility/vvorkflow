@@ -4,6 +4,7 @@
 mod activity;
 mod cli;
 mod codex;
+pub(crate) mod discovery;
 mod history;
 mod ide;
 mod identity;
@@ -276,6 +277,11 @@ impl Mail {
             device,
             ..Self::default()
         }
+    }
+
+    pub(crate) fn with_profile(mut self, profile: Option<Arc<crate::access::Profile>>) -> Self {
+        self.credentials.profile = profile;
+        self
     }
 
     /// Keep the mail history in the private mail profile of this endpoint.

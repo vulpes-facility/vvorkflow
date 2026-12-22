@@ -71,19 +71,26 @@ export interface ExplorerSource {
   id: string
   listDirectory: (worktree: string, path: string) => Promise<DirectoryItem[]>
   replaceMatches?: import('./search').ReplaceMatches
+  /**
+   * The best files of the worktrees for the text of Quick Open, the best
+   * first, each with its worktree.
+   */
   searchFiles?: (
-    worktree: string,
-  ) => Promise<{ paths: string[]; truncated: boolean }>
+    worktrees: string[],
+    query: string,
+  ) => Promise<{ files: { worktree: string; path: string }[] }>
   readStatus: (worktree: string) => Promise<ChangedItem[]>
   /**
-   * Finds a text in the files of a worktree that git does not ignore. Rejects
-   * a query that is not a valid expression, with the reason.
+   * Finds a text in the files of a worktree that git does not ignore, and
+   * gives each page of its matches as it comes. A caller that leaves before
+   * the last page stops the search. Rejects a query that is not a valid
+   * expression, with the reason.
    */
   searchText?: (
     worktree: string,
     query: string,
     options: SearchOptions,
-  ) => Promise<SearchResult>
+  ) => AsyncIterable<SearchResult>
   /**
    * The changes of the entries, which the menu of the Explorer shows when
    * they are there. Each one rejects with an error whose message tells why,

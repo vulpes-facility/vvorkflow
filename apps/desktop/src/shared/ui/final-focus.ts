@@ -8,6 +8,8 @@ type FinalFocusFunction<Args extends unknown[]> = (
 const popups = '[data-focus-owner]'
 
 let lastOwner: string | undefined
+/** The last element with the focus outside each popup and the menu bar. */
+let lastOutside: HTMLElement | undefined
 
 if (typeof document !== 'undefined') {
   const record = (event: Event) => {
@@ -16,6 +18,27 @@ if (typeof document !== 'undefined') {
   }
   document.addEventListener('pointerdown', record, true)
   document.addEventListener('keydown', record, true)
+  document.addEventListener(
+    'focusin',
+    (event) => {
+      const target = event.target
+      if (
+        target instanceof HTMLElement &&
+        !target.closest(`${popups}, [role="menubar"]`)
+      )
+        lastOutside = target
+    },
+    true,
+  )
+}
+
+/**
+ * The element that had the focus before the menu bar, a menu or a dialog
+ * took it, while it is in the page: where a dialog that a menu item or the
+ * command palette opens gives the focus back.
+ */
+export function focusBeforePopups() {
+  return lastOutside?.isConnected ? lastOutside : undefined
 }
 
 /**

@@ -186,7 +186,8 @@ To restore the previous state, select **Remove status line** and confirm.\
 The app removes only the unchanged entry it added.
 
 If you already have a status line, the app leaves it in place.\
-To report usage, put the command with `--passthrough` from **Plugins** before your existing command in the input pipeline.\
+To report usage, select **Copy prompt** in **Plugins**, paste the prompt into Claude Code, and send it.\
+The prompt asks [`/statusline`](https://code.claude.com/docs/en/statusline) to keep your status line and to pipe its input through the command with `--passthrough` first.\
 Start Claude Code in a workspace terminal and check **Last report** in **Plugins**.\
 On supported plans, Claude Code includes limits only after its first API response.\
 A report with only tokens or cost cannot replace a report with limits.\

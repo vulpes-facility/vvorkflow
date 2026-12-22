@@ -43,6 +43,7 @@ const fixed = {
   find: { name: 'Find', key: 'mod+f' },
   'open-external-terminal': { name: 'Open in external terminal' },
   'check-for-updates': { name: 'Check for updates' },
+  about: { name: 'About vvorkflow' },
   exit: { name: 'Exit' },
   // A command of the editor only, which the palette does not list.
   'expand-unchanged': { key: 'mod+alt+u' },

@@ -283,6 +283,7 @@ fn addresses() -> Vec<String> {
 pub(crate) struct Manager {
     pub(crate) profile: Option<Arc<Profile>>,
     primary: Option<std::fs::File>,
+    pub(crate) cold: bool,
     transferring: bool,
     retired: Option<(RecommendedWatcher, RecommendedWatcher)>,
     file: Option<PathBuf>,
@@ -311,6 +312,7 @@ impl Manager {
                 .zip(file.as_deref())
                 .map(|(ep, path)| Arc::new(Profile::new(ep, root, path))),
             primary: None,
+            cold: true,
             transferring: false,
             retired: None,
             file,
@@ -419,7 +421,7 @@ impl Manager {
     ) -> Result<Reply, String> {
         let managed = self.file.is_some();
         match change {
-            Change::Handover(claim) => return self.release(claim, direct),
+            Change::Handover(claim) => return self.release(claim, direct).await,
             Change::Finish(success) => return self.finish(success, direct).await,
             Change::Settle { pairing, saved } => {
                 return self.settle(pairing, saved, direct.as_ref());

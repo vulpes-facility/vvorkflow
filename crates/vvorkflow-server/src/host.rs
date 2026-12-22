@@ -107,9 +107,6 @@ pub async fn serve_configured(
     // The lock stays held until this function returns, after the listener
     // removes the socket.
     let _lock = endpoint.lock()?;
-    if let Err(error) = mailbox::clear_stale_credentials(endpoint) {
-        eprintln!("Could not remove stale workspace mail credentials: {error}");
-    }
     let listener = endpoint.bind().map_err(|error| {
         format!(
             "The engine cannot listen in {}: {error}.",
@@ -146,6 +143,18 @@ pub async fn serve_configured(
         &mut direct,
     )
     .await?;
+    if !manager.secondary() {
+        let key = manager.profile.as_ref().map(|p| p.key.as_str());
+        if manager.cold
+            && let Err(error) = mailbox::clear_stale_credentials(endpoint, key)
+        {
+            eprintln!("Could not remove stale workspace mail credentials: {error}");
+        }
+        match mailbox::discovery::publish(endpoint, key) {
+            Ok(profile) => engine.sessions().set_mail_profile(profile),
+            Err(error) => eprintln!("Could not publish the mail profile: {error}"),
+        }
+    }
     // Only the engine of the user's endpoint that takes new connections names
     // the CLI for hooks. An isolated endpoint, an earlier release or a failed
     // handover leaves the file of the user as it is.
@@ -201,7 +210,9 @@ pub async fn serve_configured(
         ide,
         settings: settings.clone(),
         mail: Arc::new(
-            mailbox::Mail::new(direct.as_ref().map(|d| d.device.clone())).with_history(endpoint),
+            mailbox::Mail::new(direct.as_ref().map(|d| d.device.clone()))
+                .with_profile(manager.profile.clone())
+                .with_history(endpoint),
         ),
         engine,
         workers: Arc::new(Semaphore::new(limits.workers)),

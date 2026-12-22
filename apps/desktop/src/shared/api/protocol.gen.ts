@@ -748,6 +748,33 @@ export const protocol = z.object({
   file_list: z
     .object({ paths: z.array(z.string()), truncated: z.boolean() })
     .describe('The paths relative to one open worktree.'),
+  file_matches: z
+    .object({
+      files: z.array(
+        z
+          .object({
+            path: z
+              .string()
+              .describe(
+                'The file, relative to the worktree, with `/` between the names.',
+              ),
+            score: z
+              .number()
+              .int()
+              .gte(0)
+              .describe(
+                'The rank of the match, the lowest first: 0 for the name, 1 for the\nstart of the name, 2 for a part of the name, 3 for a part of the\npath, and 4 and more for the letters of the text in order in the\npath. Between equal ranks, the shorter path comes first, then the\nworktree that the request named first, then the earlier path.',
+              ),
+            worktree: z
+              .string()
+              .describe('The worktree of the file, as the request named it.'),
+          })
+          .describe('A file of [`FileMatches`].'),
+      ),
+    })
+    .describe(
+      'The best files of the worktrees for the text of Quick Open, at most 100,\nthe best first. Since protocol 15.',
+    ),
   file_range: z
     .object({
       data: z
@@ -2515,22 +2542,56 @@ export const protocol = z.object({
               ),
           })
           .describe(
-            'Finds a text in the files of a worktree. Answers a [`SearchResult`].',
+            'Finds a text in the files of a worktree. Answers the first page of\nits [`SearchResult`], and stops the last search of the connection.',
+          ),
+        z
+          .object({
+            method: z.literal('search.more'),
+            params: z
+              .object({ search: z.number().int().gte(0) })
+              .describe(
+                'Names the search of the connection. Since protocol 15.',
+              ),
+          })
+          .describe(
+            'Answers the next page of the search of the connection, a\n[`SearchResult`]. Since protocol 15.',
+          ),
+        z
+          .object({
+            method: z.literal('search.cancel'),
+            params: z
+              .object({ search: z.number().int().gte(0) })
+              .describe(
+                'Names the search of the connection. Since protocol 15.',
+              ),
+          })
+          .describe(
+            'Stops the search of the connection. Answers [`Done`]. Since protocol\n15.',
           ),
         z
           .object({
             method: z.literal('search.files'),
             params: z
               .object({
-                worktree: z
+                query: z
                   .string()
                   .describe(
-                    'The absolute path of the worktree, as `folder.open` answered it.',
+                    'At most 1,000 characters. An empty text lists the shortest paths.\nSince protocol 15.',
+                  )
+                  .default(''),
+                worktrees: z
+                  .array(z.string())
+                  .describe(
+                    'The absolute path of each worktree, as `folder.open` answered it.\nSince protocol 15.',
                   ),
               })
-              .describe('Names an open worktree.'),
+              .describe(
+                'The text of Quick Open in the open worktrees of a workspace.',
+              ),
           })
-          .describe('Lists the files for Quick Open.'),
+          .describe(
+            'Answers the best files of the worktrees for the text of Quick Open, a\n[`FileMatches`], and stops the list before it on the connection.',
+          ),
         z.object({
           method: z.literal('search.replace'),
           params: z
@@ -2917,8 +2978,31 @@ export const protocol = z.object({
         ),
     })
     .describe('Keeps the state of the tabs of a workspace.'),
+  search_files: z
+    .object({
+      query: z
+        .string()
+        .describe(
+          'At most 1,000 characters. An empty text lists the shortest paths.\nSince protocol 15.',
+        )
+        .default(''),
+      worktrees: z
+        .array(z.string())
+        .describe(
+          'The absolute path of each worktree, as `folder.open` answered it.\nSince protocol 15.',
+        ),
+    })
+    .describe('The text of Quick Open in the open worktrees of a workspace.'),
+  search_ref: z
+    .object({ search: z.number().int().gte(0) })
+    .describe('Names the search of the connection. Since protocol 15.'),
   search_result: z
     .object({
+      done: z
+        .boolean()
+        .describe(
+          'Whether the search ended: no page follows. Since protocol 15.',
+        ),
       matches: z.array(
         z
           .object({
@@ -2950,14 +3034,21 @@ export const protocol = z.object({
             'One match of a search. Each column, start, and length counts UTF-16 code\nunits.',
           ),
       ),
+      search: z
+        .number()
+        .int()
+        .gte(0)
+        .describe(
+          'The search, for `search.more` and `search.cancel`. Since protocol 15.',
+        ),
       truncated: z
         .boolean()
         .describe(
-          'Whether the engine stopped at its limit of matches or of files.',
+          'Whether the search stopped before the end: at its limit of matches,\nor because it was stopped.',
         ),
     })
     .describe(
-      'The matches of a search, in the order of the paths and the lines.',
+      'A page of the matches of a search, in the order of the paths and the\nlines. The matches of a file are on one page.',
     ),
   search_text: z
     .object({

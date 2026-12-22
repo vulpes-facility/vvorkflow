@@ -55,6 +55,13 @@ export interface WorkbenchPageProps {
   engineError?: string
   /** The release reported by the active engine during hello. */
   engineVersion?: string
+  /** The protocol of the active engine, once it answered hello. */
+  engineProtocol?: number
+  /**
+   * Reads the facts of the app, the system and the web view. With it,
+   * About vvorkflow shows them.
+   */
+  about?: () => Promise<import('../model/about').AppAbout>
   status?: { start?: StatusItem[]; end?: StatusItem[] }
   /** The open repositories of the Explorer. Without them, the view shows its empty state. */
   repositories?: ExplorerRepository[]

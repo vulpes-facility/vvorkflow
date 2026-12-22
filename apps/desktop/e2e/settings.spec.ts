@@ -777,10 +777,41 @@ test('plugin notices work with hover and focus and status line changes need cons
 
 test('an existing Claude status line stays in place and reports show up live', async ({
   page,
+  browserName,
 }) => {
+  // The clipboard of WebKit is not readable in Playwright: stub the write.
+  if (browserName === 'chromium')
+    await page.context().grantPermissions(['clipboard-read', 'clipboard-write'])
+  else
+    await page.addInitScript(() => {
+      const copied: string[] = []
+      ;(window as never as { copied: string[] }).copied = copied
+      Object.defineProperty(navigator, 'clipboard', {
+        value: { writeText: async (text: string) => void copied.push(text) },
+      })
+    })
   await page.goto(story('agents-custom-line'))
   await settingsPlugins(page)
-  await expect(page.getByText(/usage claude --passthrough/)).toBeVisible()
+  const prompt =
+    "/statusline Keep my status line as it is, but pipe its stdin through this command first: '/Applications/vvorkflow.app/Contents/MacOS/vvorkflow-server' usage claude --passthrough"
+  await expect(
+    page.getByText(
+      'Paste this into Claude Code to keep your status line and report usage to vvorkflow.',
+    ),
+  ).toBeVisible()
+  await expect(page.getByText(prompt, { exact: true })).toBeVisible()
+  await expect(page.getByText(/Existing status line/)).toHaveCount(0)
+  await page.getByRole('button', { name: 'Copy prompt' }).click()
+  await expect(
+    page.getByRole('status').filter({ hasText: 'Copied' }),
+  ).toHaveText('Copied')
+  const copied =
+    browserName === 'chromium'
+      ? await page.evaluate(() => navigator.clipboard.readText())
+      : await page.evaluate(() =>
+          (window as never as { copied: string[] }).copied.at(-1),
+        )
+  expect(copied).toBe(prompt)
   await expect(
     page.getByRole('button', { name: /^(Enable|Remove) status line/ }),
   ).toHaveCount(0)
