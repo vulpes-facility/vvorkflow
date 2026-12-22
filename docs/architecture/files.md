@@ -121,7 +121,9 @@ M5 adds three error codes: `conflict`, the state is not the state that the clien
    The app stops the watches for checkouts that leave the active workspace.\
    The end of the connection ends its watches.\
    The web UI watches a worktree before it reads it, so that no change is lost between the read and the watch.\
-   After `connection.closed`, it watches each worktree again when the engine answers, and then reads each path of it again, because the changes in between are lost ([Protocol](protocol.md#protocol), rule 14).
+   After `connection.closed`, a new engine can have no open folders.\
+   When the engine answers, the desktop MUST wait for `folder.open` for the projects of the current workspace before it restores the watches.\
+   The web UI then reads each path again because the changes in between are lost ([Protocol](protocol.md#protocol), rule 14).
 2. The engine watches a worktree while a connection watches it, with one watch of the system for all its connections.\
    It does not watch the folders that git ignores.\
    On Linux, the engine removes the watches of a folder and its children when the folder moves, disappears or becomes ignored.\
