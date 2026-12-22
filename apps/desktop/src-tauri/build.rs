@@ -7,6 +7,7 @@ fn stage_conpty() -> std::io::Result<()> {
 
     let folder = std::path::Path::new("binaries/conpty");
     fs::create_dir_all(folder)?;
+    let mut written = false;
     for (name, bytes) in [
         ("conpty.dll", CONPTY_DLL),
         ("OpenConsole.exe", OPENCONSOLE_EXE),
@@ -16,9 +17,69 @@ fn stage_conpty() -> std::io::Result<()> {
         // tauri-build watches its resources. Leave unchanged inputs alone.
         if fs::read(&path).as_deref().ok() != Some(bytes) {
             fs::write(path, bytes)?;
+            written = true;
         }
     }
+    // A new version of the crate brings new binaries. The app takes them only
+    // with a valid Authenticode signature of Microsoft.
+    let binaries = [folder.join("conpty.dll"), folder.join("OpenConsole.exe")];
+    if written && let Err(error) = check_microsoft_signatures(&binaries) {
+        for path in &binaries {
+            let _ = fs::remove_file(path);
+        }
+        return Err(error);
+    }
     Ok(())
+}
+
+/// Checks the Authenticode signature of each file with Windows PowerShell:
+/// the status is `Valid`, and the signer is Microsoft Corporation.
+#[cfg(windows)]
+fn check_microsoft_signatures(paths: &[std::path::PathBuf]) -> std::io::Result<()> {
+    use std::io::{Error, ErrorKind};
+
+    let list = paths
+        .iter()
+        .map(|path| format!("'{}'", path.display()))
+        .collect::<Vec<_>>()
+        .join(",");
+    let script = format!(
+        "$ErrorActionPreference = 'Stop'; \
+         Get-AuthenticodeSignature -LiteralPath {list} | \
+         ForEach-Object {{ '{{0}}|{{1}}' -f $_.Status, $_.SignerCertificate.Subject }}"
+    );
+    // A PowerShell 7 parent gives its module path, which Windows PowerShell
+    // cannot load: let it use its own.
+    let output = std::process::Command::new("powershell.exe")
+        .env_remove("PSModulePath")
+        .args([
+            "-NoLogo",
+            "-NoProfile",
+            "-NonInteractive",
+            "-Command",
+            &script,
+        ])
+        .output()?;
+    let text = String::from_utf8_lossy(&output.stdout);
+    let lines: Vec<&str> = text.lines().filter(|line| !line.is_empty()).collect();
+    let signed = |line: &&str| {
+        line.split_once('|').is_some_and(|(status, subject)| {
+            status == "Valid"
+                && subject
+                    .split(", ")
+                    .any(|part| part == "O=Microsoft Corporation")
+        })
+    };
+    if output.status.success() && lines.len() == paths.len() && lines.iter().all(signed) {
+        return Ok(());
+    }
+    Err(Error::new(
+        ErrorKind::InvalidData,
+        format!(
+            "the ConPTY binaries need a valid Authenticode signature of Microsoft: {paths:?} gave {text:?} {:?}",
+            String::from_utf8_lossy(&output.stderr)
+        ),
+    ))
 }
 
 fn main() {

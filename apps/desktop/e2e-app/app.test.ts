@@ -12,7 +12,6 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
-  readdirSync,
   readFileSync,
   realpathSync,
   rmSync,
@@ -24,6 +23,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { after, before, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
+import { engineIds, running, runEnvironment, stopRun } from './profile.ts'
 import { activeTitle, screen, typeInTerminal } from './terminal.ts'
 import { Key, listens, Session, until } from './webdriver.ts'
 
@@ -38,8 +38,6 @@ const driver = 'http://127.0.0.1:4444'
 // A temporary folder only when the tests run.
 const base = app ? mkdtempSync(join(tmpdir(), 'vv-app-')) : ''
 const root = join(base, 'projects')
-/** The folder of the endpoints of the engines that the tests start. */
-const runtime = join(base, 'run')
 let tauriDriver: ChildProcess | undefined
 
 /**
@@ -69,15 +67,13 @@ const pathKey =
   Object.keys(process.env).find((key) => key.toUpperCase() === 'PATH') ?? 'PATH'
 
 /**
- * The environment of the apps and their engines: the folders of the tests.
- * On Linux, the apps get it from the driver; on Windows, from the test.
+ * The environment of the apps and their engines of this run, with its own
+ * folders (`profile.ts`), and the fake agy first on PATH where the window
+ * test runs. On Linux, the apps get it from the driver; on Windows, from the
+ * test.
  */
 const environment = () => ({
-  ...process.env,
-  VVORKFLOW_ROOT: root,
-  XDG_RUNTIME_DIR: runtime,
-  XDG_CONFIG_HOME: join(base, 'config'),
-  XDG_DATA_HOME: join(base, 'data'),
+  ...runEnvironment(base),
   ...(shapes && { [pathKey]: `${shapes};${process.env[pathKey]}` }),
 })
 
@@ -89,33 +85,8 @@ function project(name: string): string {
   return folder
 }
 
-/**
- * Stops the engines that the tests started on Linux: the processes whose
- * environment has the folder of the tests. The engines keep their sessions
- * after the apps close, and no other engine stops. On Windows, the engines
- * write to their log files only, so they hold no output of the CI step.
- */
-function stopTestEngines() {
-  if (process.platform !== 'linux') return
-  const mark = `XDG_RUNTIME_DIR=${runtime}`
-  for (const pid of readdirSync('/proc').filter((name) => /^\d+$/.test(name))) {
-    try {
-      const environment = readFileSync(`/proc/${pid}/environ`, 'utf8').split(
-        '\0',
-      )
-      const command = readFileSync(`/proc/${pid}/cmdline`, 'utf8')
-      if (environment.includes(mark) && command.includes('vvorkflow-server'))
-        process.kill(Number(pid))
-    } catch {
-      // The process ended, or belongs to another user.
-    }
-  }
-}
-
 before(async () => {
   if (!app) return
-  mkdirSync(root, { recursive: true })
-  mkdirSync(runtime, { recursive: true, mode: 0o700 })
   if (shapes) {
     mkdirSync(shapes)
     writeFileSync(join(shapes, 'agy.cmd'), fakeAgy.replaceAll('\n', '\r\n'))
@@ -149,7 +120,7 @@ after(() => {
       // The group ended.
     }
   }
-  stopTestEngines()
+  stopRun([], base, app)
 })
 
 /** The titles of the tabs and the text of the Welcome tab, for an error. */
@@ -543,6 +514,50 @@ test(
       [],
       `a helper program showed a window; the consoles of the helpers: ${JSON.stringify(helperConsoles)}`,
     )
+  },
+)
+
+test(
+  'a later run of the tests on Windows has its own settings and engine',
+  { skip: !app || process.platform !== 'win32', timeout },
+  async () => {
+    // A run of this file starts the engine of its own folders. A later run on
+    // the same computer, such as a later step of CI or a run of a developer,
+    // must not meet the settings or the engine of this run.
+    let session = await Session.start(
+      driver,
+      app!,
+      [project('this-run')],
+      environment(),
+    )
+    try {
+      await opened(session, 'this-run')
+    } finally {
+      await session.close()
+    }
+    const later = mkdtempSync(join(tmpdir(), 'vv-app-'))
+    const folder = join(later, 'projects', 'later-run')
+    mkdirSync(folder, { recursive: true })
+    writeFileSync(join(folder, 'notes.md'), '# later run\n')
+    session = await Session.start(driver, app!, [folder], runEnvironment(later))
+    try {
+      await opened(session, 'later-run').catch(async (thrown: unknown) => {
+        throw new Error(`${String(thrown)}: ${await describe(session)}`)
+      })
+    } finally {
+      await session.close()
+    }
+    // The later run has its own engine, which wrote its process id in the
+    // folders of the later run. The end of a run stops that engine by its
+    // process id, and no other engine.
+    const programs = [join(dirname(app!), 'vvorkflow-server.exe')]
+    assert.equal(running(engineIds(later), programs).length, 1)
+    stopRun([], later, app!)
+    await until(
+      async () => running(engineIds(later), programs).length === 0,
+      'the engine of the later run stops',
+    )
+    assert.equal(running(engineIds(base), programs).length, 1)
   },
 )
 

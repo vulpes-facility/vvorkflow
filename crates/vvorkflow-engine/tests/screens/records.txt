@@ -15,5 +15,6 @@ resize 40 12 @2515:30x10 @2608:70x16 @2757:70x8 @2784:50x20
 resize-alternate 40 12 @188:25x8 @230:60x14
 agent 60 16
 repeat 40 10
+keyboard 60 12
 vim 80 24
 less 80 24

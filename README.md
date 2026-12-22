@@ -45,7 +45,7 @@ The built-in terminal can display Kitty graphics sent directly (`t=d`), SIXEL an
 The program that runs in the terminal selects the image format.\
 To see an image at its original size, open the file in the Explorer.
 
-The Windows desktop package includes [Microsoft ConPTY](https://www.nuget.org/packages/Microsoft.Windows.Console.ConPTY/1.25.260930003).\
+The Windows desktop package includes [Microsoft ConPTY](https://www.nuget.org/packages/Microsoft.Windows.Console.ConPTY/1.25.261109001).\
 If you move the Windows engine to another computer, keep `conpty.dll`, `OpenConsole.exe` and `LICENSE-conpty.txt` next to `vvorkflow-server.exe`.\
 The console host that comes with Windows can discard SIXEL data.\
 When a program offers iTerm2 inline PNG output, you can also use it in PowerShell and cmd.

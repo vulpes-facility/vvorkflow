@@ -62,8 +62,9 @@ fn allocations(f: impl FnOnce()) -> (usize, usize) {
     )
 }
 
-/// The two screens of the largest size, with each style on each cell, and
-/// the most text in each cell, fit in the screen bytes.
+/// The two screens of the largest size, with each style on each cell, the
+/// most text in each cell, and full Kitty keyboard stacks of the largest
+/// flags, fit in the screen bytes.
 #[test]
 fn the_largest_screens_fit_in_the_limit() {
     let (columns, rows) = (500u16, 200u16);
@@ -83,9 +84,12 @@ fn the_largest_screens_fit_in_the_limit() {
             screen.push_str(&text);
         }
     }
+    let pushes = "\x1b[>2147483647u".repeat(20);
     terminal.write(screen.as_bytes());
+    terminal.write(pushes.as_bytes());
     terminal.write(b"\x1b[?1049h");
     terminal.write(screen.as_bytes());
+    terminal.write(pushes.as_bytes());
     let bytes = terminal.screen();
     assert!(bytes.len() <= SCREEN_LIMIT, "{} bytes", bytes.len());
     // Both screens are there: each one has a cell of each style.
@@ -191,6 +195,30 @@ fn a_repeat_allocates_no_copy_of_its_characters() {
         terminal.write(b"\x1b[2147483647b");
     });
     assert!(freed < 64 * 1024, "{freed} bytes");
+}
+
+/// The screen bytes set the keyboard modes of the program again: the win32
+/// input mode (DECSET 9001), and the Kitty keyboard flags with the stack of
+/// each screen. So a terminal that takes them sends the same keys after an
+/// attach, after a new connection, and when it shows again after
+/// `session.hide`.
+#[test]
+fn the_screen_bytes_set_the_keyboard_modes_again() {
+    let mut terminal = Terminal::new(80, 24);
+    terminal.write(b"\x1b[?9001h\x1b[>1u\x1b[>5u\x1b[?1049h\x1b[>3u");
+    let screen = String::from_utf8_lossy(&terminal.screen()).into_owned();
+    assert!(screen.contains("\x1b[?9001h"), "{screen:?}");
+    // The stack of the normal screen before the alternate screen, and the
+    // stack of the alternate screen after it.
+    let normal = screen.find("\x1b[>1u\x1b[>5u").expect("the normal stack");
+    let alternate = screen.find("\x1b[?1047h").expect("the alternate screen");
+    assert!(normal < alternate, "{screen:?}");
+    assert!(screen[alternate..].contains("\x1b[>3u"), "{screen:?}");
+    // A pop after the restore gives the flags under the top, as without it.
+    let after = b"\x1b[<u\x1b[?1049l\x1b[<u";
+    let restored = restored(&terminal, after);
+    terminal.write(after);
+    assert_eq!(restored, terminal.screen());
 }
 
 /// The screen bytes of a terminal, and a terminal that gets them and then

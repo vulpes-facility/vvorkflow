@@ -45,6 +45,8 @@ This file gives only the rules that are different from that plugin, or that it d
     The sidecar is only in that file, because `tauri-build` copies each sidecar at each build of the app, also for the lint.\
     The script builds only for the host: it stops when Tauri builds for another target, and `tauri build --target` is not supported.\
     On Windows, the desktop build script stages the paired Microsoft ConPTY binaries and their license from the pinned `conpty-bin-vendored` crate.\
+    When it writes new binaries, `Get-AuthenticodeSignature` of Windows PowerShell MUST give each one the status `Valid` and the signer Microsoft Corporation.\
+    Otherwise the script removes the binaries and the build fails.\
     The resource map in `tauri.windows.conf.json` puts the three files next to the engine in development builds and in the installer.\
     The [Android build](../../README.md#android-preview) uses its own frontend entry and the client features of the Rust library.\
     It MUST omit the sidecar and the local engine.
@@ -63,6 +65,7 @@ This file gives only the rules that are different from that plugin, or that it d
     Stop it with `pkill -x vvorkflow-serve` (the name of a Linux process has at most 15 characters) to start the next check with a new engine.\
     On a machine with no display, run it under `Xvfb` and `dbus-run-session`, with `WEBKIT_DISABLE_DMABUF_RENDERER=1`.
 16. The engine reads the output of a terminal as xterm.js 6.0.0 reads it, with the options of the terminal view of the web UI.\
+    It keeps the keyboard modes as xterm.js 6.1 keeps them with the options `vtExtensions.win32InputMode` and `vtExtensions.kittyKeyboard`, so the screen test of the web UI turns on these options.\
     Change `crates/vvorkflow-engine/src/terminal/` together with each change of the version or of the options of xterm.js.\
     `crates/vvorkflow-engine/tests/screens/records.mjs` writes the synthetic records of the screen test, and `VVORKFLOW_UPDATE_SCREENS=1 cargo test -p vvorkflow-engine --test screens` writes their screen bytes.\
     A Rust test fails when the screen bytes are out of date, and a Vitest test fails when xterm.js shows them differently from the output.
@@ -73,6 +76,8 @@ This file gives only the rules that are different from that plugin, or that it d
     The tests send the W3C WebDriver commands with `fetch` of Node.js (`e2e-app/webdriver.ts`), and run with the test runner of Node.js, in place of WebdriverIO of the `vulpes-conventions` plugin: they need no package, and the few commands of WebDriver that they use are stable.\
     Run the files of `test:app` in sequence so that the first starts of WebView2 and Windows PowerShell do not compete for the runner.\
     On Windows, the test starts the app and the driver attaches to its WebView2, whose port of remote debugging comes from the `AdditionalBrowserArguments` policy in `HKLM`: WebView2 ignores the `WEBVIEW2_*` variables in an elevated process, as on the runners.\
+    Each run of the tests has its own folders in place of the folders of the user, so its apps have their own settings, WebView2 data, and engine (`e2e-app/profile.ts`): the XDG variables on Linux, and `USERPROFILE`, `APPDATA`, `LOCALAPPDATA`, and `TEMP` on Windows.\
+    The end of a run stops the engines of the run, and no other process: on Windows each process id that an engine wrote in the folders of the run, after a check that the process runs that engine, and on Linux each engine with the runtime folder of the run in its environment.\
     No driver drives WKWebView, so on macOS, in the `app-macos` job, the app core runs with the page of `e2e-app/macos-page/` in the place of the web UI, built with its own identifier (`--config e2e-app/macos-page/tauri.json`).\
     The page uses the app core and the engine as the web UI does, and tells the test each result over HTTP; the test reads the place of a page of the browser panel from screen captures (`e2e-app/macos.test.ts`).
 19. Before implementing reusable behavior, check the standard library, the framework and the packages already in the project.\
