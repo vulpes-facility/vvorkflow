@@ -121,7 +121,14 @@ function sources(platform: Platform): { label: string; items: ItemSource[] }[] {
     },
     { label: 'Edit', items: editItems },
     { label: 'View', items: viewItems },
-    { label: 'Help', items: [{ command: 'check-for-updates' }] },
+    {
+      label: 'Help',
+      items: [
+        { command: 'check-for-updates' },
+        'separator',
+        { command: 'about' },
+      ],
+    },
   ]
 }
 

@@ -187,3 +187,53 @@ test('New window uses Command on macOS', async ({ page }) => {
   await page.keyboard.press('Meta+Shift+n')
   await expect.poll(() => page.evaluate(() => window.newWindows)).toBe(1)
 })
+
+test('Help ends with About vvorkflow, whose dialog takes the focus, copies its facts and gives the focus back', async ({
+  page,
+  context,
+  browserName,
+}) => {
+  await page.goto(
+    '/iframe.html?id=screens-workbench--about&viewMode=story&globals=a11y.manual:!true',
+  )
+  const welcome = page
+    .getByRole('main', { name: 'Editor' })
+    .getByRole('tab', { name: 'Welcome' })
+  await welcome.focus()
+  await page.keyboard.press('F10')
+  const help = page
+    .getByRole('menubar', { name: 'Menu' })
+    .getByRole('menuitem', { name: 'Help' })
+  for (let n = 0; n < 3; n++) await page.keyboard.press('ArrowRight')
+  await expect(help).toBeFocused()
+  await page.keyboard.press('ArrowDown')
+  const menu = page.getByRole('menu')
+  await expect(menu.getByRole('menuitem')).toHaveText([
+    'Check for updates',
+    'About vvorkflow',
+  ])
+  await expect(menu.getByRole('separator')).toHaveCount(1)
+  await menu.getByRole('menuitem', { name: 'About vvorkflow' }).press('Enter')
+
+  const dialog = page.getByRole('dialog', { name: 'About vvorkflow' })
+  await expect(dialog.getByRole('button', { name: 'OK' })).toBeFocused()
+  await expect(dialog).toContainText('0.16.0, protocol 15')
+  await expect(dialog).toContainText('Windows 10.0.26100, x86_64')
+  await expect(dialog).toContainText('WebView2 143.0.3650.80')
+  await expect(dialog).toContainText('MIT License')
+  if (browserName === 'chromium') {
+    await context.grantPermissions(['clipboard-read', 'clipboard-write'])
+    await dialog.getByRole('button', { name: 'Copy' }).click()
+    await expect(dialog.getByRole('status')).toHaveText(
+      'Copied to the clipboard',
+    )
+    // The clipboard of Windows ends each line with CR LF.
+    const copied = await page.evaluate(() => navigator.clipboard.readText())
+    expect(copied.replaceAll('\r\n', '\n')).toContain(
+      'vvorkflow 0.16.0\nEngine: 0.16.0, protocol 15',
+    )
+  }
+  await page.keyboard.press('Escape')
+  await expect(dialog).toBeHidden()
+  await expect(welcome).toBeFocused()
+})

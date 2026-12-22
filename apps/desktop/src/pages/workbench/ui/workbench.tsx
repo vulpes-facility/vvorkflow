@@ -7,6 +7,7 @@ import {
   useSyncExternalStore,
 } from 'react'
 import {
+  aboutApp,
   agentHome,
   gitSource,
   listAgents,
@@ -69,8 +70,13 @@ export function Workbench({ platform, windowControls }: WorkbenchProps) {
   const projectErrors = workspaces.openError
     ? [workspaces.openError, ...errors]
     : errors
-  const { projects, engineError, engineVersion, createProject } =
-    useEngineProjects()
+  const {
+    projects,
+    engineError,
+    engineVersion,
+    engineProtocol,
+    createProject,
+  } = useEngineProjects()
   const { openPath, saveState, continues } = workspaces
   const workspace: WorkspaceView | undefined = useMemo(
     () =>
@@ -159,6 +165,8 @@ export function Workbench({ platform, windowControls }: WorkbenchProps) {
       projects={projects}
       engineError={engineError}
       engineVersion={engineVersion}
+      engineProtocol={engineProtocol}
+      about={isTauri() ? aboutApp : undefined}
       onOpenProject={(project) => openPath(project.id)}
       onCreateProject={
         createProject &&
