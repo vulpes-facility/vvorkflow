@@ -1,5 +1,5 @@
-import AxeBuilder from '@axe-core/playwright'
 import { expect, test, type Page } from '@playwright/test'
+import { audit } from './screen-checks.js'
 
 declare global {
   interface Window {
@@ -8,6 +8,8 @@ declare global {
       enabled: boolean
       profiles: { codex: { models: string[]; defaultModel?: string | null } }
     }[]
+    /** The held answers of the sample engine, while a test sets it. */
+    launchAnswers?: (() => void)[]
   }
 }
 
@@ -131,11 +133,78 @@ test('the owner turns launches on, refreshes the models, and sees the refusal of
   expect(await place()).toEqual(before)
   expect((await policies(page))?.length).toBe(kept)
   await expect(
-    (await new AxeBuilder({ page }).include('[data-tab-focus]').analyze())
-      .violations,
+    (await audit(page).include('[data-tab-focus]').analyze()).violations,
   ).toEqual([])
 
   // A change that the engine keeps clears the refusal.
   await claude.getByRole('button', { name: 'Remove model opus' }).click()
+  await expect(problem).toHaveCount(0)
+})
+
+/** Settings > Agents of a story, with the launch settings. */
+async function openLaunches(page: Page, story: string) {
+  await page.goto(
+    `/iframe.html?id=screens-workbench--${story}&viewMode=story&globals=a11y.manual:!true`,
+  )
+  await page.getByRole('button', { name: 'Settings', exact: true }).click()
+  await page
+    .getByRole('navigation', { name: 'Settings categories' })
+    .getByRole('button', { name: 'Agents' })
+    .click()
+  return page.getByRole('group', { name: 'Agent launches' })
+}
+
+test('the answer of an older change never takes the place of a newer change', async ({
+  page,
+}) => {
+  const launches = await openLaunches(page, 'settings-launches')
+  const on = launches.getByRole('switch', { name: 'Agent launches' })
+  await expect(on).toBeChecked()
+  // The engine keeps each change at once, and its answers come in the
+  // other order, as from a remote engine.
+  await page.evaluate(() => {
+    window.launchAnswers = []
+  })
+  await on.click()
+  await expect(on).not.toBeChecked()
+  await on.click()
+  await expect(on).toBeChecked()
+  await expect
+    .poll(() => page.evaluate(() => window.launchAnswers?.length))
+    .toBe(2)
+  const answer = (index: number) =>
+    page.evaluate(async (index) => {
+      window.launchAnswers![index]!()
+      // The answer and the render after it.
+      await new Promise((done) =>
+        requestAnimationFrame(() => requestAnimationFrame(done)),
+      )
+    }, index)
+  await answer(1)
+  await expect(on).toBeChecked()
+  await answer(0)
+  await expect(on).toBeChecked()
+  expect((await policies(page))?.at(-1)?.enabled).toBe(true)
+})
+
+test('the launch settings of another engine show none of the changes, refusals and failures of the engine before', async ({
+  page,
+}) => {
+  const launches = await openLaunches(page, 'settings-launches-engines')
+  // The engine refuses Claude Code with a model.
+  const claude = launches.getByRole('region', { name: 'Claude Code' })
+  await claude.getByRole('button', { name: 'Add model…' }).click()
+  await page.getByRole('option', { name: /^Opus \(opus\)/ }).click()
+  await claude.getByRole('switch', { name: 'Claude Code' }).click()
+  const problem = claude.getByRole('button', { name: 'Models error' })
+  await expect(problem).toBeVisible()
+  // The window moves to another engine while the settings show.
+  await page.evaluate(() =>
+    window.dispatchEvent(new CustomEvent('sample-engine', { detail: '1' })),
+  )
+  await expect(page.getByRole('contentinfo')).toContainText('Build box')
+  await expect(
+    launches.getByRole('switch', { name: 'Agent launches' }),
+  ).toBeVisible()
   await expect(problem).toHaveCount(0)
 })

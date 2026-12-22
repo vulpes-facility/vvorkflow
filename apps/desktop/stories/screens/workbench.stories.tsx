@@ -569,6 +569,14 @@ export const SettingsLaunches: Story = {
   ...Agents,
   args: { ...Agents.args, agentLaunches: sampleLaunches(launchesOn) },
 }
+/**
+ * Agent launches on an engine list, where a test moves the window to another
+ * engine while the launch settings show.
+ */
+export const SettingsLaunchesEngines: Story = {
+  ...SettingsLaunches,
+  args: { ...SettingsLaunches.args, engines: sampleEngines() },
+}
 export const SettingsLaunchesLight: Story = {
   ...SettingsLaunches,
   globals: { colorScheme: 'light' },

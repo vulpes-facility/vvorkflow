@@ -388,7 +388,13 @@ export function SettingsView({
                   'vv ide launch policy approve profiles models efforts default refresh shell at once',
                 section: true,
                 control: (
-                  <LaunchSettings source={launches} engine={harnesses.engine} />
+                  // The changes, refusals and failures of one engine never
+                  // show for another.
+                  <LaunchSettings
+                    key={harnesses.engine}
+                    source={launches}
+                    engine={harnesses.engine}
+                  />
                 ),
               }
             : undefined,

@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test'
-import AxeBuilder from '@axe-core/playwright'
+import { audit } from './screen-checks.js'
 
 // The Pager view: the live rooms and agents with those of the history, and
 // the records of the selected room or agent. A row selects, and its details
@@ -73,11 +73,8 @@ test('a launched agent names its launcher, and the ledger of the launcher keeps 
   await expect(popover).toContainText('cf4bac21-f537-4fe1-a85d-82427ad771ab')
   expect(await layout(page)).toEqual(before)
   await expect(
-    (
-      await new AxeBuilder({ page })
-        .include('[data-region="side-bar"]')
-        .analyze()
-    ).violations,
+    (await audit(page).include('[data-region="side-bar"]').analyze())
+      .violations,
   ).toEqual([])
   await page.keyboard.press('Escape')
   await expect(popover).toBeHidden()
@@ -123,11 +120,8 @@ test('an agent shows its ledger, older pages on request, and each delivery in a 
     page.getByText('Select a room or an agent to see its messages'),
   ).toBeVisible()
   await expect(
-    (
-      await new AxeBuilder({ page })
-        .include('[data-region="side-bar"]')
-        .analyze()
-    ).violations,
+    (await audit(page).include('[data-region="side-bar"]').analyze())
+      .violations,
   ).toEqual([])
 })
 

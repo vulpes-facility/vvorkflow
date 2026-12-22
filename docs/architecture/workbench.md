@@ -409,6 +409,8 @@ A peer engine and a remote client never reach them.
    The mark of an effort needs a read that is not stale and that listed efforts: those of the program, and for Codex those of its models, which the program gives also when the models are aliases.\
    Removing the model or the effort that is the default of its list also sets the default back to **CLI default**, in the same save.\
    Each change goes to the engine at once with `agent.setLaunchPolicy`, and the controls show the policy of its answer.\
+   A remote engine can answer an older change after a newer one, so only the answer of the last change MUST show.\
+   The changes, the refusals and the failures of one engine MUST NOT show for another engine after the window moves to it.\
    The engine is the only check: the app shows each problem of the answer as an error icon at its field, and keeps a refused entry in its field; a problem never moves the layout.\
    A change of the policy or of the catalog on another connection shows at once (`agent.launchPolicyChanged`, `agent.catalogChanged`).
 

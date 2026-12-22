@@ -1,6 +1,6 @@
-import AxeBuilder from '@axe-core/playwright'
 import { expect, test, type Page } from '@playwright/test'
 import { tabToControl } from './keyboard.js'
+import { audit } from './screen-checks.js'
 
 // The settings (docs/architecture.md, "Tools", "Settings").
 declare global {
@@ -120,10 +120,7 @@ test('the Settings button opens the Settings tab, and a change is kept at once',
       .getByRole('tabpanel', { name: 'Settings', exact: true })
       .getByRole('region', { name: 'Settings', exact: true }),
   ).toBeFocused()
-  const results = await new AxeBuilder({ page })
-    .include('.dv-content-container')
-    .withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa'])
-    .analyze()
+  const results = await audit(page).include('.dv-content-container').analyze()
   expect(results.violations.map(({ id }) => id)).toEqual([])
 
   await theme.getByRole('radio', { name: 'Light' }).check()
@@ -254,10 +251,7 @@ test('the terminal profile has a control for the app, the workspace, and each pr
   await expect(
     group.getByRole('button', { name: 'Project atlas-api' }),
   ).toHaveText('Not set')
-  const results = await new AxeBuilder({ page })
-    .include('.dv-content-container')
-    .withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa'])
-    .analyze()
+  const results = await audit(page).include('.dv-content-container').analyze()
   expect(results.violations.map(({ id }) => id)).toEqual([])
 
   await workspace.click()

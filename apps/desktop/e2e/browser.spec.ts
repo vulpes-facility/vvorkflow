@@ -1,5 +1,5 @@
-import AxeBuilder from '@axe-core/playwright'
 import { expect, test, type Page } from '@playwright/test'
+import { audit } from './screen-checks.js'
 
 // The browser panel (docs/architecture.md, "Tools", "Browser panel"). The
 // story shows no page: its browser records each call.
@@ -40,10 +40,7 @@ test('New browser tab opens a page at an address, and the address bar follows it
 }) => {
   const address = await newBrowserTab(page)
   await expect(page.getByRole('button', { name: 'Back' })).toBeDisabled()
-  const results = await new AxeBuilder({ page })
-    .include('.dv-content-container')
-    .withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa'])
-    .analyze()
+  const results = await audit(page).include('.dv-content-container').analyze()
   expect(results.violations.map(({ id }) => id)).toEqual([])
 
   await address.fill('example.com')

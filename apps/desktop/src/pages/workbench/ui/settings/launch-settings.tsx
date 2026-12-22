@@ -1,4 +1,4 @@
-import { useEffect, useId, useState } from 'react'
+import { useEffect, useId, useRef, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { CircleAlert, X } from 'lucide-react'
 import {
@@ -89,21 +89,28 @@ export function LaunchSettings({
   const [failure, setFailure] = useState<string>()
   const enabledId = useId()
   const maxId = useId()
+  // The count of the changes. A remote engine can answer an older change
+  // after a newer one, so only the answer of the last change shows.
+  const sent = useRef(0)
 
   /** Sends `next`, and answers whether the engine keeps it. */
   async function save(next: AgentLaunchPolicy) {
+    const change = ++sent.current
     setPending(next)
     setFailure(undefined)
     return source.save(next).then(
       (answer) => {
+        if (change !== sent.current) return answer.problems.length === 0
         client.setQueryData(policyKey, answer.policy)
         setProblems(answer.problems)
         setPending(undefined)
         return answer.problems.length === 0
       },
       (error: unknown) => {
-        setFailure(errorText(error))
-        setPending(undefined)
+        if (change === sent.current) {
+          setFailure(errorText(error))
+          setPending(undefined)
+        }
         return false
       },
     )

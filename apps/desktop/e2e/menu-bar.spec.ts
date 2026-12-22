@@ -1,5 +1,5 @@
-import AxeBuilder from '@axe-core/playwright'
 import { expect, test } from '@playwright/test'
+import { audit } from './screen-checks.js'
 
 declare global {
   interface Window {
@@ -48,12 +48,9 @@ test('F10 gives the focus to the menu bar, whose menus show their shortcuts and 
     ),
   )
   const violations = async (selector: string) =>
-    (
-      await new AxeBuilder({ page })
-        .include(selector)
-        .withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa'])
-        .analyze()
-    ).violations.map(({ id }) => id)
+    (await audit(page).include(selector).analyze()).violations.map(
+      ({ id }) => id,
+    )
   expect(await violations('[role="menu"]')).toEqual([])
   await page.screenshot({
     path: `screens/${testInfo.project.name}/menu-bar.png`,

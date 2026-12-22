@@ -8,6 +8,12 @@ declare global {
   interface Window {
     /** The policies that the sample engine kept, in their order. */
     launchPolicies?: AgentLaunchPolicy[]
+    /**
+     * While a test sets it, the sample engine keeps each change at once,
+     * and holds its answer here until the test calls it, as the answers of a
+     * remote engine can come in another order.
+     */
+    launchAnswers?: (() => void)[]
   }
 }
 
@@ -127,7 +133,10 @@ export function sampleLaunches(
         ;(window.launchPolicies ??= []).push(next)
         listeners.forEach((notify) => notify())
       }
-      return { policy: current, problems }
+      const answer = { policy: current, problems }
+      const held = window.launchAnswers
+      if (held) await new Promise<void>((answer) => held.push(answer))
+      return answer
     },
     async catalog(refresh) {
       if (refresh) refreshed = true
