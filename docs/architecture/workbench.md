@@ -295,6 +295,7 @@ A peer engine and a remote client never reach them.
    The quotes are those of the harness command of the web UI; a control character, or for `cmd.exe` a `"`, `%` or `!` in the program path, refuses the launch.\
    A program can refuse a flag twice, as Codex refuses a second `-m`, so the launch never sets a model or an effort that the arguments of the owner set: `--model`, `-m`, `--effort`, their `--flag=value` forms, and the Codex settings `model` and `model_reasoning_effort` after `-c` or `--config`.\
    Such a launch fails before any start, with a reason that names the flag and **Settings > Agents**.\
+   For the same reason, the engine refuses a policy that is on and approves such a profile with models or efforts ([Protocol](protocol.md#ide-actions-of-agents), rule 1).\
    The launch never types into a terminal, and the terminal closes when the agent exits, which frees its place.
 7. A launched agent gets the private `vv` and `VVORKFLOW_CLI` as each workspace terminal does, so its startup hook registers it, and `MailRun.launchedBy` names the agent that launched it.\
    It never gets the session variables of an agent that started the engine or `CLAUDE_CODE_EFFORT_LEVEL`, and Codex gets `KITTY_WINDOW_ID=0`.\
@@ -329,6 +330,8 @@ A peer engine and a remote client never reach them.
    Selecting an agent shows its ledger. With a selected room, the view filters the room log by the agent.\
    When the selected ledger or room log has changes that the engine could not save, **Messages** starts with their count, such as "2 records were not saved".\
    Selecting a room or an agent again clears the selection. Without a selection, **Messages** shows a hint.\
+   The row of an agent in a terminal that an agent launched names that agent, and the profile, the model and the effort of the launch (`MailRun.launch`).\
+   In the ledger of the agent that launched it, the `launch` record opens the profile, the model, the effort, the folder, the terminal and the new agent in a popover.\
    **Show older** reads the next page, only on an action of the user.\
    A message opens a modal dialog with its full body and the delivery and the acknowledgment of each recipient.\
    **Clear history** asks for a confirmation in a modal dialog, which names the scope and the engine, and then calls `mail.clear` for the room, the agent or the whole history that it named.\
@@ -393,6 +396,19 @@ A peer engine and a remote client never reach them.
    The search above the table filters the rows by command name or key combination.\
    The user can change or reset a hotkey in its row.\
    The app MUST check for conflicts with all commands, including those that the search hides.
+9. **Agent launches** in **Settings > Agents** shows the launch policy of the engine of the window ([Limits](limits.md#agent-launches)), which only the engine keeps: the switch of the policy, off by default, and the launched terminals at once, 1 to 4, 2 by default.\
+   Each profile has a switch that approves it: Claude Code, Codex, Antigravity and Shell.\
+   An agent profile also has its models and its efforts, each with a default, which is **CLI default** when the profile sets none; Shell has none of them.\
+   **Add model** picks from the catalog of the program (`agent.catalog`): each model with its label and its ID, the default model of the program marked, and without the models that the profile has.\
+   **Add effort** picks from the efforts of the program and of its models.\
+   A field also takes a model ID or an effort by hand.\
+   **Refresh models** reads the programs again, and shows the time of the last good read.\
+   When the last read of a program failed, its profile shows a warning icon with the error in a tooltip, and its last good choices stay.\
+   A model of a profile that the last read of its program did not list has the mark **Not listed by CLI**: an icon with a tooltip and the text for assistive technology.\
+   The mark needs a read that the program answered with its models (`source` `cli`) and that is not stale, so the model aliases of Claude Code never have it.\
+   Each change goes to the engine at once with `agent.setLaunchPolicy`, and the controls show the policy of its answer.\
+   The engine is the only check: the app shows each problem of the answer as an error icon at its field, and keeps a refused entry in its field; a problem never moves the layout.\
+   A change of the policy or of the catalog on another connection shows at once (`agent.launchPolicyChanged`, `agent.catalogChanged`).
 
 Status: the app settings are done (M7), and the workspace and the project layers (M9), in `apps/desktop/src/pages/workbench/api/settings-layers.ts`.\
 The workspace layer has a control only for a workspace file; a workspace of one project has no workspace settings.\

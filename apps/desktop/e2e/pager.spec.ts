@@ -56,6 +56,34 @@ test('Pager lists live and ended agents with their icons centered', async ({
   }
 })
 
+test('a launched agent names its launcher, and the ledger of the launcher keeps the launch', async ({
+  page,
+}) => {
+  const child = agent(page, /Launched by Claude Code b8a1 · claude, opus, high/)
+  await expect(child).toBeVisible()
+  await expect(agents(page).filter({ hasText: 'Launched by' })).toHaveCount(1)
+  await agent(page, /Ended/).click()
+  const launch = records(page).getByRole('button', {
+    name: /Claude Code b8a1 launched claude, opus, high/,
+  })
+  const before = await layout(page)
+  await launch.press('Enter')
+  const popover = page.getByRole('dialog', { name: 'Launch' })
+  await expect(popover).toContainText('/Users/dev/code/vvorkflow')
+  await expect(popover).toContainText('cf4bac21-f537-4fe1-a85d-82427ad771ab')
+  expect(await layout(page)).toEqual(before)
+  await expect(
+    (
+      await new AxeBuilder({ page })
+        .include('[data-region="side-bar"]')
+        .analyze()
+    ).violations,
+  ).toEqual([])
+  await page.keyboard.press('Escape')
+  await expect(popover).toBeHidden()
+  await expect(launch).toBeFocused()
+})
+
 test('an agent shows its ledger, older pages on request, and each delivery in a modal', async ({
   page,
 }) => {

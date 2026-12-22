@@ -25,6 +25,7 @@ import { projectQuery, useEngineExplorer } from '../api/engine-explorer'
 import { engineFiles } from '../api/engine-files'
 import { useEngineProjects } from '../api/engine-projects'
 import {
+  engineLaunches,
   engineMail,
   engineUsage,
   ideWatch,
@@ -190,6 +191,7 @@ export function Workbench({ platform, windowControls }: WorkbenchProps) {
       mail={isTauri() ? engineMail : undefined}
       listAgents={isTauri() ? listAgents : undefined}
       agentUsage={isTauri() ? engineUsage : undefined}
+      agentLaunches={isTauri() ? engineLaunches : undefined}
       agentHome={isTauri() ? agentHome : undefined}
       settings={isTauri() ? appSettings : undefined}
       settingsLayers={layers}

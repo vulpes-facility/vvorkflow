@@ -147,7 +147,12 @@ async fn a_launched_agent_registers_wakes_by_pager_and_frees_its_place() {
     let config = root.join("config");
     std::fs::create_dir(&config).unwrap();
     let settings = config.join("settings.json");
-    let commands = json!({"agentCommands": {"local:claude": {"program": fake, "args": []}}});
+    // The arguments of Codex set the model, so no policy approves Codex with
+    // models.
+    let commands = json!({"agentCommands": {
+        "local:claude": {"program": fake, "args": []},
+        "local:codex": {"program": "", "args": "-m gpt-5.5"},
+    }});
     std::fs::write(&settings, commands.to_string()).unwrap();
 
     let endpoint = Endpoint::in_folder(root.join("vvorkflow"));
@@ -188,10 +193,24 @@ async fn a_launched_agent_registers_wakes_by_pager_and_frees_its_place() {
             ..LaunchProfiles::default()
         },
     };
-    client
+    let mut conflict = policy.clone();
+    conflict.profiles.codex = AgentLaunchProfile {
+        enabled: true,
+        models: vec!["gpt-5.5".into()],
+        ..AgentLaunchProfile::default()
+    };
+    let refused = client
+        .request(Request::SetLaunchPolicy(conflict))
+        .await
+        .unwrap();
+    assert_eq!(refused["policy"]["enabled"], false, "{refused}");
+    assert_eq!(refused["problems"][0]["profile"], "codex", "{refused}");
+    assert_eq!(refused["problems"][0]["field"], "models", "{refused}");
+    let saved = client
         .request(Request::SetLaunchPolicy(policy))
         .await
         .unwrap();
+    assert_eq!(saved["problems"], json!([]), "{saved}");
 
     // The terminal of the parent, in its open workspace.
     let project_path = project.to_str().unwrap().to_owned();

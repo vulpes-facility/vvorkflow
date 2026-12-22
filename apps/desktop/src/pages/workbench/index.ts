@@ -34,6 +34,11 @@ export type {
 export type { SearchMatch, SearchOptions, SearchResult } from './model/search'
 export type { UsageSource } from './model/agent-usage'
 export type {
+  AgentCatalog,
+  AgentLaunchPolicy,
+  LaunchSource,
+} from './model/agent-launches'
+export type {
   MailHistory,
   MailRecord,
   MailRun,

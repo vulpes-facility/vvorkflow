@@ -890,6 +890,104 @@ export const protocol = z.object({
   hello: z
     .object({ protocol: z.number().int().gte(0) })
     .describe('Starts a connection with the protocol version of the client.'),
+  launch_policy_saved: z
+    .object({
+      policy: z
+        .object({
+          enabled: z.boolean().default(false),
+          maxConcurrent: z
+            .number()
+            .int()
+            .gte(0)
+            .lte(255)
+            .describe('The launched sessions that run at once: 1 to 4.')
+            .default(2),
+          profiles: z
+            .object({
+              agy: z
+                .object({
+                  defaultEffort: z.union([z.string(), z.null()]).optional(),
+                  defaultModel: z.union([z.string(), z.null()]).optional(),
+                  efforts: z.array(z.string()).default([]),
+                  enabled: z.boolean().default(false),
+                  models: z.array(z.string()).default([]),
+                })
+                .describe(
+                  'The models and the efforts that an agent may launch with.',
+                )
+                .default({ efforts: [], enabled: false, models: [] }),
+              claude: z
+                .object({
+                  defaultEffort: z.union([z.string(), z.null()]).optional(),
+                  defaultModel: z.union([z.string(), z.null()]).optional(),
+                  efforts: z.array(z.string()).default([]),
+                  enabled: z.boolean().default(false),
+                  models: z.array(z.string()).default([]),
+                })
+                .describe(
+                  'The models and the efforts that an agent may launch with.',
+                )
+                .default({ efforts: [], enabled: false, models: [] }),
+              codex: z
+                .object({
+                  defaultEffort: z.union([z.string(), z.null()]).optional(),
+                  defaultModel: z.union([z.string(), z.null()]).optional(),
+                  efforts: z.array(z.string()).default([]),
+                  enabled: z.boolean().default(false),
+                  models: z.array(z.string()).default([]),
+                })
+                .describe(
+                  'The models and the efforts that an agent may launch with.',
+                )
+                .default({ efforts: [], enabled: false, models: [] }),
+              shell: z
+                .object({ enabled: z.boolean().default(false) })
+                .strict()
+                .describe('A shell has no model and no effort.')
+                .default({ enabled: false }),
+            })
+            .default({
+              agy: { efforts: [], enabled: false, models: [] },
+              claude: { efforts: [], enabled: false, models: [] },
+              codex: { efforts: [], enabled: false, models: [] },
+              shell: { enabled: false },
+            }),
+        })
+        .describe(
+          'The policy that the engine keeps: the new one, or, when it refused\nthe new one, the one before.',
+        ),
+      problems: z
+        .array(
+          z
+            .object({
+              field: z.enum([
+                'maxConcurrent',
+                'models',
+                'defaultModel',
+                'efforts',
+                'defaultEffort',
+              ]),
+              message: z.string().describe('A sentence for the owner.'),
+              profile: z
+                .union([
+                  z.literal('claude'),
+                  z.literal('codex'),
+                  z.literal('agy'),
+                  z.literal('shell'),
+                  z.literal(null),
+                ])
+                .describe(
+                  'The profile of the field, or none for a field of the whole policy.',
+                )
+                .optional(),
+            })
+            .describe('A reason why the engine refused a launch policy.'),
+        )
+        .describe(
+          'Each reason why the engine refused the new policy, at its field. None\nwhen the engine keeps the new policy.',
+        ),
+    })
+    .describe('The answer of `agent.setLaunchPolicy`. Since protocol 15.'),
   list_agents: z.record(z.string(), z.any()),
   list_directory: z
     .object({
@@ -1174,6 +1272,27 @@ export const protocol = z.object({
       z.object({
         agent: z.enum(['claude', 'codex', 'agy']),
         id: z.string(),
+        launch: z
+          .union([
+            z
+              .object({
+                effort: z.union([z.string(), z.null()]).optional(),
+                model: z.union([z.string(), z.null()]).optional(),
+                profile: z.string(),
+              })
+              .describe(
+                'The profile, the model and the effort of the launch of the terminal\nof this run, which an agent launched. Only `mail.read` of the owner\nhas it, never a peer. Since protocol 15.',
+              ),
+            z
+              .null()
+              .describe(
+                'The profile, the model and the effort of the launch of the terminal\nof this run, which an agent launched. Only `mail.read` of the owner\nhas it, never a peer. Since protocol 15.',
+              ),
+          ])
+          .describe(
+            'The profile, the model and the effort of the launch of the terminal\nof this run, which an agent launched. Only `mail.read` of the owner\nhas it, never a peer. Since protocol 15.',
+          )
+          .optional(),
         launchedBy: z
           .union([
             z
@@ -2664,7 +2783,7 @@ export const protocol = z.object({
               ),
           })
           .describe(
-            'Replaces the [`AgentLaunchPolicy`] of the engine. Answers the policy\nthat the engine keeps. Since protocol 15.',
+            'Replaces the [`AgentLaunchPolicy`] of the engine, or refuses it at its\nfields. Answers a [`LaunchPolicySaved`]. Since protocol 15.',
           ),
         z
           .object({

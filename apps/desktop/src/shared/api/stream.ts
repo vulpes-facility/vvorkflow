@@ -14,6 +14,8 @@ export interface StreamParts {
   /** Tells the app core the bytes of a message that the web UI took. */
   taken?: (bytes: number) => void
   mailChanged?: () => void
+  /** The launch policy or the catalog of the models of the engine changed. */
+  launchChanged?: () => void
   usageChanged?: (agent: Parameters<typeof readAgentUsage>[0]) => void
   workspaceChanged?: () => void
 }
@@ -32,6 +34,7 @@ export function routeStream({
   ide,
   taken = acknowledge,
   mailChanged,
+  launchChanged,
   usageChanged,
   workspaceChanged,
 }: StreamParts): (message: StreamMessage) => void {
@@ -56,6 +59,14 @@ export function routeStream({
       }
       if (event.event === 'mail.changed') {
         mailChanged?.()
+        taken(message.size)
+        return
+      }
+      if (
+        event.event === 'agent.launchPolicyChanged' ||
+        event.event === 'agent.catalogChanged'
+      ) {
+        launchChanged?.()
         taken(message.size)
         return
       }
