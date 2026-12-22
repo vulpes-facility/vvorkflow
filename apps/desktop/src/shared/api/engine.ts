@@ -658,10 +658,10 @@ export async function unwatchWorktree(worktree: string): Promise<void> {
 
 /**
  * Sends the IDE events of `workspace` to this connection, in place of those
- * of the last watch (`docs/architecture/protocol.md`, "IDE actions of
- * agents").
+ * of the last watch, or with none ends the watch
+ * (`docs/architecture/protocol.md`, "IDE actions of agents").
  */
-export async function watchIde(workspace: string): Promise<void> {
+export async function watchIde(workspace: string | undefined): Promise<void> {
   await request('ide.watch', { workspace })
 }
 

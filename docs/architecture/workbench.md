@@ -306,7 +306,7 @@ A peer engine and a remote client never reach them.
    The choices are in the line of the option or in the more indented lines after it, up to the next option: `(a, b)`, `(a|b)`, `{a,b}`, and `possible values:`, `choices:` or `one of:` before them.\
    Only a refresh reads a program first; later, a read of the catalog reads a program again when its `--version` changed, which it checks at most once a minute.
 9. Each workbench window sends `ide.watch` for the workspace that it shows on its own connection, and again after a reconnection or an engine handover ([Protocol](protocol.md#ide-actions-of-agents)).\
-   A window that shows no workspace, such as the Welcome tab alone, sends none, and drops the events of the last workspace.\
+   A window that shows no workspace, such as the Welcome tab alone, watches none: when it leaves a workspace, it sends `ide.watch` without a workspace, so that `vv ide open` answers that no workbench shows it.\
    An engine that refuses the watch leaves the window with no IDE events and no error.
 10. `ide.open` opens the file, or its diff, in a new tab behind the active tab of the active group, at the line and the column.\
     It never changes the active tab, never moves the keyboard focus, and never raises or focuses the window.\

@@ -4259,7 +4259,7 @@
           ]
         },
         {
-          "description": "Sends the IDE events of a workspace to this connection: `ide.open`,\nand `session.created` to a connection that also runs terminals.\nAnswers [`Done`]. Since protocol 15.",
+          "description": "Sends the IDE events of a workspace to this connection, in place of\nthose of the last watch: `ide.open`, and `session.created` to a\nconnection that also runs terminals. With no workspace, the\nconnection gets none. Answers [`Done`]. Since protocol 15.",
           "type": "object",
           "properties": {
             "method": {
@@ -4267,7 +4267,7 @@
               "const": "ide.watch"
             },
             "params": {
-              "description": "Sends the IDE events of one workspace, or of each workspace, to this\nconnection.",
+              "description": "Sends the IDE events of one workspace to this connection, or with no\nworkspace ends the watch.",
               "type": "object",
               "properties": {
                 "workspace": {
@@ -4722,7 +4722,7 @@
       ]
     },
     "watch_ide": {
-      "description": "Sends the IDE events of one workspace, or of each workspace, to this\nconnection.",
+      "description": "Sends the IDE events of one workspace to this connection, or with no\nworkspace ends the watch.",
       "type": "object",
       "properties": {
         "workspace": {

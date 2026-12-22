@@ -15,12 +15,12 @@ const flush = () => new Promise((resolve) => setTimeout(resolve, 0))
 
 /** The watch requests, in their order; a workspace in `refused` fails once. */
 function recorder() {
-  const sent: string[] = []
-  const refused = new Set<string>()
+  const sent: (string | undefined)[] = []
+  const refused = new Set<string | undefined>()
   return {
     sent,
     refused,
-    request: async (workspace: string) => {
+    request: async (workspace: string | undefined) => {
       sent.push(workspace)
       if (refused.delete(workspace)) throw new Error('unknown method')
     },
@@ -62,7 +62,7 @@ const launched = (
 })
 
 describe('the IDE watch of a window', () => {
-  it('watches the workspace of the window once for each connection, and none for the Welcome tab', async () => {
+  it('watches the workspace of the window once for each connection, and ends the watch for the Welcome tab', async () => {
     const { sent, request } = recorder()
     const watch = new IdeWatch(request)
     watch.watch(undefined)
@@ -74,12 +74,16 @@ describe('the IDE watch of a window', () => {
     watch.watch('/b')
     await flush()
     expect(sent).toEqual(['/a', '/b'])
-    // The Welcome tab sends nothing, and the same workspace again needs no
-    // new watch.
+    // The Welcome tab ends the watch, so that agents no longer open files
+    // in this window; the same workspace again needs one new watch.
     watch.watch(undefined)
+    watch.watch(undefined)
+    await flush()
+    expect(sent).toEqual(['/a', '/b', undefined])
+    watch.watch('/b')
     watch.watch('/b')
     await flush()
-    expect(sent).toEqual(['/a', '/b'])
+    expect(sent).toEqual(['/a', '/b', undefined, '/b'])
   })
 
   it('watches again after a reconnection or a handover, and a refused watch shows no error', async () => {
@@ -103,12 +107,14 @@ describe('the IDE watch of a window', () => {
     watch.watch('/a')
     await flush()
     expect(sent).toEqual(['/a', '/a', '/a'])
-    // With no workspace, a restore sends nothing.
+    // With no workspace, a new connection has no watch to end.
     watch.watch(undefined)
+    await flush()
+    expect(sent).toEqual(['/a', '/a', '/a', undefined])
     watch.closed()
     watch.restored()
     await flush()
-    expect(sent).toHaveLength(3)
+    expect(sent).toHaveLength(4)
   })
 
   it('gives each listener the events of the workspace that the window shows only', () => {

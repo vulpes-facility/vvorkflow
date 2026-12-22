@@ -42,7 +42,7 @@ use vvorkflow_engine::Engine;
 use vvorkflow_engine::session::{ClientId, Delivery, Session};
 use vvorkflow_protocol::{
     ClientMessage, Done, EngineError, ErrorCode, Event, Frame, MAX_OPEN_REQUESTS, Request,
-    Response, ServerMessage, SessionEnded, SessionResized, WorktreeChanged,
+    Response, ServerMessage, SessionEnded, SessionResized, WatchIde, WorktreeChanged,
 };
 
 use crate::{Client, MAX_MESSAGE, Stop, Token};
@@ -693,6 +693,11 @@ async fn read<S>(
                 watching_launch = true;
                 answer(send, id, Ok(Response::LaunchPolicy(shared.launch.get()))).await;
             }
+            Request::WatchIde(WatchIde { workspace: None }) => {
+                // A watch of no workspace ends the watch of the connection.
+                ide = None;
+                answer(send, id, Ok(Response::Done(Done {}))).await;
+            }
             Request::WatchIde(watch) => {
                 let value = if attached.remote.is_some() {
                     let request = Request::WatchIde(watch.clone());
@@ -708,7 +713,7 @@ async fn read<S>(
                         .as_ref()
                         .is_none_or(|rights| rights.0.contains(&crate::Permission::Terminal));
                     let scope = crate::ide::IdeScope {
-                        workspace: watch.workspace,
+                        workspace: watch.workspace.unwrap_or_default(),
                         terminal,
                     };
                     ide = Some(shared.ide.watch(scope));

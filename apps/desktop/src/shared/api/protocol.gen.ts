@@ -2696,11 +2696,11 @@ export const protocol = z.object({
             params: z
               .object({ workspace: z.union([z.string(), z.null()]).optional() })
               .describe(
-                'Sends the IDE events of one workspace, or of each workspace, to this\nconnection.',
+                'Sends the IDE events of one workspace to this connection, or with no\nworkspace ends the watch.',
               ),
           })
           .describe(
-            'Sends the IDE events of a workspace to this connection: `ide.open`,\nand `session.created` to a connection that also runs terminals.\nAnswers [`Done`]. Since protocol 15.',
+            'Sends the IDE events of a workspace to this connection, in place of\nthose of the last watch: `ide.open`, and `session.created` to a\nconnection that also runs terminals. With no workspace, the\nconnection gets none. Answers [`Done`]. Since protocol 15.',
           ),
         z
           .object({
@@ -3004,7 +3004,7 @@ export const protocol = z.object({
   watch_ide: z
     .object({ workspace: z.union([z.string(), z.null()]).optional() })
     .describe(
-      'Sends the IDE events of one workspace, or of each workspace, to this\nconnection.',
+      'Sends the IDE events of one workspace to this connection, or with no\nworkspace ends the watch.',
     ),
   welcome: z
     .object({

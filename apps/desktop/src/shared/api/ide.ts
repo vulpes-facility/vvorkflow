@@ -13,28 +13,29 @@ export type IdeOpen = Extract<IdeEvent, { event: 'ide.open' }>['params']
 /**
  * The IDE events of the workspace of the window, on the connection of the
  * app core (`docs/architecture/workbench.md`, "IDE actions of agents"): the
- * window watches its workspace once for each connection, again when the
- * engine answers after the connection ends, such as after a handover, and
- * never while it shows no workspace. An engine that refuses the watch, such
- * as one that does not know it, leaves the window with no IDE events and no
- * error.
+ * window watches its workspace once for each connection, and again when the
+ * engine answers after the connection ends, such as after a handover. A
+ * window that leaves its workspace for none ends its watch, so that agents
+ * no longer open files in it. An engine that refuses the watch, such as one
+ * that does not know it, leaves the window with no IDE events and no error.
  */
 export class IdeWatch implements RecoveryPart {
-  private readonly request: (workspace: string) => Promise<void>
+  private readonly request: (workspace: string | undefined) => Promise<void>
   private readonly listeners = new Set<(event: IdeEvent) => void>()
   /** The workspace that the window shows, if any. */
   private wanted?: string
   /** The workspace of the last watch on this connection, if any. */
   private watched?: string
 
-  constructor(request: (workspace: string) => Promise<void> = watchIde) {
+  constructor(
+    request: (workspace: string | undefined) => Promise<void> = watchIde,
+  ) {
     this.request = request
   }
 
   /**
    * Watches the workspace that the window shows, or none. A new watch on
-   * the connection replaces the last one; with no workspace, the window
-   * drops the events of the last one.
+   * the connection replaces the last one.
    */
   watch(workspace: string | undefined): void {
     this.wanted = workspace
@@ -43,7 +44,7 @@ export class IdeWatch implements RecoveryPart {
 
   private send() {
     const workspace = this.wanted
-    if (workspace === undefined || workspace === this.watched) return
+    if (workspace === this.watched) return
     this.watched = workspace
     void this.request(workspace).catch(() => {})
   }

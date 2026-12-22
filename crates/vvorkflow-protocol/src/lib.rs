@@ -177,9 +177,10 @@ pub enum Request {
     /// after its next change. Since protocol 15.
     #[serde(rename = "agent.catalog")]
     ReadAgentCatalog(ReadAgentCatalog),
-    /// Sends the IDE events of a workspace to this connection: `ide.open`,
-    /// and `session.created` to a connection that also runs terminals.
-    /// Answers [`Done`]. Since protocol 15.
+    /// Sends the IDE events of a workspace to this connection, in place of
+    /// those of the last watch: `ide.open`, and `session.created` to a
+    /// connection that also runs terminals. With no workspace, the
+    /// connection gets none. Answers [`Done`]. Since protocol 15.
     #[serde(rename = "ide.watch")]
     WatchIde(WatchIde),
     /// Stops the engine process. Answers [`Done`], then the process stops.
@@ -1172,8 +1173,8 @@ pub struct CatalogModel {
     pub default_effort: Option<String>,
 }
 
-/// Sends the IDE events of one workspace, or of each workspace, to this
-/// connection.
+/// Sends the IDE events of one workspace to this connection, or with no
+/// workspace ends the watch.
 #[derive(Clone, Debug, Default, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct WatchIde {
