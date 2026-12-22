@@ -1,0 +1,64 @@
+name: Performance
+
+# The performance baseline of the app (docs/conventions/performance.md). It
+# runs only when someone starts it, never for a pull request or a push, so
+# no merge waits for it, and it has no limits that can fail.
+on:
+  workflow_dispatch:
+  # Only while the baseline is new: GitHub starts workflow_dispatch only for
+  # a workflow on the default branch.
+  push:
+    branches: [feature/windows-performance-baseline]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: perf-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  TURBO_TELEMETRY_DISABLED: "1"
+
+jobs:
+  windows:
+    runs-on: windows-2025
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+
+      - name: Install the Rust toolchain of rust-toolchain.toml
+        run: rustup show active-toolchain || rustup toolchain install
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+
+      - run: pnpm install --frozen-lockfile
+
+      - name: Build the app
+        run: pnpm --filter @vvorkflow/desktop tauri build --no-bundle
+
+      - name: Open the port of remote debugging of the WebView2 of the app
+        shell: pwsh
+        run: .github/scripts/open-webview2-port.ps1 vvorkflow-desktop.exe
+
+      - name: Run the performance baseline
+        env:
+          VVORKFLOW_APP: ${{ github.workspace }}\target\release\vvorkflow-desktop.exe
+          VVORKFLOW_PERF_OUT: ${{ runner.temp }}\perf
+        run: pnpm --filter @vvorkflow/desktop perf:app
+
+      - name: Write the summary
+        if: always()
+        shell: pwsh
+        run: |
+          $summary = Join-Path $env:RUNNER_TEMP 'perf\summary.md'
+          if (Test-Path $summary) { Get-Content $summary | Add-Content $env:GITHUB_STEP_SUMMARY }
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: perf-windows
+          path: ${{ runner.temp }}\perf
+          retention-days: 90

@@ -1,0 +1,46 @@
+# Performance baseline
+
+The performance baseline measures the real app with fixed scenarios, and gives each number with its variance.\
+It has no limits that fail a run yet: it records where the app is, so that a later change can compare with it.
+
+## Where it runs
+
+1. The baseline MUST run only on a CI runner, or on another computer that it can use alone.\
+   It MUST NOT run as a load on the computer of the owner, because it shows the app and keeps the processor busy.
+2. On Windows, `.github/workflows/perf.yml` runs it on the `windows-2025` runner of GitHub, only when someone starts the workflow (`workflow_dispatch`).\
+   No pull request and no push waits for it, so it is not one of the checks of a merge.\
+   GitHub starts `workflow_dispatch` only for a workflow on the default branch, so until the workflow is on `main`, a push to its feature branch also starts it.
+3. It uses a release build without a bundle (`tauri build --no-bundle`), its own folders and its own engine (`apps/desktop/e2e-app/profile.ts`), and a large folder that it makes in each run, with no download.
+4. It drives only the WebView2 of the app, through the port of remote debugging of CI (Chrome DevTools Protocol): keys, IME edits and waits in the page.\
+   It never presses a key of the system and never takes the foreground.
+5. A passive sampler (`apps/desktop/e2e-app/perf/sampler.ps1`) reads the private bytes, the working set and the processor time of each process every second, in four groups: the app, its WebView2, the engine, and the processes of the terminal sessions.\
+   It shows no window.
+6. macOS fills the same result later, and a run with a remote engine (O1) names the engine in the same result.
+
+## Scenarios
+
+Each scenario repeats.
+A warm-up run, where there is one, is in `discarded` and not in the statistics.
+
+| ID  | Scenario          | What it measures                                                                                                                                                                                                                                                              |
+| --- | ----------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| S1  | Startup           | From the start of the process to the answer of WebView2, the first contentful paint, and the first usable window (the Welcome tab lists a project of the engine): 1 cold start on a new profile, 9 warm starts with the engine running, and 5 starts with the engine stopped. |
+| S2  | Idle memory       | The memory of each group in 30 s of idle time after a start, 5 times.                                                                                                                                                                                                         |
+| S3  | Loaded memory     | The memory with the large folder and 5 terminals, after the terminals end, and of the engine after the app closes, 5 times.                                                                                                                                                   |
+| S4  | Terminal output   | 50 MB of output into one terminal, plain or with colors and Korean wide characters: the throughput, and the processor time and memory of each group, 5 times each.                                                                                                            |
+| S4b | Keys under output | During the plain output, a letter or a Korean syllable through IME edits every 500 ms: the time until the echo of the program shows, and each lost, repeated or Latin result.                                                                                                 |
+| S4c | Agent TUI         | A program that draws the whole alternate screen 30 times a second for 30 s, with cursor moves, colors and Korean text, and gets a letter or a Korean syllable every 500 ms: the lag of the frames, the echo of each key, and the processor time of each group, 5 times.       |
+| S5  | Large folder      | 100,000 files in git: the Explorer opens, expands a folder of 10,000 files and scrolls to its end, Quick Open finds a file, the search finds a text in 1% of the files, and the Source Control view shows 1,500 changes and then 1,000 more, 5 times after a warm-up.         |
+
+The generators of the output (`flood.mjs` and `tui.mjs`) read the keys of the terminal in raw mode, as an agent's TUI does.\
+They write the count and the time of each key, and the number and the time of each third frame, in the title of the terminal.\
+The page records each title of the active tab with its time, so the baseline measures the echo after the output that came before it, as the user sees it.\
+The page sees the title when the terminal has read the output up to it; the paint follows in the next frame.
+
+## Result
+
+1. `VVORKFLOW_PERF_OUT` gets `perf-windows.json`, in the form of `apps/desktop/e2e-app/perf/result.schema.json`, and `summary.md`, which the workflow puts in the summary of the run.
+2. Each series has its samples and their median, minimum, maximum, 90th percentile, mean, standard deviation and coefficient of variation.
+3. The result names the computer, the web view and its version, the commit, the build, and where the engine is.
+4. The runners of GitHub differ between runs by 10 to 30%.\
+   So the baseline is three runs of the workflow, and a comparison uses numbers of the same run.
