@@ -67,6 +67,40 @@ impl Remote {
     }
 }
 
+/// The listener of the remote access: a port on a loopback address, and the
+/// token that its clients need.
+pub struct RemoteListener {
+    pub(crate) listener: tokio::net::TcpListener,
+    pub(crate) token: Token,
+}
+
+impl RemoteListener {
+    /// Listens on the port of `remote` on `127.0.0.1`.
+    pub async fn bind(remote: Remote) -> Result<RemoteListener, String> {
+        let Remote { port, token } = remote;
+        let listener = tokio::net::TcpListener::bind((Ipv4Addr::LOCALHOST, port))
+            .await
+            .map_err(|error| format!("The engine cannot listen on 127.0.0.1:{port}: {error}."))?;
+        Ok(RemoteListener { listener, token })
+    }
+
+    /// Takes a listener that the caller has bound, such as on port 0 for a
+    /// free port: no other program can take the port before the engine
+    /// listens. Refuses a listener that is not on a loopback address,
+    /// because the token goes over plain WebSocket.
+    pub fn new(listener: tokio::net::TcpListener, token: Token) -> Result<RemoteListener, String> {
+        let address = listener
+            .local_addr()
+            .map_err(|error| format!("The engine cannot read its remote address: {error}."))?;
+        if !address.ip().is_loopback() {
+            return Err(format!(
+                "The remote access listens only on this computer, not on {address}."
+            ));
+        }
+        Ok(RemoteListener { listener, token })
+    }
+}
+
 /// The token of the remote access. Its debug form does not show it, so that
 /// no log has it.
 #[derive(Clone)]

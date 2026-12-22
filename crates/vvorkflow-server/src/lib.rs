@@ -43,7 +43,7 @@ pub use mailbox::{
     status_line,
 };
 #[cfg(feature = "host")]
-pub use remote::{Remote, Token, loopback_endpoint};
+pub use remote::{Remote, RemoteListener, Token, loopback_endpoint};
 #[cfg(feature = "host")]
 pub use router::EngineRouter;
 #[cfg(feature = "host")]

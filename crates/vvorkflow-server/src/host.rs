@@ -1,7 +1,6 @@
 //! Native daemon startup and connection lifetimes.
 use super::*;
 use crate::connection::Origin;
-use std::net::Ipv4Addr;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
@@ -67,17 +66,18 @@ impl Limits {
 
 /// Serves the engine on the endpoint until a client sends `shutdown`, or
 /// until no client is connected and no session runs for the idle time of the
-/// `limits`. With `remote`, it also serves the remote clients on
-/// `127.0.0.1`, and does not stop for the idle time.
+/// `limits`. With `remote`, it also serves the remote clients on its
+/// loopback listener ([`RemoteListener`]), and does not stop for the idle
+/// time.
 ///
 /// Returns after the last answer is sent, and removes the socket. Refuses an
-/// endpoint whose folder is not safe, an endpoint where another engine
-/// listens, and a remote port where it cannot listen.
+/// endpoint whose folder is not safe, and an endpoint where another engine
+/// listens.
 pub async fn serve(
     endpoint: &Endpoint,
     engine: Arc<Engine>,
     limits: Limits,
-    remote: Option<Remote>,
+    remote: Option<RemoteListener>,
 ) -> Result<(), String> {
     serve_with_direct(endpoint, engine, limits, remote, None).await
 }
@@ -87,7 +87,7 @@ pub async fn serve_with_direct(
     endpoint: &Endpoint,
     engine: Arc<Engine>,
     limits: Limits,
-    remote: Option<Remote>,
+    remote: Option<RemoteListener>,
     direct: Option<DirectListener>,
 ) -> Result<(), String> {
     serve_configured(endpoint, engine, limits, remote, direct, None).await
@@ -99,7 +99,7 @@ pub async fn serve_configured(
     endpoint: &Endpoint,
     engine: Arc<Engine>,
     limits: Limits,
-    remote: Option<Remote>,
+    remote: Option<RemoteListener>,
     mut direct: Option<DirectListener>,
     settings: Option<std::path::PathBuf>,
 ) -> Result<(), String> {
@@ -126,16 +126,7 @@ pub async fn serve_configured(
             None
         }
     };
-    let mut remote = match remote {
-        Some(Remote { port, token }) => {
-            let address = (Ipv4Addr::LOCALHOST, port);
-            let listener = TcpListener::bind(address).await.map_err(|error| {
-                format!("The engine cannot listen on 127.0.0.1:{port}: {error}.")
-            })?;
-            Some((listener, token))
-        }
-        None => None,
-    };
+    let mut remote = remote.map(|remote| (remote.listener, remote.token));
     let mut manager = access::Manager::<mailbox::Mail>::start(
         remote.is_none().then_some(endpoint),
         engine.canonical_projects_root(),
