@@ -2339,6 +2339,35 @@ async fn the_mail_monitor_follows_a_cleared_conversation_without_output() {
     monitor.notified(1).await;
 }
 
+// Claude Code gives the SessionEnd hook a short time, so the SessionStart
+// of the next conversation can reach the engine before the end of the run
+// of the previous one. The monitor follows the next conversation in either
+// order.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_mail_monitor_follows_the_next_conversation_when_its_session_end_comes_late() {
+    let terminal = Terminal::new("late-end", None).await;
+    let (first, cleared, sender) = (
+        Uuid::new_v4().to_string(),
+        Uuid::new_v4().to_string(),
+        Uuid::new_v4().to_string(),
+    );
+    register_sender(&terminal, &sender);
+    terminal.hook(&first, "SessionStart");
+    let mut monitor = Monitor::of(&terminal, &first);
+    monitor.runs(0, "SessionStart").await;
+    terminal.hook_input(json!({
+        "hook_event_name":"SessionStart","session_id":cleared,"source":"clear"
+    }));
+    mail(&terminal, &sender, &cleared);
+    monitor
+        .runs(0, "the SessionStart of the next conversation")
+        .await;
+    terminal.hook_input(json!({
+        "hook_event_name":"SessionEnd","session_id":first,"reason":"clear"
+    }));
+    monitor.notified(1).await;
+}
+
 // The monitor can start before the SessionStart hook registers the
 // conversation, also long before it, and a compaction or a repeated
 // SessionStart registers it again.
