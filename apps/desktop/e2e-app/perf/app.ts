@@ -6,6 +6,7 @@ import { AsyncLocalStorage } from 'node:async_hooks'
 import { spawn, spawnSync, type ChildProcess } from 'node:child_process'
 import { closeApp, listens, until } from '../webdriver.ts'
 import { Cdp } from './cdp.ts'
+import { PAGE_PROBE } from './probe.ts'
 
 /** Milliseconds since the epoch, with a fraction. */
 export const now = () => performance.timeOrigin + performance.now()
@@ -89,9 +90,11 @@ export async function start(
     60_000,
   )
   // The page can load again at the start of the app: each document records
-  // the titles.
-  await cdp.onNewDocument(RECORD_TITLES)
-  await cdp.evaluate(RECORD_TITLES)
+  // the titles, and has the page probe of S4b.
+  for (const script of [RECORD_TITLES, PAGE_PROBE]) {
+    await cdp.onNewDocument(script)
+    await cdp.evaluate(script)
+  }
   return { child, cdp, spawned, webview }
 }
 

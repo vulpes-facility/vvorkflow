@@ -18,6 +18,14 @@ const home = (base: string) => join(base, 'home')
 /** LOCALAPPDATA of a run on Windows, where an engine has its endpoint. */
 const localAppData = (base: string) => join(home(base), 'AppData', 'Local')
 
+/** The folder of the WebView2 data of the app in a run on Windows. */
+export const webviewData = (base: string) =>
+  join(localAppData(base), 'io.github.vulpes-facility.vvorkflow', 'EBWebView')
+
+/** The folder of the records of the engines of a run on Windows. */
+export const engineRecords = (base: string) =>
+  join(localAppData(base), 'vvorkflow')
+
 export function runEnvironment(base: string): NodeJS.ProcessEnv {
   const inherited = Object.fromEntries(
     Object.entries(process.env).filter(([key]) => !/^VVORKFLOW/i.test(key)),
@@ -55,7 +63,7 @@ export function runEnvironment(base: string): NodeJS.ProcessEnv {
  * process id on the second line of the record.
  */
 export function engineIds(base: string): number[] {
-  const endpoints = join(localAppData(base), 'vvorkflow')
+  const endpoints = engineRecords(base)
   if (!existsSync(endpoints)) return []
   return readdirSync(endpoints)
     .filter((file) => /^engine-.+\.pipe$/.test(file))
@@ -69,6 +77,22 @@ export function engineIds(base: string): number[] {
       }
     })
     .filter((id) => Number.isInteger(id) && id > 0)
+}
+
+/** The pipe names of the engines of a run on Windows, as `engineIds` reads them. */
+export function enginePipes(base: string): string[] {
+  const endpoints = engineRecords(base)
+  if (!existsSync(endpoints)) return []
+  return readdirSync(endpoints)
+    .filter((file) => /^engine-.+\.pipe$/.test(file))
+    .flatMap((file) => {
+      try {
+        const [pipe] = readFileSync(join(endpoints, file), 'utf8').split('\n')
+        return pipe.startsWith('\\\\.\\pipe\\') ? [pipe.trim()] : []
+      } catch {
+        return []
+      }
+    })
 }
 
 /** The process ids of `ids` that run `programs`, on Windows. */

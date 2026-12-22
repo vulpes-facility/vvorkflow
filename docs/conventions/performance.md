@@ -22,20 +22,40 @@ It has no limits that fail a run yet: it records where the app is, so that a lat
 Each scenario repeats.
 A warm-up run, where there is one, is in `discarded` and not in the statistics.
 
-| ID  | Scenario          | What it measures                                                                                                                                                                                                                                                              |
-| --- | ----------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| S1  | Startup           | From the start of the process to the answer of WebView2, the first contentful paint, and the first usable window (the Welcome tab lists a project of the engine): 1 cold start on a new profile, 9 warm starts with the engine running, and 5 starts with the engine stopped. |
-| S2  | Idle memory       | The memory of each group in 30 s of idle time after a start, 5 times.                                                                                                                                                                                                         |
-| S3  | Loaded memory     | The memory with the large folder and 5 terminals, after the terminals end, and of the engine after the app closes, 5 times.                                                                                                                                                   |
-| S4  | Terminal output   | 50 MB of output into one terminal, plain or with colors and Korean wide characters: the throughput, and the processor time and memory of each group, 5 times each.                                                                                                            |
-| S4b | Keys under output | During the plain output, a letter or a Korean syllable through IME edits every 500 ms: the time until the echo of the program shows, and each lost, repeated or Latin result.                                                                                                 |
-| S4c | Agent TUI         | A program that draws the whole alternate screen 30 times a second for 30 s, with cursor moves, colors and Korean text, and gets a letter or a Korean syllable every 500 ms: the lag of the frames, the echo of each key, and the processor time of each group, 5 times.       |
-| S5  | Large folder      | 100,000 files in git: the Explorer opens, expands a folder of 10,000 files and scrolls to its end, Quick Open finds a file, the search finds a text in 1% of the files, and the Source Control view shows 1,500 changes and then 1,000 more, 5 times after a warm-up.         |
+| ID  | Scenario          | What it measures                                                                                                                                                                                                                                                        |
+| --- | ----------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| S1  | Startup           | From the start of the process to each phase of the start (see below): the first start on the runner, 5 cold starts, each on a new profile, 9 warm starts with the engine running, and 5 starts with the engine stopped.                                                 |
+| S2  | Idle memory       | The memory of each group in 30 s of idle time after a start, 5 times.                                                                                                                                                                                                   |
+| S3  | Loaded memory     | The memory with the large folder and 5 terminals, after the terminals end, and of the engine after the app closes, 5 times.                                                                                                                                             |
+| S4  | Terminal output   | 50 MB of output into one terminal, plain or with colors and Korean wide characters: the throughput, and the processor time and memory of each group, 5 times each.                                                                                                      |
+| S4b | Keys under output | During the plain output, a letter or a Korean syllable through IME edits every 500 ms: the time until the echo of the program shows, the time of each part of its path (see below), and each lost, repeated or Latin result.                                            |
+| S4c | Agent TUI         | A program that draws the whole alternate screen 30 times a second for 30 s, with cursor moves, colors and Korean text, and gets a letter or a Korean syllable every 500 ms: the lag of the frames, the echo of each key, and the processor time of each group, 5 times. |
+| S5  | Large folder      | 100,000 files in git: the Explorer opens, expands a folder of 10,000 files and scrolls to its end, Quick Open finds a file, the search finds a text in 1% of the files, and the Source Control view shows 1,500 changes and then 1,000 more, 5 times after a warm-up.   |
 
 The generators of the output (`flood.mjs` and `tui.mjs`) read the keys of the terminal in raw mode, as an agent's TUI does.\
 They write the count and the time of each key, and the number and the time of each third frame, in the title of the terminal.\
 The page records each title of the active tab with its time, so the baseline measures the echo after the output that came before it, as the user sees it.\
 The page sees the title when the terminal has read the output up to it; the paint follows in the next frame.
+
+The phases of S1, each from the start of the process:
+
+1. `startup.webviewData`: the WebView2 data folder of the profile appears, only on a new profile.
+2. `startup.engine`: a new engine writes the record of its pipe, which it does once it listens, only when no engine ran.
+3. `startup.webview`: WebView2 answers on the port of remote debugging.
+4. `startup.document`: the last document of the page starts.
+5. `startup.engineAnswer`: the page gets its first answer of the engine, the end of its first `request` command of the IPC of Tauri.
+6. `startup.paint`: the first contentful paint of the last document.
+7. `startup.usable`: the Welcome tab lists a project of the engine.
+
+The parts of the echo path of S4b, in the order that an echo takes them:
+
+1. `input`: from the key in the page to the read of the generator.
+2. `console`: from the read to the moment when the console took the title of the echo.
+3. `engine`: from that moment to the moment when the engine sends the echo to a probe client, one more client on its local pipe that attaches to the terminal (`apps/desktop/e2e-app/perf/probe.ts`).
+4. `app`: from the engine to the stream of the page, which a probe in the page sees.
+5. `terminal`: from the stream of the page to the title of the tab.
+
+The probes send each output twice from the engine and scan each batch of the page, so the S4b runs are not runs of S4.
 
 ## Result
 

@@ -14,7 +14,13 @@ import {
 } from 'node:fs'
 import { cpus, release, tmpdir, totalmem } from 'node:os'
 import { join } from 'node:path'
-import { engineIds, runEnvironment, stopRun } from '../profile.ts'
+import {
+  engineIds,
+  enginePipes,
+  runEnvironment,
+  stopRun,
+  webviewData,
+} from '../profile.ts'
 import {
   click,
   compose,
@@ -40,6 +46,7 @@ import {
 } from './app.ts'
 import type { Cdp } from './cdp.ts'
 import { makeLargeFolder, NEEDLE, touch, untouch, WIDE } from './fixture.ts'
+import { arrivalOf, EngineProbe, PAGE_PROBE } from './probe.ts'
 import { GROUPS, Processes, type Span } from './processes.ts'
 import { summarize, type Stats } from './stats.ts'
 
@@ -215,47 +222,106 @@ async function idle(seconds: number) {
   return processes.span(from, now())
 }
 
-// S1: from the start of the process to the first usable window.
-await scenario('S1 startup', 10, async () => {
-  const runs: Record<
-    string,
-    { webview: number[]; paint: number[]; usable: number[] }
-  > = {}
-  const own = profile()
-  const once = async (variant: string) => {
-    const started = await start(app, port, own.env)
+/**
+ * Watches the files that a start makes in the profile `base`: the time when
+ * the WebView2 data folder appears, if it was not there, and the time when an
+ * engine writes a new record of its pipe, which it writes once it listens.
+ */
+function watchStart(base: string) {
+  const folder = webviewData(base)
+  const hadFolder = existsSync(folder)
+  const records = () => enginePipes(base).join('\n')
+  const before = records()
+  const seen: { webviewData?: number; engine?: number } = {}
+  const timer = setInterval(() => {
+    if (!hadFolder && seen.webviewData === undefined && existsSync(folder))
+      seen.webviewData = now()
+    if (seen.engine === undefined && records() !== before) seen.engine = now()
+  }, 10)
+  return { seen, stop: () => clearInterval(timer) }
+}
+
+/**
+ * The times of the page: the start of its last document, its first answer
+ * of the engine (a `request` command of the IPC of Tauri), and its first
+ * paint with content.
+ */
+const PAGE_TIMES = `(() => {
+  const at = (time) => performance.timeOrigin + time
+  const paint = performance.getEntriesByName('first-contentful-paint')[0]
+  const answers = performance
+    .getEntriesByType('resource')
+    .filter((entry) => /ipc\\.localhost\\/request/.test(entry.name))
+    .map((entry) => entry.responseEnd)
+  return {
+    document: performance.timeOrigin,
+    answer: answers.length ? at(Math.min(...answers)) : null,
+    paint: paint ? at(paint.startTime) : null,
+  }
+})()`
+
+// S1: from the start of the process to the first usable window, in phases.
+await scenario('S1 startup', 12, async () => {
+  const runs: Record<string, Record<string, number[]>> = {}
+  const once = async (variant: string, own: ReturnType<typeof profile>) => {
+    const watch = watchStart(own.base)
+    const started = await start(app, port, own.env).finally(watch.stop)
     try {
       const ready = await usable(started.cdp, SMALL)
-      const paint = await started.cdp.evaluate<number | null>(
-        `(() => { const p = performance.getEntriesByName('first-contentful-paint')[0]; return p ? performance.timeOrigin + p.startTime : null })()`,
-      )
-      const entry = (runs[variant] ??= { webview: [], paint: [], usable: [] })
-      entry.webview.push(started.webview - started.spawned)
-      entry.paint.push(paint === null ? NaN : paint - started.spawned)
-      entry.usable.push(ready - started.spawned)
+      watch.stop()
+      const page = await started.cdp.evaluate<{
+        document: number
+        answer: number | null
+        paint: number | null
+      }>(PAGE_TIMES)
+      const phases: Record<string, number | null | undefined> = {
+        webviewData: watch.seen.webviewData,
+        engine: watch.seen.engine,
+        webview: started.webview,
+        document: page.document,
+        engineAnswer: page.answer,
+        paint: page.paint,
+        usable: ready,
+      }
+      const entry = (runs[variant] ??= {})
+      for (const [phase, at] of Object.entries(phases))
+        (entry[phase] ??= []).push(
+          typeof at === 'number' ? at - started.spawned : NaN,
+        )
     } finally {
       await stop(started)
     }
   }
+  // The first start on the runner, then starts with a new profile each: new
+  // WebView2 data and a new engine. The last profile stays for the starts
+  // with its data and its engine, and then with its data only.
+  let own = profile()
+  await once('first', own)
+  for (let n = 0; n < 5; n++) {
+    stopRun([], own.base, app)
+    own = profile()
+    await once('cold', own)
+  }
   try {
-    await once('cold')
-    for (let n = 0; n < 9; n++) await once('warm')
+    for (let n = 0; n < 9; n++) await once('warm', own)
     for (let n = 0; n < 5; n++) {
       stopRun([], own.base, app)
-      await once('engine stopped')
+      await once('engine stopped', own)
     }
   } finally {
     stopRun([], own.base, app)
   }
+  // A warm start has no new WebView2 data, and no new engine either.
   for (const [variant, entry] of Object.entries(runs))
-    for (const metric of ['webview', 'paint', 'usable'] as const)
-      record({
-        scenario: 'S1',
-        metric: `startup.${metric}`,
-        variant,
-        unit: 'ms',
-        samples: entry[metric],
-      })
+    for (const [phase, samples] of Object.entries(entry))
+      if (samples.some(Number.isFinite))
+        record({
+          scenario: 'S1',
+          metric: `startup.${phase}`,
+          variant,
+          unit: 'ms',
+          samples,
+        })
 })
 
 // S2: the memory of the app, its WebView2 and the engine when idle.
@@ -531,19 +597,67 @@ async function sendKeys(
 const GENERATORS = import.meta.dirname
 let generated = 0
 
-/** Runs a generator in a new terminal, and closes the terminal after it. */
+/** The ids of the sessions of the engine of a probe. */
+const sessionIds = async (engine: EngineProbe) =>
+  ((await engine.request('session.list', {})) as { id: string }[]).map(
+    (session) => session.id,
+  )
+
+/**
+ * Attaches the engine probe of the run in `base` to the session of the next
+ * terminal, which `open` opens, and turns the page probe on.
+ */
+async function attachProbes(cdp: Cdp, base: string, open: () => Promise<void>) {
+  const engine = await EngineProbe.open(base)
+  try {
+    const known = new Set(await sessionIds(engine))
+    await open()
+    const deadline = now() + 10_000
+    let session: string | undefined
+    while (!session) {
+      if (now() > deadline) throw new Error('The terminal has no new session.')
+      session = (await sessionIds(engine)).find((id) => !known.has(id))
+      if (!session) await pause(50)
+    }
+    await engine.request('session.attach', { session })
+    if (!(await cdp.evaluate<boolean>(PAGE_PROBE)))
+      throw new Error('The page probe found no callbacks of Tauri.')
+    await cdp.evaluate(`window.__vvProbeReset(); window.__vvProbe = true`)
+    return engine
+  } catch (error) {
+    engine.close()
+    throw error
+  }
+}
+
+/** Turns the page probe off, and gives its arrivals and those of `engine`. */
+async function detachProbes(cdp: Cdp, engine: EngineProbe) {
+  engine.close()
+  const page = await cdp.evaluate<[number, number][]>(
+    `(() => { window.__vvProbe = false; return window.__vvFrames.list })()`,
+  )
+  return { engine: engine.arrivals.list, page }
+}
+
+/**
+ * Runs a generator in a new terminal, and closes the terminal after it. With
+ * `probe`, the profile of the app, the probes of the echo path watch it.
+ */
 async function generate(
   started: Started,
   script: string,
   args: string[],
   name: string,
   keys: 'none' | 'ascii' | 'ime' | 'both',
+  probe?: string,
 ) {
   const { cdp } = started
   const log = join(work, `${name}-${++generated}.json`)
   const before = (await titles(cdp)).length
   const fresh = async () => (await titles(cdp)).slice(before)
-  await newTerminal(cdp)
+  const engine = probe
+    ? await attachProbes(cdp, probe, () => newTerminal(cdp))
+    : (await newTerminal(cdp), undefined)
   await run(
     cdp,
     `node "${join(GENERATORS, script)}" ${args.join(' ')} "${log}"`,
@@ -566,48 +680,113 @@ async function generate(
         )
   await titleShows(cdp, new RegExp(`vvperf ${name} exit`), before)
   const shown = await fresh()
+  const probes = engine ? await detachProbes(cdp, engine) : undefined
   const result = JSON.parse(readFileSync(log, 'utf8')) as {
     start: number
     done?: number
     end?: number
     bytes?: number
     frames?: number
-    keys: [number, string][]
+    /** The time of each read, its text, and when the console took its echo. */
+    keys: [number, string, number?][]
   }
   await focusTerminal(cdp)
   await run(cdp, 'exit')
   await pause(2000)
   await key(cdp, 'w', 'KeyW', 87, ['ctrl'])
   await pause(500)
+  const echo = echoes(sent, shown)
   return {
     result,
     shown,
     sent,
-    echo: echoes(sent, shown),
+    echo,
+    stages: probes && stages(sent, echo, result.keys, probes),
     errors: classify(sent, result.keys.map(([, text]) => text).join('')),
   }
 }
 
-/** Records the echo latency of each kind of key, and the input errors. */
+/** The parts of the echo path, in the order that an echo takes them. */
+const STAGES = ['input', 'console', 'engine', 'app', 'terminal'] as const
+type Stage = (typeof STAGES)[number]
+
+/**
+ * The time of each key in each part of the echo path: from the page to the
+ * read of the generator (`input`), from the read to the console that takes
+ * the echo (`console`), from the console to the engine that sends the echo
+ * (`engine`), from the engine to the stream of the page (`app`), and from the
+ * stream to the title of the tab (`terminal`).
+ */
+function stages(
+  sent: Sent[],
+  echo: number[],
+  reads: [number, string, number?][],
+  probes: { engine: [number, number][]; page: [number, number][] },
+): Record<Stage, number>[] {
+  const read: number[] = []
+  const written: number[] = []
+  let count = 0
+  for (const [at, text, wrote] of reads) {
+    count += [...text].length
+    while (read.length < Math.min(count, sent.length)) {
+      read.push(at)
+      written.push(wrote ?? NaN)
+    }
+  }
+  const engineAt = arrivalOf(probes.engine, sent.length)
+  const pageAt = arrivalOf(probes.page, sent.length)
+  return sent.map((key, index) => ({
+    input: (read[index] ?? NaN) - key.at,
+    console: (written[index] ?? NaN) - (read[index] ?? NaN),
+    engine: engineAt[index] - (written[index] ?? NaN),
+    app: pageAt[index] - engineAt[index],
+    terminal: key.at + echo[index] - pageAt[index],
+  }))
+}
+
+/**
+ * Records the echo latency of each kind of key, the time of each part of
+ * its path when the probes watched it, and the input errors.
+ */
 function recordKeys(
   scenarioName: string,
   variant: string,
-  runs: { sent: Sent[]; echo: number[]; errors: ReturnType<typeof classify> }[],
+  runs: {
+    sent: Sent[]
+    echo: number[]
+    stages?: Record<Stage, number>[]
+    errors: ReturnType<typeof classify>
+  }[],
 ) {
   for (const kind of ['ascii', 'ime'] as const) {
+    const ofKind = (_: unknown, index: number, sent: Sent[]) =>
+      (sent[index].latin !== undefined) === (kind === 'ime')
     const latencies = runs.flatMap(({ sent, echo }) =>
-      echo.filter(
-        (_, index) => (sent[index].latin !== undefined) === (kind === 'ime'),
-      ),
+      echo.filter((_, index) => ofKind(_, index, sent)),
     )
-    if (latencies.length)
-      record({
-        scenario: scenarioName,
-        metric: `echo.${kind}`,
-        variant,
-        unit: 'ms',
-        samples: latencies,
-      })
+    if (!latencies.length) continue
+    record({
+      scenario: scenarioName,
+      metric: `echo.${kind}`,
+      variant,
+      unit: 'ms',
+      samples: latencies,
+    })
+    for (const stage of STAGES) {
+      const samples = runs.flatMap(({ sent, stages }) =>
+        (stages ?? [])
+          .filter((_, index) => ofKind(_, index, sent))
+          .map((parts) => parts[stage]),
+      )
+      if (samples.length)
+        record({
+          scenario: scenarioName,
+          metric: `echo.${kind}.${stage}`,
+          variant,
+          unit: 'ms',
+          samples,
+        })
+    }
   }
   for (const error of ['lost', 'repeated', 'latin', 'other'] as const)
     record({
@@ -642,6 +821,7 @@ await scenario('S4 terminal output', 30, async () => {
           [variant.startsWith('ansi') ? 'ansi' : 'ascii', '50'],
           'flood',
           keys,
+          keys === 'none' ? undefined : own.base,
         ).catch((error: unknown) => {
           failures.push({
             scenario: `S4 ${variant} ${n}`,
