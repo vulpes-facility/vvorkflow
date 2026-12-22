@@ -277,6 +277,28 @@ mod tests {
         );
     }
 
+    // A catalog in a folder that another user can change, or behind a link,
+    // never loads at the start.
+    #[cfg(unix)]
+    #[test]
+    fn a_catalog_in_an_exposed_folder_does_not_load() {
+        let mut entry = Fake {
+            fail: AtomicBool::new(false),
+        }
+        .read(MailAgent::Claude)
+        .unwrap();
+        entry.updated_at = 7;
+        let value = serde_json::to_value(Stored {
+            claude: Some(entry),
+            ..Stored::default()
+        })
+        .unwrap();
+        for (_root, file) in super::private_file::tests::exposed_folders(FILE, &value) {
+            let read = Catalog::load(Some(file), None).read();
+            assert!(read.iter().all(|agent| agent.updated_at.is_none()));
+        }
+    }
+
     #[test]
     fn a_catalog_without_a_folder_gives_the_write_error_and_keeps_nothing() {
         let catalog = Catalog::load(

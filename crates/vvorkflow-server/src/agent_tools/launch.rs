@@ -422,4 +422,15 @@ mod tests {
         // An engine without a settings folder keeps the default policy.
         assert!(LaunchPolicy::load(None).set(approved()).is_err());
     }
+
+    // A policy in a folder that another user can change, or behind a link,
+    // never loads at the start.
+    #[cfg(unix)]
+    #[test]
+    fn a_policy_in_an_exposed_folder_does_not_load() {
+        let value = serde_json::to_value(approved()).unwrap();
+        for (_root, file) in private_file::tests::exposed_folders(FILE, &value) {
+            assert_eq!(LaunchPolicy::load(Some(file)).get(), AgentLaunchPolicy::default());
+        }
+    }
 }

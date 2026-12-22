@@ -51,7 +51,7 @@ fn failure(path: &Path, error: impl std::fmt::Display) -> String {
 }
 
 #[cfg(all(test, unix))]
-mod tests {
+pub(super) mod tests {
     use super::*;
     use std::os::unix::fs::{MetadataExt, PermissionsExt};
 
@@ -90,5 +90,33 @@ mod tests {
         // A folder that another user can write is refused.
         std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(0o777)).unwrap();
         assert!(write(&path, &serde_json::json!({})).is_err());
+    }
+
+    /// A good file in a folder that another user can change, or in a folder
+    /// that is a link: each read refuses it, as each write does.
+    pub(crate) fn exposed_folders(name: &str, value: &serde_json::Value) -> Vec<(tempfile::TempDir, std::path::PathBuf)> {
+        let open = tempfile::tempdir().unwrap();
+        let shared = open.path().join("config");
+        write(&shared.join(name), value).unwrap();
+        std::fs::set_permissions(&shared, std::fs::Permissions::from_mode(0o777)).unwrap();
+        let linked = tempfile::tempdir().unwrap();
+        let real = linked.path().join("real");
+        write(&real.join(name), value).unwrap();
+        std::os::unix::fs::symlink(&real, linked.path().join("config")).unwrap();
+        let config = linked.path().join("config");
+        vec![(open, shared.join(name)), (linked, config.join(name))]
+    }
+
+    #[test]
+    fn a_read_checks_the_folder_as_a_write_does() {
+        let value = serde_json::json!({"enabled": true});
+        for (_root, path) in exposed_folders("agent-launch.json", &value) {
+            assert!(read::<serde_json::Value>(&path).is_err(), "{}", path.display());
+            assert!(write(&path, &value).is_err(), "{}", path.display());
+        }
+        // No folder is no file.
+        let root = tempfile::tempdir().unwrap();
+        let missing = root.path().join("none").join("agent-launch.json");
+        assert_eq!(read::<serde_json::Value>(&missing).unwrap(), None);
     }
 }
