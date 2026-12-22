@@ -102,7 +102,7 @@ The character is the value of `key` as the webview of the system gives it, and t
 In the app on macOS, WKWebView gives Command+Shift+] as `key` `]` with `shiftKey` and `metaKey` (`code` `BracketRight`), and Command+Shift+[ as `[`, so their shortcuts are `cmd+shift+]` and `cmd+shift+[`.\
 It gives Control+Tab as `key` `Tab` with `ctrlKey`.\
 Chromium gives `}` and `{` for the same keys with Shift.\
-On Linux, GTK gives Ctrl+Shift+Tab as `ISO_Left_Tab`.
+On Linux, GTK gives Ctrl+Shift+Tab as `ISO_Left_Tab`.\
 With a text area in focus, WebKitGTK 2.54.3 gives the page `key` `Unidentified`, `code` `Tab`, `ctrlKey` and `shiftKey`.\
 For Ctrl+Tab, Ctrl+PageUp and Ctrl+PageDown, both `key` and `code` are `Tab`, `PageUp` and `PageDown`, respectively.
 
@@ -197,6 +197,9 @@ A terminal keeps each key that `terminalKeyTarget` does not give to the workbenc
 6. **About vvorkflow** opens a modal dialog with the version of the app, and `debug build` for a build without optimizations, the release and the protocol of the engine of the window, or **Not connected**, the name, the version and the architecture of the system, the web view and its version (WebView2 on Windows, WebKitGTK on Linux), and the license with its copyright line.\
    The app core reads these facts on the computer, with no network.\
    **Copy** copies them as plain text for a bug report, and **OK** or Escape closes the dialog.\
+   **Copy** MUST start the clipboard write in the handler for the press because WebKit can refuse a later write.\
+   When the dialog closes, it MUST discard the result of each pending copy, even if the copy ends after the dialog opens again.\
+   A copy that the clipboard refuses shows its error, and never the mark of an earlier copy.\
    The dialog opens with its facts, so that it never changes its size, and gives the focus back to the element that had it before the menu or the command palette.\
    On macOS, the app menu keeps the About panel of the system, and **About vvorkflow** in the command palette opens this dialog, which adds the engine and **Copy**.
 

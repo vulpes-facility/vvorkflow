@@ -136,7 +136,7 @@ pub async fn serve_configured(
         }
         None => None,
     };
-    let mut manager = access::Manager::start(
+    let mut manager = access::Manager::<mailbox::Mail>::start(
         remote.is_none().then_some(endpoint),
         engine.canonical_projects_root(),
         settings.as_deref(),
@@ -220,6 +220,9 @@ pub async fn serve_configured(
         hello: limits.hello,
         stop: Arc::clone(&stop),
     });
+    if let Some(snapshot) = manager.snapshot.take() {
+        shared.mail.adopt(&shared, snapshot).await;
+    }
     manager.sync(&direct, &shared.mail);
     let (clients, mut count) = watch::channel(0_usize);
     let clients = Clients {

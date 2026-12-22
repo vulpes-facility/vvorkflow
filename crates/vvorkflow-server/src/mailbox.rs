@@ -5,6 +5,7 @@ mod activity;
 mod cli;
 mod codex;
 pub(crate) mod discovery;
+pub(crate) mod handover;
 mod history;
 mod ide;
 mod identity;
@@ -183,6 +184,7 @@ struct Letter {
     group: Option<Uuid>,
 }
 
+#[derive(Serialize, Deserialize)]
 struct Receipt {
     room: Option<String>,
     // A lost response reserves the same message and destination across reconnects.
@@ -194,13 +196,14 @@ struct Receipt {
 
 // The latest arrival identifies a wake, independently of earlier pending mail.
 // A slow listener can coalesce consecutive changes in the watch channel.
-#[derive(Clone, Default)]
+#[derive(Clone, Default, Serialize, Deserialize)]
 struct Signal {
     batch: Option<Uuid>,
     via_hook: bool,
     thread: Option<Uuid>,
     // A slow owner can skip a whole batch. Only the latest drain needs
     // confirmation. Replacing the sender also releases a superseded wait.
+    #[serde(skip)]
     settled: Option<watch::Sender<()>>,
 }
 
@@ -216,6 +219,7 @@ impl Signal {
     }
 }
 
+#[derive(Serialize, Deserialize)]
 struct Member {
     address: Uuid,
     rooms: rooms::Rooms,
@@ -225,7 +229,9 @@ struct Member {
     agent: Agent,
     workspace: String,
     binding: (Uuid, Uuid),
+    #[serde(skip)]
     _credential: Option<registration::Credential>,
+    #[serde(skip)]
     origin: Option<registration::Workspace>,
     monitor_key: Option<Uuid>,
     // The order of the registration of a Claude Code run among all of them,
@@ -236,11 +242,14 @@ struct Member {
     // changes nothing.
     registration: u64,
     continues: Option<Uuid>,
+    #[serde(with = "handover::letters")]
     pending: VecDeque<Letter>,
+    #[serde(skip)]
     marker: Option<resume::Marker>,
     unavailable: Option<Uuid>,
     sent: HashMap<String, Receipt>,
     unconfirmed: std::collections::HashSet<(Uuid, Uuid)>,
+    #[serde(with = "handover::signal")]
     signal: watch::Sender<Signal>,
     turn: codex::Turn,
 }
@@ -249,6 +258,7 @@ struct Member {
 pub(crate) struct Mail {
     pub(crate) device: Option<Arc<crate::Device>>,
     runs: Mutex<HashMap<Uuid, Member>>,
+    transfer: handover::Transfer,
     // Always take the live registry lock before this one.
     resumes: Mutex<resume::Resumes>,
     // Wakes the monitors when a Claude Code run registers or ends.
@@ -370,6 +380,9 @@ impl Mail {
             .map(|(ep, _, address)| resume::Marker::new(ep, *address, &workspace))
             .transpose()?;
         let mut members = self.members();
+        if self.frozen() {
+            return Err(handover::BUSY);
+        }
         if let Some((&id, member)) = members
             .iter_mut()
             .find(|(_, m)| m.agent == agent && m.binding.1 == binding.1)
@@ -504,6 +517,10 @@ impl Mail {
     }
 
     fn unregister(&self, members: &mut HashMap<Uuid, Member>, id: Uuid) {
+        if self.frozen() {
+            self.transfer.ended.lock().unwrap().insert(id);
+            return;
+        }
         self.end(members, id, None);
     }
 
@@ -535,6 +552,9 @@ impl Mail {
         caller: Option<(&str, &str)>,
     ) -> Result<Answer, &'static str> {
         let mut members = self.members();
+        if self.frozen() {
+            return Err(handover::BUSY);
+        }
         let Some((&id, member)) = members
             .iter_mut()
             .find(|(_, m)| m.agent == agent && m.binding == (key, native))
