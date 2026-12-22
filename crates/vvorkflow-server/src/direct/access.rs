@@ -286,11 +286,22 @@ fn addresses() -> Vec<String> {
         .collect()
 }
 
-pub(crate) struct Manager {
+// Access owns the transport and the lock. The mail implementation validates
+// the private snapshot before the previous engine can give up ownership.
+pub(crate) trait MailHandover: Send + Sync + Sized {
+    type Snapshot: Send + Sync;
+    fn parse_snapshot(text: &str) -> Option<Self::Snapshot>;
+    fn freeze(&self) -> impl Future<Output = Result<String, String>> + Send;
+    fn finish_transfer(&self, commit: bool);
+    fn set_peers(self: &Arc<Self>, enabled: bool, peers: Vec<Peer>);
+    fn connection_status(&self, discover: bool) -> impl Future<Output = MailStatus> + Send;
+}
+
+pub(crate) struct Manager<M: MailHandover> {
     pub(crate) profile: Option<Arc<Profile>>,
     primary: Option<std::fs::File>,
     pub(crate) cold: bool,
-    pub(crate) snapshot: Option<crate::mailbox::handover::MailboxSnapshot>,
+    pub(crate) snapshot: Option<M::Snapshot>,
     transferring: bool,
     retired: Option<(RecommendedWatcher, RecommendedWatcher)>,
     file: Option<PathBuf>,
@@ -304,7 +315,7 @@ pub(crate) struct Manager {
     // An unconfirmed grant never survives a handover.
     unconfirmed: Vec<Unconfirmed>,
 }
-impl Manager {
+impl<M: MailHandover> Manager<M> {
     pub async fn start(
         endpoint: Option<&Endpoint>,
         root: &Path,
@@ -393,7 +404,7 @@ impl Manager {
         .err();
     }
 
-    pub fn sync(&self, direct: &Option<DirectListener>, mail: &Arc<crate::mailbox::Mail>) {
+    pub fn sync(&self, direct: &Option<DirectListener>, mail: &Arc<M>) {
         if self.file.is_some() {
             // A malformed trust file revokes routes in both directions.
             let peers = direct
@@ -407,7 +418,7 @@ impl Manager {
         &mut self,
         cmd: Command,
         direct: &mut Option<DirectListener>,
-        mail: &Arc<crate::mailbox::Mail>,
+        mail: &Arc<M>,
     ) {
         if !cmd.reply.is_closed() {
             let changed = !matches!(
@@ -846,7 +857,7 @@ async fn pair_device<S: AsyncRead + AsyncWrite + Unpin>(
 pub(crate) async fn serve<S: AsyncRead + AsyncWrite + Unpin>(
     mut ws: WebSocketStream<S>,
     tx: &Sender,
-    mail: &crate::mailbox::Mail,
+    mail: &Arc<impl MailHandover>,
 ) {
     match timeout(Duration::from_secs(5), read(&mut ws)).await {
         Ok(Ok(Local::Handover(claim))) => {

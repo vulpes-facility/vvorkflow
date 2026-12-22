@@ -1,7 +1,6 @@
 //! Transfer only the desktop-managed listener. A private file lock gives
 //! one process the right to start sessions and accept new connections.
 use super::*;
-use crate::mailbox::handover::MailboxSnapshot;
 use ring::{
     hmac,
     rand::{SecureRandom, SystemRandom},
@@ -15,10 +14,10 @@ pub(crate) const SECONDARY: &str =
 
 pub(super) type Grants = std::collections::HashMap<String, [u8; 32]>;
 
-struct Previous {
+struct Previous<S> {
     ws: WebSocketStream<ClientStream>,
     grants: Grants,
-    snapshot: Option<MailboxSnapshot>,
+    snapshot: Option<S>,
 }
 
 fn random_token() -> std::io::Result<[u8; 32]> {
@@ -122,7 +121,7 @@ impl Profile {
     // release or a different root must leave that owner alone. Ask every
     // earlier engine at once, so that one that does not answer never uses up
     // the deadline of the owner.
-    async fn request(&self) -> Option<Previous> {
+    async fn request<M: MailHandover>(&self) -> Option<Previous<M::Snapshot>> {
         self.handover_key.as_ref()?;
         let release = self.endpoint.version()?.to_string();
         let mut others = self.endpoint.others().ok()?;
@@ -149,7 +148,7 @@ impl Profile {
                     } else if let Ok(grants) = serde_json::from_str::<Grants>(&text) {
                         (grants, None)
                     } else {
-                        let snapshot = MailboxSnapshot::parse(&text)?;
+                        let snapshot = M::parse_snapshot(&text)?;
                         (read(&mut ws).await.ok()?, Some(snapshot))
                     };
                     Some(Previous {
@@ -171,7 +170,7 @@ impl Profile {
 
 // A client task can outlive the serve loop. Retire its writers before
 // the profile lock drops, including on a cancelled server.
-impl Drop for Manager {
+impl<M: MailHandover> Drop for Manager<M> {
     fn drop(&mut self) {
         if let Some(profile) = &self.profile {
             profile.active.store(false, Ordering::Release);
@@ -180,7 +179,7 @@ impl Drop for Manager {
     }
 }
 
-impl Manager {
+impl<M: MailHandover> Manager<M> {
     // A previous release might have no connected workbench left to
     // retire it. Never ask an unrelated process or a headless listener.
     pub(super) async fn legacy(&self) -> Option<(Endpoint, crate::EngineClient)> {
@@ -223,7 +222,7 @@ impl Manager {
         let mut previous = None;
         if self.primary.is_none() {
             let deadline = tokio::time::Instant::now() + DEADLINE;
-            previous = tokio::time::timeout_at(deadline, profile.request())
+            previous = tokio::time::timeout_at(deadline, profile.request::<M>())
                 .await
                 .ok()
                 .flatten();
@@ -388,6 +387,7 @@ impl Manager {
 #[cfg(test)]
 mod tests {
     use super::*;
+    type Manager = super::Manager<crate::mailbox::Mail>;
 
     // An engine in a temporary folder before its start. It never reads the
     // trust file of this user.
