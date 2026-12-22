@@ -9,6 +9,8 @@ use vvorkflow_protocol::{Event, SessionEnded, SessionInfo};
 pub(super) struct MatchProcesses {
     profile: String,
     token: Option<[u8; 32]>,
+    #[serde(default)]
+    restore: std::collections::HashSet<String>,
     processes: Vec<u32>,
     monitor_key: Option<Uuid>,
     registration: Option<Registration>,
@@ -55,7 +57,7 @@ impl SessionHost for Sessions {
             admitted: Vec::new(),
             sessions: Vec::new(),
         };
-        if request.registration.is_some() || monitor.is_some() {
+        if request.registration.is_some() || monitor.is_some() || !request.restore.is_empty() {
             for info in self
                 .list()
                 .into_iter()
@@ -66,11 +68,15 @@ impl SessionHost for Sessions {
                 {
                     result.admitted.push(info.id.clone());
                 }
-                if let Some(scope) = &request.registration
-                    && (request.token.is_none()
-                        || result.shells.contains(&info.id)
-                        || result.admitted.contains(&info.id)
-                        || (result.shells.is_empty() && monitor.is_none() && scope.includes(&info)))
+                if request.restore.contains(&info.id)
+                    || request.registration.as_ref().is_some_and(|scope| {
+                        request.token.is_none()
+                            || result.shells.contains(&info.id)
+                            || result.admitted.contains(&info.id)
+                            || (result.shells.is_empty()
+                                && monitor.is_none()
+                                && scope.includes(&info))
+                    })
                 {
                     result.sessions.push(vvorkflow_engine::session_info(info));
                 }
@@ -92,7 +98,13 @@ impl Drop for LocalWatch {
 
 fn watch(session: Arc<Session>, client: u64, end: Arc<Notify>) -> Option<LocalWatch> {
     session
-        .watch_end(client, Arc::new(move || end.notify_one()))
+        .watch_end(
+            client,
+            Arc::new(move || {
+                end.notify_waiters();
+                end.notify_one();
+            }),
+        )
         .then_some(LocalWatch { session, client })
 }
 
@@ -163,14 +175,16 @@ impl Drop for RemoteWatch {
     }
 }
 
+#[derive(Clone)]
 enum Life {
-    Here(LocalWatch),
+    Here(Arc<LocalWatch>),
     Earlier {
         ended: Arc<AtomicBool>,
         _watch: Arc<RemoteWatch>,
     },
 }
 
+#[derive(Clone)]
 pub(super) struct Terminal {
     pub engine: String,
     pub info: SessionInfo,
@@ -226,6 +240,7 @@ impl Hosts {
                 .unwrap_or_default(),
             processes: processes.to_vec(),
             token: None,
+            restore: Default::default(),
             monitor_key: monitor,
             registration: registration.map(|(_, scope)| Registration {
                 cwd: scope.cwd.clone(),
@@ -250,19 +265,49 @@ impl Hosts {
                         engine: engine.to_owned(),
                         admitted: here.admitted.contains(&info.id),
                         info,
-                        life: Life::Here(w),
+                        life: Life::Here(Arc::new(w)),
                     });
                 }
             }
         }
         hosts.admitted = here.admitted;
+        Self::earlier(hosts, shared, request, None).await
+    }
+
+    pub(super) async fn restore(
+        shared: &Shared,
+        ids: HashMap<String, std::collections::HashSet<String>>,
+    ) -> Self {
+        let Some(profile) = &shared.profile else {
+            return Self::default();
+        };
+        let request = MatchProcesses {
+            token: None,
+            profile: profile.key.clone(),
+            processes: vec![],
+            monitor_key: None,
+            registration: None,
+            restore: Default::default(),
+        };
+        Self::earlier(Self::default(), shared, request, Some(ids)).await
+    }
+
+    async fn earlier(
+        mut hosts: Self,
+        shared: &Shared,
+        request: MatchProcesses,
+        restore: Option<HashMap<String, std::collections::HashSet<String>>>,
+    ) -> Self {
         let Some(profile) = shared.profile.as_ref().filter(|p| p.active()) else {
             return hosts;
         };
         // A PTY process and a monitor key each belong to only one host.
         if !hosts.shells.is_empty()
-            || (registration.is_none() && !hosts.admitted.is_empty())
-            || (registration.is_none() && monitor.is_none() && processes.is_empty())
+            || (request.registration.is_none() && !hosts.admitted.is_empty())
+            || (restore.is_none()
+                && request.registration.is_none()
+                && request.monitor_key.is_none()
+                && request.processes.is_empty())
         {
             return hosts;
         }
@@ -276,8 +321,16 @@ impl Hosts {
             .unwrap_or_default()
             .into_iter()
             .filter(|ep| ep.earlier_than(&shared.endpoint) && grants.contains_key(ep.name()))
+            .filter(|ep| {
+                restore
+                    .as_ref()
+                    .is_none_or(|ids| ids.contains_key(ep.name()))
+            })
             .map(|ep| {
                 let mut query = request.clone();
+                if let Some(ids) = &restore {
+                    query.restore = ids[ep.name()].clone();
+                }
                 query.token = grants.get(ep.name()).copied();
                 let query = Request::MatchProcesses(Box::new(query));
                 async move {
@@ -291,7 +344,7 @@ impl Hosts {
             })
             .collect::<futures_util::stream::FuturesUnordered<_>>();
         let deadline = Instant::now()
-            + if registration.is_some() {
+            + if request.registration.is_some() || restore.is_some() {
                 Duration::from_secs(1)
             } else {
                 Duration::from_millis(350)
@@ -321,12 +374,14 @@ impl Hosts {
                     };
                     if let Some(flag) = signals.get(&event.session) {
                         flag.store(true, Ordering::Release);
+                        end.notify_waiters();
                         end.notify_one();
                     }
                 }
                 for flag in signals.values() {
                     flag.store(true, Ordering::Release);
                 }
+                end.notify_waiters();
                 end.notify_one();
             });
             let watcher = Arc::new(RemoteWatch(task.abort_handle()));
@@ -467,6 +522,7 @@ mod tests {
         let probe = MatchProcesses {
             profile: String::new(),
             token: Some([1; 32]),
+            restore: Default::default(),
             processes: vec![],
             monitor_key: Some(Uuid::new_v4()),
             registration: Some(Registration {
@@ -480,7 +536,15 @@ mod tests {
         scoped.monitor_key = None;
         scoped.registration.as_mut().unwrap().workspace = Some("other".into());
         assert!(first.sessions().matches(&scoped).sessions.is_empty());
+        // The middle version has no terminals. Its successor needs the
+        // original host grant even after that middle engine retires.
+        let middle = old.of_version("0.10.1");
+        let between = start(&middle, &Arc::new(Engine::new(&root).unwrap()), &settings).await;
         let primary = start(&new, &second, &settings).await;
+        timeout(Duration::from_secs(5), between)
+            .await
+            .unwrap()
+            .unwrap();
         // Knowing the profile name, process and monitor key is insufficient.
         let profile_key = discovery::resolve(old.clone(), None)
             .unwrap()
@@ -490,6 +554,7 @@ mod tests {
             let probe = Request::MatchProcesses(Box::new(MatchProcesses {
                 profile: profile_key.clone(),
                 token,
+                restore: Default::default(),
                 processes: vec![pid.parse().unwrap()],
                 monitor_key: Some(key),
                 registration: Some(Registration {
@@ -573,6 +638,153 @@ mod tests {
                 .unwrap()
                 .is_err()
         );
+        primary.abort();
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 3)]
+    async fn the_primary_adopts_the_same_live_mailboxes_and_credentials() {
+        #[cfg(unix)]
+        let dir = tempfile::tempdir_in("/tmp").unwrap();
+        #[cfg(windows)]
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        let settings = root.join("config/settings.json");
+        std::fs::create_dir_all(settings.parent().unwrap()).unwrap();
+        let old = Endpoint::in_folder(root.join("run")).of_version("0.10.0");
+        let new = old.of_version("0.11.0");
+        let first = Arc::new(Engine::new(&root).unwrap());
+        let second = Arc::new(Engine::new(&root).unwrap());
+        let earlier = start(&old, &first, &settings).await;
+        let session = first
+            .create_session(vvorkflow_protocol::CreateSession {
+                columns: 80,
+                rows: 24,
+                profile: None,
+                worktree: None,
+                workspace: Some("alpha".into()),
+            })
+            .unwrap();
+        let mut owners = Vec::new();
+        let mut agents = Vec::new();
+        for _ in 0..2 {
+            let native = Uuid::new_v4();
+            let mut ws = cli::request(
+                &old,
+                Request::Register {
+                    scope: registration::Scope {
+                        cwd: root.clone(),
+                        workspace: None,
+                        terminal: None,
+                        processes: vec![],
+                        cleared: false,
+                        resumed: false,
+                    },
+                    agent: Agent::Claude,
+                    native,
+                    monitor: None,
+                },
+            )
+            .await
+            .unwrap();
+            let Ok(Response::Data(data)) = cli::read(&mut ws).await else {
+                panic!("registration failed")
+            };
+            let profile = discovery::resolve(old.clone(), None)
+                .unwrap()
+                .profile
+                .unwrap();
+            let file = registration::path(&old, Some(&profile), Agent::Claude, native).unwrap();
+            let key = Uuid::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+            agents.push((native, key, data["id"].as_str().unwrap().to_owned(), file));
+            owners.push(ws);
+        }
+        let call = |ep: Endpoint, i: usize, command| {
+            let (native, key, _, _) = agents[i];
+            async move {
+                let mut ws = cli::request(
+                    &ep,
+                    Request::Plugin {
+                        processes: vec![],
+                        agent: Agent::Claude,
+                        native,
+                        key,
+                        command: Some(command),
+                    },
+                )
+                .await
+                .unwrap();
+                let Ok(Response::Data(data)) = cli::read(&mut ws).await else {
+                    panic!("mail command failed")
+                };
+                data
+            }
+        };
+        let send = || Command::Send {
+            target: Target::Agent(agents[1].2.clone()),
+            key: "once".into(),
+            body: "before the switch".into(),
+        };
+        let sent = call(old.clone(), 0, send()).await;
+        call(
+            old.clone(),
+            1,
+            Command::Join {
+                room: "shared".into(),
+                description: None,
+            },
+        )
+        .await;
+        call(
+            old.clone(),
+            1,
+            Command::Subscribe {
+                topic: "room.describe".into(),
+                enabled: true,
+            },
+        )
+        .await;
+        let primary = start(&new, &second, &settings).await;
+        assert_eq!(
+            discovery::resolve(old.clone(), None)
+                .unwrap()
+                .endpoint
+                .name(),
+            new.name()
+        );
+        // The terminal still owns both runs after a handover, even when
+        // the original registration sockets can no longer serve them.
+        tokio::time::sleep(Duration::from_secs(11)).await;
+        assert_eq!(
+            call(new.clone(), 1, Command::Whoami).await["id"],
+            agents[1].2
+        );
+        assert_eq!(
+            call(new.clone(), 1, Command::Rooms(None)).await["joined"],
+            json!(["shared"])
+        );
+        assert!(
+            call(new.clone(), 1, Command::Subscriptions).await["subscriptions"]
+                .as_array()
+                .unwrap()
+                .contains(&json!("room.describe"))
+        );
+        assert_eq!(call(new.clone(), 0, send()).await["duplicate"], true);
+        let pending = call(new.clone(), 1, Command::Inbox).await;
+        assert_eq!(pending.as_array().unwrap().len(), 1);
+        assert_eq!(pending[0]["id"], sent["id"]);
+        assert_eq!(std::fs::read(&agents[1].3).unwrap(), agents[1].1.as_bytes());
+        first.sessions().get(&session.id).unwrap().kill();
+        timeout(Duration::from_secs(6), earlier)
+            .await
+            .unwrap()
+            .unwrap();
+        timeout(Duration::from_secs(3), async {
+            while agents.iter().any(|a| a.3.exists()) {
+                tokio::time::sleep(Duration::from_millis(10)).await
+            }
+        })
+        .await
+        .unwrap();
         primary.abort();
     }
 }

@@ -48,6 +48,7 @@ pub(super) fn check_message(key: &str, body: &str) -> Result<(), &'static str> {
     Ok(())
 }
 
+#[derive(Serialize, Deserialize)]
 pub(super) struct Broadcast {
     room: String,
     digest: [u8; 32],
@@ -177,6 +178,9 @@ impl Mail {
     pub(super) fn merge_descriptions(&self, remote: &Rooms) {
         let mut changed = false;
         let mut members = self.members();
+        if self.frozen() {
+            return;
+        }
         for member in members.values_mut() {
             changed |= self.update_rooms(member, |rooms| {
                 for (name, value) in rooms {

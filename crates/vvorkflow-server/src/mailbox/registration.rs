@@ -30,7 +30,7 @@ fn prefix(endpoint: &Endpoint, profile: Option<&str>) -> String {
     )
 }
 
-fn path(
+pub(super) fn path(
     endpoint: &Endpoint,
     profile: Option<&str>,
     agent: Agent,
@@ -146,14 +146,19 @@ impl Credentials {
                 let _ = answer.send(result);
             }),
         );
-        let credential = Credential {
+        (self.adopt(endpoint, agent, native), answered)
+    }
+
+    /// The old owner drained the queue and disarmed deletion. The atomic
+    /// file stays in place, so a reader never sees a missing credential.
+    pub(super) fn adopt(&self, endpoint: &Endpoint, agent: Agent, native: Uuid) -> Credential {
+        Credential {
             profile: self.profile.clone(),
             endpoint: endpoint.clone(),
             agent,
             native,
-            jobs: jobs.cloned(),
-        };
-        (credential, answered)
+            jobs: self.jobs().cloned(),
+        }
     }
 
     /// Gives `value` back when the earlier writes and removals are done.
@@ -561,10 +566,14 @@ mod tests {
     async fn a_delayed_drop_cannot_remove_the_next_owners_credential() {
         let (root, endpoint) = endpoint();
         let settings = root.path().join("settings.json");
-        let manager =
-            crate::access::Manager::start(Some(&endpoint), root.path(), Some(&settings), &mut None)
-                .await
-                .unwrap();
+        let manager = crate::access::Manager::<Mail>::start(
+            Some(&endpoint),
+            root.path(),
+            Some(&settings),
+            &mut None,
+        )
+        .await
+        .unwrap();
         assert!(manager.cold);
         let profile = manager.profile.clone().unwrap();
         let mut credentials = Credentials::default();
@@ -576,10 +585,14 @@ mod tests {
         drop(first);
         drop(manager);
         let new = endpoint.of_version("999.0.0");
-        let next =
-            crate::access::Manager::start(Some(&new), root.path(), Some(&settings), &mut None)
-                .await
-                .unwrap();
+        let next = crate::access::Manager::<Mail>::start(
+            Some(&new),
+            root.path(),
+            Some(&settings),
+            &mut None,
+        )
+        .await
+        .unwrap();
         assert_eq!(next.profile.as_ref().unwrap().key, profile.key);
         let key = Uuid::new_v4();
         let file = store(&new, Some(&profile.key), Agent::Claude, native, key).unwrap();
@@ -964,5 +977,60 @@ mod tests {
             }
         }
         assert_eq!(warned, 3);
+    }
+}
+
+/// Only these terminal identifiers cross the handover. The new primary
+/// gets fresh end watches from each session host.
+#[derive(Serialize, Deserialize)]
+pub(super) struct Origin {
+    pub(super) sessions: Vec<(String, String)>,
+    captured: bool,
+    exact: bool,
+    cleared: bool,
+    resumed: bool,
+}
+impl Workspace {
+    pub(super) fn ended(&self) -> bool {
+        self.sessions.iter().all(Terminal::has_ended)
+    }
+    pub(super) fn export(&self) -> Origin {
+        Origin {
+            sessions: self
+                .sessions
+                .iter()
+                .map(|s| (s.engine.clone(), s.id().to_owned()))
+                .collect(),
+            captured: self.captured,
+            exact: self.exact,
+            cleared: self.cleared,
+            resumed: self.resumed,
+        }
+    }
+}
+impl Origin {
+    pub(super) fn restore(self, hosts: &Hosts, key: &str) -> Option<Workspace> {
+        let sessions: Vec<_> = hosts
+            .sessions
+            .iter()
+            .filter(|s| {
+                s.info.workspace.as_deref() == Some(key)
+                    && !s.has_ended()
+                    && self
+                        .sessions
+                        .iter()
+                        .any(|(engine, id)| engine == &s.engine && id == s.id())
+            })
+            .cloned()
+            .collect();
+        (!sessions.is_empty()).then(|| Workspace {
+            key: key.to_owned(),
+            sessions,
+            end: hosts.end.clone(),
+            captured: self.captured,
+            exact: self.exact,
+            cleared: self.cleared,
+            resumed: self.resumed,
+        })
     }
 }

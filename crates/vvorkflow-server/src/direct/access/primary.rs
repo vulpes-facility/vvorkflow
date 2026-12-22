@@ -14,9 +14,10 @@ pub(crate) const SECONDARY: &str =
 
 pub(super) type Grants = std::collections::HashMap<String, [u8; 32]>;
 
-struct Previous {
+struct Previous<S> {
     ws: WebSocketStream<ClientStream>,
     grants: Grants,
+    snapshot: Option<S>,
 }
 
 fn random_token() -> std::io::Result<[u8; 32]> {
@@ -120,7 +121,7 @@ impl Profile {
     // release or a different root must leave that owner alone. Ask every
     // earlier engine at once, so that one that does not answer never uses up
     // the deadline of the owner.
-    async fn request(&self) -> Option<Previous> {
+    async fn request<M: MailHandover>(&self) -> Option<Previous<M::Snapshot>> {
         self.handover_key.as_ref()?;
         let release = self.endpoint.version()?.to_string();
         let mut others = self.endpoint.others().ok()?;
@@ -130,6 +131,7 @@ impl Profile {
             .map(|ep| {
                 let proof = self.proof(&ep, &release);
                 let request = Local::Handover(Handover {
+                    mail_handover: Some(1),
                     host_proof: proof,
                     profile: self.key.clone(),
                     release: release.clone(),
@@ -141,12 +143,19 @@ impl Profile {
                     let Message::Text(text) = ws.next().await?.ok()? else {
                         return None;
                     };
-                    let grants = if matches!(text.as_str(), "true" | "false") {
-                        Grants::new()
+                    let (grants, snapshot) = if matches!(text.as_str(), "true" | "false") {
+                        (Grants::new(), None)
+                    } else if let Ok(grants) = serde_json::from_str::<Grants>(&text) {
+                        (grants, None)
                     } else {
-                        serde_json::from_str(&text).ok()?
+                        let snapshot = M::parse_snapshot(&text)?;
+                        (read(&mut ws).await.ok()?, Some(snapshot))
                     };
-                    Some(Previous { ws, grants })
+                    Some(Previous {
+                        ws,
+                        grants,
+                        snapshot,
+                    })
                 }
             })
             .collect::<futures_util::stream::FuturesUnordered<_>>();
@@ -161,7 +170,7 @@ impl Profile {
 
 // A client task can outlive the serve loop. Retire its writers before
 // the profile lock drops, including on a cancelled server.
-impl Drop for Manager {
+impl<M: MailHandover> Drop for Manager<M> {
     fn drop(&mut self) {
         if let Some(profile) = &self.profile {
             profile.active.store(false, Ordering::Release);
@@ -170,7 +179,7 @@ impl Drop for Manager {
     }
 }
 
-impl Manager {
+impl<M: MailHandover> Manager<M> {
     // A previous release might have no connected workbench left to
     // retire it. Never ask an unrelated process or a headless listener.
     pub(super) async fn legacy(&self) -> Option<(Endpoint, crate::EngineClient)> {
@@ -213,7 +222,7 @@ impl Manager {
         let mut previous = None;
         if self.primary.is_none() {
             let deadline = tokio::time::Instant::now() + DEADLINE;
-            previous = tokio::time::timeout_at(deadline, profile.request())
+            previous = tokio::time::timeout_at(deadline, profile.request::<M>())
                 .await
                 .ok()
                 .flatten();
@@ -233,6 +242,9 @@ impl Manager {
             }
         }
         if self.primary.is_none() {
+            if let Some(mut old) = previous {
+                let _ = timeout(Duration::from_secs(1), send(&mut old.ws, &false)).await;
+            }
             // A newer release already runs, or the owner is unavailable.
             if let Some(file) = &self.file {
                 (self.enabled, self.preferred) = Preference::read(file)?;
@@ -246,19 +258,28 @@ impl Manager {
         // and a busy address opens at a retry, also while the previous owner
         // still frees the port as it drains.
         self.restore(direct).await;
-        if let Some(Previous { mut ws, grants }) = previous {
+        if let Some(Previous {
+            mut ws,
+            snapshot,
+            grants,
+        }) = previous
+        {
             *profile.locked_grants() = grants;
-            let _ = timeout(DEADLINE, send(&mut ws, &true)).await;
+            self.snapshot = snapshot;
+            let _ = timeout(Duration::from_secs(1), async {
+                send(&mut ws, &true).await?;
+                if self.snapshot.is_some() {
+                    read::<_, bool>(&mut ws).await?;
+                }
+                Ok::<(), String>(())
+            })
+            .await;
         }
         profile.active.store(true, Ordering::Release);
         Ok(())
     }
 
-    pub(super) async fn release(
-        &mut self,
-        claim: Handover,
-        direct: &mut Option<DirectListener>,
-    ) -> Result<Reply, String> {
+    pub(super) fn owner_for(&self, claim: &Handover) -> Result<Arc<Profile>, String> {
         let profile = self.profile.clone().ok_or(SECONDARY)?;
         if !profile.active()
             || claim.profile != profile.key
@@ -269,10 +290,21 @@ impl Manager {
         {
             return Err(SECONDARY.into());
         }
+        if (claim.host_proof.is_some() || claim.mail_handover.is_some())
+            && !profile.authenticates(claim)
+        {
+            return Err(SECONDARY.into());
+        }
+        Ok(profile)
+    }
+
+    pub(super) async fn release(
+        &mut self,
+        claim: Handover,
+        direct: &mut Option<DirectListener>,
+    ) -> Result<Reply, String> {
+        let profile = self.owner_for(&claim)?;
         let token = if claim.host_proof.is_some() {
-            if !profile.authenticates(&claim) {
-                return Err(SECONDARY.into());
-            }
             Some(random_token().map_err(error)?)
         } else {
             None
@@ -355,6 +387,7 @@ impl Manager {
 #[cfg(test)]
 mod tests {
     use super::*;
+    type Manager = super::Manager<crate::mailbox::Mail>;
 
     // An engine in a temporary folder before its start. It never reads the
     // trust file of this user.
@@ -365,6 +398,7 @@ mod tests {
         Manager {
             primary: None,
             cold: true,
+            snapshot: None,
             profile: Some(Arc::new(Profile::new(
                 &endpoint,
                 folder,
@@ -438,6 +472,100 @@ mod tests {
             }
             read(&mut ws).await.unwrap()
         })
+    }
+
+    #[tokio::test]
+    async fn a_hung_or_crashed_previous_owner_cannot_hold_the_new_owner_after_commit() {
+        for hang in [false, true] {
+            let dir = folder();
+            let mut manager = engine(dir.path());
+            let profile = manager.profile.clone().unwrap();
+            let lock = profile.claim().unwrap().unwrap();
+            let mut listener = profile.endpoint.of_version("0.0.1").bind().unwrap();
+            let previous = tokio::spawn(async move {
+                let (mut ws, local) = request(&mut listener).await;
+                assert!(matches!(
+                    local,
+                    Local::Handover(Handover {
+                        mail_handover: Some(1),
+                        ..
+                    })
+                ));
+                drop(lock);
+                if hang {
+                    let snapshot = crate::mailbox::Mail::default().freeze().await.unwrap();
+                    ws.send(Message::text(snapshot)).await.unwrap();
+                    send(&mut ws, &Grants::new()).await.unwrap();
+                    assert!(read::<_, bool>(&mut ws).await.unwrap());
+                    std::future::pending::<()>().await;
+                }
+            });
+            timeout(Duration::from_secs(3), manager.start_primary(&mut None))
+                .await
+                .unwrap()
+                .unwrap();
+            assert!(!manager.secondary());
+            assert_eq!(manager.snapshot.is_some(), hang);
+            assert_eq!(manager.cold, !hang);
+            previous.abort();
+        }
+    }
+
+    #[tokio::test]
+    async fn a_request_for_mail_needs_proof_before_any_freeze_or_release() {
+        let dir = folder();
+        let (mut manager, mut direct, _) = primary(dir.path()).await;
+        let mail = Arc::new(crate::mailbox::Mail::default());
+        let profile = manager.profile.clone().unwrap();
+        for host_proof in [
+            None,
+            Some(vec![0; 32]),
+            profile.proof(&profile.endpoint, "998.0.0"),
+        ] {
+            let change = Change::Handover(Handover {
+                profile: profile.key.clone(),
+                release: "999.0.0".into(),
+                first: vvorkflow_protocol::FIRST_SESSION_PROTOCOL,
+                protocol: vvorkflow_protocol::PROTOCOL_VERSION,
+                mail_handover: Some(1),
+                host_proof,
+            });
+            let (reply, rx) = oneshot::channel();
+            manager
+                .apply(Command { reply, change }, &mut direct, &mail)
+                .await;
+            assert!(rx.await.unwrap().is_err());
+            assert!(profile.active() && !manager.secondary());
+            assert!(mail.freeze().await.is_ok());
+            mail.finish_transfer(false);
+        }
+    }
+
+    #[tokio::test]
+    async fn a_refused_mail_transfer_restores_the_previous_owner() {
+        let dir = folder();
+        let (mut manager, mut direct, _) = primary(dir.path()).await;
+        let mail = Arc::new(crate::mailbox::Mail::default());
+        let profile = manager.profile.as_ref().unwrap();
+        let claim = Handover {
+            host_proof: profile.proof(&profile.endpoint, "999.0.0"),
+            profile: profile.key.clone(),
+            release: "999.0.0".into(),
+            first: vvorkflow_protocol::FIRST_SESSION_PROTOCOL,
+            protocol: vvorkflow_protocol::PROTOCOL_VERSION,
+            mail_handover: Some(1),
+        };
+        for change in [Change::Handover(claim), Change::Finish(false)] {
+            let (reply, rx) = oneshot::channel();
+            manager
+                .apply(Command { reply, change }, &mut direct, &mail)
+                .await;
+            rx.await.unwrap().unwrap();
+        }
+        assert!(!manager.secondary());
+        assert!(manager.profile.as_ref().unwrap().active());
+        assert!(mail.freeze().await.is_ok());
+        mail.finish_transfer(false);
     }
 
     #[tokio::test]
@@ -532,6 +660,7 @@ mod tests {
             Change::Handover(Handover {
                 profile: profile.key.clone(),
                 host_proof,
+                mail_handover: None,
                 release: release.into(),
                 first: vvorkflow_protocol::FIRST_SESSION_PROTOCOL,
                 protocol: vvorkflow_protocol::PROTOCOL_VERSION,
@@ -563,6 +692,7 @@ mod tests {
 
     async fn hand_over(manager: &mut Manager, direct: &mut Option<DirectListener>) {
         let claim = Handover {
+            mail_handover: None,
             host_proof: None,
             profile: manager.profile.as_ref().unwrap().key.clone(),
             release: "999.0.0".into(),

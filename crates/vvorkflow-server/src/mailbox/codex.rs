@@ -10,11 +10,12 @@ pub(super) enum Event {
     Finish,
 }
 
-#[derive(Default)]
+#[derive(Default, Serialize, Deserialize)]
 pub(super) struct Turn {
     active: Option<Uuid>,
     ended: Option<Uuid>,
     drained: bool,
+    #[serde(skip)]
     waiter: Option<oneshot::Sender<()>>,
     unread: bool,
 }
@@ -62,6 +63,9 @@ impl Turn {
 impl Mail {
     pub(super) fn codex(&self, key: Uuid, native: Uuid, turn: Uuid, event: Event) -> Answer {
         let mut members = self.members();
+        if self.frozen() {
+            return Answer::Once(Value::Null);
+        }
         let Some(member) = members
             .values_mut()
             .find(|m| m.agent == Agent::Codex && m.binding == (key, native))
