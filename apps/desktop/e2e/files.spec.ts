@@ -1,6 +1,6 @@
-import AxeBuilder from '@axe-core/playwright'
 import { expect, test, type Locator, type Page } from '@playwright/test'
 import { tabToControl } from './keyboard.js'
+import { audit } from './screen-checks.js'
 
 // A text file of the Explorer in a tab of the editor area: the edits, the
 // saves, the conflicts, and the close with unsaved edits
@@ -205,10 +205,7 @@ test('a close with unsaved edits asks first, and keeps or drops them', async ({
       document.getAnimations().map((animation) => animation.finished),
     ),
   )
-  const results = await new AxeBuilder({ page })
-    .include('[role="dialog"]')
-    .withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa'])
-    .analyze()
+  const results = await audit(page).include('[role="dialog"]').analyze()
   expect(results.violations.map(({ id }) => id)).toEqual([])
   await page.screenshot({
     path: `screens/${testInfo.project.name}/unsaved-dialog.png`,

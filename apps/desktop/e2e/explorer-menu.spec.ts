@@ -1,5 +1,5 @@
-import AxeBuilder from '@axe-core/playwright'
 import { expect, test, type Page } from '@playwright/test'
+import { audit } from './screen-checks.js'
 
 declare global {
   interface Window {
@@ -49,10 +49,7 @@ test('a right click on a file opens its menu, which renames the file', async ({
       document.getAnimations().map((animation) => animation.finished),
     ),
   )
-  const results = await new AxeBuilder({ page })
-    .include('[role="menu"]')
-    .withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa'])
-    .analyze()
+  const results = await audit(page).include('[role="menu"]').analyze()
   expect(results.violations.map(({ id }) => id)).toEqual([])
   await page.screenshot({
     path: `screens/${testInfo.project.name}/explorer-menu.png`,

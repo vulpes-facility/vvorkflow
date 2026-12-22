@@ -7,6 +7,7 @@ mod codex;
 pub(crate) mod discovery;
 pub(crate) mod handover;
 mod history;
+mod holds;
 mod ide;
 mod identity;
 mod ids;
@@ -55,6 +56,18 @@ enum Request {
         key: Uuid,
         report: crate::agent_tools::usage::ClaudeReport,
     },
+    Hold {
+        agent: Agent,
+        native: Uuid,
+        key: Uuid,
+        action: holds::Action,
+    },
+    Reattach {
+        seen: Option<Uuid>,
+        agent: Agent,
+        native: Uuid,
+        key: Uuid,
+    },
     Register {
         scope: registration::Scope,
         monitor: Option<Uuid>,
@@ -90,6 +103,8 @@ enum Request {
 /// session had when it started the monitor, and the key of its terminal.
 #[derive(Serialize, Deserialize, Clone, Copy)]
 struct ClaudeMonitor {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    seen: Option<Uuid>,
     conversation: Option<Uuid>,
     terminal: Option<Uuid>,
 }
@@ -136,6 +151,7 @@ enum Command {
     Inbox,
     Ack(String),
     Listen,
+    ContinueListen(Uuid),
     /// End the run after `/clear` and offer its mailbox to the next
     /// conversation in the same terminal.
     Clear,
@@ -150,6 +166,14 @@ enum Target<I = Uuid> {
 
 #[derive(Serialize, Deserialize)]
 enum Response {
+    ResumeTurn {
+        endpoint: String,
+    },
+    Redirect {
+        endpoint: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        seen: Option<Uuid>,
+    },
     Data(Value),
     Notice,
     Ended,
@@ -198,6 +222,8 @@ struct Receipt {
 // A slow listener can coalesce consecutive changes in the watch channel.
 #[derive(Clone, Default, Serialize, Deserialize)]
 struct Signal {
+    #[serde(default)]
+    held: bool,
     batch: Option<Uuid>,
     via_hook: bool,
     thread: Option<Uuid>,
@@ -210,6 +236,13 @@ struct Signal {
 impl Signal {
     fn drain(&mut self) -> Option<watch::Receiver<()>> {
         self.batch = None;
+        if self.held {
+            return None;
+        }
+        self.wait_for_owner()
+    }
+
+    fn wait_for_owner(&mut self) -> Option<watch::Receiver<()>> {
         if self.thread.is_none() || self.via_hook {
             return None;
         }
@@ -221,6 +254,8 @@ impl Signal {
 
 #[derive(Serialize, Deserialize)]
 struct Member {
+    #[serde(default)]
+    holds: HashMap<String, holds::Kind>,
     address: Uuid,
     rooms: rooms::Rooms,
     subscriptions: subscriptions::Subscriptions,
@@ -273,6 +308,7 @@ pub(crate) struct Mail {
 }
 
 enum Answer {
+    Moving,
     Once(Value),
     Drained(watch::Receiver<()>, Value),
     Forward(tokio::sync::oneshot::Receiver<Result<Value, &'static str>>),
@@ -330,7 +366,7 @@ impl Member {
     }
 
     fn notify(&mut self, message: Uuid) {
-        let via_hook = self.turn.notify();
+        let via_hook = self.holds.is_empty() && self.turn.notify();
         self.signal.send_modify(|s| {
             s.batch = Some(message);
             s.via_hook = via_hook;
@@ -416,6 +452,7 @@ impl Mail {
         members.insert(
             id,
             Member {
+                holds: Default::default(),
                 address,
                 rooms: Default::default(),
                 subscriptions: Default::default(),
@@ -526,6 +563,7 @@ impl Mail {
 
     fn end(&self, members: &mut HashMap<Uuid, Member>, id: Uuid, offer: Option<resume::Handoff>) {
         if let Some(member) = members.remove(&id) {
+            self.transfer.waiting.lock().unwrap().remove(&id);
             if member.agent == Agent::Claude {
                 self.claude_runs.notify_waiters();
             }
@@ -719,7 +757,9 @@ impl Mail {
                 }
                 result
             }
-            Command::Listen => return Ok(Answer::Listen(member.signal.subscribe())),
+            Command::Listen | Command::ContinueListen(_) => {
+                return Ok(Answer::Listen(member.signal.subscribe()));
+            }
             Command::Clear => {
                 let offer = resume::Handoff::new(member.origin.as_ref(), caller);
                 self.end(&mut members, id, offer);
@@ -926,6 +966,8 @@ async fn follow<S: AsyncRead + AsyncWrite + Unpin>(
 ) {
     let mut delivered = HashMap::<Uuid, Option<Uuid>>::new();
     let mut after = None;
+    let mut committed = shared.mail.transfer.committed.subscribe();
+    let mut latest = monitor.seen;
     loop {
         let FollowedRun {
             id: run,
@@ -934,6 +976,10 @@ async fn follow<S: AsyncRead + AsyncWrite + Unpin>(
             registration,
         } = tokio::select! {
             _ = ws.next() => return,
+            _ = async { let _ = committed.wait_for(|value| *value).await; } => {
+                redirect(ws, shared, latest).await;
+                return;
+            },
             run = shared.mail.monitor(monitor, after) => run,
         };
         if monitor.conversation != Some(conversation) {
@@ -952,8 +998,10 @@ async fn follow<S: AsyncRead + AsyncWrite + Unpin>(
         // The notices of this run, until it ends or a continuation of the
         // session takes over. A batch gets its notice only once.
         let ended = loop {
-            let batch = rx.borrow_and_update().batch;
-            let seen = delivered.entry(run).or_default();
+            let signal = rx.borrow_and_update().clone();
+            let seen = delivered.entry(run).or_insert_with(|| monitor.seen.take());
+            let batch = if signal.held { *seen } else { signal.batch };
+            latest = batch;
             if batch != *seen {
                 if batch.is_some() && !write(ws, Response::Notice).await {
                     return;
@@ -963,6 +1011,10 @@ async fn follow<S: AsyncRead + AsyncWrite + Unpin>(
             tokio::select! {
                 _ = ws.next() => return,
                 changed = rx.changed() => if changed.is_err() { break true },
+                _ = async { let _ = committed.wait_for(|value| *value).await; } => {
+                    redirect(ws, shared, latest).await;
+                    return;
+                },
                 () = shared.mail.continued(monitor, registration) => break false,
             }
         };
@@ -975,17 +1027,32 @@ async fn follow<S: AsyncRead + AsyncWrite + Unpin>(
 
 // The owner socket relays Codex notices to the plugin. A monitor
 // instead gets a fixed signal without the thread id or any sender text.
+#[cfg(test)]
 async fn events<S: AsyncRead + AsyncWrite + Unpin>(
+    ws: &mut WebSocketStream<S>,
+    rx: watch::Receiver<Signal>,
+    owner: bool,
+) {
+    stream_events(ws, rx, owner, None).await;
+}
+
+async fn stream_events<S: AsyncRead + AsyncWrite + Unpin>(
     ws: &mut WebSocketStream<S>,
     mut rx: watch::Receiver<Signal>,
     owner: bool,
-) {
-    let mut delivered = None;
+    mut delivered: Option<Uuid>,
+) -> Option<Uuid> {
     loop {
         let signal = rx.borrow_and_update().clone();
-        let wanted = signal
-            .batch
-            .filter(|_| !owner || (signal.thread.is_some() && !signal.via_hook));
+        let wanted = if signal.held {
+            // The Codex owner withdraws an outstanding notice. A listener
+            // keeps its cursor so an already seen batch stays quiet.
+            if owner { None } else { delivered }
+        } else {
+            signal
+                .batch
+                .filter(|_| !owner || (signal.thread.is_some() && !signal.via_hook))
+        };
         if wanted != delivered {
             let reply = match (owner, signal.thread, wanted) {
                 (false, _, Some(_)) => Some(Response::Notice),
@@ -996,13 +1063,13 @@ async fn events<S: AsyncRead + AsyncWrite + Unpin>(
             if let Some(reply) = reply {
                 let withdraw = matches!(reply, Response::Withdraw(_));
                 if !write(ws, reply).await {
-                    return;
+                    return delivered;
                 }
                 // A fast turn can finish and consume the notice as soon
                 // as ack returns. Wait for this owner to process Withdraw,
                 // including any earlier Queue still in flight.
                 if withdraw && !settled(ws).await {
-                    return;
+                    return delivered;
                 }
             }
             delivered = wanted;
@@ -1011,10 +1078,43 @@ async fn events<S: AsyncRead + AsyncWrite + Unpin>(
             done.send_replace(());
         }
         tokio::select! {
-            _ = ws.next() => return,
-            result = rx.changed() => if result.is_err() { return; }
+            _ = ws.next() => return delivered,
+            result = rx.changed() => if result.is_err() { return delivered; }
         }
     }
+}
+
+// The primary publishes the pointer only after it owns the profile. Wait
+// for publication, including the interval before the previous owner's ACK.
+async fn redirect<S: AsyncRead + AsyncWrite + Unpin>(
+    ws: &mut WebSocketStream<S>,
+    shared: &Shared,
+    seen: Option<Uuid>,
+) {
+    let response = match successor(shared).await {
+        Some(endpoint) => Response::Redirect { endpoint, seen },
+        None => Response::Error(handover::BUSY.into()),
+    };
+    write(ws, response).await;
+}
+
+async fn successor(shared: &Shared) -> Option<String> {
+    if let Some(profile) = &shared.profile {
+        let deadline = Instant::now() + Duration::from_secs(4);
+        loop {
+            if let Ok(target) =
+                discovery::resolve(shared.endpoint.clone(), Some(profile.key.clone()))
+                && shared.endpoint.earlier_than(&target.endpoint)
+            {
+                return Some(target.endpoint.name().to_owned());
+            }
+            if Instant::now() >= deadline || (!shared.mail.frozen() && profile.active()) {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+    }
+    None
 }
 
 pub(crate) async fn serve<S: AsyncRead + AsyncWrite + Unpin>(
@@ -1031,6 +1131,19 @@ pub(crate) async fn serve<S: AsyncRead + AsyncWrite + Unpin>(
     }
     let Ok(request) = serde_json::from_str(&text) else {
         return;
+    };
+    if !matches!(&request, Request::MatchProcesses(_))
+        && (shared.mail.frozen() || shared.profile.as_ref().is_some_and(|p| !p.active()))
+    {
+        redirect(&mut ws, shared, None).await;
+        return;
+    }
+    let seen = match &request {
+        Request::Plugin {
+            command: Some(Command::ContinueListen(batch)),
+            ..
+        } => Some(*batch),
+        _ => None,
     };
     if matches!(
         &request,
@@ -1049,6 +1162,21 @@ pub(crate) async fn serve<S: AsyncRead + AsyncWrite + Unpin>(
         shared.mail.peers.discover().await;
     }
     let answer = match request {
+        Request::Hold {
+            agent,
+            native,
+            key,
+            action,
+        } => shared.mail.hold(agent, native, key, action),
+        Request::Reattach {
+            agent,
+            native,
+            key,
+            seen,
+        } => {
+            registration::reattach(&mut ws, shared, agent, native, key, seen).await;
+            return;
+        }
         Request::MatchProcesses(request) => {
             session_host::serve(&mut ws, shared, client, *request).await;
             return;
@@ -1134,17 +1262,31 @@ pub(crate) async fn serve<S: AsyncRead + AsyncWrite + Unpin>(
             let _ = timeout(Duration::from_secs(3), rx.changed()).await;
             write(&mut ws, Response::Data(result)).await;
         }
+        Ok(Answer::Moving) => redirect(&mut ws, shared, None).await,
         Ok(Answer::Turn(rx)) => {
             let response = tokio::select! {
                 _ = ws.next() => return,
                 result = rx => if result.is_ok() { Response::Notice } else { Response::Ended },
             };
-            write(&mut ws, response).await;
+            // A pending hook only resumes its original turn. Repeating
+            // Start here could displace a newer turn on the next engine.
+            if matches!(response, Response::Ended)
+                && shared.mail.frozen()
+                && let Some(endpoint) = successor(shared).await
+            {
+                write(&mut ws, Response::ResumeTurn { endpoint }).await;
+            } else {
+                write(&mut ws, response).await;
+            }
         }
         Ok(Answer::Listen(rx)) => {
             shared.mail.peers.listening();
-            events(&mut ws, rx, false).await;
-            write(&mut ws, Response::Ended).await;
+            let delivered = stream_events(&mut ws, rx, false, seen).await;
+            if shared.mail.frozen() {
+                redirect(&mut ws, shared, delivered).await;
+            } else {
+                write(&mut ws, Response::Ended).await;
+            }
         }
         Ok(Answer::Broadcast(deliveries)) => {
             let results = futures_util::future::join_all(deliveries.into_iter().map(
@@ -1190,7 +1332,11 @@ pub(crate) async fn serve<S: AsyncRead + AsyncWrite + Unpin>(
             write(&mut ws, Response::Data(value)).await;
         }
         Err(error) => {
-            write(&mut ws, Response::Error(error.into())).await;
+            if error == handover::BUSY {
+                redirect(&mut ws, shared, None).await;
+            } else {
+                write(&mut ws, Response::Error(error.into())).await;
+            }
         }
     }
 }

@@ -1,5 +1,5 @@
-import AxeBuilder from '@axe-core/playwright'
 import { expect, test, type Page } from '@playwright/test'
+import { audit } from './screen-checks.js'
 
 const story = (name: string) =>
   '/iframe.html?id=screens-workbench--' +
@@ -51,10 +51,7 @@ test('editor actions use the document selection and history', async ({
       document.getAnimations().map((animation) => animation.finished),
     ),
   )
-  const results = await new AxeBuilder({ page })
-    .include('[role="menu"]')
-    .withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa'])
-    .analyze()
+  const results = await audit(page).include('[role="menu"]').analyze()
   expect(results.violations.map(({ id }) => id)).toEqual([])
   await item(page, 'Select all').click()
   await expect(editor).toBeFocused()

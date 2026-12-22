@@ -1514,6 +1514,238 @@
         "protocol"
       ]
     },
+    "launch_policy_saved": {
+      "description": "The answer of `agent.setLaunchPolicy`. Since protocol 15.",
+      "type": "object",
+      "properties": {
+        "policy": {
+          "description": "The policy that the engine keeps: the new one, or, when it refused\nthe new one, the one before.",
+          "type": "object",
+          "properties": {
+            "enabled": {
+              "type": "boolean",
+              "default": false
+            },
+            "maxConcurrent": {
+              "description": "The launched sessions that run at once: 1 to 4.",
+              "type": "integer",
+              "format": "uint8",
+              "default": 2,
+              "maximum": 255,
+              "minimum": 0
+            },
+            "profiles": {
+              "type": "object",
+              "properties": {
+                "agy": {
+                  "description": "The models and the efforts that an agent may launch with.",
+                  "type": "object",
+                  "properties": {
+                    "defaultEffort": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "defaultModel": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "efforts": {
+                      "type": "array",
+                      "default": [],
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "enabled": {
+                      "type": "boolean",
+                      "default": false
+                    },
+                    "models": {
+                      "type": "array",
+                      "default": [],
+                      "items": {
+                        "type": "string"
+                      }
+                    }
+                  },
+                  "default": {
+                    "efforts": [],
+                    "enabled": false,
+                    "models": []
+                  }
+                },
+                "claude": {
+                  "description": "The models and the efforts that an agent may launch with.",
+                  "type": "object",
+                  "properties": {
+                    "defaultEffort": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "defaultModel": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "efforts": {
+                      "type": "array",
+                      "default": [],
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "enabled": {
+                      "type": "boolean",
+                      "default": false
+                    },
+                    "models": {
+                      "type": "array",
+                      "default": [],
+                      "items": {
+                        "type": "string"
+                      }
+                    }
+                  },
+                  "default": {
+                    "efforts": [],
+                    "enabled": false,
+                    "models": []
+                  }
+                },
+                "codex": {
+                  "description": "The models and the efforts that an agent may launch with.",
+                  "type": "object",
+                  "properties": {
+                    "defaultEffort": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "defaultModel": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "efforts": {
+                      "type": "array",
+                      "default": [],
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "enabled": {
+                      "type": "boolean",
+                      "default": false
+                    },
+                    "models": {
+                      "type": "array",
+                      "default": [],
+                      "items": {
+                        "type": "string"
+                      }
+                    }
+                  },
+                  "default": {
+                    "efforts": [],
+                    "enabled": false,
+                    "models": []
+                  }
+                },
+                "shell": {
+                  "description": "A shell has no model and no effort.",
+                  "type": "object",
+                  "properties": {
+                    "enabled": {
+                      "type": "boolean",
+                      "default": false
+                    }
+                  },
+                  "additionalProperties": false,
+                  "default": {
+                    "enabled": false
+                  }
+                }
+              },
+              "default": {
+                "agy": {
+                  "efforts": [],
+                  "enabled": false,
+                  "models": []
+                },
+                "claude": {
+                  "efforts": [],
+                  "enabled": false,
+                  "models": []
+                },
+                "codex": {
+                  "efforts": [],
+                  "enabled": false,
+                  "models": []
+                },
+                "shell": {
+                  "enabled": false
+                }
+              }
+            }
+          }
+        },
+        "problems": {
+          "description": "Each reason why the engine refused the new policy, at its field. None\nwhen the engine keeps the new policy.",
+          "type": "array",
+          "items": {
+            "description": "A reason why the engine refused a launch policy.",
+            "type": "object",
+            "properties": {
+              "field": {
+                "type": "string",
+                "enum": [
+                  "maxConcurrent",
+                  "models",
+                  "defaultModel",
+                  "efforts",
+                  "defaultEffort"
+                ]
+              },
+              "message": {
+                "description": "A sentence for the owner.",
+                "type": "string"
+              },
+              "profile": {
+                "description": "The profile of the field, or none for a field of the whole policy.",
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "enum": [
+                  "claude",
+                  "codex",
+                  "agy",
+                  "shell",
+                  null
+                ]
+              }
+            },
+            "required": [
+              "field",
+              "message"
+            ]
+          }
+        }
+      },
+      "required": [
+        "policy",
+        "problems"
+      ]
+    },
     "list_agents": {
       "type": "object"
     },
@@ -1940,6 +2172,33 @@
               },
               "id": {
                 "type": "string"
+              },
+              "launch": {
+                "description": "The profile, the model and the effort of the launch of the terminal\nof this run, which an agent launched. Only `mail.read` of the owner\nhas it, never a peer. Since protocol 15.",
+                "type": [
+                  "object",
+                  "null"
+                ],
+                "properties": {
+                  "effort": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "model": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "profile": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "profile"
+                ]
               },
               "launchedBy": {
                 "description": "The public mail ID of the agent that launched the terminal of this\nrun. Only `mail.read` of the owner has it, never a peer. Since\nprotocol 15.",
@@ -4139,7 +4398,7 @@
           ]
         },
         {
-          "description": "Replaces the [`AgentLaunchPolicy`] of the engine. Answers the policy\nthat the engine keeps. Since protocol 15.",
+          "description": "Replaces the [`AgentLaunchPolicy`] of the engine, or refuses it at its\nfields. Answers a [`LaunchPolicySaved`]. Since protocol 15.",
           "type": "object",
           "properties": {
             "method": {
@@ -5170,6 +5429,7 @@
     "save_workspace_state",
     "read_launch_policy",
     "agent_launch_policy",
+    "launch_policy_saved",
     "read_agent_catalog",
     "agent_catalog",
     "watch_ide",

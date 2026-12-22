@@ -491,6 +491,7 @@ pub(super) async fn join<S: AsyncRead + AsyncWrite + Unpin>(
         shared.mail.unregister(&mut shared.mail.members(), id);
         return Err("Cannot keep the local mail credential.".into());
     }
+    let mut seen = None;
     if write(ws, Response::Data(json!({"id":address}))).await {
         let closed = async {
             loop {
@@ -506,8 +507,11 @@ pub(super) async fn join<S: AsyncRead + AsyncWrite + Unpin>(
         };
         tokio::select! {
             ()=closed => {},
-            ()=events(ws,rx,true)=>{},
+            batch = stream_events(ws, rx, true, None) => seen = batch,
         }
+    }
+    if shared.mail.frozen() {
+        redirect(ws, shared, seen).await;
     }
     shared.mail.unregister(&mut shared.mail.members(), id);
     Ok(())
@@ -1033,4 +1037,52 @@ impl Origin {
             resumed: self.resumed,
         })
     }
+}
+
+impl Mail {
+    fn reclaim(
+        &self,
+        agent: Agent,
+        native: Uuid,
+        key: Uuid,
+    ) -> Option<(Uuid, Uuid, watch::Receiver<Signal>)> {
+        let members = self.members();
+        if self.frozen() {
+            return None;
+        }
+        let (&id, run) = members
+            .iter()
+            .find(|(_, r)| r.agent == agent && r.binding == (key, native))?;
+        if !self.transfer.waiting.lock().unwrap().remove(&id) {
+            return None;
+        }
+        Some((id, run.address, run.signal.subscribe()))
+    }
+}
+
+/// Only a transferred run accepts one owner, with the same local credential.
+/// Its terminal watch was installed before the primary accepted any request.
+pub(super) async fn reattach<S: AsyncRead + AsyncWrite + Unpin>(
+    ws: &mut WebSocketStream<S>,
+    shared: &Shared,
+    agent: Agent,
+    native: Uuid,
+    key: Uuid,
+    seen: Option<Uuid>,
+) {
+    let Some((id, address, rx)) = shared.mail.reclaim(agent, native, key) else {
+        write(
+            ws,
+            Response::Error("No transferred run for this owner.".into()),
+        )
+        .await;
+        return;
+    };
+    if write(ws, Response::Data(json!({"id":address}))).await {
+        let seen = stream_events(ws, rx, true, seen).await;
+        if shared.mail.frozen() {
+            redirect(ws, shared, seen).await;
+        }
+    }
+    shared.mail.unregister(&mut shared.mail.members(), id);
 }

@@ -65,7 +65,7 @@ impl Queue {
         }
         // A failed attempt still completes the handshake. The server
         // never receives the contents of the queue or submission IDs.
-        needed || super::write(ws, Response::Settled).await
+        needed || super::write(&mut ws.ws, Response::Settled).await
     }
 
     pub(super) async fn close(&mut self) {

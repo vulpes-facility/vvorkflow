@@ -931,11 +931,20 @@ async fn read<S>(
                     // agent programs, waits on a blocking thread.
                     let (launch, catalog) =
                         (Arc::clone(&shared.launch), Arc::clone(&shared.catalog));
+                    let settings = shared.settings.clone();
                     let send = send.clone();
                     requests.spawn(async move {
                         let value = tokio::task::spawn_blocking(move || match request {
                             Request::SetLaunchPolicy(policy) => {
-                                launch.set(policy).map(Response::LaunchPolicy)
+                                // The arguments that the owner set for each
+                                // agent program in the settings of the app.
+                                let owner = |agent: &str| {
+                                    let settings = settings.as_deref();
+                                    let (_, args) =
+                                        crate::ide::commands::owner_command(settings, agent);
+                                    crate::ide::spawn::owner_choices(&args)
+                                };
+                                launch.set(policy, &owner).map(Response::LaunchPolicySaved)
                             }
                             Request::ReadAgentCatalog(read) if read.refresh == Some(true) => {
                                 Ok(Response::AgentCatalogs(catalog.refresh()))

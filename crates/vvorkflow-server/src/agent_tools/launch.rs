@@ -9,7 +9,8 @@ use std::path::PathBuf;
 use std::sync::Mutex;
 use tokio::sync::watch;
 use vvorkflow_protocol::{
-    AgentLaunchPolicy, AgentLaunchProfile, EngineError, ErrorCode, LaunchProfiles,
+    AgentLaunchPolicy, AgentLaunchProfile, EngineError, ErrorCode, LaunchPolicyField,
+    LaunchPolicyProblem, LaunchPolicySaved, LaunchProfileName, LaunchProfiles,
 };
 
 /// The name of the policy file beside `listener.json`.
@@ -45,54 +46,138 @@ pub(crate) fn is_effort(effort: &str) -> bool {
         && !matches!(effort, "true" | "false" | "inf" | "nan")
 }
 
-fn check_profile(name: &str, profile: &AgentLaunchProfile) -> Result<(), EngineError> {
+fn problem(
+    profile: Option<LaunchProfileName>,
+    field: LaunchPolicyField,
+    message: String,
+) -> LaunchPolicyProblem {
+    LaunchPolicyProblem {
+        profile,
+        field,
+        message,
+    }
+}
+
+/// The agent profiles, with their names.
+fn agent_profiles(
+    profiles: &LaunchProfiles,
+) -> [(&'static str, LaunchProfileName, &AgentLaunchProfile); 3] {
+    [
+        ("claude", LaunchProfileName::Claude, &profiles.claude),
+        ("codex", LaunchProfileName::Codex, &profiles.codex),
+        ("agy", LaunchProfileName::Agy, &profiles.agy),
+    ]
+}
+
+fn profile_problems(
+    name: &str,
+    id: LaunchProfileName,
+    profile: &AgentLaunchProfile,
+    problems: &mut Vec<LaunchPolicyProblem>,
+) {
+    let mut add = |field, message| problems.push(problem(Some(id), field, message));
     if profile.models.len() > MAX_MODELS {
-        return Err(invalid(format!(
-            "The profile {name} has more than {MAX_MODELS} models."
-        )));
+        add(
+            LaunchPolicyField::Models,
+            format!("The profile {name} has more than {MAX_MODELS} models."),
+        );
     }
     if let Some(model) = profile.models.iter().find(|model| !is_model(model)) {
-        return Err(invalid(format!(
-            "The profile {name} has the model ID {model:?}, which is not 1 to 128 letters, digits and ._:/@+[]- that begin with a letter or a digit."
-        )));
+        add(
+            LaunchPolicyField::Models,
+            format!(
+                "The profile {name} has the model ID {model:?}, which is not 1 to 128 letters, digits and ._:/@+[]- that begin with a letter or a digit."
+            ),
+        );
     }
     if let Some(effort) = profile.efforts.iter().find(|effort| !is_effort(effort)) {
-        return Err(invalid(format!(
-            "The profile {name} has the effort {effort:?}, which is not 1 to 32 lowercase letters, digits, _ and - that begin with a letter."
-        )));
+        add(
+            LaunchPolicyField::Efforts,
+            format!(
+                "The profile {name} has the effort {effort:?}, which is not 1 to 32 lowercase letters, digits, _ and - that begin with a letter."
+            ),
+        );
     }
     if let Some(model) = &profile.default_model
         && !profile.models.contains(model)
     {
-        return Err(invalid(format!(
-            "The default model {model:?} of the profile {name} is not in its models."
-        )));
+        add(
+            LaunchPolicyField::DefaultModel,
+            format!("The default model {model:?} of the profile {name} is not in its models."),
+        );
     }
     if let Some(effort) = &profile.default_effort
         && !profile.efforts.contains(effort)
     {
-        return Err(invalid(format!(
-            "The default effort {effort:?} of the profile {name} is not in its efforts."
-        )));
+        add(
+            LaunchPolicyField::DefaultEffort,
+            format!("The default effort {effort:?} of the profile {name} is not in its efforts."),
+        );
     }
-    Ok(())
 }
 
-/// Checks a policy before the engine keeps it.
-pub(crate) fn check(policy: &AgentLaunchPolicy) -> Result<(), EngineError> {
+/// The problems of a policy, which the engine never keeps.
+pub(crate) fn problems(policy: &AgentLaunchPolicy) -> Vec<LaunchPolicyProblem> {
+    let mut problems = Vec::new();
     if !(1..=MAX_CONCURRENT).contains(&policy.max_concurrent) {
-        return Err(invalid(format!(
-            "maxConcurrent is 1 to {MAX_CONCURRENT}, not {}.",
-            policy.max_concurrent
-        )));
+        problems.push(problem(
+            None,
+            LaunchPolicyField::MaxConcurrent,
+            format!(
+                "maxConcurrent is 1 to {MAX_CONCURRENT}, not {}.",
+                policy.max_concurrent
+            ),
+        ));
     }
-    let LaunchProfiles {
-        claude, codex, agy, ..
-    } = &policy.profiles;
-    for (name, profile) in [("claude", claude), ("codex", codex), ("agy", agy)] {
-        check_profile(name, profile)?;
+    for (name, id, profile) in agent_profiles(&policy.profiles) {
+        profile_problems(name, id, profile, &mut problems);
     }
-    Ok(())
+    problems
+}
+
+/// The flags of the arguments that the owner set for an agent program,
+/// which pick the model and the effort (`ide::spawn::owner_choices`).
+pub(crate) type OwnerFlags<'a> = &'a dyn Fn(&str) -> (Option<String>, Option<String>);
+
+/// The models and the efforts of an approved profile that a launch would
+/// set while the arguments of the owner set them too, which the launch
+/// refuses (`docs/architecture/workbench.md`, "IDE actions of agents").
+pub(crate) fn conflicts(policy: &AgentLaunchPolicy, owner: OwnerFlags) -> Vec<LaunchPolicyProblem> {
+    let mut problems = Vec::new();
+    if !policy.enabled {
+        return problems;
+    }
+    for (name, id, profile) in agent_profiles(&policy.profiles) {
+        if !profile.enabled {
+            continue;
+        }
+        let (model, effort) = owner(name);
+        for (what, flag, field, set) in [
+            (
+                "model",
+                model,
+                LaunchPolicyField::Models,
+                !profile.models.is_empty(),
+            ),
+            (
+                "effort",
+                effort,
+                LaunchPolicyField::Efforts,
+                !profile.efforts.is_empty(),
+            ),
+        ] {
+            if let (Some(flag), true) = (flag, set) {
+                problems.push(problem(
+                    Some(id),
+                    field,
+                    format!(
+                        "The arguments of {name} in Settings > Agents set the {what} with {flag}, so a launch cannot set it. Remove the {what}s of this profile, or remove {flag} from those arguments."
+                    ),
+                ));
+            }
+        }
+    }
+    problems
 }
 
 /// One launch that an agent asks for.
@@ -205,7 +290,7 @@ impl LaunchPolicy {
         let current = file
             .as_deref()
             .and_then(|path| match private_file::read::<AgentLaunchPolicy>(path) {
-                Ok(policy) => policy.filter(|policy| check(policy).is_ok()),
+                Ok(policy) => policy.filter(|policy| problems(policy).is_empty()),
                 Err(error) => {
                     eprintln!("Could not read the agent launch policy: {error}");
                     None
@@ -226,10 +311,23 @@ impl LaunchPolicy {
             .clone()
     }
 
-    /// Checks `policy`, writes it to the file, and keeps it. A policy that
-    /// fails a check or the write changes nothing.
-    pub(crate) fn set(&self, policy: AgentLaunchPolicy) -> Result<AgentLaunchPolicy, EngineError> {
-        check(&policy)?;
+    /// Checks `policy`, also against the arguments of the owner, writes it
+    /// to the file, and keeps it. A policy with a problem keeps the policy
+    /// before, and answers it with the problems; a failed write changes
+    /// nothing.
+    pub(crate) fn set(
+        &self,
+        policy: AgentLaunchPolicy,
+        owner: OwnerFlags,
+    ) -> Result<LaunchPolicySaved, EngineError> {
+        let mut problems = problems(&policy);
+        problems.extend(conflicts(&policy, owner));
+        if !problems.is_empty() {
+            return Ok(LaunchPolicySaved {
+                policy: self.get(),
+                problems,
+            });
+        }
         let Some(file) = &self.file else {
             return Err(EngineError {
                 code: ErrorCode::FailedPrecondition,
@@ -247,7 +345,10 @@ impl LaunchPolicy {
         *current = policy.clone();
         drop(current);
         self.changes.send_replace(());
-        Ok(policy)
+        Ok(LaunchPolicySaved {
+            policy,
+            problems: Vec::new(),
+        })
     }
 
     pub(crate) fn updates(&self) -> watch::Receiver<()> {
@@ -276,6 +377,69 @@ mod tests {
                 ..LaunchProfiles::default()
             },
         }
+    }
+
+    fn check(policy: &AgentLaunchPolicy) -> Result<(), Vec<LaunchPolicyProblem>> {
+        let found = problems(policy);
+        if found.is_empty() { Ok(()) } else { Err(found) }
+    }
+
+    #[test]
+    fn each_problem_names_its_profile_and_its_field() {
+        let mut policy = approved();
+        policy.max_concurrent = 9;
+        policy.profiles.codex.models = vec!["-m".into()];
+        policy.profiles.claude.default_effort = Some("low".into());
+        let fields: Vec<_> = problems(&policy)
+            .into_iter()
+            .map(|problem| (problem.profile, problem.field))
+            .collect();
+        assert_eq!(
+            fields,
+            [
+                (None, LaunchPolicyField::MaxConcurrent),
+                (
+                    Some(LaunchProfileName::Claude),
+                    LaunchPolicyField::DefaultEffort
+                ),
+                (Some(LaunchProfileName::Codex), LaunchPolicyField::Models),
+            ]
+        );
+    }
+
+    #[test]
+    fn an_approved_profile_sets_no_model_or_effort_that_the_owner_sets() {
+        let owner = |agent: &str| match agent {
+            "claude" => (Some("--model".to_owned()), None),
+            "codex" => (None, Some("-c model_reasoning_effort=".to_owned())),
+            _ => (None, None),
+        };
+        let mut policy = approved();
+        policy.profiles.codex = AgentLaunchProfile {
+            enabled: true,
+            efforts: vec!["high".into()],
+            ..AgentLaunchProfile::default()
+        };
+        let found = conflicts(&policy, &owner);
+        let fields: Vec<_> = found.iter().map(|p| (p.profile, p.field)).collect();
+        assert_eq!(
+            fields,
+            [
+                (Some(LaunchProfileName::Claude), LaunchPolicyField::Models),
+                (Some(LaunchProfileName::Codex), LaunchPolicyField::Efforts),
+            ]
+        );
+        assert!(found[0].message.contains("--model"), "{}", found[0].message);
+        assert!(found[0].message.contains("Settings > Agents"));
+        // A profile with no model, a profile that is not approved, and a
+        // policy that is off launch nothing that conflicts.
+        policy.profiles.claude.models.clear();
+        policy.profiles.claude.default_model = None;
+        policy.profiles.codex.enabled = false;
+        assert!(conflicts(&policy, &owner).is_empty());
+        policy = approved();
+        policy.enabled = false;
+        assert!(conflicts(&policy, &owner).is_empty());
     }
 
     #[test]
@@ -393,18 +557,23 @@ mod tests {
         assert_eq!(store.get(), AgentLaunchPolicy::default());
         let mut updates = store.updates();
         updates.borrow_and_update();
-        store.set(approved()).unwrap();
+        let none = |_: &str| (None, None);
+        let saved = store.set(approved(), &none).unwrap();
+        assert_eq!((saved.policy, saved.problems), (approved(), Vec::new()));
         assert!(updates.has_changed().unwrap());
         assert_eq!(LaunchPolicy::load(Some(file.clone())).get(), approved());
         let bad = AgentLaunchPolicy {
             max_concurrent: 9,
             ..approved()
         };
-        assert!(store.set(bad).is_err());
+        // A refused policy answers the policy before, with its problems.
+        let refused = store.set(bad, &none).unwrap();
+        assert_eq!(refused.policy, approved());
+        assert_eq!(refused.problems.len(), 1);
         assert_eq!(store.get(), approved());
         assert_eq!(LaunchPolicy::load(Some(file)).get(), approved());
         // An engine without a settings folder keeps the default policy.
-        assert!(LaunchPolicy::load(None).set(approved()).is_err());
+        assert!(LaunchPolicy::load(None).set(approved(), &none).is_err());
     }
 
     // A policy in a folder that another user can change, or behind a link,

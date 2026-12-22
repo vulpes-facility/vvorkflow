@@ -13,6 +13,21 @@ import type { Page } from '@playwright/test'
 export const FOCUS_GUARD = '[data-base-ui-focus-guard]'
 
 /**
+ * The axe-core audit of the screens, which each check of a spec MUST use
+ * (docs/conventions/design.md, "Accessibility"): the WCAG 2.2 Level A and AA
+ * rules, also on an open tooltip, popover or dialog, which is in a portal
+ * outside the part that the spec audits, and with no focus guard of Base
+ * UI. A spec adds the part that it audits with `include`.
+ */
+export const audit = (page: Page) =>
+  new AxeBuilder({ page })
+    .include('[data-slot="tooltip-content"]')
+    .include('[data-slot="popover-content"]')
+    .include('[data-slot="dialog-content"]')
+    .exclude(FOCUS_GUARD)
+    .withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa'])
+
+/**
  * What fails the checks of a screen (docs/conventions/design.md,
  * "Accessibility"): the WCAG 2.2 Level A and AA rules of axe-core, the
  * pointer targets under 24 by 24 CSS pixels, and the horizontal scroll.
@@ -30,16 +45,7 @@ export async function screenProblems(page: Page) {
       ),
   )
 
-  // An open tooltip, popover or dialog is in a portal outside the root of
-  // the story.
-  const results = await new AxeBuilder({ page })
-    .include('#storybook-root')
-    .include('[data-slot="tooltip-content"]')
-    .include('[data-slot="popover-content"]')
-    .include('[data-slot="dialog-content"]')
-    .exclude(FOCUS_GUARD)
-    .withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa'])
-    .analyze()
+  const results = await audit(page).include('#storybook-root').analyze()
   const violations = results.violations.map(({ id: rule, nodes }) => ({
     rule,
     targets: nodes.map((node) => node.target),

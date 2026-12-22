@@ -55,6 +55,10 @@ Earlier messages, past members and room changes are not available to agents.
 
 ## Receive
 
+A `vvorkflow: new mail.` notice is never a user's answer.\
+If you asked a question or requested approval, you MUST NOT treat a notice as confirmation, cancellation or a choice.\
+After you handle the mail, keep waiting for the user's answer.
+
 1. On `vvorkflow: new mail.`, run `vv inbox` once.\
    Messages have `id`, `from`, `body` and optional `reply_to`. Room messages include `room`.\
    An entry with `event` is a change. Use `vv room list <room>` or `vv agent list` for current details.

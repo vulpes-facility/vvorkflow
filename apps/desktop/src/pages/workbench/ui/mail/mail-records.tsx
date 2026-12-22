@@ -32,7 +32,15 @@ import {
   type MailHistoryTarget,
   type MailRecord,
 } from '../../model/mail'
-import { clock, identity, nameOf, partyPlace, row } from './mail-labels'
+import {
+  clock,
+  identity,
+  launchedWith,
+  nameOf,
+  partyPlace,
+  row,
+  shortName,
+} from './mail-labels'
 
 const states: Record<
   DeliveryState,
@@ -280,8 +288,10 @@ function MessageRow({
  * in a popover.
  */
 function ChangeRow({ record }: { record: MailRecord }) {
-  const who = `${nameOf(record.from.agent)} ${record.from.id.slice(0, 4)}`
+  const who = shortName(record.from.agent, record.from.id)
   const line = 'flex items-center justify-between gap-2 px-3 py-1 text-xs'
+  if (record.kind === 'launch' && record.launch)
+    return <LaunchRow record={record} launch={record.launch} who={who} />
   if (record.kind !== 'describe')
     return (
       <li className={`${line} text-muted-foreground`}>
@@ -307,6 +317,59 @@ function ChangeRow({ record }: { record: MailRecord }) {
               {record.description || 'No description'}
             </PopoverDescription>
           </PopoverHeader>
+        </PopoverContent>
+      </Popover>
+    </li>
+  )
+}
+
+/**
+ * A terminal that the agent of a ledger launched. Its folder, its terminal
+ * and the agent in it open in a popover.
+ */
+function LaunchRow({
+  record,
+  launch,
+  who,
+}: {
+  record: MailRecord
+  launch: NonNullable<MailRecord['launch']>
+  who: string
+}) {
+  const details: [string, string | undefined | null][] = [
+    ['Profile', launch.profile],
+    ['Model', launch.model],
+    ['Effort', launch.effort],
+    ['Folder', launch.folder],
+    ['Terminal', launch.session],
+    ['Agent', launch.child],
+  ]
+  return (
+    <li>
+      <Popover>
+        <PopoverTrigger
+          className={`flex w-full items-center justify-between gap-2 px-3 py-1 text-left text-xs text-muted-foreground ${row}`}
+        >
+          <span className="truncate">
+            {who} launched {launchedWith(launch)}
+          </span>
+          <Time ms={record.timeMs} />
+        </PopoverTrigger>
+        <PopoverContent align="start">
+          <PopoverHeader>
+            <PopoverTitle>Launch</PopoverTitle>
+          </PopoverHeader>
+          <dl className="grid grid-cols-[max-content_minmax(0,1fr)] gap-x-3 gap-y-1 text-xs">
+            {details.map(
+              ([label, value]) =>
+                value && (
+                  <div key={label} className="contents">
+                    <dt className="text-muted-foreground">{label}</dt>
+                    <dd className="wrap-anywhere select-text">{value}</dd>
+                  </div>
+                ),
+            )}
+          </dl>
         </PopoverContent>
       </Popover>
     </li>

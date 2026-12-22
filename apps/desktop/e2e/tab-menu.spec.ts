@@ -1,5 +1,5 @@
-import AxeBuilder from '@axe-core/playwright'
 import { expect, test } from '@playwright/test'
+import { audit } from './screen-checks.js'
 
 // The menu of an editor tab: the way to move a tab without a drag
 // (WCAG 2.2 SC 2.5.7), with the pointer and with the keyboard.
@@ -39,10 +39,7 @@ test('a right-click on a tab opens its menu, which splits and moves the tab', as
     ),
   )
   // The menu passes the WCAG 2.2 A and AA rules, and each item is 24 px high or more.
-  const results = await new AxeBuilder({ page })
-    .include('[role="menu"]')
-    .withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa'])
-    .analyze()
+  const results = await audit(page).include('[role="menu"]').analyze()
   expect(results.violations.map(({ id }) => id)).toEqual([])
   for (const box of await menu
     .getByRole('menuitem')
