@@ -201,6 +201,12 @@ pub(super) async fn own(name: &str, id: &str, _parent: &str, encoded: &str) -> R
 
 const UNAVAILABLE: &str = "The vvorkflow engine is not available.";
 
+fn retry_registration(reason: &str) -> bool {
+    // A second upgrade can replace the pointer before we read the
+    // first redirect. Resolve the current owner again in the same window.
+    matches!(reason, CLOSED | handover::BUSY | STALE_PRIMARY)
+}
+
 /// Registration is idempotent for a conversation. A missing endpoint during
 /// startup and a release in progress have one shared deadline.
 async fn start_run(
@@ -222,7 +228,7 @@ async fn start_run(
             {
                 match read(&mut ws).await {
                     Ok(Response::Data(joined)) => return Ok((ws, joined)),
-                    Err(e) if e != CLOSED && e != handover::BUSY => return Err(e),
+                    Err(e) if !retry_registration(&e) => return Err(e),
                     Ok(Response::Redirect { .. }) | Err(_) => {}
                     _ => return Err("Plugin registration failed.".into()),
                 }
@@ -492,6 +498,29 @@ pub(super) async fn hook(name: &str, parent: Option<&str>) -> Result<(), String>
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn registration_retries_a_redirect_overtaken_by_another_upgrade() {
+        let dir = tempfile::tempdir().unwrap();
+        let first = Endpoint::in_folder(dir.path().join("run")).of_version("0.16.0");
+        first.prepare().unwrap();
+        let next = first.of_version("0.17.0");
+        let latest = first.of_version("0.18.0");
+        let key = "a".repeat(64);
+        for ep in [&first, &next, &latest] {
+            discovery::publish(ep, Some(&key)).unwrap();
+        }
+        let Err(reason) = redirected(&first, next.name()) else {
+            panic!("followed an obsolete redirect")
+        };
+        assert!(retry_registration(&reason));
+        assert_eq!(
+            discovery::resolve(first, None).unwrap().endpoint.name(),
+            latest.name()
+        );
+        assert!(!retry_registration(registration::MISSING));
+        assert!(!retry_registration(registration::OTHER_TERMINAL));
+    }
 
     #[test]
     fn one_bounded_hook_object_does_not_need_eof_or_a_line_break() {
