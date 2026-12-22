@@ -2,9 +2,11 @@
 //! a request can reach, the text of a file and its version, and the write
 //! that checks that version.
 
+use std::collections::HashMap;
 use std::fmt::Write as _;
 use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::path::{Component, Path, PathBuf};
+use std::rc::Rc;
 
 use cap_std::fs::{Dir, File, OpenOptions};
 use sha2::{Digest, Sha256};
@@ -80,6 +82,111 @@ pub(crate) fn refuse_git(dir: &Dir, path: &Path, shown: &str) -> Result<(), Engi
         folder = entry;
     }
     Ok(())
+}
+
+/// The checks of [`refuse_git`] for many files of one folder handle, as a
+/// search makes them: each folder is resolved and checked once, so a file
+/// costs the check of its own entry, not one for each folder above it.
+pub(crate) struct GitChecks<'a> {
+    dir: &'a Dir,
+    /// The real path of each folder, as a request names it.
+    real: HashMap<PathBuf, PathBuf>,
+    /// Whether each real folder, and each one above it, is no git data.
+    clean: HashMap<PathBuf, bool>,
+    /// The identity of the `.git` entry of each real folder, if it has one.
+    gits: HashMap<PathBuf, Option<Rc<same_file::Handle>>>,
+}
+
+impl<'a> GitChecks<'a> {
+    pub(crate) fn new(dir: &'a Dir) -> Self {
+        Self {
+            dir,
+            real: HashMap::new(),
+            clean: HashMap::new(),
+            gits: HashMap::new(),
+        }
+    }
+
+    /// Whether a search reads `path`: a regular file, not a link, that
+    /// [`refuse_git`] does not refuse. The file takes the real path of its
+    /// folder, which each later file of that folder takes too.
+    pub(crate) fn searchable(&mut self, path: &Path, shown: &str) -> bool {
+        refuse_git_name(path, shown).is_ok()
+            && self.is_regular(path)
+            && self.refuse_file(path, shown).is_ok()
+    }
+
+    fn is_regular(&self, path: &Path) -> bool {
+        self.dir
+            .symlink_metadata(path)
+            .is_ok_and(|metadata| metadata.file_type().is_file())
+    }
+
+    /// The checks of a regular file that is not a link.
+    fn refuse_file(&mut self, path: &Path, shown: &str) -> Result<(), EngineError> {
+        let (Some(parent), Some(name)) = (path.parent(), path.file_name()) else {
+            return refuse_git(self.dir, path, shown);
+        };
+        let folder = match self.real.get(parent) {
+            Some(real) => real.clone(),
+            None => {
+                let real = if parent.as_os_str().is_empty() {
+                    PathBuf::new()
+                } else {
+                    self.dir
+                        .canonicalize(parent)
+                        .map_err(|error| io_error(error, shown))?
+                };
+                self.real.insert(parent.to_owned(), real.clone());
+                real
+            }
+        };
+        let real = folder.join(name);
+        refuse_git_name(&real, shown)?;
+        let failed = |error: io::Error| io_error(error, shown);
+        if !self.clean(&folder).map_err(failed)? {
+            return Err(in_git_data(shown));
+        }
+        if let Some(git) = self.git(&folder).map_err(failed)?
+            && identity(self.dir, &real).is_ok_and(|found| found == *git)
+        {
+            return Err(in_git_data(shown));
+        }
+        Ok(())
+    }
+
+    /// The identity of the `.git` entry of a real folder, if it has one.
+    fn git(&mut self, folder: &Path) -> io::Result<Option<Rc<same_file::Handle>>> {
+        if let Some(known) = self.gits.get(folder) {
+            return Ok(known.clone());
+        }
+        let git = match identity(self.dir, &folder.join(".git")) {
+            Ok(git) => Some(Rc::new(git)),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => None,
+            Err(error) => return Err(error),
+        };
+        self.gits.insert(folder.to_owned(), git.clone());
+        Ok(git)
+    }
+
+    /// Whether a real folder, and each folder above it, is not the `.git`
+    /// entry of the folder above it.
+    fn clean(&mut self, folder: &Path) -> io::Result<bool> {
+        if folder.as_os_str().is_empty() {
+            return Ok(true);
+        }
+        if let Some(known) = self.clean.get(folder) {
+            return Ok(*known);
+        }
+        let parent = folder.parent().unwrap_or(Path::new(""));
+        let clean = self.clean(parent)?
+            && match self.git(parent)? {
+                Some(git) => !identity(self.dir, folder).is_ok_and(|found| found == *git),
+                None => true,
+            };
+        self.clean.insert(folder.to_owned(), clean);
+        Ok(clean)
+    }
 }
 
 /// The path after the links in the worktree, or the path of the folder of an
@@ -438,4 +545,106 @@ fn revision(file: &File) -> io::Result<(String, u64)> {
         format!("{:x}-{:x}-{size:x}-{changed:x}", entry.0, entry.1),
         size,
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use cap_std::ambient_authority;
+
+    /// A link to a folder: a symbolic link on Unix, and a junction on
+    /// Windows, which needs no privilege.
+    fn link_folder(target: &Path, link: &Path) {
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(target, link).unwrap();
+        #[cfg(windows)]
+        {
+            let status = std::process::Command::new("cmd")
+                .args(["/C", "mklink", "/J"])
+                .arg(link)
+                .arg(target)
+                .stdout(std::process::Stdio::null())
+                .status()
+                .unwrap();
+            assert!(status.success());
+        }
+    }
+
+    #[test]
+    fn a_search_reads_the_regular_files_that_one_check_allows() {
+        let base = tempfile::tempdir().unwrap();
+        let root = base.path();
+        for folder in [".git", "src", "sub", "deep/x/y"] {
+            std::fs::create_dir_all(root.join(folder)).unwrap();
+        }
+        for file in [
+            ".git/config",
+            ".git/HEAD",
+            "src/a.txt",
+            "sub/b.txt",
+            "deep/x/y/c.txt",
+        ] {
+            std::fs::write(root.join(file), "text").unwrap();
+        }
+        // A linked worktree or a submodule has a `.git` file.
+        std::fs::write(root.join("sub/.git"), "gitdir: ../.git").unwrap();
+        // A link to the git data that stays in the root. Windows makes a
+        // junction, with the full path of its target, which the handle of the
+        // root refuses.
+        #[cfg(unix)]
+        std::os::unix::fs::symlink("../.git", root.join("src/into-git")).unwrap();
+        #[cfg(windows)]
+        link_folder(&root.join(".git"), &root.join("src").join("into-git"));
+        let dir = Dir::open_ambient_dir(root, ambient_authority()).unwrap();
+        let mut checks = GitChecks::new(&dir);
+        for (path, allowed) in [
+            ("src/a.txt", true),
+            ("sub/b.txt", true),
+            ("deep/x/y/c.txt", true),
+            (".git/config", false),
+            (".GIT/config", false),
+            ("src/into-git/config", false),
+            ("src/into-git/HEAD", false),
+            ("sub/.git", false),
+            ("src/a.txt", true),
+        ] {
+            let one = refuse_git(&dir, Path::new(path), path).is_ok();
+            let many = checks.searchable(Path::new(path), path);
+            assert_eq!((one, many), (allowed, allowed), "{path}");
+        }
+        // A search reads no link and no folder.
+        assert!(!checks.searchable(Path::new("src/into-git"), "src/into-git"));
+        assert!(!checks.searchable(Path::new("deep/x"), "deep/x"));
+    }
+
+    #[test]
+    fn a_folder_that_becomes_a_link_after_the_check_never_leads_out_of_the_root() {
+        let base = tempfile::tempdir().unwrap();
+        let root = base.path().join("root");
+        let outside = base.path().join("outside");
+        for folder in [root.join("src"), outside.clone()] {
+            std::fs::create_dir_all(folder).unwrap();
+        }
+        std::fs::write(root.join("src").join("a.txt"), "inside").unwrap();
+        std::fs::write(outside.join("a.txt"), "outside").unwrap();
+        let dir = Dir::open_ambient_dir(&root, ambient_authority()).unwrap();
+        let mut checks = GitChecks::new(&dir);
+        let path = Path::new("src/a.txt");
+        let read = || {
+            let mut text = String::new();
+            open_file(&dir, path, "src/a.txt", false)
+                .map(|mut file| file.read_to_string(&mut text).map(|_| text))
+        };
+        assert!(checks.searchable(path, "src/a.txt"));
+        assert_eq!(read().unwrap().unwrap(), "inside");
+        // Another process swaps the folder for a link out of the root between
+        // the check and the open: the path now leads out of the root, and the
+        // open through the handle of the root refuses it, whatever the checks
+        // keep.
+        std::fs::remove_dir_all(root.join("src")).unwrap();
+        link_folder(&outside, &root.join("src"));
+        let swapped = std::fs::read_to_string(root.join("src").join("a.txt"));
+        assert_eq!(swapped.unwrap(), "outside");
+        assert!(read().is_err(), "the search read a file outside the root");
+    }
 }

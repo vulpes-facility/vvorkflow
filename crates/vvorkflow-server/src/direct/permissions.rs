@@ -69,6 +69,8 @@ impl Permissions {
             | WatchWorktree(_)
             | UnwatchWorktree(_)
             | SearchText(_)
+            | SearchMore(_)
+            | CancelSearch(_)
             | SearchFiles(_)
             | OpenWorkspace(_)
             | ListRecentWorkspaces(_)
