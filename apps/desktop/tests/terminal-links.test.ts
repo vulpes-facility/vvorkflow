@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { fileUrlTarget, findFileLinks } from '../src/shared/ui/terminal-links'
 
 // The file references that a program prints in a terminal, as Claude Code
-// and Codex print them (docs/architecture/terminals.md, "File links").
+// and Codex print them (docs/architecture/terminals.md, "Links").
 const found = (text: string) =>
   findFileLinks(text).map(({ text: link, target }) => [link, target])
 
