@@ -102,7 +102,7 @@ The character is the value of `key` as the webview of the system gives it, and t
 In the app on macOS, WKWebView gives Command+Shift+] as `key` `]` with `shiftKey` and `metaKey` (`code` `BracketRight`), and Command+Shift+[ as `[`, so their shortcuts are `cmd+shift+]` and `cmd+shift+[`.\
 It gives Control+Tab as `key` `Tab` with `ctrlKey`.\
 Chromium gives `}` and `{` for the same keys with Shift.\
-On Linux, GTK gives Ctrl+Shift+Tab as `ISO_Left_Tab`.
+On Linux, GTK gives Ctrl+Shift+Tab as `ISO_Left_Tab`.\
 With a text area in focus, WebKitGTK 2.54.3 gives the page `key` `Unidentified`, `code` `Tab`, `ctrlKey` and `shiftKey`.\
 For Ctrl+Tab, Ctrl+PageUp and Ctrl+PageDown, both `key` and `code` are `Tab`, `PageUp` and `PageDown`, respectively.
 
