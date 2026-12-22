@@ -54,6 +54,7 @@
     "allow-browser-history",
     "allow-browser-close",
     "allow-check-update",
+    "allow-about-app",
     "allow-install-update",
     "dialog:allow-open",
     "dialog:allow-save"

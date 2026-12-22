@@ -1,3 +1,4 @@
+mod about;
 mod access;
 mod agent_home;
 mod browser;
@@ -695,7 +696,8 @@ pub fn run() {
             browser_history,
             browser_close,
             check_update,
-            install_update
+            install_update,
+            about::about_app
         ])
         // The images, videos, and sounds of the worktrees, off the thread of
         // the web UI (`docs/architecture.md`, "Files", "Ranges").
