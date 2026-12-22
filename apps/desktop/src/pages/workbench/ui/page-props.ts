@@ -23,6 +23,7 @@ import type {
 import type { UpdateSource } from '../model/updates'
 import type { WorkspaceJournal } from '../model/workspace-journal'
 import type { WorkspaceView } from '../model/workspace-tabs'
+import type { WorkspaceList } from '../model/workspace-list'
 import type { StatusItem } from './status-bar/status-bar'
 import type { WindowContext } from './title-bar/title-bar'
 import type { WelcomeProject, WelcomeWorkspace } from './welcome/welcome'
@@ -89,6 +90,11 @@ export interface WorkbenchPageProps {
   recentWorkspaces?: WelcomeWorkspace[]
   /** Opens a recent workspace. */
   onOpenRecentWorkspace?: (workspace: WelcomeWorkspace) => void
+  /**
+   * The recent workspaces of each engine that a window uses, for the
+   * Workspaces view, the Switch workspace list and the status bar.
+   */
+  workspaceList?: WorkspaceList
   /** Asks for a workspace file, and opens it. */
   onOpenWorkspace?: () => void
   /** Asks for a folder, and adds it to the current workspace. */

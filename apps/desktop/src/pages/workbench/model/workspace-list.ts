@@ -1,0 +1,119 @@
+import { counted } from '@/shared/lib'
+
+/** The window of the app that shows a workspace now. */
+export type WorkspaceWindow = 'this' | 'other'
+
+/**
+ * One recent workspace of an engine, as the Workspaces view and the Switch
+ * workspace list show it (`docs/architecture/workbench.md`, "Workspaces
+ * view").
+ */
+export interface WorkspaceEntry {
+  /** The key of the workspace in its engine. */
+  key: string
+  name: string
+  /** The path that opens it: its workspace file, or its one project. */
+  path: string
+  /** True for a workspace file, which has its own icon. */
+  file: boolean
+  /** The running terminals of the workspace. */
+  terminals: number
+  /** The unsaved edits of its last backup, or none when no count is known. */
+  drafts?: number
+  window?: WorkspaceWindow
+}
+
+/** The recent workspaces of one engine that a window of the app uses. */
+export interface WorkspaceGroup {
+  /** The id of a remote engine, or `null` for the local engine. */
+  engine: string | null
+  /** Whether this window uses the engine. */
+  current: boolean
+  entries: WorkspaceEntry[]
+  /** Why the engine gave no list. */
+  error?: string
+}
+
+/** A workspace and its engine, for each action on it. */
+export type WorkspaceAction = (
+  group: WorkspaceGroup,
+  entry: WorkspaceEntry,
+) => Promise<void>
+
+/** The workspaces of the engines of the windows, and what the user can do. */
+export interface WorkspaceList {
+  /** The local engine first. */
+  groups: WorkspaceGroup[]
+  /** Reads the list again, as the view and the list do when they open. */
+  refresh: () => void
+  /**
+   * Shows the workspace in this window, or gives the focus to the window
+   * that shows it, with no question: the workspace before keeps its
+   * terminals, and its backup keeps its edits. A workspace of another
+   * engine loads the window again on that engine, so the caller writes the
+   * backup before.
+   */
+  switchTo: WorkspaceAction
+  /** Opens the workspace in a new window, or focuses the window that shows it. */
+  openInWindow: WorkspaceAction
+  /** Takes the workspace out of the recent workspaces of its engine. */
+  forget: WorkspaceAction
+}
+
+/** The facts of a workspace in words, in the order of its row. */
+export function workspaceFacts(entry: WorkspaceEntry): string[] {
+  const facts: string[] = []
+  if (entry.terminals > 0) facts.push(counted(entry.terminals, 'terminal'))
+  if (entry.drafts) facts.push(counted(entry.drafts, 'unsaved edit'))
+  if (entry.window === 'this') facts.push('open in this window')
+  if (entry.window === 'other') facts.push('open in another window')
+  return facts
+}
+
+/**
+ * Why Remove from recent does nothing for this workspace now, or none: the
+ * engine refuses it while a window shows the workspace, while a terminal of
+ * it runs, and while it has unsaved edits (`docs/architecture/workspaces.md`,
+ * "Workspace", rule 11).
+ */
+export function forgetBlocked(entry: WorkspaceEntry): string | undefined {
+  if (entry.window) return 'A window shows this workspace.'
+  if (entry.terminals > 0) return 'A terminal of this workspace runs.'
+  if (entry.drafts) return 'This workspace has unsaved edits.'
+  return undefined
+}
+
+/**
+ * The entries of each group for a list of choices, with the place of each
+ * after its name: its engine when the app uses more than one, and its
+ * window.
+ */
+export function workspaceChoices(
+  groups: readonly WorkspaceGroup[],
+  engineName: (engine: string | null) => string,
+) {
+  const engines = groups.length > 1
+  return groups.flatMap((group) =>
+    group.entries.map((entry) => ({
+      id: choiceId(group, entry),
+      name: entry.name,
+      detail: [
+        engines ? engineName(group.engine) : undefined,
+        entry.window === 'this'
+          ? 'This window'
+          : entry.window === 'other'
+            ? 'Other window'
+            : undefined,
+      ]
+        .filter(Boolean)
+        .join(' · '),
+      group,
+      entry,
+    })),
+  )
+}
+
+/** The id of a workspace in a list of choices: its engine and its key. */
+export function choiceId(group: WorkspaceGroup, entry: WorkspaceEntry) {
+  return `${group.engine ?? ''}\0${entry.key}`
+}

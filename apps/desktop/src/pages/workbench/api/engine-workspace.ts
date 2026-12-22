@@ -1,14 +1,12 @@
 import { editWorkspace, ProfileConflict } from './workspace-edit'
 import { workspaceWatch } from './engine-stream'
-import { displayPath } from '../model/display-path'
-import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { useQueryClient } from '@tanstack/react-query'
 import { open, save } from '@tauri-apps/plugin-dialog'
 import { useCallback, useEffect, useState } from 'react'
 import type { WorkspaceJournal } from '../model/workspace-journal'
 import { WorkspaceSwitch } from '../model/workspace-switch'
 import { parseTabs, type WorkspaceTabs } from '../model/workspace-tabs'
 import { errorText } from '@/shared/lib'
-import type { WelcomeWorkspace } from '../ui/welcome/welcome'
 import {
   isTauri,
   listDirectory,
@@ -147,12 +145,6 @@ export function useEngineWorkspace(
   const [openError, setOpenError] = useState<OpenError>()
   /** The failure of the reopen of the last workspace at start. */
   const [reopenError, setReopenError] = useState<string>()
-  const recent = useQuery({
-    queryKey: ['engine', 'workspaces', 'recent'],
-    queryFn: listRecentWorkspaces,
-    enabled: tauri,
-  })
-
   const legacy =
     !!current?.workspace.file && current.workspace.version === undefined
 
@@ -221,8 +213,9 @@ export function useEngineWorkspace(
             continues: keeps,
             from,
           }))
+          // The recent workspaces and the window that shows each changed.
           void queryClient.invalidateQueries({
-            queryKey: ['engine', 'workspaces', 'recent'],
+            queryKey: ['engine', 'workspaces'],
           })
         },
       }),
@@ -382,13 +375,9 @@ export function useEngineWorkspace(
     return saveWorkspaceState(key, state)
   }, [])
 
-  const recentWorkspaces: WelcomeWorkspace[] = (recent.data ?? []).map(
-    ({ key, name, file }) => ({
-      id: key,
-      name,
-      detail: displayPath(file ?? key),
-      file: Boolean(file),
-    }),
+  const openLater = useCallback(
+    (path: string) => void openPath(path),
+    [openPath],
   )
 
   function syncProblem() {
@@ -438,16 +427,10 @@ export function useEngineWorkspace(
         workspace: current?.workspace,
         continues: current?.continues ?? false,
         from: current?.from,
-        recentWorkspaces,
         openError,
-        openPath: (path: string) => void openPath(path),
+        openPath: openLater,
         openFolder: () => void openFromDialog(true),
         openWorkspace: () => void openFromDialog(false),
-        openRecent: (workspace: WelcomeWorkspace) =>
-          void openPath(
-            recent.data?.find(({ key }) => key === workspace.id)?.file ??
-              workspace.id,
-          ),
         addProject: () => void addProject(),
         removeProject: current?.workspace.file ? removeProject : undefined,
         writeSettings: current?.workspace.file ? writeSettings : undefined,
@@ -460,12 +443,10 @@ export function useEngineWorkspace(
         workspace: undefined,
         continues: false,
         from: undefined,
-        recentWorkspaces,
         openError: undefined,
         openPath: (_path: string) => {},
         openFolder: undefined,
         openWorkspace: undefined,
-        openRecent: undefined,
         addProject: undefined,
         removeProject: undefined,
         writeSettings: undefined,

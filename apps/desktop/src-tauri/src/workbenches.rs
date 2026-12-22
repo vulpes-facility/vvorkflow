@@ -16,7 +16,7 @@ use std::{
         atomic::{AtomicU64, Ordering},
     },
 };
-use tauri::{AppHandle, Manager, Window};
+use tauri::{AppHandle, Emitter, Manager, Window};
 use vvorkflow_protocol::{EngineError, Request};
 
 type Route = (
@@ -31,8 +31,9 @@ pub struct Workbench {
     /// workspace first, then the keys of the workspaces that it continues.
     workspaces: Vec<String>,
     /// The folders that the window opens at start, which a later start of
-    /// the app handed over, or none.
-    startup: Option<Vec<String>>,
+    /// the app or a switch to a workspace of another engine handed over, or
+    /// none.
+    pub(crate) startup: Option<Vec<String>>,
     media: Option<media_listener::MediaListener>,
 }
 
@@ -61,6 +62,8 @@ pub struct Workbenches {
     views: Mutex<HashMap<String, Workbench>>,
     next: AtomicU64,
     pub settings: PathBuf,
+    /// The draft counts of the local backups of the remote workspaces.
+    pub drafts: std::sync::Arc<crate::drafts::DraftCounts>,
 }
 
 impl Workbenches {
@@ -69,6 +72,7 @@ impl Workbenches {
             views: Mutex::default(),
             next: AtomicU64::new(1),
             settings,
+            drafts: std::sync::Arc::default(),
         }
     }
 
@@ -144,6 +148,41 @@ impl Workbenches {
         for router in routers {
             router.set_remote_enabled(enabled).await;
         }
+    }
+
+    /// The engines that the windows use, the local engine first, each with
+    /// the router of one of its windows. An engine that no window uses is
+    /// not here, so no list wakes it.
+    pub fn engines(&self) -> Vec<(Option<String>, EngineState)> {
+        let views = self.views.lock().unwrap();
+        let mut engines: Vec<(Option<String>, EngineState)> = Vec::new();
+        for view in views.values() {
+            if !engines.iter().any(|(id, _)| *id == view.current) {
+                engines.push((view.current.clone(), view.engine.clone()));
+            }
+        }
+        engines.sort_by_key(|(id, _)| id.clone());
+        engines
+    }
+
+    /// The window that owns the workspace `key` on the engine `engine`.
+    pub fn owner(&self, engine: Option<&str>, key: &str) -> Option<String> {
+        self.owners(engine).remove(key)
+    }
+
+    /// The window that owns each workspace on the engine `engine`.
+    pub fn owners(&self, engine: Option<&str>) -> HashMap<String, String> {
+        self.views
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|(_, view)| view.current.as_deref() == engine)
+            .flat_map(|(label, view)| {
+                view.workspaces
+                    .iter()
+                    .map(move |key| (key.clone(), label.clone()))
+            })
+            .collect()
     }
 
     pub fn replace(&self, label: &str, view: Workbench) -> Result<(), EngineError> {
@@ -288,7 +327,26 @@ pub fn open_first(app: &AppHandle, (engine, current): Picked) -> Result<String, 
 /// start of the app handed over.
 pub fn open(app: &AppHandle, startup: Option<Vec<String>>) -> Result<String, EngineError> {
     let settings = app.state::<Workbenches>().settings.clone();
-    build(app, false, engine_client(None, settings), None, startup)
+    open_on(app, engine_client(None, settings), None, startup)
+}
+
+/// Opens a new window on the engine of `engine`, the local engine for none,
+/// with the folders of `startup`.
+pub fn open_on(
+    app: &AppHandle,
+    engine: EngineState,
+    current: Option<String>,
+    startup: Option<Vec<String>>,
+) -> Result<String, EngineError> {
+    build(app, false, engine, current, startup)
+}
+
+/// Tells each window that the workspaces of the windows changed, so that
+/// their lists of the workspaces read them again.
+pub fn claims_changed(app: &AppHandle) {
+    for label in app.windows().keys() {
+        let _ = app.emit_to(label.as_str(), "workspace-claims", ());
+    }
 }
 
 fn build(
@@ -336,7 +394,7 @@ pub fn open_handed(app: &AppHandle, folders: Vec<String>) -> Result<(), String> 
     focus(app, &label).map_err(|error| error.message)
 }
 
-fn focus(app: &AppHandle, label: &str) -> Result<(), EngineError> {
+pub fn focus(app: &AppHandle, label: &str) -> Result<(), EngineError> {
     let target = app.get_window(label).ok_or_else(closed)?;
     let _ = target.unminimize();
     take_foreground(&target).map_err(|err| browser_error(err.to_string()))
@@ -385,7 +443,10 @@ pub fn claim_workspace(
         .state::<Workbenches>()
         .claim(window.label(), key, continues)?
     {
-        Claim::Owned(kept) => Ok(Some(kept)),
+        Claim::Owned(kept) => {
+            claims_changed(&app);
+            Ok(Some(kept))
+        }
         Claim::Taken(other) => focus(&app, &other).map(|()| None),
     }
 }
@@ -393,6 +454,7 @@ pub fn claim_workspace(
 pub fn destroyed(window: &Window) {
     window.state::<Workbenches>().remove(window.label());
     window.state::<access::Pairing>().close(window.label());
+    claims_changed(window.app_handle());
 }
 
 #[cfg(test)]
@@ -446,6 +508,25 @@ mod tests {
                 .is_err()
         );
         assert!(views.router("browser-main").is_err());
+    }
+
+    /// The list of the workspaces asks each engine that a window uses once,
+    /// the local engine first, and names the owner of a workspace on its
+    /// own engine only.
+    #[test]
+    fn each_engine_of_a_window_has_one_section_and_its_own_owners() {
+        let views = three_windows();
+        let engines: Vec<_> = views.engines().into_iter().map(|(id, _)| id).collect();
+        assert_eq!(engines, [None, Some("peer".to_owned())]);
+        claim(&views, "workbench-1", "work", &["older"]);
+        claim(&views, "workbench-2", "work", &[]);
+        assert_eq!(views.owner(None, "work").as_deref(), Some("workbench-1"));
+        assert_eq!(views.owner(None, "older").as_deref(), Some("workbench-1"));
+        assert_eq!(
+            views.owner(Some("peer"), "work").as_deref(),
+            Some("workbench-2")
+        );
+        assert_eq!(views.owner(Some("other"), "work"), None);
     }
 
     #[test]

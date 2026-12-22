@@ -65,6 +65,16 @@ export function onWindowEvent(
   }
 }
 
+/**
+ * Calls `changed` each time a window of the app shows another workspace, or
+ * closes, so that a list of the workspaces reads them again.
+ *
+ * @returns The end of the subscription.
+ */
+export function onWorkspaceClaims(changed: () => void): () => void {
+  return onWindowEvent('workspace-claims', () => changed())
+}
+
 /** Whether the web UI runs in a Tauri window, and not in a browser. */
 export function isTauri(): boolean {
   return '__TAURI_INTERNALS__' in window

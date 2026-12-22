@@ -1,5 +1,12 @@
 import { expect, test, type Page } from '@playwright/test'
 
+declare global {
+  interface Window {
+    /** Each action of the Workspaces view (`fixtures/workspaces.ts`). */
+    workspaceActions?: [string, string | null, string][]
+  }
+}
+
 // The keyboard behavior of the activity bar and the side bar.
 test.beforeEach(async ({ page }) => {
   await page.goto(
@@ -20,10 +27,11 @@ test('an arrow key opens the next view and never closes the side bar', async ({
   await expect(page.locator('[data-region="side-bar"] :focus')).toHaveCount(1)
   await explorer.focus()
   await page.keyboard.press('ArrowDown')
-  await expect(search).toBeFocused()
-  await expect(search).toHaveAttribute('aria-selected', 'true')
-  await expect(search).toHaveAttribute('aria-expanded', 'true')
-  await expect(page.getByRole('tabpanel', { name: 'Search' })).toBeVisible()
+  const workspaces = page.getByRole('tab', { name: 'Workspaces' })
+  await expect(workspaces).toBeFocused()
+  await expect(workspaces).toHaveAttribute('aria-selected', 'true')
+  await expect(workspaces).toHaveAttribute('aria-expanded', 'true')
+  await expect(page.getByRole('tabpanel', { name: 'Workspaces' })).toBeVisible()
 })
 
 test('the open view toggles the side bar, and its tab tells the state', async ({
@@ -195,6 +203,61 @@ test('the Explorer tree has one tab stop and follows the tree keys', async ({
   await expect(dist).toHaveAttribute('aria-expanded', 'true')
   await page.keyboard.press('Enter')
   await expect(dist).toHaveAttribute('aria-expanded', 'false')
+})
+
+// The Workspaces view: one tab stop in each engine, the list keys, Enter to
+// switch, and the menu of a row (docs/architecture/workbench.md,
+// "Workspaces view").
+test('the Workspaces view switches with Enter and keeps a workspace with a terminal', async ({
+  page,
+}) => {
+  await page.goto(
+    '/iframe.html?id=screens-workbench--workspace-switch&viewMode=story&globals=a11y.manual:!true',
+  )
+  await page.getByRole('tab', { name: 'Workspaces' }).click()
+  const local = page.getByRole('listbox', { name: 'Local engine' })
+  const rows = local.getByRole('option')
+  await expect(rows).toHaveCount(4)
+  await expect(page.locator('[role="option"][tabindex="0"]')).toHaveCount(2)
+  await expect(rows.first()).toHaveAttribute('aria-current', 'true')
+  await expect(rows.nth(1)).toContainText('1 terminal · 1 unsaved edit')
+  await expect(page.getByRole('region', { name: 'Lab server' })).toContainText(
+    'The engine does not answer.',
+  )
+
+  await rows.first().focus()
+  await page.keyboard.press('End')
+  await expect(rows.last()).toBeFocused()
+  await page.keyboard.press('Home')
+  await page.keyboard.press('ArrowDown')
+  await expect(rows.nth(1)).toBeFocused()
+  await expect(rows.nth(1)).toHaveAttribute('aria-selected', 'true')
+  await page.keyboard.press('Enter')
+  await expect
+    .poll(() => page.evaluate(() => window.workspaceActions))
+    .toEqual([['switch', null, '~/code/atlas-api']])
+
+  // The menu tells why the workspace stays in the list.
+  await page.keyboard.press('Shift+F10')
+  const remove = page.getByRole('menuitem', { name: /^Remove from recent/ })
+  await expect(remove).toContainText('A terminal of this workspace runs.')
+  await expect(remove).toHaveAttribute('aria-disabled', 'true')
+  await page.keyboard.press('Escape')
+  await expect(rows.nth(1)).toBeFocused()
+
+  await rows.last().click({ button: 'right' })
+  await page.getByRole('menuitem', { name: 'Remove from recent' }).click()
+  await page
+    .getByRole('listbox', { name: 'Build box' })
+    .getByRole('option')
+    .click({ button: 'right' })
+  await page.getByRole('menuitem', { name: 'Open in new window' }).click()
+  await expect
+    .poll(() => page.evaluate(() => window.workspaceActions?.slice(1)))
+    .toEqual([
+      ['forget', null, '~/code/notes'],
+      ['window', 'build', '/srv/ci/runner'],
+    ])
 })
 
 // A folder of 2,000 entries renders only the rows near the scroll area, so

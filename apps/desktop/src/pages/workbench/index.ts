@@ -4,6 +4,11 @@ export { GitStatusMark } from './ui/explorer/git-status-mark'
 export type { WelcomeProject, WelcomeWorkspace } from './ui/welcome/welcome'
 export { parseTabs, terminalsOf } from './model/workspace-tabs'
 export type { WorkspaceTabs } from './model/workspace-tabs'
+export type {
+  WorkspaceEntry,
+  WorkspaceGroup,
+  WorkspaceList,
+} from './model/workspace-list'
 export type { StatusItem } from './ui/status-bar/status-bar'
 export type { WindowContext } from './ui/title-bar/title-bar'
 export {

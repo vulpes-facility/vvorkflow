@@ -2,8 +2,11 @@
 import type {
   SettingsLayer,
   WelcomeWorkspace,
+  WorkspaceGroup,
+  WorkspaceList,
   WorkspaceTabs,
 } from '../src/pages/workbench'
+import type { EngineList } from '../src/shared/api'
 import type { TerminalSession } from '../src/shared/api'
 import { terminals } from './terminals'
 
@@ -21,6 +24,102 @@ declare global {
     endedTerminals?: string[]
     /** The terminal profile of each sample layer, for the tests. */
     layerProfiles?: Record<string, string | null>
+    /** Each action of the Workspaces view: its name, engine and key. */
+    workspaceActions?: [string, string | null, string][]
+  }
+}
+
+/** The engines of the sample workspace list: one answers, one does not. */
+export const workspaceEngines: EngineList = {
+  engines: [
+    { id: 'build', name: 'Build box', address: '127.0.0.1:7878' },
+    { id: 'lab', name: 'Lab server', address: '127.0.0.1:7879' },
+  ],
+  current: null,
+}
+
+/**
+ * The workspaces of the local engine and of two remote engines that the
+ * windows use, with terminals, unsaved edits and the windows that show
+ * them. The second remote engine does not answer. Each action goes to
+ * `window.workspaceActions`.
+ */
+export function sampleWorkspaceList(): WorkspaceList {
+  const groups: WorkspaceGroup[] = [
+    {
+      engine: null,
+      current: true,
+      entries: [
+        {
+          key: '~/code/vvorkflow.vvorkflow-workspace',
+          name: 'vvorkflow',
+          path: '~/code/vvorkflow.vvorkflow-workspace',
+          file: true,
+          terminals: 2,
+          drafts: 0,
+          window: 'this',
+        },
+        {
+          key: '~/code/atlas-api',
+          name: 'atlas-api',
+          path: '~/code/atlas-api',
+          file: false,
+          terminals: 1,
+          drafts: 1,
+        },
+        {
+          key: '~/code/atlas-web',
+          name: 'atlas-web',
+          path: '~/code/atlas-web',
+          file: false,
+          terminals: 0,
+          window: 'other',
+        },
+        {
+          key: '~/code/notes',
+          name: 'notes',
+          path: '~/code/notes',
+          file: false,
+          terminals: 0,
+          drafts: 0,
+        },
+      ],
+    },
+    {
+      engine: 'build',
+      current: false,
+      entries: [
+        {
+          key: '/srv/ci/runner',
+          name: 'runner',
+          path: '/srv/ci/runner',
+          file: false,
+          terminals: 3,
+        },
+      ],
+    },
+    {
+      engine: 'lab',
+      current: false,
+      entries: [],
+      error: 'The engine does not answer.',
+    },
+  ]
+  const record =
+    (name: string) =>
+    (group: WorkspaceGroup, entry: { key: string }): Promise<void> => {
+      window.workspaceActions = [
+        ...(window.workspaceActions ?? []),
+        [name, group.engine, entry.key],
+      ]
+      return Promise.resolve()
+    }
+  return {
+    groups,
+    refresh: () => {},
+    switchTo: record('switch'),
+    openInWindow: record('window'),
+    forget: record('forget'),
   }
 }
 

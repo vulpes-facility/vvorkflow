@@ -86,11 +86,13 @@ open another one ──► its tabs take the place of the last tabs; the termina
     The client counts them and sends the count with `workspace.saveState`, so that the engine never reads the state; the app core counts them with the same rule as the question before the removal of an engine ([Workspace backups](#workspace-backups)).\
     The engine keeps the count in its list of the recent workspaces, so `workspace.recent` reads no state.\
     A remote client gets no count, because its drafts stay on its own device, and the state of a remote client changes no count.\
+    The desktop app counts the drafts of its own backups of a remote workspace ([Workspace backups](#workspace-backups)), once for each backup while the app runs, and again at each save.\
     A state of an older client has no count, and the count stays as it was.
 11. `workspace.forget` takes a workspace out of the recent workspaces and keeps its state, so that its tabs and its drafts come back when it opens again.\
     It refuses (`failedPrecondition`) while a terminal of the workspace runs, on this engine or on an earlier engine of the same computer, while the count of its last state is more than zero, and while a workbench shows it, so that nothing of it becomes hard to reach.\
     The engine process checks the terminals of the earlier engines and the workbenches ([Engine versions](engine.md#engine-versions)), and the engine checks its own terminals and the count.\
-    A remote client forgets only a workspace in its list, and needs `files.write` ([Remote engine](peers.md#remote-engine), rule 5).
+    A remote client forgets only a workspace in its list, and needs `files.write` ([Remote engine](peers.md#remote-engine), rule 5).\
+    The desktop app refuses to forget a remote workspace while its own backup of it has a draft, before it sends the request.
 
 ### Workspace file changes
 
@@ -233,6 +235,7 @@ A failed terminal close shows the error and leaves the tab available.
 Status: done (M9).\
 The engine part is in `crates/vvorkflow-engine/src/workspaces.rs`: the requests `workspace.open`, `workspace.write`, `workspace.recent`, `workspace.saveState`, and `workspace.forget`, the state in `.vvorkflow/state/`, and the key of the workspace of each session.\
 The checks of `workspace.forget` that need the engine process are in `crates/vvorkflow-server/src/connection.rs`.\
+The counts of the drafts and the check of a remote forget in the desktop app are in `apps/desktop/src-tauri/src/drafts.rs`, and the [Workspaces view](workbench.md#workspaces-view) shows the list.\
 The owner of each session is in `apps/desktop/src/pages/workbench/model/terminal-owner.ts` and `apps/desktop/src-tauri/src/workbenches.rs`, and `apps/desktop/e2e/engine-windows.spec.ts` checks these rules with the real workbench in two pages on one fake engine.\
 The web UI part is in `apps/desktop/src/pages/workbench/api/engine-workspace.ts` and `apps/desktop/src/pages/workbench/model/workspace-tabs.ts`: the dialogs of Open workspace and Add project to workspace are dialogs of the computer of the app, so they pick the paths of a remote engine only when the two computers have the same paths.\
 The `app` and `app-windows` jobs of CI check in the real app on Linux and Windows that a file tab and a terminal tab of a workspace come back when the app starts again, with the screen of the session.

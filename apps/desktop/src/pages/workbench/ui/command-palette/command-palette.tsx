@@ -220,11 +220,14 @@ function Palette({
           run: () => source.files.open(worktree, path),
         }))
       : 'choices' in source
-        ? matchChoices(source.choices.options, text).map(({ id, name }) => ({
-            id,
-            name,
-            run: () => source.choices.choose(id),
-          }))
+        ? matchChoices(source.choices.options, text).map(
+            ({ id, name, detail }) => ({
+              id,
+              name,
+              detail,
+              run: () => source.choices.choose(id),
+            }),
+          )
         : matchCommands(source.commands, text)
   const title = choices?.label ?? (files ? 'Quick Open' : 'Commands')
   const current = Math.min(active, shown.length - 1)

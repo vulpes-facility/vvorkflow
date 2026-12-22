@@ -1,0 +1,71 @@
+import { describe, expect, it } from 'vitest'
+import {
+  choiceId,
+  forgetBlocked,
+  workspaceChoices,
+  workspaceFacts,
+  type WorkspaceEntry,
+  type WorkspaceGroup,
+} from '../src/pages/workbench/model/workspace-list'
+
+const entry = (key: string, facts: Partial<WorkspaceEntry> = {}) => ({
+  key,
+  name: key.slice(key.lastIndexOf('/') + 1),
+  path: key,
+  file: false,
+  terminals: 0,
+  ...facts,
+})
+
+describe('workspace list', () => {
+  it('tells the terminals, the edits and the window of a row in words', () => {
+    expect(workspaceFacts(entry('/w/app'))).toEqual([])
+    expect(
+      workspaceFacts(
+        entry('/w/app', { terminals: 2, drafts: 1, window: 'other' }),
+      ),
+    ).toEqual(['2 terminals', '1 unsaved edit', 'open in another window'])
+    expect(workspaceFacts(entry('/w/app', { window: 'this' }))).toEqual([
+      'open in this window',
+    ])
+  })
+
+  it('keeps a workspace that a window shows, or with a terminal or an edit', () => {
+    expect(forgetBlocked(entry('/w/app'))).toBeUndefined()
+    expect(forgetBlocked(entry('/w/app', { drafts: 0 }))).toBeUndefined()
+    expect(forgetBlocked(entry('/w/app', { window: 'other' }))).toBe(
+      'A window shows this workspace.',
+    )
+    expect(forgetBlocked(entry('/w/app', { terminals: 1 }))).toBe(
+      'A terminal of this workspace runs.',
+    )
+    expect(forgetBlocked(entry('/w/app', { drafts: 3 }))).toBe(
+      'This workspace has unsaved edits.',
+    )
+  })
+
+  it('names the engine of a choice only when the app uses more than one', () => {
+    const local: WorkspaceGroup = {
+      engine: null,
+      current: true,
+      entries: [entry('/w/app', { window: 'this' })],
+    }
+    const remote: WorkspaceGroup = {
+      engine: 'pc',
+      current: false,
+      entries: [entry('/w/app')],
+    }
+    const name = (engine: string | null) => engine ?? 'Local engine'
+    expect(workspaceChoices([local], name).map(({ detail }) => detail)).toEqual(
+      ['This window'],
+    )
+    const both = workspaceChoices([local, remote], name)
+    expect(both.map(({ detail }) => detail)).toEqual([
+      'Local engine · This window',
+      'pc',
+    ])
+    // The same key on two engines makes two choices.
+    expect(new Set(both.map(({ id }) => id)).size).toBe(2)
+    expect(both[1].id).toBe(choiceId(remote, remote.entries[0]))
+  })
+})

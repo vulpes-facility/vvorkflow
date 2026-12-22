@@ -32,6 +32,46 @@ While the window restores its connection to the engine ([Protocol](protocol.md#p
 A first probe that reaches the engine shows no notice.\
 The notice follows the rule of the notices ([Design](../conventions/design.md), "Shell", item 8), so it never moves the layout.
 
+## Workspaces view
+
+1. **Workspaces** in the activity bar, after **Explorer**, and **Show Workspaces** in the command palette open the view.\
+   The view shows the recent workspaces of each engine that a window of the app uses, in one section for each engine, with the local engine first.\
+   An engine that no window uses has no section, so the view starts no engine, and the idle stop of the engine stays.\
+   The app core asks the engines at the same time.\
+   An engine that does not answer in 3 seconds shows its error in its section, and the other sections stay.
+2. A row shows the name and the path of a workspace.\
+   Under them, the row tells in words the running terminals of the workspace, the unsaved edits of its last backup, and the window that shows it: this window or another window of the app.\
+   The unsaved edits are the drafts of the backups of this app ([Workspace](workspaces.md#workspace), rule 10).\
+   A remote engine that does not list its terminals to this device gives no terminal counts.
+3. A click on a row or Enter shows the workspace, with no question.\
+   When another window shows the workspace, that window gets the focus, and this window stays as it is.\
+   Else this window writes its backup and opens the workspace; the workspace before keeps its running terminals, and its backup keeps its tabs and its edits.\
+   For a workspace of another engine, the app core releases the claims of this window, moves the window to that engine, and loads the window again, which then opens the workspace.\
+   When the app core cannot reach that engine, the window stays on its engine with its workspace.
+4. The menu of a row opens with a right click, the Menu key, or Shift+F10.\
+   It has **Switch to workspace**, **Open in new window**, and **Remove from recent**.\
+   **Open in new window** opens the workspace in a new window on its engine, or gives the focus to the window that shows it.\
+   **Remove from recent** takes the workspace out of the recent workspaces of its engine, and the engine keeps its state ([Workspace](workspaces.md#workspace), rule 11).\
+   While a window shows the workspace, while a terminal of it runs, or while it has unsaved edits, that item is disabled and tells the reason.\
+   The error of an action shows as a notice in the status bar.
+5. The rows of a section follow the listbox pattern of the WAI-ARIA Authoring Practices, with one tab stop in each section.\
+   The arrow keys, Home, and End move between the rows, as in the Explorer.\
+   A section folds only as a whole ([Side bar views](../conventions/design.md#side-bar-views)).
+6. **Switch workspace…** (`mod+Shift+O`) in the File menu and in the command palette opens the same list in the palette.\
+   Each choice tells its engine when the app uses more than one engine, and its window.\
+   The workspace item of the status bar shows the name of the workspace of the window, or **No workspace**, and opens the same list.\
+   `mod+Shift+O` is not a default key of Windows Terminal, GNOME Terminal, or Terminal.app, and not a browser key of WebView2.\
+   `mod+Shift+R` is not used, because it reloads the page in WebView2.
+7. The view, the list, and the **Recent** section of the Welcome tab read one list of the app core.\
+   The window reads it again when the view or the list opens, when the window gets the focus, when a window of the app shows another workspace or closes, when the window opens a workspace, after **Remove from recent**, and when a terminal on the engine of the window starts or ends.\
+   The list does not change by itself while the window has no focus: a terminal that starts on another engine shows at the next read.\
+   The Android app does not have this view.
+
+Status: done.\
+The list of the app core is in `apps/desktop/src-tauri/src/workspace_list.rs`, the switch and the new window in `apps/desktop/src-tauri/src/desktop.rs`, and the owners of the workspaces in `apps/desktop/src-tauri/src/workbenches.rs`.\
+The web UI part is in `apps/desktop/src/pages/workbench/api/engine-workspaces.ts`, `apps/desktop/src/pages/workbench/model/workspace-list.ts`, and `apps/desktop/src/pages/workbench/ui/workspaces/workspaces-view.tsx`.\
+`apps/desktop/e2e/workbench.spec.ts` checks the keys, the switch, and the menu.
+
 ## Commands and input
 
 The application layer owns the commands of the workbench.
@@ -188,14 +228,14 @@ A terminal keeps each key that `terminalKeyTarget` does not give to the workbenc
 1. The window has a menu bar with the commands of the window: on macOS, the menu bar of the system; on Windows and Linux, a menu bar at the start of the title bar, as the custom title bar of VS Code has.
 2. The menus and their items:
 
-   | Menu      | Items                                                                                                                                                                                                                                                                                                                                                          |
-   | --------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-   | vvorkflow | macOS only: About vvorkflow, Settings (`mod+,`), Check for updates, Services, Hide vvorkflow, Hide others, Show all, Quit vvorkflow                                                                                                                                                                                                                            |
-   | File      | New window (`mod+Shift+N`), New project… (`mod+N`), Quick Open (`mod+P`), Open folder… (`mod+O`), Open workspace…, Add project to workspace…, New terminal (`mod+Shift+T`), New browser tab, Open in external terminal, Save (`mod+S`), Close tab (`mod+W`), and Close window (`Cmd+Shift+W`) on macOS; on Windows and Linux, also Settings (`mod+,`) and Exit |
-   | Edit      | Undo, Redo, Cut, Copy, Paste, Select all, Find (`mod+F`)                                                                                                                                                                                                                                                                                                       |
-   | View      | Command palette (`mod+Shift+P`), Show Explorer (`mod+Shift+E`), Show Search (`mod+Shift+F`), Show Source Control (`Ctrl+Shift+G`), Show Agents, Show Pager, Toggle side bar (`mod+B`), Toggle Markdown preview (`Ctrl+Shift+V`), Open Markdown preview to the side, Change language mode, Engine settings, and Full screen on macOS                            |
-   | Window    | macOS only: Minimize, Zoom, Close window                                                                                                                                                                                                                                                                                                                       |
-   | Help      | Windows and Linux only: Check for updates, and after a separator, About vvorkflow                                                                                                                                                                                                                                                                              |
+   | Menu      | Items                                                                                                                                                                                                                                                                                                                                                                                             |
+   | --------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+   | vvorkflow | macOS only: About vvorkflow, Settings (`mod+,`), Check for updates, Services, Hide vvorkflow, Hide others, Show all, Quit vvorkflow                                                                                                                                                                                                                                                               |
+   | File      | New window (`mod+Shift+N`), New project… (`mod+N`), Quick Open (`mod+P`), Open folder… (`mod+O`), Open workspace…, Switch workspace… (`mod+Shift+O`), Add project to workspace…, New terminal (`mod+Shift+T`), New browser tab, Open in external terminal, Save (`mod+S`), Close tab (`mod+W`), and Close window (`Cmd+Shift+W`) on macOS; on Windows and Linux, also Settings (`mod+,`) and Exit |
+   | Edit      | Undo, Redo, Cut, Copy, Paste, Select all, Find (`mod+F`)                                                                                                                                                                                                                                                                                                                                          |
+   | View      | Command palette (`mod+Shift+P`), Show Explorer (`mod+Shift+E`), Show Workspaces, Show Search (`mod+Shift+F`), Show Source Control (`Ctrl+Shift+G`), Show Agents, Show Pager, Toggle side bar (`mod+B`), Toggle Markdown preview (`Ctrl+Shift+V`), Open Markdown preview to the side, Change language mode, Engine settings, and Full screen on macOS                                              |
+   | Window    | macOS only: Minimize, Zoom, Close window                                                                                                                                                                                                                                                                                                                                                          |
+   | Help      | Windows and Linux only: Check for updates, and after a separator, About vvorkflow                                                                                                                                                                                                                                                                                                                 |
 
 3. One list of the web UI defines the menus.\
    Each item names a command of the window, which the command palette also runs, or an edit action of the system.\

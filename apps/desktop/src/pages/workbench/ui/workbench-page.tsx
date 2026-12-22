@@ -16,6 +16,7 @@ import {
   FolderOpen,
   GitBranch,
   Laptop,
+  Layers,
   Search,
   Server,
   Settings,
@@ -100,7 +101,13 @@ import {
 import { menusFor, type CommandEntry } from '../model/menus'
 import { mainEditor } from './editor/main-editor'
 import { showLineHistory } from './editor/line-blame'
-import { currentEngineName } from '../model/engines'
+import { currentEngineName, engineName } from '../model/engines'
+import {
+  choiceId,
+  workspaceChoices,
+  type WorkspaceList,
+} from '../model/workspace-list'
+import { WorkspacesView } from './workspaces/workspaces-view'
 import { CloseDialog } from './editor-area/close-dialog'
 import { StatusBar, type StatusItem } from './status-bar/status-bar'
 import {
@@ -299,6 +306,35 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
         },
       ]
     : []
+  // A switch to another workspace writes the backup of this one first, or
+  // asks about the edits of a window with no workspace, as the Welcome tab
+  // does before it opens a workspace.
+  const shownList = props.workspaceList
+  const workspaceList: WorkspaceList | undefined = useMemo(
+    () =>
+      shownList && {
+        ...shownList,
+        switchTo: async (group, entry) => {
+          if (await guard.confirmAll()) await shownList.switchTo(group, entry)
+        },
+      },
+    [shownList, guard],
+  )
+  const nameOfEngine = useCallback(
+    (id: string | null) => engineName(engineList.data, id),
+    [engineList.data],
+  )
+  const workspaceItem: StatusItem[] = workspaceList
+    ? [
+        {
+          id: 'workspace',
+          label: props.context?.project ?? 'No workspace',
+          icon: Layers,
+          description: commandName('switch-workspace'),
+          onClick: () => runCommand('switch-workspace'),
+        },
+      ]
+    : []
   const onNewProject = onCreateProject
     ? () => setNewProjectOpen(true)
     : undefined
@@ -323,7 +359,9 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
   const [updateProblem, setUpdateProblem] = useState<string>()
   const editor = useRef<DockviewApi | undefined>(undefined)
   const [documents] = useState(() => new LiveDocuments())
-  const [palette, setPalette] = useState<'commands' | 'files' | 'language'>()
+  const [palette, setPalette] = useState<
+    'commands' | 'files' | 'language' | 'workspaces'
+  >()
   const worktrees = worktreePaths(repositories)
   const listFiles =
     props.files && worktrees.length ? props.explorer?.searchFiles : undefined
@@ -503,6 +541,14 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
     ...command('new-project', onNewProject),
     ...command('open-folder', onOpenFolder),
     ...command('open-workspace', onOpenWorkspace),
+    ...command(
+      'switch-workspace',
+      workspaceList &&
+        (() => {
+          workspaceList.refresh()
+          setPalette('workspaces')
+        }),
+    ),
     ...command('add-project', props.onAddProject),
     ...command(
       'new-terminal',
@@ -938,6 +984,8 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
   // not a second tab stop.
   const contentFocusable = !(
     (view === 'explorer' && hasTree) ||
+    (view === 'workspaces' &&
+      workspaceList?.groups.some((group) => group.entries.length)) ||
     (view === 'source-control' && gitTrees.length && props.git) ||
     (view === 'search' && searchText)
   )
@@ -1094,6 +1142,16 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
             )}
           </EmptyState>
         ))}
+      {view === 'workspaces' &&
+        (workspaceList ? (
+          <WorkspacesView
+            list={workspaceList}
+            engineName={nameOfEngine}
+            onError={setActionError}
+          />
+        ) : (
+          <EmptyState icon={Layers} title="Workspaces unavailable" />
+        ))}
       {view === 'mail' &&
         (workspace && props.mail ? (
           <MailView
@@ -1215,6 +1273,26 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
             openTab((api) =>
               openFileTab(api, worktree, path, { preview: true }),
             )
+        },
+      },
+    }
+  }
+  if (palette === 'workspaces' && workspaceList) {
+    const choices = workspaceChoices(workspaceList.groups, nameOfEngine)
+    const shown = choices.find(
+      ({ group, entry }) => group.current && entry.window === 'this',
+    )
+    paletteSource = {
+      choices: {
+        label: commandName('switch-workspace').replace('…', ''),
+        value: shown ? choiceId(shown.group, shown.entry) : '',
+        options: choices,
+        choose: (id) => {
+          const chosen = choices.find((choice) => choice.id === id)
+          if (chosen)
+            void workspaceList
+              .switchTo(chosen.group, chosen.entry)
+              .catch((error: unknown) => setActionError(errorText(error)))
         },
       },
     }
@@ -1495,7 +1573,11 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
                             </div>
                             <StatusBar
                               notice={notice}
-                              start={[...engineItem, ...(status?.start ?? [])]}
+                              start={[
+                                ...engineItem,
+                                ...workspaceItem,
+                                ...(status?.start ?? []),
+                              ]}
                               end={[
                                 ...(code
                                   ? [

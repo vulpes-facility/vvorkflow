@@ -32,6 +32,8 @@ export interface Choice {
   name: string
   /** The other names of the choice, such as the extensions of a language. */
   aliases?: readonly string[]
+  /** A fact after the name, such as the place of a workspace. */
+  detail?: string
 }
 
 /**

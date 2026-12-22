@@ -60,6 +60,8 @@ import {
   recentWorkspaces,
   removeProject,
   sampleLayers,
+  sampleWorkspaceList,
+  workspaceEngines,
   showTerminal,
   workspaceStates,
   workspaceTerminals,
@@ -1130,6 +1132,39 @@ export const RecentWorkspaces: Story = {
 export const RecentWorkspacesLight: Story = {
   args: RecentWorkspaces.args,
   globals: { colorScheme: 'light' },
+}
+
+/**
+ * The Workspaces view, which the screen capture opens: the recent
+ * workspaces of the local engine and of two remote engines that the windows
+ * use, with their terminals, their unsaved edits and their windows. The
+ * second remote engine does not answer.
+ */
+export const WorkspaceSwitch: Story = {
+  render: function Render(args) {
+    const [engines] = useState(() => sampleEngines(workspaceEngines))
+    const [list] = useState(sampleWorkspaceList)
+    return <SampleWorkbench {...args} engines={engines} workspaceList={list} />
+  },
+}
+
+/** The same view in the light theme. */
+export const WorkspaceSwitchLight: Story = {
+  render: WorkspaceSwitch.render,
+  globals: { colorScheme: 'light' },
+}
+
+/** The menu of a workspace with a terminal, which it cannot remove. */
+export const WorkspaceSwitchMenu: Story = { render: WorkspaceSwitch.render }
+
+/** The view in the drawer of a window 320 pixels wide. */
+export const WorkspaceSwitchReflow320: Story = {
+  render: WorkspaceSwitch.render,
+}
+
+/** The Switch workspace list of the palette. */
+export const WorkspaceSwitchPalette: Story = {
+  render: WorkspaceSwitch.render,
 }
 
 /**

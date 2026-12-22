@@ -264,6 +264,29 @@ export class FakeEngine {
           args.key as string | null,
           args.continues as string[],
         )
+      case 'list_workspaces':
+        return [
+          {
+            engine: null,
+            current: true,
+            error: null,
+            workspaces: this.recent.map((key) => {
+              const owner = [...this.owners].find(([, keys]) =>
+                keys.includes(key),
+              )?.[0]
+              return {
+                key,
+                name: name(key),
+                file: this.files.has(key) ? key : null,
+                drafts: null,
+                terminals: this.sessions.filter(
+                  (session) => session.workspace === key,
+                ).length,
+                window: owner ? (owner === label ? 'this' : 'other') : null,
+              }
+            }),
+          },
+        ]
       case 'plugin:window|set_title':
         this.titles.set(label, String(args.value))
         return null
