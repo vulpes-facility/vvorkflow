@@ -368,7 +368,8 @@ await scenario('S5 large folder', 25, async () => {
     await withApp(profile(), async ({ cdp }) => {
       values['explorer.open'] = await openProject(cdp, LARGE, WIDE)
       let at = now()
-      await click(cdp, withText(TREE_ITEM, WIDE))
+      // The row in the tree item takes the click, as under a pointer.
+      await click(cdp, `(${withText(TREE_ITEM, WIDE)}).firstElementChild`)
       const expanded = await cdp.evaluate<string | null>(
         `(${withText(TREE_ITEM, WIDE)})?.getAttribute('aria-expanded') ?? null`,
       )
