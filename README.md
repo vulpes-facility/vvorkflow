@@ -228,6 +228,12 @@ The plugin and its skill both use the ID `vpager`.\
 Use a new local workspace terminal on the computer that runs the engine.\
 After an IDE upgrade or downgrade, use the same install command to select the matching version.
 
+When you first upgrade from an engine without live mail handover, open a new workspace terminal and resume each conversation there.\
+The old terminal keeps its original CLI and cannot transfer its registration.\
+On later upgrades between engines with live mail handover, leave the terminals open.\
+The agents reconnect automatically.\
+If a send loses its reply during an update, retry with the same recipient, text and `--key`.
+
 | Agent       | Install or switch          | Uninstall                    |
 | ----------- | -------------------------- | ---------------------------- |
 | Claude Code | `vv plugin install claude` | `vv plugin uninstall claude` |

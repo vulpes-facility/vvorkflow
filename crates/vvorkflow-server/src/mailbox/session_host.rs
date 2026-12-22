@@ -666,7 +666,7 @@ mod tests {
             .unwrap();
         let mut owners = Vec::new();
         let mut agents = Vec::new();
-        for _ in 0..2 {
+        for _ in 0..3 {
             let native = Uuid::new_v4();
             let mut ws = cli::request(
                 &old,
@@ -725,6 +725,38 @@ mod tests {
             body: "before the switch".into(),
         };
         let sent = call(old.clone(), 0, send()).await;
+        let (native, key, _, _) = agents[1];
+        let mut listener = cli::request(
+            &old,
+            Request::Plugin {
+                processes: vec![],
+                agent: Agent::Claude,
+                native,
+                key,
+                command: Some(Command::Listen),
+            },
+        )
+        .await
+        .unwrap();
+        assert!(matches!(
+            cli::read(&mut listener).await,
+            Ok(Response::Notice)
+        ));
+        let mut monitor = ClaudeMonitor {
+            conversation: Some(native),
+            terminal: None,
+            seen: None,
+        };
+        let mut watching = cli::request(&old, Request::Monitor(monitor)).await.unwrap();
+        assert!(matches!(
+            cli::read(&mut watching).await,
+            Ok(Response::Notice)
+        ));
+        let owner = owners.remove(1);
+        let address = agents[1].2.clone();
+        let owner = tokio::spawn(async move {
+            cli::hooks::own_until_end(owner, Agent::Claude, native, key, &address).await;
+        });
         call(
             old.clone(),
             1,
@@ -751,11 +783,8 @@ mod tests {
                 .name(),
             new.name()
         );
-        // The terminal still owns both runs after a handover, even when
-        // the original registration sockets can no longer serve them.
-        tokio::time::sleep(Duration::from_secs(11)).await;
         assert_eq!(
-            call(new.clone(), 1, Command::Whoami).await["id"],
+            call(old.clone(), 1, Command::Whoami).await["id"],
             agents[1].2
         );
         assert_eq!(
@@ -769,11 +798,105 @@ mod tests {
                 .contains(&json!("room.describe"))
         );
         assert_eq!(call(new.clone(), 0, send()).await["duplicate"], true);
+        // A stale command follows only an explicit refusal. A listener
+        // carries its batch over the same redirect without another notice.
+        assert!(
+            timeout(Duration::from_millis(200), cli::read(&mut listener))
+                .await
+                .is_err()
+        );
+        let Ok(Ok(Response::Redirect { seen, .. })) =
+            timeout(Duration::from_secs(3), cli::read(&mut watching)).await
+        else {
+            panic!("missing monitor redirect")
+        };
+        assert!(seen.is_some());
+        monitor.seen = seen;
+        let mut watching = cli::request(&new, Request::Monitor(monitor)).await.unwrap();
+        assert!(
+            timeout(Duration::from_millis(200), cli::read(&mut watching))
+                .await
+                .is_err()
+        );
+        let viewer = crate::EngineClient::new(new.clone(), || panic!("primary already running"));
+        let view = viewer
+            .request(vvorkflow_protocol::Request::ReadMail(
+                vvorkflow_protocol::ReadMail {},
+            ))
+            .await
+            .unwrap();
+        assert_eq!(view["runs"].as_array().unwrap().len(), 3);
+        drop(viewer);
+        let attach = |key| {
+            let new = new.clone();
+            let native = agents[0].0;
+            async move {
+                let mut ws = cli::request(
+                    &new,
+                    Request::Reattach {
+                        agent: Agent::Claude,
+                        native,
+                        key,
+                        seen: None,
+                    },
+                )
+                .await
+                .unwrap();
+                (cli::read(&mut ws).await, ws)
+            }
+        };
+        assert!(attach(Uuid::new_v4()).await.0.is_err());
+        let (reply, _other_owner) = attach(agents[0].1).await;
+        assert!(matches!(reply, Ok(Response::Data(_))));
+        assert!(attach(agents[0].1).await.0.is_err());
         let pending = call(new.clone(), 1, Command::Inbox).await;
         assert_eq!(pending.as_array().unwrap().len(), 1);
         assert_eq!(pending[0]["id"], sent["id"]);
+        call(
+            new.clone(),
+            1,
+            Command::Ack(sent["id"].as_str().unwrap().into()),
+        )
+        .await;
+        call(
+            new.clone(),
+            0,
+            Command::Send {
+                target: Target::Agent(agents[1].2.clone()),
+                key: "twice".into(),
+                body: "after the switch".into(),
+            },
+        )
+        .await;
+        assert!(matches!(
+            timeout(Duration::from_secs(3), cli::read(&mut listener)).await,
+            Ok(Ok(Response::Notice))
+        ));
+        assert!(matches!(
+            timeout(Duration::from_secs(3), cli::read(&mut watching)).await,
+            Ok(Ok(Response::Notice))
+        ));
+        // The third owner never reconnects. Its grace period must expire
+        // without dropping either live owner or keeping a stale credential.
+        timeout(Duration::from_secs(15), async {
+            while agents[2].3.exists() {
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+        })
+        .await
+        .unwrap();
+        assert_eq!(
+            call(new.clone(), 1, Command::Whoami).await["id"],
+            agents[1].2
+        );
+        assert!(agents[0].3.exists());
+        assert!(!owner.is_finished());
         assert_eq!(std::fs::read(&agents[1].3).unwrap(), agents[1].1.as_bytes());
         first.sessions().get(&session.id).unwrap().kill();
+        timeout(Duration::from_secs(5), owner)
+            .await
+            .unwrap()
+            .unwrap();
         timeout(Duration::from_secs(6), earlier)
             .await
             .unwrap()
