@@ -175,6 +175,7 @@ A new request variant MUST specify its required permission.\
 For example, `file.write` requires `files.write`, `session.write` and `agent.usage` require `terminal`, and `mail.read`, `mail.history`, `mail.clear` and `shutdown` require `admin`.\
 `agent.launchPolicy`, `agent.setLaunchPolicy` and `agent.catalog` require `admin`, because they control what agents may launch.\
 `ide.watch` requires `files.read`, and names the workspace; the connection gets `session.created` only when it has `terminal` too.\
+`workspace.forget` requires `files.write`, as `workspace.saveState` does.\
 The permissions do not imply one another.\
 The OS checks file access by a shell under the engine user's account.\
 A terminal can use all privileges of that account, including local services.\

@@ -189,6 +189,7 @@ mod tests {
         let request = Request::SaveWorkspaceState(SaveWorkspaceState {
             key: key.into(),
             state: json!("draft"),
+            drafts: None,
         });
         store("a")
             .request(request, |_| async { panic!("draft sent to host") })
@@ -215,6 +216,7 @@ mod tests {
             .save(SaveWorkspaceState {
                 key: key.into(),
                 state,
+                drafts: None,
             })
             .unwrap();
     }

@@ -109,6 +109,23 @@ pub(crate) struct SessionRouter {
 }
 
 impl SessionRouter {
+    /// A router to the earlier engines of the user, which keep their
+    /// sessions during a handover, for a read of those sessions. None while
+    /// the profile of this engine is not active.
+    pub(crate) fn earlier(shared: &crate::connection::Shared) -> Option<Self> {
+        if shared.profile.as_ref().is_some_and(|p| !p.active()) {
+            return None;
+        }
+        Some(Self::new(
+            shared.endpoint.clone(),
+            Scope {
+                profile: shared.profile.as_ref().map(|p| p.key.clone()),
+                remote: false,
+            },
+            Arc::new(Notify::new()),
+        ))
+    }
+
     pub(crate) fn new(endpoint: Endpoint, scope: Scope, wake: Arc<Notify>) -> Self {
         let flow = Arc::new(Flow::default());
         let frames = Arc::new(Mutex::new(Vec::new()));

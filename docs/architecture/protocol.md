@@ -114,5 +114,12 @@ Each new field is optional, so the primary reads the sessions of an earlier engi
    The title of a launched session is its profile until its program sets one.\
    `MailRun.launchedBy` and `MailRun.terminal` are only in `mail.read` of the owner, never in the runs of a peer, and the mail history has a `launch` record for each launch.
 
+### Workspace list
+
+Protocol 16 adds the count of the unsaved drafts of a recent workspace and `workspace.forget`, for the quick switch of the workspaces ([Workspaces](workspaces.md#workspace), rules 10 and 11).\
+A client MUST greet an engine of protocol 16 with protocol 16 (rule 3): a client of protocol 4 to 15 cannot use it directly.\
+The primary engine does not send `workspace.forget` to an earlier engine, because an earlier engine takes only the session requests ([Engine versions](engine.md#engine-versions)).\
+Each new field is optional, so an older recent list, which has no count, still reads.
+
 Status: the methods, the version check, `shutdown`, and the envelope with the `id` are done (M3).\
 The events and the binary frames of the engine, the channel of the Tauri IPC with its limit of 1 MiB, and the event `connection.closed` of the app core are done (M4).

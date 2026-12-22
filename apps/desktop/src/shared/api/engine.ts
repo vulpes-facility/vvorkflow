@@ -8,7 +8,7 @@ import { errorText } from '../lib/error-text'
 const types = protocol.shape
 
 /** The protocol version of this client, which `hello` sends to the engine. */
-export const PROTOCOL_VERSION = 15
+export const PROTOCOL_VERSION = 16
 
 /**
  * The params and the value of each method of the engine. The generator types
@@ -127,6 +127,7 @@ export const methods = {
     params: types.save_workspace_state,
     result: types.done,
   },
+  'workspace.forget': { params: types.forget_workspace, result: types.done },
   shutdown: { params: types.shutdown, result: types.done },
 } as const
 

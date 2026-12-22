@@ -17,8 +17,8 @@ use tokio::sync::mpsc;
 use tokio_tungstenite::WebSocketStream;
 use tokio_tungstenite::tungstenite::Message;
 use vvorkflow_protocol::{
-    CreateSession, FIRST_SESSION_PROTOCOL, ListSessions, OpenWorkspace, PROTOCOL_VERSION, Request,
-    SessionRef, Shutdown,
+    CreateSession, ErrorCode, FIRST_SESSION_PROTOCOL, ForgetWorkspace, ListSessions, OpenWorkspace,
+    PROTOCOL_VERSION, Request, SessionRef, Shutdown,
 };
 use vvorkflow_server::{ClientStream, Endpoint, EngineRouter};
 
@@ -236,6 +236,15 @@ async fn the_session_of_an_engine_of_an_earlier_release_stays_until_it_ends() {
             .unwrap();
         assert_eq!(active[0]["workspace"], key);
         assert_eq!(opened["state"]["groups"][0]["tabs"][0]["sessionId"], old);
+        // The engine of this version keeps the workspace in its list while
+        // the terminal of the earlier engine runs there.
+        let refused = router
+            .request(Request::ForgetWorkspace(ForgetWorkspace {
+                key: key.to_owned(),
+            }))
+            .await
+            .unwrap_err();
+        assert_eq!(refused.code, ErrorCode::FailedPrecondition);
     }
     router
         .request(Request::AttachSession(
