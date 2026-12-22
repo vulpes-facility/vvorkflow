@@ -78,7 +78,7 @@ class SelectTests(unittest.TestCase):
     @patch("ci_plan.verified")
     @patch("ci_plan.git")
     def test_develop_never_runs_the_full_suite(self, git, verified):
-        for event, is_pr in (({"pull_request": {"base": {"sha": "base", "ref": "develop"}}}, True),
+        for event, is_pr in (({"action": "synchronize", "pull_request": {"base": {"sha": "base", "ref": "develop"}}}, True),
                              ({"ref": "refs/heads/develop", "before": "base"}, False)):
             git.side_effect = ["apps/desktop/src/page.tsx\0.github/workflows/ci.yml\0"]
             self.assertEqual(ci.plan(event, is_pr, "tree"), "changed")
@@ -94,7 +94,7 @@ class SelectTests(unittest.TestCase):
     @patch("ci_plan.verified")
     @patch("ci_plan.git")
     def test_pull_requests_into_main_always_run_the_full_suite(self, git, verified):
-        event = {"pull_request": {"base": {"sha": "main", "ref": "main"}}}
+        event = {"action": "synchronize", "pull_request": {"base": {"sha": "main", "ref": "main"}}}
         for paths in ("docs/architecture.md\0", "crates/vvorkflow-engine/src/session.rs\0",
                       "apps/desktop/src/page.tsx\0"):
             git.side_effect = [paths]
@@ -107,7 +107,7 @@ class SelectTests(unittest.TestCase):
     @patch("ci_plan.git")
     def test_the_release_please_pull_request_keeps_its_version_mode(self, git, _version):
         git.side_effect = ["\0".join(sorted(ci.VERSION_FILES)) + "\0"]
-        event = {"pull_request": {"base": {"sha": "main", "ref": "main"}}}
+        event = {"action": "synchronize", "pull_request": {"base": {"sha": "main", "ref": "main"}}}
         self.assertEqual(ci.plan(event, True, "tree"), "version")
 
     @patch.dict("os.environ", GITHUB_REPOSITORY="repo")
