@@ -50,7 +50,7 @@ export function problemsAt(
  * current, and left out `id`. Aliases from the documentation, a stale read
  * or no read prove nothing.
  */
-export function notListed(catalog: AgentCatalog | undefined, id: string) {
+export function modelNotListed(catalog: AgentCatalog | undefined, id: string) {
   return (
     catalog?.source === 'cli' &&
     !catalog.stale &&
@@ -67,16 +67,70 @@ export function modelChoices(
 }
 
 /**
- * The efforts of the catalog, of the program and then of each model, once
- * each, that the profile does not allow yet.
+ * The efforts that the program lists, which come from the program even when
+ * its models are aliases: those of the program, then those of each model,
+ * as Codex lists them, once each.
  */
+function listedEfforts(catalog: AgentCatalog | undefined) {
+  return [
+    ...new Set([
+      ...(catalog?.efforts ?? []),
+      ...(catalog?.models ?? []).flatMap((model) => model.efforts ?? []),
+    ]),
+  ]
+}
+
+/**
+ * Whether the last read of the program, which is still current, listed
+ * efforts and left out `effort`. A read with no effort proves nothing.
+ */
+export function effortNotListed(
+  catalog: AgentCatalog | undefined,
+  effort: string,
+) {
+  const listed = listedEfforts(catalog)
+  return (
+    !!catalog && !catalog.stale && listed.length > 0 && !listed.includes(effort)
+  )
+}
+
+/** The efforts of the catalog that the profile does not allow yet. */
 export function effortChoices(
   catalog: AgentCatalog | undefined,
   allowed: readonly string[],
 ): string[] {
-  const all = [
-    ...(catalog?.efforts ?? []),
-    ...(catalog?.models ?? []).flatMap((model) => model.efforts ?? []),
-  ]
-  return [...new Set(all)].filter((effort) => !allowed.includes(effort))
+  return listedEfforts(catalog).filter((effort) => !allowed.includes(effort))
+}
+
+/** A list of an agent profile, and the field of its default. */
+const defaultOf = { models: 'defaultModel', efforts: 'defaultEffort' } as const
+export type ProfileList = keyof typeof defaultOf
+
+/** The profile with `entry` at the end of a list, once. */
+export function withEntry(
+  profile: AgentProfile,
+  list: ProfileList,
+  entry: string,
+): AgentProfile {
+  return profile[list].includes(entry)
+    ? profile
+    : { ...profile, [list]: [...profile[list], entry] }
+}
+
+/**
+ * The profile without `entry` in a list, and with no default of that list
+ * when `entry` was its default, so that one save sends a policy that the
+ * engine keeps.
+ */
+export function withoutEntry(
+  profile: AgentProfile,
+  list: ProfileList,
+  entry: string,
+): AgentProfile {
+  const field = defaultOf[list]
+  return {
+    ...profile,
+    [list]: profile[list].filter((item) => item !== entry),
+    [field]: profile[field] === entry ? null : profile[field],
+  }
 }

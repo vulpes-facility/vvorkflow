@@ -6,7 +6,7 @@ declare global {
     /** The policies that the sample engine kept, in their order. */
     launchPolicies?: {
       enabled: boolean
-      profiles: { codex: { models: string[] } }
+      profiles: { codex: { models: string[]; defaultModel?: string | null } }
     }[]
   }
 }
@@ -78,6 +78,31 @@ test('the owner turns launches on, refreshes the models, and sees the refusal of
     'gpt-5.5-mini',
     'gpt-4.1',
   ])
+
+  // An effort by hand that the program does not list has the mark too.
+  const effort = codex.getByRole('textbox', {
+    name: 'Efforts: effort by hand',
+  })
+  await effort.fill('ultra')
+  await effort.press('Enter')
+  await expect(
+    codex.getByRole('list', { name: 'Efforts' }).getByRole('listitem'),
+  ).toHaveText(['ultraNot listed by CLI'])
+
+  // The removal of the default model clears the default in the same save.
+  await codex.getByRole('button', { name: 'Default model CLI default' }).click()
+  await page.getByRole('option', { name: 'gpt-5.5-mini' }).click()
+  await expect(
+    codex.getByRole('button', { name: 'Default model gpt-5.5-mini' }),
+  ).toBeVisible()
+  await codex.getByRole('button', { name: 'Remove model gpt-5.5-mini' }).click()
+  await expect(
+    codex.getByRole('button', { name: 'Default model CLI default' }),
+  ).toBeVisible()
+  expect((await policies(page))?.at(-1)?.profiles.codex).toMatchObject({
+    models: ['gpt-4.1'],
+    defaultModel: null,
+  })
 
   // The arguments of Claude Code set the model, so the engine refuses to
   // approve Claude Code with a model: the switch stays off, and the reason

@@ -22,7 +22,7 @@ export const launchesOff: AgentLaunchPolicy = {
 
 /**
  * A policy that lets agents launch Codex and a shell. Codex allows a model
- * that its program no longer lists.
+ * and an effort that its program no longer lists.
  */
 export const launchesOn: AgentLaunchPolicy = {
   enabled: true,
@@ -33,7 +33,7 @@ export const launchesOn: AgentLaunchPolicy = {
       enabled: true,
       models: ['gpt-5.5', 'gpt-5.2-codex'],
       defaultModel: 'gpt-5.5',
-      efforts: ['medium', 'high'],
+      efforts: ['medium', 'high', 'max'],
       defaultEffort: 'medium',
     },
     shell: { enabled: true },

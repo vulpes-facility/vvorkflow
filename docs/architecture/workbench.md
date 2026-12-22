@@ -404,8 +404,10 @@ A peer engine and a remote client never reach them.
    A field also takes a model ID or an effort by hand.\
    **Refresh models** reads the programs again, and shows the time of the last good read.\
    When the last read of a program failed, its profile shows a warning icon with the error in a tooltip, and its last good choices stay.\
-   A model of a profile that the last read of its program did not list has the mark **Not listed by CLI**: an icon with a tooltip and the text for assistive technology.\
-   The mark needs a read that the program answered with its models (`source` `cli`) and that is not stale, so the model aliases of Claude Code never have it.\
+   A model or an effort of a profile that the last read of its program did not list has the mark **Not listed by CLI**: an icon with a tooltip and the text for assistive technology.\
+   The mark of a model needs a read that the program answered with its models (`source` `cli`) and that is not stale, so the model aliases of Claude Code never have it.\
+   The mark of an effort needs a read that is not stale and that listed efforts: those of the program, and for Codex those of its models, which the program gives also when the models are aliases.\
+   Removing the model or the effort that is the default of its list also sets the default back to **CLI default**, in the same save.\
    Each change goes to the engine at once with `agent.setLaunchPolicy`, and the controls show the policy of its answer.\
    The engine is the only check: the app shows each problem of the answer as an error icon at its field, and keeps a refused entry in its field; a problem never moves the layout.\
    A change of the policy or of the catalog on another connection shows at once (`agent.launchPolicyChanged`, `agent.catalogChanged`).

@@ -14,9 +14,12 @@ import { errorText } from '@/shared/lib'
 import {
   agentProfiles,
   effortChoices,
+  effortNotListed,
   modelChoices,
-  notListed,
+  modelNotListed,
   problemsAt,
+  withEntry,
+  withoutEntry,
   type AgentCatalog,
   type AgentLaunchPolicy,
   type AgentProfile,
@@ -316,8 +319,13 @@ function AgentProfileSettings({
         entries={profile.models}
         choices={models}
         problems={at('models')}
-        mark={(id) => notListed(catalog, id) && <NotListed program={title} />}
-        save={(entries) => save({ ...profile, models: entries })}
+        mark={(id) =>
+          modelNotListed(catalog, id) && (
+            <NotListed program={title} what="model" />
+          )
+        }
+        add={(id) => save(withEntry(profile, 'models', id))}
+        remove={(id) => void save(withoutEntry(profile, 'models', id))}
       />
       <DefaultField
         label="Default model"
@@ -332,7 +340,13 @@ function AgentProfileSettings({
         entries={profile.efforts}
         choices={efforts}
         problems={at('efforts')}
-        save={(entries) => save({ ...profile, efforts: entries })}
+        mark={(effort) =>
+          effortNotListed(catalog, effort) && (
+            <NotListed program={title} what="effort" />
+          )
+        }
+        add={(effort) => save(withEntry(profile, 'efforts', effort))}
+        remove={(effort) => void save(withoutEntry(profile, 'efforts', effort))}
       />
       <DefaultField
         label="Default effort"
@@ -366,7 +380,7 @@ function FieldProblems({
 }
 
 /** A mark on an allowed model that the last current read of the program did not list. */
-function NotListed({ program }: { program: string }) {
+function NotListed({ program, what }: { program: string; what: string }) {
   return (
     <Tooltip>
       <TooltipTrigger
@@ -381,8 +395,8 @@ function NotListed({ program }: { program: string }) {
         <span className="sr-only">Not listed by CLI</span>
       </TooltipTrigger>
       <TooltipContent side="bottom" align="start">
-        Not listed by CLI: the last refresh of {program} did not list this
-        model.
+        Not listed by CLI: the last refresh of {program} did not list this{' '}
+        {what}.
       </TooltipContent>
     </Tooltip>
   )
@@ -399,7 +413,8 @@ function ListField({
   choices,
   problems,
   mark,
-  save,
+  add,
+  remove,
 }: {
   label: string
   what: string
@@ -407,14 +422,14 @@ function ListField({
   choices: Choice[]
   problems: LaunchProblem[]
   mark?: (entry: string) => React.ReactNode
-  save: (entries: string[]) => Promise<boolean>
+  /** Adds an entry, and answers whether the engine keeps it. */
+  add: (entry: string) => Promise<boolean>
+  remove: (entry: string) => void
 }) {
   const id = useId()
   const [typed, setTyped] = useState('')
   const [picking, setPicking] = useState(false)
   const problemId = id + '-problem'
-  const add = (entry: string) =>
-    entries.includes(entry) ? Promise.resolve(true) : save([...entries, entry])
   return (
     <div className="grid min-w-0 gap-2 pl-3">
       <div className="flex min-h-6 items-center gap-1">
@@ -433,9 +448,7 @@ function ListField({
               <IconButton
                 icon={X}
                 label={`Remove ${what} ${entry}`}
-                onClick={() =>
-                  void save(entries.filter((item) => item !== entry))
-                }
+                onClick={() => remove(entry)}
               />
             </li>
           ))}

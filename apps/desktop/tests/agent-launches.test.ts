@@ -2,9 +2,13 @@ import { describe, expect, it, vi } from 'vitest'
 import type { AgentCatalog } from '@/shared/api'
 import {
   effortChoices,
+  effortNotListed,
   modelChoices,
-  notListed,
+  modelNotListed,
   problemsAt,
+  withEntry,
+  withoutEntry,
+  type AgentProfile,
   type LaunchProblem,
 } from '../src/pages/workbench/model/agent-launches'
 import { launchLine } from '../src/pages/workbench/ui/mail/mail-labels'
@@ -29,13 +33,63 @@ const codex: AgentCatalog = {
 
 describe('agent launches', () => {
   it('marks only a model that a current read of the program left out', () => {
-    expect(notListed(codex, 'gpt-4.1')).toBe(true)
-    expect(notListed(codex, 'gpt-5.5')).toBe(false)
+    expect(modelNotListed(codex, 'gpt-4.1')).toBe(true)
+    expect(modelNotListed(codex, 'gpt-5.5')).toBe(false)
     // A stale read, aliases of the documentation, or no read prove nothing.
-    expect(notListed({ ...codex, stale: true }, 'gpt-4.1')).toBe(false)
-    expect(notListed({ ...codex, source: 'aliases' }, 'gpt-4.1')).toBe(false)
-    expect(notListed({ ...codex, source: null }, 'gpt-4.1')).toBe(false)
-    expect(notListed(undefined, 'gpt-4.1')).toBe(false)
+    expect(modelNotListed({ ...codex, stale: true }, 'gpt-4.1')).toBe(false)
+    expect(modelNotListed({ ...codex, source: 'aliases' }, 'gpt-4.1')).toBe(
+      false,
+    )
+    expect(modelNotListed({ ...codex, source: null }, 'gpt-4.1')).toBe(false)
+    expect(modelNotListed(undefined, 'gpt-4.1')).toBe(false)
+  })
+
+  it('marks an effort that a current read with efforts left out, also with aliases for models', () => {
+    // The efforts of the program and of each of its models, as Codex lists them.
+    expect(effortNotListed(codex, 'xhigh')).toBe(false)
+    expect(effortNotListed(codex, 'medium')).toBe(false)
+    expect(effortNotListed(codex, 'max')).toBe(true)
+    const claude: AgentCatalog = {
+      ...codex,
+      agent: 'claude',
+      source: 'aliases',
+      models: [{ id: 'opus', isDefault: false }],
+      efforts: ['low', 'high'],
+    }
+    expect(effortNotListed(claude, 'max')).toBe(true)
+    // A stale read, a read with no effort, or no read prove nothing.
+    expect(effortNotListed({ ...claude, stale: true }, 'max')).toBe(false)
+    expect(effortNotListed({ ...claude, efforts: [] }, 'max')).toBe(false)
+    expect(effortNotListed(undefined, 'max')).toBe(false)
+  })
+
+  it('removes the default with its entry, in one consistent profile', () => {
+    const profile: AgentProfile = {
+      enabled: true,
+      models: ['opus', 'sonnet'],
+      defaultModel: 'opus',
+      efforts: ['high'],
+      defaultEffort: 'high',
+    }
+    expect(withoutEntry(profile, 'models', 'opus')).toEqual({
+      ...profile,
+      models: ['sonnet'],
+      defaultModel: null,
+    })
+    expect(withoutEntry(profile, 'models', 'sonnet')).toEqual({
+      ...profile,
+      models: ['opus'],
+    })
+    expect(withoutEntry(profile, 'efforts', 'high')).toEqual({
+      ...profile,
+      efforts: [],
+      defaultEffort: null,
+    })
+    expect(withEntry(profile, 'efforts', 'max').efforts).toEqual([
+      'high',
+      'max',
+    ])
+    expect(withEntry(profile, 'models', 'opus')).toBe(profile)
   })
 
   it('offers the models and the efforts of the catalog that the profile does not allow yet', () => {
