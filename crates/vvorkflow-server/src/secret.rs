@@ -36,7 +36,7 @@ pub(crate) fn file(
 
 /// The contents of the private file at `path`, with the checks of [`file`],
 /// or none when no file is there.
-#[cfg(any(unix, feature = "host"))]
+#[cfg(feature = "host")]
 pub(crate) fn read_private(path: &Path) -> io::Result<Option<Vec<u8>>> {
     match open(path) {
         Ok(mut file) => {

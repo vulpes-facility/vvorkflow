@@ -430,7 +430,10 @@ mod tests {
     fn a_policy_in_an_exposed_folder_does_not_load() {
         let value = serde_json::to_value(approved()).unwrap();
         for (_root, file) in private_file::tests::exposed_folders(FILE, &value) {
-            assert_eq!(LaunchPolicy::load(Some(file)).get(), AgentLaunchPolicy::default());
+            assert_eq!(
+                LaunchPolicy::load(Some(file)).get(),
+                AgentLaunchPolicy::default()
+            );
         }
     }
 }

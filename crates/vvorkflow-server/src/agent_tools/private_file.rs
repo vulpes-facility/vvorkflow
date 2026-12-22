@@ -1,17 +1,38 @@
 //! The private settings files of the engine beside `listener.json`: the
 //! launch policy and the agent catalog (`docs/architecture/limits.md`). They
 //! are never in a project or in the settings of a workspace. On macOS and
-//! Linux, the folder belongs to this user and no other user can write it
-//! (0700 when the engine makes it), each file is 0600, and a read refuses a
-//! link (`O_NOFOLLOW`) and a file that other users can read. On Windows, the
+//! Linux, the folder and each folder above it belong to this user or root,
+//! and no other user can change them (0700 when the engine makes the
+//! folder); each file is 0600. A read and a write check the folders the same
+//! way, and a read refuses a link (`O_NOFOLLOW`) and a file that other users
+//! can read. On Windows, the
 //! folder of the profile is private to the user, and a read opens a link
 //! itself, which is not a regular file.
 use serde::{Serialize, de::DeserializeOwned};
 use std::{io::Write, path::Path};
 
+/// The folder and the name of the file at `path`.
+fn parts(path: &Path) -> Result<(&Path, &std::ffi::OsStr), String> {
+    let folder = path
+        .parent()
+        .ok_or_else(|| format!("{} has no folder.", path.display()))?;
+    let name = path
+        .file_name()
+        .ok_or_else(|| format!("{} has no name.", path.display()))?;
+    Ok((folder, name))
+}
+
 /// The value of the JSON file at `path`, or none when no file is there.
 pub(crate) fn read<T: DeserializeOwned>(path: &Path) -> Result<Option<T>, String> {
-    let Some(data) = crate::secret::read_private(path).map_err(|e| failure(path, e))? else {
+    let (folder, name) = parts(path)?;
+    #[cfg(unix)]
+    let Some(folder) =
+        crate::endpoint::existing_owned_folder(folder).map_err(|e| failure(path, e))?
+    else {
+        return Ok(None);
+    };
+    let checked = folder.join(name);
+    let Some(data) = crate::secret::read_private(&checked).map_err(|e| failure(path, e))? else {
         return Ok(None);
     };
     serde_json::from_slice(&data)
@@ -23,12 +44,7 @@ pub(crate) fn read<T: DeserializeOwned>(path: &Path) -> Result<Option<T>, String
 /// the same folder takes the place of the old one, so a reader never sees
 /// half of it.
 pub(crate) fn write(path: &Path, value: &impl Serialize) -> Result<(), String> {
-    let folder = path
-        .parent()
-        .ok_or_else(|| format!("{} has no folder.", path.display()))?;
-    let name = path
-        .file_name()
-        .ok_or_else(|| format!("{} has no name.", path.display()))?;
+    let (folder, name) = parts(path)?;
     #[cfg(unix)]
     let folder = crate::endpoint::owned_folder(folder).map_err(|e| failure(path, e))?;
     #[cfg(not(unix))]
@@ -94,7 +110,10 @@ pub(super) mod tests {
 
     /// A good file in a folder that another user can change, or in a folder
     /// that is a link: each read refuses it, as each write does.
-    pub(crate) fn exposed_folders(name: &str, value: &serde_json::Value) -> Vec<(tempfile::TempDir, std::path::PathBuf)> {
+    pub(crate) fn exposed_folders(
+        name: &str,
+        value: &serde_json::Value,
+    ) -> Vec<(tempfile::TempDir, std::path::PathBuf)> {
         let open = tempfile::tempdir().unwrap();
         let shared = open.path().join("config");
         write(&shared.join(name), value).unwrap();
@@ -111,7 +130,11 @@ pub(super) mod tests {
     fn a_read_checks_the_folder_as_a_write_does() {
         let value = serde_json::json!({"enabled": true});
         for (_root, path) in exposed_folders("agent-launch.json", &value) {
-            assert!(read::<serde_json::Value>(&path).is_err(), "{}", path.display());
+            assert!(
+                read::<serde_json::Value>(&path).is_err(),
+                "{}",
+                path.display()
+            );
             assert!(write(&path, &value).is_err(), "{}", path.display());
         }
         // No folder is no file.
