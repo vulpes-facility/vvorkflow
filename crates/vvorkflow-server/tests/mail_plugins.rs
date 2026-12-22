@@ -2366,8 +2366,9 @@ async fn a_continuation_takes_over_the_mail_monitor_before_a_delayed_session_end
         "hook_event_name":"SessionEnd","session_id":first,"reason":"clear"
     }));
     monitor.runs(1, "the delayed SessionEnd").await;
-    mail(&terminal, &sender, &first);
-    monitor.runs(1, "mail for the ended conversation").await;
+    // The monitor still follows the continuation.
+    mail(&terminal, &sender, &cleared);
+    monitor.notified(2).await;
 }
 
 // A SessionEnd that never reaches the engine leaves the earlier run
