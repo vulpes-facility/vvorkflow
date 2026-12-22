@@ -1,5 +1,9 @@
 import { describe, expect, it } from 'vitest'
-import { fileUrlTarget, findFileLinks } from '../src/shared/ui/terminal-links'
+import {
+  fileUrlTarget,
+  findFileLinks,
+  reportedFolder,
+} from '../src/shared/ui/terminal-links'
 
 // The file references that a program prints in a terminal, as Claude Code
 // and Codex print them (docs/architecture/terminals.md, "Links").
@@ -122,5 +126,37 @@ describe('file URLs of hyperlinks (OSC 8)', () => {
     'not a url',
   ])('reads no file from %s', (uri) => {
     expect(fileUrlTarget(uri)).toBeUndefined()
+  })
+})
+
+// The shell reports its folder with OSC 7, as Terminal.app and GNOME
+// Terminal take it, or with OSC 9;9, as Windows Terminal takes it. A folder
+// has no line: its whole path counts, and the root is a folder too.
+describe('the current folder that a shell reports', () => {
+  it.each([
+    ['file://host/code/repo/apps', '/code/repo/apps'],
+    ['file://host/', '/'],
+    ['file:///', '/'],
+    ['file://host/code/repo/apps:12', '/code/repo/apps:12'],
+    ['file://host/code/repo/apps%3A12', '/code/repo/apps:12'],
+    ['file://host/code/%ED%95%9C%20%EA%B8%80', '/code/한 글'],
+    ['file:///C:/Users/me/repo', 'C:/Users/me/repo'],
+  ])('reads OSC 7 %s', (data, folder) => {
+    expect(reportedFolder(7, data)).toBe(folder)
+  })
+
+  it.each([
+    ['9;C:\\Users\\me\\repo', 'C:\\Users\\me\\repo'],
+    ['9;"C:\\Program Files"', 'C:\\Program Files'],
+  ])('reads OSC 9;9 %s', (data, folder) => {
+    expect(reportedFolder(9, data)).toBe(folder)
+  })
+
+  it.each([
+    [7, 'https://example.com/'],
+    [7, 'not a url'],
+    [9, 'a notification'],
+  ] as const)('reads no folder from OSC %i %s', (code, data) => {
+    expect(reportedFolder(code, data)).toBeUndefined()
   })
 })

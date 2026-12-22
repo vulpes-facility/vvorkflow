@@ -163,7 +163,7 @@ function lineAt(terminal: Terminal, y: number) {
  * in Terminal.app and GNOME Terminal, or OSC 9;9 (`path`), as in Windows
  * Terminal.
  */
-function reportedFolder(code: 7 | 9, data: string): string | undefined {
+export function reportedFolder(code: 7 | 9, data: string): string | undefined {
   if (code === 7) return fileUrlTarget(data)?.path
   const path = /^9;(.+)$/.exec(data)?.[1]
   return path?.replace(/^"(.*)"$/, '$1')
