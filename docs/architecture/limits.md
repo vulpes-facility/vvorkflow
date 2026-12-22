@@ -37,7 +37,9 @@ A setting changes each one.
 An agent launches a terminal only through `vv ide`, on the local mail endpoint of its engine, and only as the owner allows in the launch policy ([Protocol](protocol.md#ide-actions-of-agents)).
 
 1. The policy is in the private file `agent-launch.json` beside `listener.json`, and the catalog of the models is in `agent-catalog.json` beside it.\
-   On macOS and Linux, the folder belongs to the user, other users cannot change it, and the engine makes it with mode 0700; each file is 0600, and a read refuses a link (`O_NOFOLLOW`) and a file that other users can read.\
+   On macOS and Linux, the folder belongs to the user, the engine makes it with mode 0700, and each file is 0600.\
+   Each read and each write first checks the folder and each folder above it: the folder MUST NOT be a link, and no other user can change it; then a read refuses a file that is a link (`O_NOFOLLOW`) or that other users can read.\
+   A file in a folder that fails the check never loads, also at the start of the engine.\
    An isolated endpoint has its own settings folder, so it keeps its own copy.\
    Neither file is ever in a project or in the settings of a workspace.
 2. The policy is off by default.\

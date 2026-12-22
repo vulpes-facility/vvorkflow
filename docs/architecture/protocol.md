@@ -92,7 +92,9 @@ The receiver checks each message against the schema, at run time.
 ### IDE actions of agents
 
 Protocol 15 adds the requests and the events that let agents use a few IDE actions through `vv ide`, and let the owner control them.\
-An engine of protocol 15 also takes the session requests of protocol 4 to 14, and each new field is optional, so a client of an earlier version reads the same values as before.
+A client MUST greet an engine of protocol 15 with protocol 15 (rule 3): a client of protocol 4 to 14 cannot use it directly.\
+A primary engine of protocol 15 still sends the session requests of its workbench to an earlier engine of protocol 4 to 14 on the same computer ([Engine versions](engine.md#engine-versions)).\
+Each new field is optional, so the primary reads the sessions of an earlier engine, which have no `launched`.
 
 1. `agent.launchPolicy` answers the launch policy of the engine ([Limits](limits.md#agent-launches)), and `agent.setLaunchPolicy` replaces it and answers the policy that the engine keeps.
 2. `agent.catalog` answers the models and the efforts of each agent program: the last good read, and the error of the last read, if it failed.\
