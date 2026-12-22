@@ -2403,6 +2403,82 @@ async fn a_resume_takes_over_the_mail_monitor_without_a_session_end_and_back() {
         .await;
 }
 
+/// Runs the hook of Claude Code with `input` without the key of the
+/// terminal, as a run that does not inherit the variables of the terminal.
+fn hook_without_key(terminal: &Terminal, input: Value) -> Value {
+    let mut command = terminal.agents();
+    command.env_remove("VVORKFLOW_MAILBOX_KEY");
+    execute(command, &["hook", "claude"], Some(input))
+}
+
+// A continuation takes over the monitor only with the key of the terminal
+// that its own registration gave. A resume without the key never takes
+// over, also for a conversation that registered with the key before.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_resume_without_the_key_of_the_terminal_never_takes_over_the_mail_monitor() {
+    let terminal = Terminal::new("resume-no-key", None).await;
+    let (first, other, sender) = (
+        Uuid::new_v4().to_string(),
+        Uuid::new_v4().to_string(),
+        Uuid::new_v4().to_string(),
+    );
+    register_sender(&terminal, &sender);
+    terminal.hook(&other, "SessionStart");
+    terminal.hook(&first, "SessionStart");
+    let mut monitor = Monitor::of(&terminal, &first);
+    monitor.runs(0, "SessionStart").await;
+    hook_without_key(&terminal, session_start(&other, "resume"));
+    mail(&terminal, &sender, &other);
+    monitor.runs(0, "mail for a resume without the key").await;
+    mail(&terminal, &sender, &first);
+    monitor.notified(1).await;
+}
+
+// The reverse: a conversation that registered without the key, and then
+// resumes with the key of the terminal, takes over the monitor.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_resume_with_the_key_of_the_terminal_takes_over_the_mail_monitor() {
+    let terminal = Terminal::new("resume-key", None).await;
+    let (first, other, sender) = (
+        Uuid::new_v4().to_string(),
+        Uuid::new_v4().to_string(),
+        Uuid::new_v4().to_string(),
+    );
+    register_sender(&terminal, &sender);
+    hook_without_key(&terminal, session_start(&other, "startup"));
+    terminal.hook(&first, "SessionStart");
+    let mut monitor = Monitor::of(&terminal, &first);
+    monitor.runs(0, "SessionStart").await;
+    terminal.hook_input(session_start(&other, "resume"));
+    mail(&terminal, &sender, &other);
+    monitor.notified(1).await;
+}
+
+// The monitor remembers the notice of each run that it followed. After a
+// resume into another conversation and back, with no new mail, the batch
+// of the first conversation gets no second notice.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_resume_back_gives_no_second_notice_for_the_same_batch() {
+    let terminal = Terminal::new("resume-back", None).await;
+    let (first, other, sender) = (
+        Uuid::new_v4().to_string(),
+        Uuid::new_v4().to_string(),
+        Uuid::new_v4().to_string(),
+    );
+    register_sender(&terminal, &sender);
+    terminal.hook(&first, "SessionStart");
+    let mut monitor = Monitor::of(&terminal, &first);
+    monitor.runs(0, "SessionStart").await;
+    mail(&terminal, &sender, &first);
+    monitor.notified(1).await;
+    terminal.hook_input(session_start(&other, "resume"));
+    monitor.runs(1, "a resume into an empty conversation").await;
+    terminal.hook_input(session_start(&first, "resume"));
+    monitor.runs(1, "a resume back with no new mail").await;
+    mail(&terminal, &sender, &first);
+    monitor.notified(2).await;
+}
+
 // A nested Claude Code run, such as `claude -p` in a tool call, starts with
 // the source startup in the same terminal. It never takes over the monitor,
 // also when it is the only run left after the followed run ends, and a
