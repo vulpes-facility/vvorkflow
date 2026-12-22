@@ -3,7 +3,46 @@
 use super::*;
 use std::sync::atomic::{AtomicBool, Ordering};
 use vvorkflow_engine::session::{Session, Sessions};
-use vvorkflow_protocol::{Event, MatchProcesses, ProcessMatches, SessionEnded, SessionInfo};
+use vvorkflow_protocol::{Event, SessionEnded, SessionInfo};
+
+#[derive(Serialize, Deserialize, Clone)]
+pub(super) struct MatchProcesses {
+    profile: String,
+    token: Option<[u8; 32]>,
+    #[serde(default)]
+    restore: std::collections::HashSet<String>,
+    processes: Vec<u32>,
+    monitor_key: Option<Uuid>,
+    registration: Option<Registration>,
+}
+
+#[derive(Serialize, Deserialize, Clone)]
+struct Registration {
+    cwd: std::path::PathBuf,
+    workspace: Option<String>,
+    terminal: Option<String>,
+}
+
+impl Registration {
+    // A detached harness does not have a shell PID. Only the candidates
+    // at its requested location can participate in workspace resolution.
+    fn includes(&self, info: &vvorkflow_engine::session::Info) -> bool {
+        self.terminal.as_ref().is_none_or(|id| id == &info.id)
+            && self
+                .workspace
+                .as_ref()
+                .is_none_or(|key| Some(key) == info.workspace.as_ref())
+            && self.cwd.is_absolute()
+            && self.cwd.starts_with(&info.folder)
+    }
+}
+
+#[derive(Serialize, Deserialize)]
+struct ProcessMatches {
+    shells: Vec<String>,
+    admitted: Vec<String>,
+    sessions: Vec<SessionInfo>,
+}
 
 trait SessionHost {
     fn matches(&self, request: &MatchProcesses) -> ProcessMatches;
@@ -12,13 +51,13 @@ trait SessionHost {
 impl SessionHost for Sessions {
     fn matches(&self, request: &MatchProcesses) -> ProcessMatches {
         let shells = self.shells_in(&request.processes);
-        let monitor = request.monitor_key.as_ref().and_then(|s| s.parse().ok());
+        let monitor = request.monitor_key;
         let mut result = ProcessMatches {
             shells,
             admitted: Vec::new(),
             sessions: Vec::new(),
         };
-        if request.watch_ends || monitor.is_some() {
+        if request.registration.is_some() || monitor.is_some() || !request.restore.is_empty() {
             for info in self
                 .list()
                 .into_iter()
@@ -29,7 +68,16 @@ impl SessionHost for Sessions {
                 {
                     result.admitted.push(info.id.clone());
                 }
-                if request.watch_ends {
+                if request.restore.contains(&info.id)
+                    || request.registration.as_ref().is_some_and(|scope| {
+                        request.token.is_none()
+                            || result.shells.contains(&info.id)
+                            || result.admitted.contains(&info.id)
+                            || (result.shells.is_empty()
+                                && monitor.is_none()
+                                && scope.includes(&info))
+                    })
+                {
                     result.sessions.push(vvorkflow_engine::session_info(info));
                 }
             }
@@ -63,7 +111,7 @@ pub(super) async fn serve<S: AsyncRead + AsyncWrite + Unpin>(
     if !shared
         .profile
         .as_ref()
-        .is_some_and(|p| p.key == req.profile && !p.active())
+        .is_some_and(|p| p.key == req.profile && req.token.is_some_and(|t| p.permits(&t)))
     {
         return;
     }
@@ -165,7 +213,7 @@ impl Hosts {
         shared: &Shared,
         processes: &[u32],
         monitor: Option<Uuid>,
-        watch_client: Option<u64>,
+        registration: Option<(u64, &registration::Scope)>,
     ) -> Self {
         let mut hosts = Self::default();
         let request = MatchProcesses {
@@ -175,8 +223,14 @@ impl Hosts {
                 .map(|p| p.key.clone())
                 .unwrap_or_default(),
             processes: processes.to_vec(),
-            monitor_key: monitor.map(|k| k.to_string()),
-            watch_ends: watch_client.is_some(),
+            token: None,
+            restore: Default::default(),
+            monitor_key: monitor,
+            registration: registration.map(|(_, scope)| Registration {
+                cwd: scope.cwd.canonicalize().unwrap_or_default(),
+                workspace: scope.workspace.clone(),
+                terminal: scope.terminal.clone(),
+            }),
         };
         let local = shared.engine.sessions();
         let here = local.matches(&request);
@@ -184,7 +238,7 @@ impl Hosts {
         hosts
             .shells
             .extend(here.shells.into_iter().map(|s| (engine.to_owned(), s)));
-        if let Some(client) = watch_client {
+        if let Some((client, _)) = registration {
             for info in here.sessions {
                 if let Some(w) = local
                     .get(&info.id)
@@ -201,9 +255,48 @@ impl Hosts {
             }
         }
         hosts.admitted = here.admitted;
-        if shared.profile.as_ref().is_none_or(|p| !p.active())
-            || (watch_client.is_none() && monitor.is_none() && processes.is_empty())
+        Self::earlier(hosts, shared, request, None).await
+    }
+
+    pub(super) async fn restore(
+        shared: &Shared,
+        ids: HashMap<String, std::collections::HashSet<String>>,
+    ) -> Self {
+        let Some(profile) = &shared.profile else {
+            return Self::default();
+        };
+        let request = MatchProcesses {
+            token: None,
+            profile: profile.key.clone(),
+            processes: vec![],
+            monitor_key: None,
+            registration: None,
+            restore: Default::default(),
+        };
+        Self::earlier(Self::default(), shared, request, Some(ids)).await
+    }
+
+    async fn earlier(
+        mut hosts: Self,
+        shared: &Shared,
+        request: MatchProcesses,
+        restore: Option<HashMap<String, std::collections::HashSet<String>>>,
+    ) -> Self {
+        let Some(profile) = shared.profile.as_ref().filter(|p| p.active()) else {
+            return hosts;
+        };
+        // A PTY process and a monitor key each belong to only one host.
+        if !hosts.shells.is_empty()
+            || (request.registration.is_none() && !hosts.admitted.is_empty())
+            || (restore.is_none()
+                && request.registration.is_none()
+                && request.monitor_key.is_none()
+                && request.processes.is_empty())
         {
+            return hosts;
+        }
+        let grants = profile.grants();
+        if grants.is_empty() {
             return hosts;
         }
         let mut earlier = shared
@@ -211,9 +304,19 @@ impl Hosts {
             .others()
             .unwrap_or_default()
             .into_iter()
-            .filter(|ep| ep.earlier_than(&shared.endpoint))
+            .filter(|ep| ep.earlier_than(&shared.endpoint) && grants.contains_key(ep.name()))
+            .filter(|ep| {
+                restore
+                    .as_ref()
+                    .is_none_or(|ids| ids.contains_key(ep.name()))
+            })
             .map(|ep| {
-                let query = Request::MatchProcesses(request.clone());
+                let mut query = request.clone();
+                if let Some(ids) = &restore {
+                    query.restore = ids[ep.name()].clone();
+                }
+                query.token = grants.get(ep.name()).copied();
+                let query = Request::MatchProcesses(Box::new(query));
                 async move {
                     let mut ws = cli::request(&ep, query).await.ok()?;
                     let Response::Data(value) = cli::read(&mut ws).await.ok()? else {
@@ -224,7 +327,12 @@ impl Hosts {
                 }
             })
             .collect::<futures_util::stream::FuturesUnordered<_>>();
-        let deadline = Instant::now() + Duration::from_secs(1);
+        let deadline = Instant::now()
+            + if request.registration.is_some() || restore.is_some() {
+                Duration::from_secs(1)
+            } else {
+                Duration::from_millis(350)
+            };
         while let Ok(Some(result)) = timeout_at(deadline, earlier.next()).await {
             let Some((engine, mut ws, matches)) = result else {
                 continue;
@@ -363,7 +471,50 @@ mod tests {
         .unwrap();
         let (pid, key) = ready.split_once(' ').unwrap();
         let key: Uuid = key.parse().unwrap();
+        let probe = MatchProcesses {
+            profile: String::new(),
+            token: Some([1; 32]),
+            restore: Default::default(),
+            processes: vec![],
+            monitor_key: Some(Uuid::new_v4()),
+            registration: Some(Registration {
+                cwd: root.clone(),
+                workspace: None,
+                terminal: None,
+            }),
+        };
+        assert!(first.sessions().matches(&probe).sessions.is_empty());
+        let mut scoped = probe;
+        scoped.monitor_key = None;
+        scoped.registration.as_mut().unwrap().workspace = Some("other".into());
+        assert!(first.sessions().matches(&scoped).sessions.is_empty());
         let primary = start(&new, &second, &settings).await;
+        // Knowing the profile name, process and monitor key is insufficient.
+        let profile_key = discovery::resolve(old.clone(), None)
+            .unwrap()
+            .profile
+            .unwrap();
+        for token in [None, Some([0; 32])] {
+            let probe = Request::MatchProcesses(Box::new(MatchProcesses {
+                profile: profile_key.clone(),
+                token,
+                restore: Default::default(),
+                processes: vec![pid.parse().unwrap()],
+                monitor_key: Some(key),
+                registration: Some(Registration {
+                    cwd: root.clone(),
+                    workspace: None,
+                    terminal: None,
+                }),
+            }));
+            let mut socket = cli::request(&old, probe).await.unwrap();
+            assert!(
+                timeout(Duration::from_secs(2), cli::read(&mut socket))
+                    .await
+                    .unwrap()
+                    .is_err()
+            );
+        }
         let local = second
             .create_session(vvorkflow_protocol::CreateSession {
                 columns: 80,

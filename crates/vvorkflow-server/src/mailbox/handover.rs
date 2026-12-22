@@ -179,13 +179,13 @@ impl Mail {
     }
 
     pub(crate) async fn adopt(self: &Arc<Self>, shared: &Shared, mut snapshot: MailboxSnapshot) {
-        let hosts = session_host::Hosts::collect(
-            shared,
-            &[],
-            None,
-            Some(crate::connection::watch_client()),
-        )
-        .await;
+        let mut ids = HashMap::<String, HashSet<String>>::new();
+        for origin in snapshot.origins.values() {
+            for (host, session) in &origin.sessions {
+                ids.entry(host.clone()).or_default().insert(session.clone());
+            }
+        }
+        let hosts = session_host::Hosts::restore(shared, ids).await;
         let mut watches = Vec::new();
         let ep = &shared.endpoint;
         self.registrations
