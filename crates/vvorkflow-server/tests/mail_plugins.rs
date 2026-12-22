@@ -2256,16 +2256,17 @@ async fn the_mail_monitor_follows_a_cleared_conversation_without_output() {
 }
 
 // The monitor can start before the SessionStart hook registers the
-// conversation, and a compaction or a repeated SessionStart registers it
-// again.
+// conversation, also long before it, and a compaction or a repeated
+// SessionStart registers it again.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn the_mail_monitor_waits_for_a_late_and_repeated_registration() {
     let terminal = Terminal::new("late", None).await;
     let (native, sender) = (Uuid::new_v4().to_string(), Uuid::new_v4().to_string());
     terminal.hook(&sender, "SessionStart");
     let mut monitor = Monitor::of(&terminal, &native);
-    tokio::time::sleep(Duration::from_secs(2)).await;
-    monitor.runs(0, "a start before the registration").await;
+    // The engine once gave up on a monitor after 30 seconds without a run.
+    tokio::time::sleep(Duration::from_secs(32)).await;
+    monitor.runs(0, "a start long before the registration").await;
     terminal.hook(&native, "SessionStart");
     terminal.hook_input(json!({
         "hook_event_name":"SessionStart","session_id":native,"source":"compact"
