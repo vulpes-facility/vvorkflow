@@ -69,6 +69,8 @@ export class FakeEngine {
   readonly picks: string[] = []
   /** Each `session.create` waits for it, when the test sets it. */
   hold?: Promise<void>
+  /** The refusal of each method of the engine that the test sets. */
+  readonly refusals = new Map<string, FakeRefusal>()
   /** The number of sessions that `session.create` started. */
   created = 0
   /** The folders of the projects root. */
@@ -137,6 +139,8 @@ export class FakeEngine {
   }
 
   private async request(method: string, params: Record<string, unknown>) {
+    const refusal = this.refusals.get(method)
+    if (refusal) throw refusal
     switch (method) {
       case 'hello':
         return { protocol: 12, root: fakeRoot, engineVersion: '0.0.0' }

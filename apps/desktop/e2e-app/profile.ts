@@ -79,6 +79,31 @@ export function engineIds(base: string): number[] {
     .filter((id) => Number.isInteger(id) && id > 0)
 }
 
+/**
+ * The last lines of the log of each engine of a run on Windows,
+ * `engine-<version>.log` in the endpoint folder of the run, for the message
+ * of a failure.
+ */
+export function engineLogs(base: string, lines = 20): string {
+  const endpoints = engineRecords(base)
+  if (!existsSync(endpoints)) return 'no engine folder'
+  const logs = readdirSync(endpoints).filter((file) =>
+    /^engine-.+\.log$/.test(file),
+  )
+  if (!logs.length) return 'no engine log'
+  return logs
+    .map((file) => {
+      let text: string
+      try {
+        text = readFileSync(join(endpoints, file), 'utf8')
+      } catch (thrown) {
+        text = String(thrown)
+      }
+      return `${file}:\n${text.trimEnd().split('\n').slice(-lines).join('\n')}`
+    })
+    .join('\n')
+}
+
 /** The pipe names of the engines of a run on Windows, as `engineIds` reads them. */
 export function enginePipes(base: string): string[] {
   const endpoints = engineRecords(base)

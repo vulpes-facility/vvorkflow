@@ -248,10 +248,19 @@ export function useEngineWorkspace(
     if (!tauri) return
     const unchanged = switcher.hold()
     let cancelled = false
-    void Promise.all([startupFolders(), listRecentWorkspaces()])
-      .then(([folders, last]) => {
+    // A folder of the command line opens at once, with no other request of
+    // the engine before it, and a failure of its open shows with the folder
+    // (`openPath`). Only a window with no such folder reopens the last
+    // workspace; when the engine does not answer that request, the window
+    // stays on Welcome, which shows the failure of the engine.
+    void startupFolders()
+      .then(async (folders) => {
         if (folders === null) return
-        const path = folders[0] ?? last[0]?.file ?? last[0]?.key
+        const path =
+          folders[0] ??
+          (await listRecentWorkspaces().then(
+            ([last]) => last?.file ?? last?.key,
+          ))
         if (path && !cancelled && unchanged()) return openPath(path)
       })
       .catch(() => {})

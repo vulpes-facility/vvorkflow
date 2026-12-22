@@ -167,6 +167,22 @@ test('New terminal starts in the project that the user views', async ({
   expect(engine.sessions.map(({ folder }) => folder)).toEqual([web, api])
 })
 
+test('a folder of the command line opens when the engine refuses the recent workspaces', async ({
+  context,
+}) => {
+  // A new engine can miss its start time under load: the folder opens with
+  // no answer of `workspace.recent`.
+  const engine = new FakeEngine([api, web], [api])
+  engine.startup.set('main', [web])
+  engine.refusals.set('workspace.recent', {
+    code: 'failedPrecondition',
+    message: 'The engine did not start in time.',
+  })
+  const page = await openWindow(context, engine, 'main')
+  await expect(project(page, 'atlas-web')).toBeVisible()
+  await expect(project(page, 'atlas-api')).toHaveCount(0)
+})
+
 test('a change of the workspace during a slow start leaves no terminal in the previous one', async ({
   context,
 }) => {

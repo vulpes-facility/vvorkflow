@@ -72,7 +72,8 @@ open another one ──► its tabs take the place of the last tabs; the termina
 6. Open project, Open folder, and Open workspace make the workspace that they open the current workspace, in place of the last one.\
    Add project to workspace adds a project to the current workspace, and Remove from workspace takes one away; each one writes the workspace file.\
    Before the first added project of a workspace of one project, the app asks where to save the new workspace file.
-7. At start, the current workspace is the last current workspace of the engine, or the workspace of the folder of the command line.\
+7. At start, the current workspace is the workspace of the folder of the command line, or else the last current workspace of the engine.\
+   The folder of the command line MUST open with no other answer of the engine before it, so a failure of `workspace.recent` never drops it, and a failure of its open shows with the folder.\
    The Welcome tab lists the recent workspaces of the engine, and the projects of the root.
 8. `workspace.open` takes the path of a workspace file or of a folder, and answers the key, the name, the projects as absolute paths, the settings, and the state of the workspace.\
    `workspace.write` writes the projects and the settings to a workspace file, and `workspace.recent` lists the recent workspaces of the engine with their keys and their names.\
