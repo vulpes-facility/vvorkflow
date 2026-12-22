@@ -27,6 +27,12 @@ See the [README](../../README.md#install-the-pager-plugin) for installation and 
    Codex can use a shared daemon without the workspace variables.
    The CLI skips detached hooks that identify another terminal through `TERM_PROGRAM` or `WT_SESSION`.
    Other detached Codex hooks still need a matching live workspace.
+   Each workspace terminal gets its mail profile in `VVORKFLOW_PROFILE`.\
+   The CLI reads `primary-<profile>.json` in the checked endpoint folder to find the current engine.\
+   A detached hook first reads the profile from `mail-profile-<engine>.json` for its CLI version.\
+   Without a pointer the CLI uses the endpoint of its own version.\
+   The CLI MUST keep debug and release profiles separate.\
+   A standalone engine or an explicit listener uses `standalone-<engine>` as its own profile.
    The CLI connects through `/mailbox/v1` on the same user's local endpoint on the engine host.
    A connection through the remote TCP listener cannot use it.
 2. The CLI captures its Unix session leader or Windows console processes before it starts the registration owner.\
@@ -90,7 +96,10 @@ See the [README](../../README.md#install-the-pager-plugin) for installation and 
    Codex reports each end with the reason `other` and a `clear` start only at its next turn, so a Codex `/clear` cannot move a mailbox.\
    A restored letter retains its original sender run for replies and its mute state.\
    If the terminal is ambiguous, the terminal watch ends when the last original candidate exits.\
-   At startup, the engine holds its endpoint lock while it removes stale credential files for its own version.\
+   A managed engine stores each credential in `mail-<profile>-<agent>-<hash>`.\
+   Only the primary MAY change these files. It MUST stop all writes and removals before it releases the profile lock.\
+   The primary removes stale credentials only on a cold start, after it takes the lock.\
+   A standalone engine or an explicit listener uses its own versioned files under its endpoint lock.\
    Switching workspaces or closing the window leaves a live terminal registered.\
    Restarting the engine invalidates all registrations and clears the saved mailboxes in memory.\
    A new registration for the same public address, harness and full workspace key then gets its rooms and unacknowledged letters from the history.\

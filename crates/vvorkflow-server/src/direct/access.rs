@@ -283,6 +283,7 @@ fn addresses() -> Vec<String> {
 pub(crate) struct Manager {
     pub(crate) profile: Option<Arc<Profile>>,
     primary: Option<std::fs::File>,
+    pub(crate) cold: bool,
     transferring: bool,
     retired: Option<(RecommendedWatcher, RecommendedWatcher)>,
     file: Option<PathBuf>,
@@ -311,6 +312,7 @@ impl Manager {
                 .zip(file.as_deref())
                 .map(|(ep, path)| Arc::new(Profile::new(ep, root, path))),
             primary: None,
+            cold: true,
             transferring: false,
             retired: None,
             file,

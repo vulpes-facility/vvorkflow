@@ -11,6 +11,7 @@ pub(crate) struct Profile {
     pub(crate) key: String,
     endpoint: Endpoint,
     active: AtomicBool,
+    files: std::sync::RwLock<()>,
 }
 
 impl Profile {
@@ -24,11 +25,20 @@ impl Profile {
             key: format!("{:x}", hash.finalize()),
             endpoint: endpoint.clone(),
             active: AtomicBool::new(false),
+            files: Default::default(),
         }
     }
 
     pub(crate) fn active(&self) -> bool {
         self.active.load(Ordering::Acquire)
+    }
+
+    // No file operation can cross the release of the primary lock.
+    pub(crate) fn writing(&self) -> std::io::Result<std::sync::RwLockReadGuard<'_, ()>> {
+        let writer = self.files.read().unwrap();
+        self.active()
+            .then_some(writer)
+            .ok_or(std::io::ErrorKind::PermissionDenied.into())
     }
 
     fn claim(&self) -> Result<Option<std::fs::File>, String> {
@@ -66,6 +76,17 @@ impl Profile {
             }
         }
         None
+    }
+}
+
+// A client task can outlive the serve loop. Retire its writers before
+// the profile lock drops, including on a cancelled server.
+impl Drop for Manager {
+    fn drop(&mut self) {
+        if let Some(profile) = &self.profile {
+            profile.active.store(false, Ordering::Release);
+            drop(profile.files.write().unwrap_or_else(|p| p.into_inner()));
+        }
     }
 }
 
@@ -109,6 +130,7 @@ impl Manager {
             return Ok(());
         };
         self.primary = profile.claim()?;
+        self.cold = self.primary.is_some();
         let mut previous = None;
         if self.primary.is_none() {
             previous = timeout(DEADLINE, profile.request()).await.ok().flatten();
@@ -149,6 +171,10 @@ impl Manager {
         {
             return Err(SECONDARY.into());
         }
+        let _files = profile
+            .files
+            .try_write()
+            .map_err(|_| "A mail credential is still in use.")?;
         // Remove the unconfirmed grants while this engine holds the lock, so
         // the next owner never loads them.
         self.revoke_unconfirmed(direct.as_ref())?;
@@ -216,6 +242,7 @@ mod tests {
         endpoint.prepare().unwrap();
         Manager {
             primary: None,
+            cold: true,
             profile: Some(Arc::new(Profile::new(
                 &endpoint,
                 folder,
@@ -324,6 +351,7 @@ mod tests {
         let previous = owner(&manager, "0.0.1");
         let mut direct = None;
         assert_eq!(manager.start_primary(&mut direct).await, Ok(()));
+        assert!(!manager.cold);
         assert!(manager.primary.is_some(), "{:?}", manager.problem);
         assert!(previous.await.unwrap());
     }

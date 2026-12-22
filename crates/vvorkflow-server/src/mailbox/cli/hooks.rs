@@ -45,7 +45,7 @@ pub(super) async fn call(
         Vec::new()
     };
     request(
-        &Endpoint::of_user()?,
+        &discovery::endpoint()?,
         Request::Plugin {
             processes,
             agent,
@@ -66,7 +66,7 @@ pub(super) async fn call_ide(
     let (agent, native) = identity(binding)?;
     let key = registration::key(agent, native)?;
     request(
-        &Endpoint::of_user()?,
+        &discovery::endpoint()?,
         Request::Ide {
             processes: terminal_processes(agent),
             agent,
@@ -175,7 +175,7 @@ pub(super) async fn own(name: &str, id: &str, _parent: &str, encoded: &str) -> R
     let scope =
         serde_json::from_slice(&URL_SAFE_NO_PAD.decode(encoded).map_err(error)?).map_err(error)?;
     let mut ws = request(
-        &Endpoint::of_user()?,
+        &discovery::endpoint()?,
         Request::Register {
             scope,
             monitor: if agent == Agent::Claude {
@@ -249,7 +249,7 @@ async fn codex_turn(native: Uuid, name: &str, input: &Value) -> Result<(), Strin
         _ => return Ok(()),
     };
     let mut ws = request(
-        &Endpoint::of_user()?,
+        &discovery::endpoint()?,
         Request::Codex {
             key: registration::key(Agent::Codex, native)?,
             native,

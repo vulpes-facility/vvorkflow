@@ -23,16 +23,30 @@ pub(super) struct Scope {
     pub resumed: bool,
 }
 
-fn path(endpoint: &Endpoint, agent: Agent, native: Uuid) -> std::io::Result<PathBuf> {
+fn prefix(endpoint: &Endpoint, profile: Option<&str>) -> String {
+    profile.map_or_else(
+        || format!("{}-mail-", endpoint.name()),
+        |key| format!("mail-{key}-"),
+    )
+}
+
+fn path(
+    endpoint: &Endpoint,
+    profile: Option<&str>,
+    agent: Agent,
+    native: Uuid,
+) -> std::io::Result<PathBuf> {
     let dir = endpoint.check()?;
     let digest = Sha256::digest(native.as_bytes());
-    Ok(dir.join(format!("{}-mail-{agent:?}-{digest:x}", endpoint.name())))
+    Ok(dir.join(format!("{}{agent:?}-{digest:x}", prefix(endpoint, profile))))
 }
 
 // This file lives in the same private, owner-checked directory as the local
 // socket. It is not part of the worktree, the plugin or the agent's context.
 pub(super) fn key(agent: Agent, native: Uuid) -> Result<Uuid, String> {
-    let file = path(&Endpoint::of_user()?, agent, native).map_err(|e| e.to_string())?;
+    let target = discovery::target()?;
+    let file = path(&target.endpoint, target.profile.as_deref(), agent, native)
+        .map_err(|e| e.to_string())?;
     let bytes = std::fs::read(file)
         .map_err(|_| "No registration for this conversation. Use vv agent register.")?;
     Uuid::from_slice(&bytes).map_err(|_| "Invalid local mail credential.".into())
@@ -41,11 +55,12 @@ pub(super) fn key(agent: Agent, native: Uuid) -> Result<Uuid, String> {
 /// Stores the local mail credential of a conversation and returns its path.
 pub(super) fn store(
     endpoint: &Endpoint,
+    profile: Option<&str>,
     agent: Agent,
     native: Uuid,
     key: Uuid,
 ) -> std::io::Result<PathBuf> {
-    let file = path(endpoint, agent, native)?;
+    let file = path(endpoint, profile, agent, native)?;
     let mut temp = tempfile::NamedTempFile::new_in(endpoint.folder())?;
     temp.write_all(key.as_bytes())?;
     temp.persist(&file)?;
@@ -74,7 +89,10 @@ fn run(jobs: Option<&mpsc::Sender<Job>>, job: Job) {
 /// for an ended run never deletes the file of a later run of the same
 /// conversation.
 #[derive(Default)]
-pub(super) struct Credentials(OnceLock<Option<Thread>>);
+pub(super) struct Credentials {
+    thread: OnceLock<Option<Thread>>,
+    pub(super) profile: Option<Arc<crate::access::Profile>>,
+}
 
 struct Thread {
     jobs: mpsc::Sender<Job>,
@@ -83,7 +101,7 @@ struct Thread {
 
 impl Credentials {
     fn jobs(&self) -> Option<&mpsc::Sender<Job>> {
-        let thread = self.0.get_or_init(|| {
+        let thread = self.thread.get_or_init(|| {
             let (jobs, queue) = mpsc::channel::<Job>();
             std::thread::Builder::new()
                 .name("mail credentials".into())
@@ -106,14 +124,30 @@ impl Credentials {
     ) -> (Credential, Written) {
         let (answer, answered) = oneshot::channel();
         let target = endpoint.clone();
+        let owner = self.profile.clone();
         let jobs = self.jobs();
         run(
             jobs,
             Box::new(move || {
-                let _ = answer.send(store(&target, agent, native, key).map(drop));
+                let result = owner
+                    .as_ref()
+                    .map(|p| p.writing())
+                    .transpose()
+                    .and_then(|_writer| {
+                        store(
+                            &target,
+                            owner.as_ref().map(|p| p.key.as_str()),
+                            agent,
+                            native,
+                            key,
+                        )
+                        .map(drop)
+                    });
+                let _ = answer.send(result);
             }),
         );
         let credential = Credential {
+            profile: self.profile.clone(),
             endpoint: endpoint.clone(),
             agent,
             native,
@@ -152,7 +186,7 @@ impl Credentials {
 impl Drop for Credentials {
     // The removals reach the disk before the engine stops.
     fn drop(&mut self) {
-        if let Some(Some(Thread { jobs, handle })) = self.0.take() {
+        if let Some(Some(Thread { jobs, handle })) = self.thread.take() {
             drop(jobs);
             let _ = handle.join();
         }
@@ -161,6 +195,7 @@ impl Drop for Credentials {
 
 /// The credential file of a run, which goes away with the run.
 pub(super) struct Credential {
+    profile: Option<Arc<crate::access::Profile>>,
     endpoint: Endpoint,
     agent: Agent,
     native: Uuid,
@@ -173,8 +208,17 @@ impl Drop for Credential {
         // A file that stays gets one line in the log, with its name and not
         // its key. The next start of the engine removes it
         // (`clear_stale_credentials`).
+        let owner = self.profile.clone();
         let remove = Box::new(move || {
-            let file = match path(&endpoint, agent, native) {
+            let Ok(_writer) = owner.as_ref().map(|p| p.writing()).transpose() else {
+                return;
+            };
+            let file = match path(
+                &endpoint,
+                owner.as_ref().map(|p| p.key.as_str()),
+                agent,
+                native,
+            ) {
                 Ok(file) => file,
                 Err(e) => return eprintln!("Mail credentials: cannot check their folder: {e}"),
             };
@@ -189,11 +233,12 @@ impl Drop for Credential {
     }
 }
 
-// The engine holds this version's endpoint lock before calling this.
-// A crash skips the removal of each credential file. Leave every other
-// version's files alone.
-pub(crate) fn clear_stale_credentials(endpoint: &Endpoint) -> std::io::Result<()> {
-    let prefix = format!("{}-mail-", endpoint.name());
+// Only on a cold start, under the profile lock or the standalone endpoint lock.
+pub(crate) fn clear_stale_credentials(
+    endpoint: &Endpoint,
+    profile: Option<&str>,
+) -> std::io::Result<()> {
+    let prefix = prefix(endpoint, profile);
     for entry in std::fs::read_dir(endpoint.check()?)? {
         let entry = entry?;
         let name = entry.file_name();
@@ -525,6 +570,40 @@ mod tests {
         (root, endpoint)
     }
 
+    #[tokio::test]
+    async fn a_delayed_drop_cannot_remove_the_next_owners_credential() {
+        let (root, endpoint) = endpoint();
+        let settings = root.path().join("settings.json");
+        let manager =
+            crate::access::Manager::start(Some(&endpoint), root.path(), Some(&settings), &mut None)
+                .await
+                .unwrap();
+        assert!(manager.cold);
+        let profile = manager.profile.clone().unwrap();
+        let mut credentials = Credentials::default();
+        credentials.profile = Some(profile.clone());
+        let native = Uuid::new_v4();
+        let (first, written) = credentials.issue(&endpoint, Agent::Claude, native, Uuid::new_v4());
+        written.await.unwrap().unwrap();
+        let disk = credentials.hold();
+        drop(first);
+        drop(manager);
+        let new = endpoint.of_version("999.0.0");
+        let next =
+            crate::access::Manager::start(Some(&new), root.path(), Some(&settings), &mut None)
+                .await
+                .unwrap();
+        assert_eq!(next.profile.as_ref().unwrap().key, profile.key);
+        let key = Uuid::new_v4();
+        let file = store(&new, Some(&profile.key), Agent::Claude, native, key).unwrap();
+        drop(disk);
+        credentials.after(()).await.unwrap();
+        clear_stale_credentials(&endpoint, None).unwrap();
+        assert_eq!(std::fs::read(&file).unwrap(), key.as_bytes());
+        clear_stale_credentials(&new, Some(&profile.key)).unwrap();
+        assert!(!file.exists());
+    }
+
     // The lock of the mailbox guards memory only. A registration MUST answer
     // while the disk of the credential files does not, and the answer of its
     // file MUST come when the disk goes on.
@@ -533,7 +612,7 @@ mod tests {
         let (_root, endpoint) = endpoint();
         let mail = Mail::default();
         let native = Uuid::new_v4();
-        let file = path(&endpoint, Agent::Claude, native).unwrap();
+        let file = path(&endpoint, None, Agent::Claude, native).unwrap();
         let disk = mail.credentials.hold();
         let ((_, _, (_, key, _), _), written) = start(&mail, &endpoint, native);
         assert!(
@@ -554,7 +633,7 @@ mod tests {
         let (_root, endpoint) = endpoint();
         let mail = Mail::default();
         let native = Uuid::new_v4();
-        let file = path(&endpoint, Agent::Claude, native).unwrap();
+        let file = path(&endpoint, None, Agent::Claude, native).unwrap();
         let (_, _, (agent, key, _), _) = register(&mail, &endpoint, native);
         assert!(file.exists());
         let disk = mail.credentials.hold();
@@ -583,7 +662,7 @@ mod tests {
         let (_root, endpoint) = endpoint();
         let mail = Mail::default();
         let native = Uuid::new_v4();
-        let file = path(&endpoint, Agent::Claude, native).unwrap();
+        let file = path(&endpoint, None, Agent::Claude, native).unwrap();
         let (_, _, (agent, key, _), _) = register(&mail, &endpoint, native);
         let disk = mail.credentials.hold();
         let first = mail.plugin(agent, key, native, None, None).unwrap();
@@ -605,7 +684,7 @@ mod tests {
         let (_root, endpoint) = endpoint();
         let mail = Mail::default();
         let native = Uuid::new_v4();
-        let file = path(&endpoint, Agent::Claude, native).unwrap();
+        let file = path(&endpoint, None, Agent::Claude, native).unwrap();
         let disk = mail.credentials.hold();
         let ((_, first, _, _), _) = start(&mail, &endpoint, native);
         mail.unregister(&mut mail.members(), first);
