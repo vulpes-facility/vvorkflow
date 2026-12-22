@@ -4,59 +4,82 @@ import type { Platform } from '@/shared/lib'
 interface CommandSpec {
   /** The name, as the menus, the palette, the buttons and Hotkeys show it. */
   readonly name?: string
-  /** The key, such as `mod+shift+t`. */
-  readonly key?: string
+  /**
+   * The keys, such as `mod+shift+t`. Each key runs the command. The menus,
+   * the palette and the tooltips show the first key, which each platform has.
+   */
+  readonly keys?: readonly string[]
 }
 
 /** The commands that take another key from the user in Settings > Hotkeys. */
 export const assignable = {
-  'markdown-preview': { name: 'Toggle Markdown preview', key: 'ctrl+shift+v' },
-  'go-to-line': { name: 'Go to line', key: 'ctrl+g' },
-  'go-back': { name: 'Go back', key: 'ctrl+alt+b' },
-  'line-history': { name: 'Show the line history', key: 'mod+shift+b' },
+  'markdown-preview': {
+    name: 'Toggle Markdown preview',
+    keys: ['ctrl+shift+v'],
+  },
+  'go-to-line': { name: 'Go to line', keys: ['ctrl+g'] },
+  'go-back': { name: 'Go back', keys: ['ctrl+alt+b'] },
+  'line-history': { name: 'Show the line history', keys: ['mod+shift+b'] },
   'language-mode': { name: 'Change language mode' },
   'markdown-split': { name: 'Open Markdown preview to the side' },
-  'new-window': { name: 'New window', key: 'mod+shift+n' },
-  'new-project': { name: 'New project…', key: 'mod+n' },
-  'open-folder': { name: 'Open folder…', key: 'mod+o' },
+  'new-window': { name: 'New window', keys: ['mod+shift+n'] },
+  'new-project': { name: 'New project…', keys: ['mod+n'] },
+  'open-folder': { name: 'Open folder…', keys: ['mod+o'] },
   'open-workspace': { name: 'Open workspace…' },
   'add-project': { name: 'Add project to workspace…' },
-  'new-terminal': { name: 'New terminal', key: 'mod+shift+t' },
+  'new-terminal': { name: 'New terminal', keys: ['mod+shift+t'] },
   'new-browser-tab': { name: 'New browser tab' },
+  // The keys of the tabs of Windows Terminal and GNOME Terminal, and on
+  // macOS also of Terminal.app: Command+} and Command+{ are Command+Shift+]
+  // and Command+Shift+[ on a US layout.
+  'next-tab': {
+    name: 'Next tab',
+    keys: ['ctrl+Tab', 'ctrl+PageDown', 'cmd+shift+}'],
+  },
+  'previous-tab': {
+    name: 'Previous tab',
+    keys: ['ctrl+shift+Tab', 'ctrl+PageUp', 'cmd+shift+{'],
+  },
   engines: { name: 'Engine settings' },
-  settings: { name: 'Settings', key: 'mod+,' },
-  'show-source-control': { name: 'Show Source Control', key: 'ctrl+shift+g' },
+  settings: { name: 'Settings', keys: ['mod+,'] },
+  'show-source-control': {
+    name: 'Show Source Control',
+    keys: ['ctrl+shift+g'],
+  },
   'show-agents': { name: 'Show Agents' },
   'show-mail': { name: 'Show Pager' },
-  'quick-open': { name: 'Quick Open', key: 'mod+p' },
-  'command-palette': { name: 'Command palette', key: 'mod+shift+p' },
+  'quick-open': { name: 'Quick Open', keys: ['mod+p'] },
+  'command-palette': { name: 'Command palette', keys: ['mod+shift+p'] },
 } as const satisfies Record<string, CommandSpec & { name: string }>
 
 /** The commands that keep their key, and those with no key. */
 const fixed = {
-  'show-explorer': { name: 'Show Explorer', key: 'mod+shift+e' },
-  'show-search': { name: 'Show Search', key: 'mod+shift+f' },
-  'toggle-side-bar': { name: 'Toggle side bar', key: 'mod+b' },
-  save: { name: 'Save', key: 'mod+s' },
-  'close-tab': { name: 'Close tab', key: 'mod+w' },
-  'close-window': { name: 'Close window', key: 'mod+shift+w' },
-  find: { name: 'Find', key: 'mod+f' },
+  'show-explorer': { name: 'Show Explorer', keys: ['mod+shift+e'] },
+  'show-search': { name: 'Show Search', keys: ['mod+shift+f'] },
+  'toggle-side-bar': { name: 'Toggle side bar', keys: ['mod+b'] },
+  save: { name: 'Save', keys: ['mod+s'] },
+  'close-tab': { name: 'Close tab', keys: ['mod+w'] },
+  'close-window': { name: 'Close window', keys: ['mod+shift+w'] },
+  find: { name: 'Find', keys: ['mod+f'] },
   'open-external-terminal': { name: 'Open in external terminal' },
   'check-for-updates': { name: 'Check for updates' },
   exit: { name: 'Exit' },
   // A command of the editor only, which the palette does not list.
-  'expand-unchanged': { key: 'mod+alt+u' },
+  'expand-unchanged': { keys: ['mod+alt+u'] },
 } as const satisfies Record<string, CommandSpec>
 
 /**
  * The one table of the commands of the workbench and the editor
  * (docs/architecture/workbench.md, "Commands and input"): the name and the
- * key of each. The menus, the palette, the buttons and Hotkeys read the
- * names from it, and no other table keeps a copy. Each command has at most
- * one key, and no two commands have the same key on a platform.
+ * keys of each. The menus, the palette, the buttons and Hotkeys read the
+ * names from it, and no other table keeps a copy. No two commands have the
+ * same key on a platform.
  *
- * `mod` is Command on macOS and Ctrl elsewhere; `ctrl` is Control on macOS,
- * and the same as `mod` elsewhere.
+ * A key is its modifiers and the key of the keyboard rule (`shortcutKey`): a
+ * letter in lower case, a digit, a character, or the name of a key, such as
+ * `Tab`. `mod` is Command on macOS and Ctrl elsewhere; `ctrl` is Control on
+ * macOS, and the same as `mod` elsewhere; `cmd` is Command, so a key with it
+ * is a key of macOS only.
  */
 export const bindings: Readonly<Record<string, CommandSpec>> = {
   ...assignable,
@@ -97,9 +120,39 @@ export const systemKeys = [
 
 export type Bindings = Record<string, string>
 
-/** The key of a command: the key that the user set, or the key of the table. */
+/**
+ * The key that shows for a command: the key that the user set, or the first
+ * key of the table.
+ */
 export const shortcutOf = (id: string, changes?: Bindings) =>
-  changes?.[id] ?? bindings[id]?.key
+  changes?.[id] ?? bindings[id]?.keys?.[0]
+
+/** Whether a key of the table is a key of a platform. */
+const onPlatform = (key: string, platform: Platform) =>
+  platform === 'macos' || !key.split('+').includes('cmd')
+
+/**
+ * The keys of a command on a platform: the key that the user set, which
+ * takes the place of each key of the table, or the keys of the table.
+ */
+export function keysOf(
+  id: string,
+  platform: Platform,
+  changes?: Bindings,
+): readonly string[] {
+  const set = changes?.[id]
+  if (set !== undefined) return [set]
+  return (bindings[id]?.keys ?? []).filter((key) => onPlatform(key, platform))
+}
+
+/** The command of the table that a key, as `chord` gives it, runs. */
+export function commandOf(key: string, platform: Platform, changes?: Bindings) {
+  return Object.keys(bindings).find((id) =>
+    keysOf(id, platform, changes).some(
+      (other) => normalize(other, platform) === key,
+    ),
+  )
+}
 
 export type KeyPress = Pick<
   KeyboardEvent,
@@ -156,11 +209,23 @@ export function shortcutKey(
   return event.key
 }
 
+/**
+ * The key of a keydown with Ctrl or Command, such as `mod+shift+t`, for the
+ * commands of the table: a letter, a digit or the comma; the name of a key,
+ * such as `Tab`; or another ASCII character of `key` without Alt, because
+ * Alt with a character makes text: Windows can give AltGr as Ctrl+Alt, and
+ * Option makes text on macOS. Thus the US character of the position of a
+ * dead key is no key here.
+ */
 export function chord(event: KeyPress, platform: Platform) {
   const key = shortcutKey(event, platform)
   if (
     !key ||
-    !/^[a-z0-9,]$/.test(key) ||
+    !(
+      /^[a-z0-9,]$/.test(key) ||
+      key.length > 1 ||
+      (/^[\x21-\x7e]$/.test(key) && key === event.key && !event.altKey)
+    ) ||
     (!event.ctrlKey && !event.metaKey) ||
     (event.metaKey && platform !== 'macos')
   )
@@ -176,8 +241,17 @@ export function chord(event: KeyPress, platform: Platform) {
     .join('+')
 }
 
+/**
+ * Whether Hotkeys takes a key of `chord` from the user: Ctrl or Command with
+ * a letter, a digit or the comma.
+ */
+export const recordable = (key: string) => /\+[a-z0-9,]$/.test(key)
+
+/** A key of the table as `chord` gives it on a platform. */
 export const normalize = (key: string, platform: Platform) =>
-  platform === 'macos' ? key : key.replace(/^ctrl\+/, 'mod+')
+  platform === 'macos'
+    ? key.replace(/^cmd\+/, 'mod+')
+    : key.replace(/^ctrl\+/, 'mod+')
 
 /** The key of a command of the table as a key of CodeMirror, such as `Ctrl-Alt-u`. */
 export function editorKey(id: string, platform: Platform): string | undefined {
@@ -187,7 +261,7 @@ export function editorKey(id: string, platform: Platform): string | undefined {
     alt: 'Alt',
     shift: 'Shift',
   }
-  return bindings[id]?.key
+  return bindings[id]?.keys?.[0]
     ?.split('+')
     .map((part) => names[part] ?? part)
     .join('-')
@@ -203,7 +277,10 @@ export function conflict(
     other && normalize(other, platform) === normalize(key, platform)
   // Reserve each default so resetting another action always works.
   for (const [name, item] of Object.entries(bindings))
-    if (name !== id && (matches(changes[name]) || matches(item.key)))
+    if (
+      name !== id &&
+      (matches(changes[name]) || keysOf(name, platform).some(matches))
+    )
       return item.name ?? 'a built-in command'
   if (systemKeys.some(matches)) return 'a built-in command'
 }
