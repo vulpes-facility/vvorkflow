@@ -367,5 +367,12 @@ jobs:
         working-directory: ${{ runner.temp }}
         run: npm install --global @anthropic-ai/claude-code@2.1.354
 
+      - name: Install a pseudo-terminal for Node.js
+        working-directory: ${{ runner.temp }}
+        shell: bash
+        run: mkdir pty && cd pty && npm init -y >/dev/null && npm install @lydell/node-pty@1.2.0-beta.19
+
       - name: Run the probe
+        env:
+          PROBE_PTY_DIR: ${{ runner.temp }}/pty
         run: node apps/desktop/e2e-app/claude-probe/run.mjs
