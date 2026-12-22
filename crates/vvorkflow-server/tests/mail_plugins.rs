@@ -2339,12 +2339,16 @@ async fn the_mail_monitor_follows_a_cleared_conversation_without_output() {
     monitor.notified(1).await;
 }
 
+/// The input of a SessionStart hook of Claude Code with its `source`.
+fn session_start(native: &str, source: &str) -> Value {
+    json!({"hook_event_name":"SessionStart","session_id":native,"source":source})
+}
+
 // Claude Code gives the SessionEnd hook a short time, so the SessionStart
 // of the next conversation can reach the engine before the end of the run
-// of the previous one. The monitor follows the next conversation in either
-// order.
+// of the previous one. The continuation takes over the monitor at once.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn the_mail_monitor_follows_the_next_conversation_when_its_session_end_comes_late() {
+async fn a_continuation_takes_over_the_mail_monitor_before_a_delayed_session_end() {
     let terminal = Terminal::new("late-end", None).await;
     let (first, cleared, sender) = (
         Uuid::new_v4().to_string(),
@@ -2355,17 +2359,88 @@ async fn the_mail_monitor_follows_the_next_conversation_when_its_session_end_com
     terminal.hook(&first, "SessionStart");
     let mut monitor = Monitor::of(&terminal, &first);
     monitor.runs(0, "SessionStart").await;
-    terminal.hook_input(json!({
-        "hook_event_name":"SessionStart","session_id":cleared,"source":"clear"
-    }));
+    terminal.hook_input(session_start(&cleared, "clear"));
     mail(&terminal, &sender, &cleared);
-    monitor
-        .runs(0, "the SessionStart of the next conversation")
-        .await;
+    monitor.notified(1).await;
     terminal.hook_input(json!({
         "hook_event_name":"SessionEnd","session_id":first,"reason":"clear"
     }));
+    monitor.runs(1, "the delayed SessionEnd").await;
+    mail(&terminal, &sender, &first);
+    monitor.runs(1, "mail for the ended conversation").await;
+}
+
+// A SessionEnd that never reaches the engine leaves the earlier run
+// registered. A resume into another conversation takes over the monitor,
+// and the earlier run keeps its mail for a later resume back to it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_resume_takes_over_the_mail_monitor_without_a_session_end_and_back() {
+    let terminal = Terminal::new("no-end", None).await;
+    let (first, resumed, sender) = (
+        Uuid::new_v4().to_string(),
+        Uuid::new_v4().to_string(),
+        Uuid::new_v4().to_string(),
+    );
+    register_sender(&terminal, &sender);
+    terminal.hook(&first, "SessionStart");
+    let mut monitor = Monitor::of(&terminal, &first);
+    monitor.runs(0, "SessionStart").await;
+    terminal.hook_input(session_start(&resumed, "resume"));
+    mail(&terminal, &sender, &resumed);
     monitor.notified(1).await;
+    // The earlier conversation is still registered, and its mail waits.
+    mail(&terminal, &sender, &first);
+    monitor
+        .runs(1, "mail for the superseded conversation")
+        .await;
+    // A /resume back to it takes over the monitor again, with that mail.
+    terminal.hook_input(session_start(&first, "resume"));
+    monitor.notified(2).await;
+    mail(&terminal, &sender, &resumed);
+    monitor
+        .runs(2, "mail for the conversation that was left")
+        .await;
+}
+
+// A nested Claude Code run, such as `claude -p` in a tool call, starts with
+// the source startup in the same terminal. It never takes over the monitor,
+// also when it is the only run left after the followed run ends, and a
+// Codex resume in the same terminal changes nothing either.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_nested_run_never_takes_over_the_mail_monitor() {
+    let terminal = Terminal::new("nested", None).await;
+    let (first, nested, cleared, codex, sender) = (
+        Uuid::new_v4().to_string(),
+        Uuid::new_v4().to_string(),
+        Uuid::new_v4().to_string(),
+        Uuid::new_v4().to_string(),
+        Uuid::new_v4().to_string(),
+    );
+    register_sender(&terminal, &sender);
+    terminal.hook(&first, "SessionStart");
+    let mut monitor = Monitor::of(&terminal, &first);
+    monitor.runs(0, "SessionStart").await;
+    terminal.hook_input(session_start(&nested, "startup"));
+    execute(
+        terminal.agents(),
+        &["hook", "codex"],
+        Some(session_start(&codex, "resume")),
+    );
+    mail(&terminal, &sender, &nested);
+    monitor.runs(0, "mail for the nested run").await;
+    terminal.hook_input(json!({
+        "hook_event_name":"SessionEnd","session_id":first,"reason":"clear"
+    }));
+    mail(&terminal, &sender, &nested);
+    monitor
+        .runs(0, "mail for the nested run after the end")
+        .await;
+    // The real continuation of the session takes over.
+    terminal.hook_input(session_start(&cleared, "clear"));
+    mail(&terminal, &sender, &cleared);
+    monitor.notified(1).await;
+    mail(&terminal, &sender, &nested);
+    monitor.runs(1, "more mail for the nested run").await;
 }
 
 // The monitor can start before the SessionStart hook registers the
