@@ -57,7 +57,7 @@ async fn engine(program: &Path, home: &Path, endpoint: &Endpoint) -> Server {
 /// A listener on `address` that the test frees, so that the port is free to
 /// bind again: the bind holds [`support::starts`], so no child that another
 /// test starts keeps the socket. A port that is still in use names the
-/// listeners that hold it.
+/// sockets that hold it, also one that is bound and does not listen.
 fn listen(address: &str) -> std::net::TcpListener {
     let bound = {
         let _starts = support::starts();
@@ -66,15 +66,13 @@ fn listen(address: &str) -> std::net::TcpListener {
     bound.unwrap_or_else(|error| {
         let port = address.rsplit_once(':').map_or(address, |(_, port)| port);
         let holders = Command::new("lsof")
-            .args(["-nP", &format!("-iTCP:{port}"), "-sTCP:LISTEN"])
+            .args(["-nP", &format!("-iTCP:{port}")])
             .output()
             .map_or_else(
                 |failed| format!("lsof does not run: {failed}"),
                 |output| String::from_utf8_lossy(&output.stdout).into_owned(),
             );
-        panic!(
-            "The test cannot listen on {address}: {error}. The listeners of the port:\n{holders}"
-        )
+        panic!("The test cannot listen on {address}: {error}. The sockets of the port:\n{holders}")
     })
 }
 
@@ -125,11 +123,16 @@ fn machine_port() -> u16 {
         if KNOWN_PORTS.contains(&port) {
             continue;
         }
-        let socket = Socket::new(Domain::IPV4, Type::STREAM, None).unwrap();
-        if socket
-            .bind(&std::net::SocketAddr::from(([127, 0, 0, 1], port)).into())
-            .is_ok()
-        {
+        // A child that another test starts while the probe is made keeps
+        // the bound socket, and the port stays taken ([`support::starts`]).
+        let free = {
+            let _starts = support::starts();
+            let socket = Socket::new(Domain::IPV4, Type::STREAM, None).unwrap();
+            socket
+                .bind(&std::net::SocketAddr::from(([127, 0, 0, 1], port)).into())
+                .is_ok()
+        };
+        if free {
             return port;
         }
     }
