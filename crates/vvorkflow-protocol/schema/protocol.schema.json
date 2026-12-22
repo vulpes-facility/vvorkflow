@@ -3676,7 +3676,7 @@
           ]
         },
         {
-          "description": "Finds a text in the files of a worktree. Answers a [`SearchResult`].",
+          "description": "Finds a text in the files of a worktree. Answers the first page of\nits [`SearchResult`], and stops the last search of the connection.",
           "type": "object",
           "properties": {
             "method": {
@@ -3730,6 +3730,62 @@
                 "matchCase",
                 "wholeWord",
                 "regex"
+              ]
+            }
+          },
+          "required": [
+            "method",
+            "params"
+          ]
+        },
+        {
+          "description": "Answers the next page of the search of the connection, a\n[`SearchResult`]. Since protocol 15.",
+          "type": "object",
+          "properties": {
+            "method": {
+              "type": "string",
+              "const": "search.more"
+            },
+            "params": {
+              "description": "Names the search of the connection. Since protocol 15.",
+              "type": "object",
+              "properties": {
+                "search": {
+                  "type": "integer",
+                  "format": "uint32",
+                  "minimum": 0
+                }
+              },
+              "required": [
+                "search"
+              ]
+            }
+          },
+          "required": [
+            "method",
+            "params"
+          ]
+        },
+        {
+          "description": "Stops the search of the connection. Answers [`Done`]. Since protocol\n15.",
+          "type": "object",
+          "properties": {
+            "method": {
+              "type": "string",
+              "const": "search.cancel"
+            },
+            "params": {
+              "description": "Names the search of the connection. Since protocol 15.",
+              "type": "object",
+              "properties": {
+                "search": {
+                  "type": "integer",
+                  "format": "uint32",
+                  "minimum": 0
+                }
+              },
+              "required": [
+                "search"
               ]
             }
           },
@@ -4390,10 +4446,28 @@
         "state"
       ]
     },
-    "search_result": {
-      "description": "The matches of a search, in the order of the paths and the lines.",
+    "search_ref": {
+      "description": "Names the search of the connection. Since protocol 15.",
       "type": "object",
       "properties": {
+        "search": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "search"
+      ]
+    },
+    "search_result": {
+      "description": "A page of the matches of a search, in the order of the paths and the\nlines. The matches of a file are on one page.",
+      "type": "object",
+      "properties": {
+        "done": {
+          "description": "Whether the search ended: no page follows. Since protocol 15.",
+          "type": "boolean"
+        },
         "matches": {
           "type": "array",
           "items": {
@@ -4446,13 +4520,21 @@
             ]
           }
         },
+        "search": {
+          "description": "The search, for `search.more` and `search.cancel`. Since protocol 15.",
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
         "truncated": {
-          "description": "Whether the engine stopped at its limit of matches or of files.",
+          "description": "Whether the search stopped before the end: at its limit of matches,\nor because it was stopped.",
           "type": "boolean"
         }
       },
       "required": [
+        "search",
         "matches",
+        "done",
         "truncated"
       ]
     },
@@ -4971,6 +5053,7 @@
     "search_text",
     "replace_matches",
     "search_result",
+    "search_ref",
     "open_workspace",
     "write_workspace",
     "workspace_settings",

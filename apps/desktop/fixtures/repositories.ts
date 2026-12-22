@@ -272,12 +272,15 @@ export function sampleSource(
         ? [prefix + entry.name]
         : filesOf(entry.children, `${prefix}${entry.name}/`),
     )
-  /** The search of the engine, on the texts of `read`, with no limit. */
-  const searchText: ExplorerSource['searchText'] = async (
+  /**
+   * The search of the engine, on the texts of `read`, with no limit: one
+   * page for each file with matches.
+   */
+  const searchText: ExplorerSource['searchText'] = async function* (
     path,
     query,
     { matchCase, wholeWord, regex, folder, include, exclude },
-  ) => {
+  ) {
     let pattern = regex ? query : query.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
     if (wholeWord) pattern = `\\b(?:${pattern})\\b`
     let matcher: RegExp
@@ -286,7 +289,6 @@ export function sampleSource(
     } catch (error) {
       throw new Error(`The query is not a valid expression: ${String(error)}`)
     }
-    const matches: SearchMatch[] = []
     for (const file of filesOf(worktree(path)?.children ?? [])) {
       const fits = (glob: string) =>
         glob.split(',').some((part) => {
@@ -306,6 +308,7 @@ export function sampleSource(
       const snapshot = await read!(path, file).catch(() => undefined)
       if (!snapshot) continue
       const { text, version } = snapshot
+      const matches: SearchMatch[] = []
       for (const found of text.matchAll(matcher)) {
         if (!found[0]) continue
         const before = text.slice(0, found.index).split('\n')
@@ -320,8 +323,8 @@ export function sampleSource(
           length: found[0].length,
         })
       }
+      if (matches.length) yield { matches, truncated: false }
     }
-    return { matches, truncated: false }
   }
   return {
     id: 'sample',

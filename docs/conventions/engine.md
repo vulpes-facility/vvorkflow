@@ -27,6 +27,7 @@ These rules keep each request of the protocol inside the folders that the user o
 6. A worktree whose folder is gone, but that git still lists, is left out of the repository.
 7. The engine checks each path of a file or of a folder that it lists, and opens it, under one lock, which each write and each change of an entry also takes.\
    So no request of a client can change an entry between the check of a path and its open, for example to put a link to `.git` there.\
+   The readers of a search hold the lock together, and a write or a change of an entry waits for them.\
    Known limit: another process that runs as the user can, as rule 5 says, and it can change that entry itself.
 8. On Unix, a rename goes through the handles of the two folders, with an operation that cannot write over an entry.\
    The trash of each system, and a rename on Windows, take a path.\
@@ -35,7 +36,7 @@ These rules keep each request of the protocol inside the folders that the user o
 9. The engine also reaches the workspace files that the user opens, and `.vvorkflow/state/` in the projects root, only to read and write the workspaces and their state.\
    A remote client reaches only the workspace files in the projects root.\
    [Projects and workspaces](../architecture/workspaces.md#workspaces) gives the rules of the workspaces.
-10. A search of the text of a worktree checks each folder once for git data, and keeps the result until the search ends.\
+10. Each reader of a search of the text of a worktree checks each folder once for git data, and keeps the result until the search ends.\
     So a file costs only the check of its own entry, not a check of each folder above it.\
     The kept results decide only which files are git data.\
     The search still opens each file through the handle of the root, as rule 3 says, so a kept result never lets a read out of the root.\

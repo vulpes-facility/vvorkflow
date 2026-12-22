@@ -2376,7 +2376,31 @@ export const protocol = z.object({
               ),
           })
           .describe(
-            'Finds a text in the files of a worktree. Answers a [`SearchResult`].',
+            'Finds a text in the files of a worktree. Answers the first page of\nits [`SearchResult`], and stops the last search of the connection.',
+          ),
+        z
+          .object({
+            method: z.literal('search.more'),
+            params: z
+              .object({ search: z.number().int().gte(0) })
+              .describe(
+                'Names the search of the connection. Since protocol 15.',
+              ),
+          })
+          .describe(
+            'Answers the next page of the search of the connection, a\n[`SearchResult`]. Since protocol 15.',
+          ),
+        z
+          .object({
+            method: z.literal('search.cancel'),
+            params: z
+              .object({ search: z.number().int().gte(0) })
+              .describe(
+                'Names the search of the connection. Since protocol 15.',
+              ),
+          })
+          .describe(
+            'Stops the search of the connection. Answers [`Done`]. Since protocol\n15.',
           ),
         z
           .object({
@@ -2778,8 +2802,16 @@ export const protocol = z.object({
         ),
     })
     .describe('Keeps the state of the tabs of a workspace.'),
+  search_ref: z
+    .object({ search: z.number().int().gte(0) })
+    .describe('Names the search of the connection. Since protocol 15.'),
   search_result: z
     .object({
+      done: z
+        .boolean()
+        .describe(
+          'Whether the search ended: no page follows. Since protocol 15.',
+        ),
       matches: z.array(
         z
           .object({
@@ -2811,14 +2843,21 @@ export const protocol = z.object({
             'One match of a search. Each column, start, and length counts UTF-16 code\nunits.',
           ),
       ),
+      search: z
+        .number()
+        .int()
+        .gte(0)
+        .describe(
+          'The search, for `search.more` and `search.cancel`. Since protocol 15.',
+        ),
       truncated: z
         .boolean()
         .describe(
-          'Whether the engine stopped at its limit of matches or of files.',
+          'Whether the search stopped before the end: at its limit of matches,\nor because it was stopped.',
         ),
     })
     .describe(
-      'The matches of a search, in the order of the paths and the lines.',
+      'A page of the matches of a search, in the order of the paths and the\nlines. The matches of a file are on one page.',
     ),
   search_text: z
     .object({

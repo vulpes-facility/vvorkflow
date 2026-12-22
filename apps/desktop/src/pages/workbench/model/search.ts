@@ -27,7 +27,10 @@ export interface SearchMatch {
   length: number
 }
 
-/** The matches of a worktree, and whether the engine stopped at its limit. */
+/**
+ * A page of the matches of a worktree, and whether the search stopped
+ * before the end, at the limit of the engine.
+ */
 export interface SearchResult {
   matches: SearchMatch[]
   truncated: boolean
@@ -40,15 +43,27 @@ export interface SearchFile {
   matches: SearchMatch[]
 }
 
-/** The matches of a result, by file, in the order of the engine. */
-export function filesOf(worktree: string, result: SearchResult): SearchFile[] {
-  const files: SearchFile[] = []
-  for (const match of result.matches) {
-    const last = files.at(-1)
-    if (last?.path === match.path) last.matches.push(match)
-    else files.push({ worktree, path: match.path, matches: [match] })
+/**
+ * The files of a result with the matches of a page of `worktree`, by file,
+ * in the order of the engine. The files before stay as they were.
+ */
+export function withPage(
+  files: SearchFile[],
+  worktree: string,
+  matches: SearchMatch[],
+): SearchFile[] {
+  if (!matches.length) return files
+  const next = [...files]
+  for (const match of matches) {
+    const last = next.at(-1)
+    if (last?.worktree === worktree && last.path === match.path)
+      next[next.length - 1] = {
+        ...last,
+        matches: [...last.matches, match],
+      }
+    else next.push({ worktree, path: match.path, matches: [match] })
   }
-  return files
+  return next
 }
 
 export type ReplaceMatches = (request: {

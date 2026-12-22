@@ -1122,6 +1122,115 @@ async fn a_watched_worktree_sends_its_changes() {
     server.await.unwrap().unwrap();
 }
 
+/// The answer of the request `id`, after the answers of other requests.
+async fn answer_of(socket: &mut Socket, id: u64, others: &mut Vec<Value>) -> Value {
+    loop {
+        let value = receive(socket).await.expect("the engine answers");
+        if value["id"] == id {
+            return value;
+        }
+        others.push(value);
+    }
+}
+
+#[tokio::test]
+async fn a_search_answers_in_pages_and_a_new_search_stops_the_one_before() {
+    let place = place();
+    let folder = place.root.join("app");
+    std::fs::create_dir(&folder).unwrap();
+    for n in 0..300 {
+        std::fs::write(folder.join(format!("f{n:03}.txt")), "job\n").unwrap();
+    }
+    let worktree = folder.to_string_lossy().into_owned();
+    let server = start(&place, limits());
+    let mut socket = connect(&place.endpoint).await;
+    hello(&mut socket, PROTOCOL_VERSION).await;
+    send(
+        &mut socket,
+        json!({"id": 2, "method": "folder.open", "params": {"path": worktree}}),
+    )
+    .await;
+    assert_eq!(receive(&mut socket).await.unwrap()["id"], 2);
+    let search = |id: u64, query: &str| {
+        json!({"id": id, "method": "search.text", "params": {
+            "worktree": worktree, "query": query,
+            "matchCase": false, "wholeWord": false, "regex": false,
+        }})
+    };
+
+    // The second search stops the first one, whose page ends it.
+    send(&mut socket, search(3, "job")).await;
+    send(&mut socket, search(4, "f2")).await;
+    let mut others = Vec::new();
+    let first = answer_of(&mut socket, 3, &mut others).await;
+    assert_eq!(first["result"]["search"], 1);
+    assert_eq!(first["result"]["done"], true);
+    assert_eq!(first["result"]["truncated"], true);
+
+    // The pages of the second search hold each match once, in the order of
+    // the files, until the page that ends it.
+    let mut page = answer_of(&mut socket, 4, &mut others).await["result"].clone();
+    let mut paths = Vec::new();
+    let mut id = 5;
+    loop {
+        assert_eq!(page["search"], 2);
+        for found in page["matches"].as_array().unwrap() {
+            paths.push(found["path"].as_str().unwrap().to_owned());
+        }
+        if page["done"] == true {
+            break;
+        }
+        let more = json!({"id": id, "method": "search.more", "params": {"search": 2}});
+        send(&mut socket, more).await;
+        page = answer_of(&mut socket, id, &mut others).await["result"].clone();
+        id += 1;
+    }
+    assert_eq!(page["truncated"], false);
+    assert!(others.is_empty(), "{others:?}");
+    // No file holds "f2"; the search reads the text, not the names.
+    assert!(paths.is_empty(), "{paths:?}");
+
+    send(&mut socket, search(20, "job")).await;
+    let mut paths = Vec::new();
+    let mut page = answer_of(&mut socket, 20, &mut others).await["result"].clone();
+    let mut id = 21;
+    loop {
+        for found in page["matches"].as_array().unwrap() {
+            paths.push(found["path"].as_str().unwrap().to_owned());
+        }
+        if page["done"] == true {
+            break;
+        }
+        let more = json!({"id": id, "method": "search.more", "params": {"search": 3}});
+        send(&mut socket, more).await;
+        page = answer_of(&mut socket, id, &mut others).await["result"].clone();
+        id += 1;
+    }
+    let expected: Vec<String> = (0..300).map(|n| format!("f{n:03}.txt")).collect();
+    assert_eq!(paths, expected);
+
+    // A search that is not the search of the connection has no page, and a
+    // cancel of it changes nothing.
+    let more = json!({"id": 90, "method": "search.more", "params": {"search": 1}});
+    send(&mut socket, more).await;
+    let refused = answer_of(&mut socket, 90, &mut others).await;
+    assert_eq!(refused["error"]["code"], "notFound");
+    let cancel = json!({"id": 91, "method": "search.cancel", "params": {"search": 1}});
+    send(&mut socket, cancel).await;
+    assert_eq!(
+        answer_of(&mut socket, 91, &mut others).await,
+        json!({"id": 91, "result": {}})
+    );
+
+    send(
+        &mut socket,
+        json!({"id": 99, "method": "shutdown", "params": {}}),
+    )
+    .await;
+    assert_eq!(answer_of(&mut socket, 99, &mut others).await["id"], 99);
+    server.await.unwrap().unwrap();
+}
+
 const TOKEN: &str = "0123456789abcdefghijklmnopqrstuvwxyz-_ABCDEF";
 
 /// A free port on 127.0.0.1 for the remote listener.

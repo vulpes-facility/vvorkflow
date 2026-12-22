@@ -141,9 +141,18 @@ pub enum Request {
     /// The connection no longer watches a worktree. Answers [`Done`].
     #[serde(rename = "worktree.unwatch")]
     UnwatchWorktree(WorktreeRef),
-    /// Finds a text in the files of a worktree. Answers a [`SearchResult`].
+    /// Finds a text in the files of a worktree. Answers the first page of
+    /// its [`SearchResult`], and stops the last search of the connection.
     #[serde(rename = "search.text")]
     SearchText(SearchText),
+    /// Answers the next page of the search of the connection, a
+    /// [`SearchResult`]. Since protocol 15.
+    #[serde(rename = "search.more")]
+    SearchMore(SearchRef),
+    /// Stops the search of the connection. Answers [`Done`]. Since protocol
+    /// 15.
+    #[serde(rename = "search.cancel")]
+    CancelSearch(SearchRef),
     /// Lists the files for Quick Open.
     #[serde(rename = "search.files")]
     SearchFiles(WorktreeRef),
@@ -1523,13 +1532,26 @@ pub struct ReplaceMatches {
     pub count: u32,
 }
 
-/// The matches of a search, in the order of the paths and the lines.
+/// A page of the matches of a search, in the order of the paths and the
+/// lines. The matches of a file are on one page.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct SearchResult {
+    /// The search, for `search.more` and `search.cancel`. Since protocol 15.
+    pub search: u32,
     pub matches: Vec<SearchMatch>,
-    /// Whether the engine stopped at its limit of matches or of files.
+    /// Whether the search ended: no page follows. Since protocol 15.
+    pub done: bool,
+    /// Whether the search stopped before the end: at its limit of matches,
+    /// or because it was stopped.
     pub truncated: bool,
+}
+
+/// Names the search of the connection. Since protocol 15.
+#[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct SearchRef {
+    pub search: u32,
 }
 
 /// One match of a search. Each column, start, and length counts UTF-16 code
@@ -1671,6 +1693,7 @@ pub fn schema() -> schemars::Schema {
         search_text: SearchText,
         replace_matches: ReplaceMatches,
         search_result: SearchResult,
+        search_ref: SearchRef,
         open_workspace: OpenWorkspace,
         write_workspace: WriteWorkspace,
         workspace_settings: WorkspaceSettings,

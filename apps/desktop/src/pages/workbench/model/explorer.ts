@@ -76,14 +76,16 @@ export interface ExplorerSource {
   ) => Promise<{ paths: string[]; truncated: boolean }>
   readStatus: (worktree: string) => Promise<ChangedItem[]>
   /**
-   * Finds a text in the files of a worktree that git does not ignore. Rejects
-   * a query that is not a valid expression, with the reason.
+   * Finds a text in the files of a worktree that git does not ignore, and
+   * gives each page of its matches as it comes. A caller that leaves before
+   * the last page stops the search. Rejects a query that is not a valid
+   * expression, with the reason.
    */
   searchText?: (
     worktree: string,
     query: string,
     options: SearchOptions,
-  ) => Promise<SearchResult>
+  ) => AsyncIterable<SearchResult>
   /**
    * The changes of the entries, which the menu of the Explorer shows when
    * they are there. Each one rejects with an error whose message tells why,

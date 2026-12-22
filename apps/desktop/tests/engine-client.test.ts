@@ -10,6 +10,7 @@ const {
   listProjects,
   openFolder,
   readStatus,
+  searchText,
   EngineRequestError,
   PROTOCOL_VERSION,
 } = await import('../src/shared/api/engine.ts')
@@ -182,5 +183,65 @@ describe('the stream of the engine', () => {
     await vi.runAllTimersAsync()
     expect(invoke).toHaveBeenCalledWith('ack', { bytes: 120 })
     vi.useRealTimers()
+  })
+
+  it('reads the pages of a search until the last one, and stops a search that the caller leaves', async () => {
+    const found = (path: string) => ({
+      version: 'v1',
+      path,
+      line: 1,
+      column: 0,
+      preview: 'job',
+      start: 0,
+      length: 3,
+    })
+    const options = { matchCase: false, wholeWord: false, regex: false }
+    const methods = () =>
+      invoke.mock.calls.map(
+        ([, value]) =>
+          (value as { request: { method: string } }).request.method,
+      )
+    invoke
+      .mockResolvedValueOnce({
+        search: 4,
+        matches: [found('a.ts')],
+        done: false,
+        truncated: false,
+      })
+      .mockResolvedValueOnce({
+        search: 4,
+        matches: [found('b.ts')],
+        done: true,
+        truncated: false,
+      })
+    const pages = []
+    for await (const page of searchText('/w', 'job', options)) pages.push(page)
+    expect(pages.map((page) => page.matches.map(({ path }) => path))).toEqual([
+      ['a.ts'],
+      ['b.ts'],
+    ])
+    expect(methods()).toEqual(['search.text', 'search.more'])
+    expect(invoke).toHaveBeenLastCalledWith('request', {
+      request: { method: 'search.more', params: { search: 4 } },
+    })
+
+    // A caller that leaves after the first page stops the search.
+    invoke.mockReset()
+    invoke
+      .mockResolvedValueOnce({
+        search: 5,
+        matches: [found('a.ts')],
+        done: false,
+        truncated: false,
+      })
+      .mockResolvedValueOnce({})
+    for await (const page of searchText('/w', 'job', options)) {
+      expect(page.matches).toHaveLength(1)
+      break
+    }
+    expect(methods()).toEqual(['search.text', 'search.cancel'])
+    expect(invoke).toHaveBeenLastCalledWith('request', {
+      request: { method: 'search.cancel', params: { search: 5 } },
+    })
   })
 })

@@ -5,7 +5,12 @@
 ## Search
 
 1. The Search view of the side bar finds a text in the files of each open worktree, with the request `search.text`.\
-   Its params are `{worktree, query, matchCase, wholeWord, regex, folder, include, exclude, includeIgnored}`, and its answer is `{matches, truncated}`.\
+   Its params are `{worktree, query, matchCase, wholeWord, regex, folder, include, exclude, includeIgnored}`, and its answer is the first page of the search, `{search, matches, done, truncated}`.\
+   The search goes on after the first page, and `search.more {search}` answers the next page, until the page with `done`.\
+   A page answers when the search ends, or when it has matches and 100 ms passed since the page before it, so the first matches show before the search ends.\
+   The matches of a file are on one page.\
+   A connection has one search: a new `search.text`, `search.cancel {search}`, and the end of the connection stop it, and its last page then has `done` and `truncated`.\
+   `search.more` for a search that is not the search of the connection is refused (`notFound`).\
    Each match has `{path, version, line, column, preview, start, length}`: the line from 1, the column of the match in the line from 0, and the match in `preview`, a part of the line of at most 200 characters on each side of the match.\
    Each column, start, and length counts UTF-16 code units, as the web UI does.
 2. The query has 1 to 1,000 characters.\
@@ -22,10 +27,13 @@
    Exclusions take priority.
    The files of a plain folder are each file of the folder, with no `.git` entry in each letter case.\
    The engine reads each file through the handle of the root, follows no symbolic link, and reads only a regular file of at most 1 MiB.\
+   A plain folder gives its files as the engine walks it, one folder at a time in the order of the names, so the search starts before the walk ends.\
+   A few threads read the files ahead of the matcher, which takes each file in the order of the paths.\
    It leaves out a file that has a NUL byte in its first 8 KiB, and it decodes the rest as UTF-8, with a replacement for each byte that is not.
-4. The engine stops at 2,000 matches or after 20,000 files, and then sets `truncated`.
-5. The web UI searches the open worktrees one after the other, and shows the matches in a tree, by worktree and by file.\
-   A new search makes the answers of the last one stale.\
+4. The engine stops at 2,000 matches, and then sets `truncated`.
+   A search has no limit of files: the limit of the matches, the limit of the size of a file, and the stop of a search bound its work.
+5. The web UI searches the open worktrees one after the other, and shows the matches in a tree, by worktree and by file, as each page comes.\
+   A new search makes the answers of the last one stale, and stops it.\
    A match opens its file in a tab, with the match selected.\
    Only the rows in the scroll area of the side bar, and a margin around it, render, so that a search of 2,000 matches draws with no long frame; the space of the other rows keeps the height of the tree.
    The tab stop of the tree always renders, and the keys that move to a row that did not render render it first.

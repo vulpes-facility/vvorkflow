@@ -21,7 +21,8 @@ mod workspaces;
 use std::collections::BTreeMap;
 use std::ffi::OsString;
 use std::path::{Component, Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::atomic::AtomicBool;
+use std::sync::{Arc, Mutex, RwLock};
 
 use cap_std::ambient_authority;
 use cap_std::fs::Dir;
@@ -30,7 +31,7 @@ use vvorkflow_protocol::{
     EngineError, EntryKind, ErrorCode, FileRange, FileText, FileVersion, Hello, ListDirectory,
     ListProfiles, ListProjects, ListSessions, MAX_OFFSET, MAX_RANGE, OpenFolder, PROTOCOL_VERSION,
     Project, ReadFile, ReadRange, ReadStatus, RenameEntry, Repository, Request, ResolveEntry,
-    ResolvedEntry, Response, SearchResult, SearchText, SessionInfo, SessionRef, ShowFile,
+    ResolvedEntry, Response, SearchMatch, SearchText, SessionInfo, SessionRef, ShowFile,
     TerminalProfile, Welcome, Worktree, WorktreeRef, WriteFile,
 };
 
@@ -228,8 +229,8 @@ pub struct Engine {
     /// Held for each write of a file, and for the check and the open of each
     /// path of a file: so two writes cannot both pass the check of one file,
     /// and no request of a client changes an entry between the check of a
-    /// path and its open.
-    changes: Mutex<()>,
+    /// path and its open. The readers of a search share it.
+    changes: RwLock<()>,
 }
 
 /// The projects root, opened as a handle when the engine starts.
@@ -270,7 +271,7 @@ impl Engine {
             roots: Mutex::default(),
             sessions: Arc::default(),
             watches: watch::Watches::default(),
-            changes: Mutex::default(),
+            changes: RwLock::default(),
         })
     }
 
@@ -351,6 +352,9 @@ impl Engine {
             | Request::ReadLaunchPolicy(_)
             | Request::SetLaunchPolicy(_)
             | Request::ReadAgentCatalog(_)
+            // The connection checked the worktree when the search started.
+            | Request::SearchMore(_)
+            | Request::CancelSearch(_)
             | Request::Shutdown(_) => return Ok(()),
             // The events of a workspace carry the paths of its worktrees.
             Request::WatchIde(watch) => {
@@ -496,7 +500,6 @@ impl Engine {
             Request::ReadRange(read) => Response::Range(self.read_range(read)?),
             Request::ReplaceMatches(edit) => Response::Version(self.replace_matches(edit)?),
             Request::SearchFiles(tree) => Response::Files(self.search_files(&tree.worktree)?),
-            Request::SearchText(search) => Response::Search(self.search_text(search)?),
             Request::CreateDirectory(create) => {
                 self.create_directory(create)?;
                 Response::Done(Done {})
@@ -537,7 +540,10 @@ impl Engine {
             | Request::ReadLaunchPolicy(_)
             | Request::SetLaunchPolicy(_)
             | Request::ReadAgentCatalog(_)
-            | Request::WatchIde(_) => {
+            | Request::WatchIde(_)
+            | Request::SearchText(_)
+            | Request::SearchMore(_)
+            | Request::CancelSearch(_) => {
                 return Err(error(
                     ErrorCode::FailedPrecondition,
                     "Only the engine process does this request.".to_owned(),
@@ -1032,9 +1038,15 @@ impl Engine {
         options: &SearchText,
     ) -> Result<vvorkflow_protocol::FileList, EngineError> {
         let root = self.root(worktree)?;
-        let mut list = self.candidate_files(&root, options)?;
+        let stop = AtomicBool::new(false);
+        let mut paths: Vec<String> = self
+            .candidates(&root, options, &stop)?
+            .take(search::FILES_LIMIT + 1)
+            .collect();
+        let truncated = paths.len() > search::FILES_LIMIT;
+        paths.truncate(search::FILES_LIMIT);
         if root.git_dir.is_some() {
-            list.paths.retain(|shown| {
+            paths.retain(|shown| {
                 files::file_path(shown).is_ok_and(|path| {
                     root.dir
                         .symlink_metadata(path)
@@ -1042,20 +1054,22 @@ impl Engine {
                 })
             });
         }
-        Ok(list)
+        Ok(vvorkflow_protocol::FileList { paths, truncated })
     }
 
-    /// The files of a worktree for the search: those that git lists, or
-    /// the files of a plain folder, without the private data of the projects
-    /// root. A listed file of git can be gone or a link; the search checks
-    /// each file when it reads it.
-    fn candidate_files(
+    /// The files of a worktree for the search, in a fixed order: those that
+    /// git lists, or the files of a plain folder as it walks them, without
+    /// the private data of the projects root. A listed file of git can be
+    /// gone or a link; each user checks the file. A plain folder stops its
+    /// walk when `stop` is set.
+    fn candidates<'a>(
         &self,
-        root: &Root,
+        root: &'a Root,
         options: &SearchText,
-    ) -> Result<vvorkflow_protocol::FileList, EngineError> {
+        stop: &'a AtomicBool,
+    ) -> Result<Box<dyn Iterator<Item = String> + Send + 'a>, EngineError> {
         let filter = search::Filter::new(options)?;
-        let (mut paths, truncated) = match &root.git_dir {
+        let paths: Box<dyn Iterator<Item = String> + Send + 'a> = match &root.git_dir {
             Some(git_dir) => {
                 // Git takes a path, not the handle: check that the path is
                 // still the opened folder just before git runs.
@@ -1067,58 +1081,69 @@ impl Engine {
                 }
                 let mut files = git::files(git_dir, &root.path, options.include_ignored)?;
                 files.retain(|name| root.shows_git_path(name) && filter.accepts(name));
-                let more = files.len() > search::FILES_LIMIT;
-                files.truncate(search::FILES_LIMIT);
-                (files, more)
+                Box::new(files.into_iter())
             }
-            None => search::plain_files(&root.dir, &filter),
+            None => Box::new(search::PlainFiles::new(&root.dir, filter, stop)),
         };
-        if root.projects_root {
-            paths.retain(|shown| !root.private_path(Path::new(shown)));
-        }
-        Ok(vvorkflow_protocol::FileList { paths, truncated })
+        Ok(if root.projects_root {
+            Box::new(paths.filter(|shown| !root.private_path(Path::new(shown))))
+        } else {
+            paths
+        })
     }
 
     /// Finds a text in the files of an opened worktree (`docs/architecture.md`,
     /// "Tools", "Search"): for a worktree of git, the files that git does not
     /// ignore; for a plain folder, each file but the `.git` entry. It reads
-    /// each file through the handle of the root, follows no symbolic link,
-    /// and leaves out a binary file and a file of more than 1 MiB.
+    /// the files on a few threads, each file through the handle of the root,
+    /// follows no symbolic link, and leaves out a binary file and a file of
+    /// more than 1 MiB.
     ///
-    /// Returns at most 2,000 matches of at most 20,000 files, and whether it
-    /// stopped there. Refuses a query that is empty, longer than 1,000
-    /// characters, or not a valid expression (`invalidArgument`), and a
+    /// Gives the matches of each file to `found`, in the order of the files,
+    /// and returns whether it stopped before the end: after 2,000 matches,
+    /// or when `stop` is set. Refuses a query that is empty, longer than
+    /// 1,000 characters, or not a valid expression (`invalidArgument`), and a
     /// worktree that is not open (`permissionDenied`).
-    pub fn search_text(&self, request: SearchText) -> Result<SearchResult, EngineError> {
+    pub fn search_text(
+        &self,
+        request: &SearchText,
+        stop: &AtomicBool,
+        mut found: impl FnMut(Vec<SearchMatch>),
+    ) -> Result<bool, EngineError> {
         let root = self.root(&request.worktree)?;
-        let matcher = search::matcher(&request)?;
-        let vvorkflow_protocol::FileList {
+        let matcher = search::matcher(request)?;
+        let paths = self.candidates(&root, request, stop)?;
+        let dir = &root.dir;
+        let (mut room, mut full) = (search::MATCH_LIMIT, false);
+        search::in_order(
             paths,
-            mut truncated,
-        } = self.candidate_files(&root, &request)?;
-        let mut matches = Vec::new();
-        // Each folder is checked once for the whole search.
-        let mut checks = files::GitChecks::new(&root.dir);
-        for shown in &paths {
-            let Ok(path) = files::file_path(shown) else {
-                continue;
-            };
-            let file = {
-                let _changes = self.changes();
-                if !checks.searchable(path, shown) {
-                    continue;
+            stop,
+            || {
+                // Each reader checks each folder once for the whole search.
+                let mut checks = files::GitChecks::new(dir);
+                move |shown: &str| {
+                    let path = files::file_path(shown).ok()?;
+                    let file = {
+                        let _reads = self.reads();
+                        if !checks.searchable(path, shown) {
+                            return None;
+                        }
+                        files::open_file(dir, path, shown, false)
+                    };
+                    file.ok().and_then(search::text_of)
                 }
-                files::open_file(&root.dir, path, shown, false)
-            };
-            let Some(text) = file.ok().and_then(search::text_of) else {
-                continue;
-            };
-            if search::find(&matcher, shown, &text, &mut matches) {
-                truncated = true;
-                break;
-            }
-        }
-        Ok(SearchResult { matches, truncated })
+            },
+            |shown, text| {
+                let mut matches = Vec::new();
+                full = search::find(&matcher, &shown, &text, &mut matches, room);
+                room -= matches.len();
+                if !matches.is_empty() {
+                    found(matches);
+                }
+                !full
+            },
+        );
+        Ok(full || stop.load(std::sync::atomic::Ordering::Relaxed))
     }
 
     pub fn replace_matches(
@@ -1412,9 +1437,17 @@ impl Engine {
         self.watches.take(client)
     }
 
-    fn changes(&self) -> std::sync::MutexGuard<'_, ()> {
+    fn changes(&self) -> std::sync::RwLockWriteGuard<'_, ()> {
         self.changes
-            .lock()
+            .write()
+            .expect("the changes lock is never poisoned")
+    }
+
+    /// The lock of [`Engine::changes`] for the check and the open of a file
+    /// that a search reads, which the readers of a search share.
+    fn reads(&self) -> std::sync::RwLockReadGuard<'_, ()> {
+        self.changes
+            .read()
             .expect("the changes lock is never poisoned")
     }
 

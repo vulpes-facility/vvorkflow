@@ -1,0 +1,216 @@
+//! The text searches of a connection (`docs/architecture/tools.md`,
+//! "Search"). A search runs on a worker, and keeps the matches that it finds
+//! until the client asks for the next page, so the client sees the first
+//! matches before the search ends. A connection has one search: a new one,
+//! `search.cancel` and the end of the connection stop it.
+
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::Duration;
+
+use tokio::sync::Notify;
+use tokio::time::Instant;
+use vvorkflow_protocol::{EngineError, SearchMatch, SearchResult};
+
+/// A page with matches waits this long after the page before it, so that
+/// the matches of many small files come in a few pages.
+pub(crate) const PAGE: Duration = Duration::from_millis(100);
+
+/// One search of a connection.
+pub(crate) struct TextSearch {
+    id: u32,
+    /// Set to stop the search.
+    pub(crate) stop: AtomicBool,
+    state: Mutex<State>,
+    changed: Notify,
+}
+
+struct State {
+    /// The matches that no page took yet. The limit of the matches of a
+    /// search bounds them.
+    matches: Vec<SearchMatch>,
+    /// Whether the search stopped before the end, or its error, when it
+    /// ended.
+    end: Option<Result<bool, EngineError>>,
+    /// The answer of the page before, or the start of the search.
+    last: Instant,
+}
+
+impl TextSearch {
+    fn new(id: u32) -> Self {
+        Self {
+            id,
+            stop: AtomicBool::new(false),
+            state: Mutex::new(State {
+                matches: Vec::new(),
+                end: None,
+                last: Instant::now(),
+            }),
+            changed: Notify::new(),
+        }
+    }
+
+    fn state(&self) -> MutexGuard<'_, State> {
+        self.state
+            .lock()
+            .expect("the state of a search is never poisoned")
+    }
+
+    /// Keeps the matches of a file for the next page.
+    pub(crate) fn found(&self, matches: Vec<SearchMatch>) {
+        self.state().matches.extend(matches);
+        self.changed.notify_waiters();
+    }
+
+    /// Keeps the end of the search for the next page.
+    pub(crate) fn end(&self, end: Result<bool, EngineError>) {
+        self.state().end = Some(end);
+        self.changed.notify_waiters();
+    }
+
+    /// The next page: the matches since the page before, when the search
+    /// ended, or when it has matches and [`PAGE`] passed since that page.
+    pub(crate) async fn page(&self) -> Result<SearchResult, EngineError> {
+        loop {
+            let changed = self.changed.notified();
+            tokio::pin!(changed);
+            changed.as_mut().enable();
+            let wait = {
+                let mut state = self.state();
+                let since = state.last.elapsed();
+                let ready = match &state.end {
+                    Some(end) => Some((true, end.clone()?)),
+                    None if !state.matches.is_empty() && since >= PAGE => Some((false, false)),
+                    None => None,
+                };
+                if let Some((done, truncated)) = ready {
+                    state.last = Instant::now();
+                    return Ok(SearchResult {
+                        search: self.id,
+                        matches: std::mem::take(&mut state.matches),
+                        done,
+                        truncated,
+                    });
+                }
+                (!state.matches.is_empty()).then(|| PAGE - since)
+            };
+            match wait {
+                Some(wait) => {
+                    let _ = tokio::time::timeout(wait, changed).await;
+                }
+                None => changed.await,
+            }
+        }
+    }
+}
+
+/// The search of a connection.
+#[derive(Default)]
+pub(crate) struct Searches {
+    count: u32,
+    current: Option<Arc<TextSearch>>,
+}
+
+impl Searches {
+    /// A new search, which stops the search before it.
+    pub(crate) fn start(&mut self) -> Arc<TextSearch> {
+        self.stop_current();
+        self.count = self.count.wrapping_add(1);
+        let search = Arc::new(TextSearch::new(self.count));
+        self.current = Some(Arc::clone(&search));
+        search
+    }
+
+    /// The search with this id, if it is the search of the connection.
+    pub(crate) fn get(&self, id: u32) -> Option<Arc<TextSearch>> {
+        self.current
+            .as_ref()
+            .filter(|search| search.id == id)
+            .map(Arc::clone)
+    }
+
+    /// Stops the search with this id, if it is the search of the connection.
+    pub(crate) fn stop(&mut self, id: u32) {
+        if self.get(id).is_some() {
+            self.stop_current();
+        }
+    }
+
+    fn stop_current(&mut self) {
+        if let Some(search) = self.current.take() {
+            search.stop.store(true, Ordering::Relaxed);
+        }
+    }
+}
+
+impl Drop for Searches {
+    fn drop(&mut self) {
+        self.stop_current();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn found(path: &str) -> SearchMatch {
+        SearchMatch {
+            version: String::new(),
+            path: path.into(),
+            line: 1,
+            column: 0,
+            preview: String::new(),
+            start: 0,
+            length: 1,
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_page_waits_a_moment_for_more_matches_and_takes_each_one_once() {
+        let search = TextSearch::new(7);
+        search.found(vec![found("a")]);
+        let start = Instant::now();
+        let page = search.page().await.unwrap();
+        assert!(start.elapsed() >= PAGE);
+        assert_eq!((page.search, page.matches.len(), page.done), (7, 1, false));
+        // The end comes at once, with the matches before it.
+        search.found(vec![found("b")]);
+        search.end(Ok(false));
+        let start = Instant::now();
+        let page = search.page().await.unwrap();
+        assert_eq!(start.elapsed(), Duration::ZERO);
+        assert_eq!(page.matches, [found("b")]);
+        assert_eq!((page.done, page.truncated), (true, false));
+    }
+
+    #[tokio::test]
+    async fn a_page_with_no_match_waits_for_the_end_with_its_error() {
+        let search = Arc::new(TextSearch::new(1));
+        let waiting = tokio::spawn({
+            let search = Arc::clone(&search);
+            async move { search.page().await }
+        });
+        tokio::task::yield_now().await;
+        search.end(Err(EngineError {
+            code: vvorkflow_protocol::ErrorCode::InvalidArgument,
+            message: "The query is not valid.".into(),
+        }));
+        let refused = waiting.await.unwrap().unwrap_err();
+        assert_eq!(refused.message, "The query is not valid.");
+    }
+
+    #[test]
+    fn a_new_search_and_the_end_of_the_connection_stop_the_search_before() {
+        let mut searches = Searches::default();
+        let first = searches.start();
+        let second = searches.start();
+        assert!(first.stop.load(Ordering::Relaxed));
+        assert!(searches.get(first.id).is_none());
+        // A late `search.cancel` of the first search leaves the second one.
+        searches.stop(first.id);
+        assert!(!second.stop.load(Ordering::Relaxed));
+        assert!(searches.get(second.id).is_some());
+        drop(searches);
+        assert!(second.stop.load(Ordering::Relaxed));
+    }
+}

@@ -3,9 +3,10 @@
 
 use std::path::Path;
 use std::process::Command;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use vvorkflow_engine::Engine;
-use vvorkflow_protocol::{OpenFolder, SearchResult, SearchText};
+use vvorkflow_protocol::{OpenFolder, SearchMatch, SearchText};
 
 fn git(directory: &Path, arguments: &[&str]) {
     let status = Command::new("git")
@@ -49,20 +50,35 @@ fn folder(base: &Path, repository: bool) -> String {
     root.canonicalize().unwrap().to_string_lossy().into_owned()
 }
 
-fn search(engine: &Engine, worktree: &str, query: &str) -> SearchResult {
-    engine
-        .search_text(SearchText {
-            worktree: worktree.to_owned(),
-            query: query.to_owned(),
-            match_case: false,
-            whole_word: false,
-            regex: false,
-            ..SearchText::default()
-        })
-        .unwrap()
+/// Each match of a search, and whether it stopped before the end.
+struct Found {
+    matches: Vec<SearchMatch>,
+    truncated: bool,
 }
 
-fn paths(result: &SearchResult) -> Vec<(String, u32)> {
+/// The matches of a search, which come one file at a time.
+fn collect(engine: &Engine, request: &SearchText) -> Found {
+    let mut matches: Vec<SearchMatch> = Vec::new();
+    let truncated = engine
+        .search_text(request, &AtomicBool::new(false), |found| {
+            assert!(found.iter().all(|one| one.path == found[0].path));
+            assert!(matches.iter().all(|one| one.path != found[0].path));
+            matches.extend(found);
+        })
+        .unwrap();
+    Found { matches, truncated }
+}
+
+fn search(engine: &Engine, worktree: &str, query: &str) -> Found {
+    let request = SearchText {
+        worktree: worktree.to_owned(),
+        query: query.to_owned(),
+        ..SearchText::default()
+    };
+    collect(engine, &request)
+}
+
+fn paths(result: &Found) -> Vec<(String, u32)> {
     result
         .matches
         .iter()
@@ -165,15 +181,15 @@ fn filters_and_confirmed_multiline_replacement_keep_other_bytes_and_refuse_stale
         include_ignored: true,
         ..Default::default()
     };
-    let result = engine.search_text(search.clone()).unwrap();
+    let result = collect(&engine, &search);
     assert_eq!(result.matches.len(), 3);
     search.folder = "src".into();
-    assert_eq!(engine.search_text(search.clone()).unwrap().matches.len(), 2);
+    assert_eq!(collect(&engine, &search).matches.len(), 2);
     search.query = r"(job)\nnext".into();
     search.regex = true;
     let file = Path::new(&worktree).join("src/queue.ts");
     std::fs::write(&file, "😀 job\r\nnext\nrest\r\njob\nnext\n").unwrap();
-    let result = engine.search_text(search.clone()).unwrap();
+    let result = collect(&engine, &search);
     assert_eq!(result.matches.len(), 2);
     assert_eq!(
         (
@@ -199,4 +215,37 @@ fn filters_and_confirmed_multiline_replacement_keep_other_bytes_and_refuse_stale
         engine.replace_matches(edit).unwrap_err().code,
         vvorkflow_protocol::ErrorCode::Conflict
     );
+}
+
+#[test]
+fn a_search_gives_the_matches_of_each_file_as_it_reads_it_and_stops_when_asked() {
+    let base = tempfile::tempdir().unwrap();
+    let root = base.path().join("files");
+    std::fs::create_dir(&root).unwrap();
+    for n in 0..50 {
+        std::fs::write(root.join(format!("f{n:02}.txt")), "job\n").unwrap();
+    }
+    let worktree = root.canonicalize().unwrap().to_string_lossy().into_owned();
+    let engine = Engine::new(&std::env::temp_dir().canonicalize().unwrap()).unwrap();
+    engine
+        .open_folder(OpenFolder {
+            path: worktree.clone(),
+            ..Default::default()
+        })
+        .unwrap();
+    let request = SearchText {
+        worktree,
+        query: "job".into(),
+        ..SearchText::default()
+    };
+    let stop = AtomicBool::new(false);
+    let mut files = Vec::new();
+    let truncated = engine
+        .search_text(&request, &stop, |found| {
+            files.push(found[0].path.clone());
+            stop.store(files.len() == 3, Ordering::SeqCst);
+        })
+        .unwrap();
+    assert!(truncated);
+    assert_eq!(files, ["f00.txt", "f01.txt", "f02.txt"]);
 }

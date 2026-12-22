@@ -34,7 +34,7 @@ import {
 import {
   replaceResults,
   type ReplaceMatches,
-  filesOf,
+  withPage,
   type SearchFile,
   type SearchMatch,
   type SearchOptions,
@@ -50,11 +50,12 @@ interface SearchViewProps {
   initial?: SearchOptions & { query: string; root?: string }
   /** The open worktrees, in the order of the Explorer. */
   worktrees: { path: string; name: string }[]
+  /** Gives each page of the matches of a worktree as it comes. */
   search: (
     worktree: string,
     query: string,
     options: SearchOptions,
-  ) => Promise<SearchResult>
+  ) => AsyncIterable<SearchResult>
   /** Opens the file of a match, with the match selected. */
   onOpenMatch: (worktree: string, match: SearchMatch) => void
 }
@@ -152,10 +153,14 @@ export function SearchView({
     for (const worktree of worktrees) {
       if (root && root !== worktree.path) continue
       try {
-        const result = await search(worktree.path, text, next)
+        // Each page shows as it comes; a newer search leaves the pages of
+        // this one, which stops it.
+        for await (const page of search(worktree.path, text, next)) {
+          if (run.current !== current) return
+          setFiles((shown) => withPage(shown, worktree.path, page.matches))
+          if (page.truncated) setTruncated(true)
+        }
         if (run.current !== current) return
-        setFiles((shown) => [...shown, ...filesOf(worktree.path, result)])
-        if (result.truncated) setTruncated(true)
       } catch (thrown) {
         if (run.current !== current) return
         setError(errorText(thrown))
