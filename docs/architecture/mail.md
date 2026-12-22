@@ -147,10 +147,13 @@ See the [README](../../README.md#install-the-pager-plugin) for installation and 
    The monitor can start before registration, and the engine keeps its request until a run matches.\
    It follows the run of its conversation: the native session ID at its start, and then the conversation of the last run that it followed.\
    The engine sends that conversation to the monitor, which asks for it when it connects again.\
-   When the run that it followed ends, as at a `/clear` or a `/resume`, the engine keeps the request for the next run of the session.\
-   That run is the run of its conversation, or else the only Claude Code run with the validated key of its terminal that registered after the run that it followed.\
-   So the monitor never takes the run of another conversation that registered before, and never chooses between two runs: it waits.\
-   A monitor without a native session ID follows the only Claude Code run with the key of its terminal.\
+   The registration carries the source of the `SessionStart` hook.\
+   A registration from a `/clear` or a resume, with the validated key of the terminal of the monitor, after the registration of the run that the monitor follows, continues its session.\
+   Such a continuation takes over the monitor at once, also while the earlier run is still registered, as after a late or missing `SessionEnd`.\
+   A new start, such as a nested `claude -p`, never continues the session, and a compaction keeps the conversation and changes nothing.\
+   The earlier run keeps its mail, rooms and history under the rules of unregistering and resuming, so a later resume back to it takes over the monitor again.\
+   Without a continuation, the monitor takes the run of its conversation and never the run of another conversation: it waits.\
+   A monitor without a native session ID that followed no run takes the only Claude Code run with the key of its terminal, and never chooses between two runs.\
    A batch gets its notice only once.\
    When the engine is not available or the connection ends, the monitor connects again without output, after a pause that grows from 250 ms to at most five seconds.\
    Outside a workspace terminal, or without a usable `vv`, the command of the plugin monitor waits silently with `sleep` instead of ending.\

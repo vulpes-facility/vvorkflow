@@ -17,6 +17,10 @@ pub(super) struct Scope {
     /// The harness started this conversation with `/clear`.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub cleared: bool,
+    /// The harness resumed this conversation in a running session or a new
+    /// one.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub resumed: bool,
 }
 
 fn path(endpoint: &Endpoint, agent: Agent, native: Uuid) -> std::io::Result<PathBuf> {
@@ -219,6 +223,7 @@ pub(super) struct Workspace {
     exact: bool,
     captured: bool,
     cleared: bool,
+    resumed: bool,
 }
 
 impl Workspace {
@@ -245,6 +250,12 @@ impl Workspace {
 
     pub(super) fn cleared(&self) -> bool {
         self.cleared
+    }
+
+    /// The registration continues a Claude Code session in another
+    /// conversation: the SessionStart of a `/clear` or a resume.
+    pub(super) fn continues(&self) -> bool {
+        self.cleared || self.resumed
     }
 
     // A detached hook can register before an invocation from the real terminal.
@@ -355,6 +366,7 @@ fn resolve(sessions: &Sessions, scope: Scope, client: u64) -> Result<Workspace, 
         exact: target.is_some(),
         captured: caller.is_some(),
         cleared: scope.cleared,
+        resumed: scope.resumed,
     };
     for id in ids {
         let Ok(session) = sessions.get(&id) else {
@@ -446,10 +458,9 @@ pub(super) async fn join<S: AsyncRead + AsyncWrite + Unpin>(
                 }
             }
         };
-        let mut delivered = None;
         tokio::select! {
             ()=closed => {},
-            _=events(ws,rx,true,&mut delivered)=>{},
+            ()=events(ws,rx,true)=>{},
         }
     }
     shared.mail.unregister(&mut shared.mail.members(), id);
@@ -473,6 +484,7 @@ mod tests {
             exact: true,
             captured: false,
             cleared: false,
+            resumed: false,
         };
         let address = identity::address(ep, Agent::Claude, native).unwrap();
         let key = Uuid::new_v4();
