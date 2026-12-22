@@ -86,6 +86,38 @@ Keep pending reads and subsequent input in order while focus stays in the termin
 Cancel the queue on a read error, a move of focus outside both, a window blur, disposal or more than 1 MiB of waiting data.\
 The keyboard shortcuts and the middle button follow the [rules of each system](../conventions/design.md).
 
+### Links
+
+The terminal finds web links and file links in the output of a program with one rule set for all programs.\
+It has no rule for one program, such as Claude Code or Codex.
+
+1. A link opens on Command+click on macOS, as in iTerm2 and Terminal.app, and on Ctrl+click on Windows and Linux, as in Windows Terminal and GNOME Terminal.\
+   A click without the modifier selects text or goes to the program, as before.\
+   A link shows the pointer cursor and an underline while the pointer is on it.
+2. A hyperlink of the program (OSC 8) to `http:` or `https:` opens outside the app, such as in the browser.\
+   A hyperlink to `file:` is a file link (rule 3).\
+   A hyperlink with another scheme opens nothing.\
+   The terminal does not find a web address in plain text.
+3. A file link names a file or a folder on the computer of the engine, also for a remote engine.\
+   It is a `file:` hyperlink, such as `file:///C:/repo/src/main.rs` on Windows or `file://host/home/me/repo/src/main.rs` on Linux and macOS, or a path in plain text:
+   - an absolute path: `C:\repo\src\main.rs`, `C:/repo/src/main.rs`, `\\server\share\notes.md` or `/home/me/repo/src/main.rs`;
+   - a path relative to the current folder of the terminal: `src/main.rs`, `./build.rs`, `../shared/button.tsx` or `src\main.rs`;
+   - a file name with an extension, such as `README.md`, only with a line.
+4. A line and a column can follow the path: `:12`, `:12:5`, `(12)` or `(12,5)`, and `#L12` or `#L12C5` after a `file:` URL.\
+   They count from 1.
+5. The host of a `file:` URL does not change the path, because the program that writes it runs on the computer of the engine.
+6. The current folder starts as the folder of the session.\
+   The shell can report a new folder with OSC 7 (`file://host/path`), as for Terminal.app and GNOME Terminal, or with OSC 9;9 (`path`), as for Windows Terminal.\
+   Known limit: a shell that does not report its folder keeps the folder of the session, so a relative path after a `cd` can name no file.\
+   A terminal that opens again, such as after a reload, starts again from the folder of the session.
+7. On Windows, the paths of the engine compare without case, and the path takes the name of the entry on the disk.
+8. A path in plain text is a link only when it names a file or a folder of an open worktree.\
+   The terminal asks the engine through the same folder reads as the Explorer, while the pointer is on the line.\
+   A path outside the open worktrees is not a link, because the engine does not read outside them ([File access](files.md)).
+9. A click on a file link of an open worktree opens the file in an editor tab, at its line and column, and a click on a folder shows it in the Explorer, selected and with the focus.\
+   A click on a `file:` hyperlink that the workbench cannot open tells the reason in the status bar: a file outside the open worktrees, a file that is not there, or a relative path without a known folder.
+10. Links do not change the mouse reports that a program asks for, or the terminal menu.
+
 ### Keyboard focus and the IME
 
 1. A primary pointer press on a terminal tab gives the keyboard focus to the terminal input of that tab in the same event, as a click on a tab does in Windows Terminal.\

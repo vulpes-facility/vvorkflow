@@ -113,10 +113,12 @@ import { isTextFile } from '../model/documents'
 import { localKey, hasModal } from '../model/command-input'
 import { LiveDocuments, isMarkdown, TabActions } from '../model/tab-actions'
 import {
+  directoryQuery,
   entryOfNodeId,
   worktreeOfNode,
   type ExplorerRepository,
 } from '../model/explorer'
+import type { TerminalFileHost } from '../model/terminal-files'
 import { endTerminals, worktreeOf } from '../model/terminal-owner'
 import { ChangesContext, useReadAfterChanges } from '../model/changes'
 import { useWorkbenchCommands } from '../model/use-workbench-commands'
@@ -844,6 +846,48 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
   function openAgentFile(tree: string | undefined, path: string) {
     openTab((api) => openFile(api, tree, path))
   }
+  // The files that the programs of the terminals name, on the engine of the
+  // workspace (docs/architecture/terminals.md, "Links").
+  const [revealed, setRevealed] = useState<{
+    worktree: string
+    path: string
+    at: number
+  }>()
+  const terminalFiles: TerminalFileHost | undefined =
+    explorer && props.files
+      ? {
+          worktrees,
+          // The Explorer's reads of the folders, which a change reads again.
+          listDirectory: (worktree, path) =>
+            queryCache.fetchQuery({
+              ...directoryQuery(explorer, props.changes, worktree, path),
+              staleTime: Infinity,
+            }),
+          openFile: (worktree, path, line, column) =>
+            openTab((api) =>
+              openFile(
+                api,
+                worktree,
+                path,
+                'file',
+                line === undefined
+                  ? undefined
+                  : {
+                      line,
+                      column: Math.max((column ?? 1) - 1, 0),
+                      length: 0,
+                      at: Date.now(),
+                    },
+              ),
+            ),
+          showFolder: (worktree, path) => {
+            setChosen({ worktree })
+            showView('explorer')
+            setRevealed({ worktree, path, at: Date.now() })
+          },
+          refuse: setActionError,
+        }
+      : undefined
   // The Agents view needs the settings and, with engines, the current engine.
   const agentsReady =
     !!props.settings && !!settings.data && (!engines || !!engineList.data)
@@ -899,6 +943,8 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
                   ((repository) => void remove(repository))
                 }
                 onOpenInTerminal={openExternalTerminal}
+                reveal={revealed}
+                onRevealed={() => setRevealed(undefined)}
                 onSelect={(id) =>
                   setChosen({
                     worktree: worktreeOfNode(id, repositories ?? []),
@@ -1184,6 +1230,7 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
         associations,
         hotkeys,
         terminalScreenReader: settings.data?.terminalScreenReader ?? false,
+        terminalFiles,
       }}
     >
       <JournalContext.Provider value={workspace ? journal : undefined}>

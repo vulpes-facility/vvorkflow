@@ -10,6 +10,7 @@ import type {
   OpenExternalEntry,
 } from '../model/explorer'
 import type { HarnessSource, TerminalStart } from '../model/harnesses'
+import type { TerminalFileHost } from '../model/terminal-files'
 import type { FileSource } from '../model/files'
 import type { MenuBarSource } from '../model/menus'
 import type {
@@ -227,7 +228,12 @@ type PanelProps = Pick<
  * when one of them changes, not at each render of the page.
  */
 export const PageProps = createContext<
-  (PanelProps & { terminalScreenReader: boolean }) | null
+  | (PanelProps & {
+      terminalScreenReader: boolean
+      /** What the file links of the terminals do in the workspace. */
+      terminalFiles?: TerminalFileHost
+    })
+  | null
 >(null)
 
 /**

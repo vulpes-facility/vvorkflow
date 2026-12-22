@@ -1,6 +1,8 @@
+import type { ILink, Terminal } from '@xterm/xterm'
+
 /**
  * The file references in the output of a terminal program
- * (docs/architecture/terminals.md, "File links"): absolute Windows and Unix
+ * (docs/architecture/terminals.md, "Links"): absolute Windows and Unix
  * paths, paths relative to the current folder of the terminal, and file
  * URLs, each with an optional line and column. One rule set serves every
  * program; the engine decides later if a reference names a file.
@@ -109,5 +111,123 @@ export function fileUrlTarget(uri: string): FileTarget | undefined {
     path,
     ...(place && { line: Number(place[1]) }),
     ...(place?.[2] && { column: Number(place[2]) }),
+  }
+}
+
+/** What a terminal does with the files that its program names. */
+export interface FileLinkActions {
+  /** Tells whether a path in the output names a file or a folder to open. */
+  check: (target: FileTarget, folder: string) => Promise<boolean>
+  /** Opens a file or a folder, or tells why it cannot. */
+  open: (target: FileTarget, folder: string) => void
+}
+
+interface Cell {
+  x: number
+  y: number
+  width: number
+}
+
+/**
+ * The text of the line of the buffer row `y` (from 1), with the rows that
+ * wrap into it, and the cell of each UTF-16 unit, so that a wide character
+ * takes its two cells.
+ */
+function lineAt(terminal: Terminal, y: number) {
+  const buffer = terminal.buffer.active
+  let first = y - 1
+  while (first > 0 && buffer.getLine(first)?.isWrapped) first--
+  let last = y - 1
+  while (buffer.getLine(last + 1)?.isWrapped) last++
+  let text = ''
+  const cells: Cell[] = []
+  const cell = buffer.getNullCell()
+  for (let row = first; row <= last; row++) {
+    const line = buffer.getLine(row)
+    if (!line) break
+    for (let x = 0; x < line.length; x++) {
+      line.getCell(x, cell)
+      const width = cell.getWidth()
+      if (width === 0) continue
+      const chars = cell.getChars() || ' '
+      for (let unit = 0; unit < chars.length; unit++)
+        cells.push({ x: x + 1, y: row + 1, width })
+      text += chars
+    }
+  }
+  return { text, cells }
+}
+
+/**
+ * The current folder that the shell reports: OSC 7 (`file://host/path`), as
+ * in Terminal.app and GNOME Terminal, or OSC 9;9 (`path`), as in Windows
+ * Terminal.
+ */
+function reportedFolder(code: 7 | 9, data: string): string | undefined {
+  if (code === 7) return fileUrlTarget(data)?.path
+  const path = /^9;(.+)$/.exec(data)?.[1]
+  return path?.replace(/^"(.*)"$/, '$1')
+}
+
+/**
+ * Makes the files that the program names links of the terminal
+ * (docs/architecture/terminals.md, "Links"): each reference in the
+ * output that `actions` accepts, relative to the current folder, which
+ * starts at `folder`. A click with the modifier of `activates` opens it.
+ * Answers the current folder, for the hyperlinks of the program.
+ */
+export function linkFiles(
+  terminal: Terminal,
+  folder: string,
+  actions: () => FileLinkActions | undefined,
+  activates: (event: MouseEvent) => boolean,
+) {
+  let current = folder
+  const reports = ([7, 9] as const).map((code) =>
+    terminal.parser.registerOscHandler(code, (data) => {
+      const reported = reportedFolder(code, data)
+      if (reported) current = reported
+      return reported !== undefined
+    }),
+  )
+  const provider = terminal.registerLinkProvider({
+    provideLinks(y, callback) {
+      const act = actions()
+      if (!act) return callback(undefined)
+      const { text, cells } = lineAt(terminal, y)
+      const found = findFileLinks(text).filter(
+        ({ start, end }) => cells[start].y <= y && cells[end - 1].y >= y,
+      )
+      if (found.length === 0) return callback(undefined)
+      const place = current
+      void Promise.all(
+        found.map(({ target }) => act.check(target, place).catch(() => false)),
+      ).then((accepted) => {
+        const links: ILink[] = found
+          .filter((_, index) => accepted[index])
+          .map(({ text: link, start, end, target }) => {
+            const last = cells[end - 1]
+            return {
+              range: {
+                start: { x: cells[start].x, y: cells[start].y },
+                end: { x: last.x + last.width - 1, y: last.y },
+              },
+              text: link,
+              decorations: { pointerCursor: true, underline: true },
+              activate(event) {
+                if (activates(event)) act.open(target, place)
+              },
+            }
+          })
+        callback(links.length > 0 ? links : undefined)
+      })
+    },
+  })
+  return {
+    folder: () => current,
+    dispose() {
+      for (const report of reports) report.dispose()
+      provider.dispose()
+    },
   }
 }
