@@ -127,7 +127,7 @@ async fn terminals(shared: &Shared, caller: &IdeCaller) -> Result<Value, String>
                 "model": launched.and_then(|l| l.model.clone()),
                 "effort": launched.and_then(|l| l.effort.clone()),
                 "depth": launched.map_or(0, |l| l.depth),
-                "self": info.id == caller.session.id(),
+                "self": info.id == caller.session.id.as_str(),
             })
         })
         .collect();
@@ -168,7 +168,7 @@ fn agents(shared: &Shared, caller: &IdeCaller) -> Value {
             "maxConcurrent": policy.max_concurrent,
             "profiles": allowed,
         },
-        "caller": launch_fields(Some(caller.session.as_ref())),
+        "caller": launch_fields(Some(&caller.session)),
     })
 }
 
@@ -427,7 +427,7 @@ async fn launch(
         &policy,
         &request,
         Some(Caller {
-            session: caller.session.id(),
+            session: caller.session.id.as_str(),
             depth: caller.depth(),
         }),
     )
@@ -448,7 +448,7 @@ async fn launch(
             })
             .ok_or_else(|| format!("{worktree} is not an open worktree of this workspace."))?,
         None => {
-            let own = PathBuf::from(caller.session.info().folder);
+            let own = PathBuf::from(&caller.session.folder);
             place(&worktrees, &own)
                 .map(|(worktree, _)| worktree)
                 .or_else(|| worktrees.into_iter().next())
@@ -490,7 +490,7 @@ async fn launch(
         .count();
     let origin = LaunchOrigin {
         id: uuid::Uuid::new_v4().to_string(),
-        parent: caller.session.id().to_owned(),
+        parent: caller.session.id.as_str().to_owned(),
         parent_agent: Some(caller.address.to_string()),
         parent_program: Some(caller.agent),
         profile: request.profile.clone(),

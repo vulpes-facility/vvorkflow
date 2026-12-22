@@ -48,9 +48,9 @@ pub(super) fn local(member: &Member) -> MailRun {
         workspace: Some(label(&member.workspace)),
         remote: None,
         launched_by: session
-            .and_then(|session| session.launched())
+            .and_then(|session| session.launched.as_ref())
             .and_then(|launch| launch.parent_agent.clone()),
-        terminal: session.map(|session| session.id().to_owned()),
+        terminal: session.map(|session| session.id.clone()),
     }
 }
 

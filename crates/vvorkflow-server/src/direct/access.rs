@@ -92,6 +92,8 @@ impl Review {
 }
 #[derive(Serialize, Deserialize)]
 struct Handover {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    host_proof: Option<Vec<u8>>,
     profile: String,
     release: String,
     first: u32,
@@ -143,6 +145,7 @@ struct Waiting {
 enum Reply {
     View(State),
     Released(bool),
+    Hosts(primary::Grants),
     Ready(Waiting),
     Done,
 }
@@ -822,9 +825,13 @@ pub(crate) async fn serve<S: AsyncRead + AsyncWrite + Unpin>(
 ) {
     match timeout(Duration::from_secs(5), read(&mut ws)).await {
         Ok(Ok(Local::Handover(claim))) => {
-            if let Ok(Reply::Released(listening)) = dispatch(tx, Change::Handover(claim)).await {
+            if let Ok(reply) = dispatch(tx, Change::Handover(claim)).await {
                 let success = timeout(primary::DEADLINE, async {
-                    send(&mut ws, &listening).await?;
+                    match reply {
+                        Reply::Released(listening) => send(&mut ws, &listening).await?,
+                        Reply::Hosts(grants) => send(&mut ws, &grants).await?,
+                        _ => return Err("Invalid handover.".into()),
+                    }
                     read::<_, bool>(&mut ws).await
                 })
                 .await;
