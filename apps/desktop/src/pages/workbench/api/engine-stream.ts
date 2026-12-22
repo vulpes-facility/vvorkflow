@@ -6,6 +6,9 @@ import {
   readMail,
   readMailHistory,
   readAgentUsage,
+  readAgentCatalog,
+  readLaunchPolicy,
+  saveLaunchPolicy,
   Recovery,
   routeStream,
   SessionHub,
@@ -19,6 +22,7 @@ import {
 } from '@/shared/api'
 import type { UsageAgent, UsageSource } from '../model/agent-usage'
 import type { MailSource } from '../model/mail'
+import type { LaunchSource } from '../model/agent-launches'
 
 const usageListeners = new Set<(agent: UsageAgent) => void>()
 function usageChanged(agent: UsageAgent) {
@@ -54,6 +58,28 @@ export const engineMail: MailSource = {
   subscribe(notify) {
     mailListeners.add(notify)
     return () => mailListeners.delete(notify)
+  },
+}
+
+const launchListeners = new Set<() => void>()
+function launchChanged() {
+  for (const notify of launchListeners) notify()
+}
+
+/** The launch policy and the catalog of the engine of the window. */
+export const engineLaunches: LaunchSource = {
+  async read() {
+    await openEngineStream()
+    return readLaunchPolicy()
+  },
+  save: saveLaunchPolicy,
+  async catalog(refresh) {
+    await openEngineStream()
+    return readAgentCatalog(refresh)
+  },
+  subscribe(notify) {
+    launchListeners.add(notify)
+    return () => launchListeners.delete(notify)
   },
 }
 
@@ -112,6 +138,7 @@ export const recovery = new Recovery(sessionList.refresh, [
     restored: () => sessionHub.restored(sessionList.get()),
   },
   { restored: mailChanged },
+  { restored: launchChanged },
   { restored: workspaceWatch.changed },
 ])
 
@@ -130,6 +157,7 @@ export function openEngineStream(): Promise<void> {
       recovery,
       ide: ideWatch,
       mailChanged,
+      launchChanged,
       usageChanged,
       workspaceChanged: workspaceWatch.changed,
     }),

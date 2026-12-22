@@ -1310,6 +1310,7 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
         onOpenLink: props.onOpenLink,
         recentWorkspaces: props.recentWorkspaces,
         agentUsage,
+        agentLaunches: props.agentLaunches,
         terminalProfiles: props.terminalProfiles,
         defaultTerminalProfile: props.defaultTerminalProfile,
         externalTerminals: props.externalTerminals,

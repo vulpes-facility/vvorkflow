@@ -96,7 +96,10 @@ A client MUST greet an engine of protocol 15 with protocol 15 (rule 3): a client
 A primary engine of protocol 15 still sends the session requests of its workbench to an earlier engine of protocol 4 to 14 on the same computer ([Engine versions](engine.md#engine-versions)).\
 Each new field is optional, so the primary reads the sessions of an earlier engine, which have no `launched`.
 
-1. `agent.launchPolicy` answers the launch policy of the engine ([Limits](limits.md#agent-launches)), and `agent.setLaunchPolicy` replaces it and answers the policy that the engine keeps.
+1. `agent.launchPolicy` answers the launch policy of the engine ([Limits](limits.md#agent-launches)), and `agent.setLaunchPolicy` replaces it and answers the policy that the engine keeps, with its `problems`.\
+   A policy that fails a check keeps the policy before, and each problem names its `profile`, if any, its `field` (`maxConcurrent`, `models`, `defaultModel`, `efforts` or `defaultEffort`) and a `message` for the owner.\
+   The checks are the limits of the policy, and, for an approved agent profile of a policy that is on, a model or an effort that the arguments of the owner set too ([IDE actions of agents](workbench.md#ide-actions-of-agents), rule 6).\
+   A failed write of the file is an error, not a problem.
 2. `agent.catalog` answers the models and the efforts of each agent program: the last good read, and the error of the last read, if it failed.\
    With `{"refresh": true}`, the engine reads the programs again before it answers.
 3. A read of the policy or of the catalog arms one `agent.launchPolicyChanged` or `agent.catalogChanged` event for that connection, as `mail.read` arms `mail.changed`.\

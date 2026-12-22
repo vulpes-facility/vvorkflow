@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test'
-import AxeBuilder from '@axe-core/playwright'
+import { audit } from './screen-checks.js'
 
 // The Pager view: the live rooms and agents with those of the history, and
 // the records of the selected room or agent. A row selects, and its details
@@ -56,6 +56,31 @@ test('Pager lists live and ended agents with their icons centered', async ({
   }
 })
 
+test('a launched agent names its launcher, and the ledger of the launcher keeps the launch', async ({
+  page,
+}) => {
+  const child = agent(page, /Launched by Claude Code b8a1 · claude, opus, high/)
+  await expect(child).toBeVisible()
+  await expect(agents(page).filter({ hasText: 'Launched by' })).toHaveCount(1)
+  await agent(page, /Ended/).click()
+  const launch = records(page).getByRole('button', {
+    name: /Claude Code b8a1 launched claude, opus, high/,
+  })
+  const before = await layout(page)
+  await launch.press('Enter')
+  const popover = page.getByRole('dialog', { name: 'Launch' })
+  await expect(popover).toContainText('/Users/dev/code/vvorkflow')
+  await expect(popover).toContainText('cf4bac21-f537-4fe1-a85d-82427ad771ab')
+  expect(await layout(page)).toEqual(before)
+  await expect(
+    (await audit(page).include('[data-region="side-bar"]').analyze())
+      .violations,
+  ).toEqual([])
+  await page.keyboard.press('Escape')
+  await expect(popover).toBeHidden()
+  await expect(launch).toBeFocused()
+})
+
 test('an agent shows its ledger, older pages on request, and each delivery in a modal', async ({
   page,
 }) => {
@@ -95,11 +120,8 @@ test('an agent shows its ledger, older pages on request, and each delivery in a 
     page.getByText('Select a room or an agent to see its messages'),
   ).toBeVisible()
   await expect(
-    (
-      await new AxeBuilder({ page })
-        .include('[data-region="side-bar"]')
-        .analyze()
-    ).violations,
+    (await audit(page).include('[data-region="side-bar"]').analyze())
+      .violations,
   ).toEqual([])
 })
 

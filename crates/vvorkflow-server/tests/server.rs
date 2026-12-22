@@ -1795,7 +1795,10 @@ async fn the_launch_policy_notices_its_change_and_a_watch_gets_each_new_terminal
         json!({"maxConcurrent": 9}),
     )
     .await;
-    assert_eq!(bad["error"]["code"], "invalidArgument");
+    // The engine keeps the policy before, and names the field of the
+    // problem.
+    assert_eq!(bad["result"]["policy"]["enabled"], false);
+    assert_eq!(bad["result"]["problems"][0]["field"], "maxConcurrent");
     let set = ask(
         &mut owner,
         3,
@@ -1803,7 +1806,8 @@ async fn the_launch_policy_notices_its_change_and_a_watch_gets_each_new_terminal
         json!({"enabled": true, "maxConcurrent": 3}),
     )
     .await;
-    assert_eq!(set["result"]["maxConcurrent"], 3);
+    assert_eq!(set["result"]["policy"]["maxConcurrent"], 3);
+    assert_eq!(set["result"]["problems"], json!([]));
     assert!(config.join("agent-launch.json").is_file());
     let notice = receive(&mut watcher).await.unwrap();
     assert_eq!(
@@ -1827,7 +1831,7 @@ async fn the_launch_policy_notices_its_change_and_a_watch_gets_each_new_terminal
     let later = ask(&mut owner, 7, "session.create", in_workspace("w")).await;
     // One notice for each read: the next change waits for a read.
     let again = ask(&mut owner, 4, "agent.setLaunchPolicy", json!({})).await;
-    assert_eq!(again["result"]["enabled"], false);
+    assert_eq!(again["result"]["policy"]["enabled"], false);
     let catalog = ask(&mut watcher, 4, "agent.catalog", json!({})).await;
     assert_eq!(catalog["id"], 4);
     assert_eq!(catalog["result"].as_array().unwrap().len(), 3);

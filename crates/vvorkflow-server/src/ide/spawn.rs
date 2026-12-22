@@ -80,7 +80,7 @@ impl Default for Args {
 /// their `--flag=value` forms, and the Codex settings `model` and
 /// `model_reasoning_effort` after `-c` or `--config`. A line of shell text
 /// splits at spaces, and each word loses its quotes.
-fn owner_choices(owner: &Args) -> (Option<String>, Option<String>) {
+pub(crate) fn owner_choices(owner: &Args) -> (Option<String>, Option<String>) {
     let words: Vec<&str> = match owner {
         Args::Line(line) => line.split_whitespace().collect(),
         Args::Words(words) => words.iter().map(String::as_str).collect(),
