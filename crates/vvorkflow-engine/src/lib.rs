@@ -343,6 +343,7 @@ impl Engine {
             }) => worktree,
             Request::OpenWorkspace(open) => return self.check_remote_workspace(&open.path),
             Request::SaveWorkspaceState(save) => return self.check_remote_workspace(&save.key),
+            Request::ForgetWorkspace(forget) => return self.check_remote_workspace(&forget.key),
             Request::WriteWorkspace(write) => {
                 let path = absolute(&write.path)?;
                 let folder = self.remote_real(path.parent().unwrap_or(&path), &write.path)?;
@@ -466,6 +467,10 @@ impl Engine {
                     entry.file.as_ref().is_none_or(|path| *path == entry.key)
                         && self.check_remote_workspace(&entry.key).is_ok()
                 });
+                // The drafts of a remote client stay on its own device.
+                for entry in &mut recent {
+                    entry.drafts = None;
+                }
                 Ok(Response::RecentWorkspaces(recent))
             }
             Request::OpenWorkspace(open) => self
@@ -550,7 +555,10 @@ impl Engine {
                 self.save_workspace_state(save)?;
                 Response::Done(Done {})
             }
+            // The engine process checks the terminals of the earlier engines
+            // and the workbenches first.
             Request::Shutdown(_)
+            | Request::ForgetWorkspace(_)
             | Request::WatchWorktree(_)
             | Request::UnwatchWorktree(_)
             | Request::ReadAgentUsage(_)

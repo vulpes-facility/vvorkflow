@@ -1244,6 +1244,19 @@
         "version"
       ]
     },
+    "forget_workspace": {
+      "description": "Takes a workspace out of the recent workspaces. The engine refuses it\n(`failedPrecondition`) while a terminal of the workspace runs, while its\nlast state has an unsaved draft, and while a workbench shows it.",
+      "type": "object",
+      "properties": {
+        "key": {
+          "description": "The key of the workspace.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "key"
+      ]
+    },
     "git_blame": {
       "type": "object",
       "properties": {
@@ -2506,6 +2519,15 @@
       "description": "A workspace that opened before.",
       "type": "object",
       "properties": {
+        "drafts": {
+          "description": "The number of unsaved drafts in the last state that a client on the\ncomputer of the engine kept, as that client counted them. None when\nno such state had a count, and for a remote client, whose drafts stay\non its own device. Since protocol 16.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint32",
+          "minimum": 0
+        },
         "file": {
           "description": "The absolute path of the workspace file, or none for a workspace of\none project, whose key is the path of its folder.",
           "type": [
@@ -4368,6 +4390,15 @@
               "description": "Keeps the state of the tabs of a workspace.",
               "type": "object",
               "properties": {
+                "drafts": {
+                  "description": "The number of unsaved drafts in the state, which the client counts,\nso that the engine never reads the state. The recent workspace keeps\nit. Since protocol 16.",
+                  "type": [
+                    "integer",
+                    "null"
+                  ],
+                  "format": "uint32",
+                  "minimum": 0
+                },
                 "key": {
                   "description": "The key of the workspace.",
                   "type": "string"
@@ -4379,6 +4410,33 @@
               "required": [
                 "key",
                 "state"
+              ]
+            }
+          },
+          "required": [
+            "method",
+            "params"
+          ]
+        },
+        {
+          "description": "Takes a workspace out of the recent workspaces, and keeps its state.\nAnswers [`Done`]. Since protocol 16.",
+          "type": "object",
+          "properties": {
+            "method": {
+              "type": "string",
+              "const": "workspace.forget"
+            },
+            "params": {
+              "description": "Takes a workspace out of the recent workspaces. The engine refuses it\n(`failedPrecondition`) while a terminal of the workspace runs, while its\nlast state has an unsaved draft, and while a workbench shows it.",
+              "type": "object",
+              "properties": {
+                "key": {
+                  "description": "The key of the workspace.",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "key"
               ]
             }
           },
@@ -4771,6 +4829,15 @@
       "description": "Keeps the state of the tabs of a workspace.",
       "type": "object",
       "properties": {
+        "drafts": {
+          "description": "The number of unsaved drafts in the state, which the client counts,\nso that the engine never reads the state. The recent workspace keeps\nit. Since protocol 16.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint32",
+          "minimum": 0
+        },
         "key": {
           "description": "The key of the workspace.",
           "type": "string"
@@ -5435,6 +5502,7 @@
     "list_recent_workspaces",
     "recent_workspace",
     "save_workspace_state",
+    "forget_workspace",
     "read_launch_policy",
     "agent_launch_policy",
     "launch_policy_saved",
@@ -5443,5 +5511,5 @@
     "watch_ide",
     "engine_error"
   ],
-  "x-protocol-version": 15
+  "x-protocol-version": 16
 }

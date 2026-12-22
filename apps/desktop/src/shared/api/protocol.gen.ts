@@ -811,6 +811,11 @@ export const protocol = z.object({
         ),
     })
     .describe('The version of a file after a write.'),
+  forget_workspace: z
+    .object({ key: z.string().describe('The key of the workspace.') })
+    .describe(
+      'Takes a workspace out of the recent workspaces. The engine refuses it\n(`failedPrecondition`) while a terminal of the workspace runs, while its\nlast state has an unsaved draft, and while a workbench shows it.',
+    ),
   git_blame: z.object({
     contents: z
       .union([
@@ -1576,6 +1581,25 @@ export const protocol = z.object({
     .describe('Reads the git status of a worktree.'),
   recent_workspace: z
     .object({
+      drafts: z
+        .union([
+          z
+            .number()
+            .int()
+            .gte(0)
+            .describe(
+              'The number of unsaved drafts in the last state that a client on the\ncomputer of the engine kept, as that client counted them. None when\nno such state had a count, and for a remote client, whose drafts stay\non its own device. Since protocol 16.',
+            ),
+          z
+            .null()
+            .describe(
+              'The number of unsaved drafts in the last state that a client on the\ncomputer of the engine kept, as that client counted them. None when\nno such state had a count, and for a remote client, whose drafts stay\non its own device. Since protocol 16.',
+            ),
+        ])
+        .describe(
+          'The number of unsaved drafts in the last state that a client on the\ncomputer of the engine kept, as that client counted them. None when\nno such state had a count, and for a remote client, whose drafts stay\non its own device. Since protocol 16.',
+        )
+        .optional(),
       file: z
         .union([
           z
@@ -2755,6 +2779,25 @@ export const protocol = z.object({
             method: z.literal('workspace.saveState'),
             params: z
               .object({
+                drafts: z
+                  .union([
+                    z
+                      .number()
+                      .int()
+                      .gte(0)
+                      .describe(
+                        'The number of unsaved drafts in the state, which the client counts,\nso that the engine never reads the state. The recent workspace keeps\nit. Since protocol 16.',
+                      ),
+                    z
+                      .null()
+                      .describe(
+                        'The number of unsaved drafts in the state, which the client counts,\nso that the engine never reads the state. The recent workspace keeps\nit. Since protocol 16.',
+                      ),
+                  ])
+                  .describe(
+                    'The number of unsaved drafts in the state, which the client counts,\nso that the engine never reads the state. The recent workspace keeps\nit. Since protocol 16.',
+                  )
+                  .optional(),
                 key: z.string().describe('The key of the workspace.'),
                 state: z
                   .any()
@@ -2766,6 +2809,18 @@ export const protocol = z.object({
           })
           .describe(
             'Keeps the state of the tabs of a workspace. Answers [`Done`].',
+          ),
+        z
+          .object({
+            method: z.literal('workspace.forget'),
+            params: z
+              .object({ key: z.string().describe('The key of the workspace.') })
+              .describe(
+                'Takes a workspace out of the recent workspaces. The engine refuses it\n(`failedPrecondition`) while a terminal of the workspace runs, while its\nlast state has an unsaved draft, and while a workbench shows it.',
+              ),
+          })
+          .describe(
+            'Takes a workspace out of the recent workspaces, and keeps its state.\nAnswers [`Done`]. Since protocol 16.',
           ),
         z
           .object({
@@ -2984,6 +3039,25 @@ export const protocol = z.object({
     ),
   save_workspace_state: z
     .object({
+      drafts: z
+        .union([
+          z
+            .number()
+            .int()
+            .gte(0)
+            .describe(
+              'The number of unsaved drafts in the state, which the client counts,\nso that the engine never reads the state. The recent workspace keeps\nit. Since protocol 16.',
+            ),
+          z
+            .null()
+            .describe(
+              'The number of unsaved drafts in the state, which the client counts,\nso that the engine never reads the state. The recent workspace keeps\nit. Since protocol 16.',
+            ),
+        ])
+        .describe(
+          'The number of unsaved drafts in the state, which the client counts,\nso that the engine never reads the state. The recent workspace keeps\nit. Since protocol 16.',
+        )
+        .optional(),
       key: z.string().describe('The key of the workspace.'),
       state: z
         .any()

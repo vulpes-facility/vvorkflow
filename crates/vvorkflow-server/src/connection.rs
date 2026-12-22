@@ -976,6 +976,16 @@ async fn read<S>(
                     });
                     continue;
                 }
+                if let Request::ForgetWorkspace(forget) = request {
+                    let earlier = crate::router::SessionRouter::earlier(shared);
+                    let (engine, ide) = (Arc::clone(&shared.engine), Arc::clone(&shared.ide));
+                    let (send, remote) = (send.clone(), attached.remote.is_some());
+                    requests.spawn(async move {
+                        let value = forget_workspace(engine, &ide, earlier, forget, remote).await;
+                        answer(&send, id, value).await;
+                    });
+                    continue;
+                }
                 let engine = Arc::clone(&shared.engine);
                 let workers = Arc::clone(&shared.workers);
                 let send = send.clone();
@@ -1053,6 +1063,50 @@ async fn read<S>(
             }
         }
     }
+}
+
+/// Takes a workspace out of the recent workspaces of the engine, after the
+/// checks that only the engine process can do: no workbench shows it, and no
+/// terminal of an earlier engine runs in it. The engine checks its own
+/// terminals and drafts. A remote client gets no answer about a workspace
+/// out of its reach.
+async fn forget_workspace(
+    engine: Arc<Engine>,
+    ide: &crate::ide::Ide,
+    earlier: Option<crate::router::SessionRouter>,
+    forget: vvorkflow_protocol::ForgetWorkspace,
+    remote: bool,
+) -> Result<Response, EngineError> {
+    let blocking = |work: Box<dyn FnOnce() -> Result<(), EngineError> + Send>| async move {
+        tokio::task::spawn_blocking(work)
+            .await
+            .unwrap_or_else(|error| {
+                let message = format!("The request stopped: {error}");
+                Err(refusal(ErrorCode::FailedPrecondition, message))
+            })
+    };
+    if remote {
+        let (engine, request) = (
+            Arc::clone(&engine),
+            Request::ForgetWorkspace(forget.clone()),
+        );
+        blocking(Box::new(move || engine.refuse_outside_projects(&request))).await?;
+    }
+    let refused = |message: &str| Err(refusal(ErrorCode::FailedPrecondition, message.into()));
+    if ide.watched(&forget.key) {
+        return refused("A workbench shows this workspace.");
+    }
+    if let Some(router) = earlier
+        && router
+            .list_sessions(Vec::new())
+            .await
+            .iter()
+            .any(|info| info.workspace.as_deref() == Some(forget.key.as_str()))
+    {
+        return refused("A terminal of this workspace runs.");
+    }
+    blocking(Box::new(move || engine.forget_workspace(forget))).await?;
+    Ok(Response::Done(Done {}))
 }
 
 /// Runs a search on a worker, out of the requests of the connection, so

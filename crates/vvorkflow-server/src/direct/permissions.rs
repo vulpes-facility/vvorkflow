@@ -51,7 +51,8 @@ impl Permissions {
             | DeleteEntry(_)
             | ReplaceMatches(_)
             | WriteWorkspace(_)
-            | SaveWorkspaceState(_) => Permission::Write,
+            | SaveWorkspaceState(_)
+            | ForgetWorkspace(_) => Permission::Write,
             ListProjects(_)
             | OpenFolder(_)
             | ListDirectory(_)

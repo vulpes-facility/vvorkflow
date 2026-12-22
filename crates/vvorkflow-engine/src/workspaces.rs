@@ -13,7 +13,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 use vvorkflow_protocol::{
-    EngineError, ErrorCode, ListRecentWorkspaces, OpenWorkspace, RecentWorkspace,
+    EngineError, ErrorCode, ForgetWorkspace, ListRecentWorkspaces, OpenWorkspace, RecentWorkspace,
     SaveWorkspaceState, Workspace, WorkspaceSettings, WriteWorkspace,
 };
 
@@ -394,10 +394,11 @@ impl Engine {
         request: SaveWorkspaceState,
         peer: Option<&[u8; 32]>,
     ) -> Result<(), EngineError> {
-        let file = scoped_state_file(&request.key, peer);
+        let SaveWorkspaceState { key, state, drafts } = request;
+        let file = scoped_state_file(&key, peer);
         let text = serde_json::to_string(&Kept {
-            key: request.key,
-            state: request.state,
+            key: key.clone(),
+            state,
         })
         .map_err(|failure| error(ErrorCode::InvalidArgument, failure.to_string()))?;
         if text.len() as u64 > MAX_STATE {
@@ -406,7 +407,65 @@ impl Engine {
                 "The state of a workspace has at most 16 MiB.".to_owned(),
             ));
         }
-        self.write_state(&file, &text)
+        self.write_state(&file, &text)?;
+        // Only a client on this computer keeps the drafts of the owner here.
+        if peer.is_none()
+            && let Some(drafts) = drafts
+        {
+            self.update_recent(|recent| {
+                let entry = recent.iter_mut().find(|entry| entry.key == key)?;
+                (entry.drafts != Some(drafts)).then(|| entry.drafts = Some(drafts))
+            })?;
+        }
+        Ok(())
+    }
+
+    /// Takes the workspace `key` out of the recent workspaces, and keeps its
+    /// state, so that its drafts and its tabs come back when it opens again.
+    /// A key that is not in the list changes nothing.
+    ///
+    /// Refuses (`failedPrecondition`) while a terminal of this engine runs
+    /// in the workspace, and while its last state has an unsaved draft. The
+    /// engine process checks the terminals of the earlier engines and the
+    /// workbenches that show it before.
+    pub fn forget_workspace(&self, forget: ForgetWorkspace) -> Result<(), EngineError> {
+        let refused = |message: &str| Err(error(ErrorCode::FailedPrecondition, message.to_owned()));
+        if self
+            .sessions
+            .list()
+            .iter()
+            .any(|info| info.workspace.as_deref() == Some(forget.key.as_str()))
+        {
+            return refused("A terminal of this workspace runs.");
+        }
+        let mut drafts = false;
+        self.update_recent(|recent| {
+            let at = recent.iter().position(|entry| entry.key == forget.key)?;
+            drafts = recent[at].drafts.is_some_and(|count| count > 0);
+            (!drafts).then(|| {
+                recent.remove(at);
+            })
+        })?;
+        if drafts {
+            return refused("This workspace has unsaved edits.");
+        }
+        Ok(())
+    }
+
+    /// Changes the recent workspaces with `change`, and writes them when it
+    /// gives a value, under the lock of the changes.
+    fn update_recent(
+        &self,
+        change: impl FnOnce(&mut Vec<RecentWorkspace>) -> Option<()>,
+    ) -> Result<(), EngineError> {
+        let _changes = self.changes();
+        let mut recent = self.recent();
+        if change(&mut recent.workspaces).is_none() {
+            return Ok(());
+        }
+        let text = serde_json::to_string(&recent)
+            .map_err(|failure| error(ErrorCode::InvalidArgument, failure.to_string()))?;
+        self.write_in_state(RECENT, &text)
     }
 
     /// The state of a workspace that the engine kept, or none.
@@ -422,23 +481,27 @@ impl Engine {
             .unwrap_or_default()
     }
 
-    /// Makes a workspace the first of the recent workspaces.
+    /// Makes a workspace the first of the recent workspaces. It keeps the
+    /// count of the drafts of its last state.
     fn remember(&self, workspace: &Workspace) -> Result<(), EngineError> {
-        let _changes = self.changes();
-        let mut recent = self.recent();
-        recent.workspaces.retain(|known| known.key != workspace.key);
-        recent.workspaces.insert(
-            0,
-            RecentWorkspace {
-                key: workspace.key.clone(),
-                name: workspace.name.clone(),
-                file: workspace.file.clone(),
-            },
-        );
-        recent.workspaces.truncate(MAX_RECENT);
-        let text = serde_json::to_string(&recent)
-            .map_err(|failure| error(ErrorCode::InvalidArgument, failure.to_string()))?;
-        self.write_in_state(RECENT, &text)
+        self.update_recent(|recent| {
+            let drafts = recent
+                .iter()
+                .find(|known| known.key == workspace.key)
+                .and_then(|known| known.drafts);
+            recent.retain(|known| known.key != workspace.key);
+            recent.insert(
+                0,
+                RecentWorkspace {
+                    key: workspace.key.clone(),
+                    name: workspace.name.clone(),
+                    file: workspace.file.clone(),
+                    drafts,
+                },
+            );
+            recent.truncate(MAX_RECENT);
+            Some(())
+        })
     }
 
     fn write_state(&self, file: &str, text: &str) -> Result<(), EngineError> {

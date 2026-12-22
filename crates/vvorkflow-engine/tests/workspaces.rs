@@ -10,8 +10,8 @@ use std::path::{Path, PathBuf};
 use serde_json::json;
 use vvorkflow_engine::Engine;
 use vvorkflow_protocol::{
-    CreateSession, ErrorCode, ListProjects, ListRecentWorkspaces, ListSessions, OpenWorkspace,
-    Request, SaveWorkspaceState, WorkspaceSettings, WriteWorkspace,
+    CreateSession, ErrorCode, ForgetWorkspace, ListProjects, ListRecentWorkspaces, ListSessions,
+    OpenWorkspace, Request, SaveWorkspaceState, WorkspaceSettings, WriteWorkspace,
 };
 
 /// The paths that Quick Open lists with no text, or its error.
@@ -296,6 +296,7 @@ fn the_state_of_a_workspace_comes_back_with_it_and_only_with_it() {
         .save_workspace_state(SaveWorkspaceState {
             key: key.clone(),
             state: state.clone(),
+            drafts: None,
         })
         .unwrap();
 
@@ -333,6 +334,7 @@ fn a_state_of_more_than_16_mib_is_refused() {
         .save_workspace_state(SaveWorkspaceState {
             key: text(&place.root.join("api")),
             state: json!("x".repeat(16 * 1024 * 1024)),
+            drafts: None,
         })
         .unwrap_err();
     assert_eq!(refused.code, ErrorCode::TooLarge);
@@ -426,6 +428,111 @@ fn a_remote_client_reaches_only_the_workspaces_in_the_projects_root() {
     }
 }
 
+/// The recent workspaces of the engine.
+fn recent(place: &Place) -> Vec<vvorkflow_protocol::RecentWorkspace> {
+    place.engine.list_recent_workspaces(ListRecentWorkspaces {})
+}
+
+fn save(place: &Place, key: &str, drafts: Option<u32>) {
+    place
+        .engine
+        .save_workspace_state(SaveWorkspaceState {
+            key: key.to_owned(),
+            state: json!({"groups": []}),
+            drafts,
+        })
+        .unwrap();
+}
+
+/// A recent workspace keeps the count of the drafts of the last state that a
+/// client on this computer kept, also after it opens again. The state of a
+/// remote client changes no count, and a remote client gets no count.
+#[test]
+fn a_recent_workspace_keeps_the_draft_count_of_its_last_local_state() {
+    use vvorkflow_protocol::Response;
+    let place = place();
+    let api = place.root.join("api");
+    let key = open(&place, &api).key;
+    assert_eq!(recent(&place)[0].drafts, None);
+    save(&place, &key, Some(2));
+    assert_eq!(recent(&place)[0].drafts, Some(2));
+    // A save that gives no count, as an older client does, keeps the count.
+    save(&place, &key, None);
+    open(&place, &place.root.join("web"));
+    open(&place, &api);
+    assert_eq!(recent(&place)[0].key, key);
+    assert_eq!(recent(&place)[0].drafts, Some(2));
+
+    let peer = [7; 32];
+    let remote = |request| place.engine.handle_remote(request, &peer).unwrap();
+    remote(Request::SaveWorkspaceState(SaveWorkspaceState {
+        key: key.clone(),
+        state: json!({}),
+        drafts: Some(9),
+    }));
+    assert_eq!(recent(&place)[0].drafts, Some(2));
+    let Response::RecentWorkspaces(listed) =
+        remote(Request::ListRecentWorkspaces(ListRecentWorkspaces {}))
+    else {
+        panic!("the recent workspaces");
+    };
+    assert!(listed.iter().all(|entry| entry.drafts.is_none()));
+}
+
+/// Forget takes a workspace out of the recent workspaces and keeps its
+/// state, so that its tabs come back when it opens again. It refuses while
+/// a terminal of the workspace runs, and while its last state has a draft.
+#[test]
+fn forget_keeps_the_state_and_waits_for_the_terminals_and_the_drafts() {
+    let place = place();
+    let key = open(&place, &place.root.join("api")).key;
+    let forget = || {
+        place
+            .engine
+            .forget_workspace(ForgetWorkspace { key: key.clone() })
+    };
+    save(&place, &key, Some(1));
+    assert_eq!(forget().unwrap_err().code, ErrorCode::FailedPrecondition);
+    save(&place, &key, Some(0));
+    let created = place
+        .engine
+        .create_session(CreateSession {
+            columns: 80,
+            rows: 24,
+            worktree: None,
+            profile: None,
+            workspace: Some(key.clone()),
+        })
+        .unwrap();
+    assert_eq!(forget().unwrap_err().code, ErrorCode::FailedPrecondition);
+    let session = place.engine.sessions().get(&created.id).unwrap();
+    session.kill();
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    while !session.has_ended() {
+        assert!(std::time::Instant::now() < deadline, "the terminal ends");
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    assert!(
+        place
+            .engine
+            .list_sessions(ListSessions::default())
+            .is_empty()
+    );
+    forget().unwrap();
+    assert!(recent(&place).is_empty());
+    // A key that is not in the list changes nothing.
+    forget().unwrap();
+    let again = open(&place, &place.root.join("api"));
+    assert_eq!(again.state, Some(json!({"groups": []})));
+    // Only the engine process takes a workspace out of the list, because
+    // it checks the terminals of the earlier engines first.
+    let request = Request::ForgetWorkspace(ForgetWorkspace { key });
+    assert_eq!(
+        place.engine.handle(request).unwrap_err().code,
+        ErrorCode::FailedPrecondition
+    );
+}
+
 #[test]
 fn a_session_keeps_the_key_of_its_workspace() {
     let place = place();
@@ -459,6 +566,7 @@ fn a_remote_workspace_shares_only_its_project_paths_and_never_the_owners_drafts(
     let state = |body: &str| SaveWorkspaceState {
         key: key.clone(),
         state: json!({"draft":body}),
+        drafts: None,
     };
     engine.save_workspace_state(state("local")).unwrap();
     let a = &[1; 32];
@@ -549,6 +657,7 @@ fn a_remote_workspace_shares_only_its_project_paths_and_never_the_owners_drafts(
     let outside = SaveWorkspaceState {
         key: text(&place.outside),
         state: json!({}),
+        drafts: None,
     };
     assert_eq!(
         engine

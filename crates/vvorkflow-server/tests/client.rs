@@ -918,6 +918,7 @@ async fn a_direct_device_reads_its_workspace_state_after_it_reconnects() {
         Request::SaveWorkspaceState(SaveWorkspaceState {
             key: key.as_str().unwrap().to_owned(),
             state: json!({ "tabs": [text] }),
+            drafts: None,
         })
     };
     let remote_files = || {

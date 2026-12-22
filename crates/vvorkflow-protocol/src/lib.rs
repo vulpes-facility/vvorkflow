@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 
 /// The version of this protocol. It changes at each change that an older
 /// client or engine cannot read, also a new method.
-pub const PROTOCOL_VERSION: u32 = 15;
+pub const PROTOCOL_VERSION: u32 = 16;
 
 /// The first protocol version whose session requests, frames, and session
 /// events keep their shape in each later version, so that an app can use the
@@ -174,6 +174,10 @@ pub enum Request {
     /// Keeps the state of the tabs of a workspace. Answers [`Done`].
     #[serde(rename = "workspace.saveState")]
     SaveWorkspaceState(SaveWorkspaceState),
+    /// Takes a workspace out of the recent workspaces, and keeps its state.
+    /// Answers [`Done`]. Since protocol 16.
+    #[serde(rename = "workspace.forget")]
+    ForgetWorkspace(ForgetWorkspace),
     /// Answers the [`AgentLaunchPolicy`] of the engine, and sends
     /// `agent.launchPolicyChanged` once after its next change. Since protocol
     /// 15.
@@ -981,6 +985,12 @@ pub struct RecentWorkspace {
     /// The absolute path of the workspace file, or none for a workspace of
     /// one project, whose key is the path of its folder.
     pub file: Option<String>,
+    /// The number of unsaved drafts in the last state that a client on the
+    /// computer of the engine kept, as that client counted them. None when
+    /// no such state had a count, and for a remote client, whose drafts stay
+    /// on its own device. Since protocol 16.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub drafts: Option<u32>,
 }
 
 /// Keeps the state of the tabs of a workspace.
@@ -991,6 +1001,21 @@ pub struct SaveWorkspaceState {
     pub key: String,
     /// The state, which the engine keeps as it is: at most 16 MiB as JSON.
     pub state: serde_json::Value,
+    /// The number of unsaved drafts in the state, which the client counts,
+    /// so that the engine never reads the state. The recent workspace keeps
+    /// it. Since protocol 16.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub drafts: Option<u32>,
+}
+
+/// Takes a workspace out of the recent workspaces. The engine refuses it
+/// (`failedPrecondition`) while a terminal of the workspace runs, while its
+/// last state has an unsaved draft, and while a workbench shows it.
+#[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct ForgetWorkspace {
+    /// The key of the workspace.
+    pub key: String,
 }
 
 /// A message that the engine sends without a request, to the clients that
@@ -1819,6 +1844,7 @@ pub fn schema() -> schemars::Schema {
         list_recent_workspaces: ListRecentWorkspaces,
         recent_workspace: RecentWorkspace,
         save_workspace_state: SaveWorkspaceState,
+        forget_workspace: ForgetWorkspace,
         read_launch_policy: ReadLaunchPolicy,
         agent_launch_policy: AgentLaunchPolicy,
         launch_policy_saved: LaunchPolicySaved,

@@ -520,6 +520,7 @@ mod tests {
         let draft = Request::SaveWorkspaceState(SaveWorkspaceState {
             key,
             state: serde_json::json!({}),
+            drafts: None,
         });
         for request in [save, draft] {
             assert!(

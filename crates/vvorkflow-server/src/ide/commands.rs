@@ -10,7 +10,6 @@ use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use tokio::sync::Notify;
 use vvorkflow_engine::session::{Launch, LaunchOrigin};
 use vvorkflow_protocol::{
     IdeOpen, IdeOpenKind, ListProfiles, ListSessions, MailAgent, MailLaunch, ReadFile, ReadStatus,
@@ -92,18 +91,10 @@ pub(crate) async fn run(
 /// The sessions of the earlier engines of the user, which keep their
 /// sessions during a handover.
 async fn earlier_sessions(shared: &Shared) -> Vec<SessionInfo> {
-    if shared.profile.as_ref().is_some_and(|p| !p.active()) {
-        return Vec::new();
+    match crate::router::SessionRouter::earlier(shared) {
+        Some(router) => router.list_sessions(Vec::new()).await,
+        None => Vec::new(),
     }
-    let router = crate::router::SessionRouter::new(
-        shared.endpoint.clone(),
-        crate::router::Scope {
-            profile: shared.profile.as_ref().map(|p| p.key.clone()),
-            remote: false,
-        },
-        Arc::new(Notify::new()),
-    );
-    router.list_sessions(Vec::new()).await
 }
 
 async fn terminals(shared: &Shared, caller: &IdeCaller) -> Result<Value, String> {

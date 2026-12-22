@@ -96,6 +96,51 @@ async fn hello(socket: &mut Socket, protocol: u32) -> Value {
     receive(socket).await.unwrap()
 }
 
+// A workspace leaves the recent workspaces only when no workbench shows it:
+// the engine process knows the watches of the workbenches.
+#[tokio::test]
+async fn a_workspace_that_a_workbench_shows_stays_in_the_recent_list() {
+    let place = place();
+    let server = start(&place, limits());
+    let project = place.root.join("app");
+    std::fs::create_dir(&project).unwrap();
+    let ask = async |socket: &mut Socket, id: u64, method: &str, params: Value| {
+        send(
+            socket,
+            json!({"id": id, "method": method, "params": params}),
+        )
+        .await;
+        receive(socket).await.unwrap()
+    };
+    let mut owner = connect(&place.endpoint).await;
+    hello(&mut owner, PROTOCOL_VERSION).await;
+    let opened = ask(
+        &mut owner,
+        2,
+        "workspace.open",
+        json!({"path": project.to_str().unwrap()}),
+    )
+    .await;
+    let key = opened["result"]["key"].clone();
+    let mut workbench = connect(&place.endpoint).await;
+    hello(&mut workbench, PROTOCOL_VERSION).await;
+    let watch = ask(&mut workbench, 2, "ide.watch", json!({"workspace": key})).await;
+    assert_eq!(watch["result"], json!({}));
+
+    let refused = ask(&mut owner, 3, "workspace.forget", json!({"key": key})).await;
+    assert_eq!(refused["error"]["code"], "failedPrecondition");
+    let listed = ask(&mut owner, 4, "workspace.recent", json!({})).await;
+    assert_eq!(listed["result"][0]["key"], key);
+
+    let none = ask(&mut workbench, 3, "ide.watch", json!({"workspace": null})).await;
+    assert_eq!(none["result"], json!({}));
+    let forgot = ask(&mut owner, 5, "workspace.forget", json!({"key": key})).await;
+    assert_eq!(forgot["result"], json!({}));
+    let listed = ask(&mut owner, 6, "workspace.recent", json!({})).await;
+    assert_eq!(listed["result"], json!([]));
+    server.abort();
+}
+
 // The app client pings a connection that is silent, and ends it when no
 // pong or other message comes (`client.rs`, `KEEPALIVE`).
 #[tokio::test]
