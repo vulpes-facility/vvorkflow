@@ -24,7 +24,8 @@
    **Include Git-ignored files** removes `--exclude-standard`.\
    That command walks the whole worktree for the untracked files, about a second for 100,000 files, so the engine keeps the list of each worktree that a client watches, which Quick Open and the search share (`crates/vvorkflow-engine/src/file_lists.rs`).\
    Each change of the watch makes the list stale, and the next use lists the files again, whole, so a new untracked file and an edit of `.gitignore` show at once.\
-   The requests that need a list at the same time share its listing; a request that stops leaves it, and when the last one leaves, the engine kills its git process.\
+   The requests that need the list of one change of the watch at the same time share its listing, and a request after a later change MUST NOT wait for an older listing, because it can miss a new file.\
+   A request that stops leaves its listing, and when the last one leaves, the engine kills its git process.\
    A list that no request used for 5 minutes goes, and so does a list of more than 64 MiB after its requests ([Limits](limits.md)).\
    A worktree that no client watches, and the list with the ignored files, which the watch does not follow, keep no list: each use lists the files again.
    The folder is a relative path.

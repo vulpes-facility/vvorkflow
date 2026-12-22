@@ -9,7 +9,8 @@
 //! 1. A change of the watch of the worktree makes the list stale, and the
 //!    next use builds it again, whole: an edit of `.gitignore` and a new
 //!    untracked file stay exact.
-//! 2. The requests that need one list at the same time share its build.
+//! 2. The requests that need one list of one generation at the same time
+//!    share its build. A request of another generation starts its own build.
 //!    A request that stops leaves the build; the last one that leaves ends
 //!    it and kills its git process.
 //! 3. A list that no request used for [`IDLE`] goes, so an idle engine keeps
@@ -149,8 +150,11 @@ impl Process {
     }
 }
 
-/// One build of a list, which its requests share.
+/// One build of a list, which its requests of the same generation share.
 struct Build {
+    /// The generation of the watch that the build lists, or none with no
+    /// watch.
+    generation: Option<u64>,
     state: Mutex<BuildState>,
     done: Condvar,
     process: Process,
@@ -197,7 +201,8 @@ impl FileLists {
     /// The list of `key`. `generation` is the count of the changes of the
     /// watch of the worktree, or none when no watch runs: a list with the
     /// same generation is current. Otherwise `build` makes the list on a
-    /// thread of its own, which the requests at the same time share; it
+    /// thread of its own, which the requests at the same time of the same
+    /// generation share; it
     /// gives its process to the [`Process`], so that the last request that
     /// stops can kill it.
     ///
@@ -220,9 +225,18 @@ impl FileLists {
                     *used = Instant::now();
                     return Ok(Some(Arc::clone(list)));
                 }
-                Some(Slot::Building(build)) if Self::join(build) => Arc::clone(build),
+                // A build of another generation lists an older or a newer
+                // state of the worktree: this request starts its own build,
+                // and the late list of the other build does not take its
+                // slot (`keep`).
+                Some(Slot::Building(build))
+                    if build.generation == generation && Self::join(build) =>
+                {
+                    Arc::clone(build)
+                }
                 _ => {
                     let shared = Arc::new(Build {
+                        generation,
                         state: Mutex::new(BuildState {
                             waiters: 1,
                             ..BuildState::default()
@@ -231,7 +245,7 @@ impl FileLists {
                         process: Process::default(),
                     });
                     slots.insert(key.to_owned(), Slot::Building(Arc::clone(&shared)));
-                    self.start(key, generation, Arc::clone(&shared), build);
+                    self.start(key, Arc::clone(&shared), build);
                     shared
                 }
             }
@@ -253,7 +267,6 @@ impl FileLists {
     fn start(
         self: &Arc<Self>,
         key: &str,
-        generation: Option<u64>,
         shared: Arc<Build>,
         build: impl FnOnce(&Process) -> Result<FileList, EngineError> + Send + 'static,
     ) {
@@ -269,7 +282,7 @@ impl FileLists {
             // The lock of the lists comes before the lock of a build, as in
             // `get`.
             if let Some(lists) = lists.upgrade() {
-                lists.keep(&key, generation, &shared, &result);
+                lists.keep(&key, &shared, &result);
             }
             let mut state = lock(&shared.state);
             if state.ended {
@@ -286,7 +299,6 @@ impl FileLists {
     fn keep(
         self: &Arc<Self>,
         key: &str,
-        generation: Option<u64>,
         shared: &Arc<Build>,
         result: &Result<Arc<FileList>, EngineError>,
     ) {
@@ -296,7 +308,7 @@ impl FileLists {
         if !ours {
             return;
         }
-        match (result, generation) {
+        match (result, shared.generation) {
             (Ok(list), Some(generation)) if list.bytes() <= MAX_BYTES => {
                 slots.insert(
                     key.to_owned(),
@@ -506,6 +518,62 @@ mod tests {
         }
         assert_eq!(lists.builds.load(Ordering::Relaxed), 1);
         assert_eq!(list.iter().collect::<Vec<_>>(), ["a"]);
+    }
+
+    #[test]
+    fn a_request_of_another_generation_does_not_join_a_build_that_runs() {
+        let lists = FileLists::new(IDLE);
+        let (started, build_started) = mpsc::channel();
+        let (release, wait) = mpsc::channel::<()>();
+        // A build of generation 1 that holds until the end of the test.
+        let old = {
+            let lists = Arc::clone(&lists);
+            std::thread::spawn(move || {
+                lists.get("w", Some(1), &NEVER, move |_| {
+                    started.send(()).unwrap();
+                    wait.recv().unwrap();
+                    Ok(list(&["old.txt"]))
+                })
+            })
+        };
+        build_started.recv().unwrap();
+        // A change of the watch, and a worktree with no watch, each build
+        // their own list while the old build runs.
+        let request = |generation, path: &'static str| {
+            let (sent, received) = mpsc::channel();
+            let lists = Arc::clone(&lists);
+            std::thread::spawn(move || {
+                let _ = sent.send(lists.get("w", generation, &NEVER, move |_| Ok(list(&[path]))));
+            });
+            received
+        };
+        let new = request(Some(2), "new.txt").recv_timeout(Duration::from_secs(10));
+        let unwatched = request(None, "none.txt").recv_timeout(Duration::from_secs(10));
+        release.send(()).unwrap();
+        type Got = Result<Option<Arc<FileList>>, EngineError>;
+        let paths = |result: Result<Got, mpsc::RecvTimeoutError>| {
+            let list = result
+                .expect("the request waited for the build of generation 1")
+                .unwrap()
+                .unwrap();
+            list.iter().map(str::to_owned).collect::<Vec<_>>()
+        };
+        assert_eq!(paths(new), ["new.txt"]);
+        assert_eq!(paths(unwatched), ["none.txt"]);
+        // The old build serves its own request, and its late list does not
+        // take the place of a newer one.
+        let old = old.join().unwrap().unwrap().unwrap();
+        assert_eq!(old.iter().collect::<Vec<_>>(), ["old.txt"]);
+        let current = lists
+            .get("w", Some(2), &NEVER, |_| Ok(list(&["new.txt"])))
+            .unwrap()
+            .unwrap();
+        assert_eq!(current.iter().collect::<Vec<_>>(), ["new.txt"]);
+        let kept = lists
+            .get("w", Some(2), &NEVER, |_| unreachable!())
+            .unwrap()
+            .unwrap();
+        assert!(Arc::ptr_eq(&current, &kept));
     }
 
     #[test]
