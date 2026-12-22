@@ -2,7 +2,8 @@
 // (docs/conventions/performance.md), and what the baseline does in its page
 // through the DevTools connection of its WebView2: keys and IME edits into
 // the page, and waits that take their time in the page.
-import { spawn, type ChildProcess } from 'node:child_process'
+import { AsyncLocalStorage } from 'node:async_hooks'
+import { spawn, spawnSync, type ChildProcess } from 'node:child_process'
 import { closeApp, listens, until } from '../webdriver.ts'
 import { Cdp } from './cdp.ts'
 
@@ -11,6 +12,23 @@ export const now = () => performance.timeOrigin + performance.now()
 
 export const pause = (ms: number) =>
   new Promise((resolve) => setTimeout(resolve, ms))
+
+/**
+ * The scenario that runs: a scenario past its time is aborted, and the work
+ * that it left running starts no other app.
+ */
+export const scenarioRun = new AsyncLocalStorage<{ aborted: boolean }>()
+
+/** The apps that run now. */
+const apps = new Set<ChildProcess>()
+
+/** Stops each app that runs, by force, with its WebView2. */
+export function stopApps() {
+  for (const child of apps)
+    if (child.pid && child.exitCode === null)
+      spawnSync('taskkill', ['/T', '/F', '/PID', String(child.pid)])
+  apps.clear()
+}
 
 /** A started app, its page, and the times of its start. */
 export interface Started {
@@ -33,6 +51,8 @@ export async function start(
   env: NodeJS.ProcessEnv,
   args: string[] = [],
 ): Promise<Started> {
+  if (scenarioRun.getStore()?.aborted)
+    throw new Error('The scenario was aborted.')
   // WebView2 can outlive the app that owned the port.
   await until(
     async () => !(await listens(port)),
@@ -41,6 +61,8 @@ export async function start(
   )
   const spawned = now()
   const child = spawn(app, args, { stdio: 'ignore', env })
+  apps.add(child)
+  child.once('exit', () => apps.delete(child))
   const version = `http://127.0.0.1:${port}/json/version`
   let webview = 0
   for (const deadline = spawned + 60_000; !webview;) {
@@ -66,6 +88,9 @@ export async function start(
     'the page of the app loads',
     60_000,
   )
+  // The page can load again at the start of the app: each document records
+  // the titles.
+  await cdp.onNewDocument(RECORD_TITLES)
   await cdp.evaluate(RECORD_TITLES)
   return { child, cdp, spawned, webview }
 }

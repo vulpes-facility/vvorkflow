@@ -15,6 +15,14 @@ interface Call {
   reject: (error: Error) => void
 }
 
+/**
+ * The errors of an evaluation whose document went away, such as at a reload
+ * of the page at the start of the app. The evaluation runs again in the next
+ * document.
+ */
+const GONE =
+  /Execution context was destroyed|Cannot find (default )?execution context|Inspected target navigated|Promise was collected/
+
 interface Evaluated<T> {
   result: { value?: T }
   exceptionDetails?: { text: string; exception?: { description?: string } }
@@ -96,8 +104,38 @@ export class Cdp {
     })
   }
 
-  /** Evaluates `expression` in the page, awaits its promise, and returns its value. */
+  /**
+   * Evaluates `expression` in the page, awaits its promise, and returns its
+   * value. When the document goes away first, it evaluates the expression
+   * again in the next document, until `timeout` ms have passed.
+   */
   async evaluate<T>(expression: string, timeout = 60_000): Promise<T> {
+    const deadline = Date.now() + timeout
+    for (;;) {
+      try {
+        return await this.evaluateOnce<T>(
+          expression,
+          Math.max(1000, deadline - Date.now()),
+        )
+      } catch (error) {
+        if (
+          !(error instanceof Error) ||
+          !GONE.test(error.message) ||
+          Date.now() > deadline
+        )
+          throw error
+        await new Promise((resolve) => setTimeout(resolve, 100))
+      }
+    }
+  }
+
+  /** Runs `source` in each new document of the page, before its scripts. */
+  async onNewDocument(source: string) {
+    await this.send('Page.enable')
+    await this.send('Page.addScriptToEvaluateOnNewDocument', { source })
+  }
+
+  private async evaluateOnce<T>(expression: string, timeout: number) {
     const answer = await this.send<Evaluated<T>>(
       'Runtime.evaluate',
       { expression, awaitPromise: true, returnByValue: true },

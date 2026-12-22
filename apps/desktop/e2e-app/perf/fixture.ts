@@ -5,6 +5,7 @@
 // of all of them, then 1,000 changed files and 500 new files.
 import { spawnSync } from 'node:child_process'
 import { mkdirSync, writeFileSync } from 'node:fs'
+import { writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 
 export const FILES = 100_000
@@ -54,14 +55,25 @@ function git(folder: string, ...args: string[]) {
 const every = (offset: number) =>
   Array.from({ length: CHANGED }, (_, n) => n * 100 + offset)
 
-/** Makes the large folder at `folder`, and returns the ms that it took. */
-export function makeLargeFolder(folder: string): number {
+/**
+ * Makes the large folder at `folder`, and returns the ms of the writes and of
+ * git. The writes go 64 at a time, because each one waits for the disk and
+ * for the scan of the antivirus of the runner.
+ */
+export async function makeLargeFolder(
+  folder: string,
+): Promise<{ write: number; git: number }> {
   const started = performance.now()
-  for (let index = 0; index < FILES; index++) {
-    const path = join(folder, filePath(index))
-    if (index % 100 === 0) mkdirSync(join(path, '..'), { recursive: true })
-    writeFileSync(path, text(index))
-  }
+  for (let index = 0; index < FILES; index += 100)
+    mkdirSync(join(folder, filePath(index), '..'), { recursive: true })
+  let next = 0
+  await Promise.all(
+    Array.from({ length: 64 }, async () => {
+      for (let index = next++; index < FILES; index = next++)
+        await writeFile(join(folder, filePath(index)), text(index))
+    }),
+  )
+  const written = performance.now()
   git(folder, 'init', '--quiet', '--initial-branch=main')
   git(folder, 'config', 'user.name', 'vvorkflow performance')
   git(folder, 'config', 'user.email', 'perf@vvorkflow.invalid')
@@ -77,7 +89,7 @@ export function makeLargeFolder(folder: string): number {
       join(folder, 'd00', 's0', `untracked-${n}.txt`),
       `new file ${n}\n`,
     )
-  return performance.now() - started
+  return { write: written - started, git: performance.now() - written }
 }
 
 /** Changes 1,000 more files, as a build or a formatter does. */

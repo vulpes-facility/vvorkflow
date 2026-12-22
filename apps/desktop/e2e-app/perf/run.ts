@@ -28,8 +28,10 @@ import {
   now,
   pause,
   run,
+  scenarioRun,
   start,
   stop,
+  stopApps,
   SYLLABLES,
   titles,
   when,
@@ -82,25 +84,51 @@ function record(entry: Series) {
   )
 }
 
-/** Runs a scenario, and records its failure without stopping the others. */
-async function scenario(name: string, body: () => Promise<void>) {
-  console.log(`== ${name}`)
-  try {
-    await body()
-  } catch (error) {
-    const message =
-      error instanceof Error ? (error.stack ?? error.message) : String(error)
-    console.error(`${name} failed: ${message}`)
-    failures.push({ scenario: name, message })
-  }
-}
-
+const bases: string[] = []
 let profiles = 0
 /** A new profile of the app: its own settings, WebView2 data and engine. */
 function profile() {
   const base = join(work, `profile-${++profiles}`)
   mkdirSync(base, { recursive: true })
+  bases.push(base)
   return { base, env: { ...runEnvironment(base), VVORKFLOW_ROOT: projects } }
+}
+
+/**
+ * Runs a scenario for at most `minutes`, and records its failure without
+ * stopping the others. A scenario past its time stops its apps and engines.
+ */
+async function scenario(
+  name: string,
+  minutes: number,
+  body: () => Promise<void>,
+) {
+  console.log(`== ${name}`)
+  const token = { aborted: false }
+  const running = scenarioRun.run(token, body)
+  running.catch(() => {})
+  let timer: ReturnType<typeof setTimeout> | undefined
+  try {
+    await Promise.race([
+      running,
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(
+          () => reject(new Error(`${name} took more than ${minutes} minutes.`)),
+          minutes * 60_000,
+        )
+      }),
+    ])
+  } catch (error) {
+    token.aborted = true
+    stopApps()
+    for (const base of bases) stopRun([], base, app!)
+    const message =
+      error instanceof Error ? (error.stack ?? error.message) : String(error)
+    console.error(`${name} failed: ${message}`)
+    failures.push({ scenario: name, message })
+  } finally {
+    clearTimeout(timer)
+  }
 }
 
 const processes = new Processes(work)
@@ -188,7 +216,7 @@ async function idle(seconds: number) {
 }
 
 // S1: from the start of the process to the first usable window.
-await scenario('S1 startup', async () => {
+await scenario('S1 startup', 10, async () => {
   const runs: Record<
     string,
     { webview: number[]; paint: number[]; usable: number[] }
@@ -231,7 +259,7 @@ await scenario('S1 startup', async () => {
 })
 
 // S2: the memory of the app, its WebView2 and the engine when idle.
-await scenario('S2 idle memory', async () => {
+await scenario('S2 idle memory', 8, async () => {
   const own = profile()
   const list: Span[] = []
   for (let n = 0; n < 5; n++)
@@ -246,8 +274,11 @@ await scenario('S2 idle memory', async () => {
 })
 
 console.log('== the large folder')
-const madeIn = makeLargeFolder(large)
-console.log(`made in ${(madeIn / 1000).toFixed(1)} s`)
+const made = await makeLargeFolder(large)
+const madeIn = made.write + made.git
+console.log(
+  `written in ${(made.write / 1000).toFixed(1)} s, git in ${(made.git / 1000).toFixed(1)} s`,
+)
 
 /** The count of the changes in the Source Control view, as a condition. */
 const changes = (count: number) =>
@@ -261,7 +292,7 @@ const SCROLL_TO_END = `(() => {
 })()`
 
 // S5: the Explorer, Quick Open, the search and the git status of 100,000 files.
-await scenario('S5 large folder', async () => {
+await scenario('S5 large folder', 25, async () => {
   const metrics: Record<string, number[]> = {}
   const add = (metric: string, value: number) =>
     (metrics[metric] ??= []).push(value)
@@ -357,7 +388,7 @@ await scenario('S5 large folder', async () => {
 })
 
 // S3: the memory with the large folder and five terminals, and after.
-await scenario('S3 loaded memory', async () => {
+await scenario('S3 loaded memory', 15, async () => {
   const loaded: Span[] = []
   const ended: Span[] = []
   const engine: Span[] = []
@@ -575,7 +606,7 @@ function recordKeys(
 
 // S4: the output of 50 MB into one terminal, and S4b: keys and Korean IME
 // edits while it runs.
-await scenario('S4 terminal output', async () => {
+await scenario('S4 terminal output', 30, async () => {
   const own = profile()
   await withApp(own, async (started) => {
     await openProject(started.cdp, SMALL, 'notes.md')
@@ -629,7 +660,7 @@ await scenario('S4 terminal output', async () => {
 
 // S4c: the load of an agent's TUI, which draws the whole screen 30 times a
 // second for 30 s, with keys and Korean IME edits.
-await scenario('S4c agent TUI', async () => {
+await scenario('S4c agent TUI', 12, async () => {
   const own = profile()
   await withApp(own, async (started) => {
     await openProject(started.cdp, SMALL, 'notes.md')
