@@ -25,7 +25,9 @@ export function terminalKeyTarget(event: KeyPress, platform: Platform) {
   }
   if (metaKey || altKey) return 'terminal'
   if (platform === 'linux') {
-    if (ctrlKey && shiftKey && key === 'v') return 'paste'
+    // WebKitGTK can delay window blur until its native paste completes.
+    // Use the cancellable GTK read that Ctrl+Shift+Insert and Paste use.
+    if (ctrlKey && shiftKey && key === 'v') return 'clipboard'
     if (key === 'insert') {
       if (shiftKey) return ctrlKey ? 'clipboard' : 'selection'
       if (ctrlKey) return 'copy'
