@@ -60,6 +60,7 @@ fn agent(mut child: std::process::Command) -> std::process::Command {
         "VVORKFLOW_AGENT_TOKEN",
         "VVORKFLOW_TOKEN",
         "VVORKFLOW_CLI",
+        "VVORKFLOW_PROFILE",
         "VVORKFLOW_SESSION",
         "VVORKFLOW_CODEX_TURN",
     ] {

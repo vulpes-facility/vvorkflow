@@ -11,6 +11,7 @@ pub(crate) struct Profile {
     pub(crate) key: String,
     endpoint: Endpoint,
     active: AtomicBool,
+    files: std::sync::RwLock<()>,
 }
 
 impl Profile {
@@ -24,11 +25,20 @@ impl Profile {
             key: format!("{:x}", hash.finalize()),
             endpoint: endpoint.clone(),
             active: AtomicBool::new(false),
+            files: Default::default(),
         }
     }
 
     pub(crate) fn active(&self) -> bool {
         self.active.load(Ordering::Acquire)
+    }
+
+    // No file operation can cross the release of the primary lock.
+    pub(crate) fn writing(&self) -> std::io::Result<std::sync::RwLockReadGuard<'_, ()>> {
+        let writer = self.files.read().unwrap_or_else(|p| p.into_inner());
+        self.active()
+            .then_some(writer)
+            .ok_or(std::io::ErrorKind::PermissionDenied.into())
     }
 
     fn claim(&self) -> Result<Option<std::fs::File>, String> {
@@ -66,6 +76,17 @@ impl Profile {
             }
         }
         None
+    }
+}
+
+// A client task can outlive the serve loop. Retire its writers before
+// the profile lock drops, including on a cancelled server.
+impl Drop for Manager {
+    fn drop(&mut self) {
+        if let Some(profile) = &self.profile {
+            profile.active.store(false, Ordering::Release);
+            drop(profile.files.write().unwrap_or_else(|p| p.into_inner()));
+        }
     }
 }
 
@@ -122,6 +143,7 @@ impl Manager {
             self.problem = Some(SECONDARY.into());
             return Ok(());
         }
+        self.cold = previous.is_none();
         // The new owner keeps the lock and its local work also when the
         // address does not open. The connection manager shows the problem,
         // and a busy address opens at a retry, also while the previous owner
@@ -134,7 +156,7 @@ impl Manager {
         Ok(())
     }
 
-    pub(super) fn release(
+    pub(super) async fn release(
         &mut self,
         claim: Handover,
         direct: &mut Option<DirectListener>,
@@ -149,6 +171,22 @@ impl Manager {
         {
             return Err(SECONDARY.into());
         }
+        profile.active.store(false, Ordering::Release);
+        let writer = profile.clone();
+        let drained = tokio::task::spawn_blocking(move || {
+            drop(writer.files.write().unwrap_or_else(|p| p.into_inner()));
+        });
+        let result = match timeout(Duration::from_secs(1), drained).await {
+            Ok(Ok(())) => self.release_listener(direct),
+            _ => Err("A mail credential is still in use.".into()),
+        };
+        if result.is_err() {
+            profile.active.store(true, Ordering::Release);
+        }
+        result
+    }
+
+    fn release_listener(&mut self, direct: &mut Option<DirectListener>) -> Result<Reply, String> {
         // Remove the unconfirmed grants while this engine holds the lock, so
         // the next owner never loads them.
         self.revoke_unconfirmed(direct.as_ref())?;
@@ -177,7 +215,6 @@ impl Manager {
                 self.retired = Some((old._watch, changes));
             }
         }
-        profile.active.store(false, Ordering::Release);
         self.generation = Uuid::new_v4();
         self.retry = None;
         self.transferring = true;
@@ -216,6 +253,7 @@ mod tests {
         endpoint.prepare().unwrap();
         Manager {
             primary: None,
+            cold: true,
             profile: Some(Arc::new(Profile::new(
                 &endpoint,
                 folder,
@@ -324,6 +362,7 @@ mod tests {
         let previous = owner(&manager, "0.0.1");
         let mut direct = None;
         assert_eq!(manager.start_primary(&mut direct).await, Ok(()));
+        assert!(!manager.cold);
         assert!(manager.primary.is_some(), "{:?}", manager.problem);
         assert!(previous.await.unwrap());
     }
@@ -367,6 +406,26 @@ mod tests {
         let released = manager.change(Change::Handover(claim), direct).await;
         assert!(matches!(released, Ok(Reply::Released(true))));
         assert!(manager.secondary());
+    }
+
+    #[tokio::test]
+    async fn a_handover_waits_for_a_credential_write_in_progress() {
+        let dir = folder();
+        let (mut manager, mut direct, _) = primary(dir.path()).await;
+        let profile = manager.profile.clone().unwrap();
+        let (ready, started) = tokio::sync::oneshot::channel();
+        let writing = tokio::task::spawn_blocking(move || {
+            let _guard = profile.writing().unwrap();
+            ready.send(()).unwrap();
+            let deadline = std::time::Instant::now() + Duration::from_secs(2);
+            while profile.active() && std::time::Instant::now() < deadline {
+                std::thread::sleep(Duration::from_millis(1));
+            }
+            assert!(!profile.active());
+        });
+        started.await.unwrap();
+        hand_over(&mut manager, &mut direct).await;
+        writing.await.unwrap();
     }
 
     async fn settle(

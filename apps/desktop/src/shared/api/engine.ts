@@ -273,6 +273,24 @@ const appSettings = z.object({
 /** The settings of the app, which the app core keeps. */
 export type AppSettings = z.infer<typeof appSettings>
 
+const aboutApp_ = z.object({
+  version: z.string(),
+  debug: z.boolean(),
+  system: z.string(),
+  arch: z.string(),
+  webview: z.string(),
+  webviewVersion: z.string().nullable(),
+  license: z.string(),
+  copyright: z.string(),
+})
+/** The app, its build, the system and the web view, for About vvorkflow. */
+export type AppAbout = z.infer<typeof aboutApp_>
+
+/** What About vvorkflow shows of this computer, which the app core reads with no network. */
+export function aboutApp(): Promise<AppAbout> {
+  return command('about_app', {}, aboutApp_)
+}
+
 /**
  * The version of an update of the app, or `null`: also for an app with no
  * public key of its updates.

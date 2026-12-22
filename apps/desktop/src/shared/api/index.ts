@@ -18,6 +18,8 @@ export {
   attachSession,
   authorizeEngine,
   checkUpdate,
+  aboutApp,
+  type AppAbout,
   createDirectory,
   createProject,
   createSession,

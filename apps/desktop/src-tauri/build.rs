@@ -156,6 +156,7 @@ fn main() {
             "browser_close",
             "check_update",
             "install_update",
+            "about_app",
         ]),
     ))
     .expect("the Tauri build step runs");

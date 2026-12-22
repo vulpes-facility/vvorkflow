@@ -265,7 +265,7 @@ async fn monitor() -> ! {
         conversation: env_id("CLAUDE_CODE_SESSION_ID").ok(),
         terminal: env_id("VVORKFLOW_MAILBOX_KEY").ok(),
     };
-    let endpoint = Endpoint::of_user().ok();
+    let endpoint = discovery::endpoint().ok();
     let (Some(endpoint), true) = (
         endpoint,
         monitor.conversation.is_some() || monitor.terminal.is_some(),
