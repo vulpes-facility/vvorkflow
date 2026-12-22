@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react'
+import { useEffect, useRef } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { Check, Copy } from 'lucide-react'
 import {
@@ -11,7 +11,7 @@ import {
   DialogTitle,
   ErrorMark,
 } from '@/shared/ui'
-import { errorText } from '@/shared/lib'
+import { errorText, useClipboardCopy } from '@/shared/lib'
 import {
   aboutQuery,
   aboutRows,
@@ -40,13 +40,11 @@ export function AboutDialog({
   engine?: EngineAbout
 }) {
   const app = useQuery({ ...aboutQuery(read), enabled: open })
-  const [copied, setCopied] = useState(false)
-  const [failed, setFailed] = useState<string>()
+  const { copied, failed, copy, reset } = useClipboardCopy()
   const ok = useRef<HTMLButtonElement>(null)
-  if (!open && (copied || failed)) {
-    setCopied(false)
-    setFailed(undefined)
-  }
+  useEffect(() => {
+    if (!open) reset()
+  }, [open, reset])
   return (
     <Dialog
       open={open}
@@ -98,12 +96,7 @@ export function AboutDialog({
             variant="outline"
             disabled={!app.data}
             onClick={() => {
-              if (!app.data) return
-              setFailed(undefined)
-              navigator.clipboard.writeText(aboutText(app.data, engine)).then(
-                () => setCopied(true),
-                (error: unknown) => setFailed(errorText(error)),
-              )
+              if (app.data) copy(aboutText(app.data, engine))
             }}
           >
             {copied ? <Check aria-hidden /> : <Copy aria-hidden />}
