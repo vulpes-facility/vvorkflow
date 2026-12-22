@@ -94,6 +94,8 @@ impl Review {
 struct Handover {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     mail_handover: Option<u8>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    host_proof: Option<Vec<u8>>,
     profile: String,
     release: String,
     first: u32,
@@ -145,7 +147,8 @@ struct Waiting {
 enum Reply {
     View(State),
     Released(bool),
-    Transfer(String),
+    Transfer(String, primary::Grants),
+    Hosts(primary::Grants),
     Ready(Waiting),
     Done,
 }
@@ -417,7 +420,7 @@ impl Manager {
             let result = if transfer {
                 match mail.freeze().await {
                     Ok(snapshot) => match self.change(cmd.change, direct).await {
-                        Ok(Reply::Released(_)) => Ok(Reply::Transfer(snapshot)),
+                        Ok(Reply::Hosts(grants)) => Ok(Reply::Transfer(snapshot, grants)),
                         other => {
                             mail.finish_transfer(false);
                             other
@@ -851,12 +854,14 @@ pub(crate) async fn serve<S: AsyncRead + AsyncWrite + Unpin>(
             let Ok(reply) = dispatch(tx, Change::Handover(claim)).await else {
                 return;
             };
-            let transfer = matches!(reply, Reply::Transfer(_));
+            let transfer = matches!(reply, Reply::Transfer(..));
             let result = tokio::time::timeout_at(deadline, async {
                 match reply {
                     Reply::Released(listening) => send(&mut ws, &listening).await?,
-                    Reply::Transfer(snapshot) => {
-                        ws.send(Message::text(snapshot)).await.map_err(error)?
+                    Reply::Hosts(grants) => send(&mut ws, &grants).await?,
+                    Reply::Transfer(snapshot, grants) => {
+                        ws.send(Message::text(snapshot)).await.map_err(error)?;
+                        send(&mut ws, &grants).await?
                     }
                     _ => return Err("Invalid handover.".into()),
                 }

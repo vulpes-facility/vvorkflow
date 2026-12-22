@@ -289,14 +289,20 @@ impl Workspace {
         }
     }
 
-    pub(super) fn terminals(&self) -> Vec<&str> {
-        self.sessions.iter().map(|s| s.id()).collect()
+    pub(super) fn terminals(&self) -> Vec<(&str, &str)> {
+        self.sessions
+            .iter()
+            .map(|s| (s.engine.as_str(), s.id()))
+            .collect()
     }
 
     /// The terminal that the caller's own processes identified. A selected
     /// terminal or a folder match is not proof.
-    pub(super) fn verified(&self) -> Option<&str> {
-        self.terminal().filter(|_| self.captured)
+    pub(super) fn verified(&self) -> Option<(&str, &str)> {
+        match self.sessions.as_slice() {
+            [only] if self.captured => Some((&only.engine, only.id())),
+            _ => None,
+        }
     }
 
     /// The session of the [`Workspace::verified`] terminal.
@@ -339,11 +345,16 @@ pub(super) const MISSING: &str = "Open a vvorkflow workspace terminal in this fo
 /// A caller in a terminal that the bound conversation does not use.
 pub(super) const OTHER_TERMINAL: &str =
     "The inferred conversation belongs to another terminal. Check vv help agent.";
+
+/// Both hosts compare the same canonical working directory to a canonical
+/// shell folder, including a Windows verbatim path or a symlink on Unix.
+pub(super) fn folder_depth(cwd: &Path, folder: &str) -> Option<usize> {
+    let folder = Path::new(folder).canonicalize().ok()?;
+    cwd.starts_with(&folder)
+        .then(|| folder.components().count())
+}
+
 fn resolve(hosts: Hosts, scope: Scope) -> Result<Workspace, String> {
-    if !scope.cwd.is_absolute() {
-        return Err(MISSING.into());
-    }
-    let cwd = scope.cwd.canonicalize().map_err(|_| MISSING)?;
     let caller = hosts.caller()?;
     let origin = caller.map(|(_, id)| id);
     if let (Some(found), Some(target)) = (origin, scope.terminal.as_deref())
@@ -367,13 +378,9 @@ fn resolve(hosts: Hosts, scope: Scope) -> Result<Workspace, String> {
         if scope.workspace.as_ref().is_some_and(|value| value != key) {
             continue;
         }
-        let Ok(folder) = Path::new(&info.folder).canonicalize() else {
+        let Some(count) = folder_depth(&scope.cwd, &info.folder) else {
             continue;
         };
-        if !cwd.starts_with(&folder) {
-            continue;
-        }
-        let count = folder.components().count();
         if count > depth {
             matching.clear();
             depth = count;
@@ -436,7 +443,13 @@ pub(super) async fn join<S: AsyncRead + AsyncWrite + Unpin>(
             .find(|m| m.agent == agent && m.binding.1 == native)
             .map(|m| m.workspace.clone());
     }
-    let hosts = Hosts::collect(shared, &scope.processes, monitor, Some(client)).await;
+    if !scope.cwd.is_absolute() {
+        return Err(MISSING.into());
+    }
+    scope.cwd = tokio::fs::canonicalize(&scope.cwd)
+        .await
+        .map_err(|_| MISSING)?;
+    let hosts = Hosts::collect(shared, &scope.processes, monitor, Some((client, &scope))).await;
     let endpoint = shared.endpoint.clone();
     let (workspace, address) = tokio::task::spawn_blocking(move || {
         let workspace = resolve(hosts, scope)?;
@@ -967,7 +980,7 @@ mod tests {
 /// gets fresh end watches from each session host.
 #[derive(Serialize, Deserialize)]
 pub(super) struct Origin {
-    sessions: Vec<(String, String)>,
+    pub(super) sessions: Vec<(String, String)>,
     captured: bool,
     exact: bool,
     cleared: bool,

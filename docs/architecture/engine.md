@@ -80,7 +80,8 @@ local workbench ─────► primary engine ◄───── paired work
    If the connection closes before confirmation, the previous owner tries to take the lock and restore the listener.\
    The previous owner waits at most four seconds for confirmation.\
    An engine that can take live mail includes `mail_handover: 1` in its local request.\
-   A previous owner that supports it stops mail delivery and sends `mailbox.handover.v1` in place of the Boolean reply.\
+   The previous owner MUST verify the handover proof before it freezes mail or sends a snapshot.\
+   It sends `mailbox.handover.v1` and the session host tokens in two frames in place of the legacy Boolean reply.\
    The new owner accepts either reply within the same four seconds.\
    After confirmation it waits at most one second for the old owner to release its mail markers.\
    If the new owner cannot take the lock, it refuses the transfer.\

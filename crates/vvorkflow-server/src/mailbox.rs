@@ -48,7 +48,7 @@ const QUEUE_TIMEOUT: Duration = Duration::from_secs(10);
 #[derive(Serialize, Deserialize)]
 enum Request {
     #[serde(rename = "session.matchProcesses")]
-    MatchProcesses(vvorkflow_protocol::MatchProcesses),
+    MatchProcesses(Box<session_host::MatchProcesses>),
     Configure(Vec<peers::Destination>),
     ClaudeUsage {
         session: String,
@@ -742,7 +742,7 @@ impl Mail {
                 return Ok(Answer::Listen(member.signal.subscribe()));
             }
             Command::Clear => {
-                let offer = resume::Handoff::new(member.origin.as_ref(), caller.map(|(_, id)| id));
+                let offer = resume::Handoff::new(member.origin.as_ref(), caller);
                 self.end(&mut members, id, offer);
                 return Ok(Answer::Once(Value::Null));
             }
@@ -1146,7 +1146,7 @@ pub(crate) async fn serve<S: AsyncRead + AsyncWrite + Unpin>(
             return;
         }
         Request::MatchProcesses(request) => {
-            session_host::serve(&mut ws, shared, client, request).await;
+            session_host::serve(&mut ws, shared, client, *request).await;
             return;
         }
         Request::ClaudeUsage {
