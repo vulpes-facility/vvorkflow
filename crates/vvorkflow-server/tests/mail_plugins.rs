@@ -628,6 +628,7 @@ async fn codex_plugin_uses_the_host_hook_command_and_only_joins_workspace_termin
             &[handler[field].as_str().unwrap()],
             Some(json!({
                 "hook_event_name":event, "session_id":id, "turn_id":turn, "cwd":cwd,
+                "prompt": if event == "UserPromptSubmit" { "vvorkflow: new mail." } else { "" },
                 "tool_name":"Bash", "tool_response":if drained { "{\"remaining\":0}\n" } else { "" }
             })),
         )
@@ -661,6 +662,11 @@ async fn codex_plugin_uses_the_host_hook_command_and_only_joins_workspace_termin
             manifest["hooks"]["hooks"][event][0]["hooks"][0]["async"],
             true
         );
+        if event == "UserPromptSubmit" {
+            // The queued notice starts a real turn but cannot answer the
+            // permission prompt that was already open when the turn began.
+            assert!(hook("PermissionRequest", true).await.is_null());
+        }
         // One of two identical subscriptions must return immediately. This
         // gives us a readiness barrier without sleeps or a real Codex client.
         let (returned, mut waiting) = match futures_util::future::select(
@@ -678,7 +684,9 @@ async fn codex_plugin_uses_the_host_hook_command_and_only_joins_workspace_termin
             let waiting = waiting.await;
             panic!("No subscription returned at once.\n{returned}\n{waiting}");
         }
-        assert!(hook("PermissionRequest", true).await.is_null());
+        if event == "PostToolUse" {
+            assert!(hook("PermissionRequest", true).await.is_null());
+        }
         let sent = run(
             terminal.agent(&sender),
             &["dm", "send", recipient, "private", "--key", event],

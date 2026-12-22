@@ -479,9 +479,6 @@ pub(super) async fn hook(name: &str, parent: Option<&str>) -> Result<(), String>
             name
             @ ("UserPromptSubmit" | "PermissionRequest" | "PostToolUse" | "Stop" | "Interrupt"),
         ) if agent == Agent::Codex => {
-            if name == "UserPromptSubmit" && prompts::is_notice(&input) {
-                return Ok(());
-            }
             if matches!(name, "Stop" | "Interrupt") {
                 // End the active wait before a release can wake it.
                 codex_turn(native, name, &input).await?;

@@ -74,12 +74,15 @@ fn codex_holds(event: &str, input: &Value) -> Vec<Action> {
     match event {
         "PermissionRequest" => vec![enter(permission(), Kind::Permission)],
         "PostToolUse" => vec![leave(permission()), leave(holds::QUEUE.into())],
-        "SessionStart" | "UserPromptSubmit" | "Stop" | "Interrupt" => vec![Action::ClearAll],
+        // A queued notice starts a turn and its waiter, but cannot
+        // answer a pending question or grant permission.
+        "UserPromptSubmit" if !is_notice(input) => vec![Action::ClearAll],
+        "SessionStart" | "Stop" | "Interrupt" => vec![Action::ClearAll],
         _ => vec![],
     }
 }
 
-pub(super) fn is_notice(input: &Value) -> bool {
+fn is_notice(input: &Value) -> bool {
     input["prompt"].as_str().is_some_and(|s| s.trim() == NOTICE)
 }
 
@@ -158,7 +161,13 @@ mod tests {
             serde_json::to_value(other).unwrap(),
             serde_json::to_value(codex_holds("PermissionRequest", &input)).unwrap()
         );
-        assert!(is_notice(&json!({"prompt":format!(" {NOTICE}\n")})));
+        assert!(
+            codex_holds(
+                "UserPromptSubmit",
+                &json!({"prompt":format!(" {NOTICE}\n")})
+            )
+            .is_empty()
+        );
         for event in ["SessionStart", "UserPromptSubmit", "Stop", "Interrupt"] {
             assert!(matches!(
                 codex_holds(event, &input).as_slice(),
