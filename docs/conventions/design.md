@@ -241,7 +241,8 @@ These rules apply to each kind of tab in each group of the editor area: a file, 
    The editor tabs, settings search and category controls MUST stay in place when the user scrolls the results.
 5. **Hotkeys** MUST show a search field above a table with **Command** and **Hotkey** columns.\
    Include commands with no assigned key.\
-   Show the reset action in each row that has a user shortcut.
+   Show the reset action in each row that has a user shortcut.\
+   The field of a command shows its first key, and the other keys of the command show under the field, as the description of the field.
 
 ## Agents
 
@@ -385,6 +386,8 @@ An agent runs its real TUI in it (value 3).
      The menu belongs to the terminal for pending reads. Cancel the queue when focus leaves both.
    - On macOS and Linux, a program that requests mouse reports gets the middle button unless Shift is down.\
      Keep the order of reads and later input, and use the same limits and cancellation rules as on Windows.
+   - On each system, Ctrl+Tab, Ctrl+PageUp and Ctrl+PageDown, also with Shift, go to the workbench, because the terminals of the systems keep them for their tabs: Windows Terminal Ctrl+Tab, GNOME Terminal Ctrl+PageUp and Ctrl+PageDown, and Terminal.app Ctrl+Tab.\
+     Only such a key of a command runs the command, and the program gets each other such key ([Tabs](../architecture/workbench.md#tabs)).
    - The shortcut of the Explorer (`mod+Shift+E`) is one of those keys, and it moves the focus out of the terminal (SC 2.1.2).
 4. The Explorer tooltip and the **Show Explorer** command in the palette show the shortcut.\
    The accessible description of the terminal input explains how to move focus to the Explorer.\

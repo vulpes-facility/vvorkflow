@@ -58,6 +58,33 @@ describe('terminalKeyTarget', () => {
     )
   })
 
+  it('gives Ctrl+Tab, Ctrl+PageUp and Ctrl+PageDown to the workbench on each system, as the terminals keep them for their tabs', () => {
+    for (const platform of ['windows', 'macos', 'linux'] as const) {
+      for (const name of ['Tab', 'PageUp', 'PageDown']) {
+        for (const shiftKey of [false, true])
+          expect(
+            terminalKeyTarget(key(name, { ctrlKey: true, shiftKey }), platform),
+            `${platform} ${name}`,
+          ).toBe('workbench')
+        // Without Ctrl, or with Alt, the keys go to the program.
+        expect(terminalKeyTarget(key(name), platform), platform).toBe(
+          'terminal',
+        )
+        expect(
+          terminalKeyTarget(
+            key(name, { ctrlKey: true, altKey: true }),
+            platform,
+          ),
+          platform,
+        ).toBe('terminal')
+      }
+      expect(
+        terminalKeyTarget(key('Tab', { shiftKey: true }), platform),
+        platform,
+      ).toBe('terminal')
+    }
+  })
+
   it('gives the function keys to the program, which uses them, as Midnight Commander does', () => {
     for (const platform of ['windows', 'macos', 'linux'] as const) {
       for (const name of ['F1', 'F6', 'F10']) {

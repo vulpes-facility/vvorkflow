@@ -177,7 +177,8 @@ export function terminalBindings(
         if (!event.repeat) copy(terminal, platform === 'windows')
         return false
       }
-      if (platform === 'macos') return target !== 'workbench'
+      // A Command key of no command makes no input on macOS.
+      if (platform === 'macos') return target !== 'workbench' || !event.metaKey
       if (platform === 'linux' && event.altKey) return true
       // Registered shortcuts have already run in the window capture phase.
       // The keyboard modes send these keys themselves.

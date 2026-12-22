@@ -40,10 +40,13 @@ The workbench model MUST check that the command is available for the current tar
 A delayed palette selection MUST expire if the workspace or the target tab changes.
 A modal dialog MUST keep the commands of the window from changing the workbench behind it.
 
-One table in `apps/desktop/src/pages/workbench/model/shortcuts.ts` has the name and the key of each command of the workbench and of the editor, with the keys that the system and text fields keep.\
+One table in `apps/desktop/src/pages/workbench/model/shortcuts.ts` has the name and the keys of each command of the workbench and of the editor, with the keys that the system and text fields keep.\
 Two commands MUST NOT have the same key on a platform, and a test checks each platform.\
+A command MAY have more than one key, and each key runs it.\
+Its first key MUST be a key of each platform, because the menus, the palette and the tooltips show only the first key.\
+A key with `cmd` is a key of macOS only.\
 In a terminal, a key that the terminal gives to a program still goes to the program ([Terminal](../conventions/design.md#terminal)).\
-The menus, the palette, the tooltips, the editor, and Hotkeys read their keys from this table.\
+The menus, the palette, the tooltips, the editor, and Hotkeys read their keys from this table, and a key of the window runs the command of the table that has the key.\
 A command has one name: the menus, the palette, the buttons, and Hotkeys read it from this table, and no other list keeps a copy.\
 Only a command of a terminal profile or of a terminal session has a name of its own, from its profile or its title.
 
@@ -90,12 +93,48 @@ The position is only the fallback.
    Thus a layout that is not Latin keeps the shortcuts in their places.
 6. Each other key is its name, such as `F1`, `Enter` or `Insert`.
 
+A shortcut is Ctrl or Command with a letter, a digit, the comma, or a key with a name that the table uses, such as `Tab`.\
+When `key` is `Unidentified`, the rule also accepts `code` for the named keys `Tab`, `PageUp` and `PageDown`.\
+Another name, such as `Shift`, `Dead` or `Process`, makes no shortcut.\
+Another ASCII character, such as `]`, makes a shortcut only when `key` has the character and Alt is not down, because Alt with a character makes text: AltGr on Windows, and Option on macOS.\
+Thus the position of a dead key makes no shortcut.\
+The character is the value of `key` as the webview of the system gives it, and the rule has no case for a webview.\
+In the app on macOS, WKWebView gives Command+Shift+] as `key` `]` with `shiftKey` and `metaKey` (`code` `BracketRight`), and Command+Shift+[ as `[`, so their shortcuts are `cmd+shift+]` and `cmd+shift+[`.\
+It gives Control+Tab as `key` `Tab` with `ctrlKey`.\
+Chromium gives `}` and `{` for the same keys with Shift.\
+On Linux, GTK gives Ctrl+Shift+Tab as `ISO_Left_Tab`.\
+With a text area in focus, WebKitGTK 2.54.3 gives the page `key` `Unidentified`, `code` `Tab`, `ctrlKey` and `shiftKey`.\
+For Ctrl+Tab, Ctrl+PageUp and Ctrl+PageDown, both `key` and `code` are `Tab`, `PageUp` and `PageDown`, respectively.
+
 `apps/desktop/tests/keyboard-layouts.test.ts` checks the rule with one layout for each class: Korean (not Latin, with an IME), English (US), English (US, international) with dead keys, German (AltGr text), French AZERTY (moved Latin letters) and Russian (not Latin, with no Latin letters).
 
 A key goes to the window, that is, to its shortcuts, to `F6` and to the keys of the menu bar, only when no control and no IME has it, no modal dialog is open, and the focus is not in a key recorder, a menu or an inert part.\
 An open menu keeps its keys, and on Windows and Linux, `F10` and `Alt` close it (see "Menus").\
 A terminal keeps each key that `terminalKeyTarget` does not give to the workbench.\
 `keyOwner` in `apps/desktop/src/pages/workbench/model/command-input.ts` has this rule.
+
+### Tabs
+
+1. **Next tab** and **Previous tab** move to the next and the previous tab of the active group, in the order of its tab strip.\
+   After the last tab, the next tab is the first tab, and before the first tab, the previous tab is the last tab, as in Windows Terminal.\
+   The order is the order of the strip, not the order of the last use.
+2. Their keys are the keys of the tabs of the terminals of each system:
+
+   | Command      | Windows and Linux               | macOS                                                |
+   | ------------ | ------------------------------- | ---------------------------------------------------- |
+   | Next tab     | `Ctrl+Tab`, `Ctrl+PageDown`     | `Control+Tab`, `Control+PageDown`, `Cmd+Shift+]`     |
+   | Previous tab | `Ctrl+Shift+Tab`, `Ctrl+PageUp` | `Control+Shift+Tab`, `Control+PageUp`, `Cmd+Shift+[` |
+
+   On macOS, the key of Command+Shift+] and Command+Shift+[ is the character that WKWebView gives with Command and Shift, `]` and `[` on a US layout, by the [keyboard rule](#keyboard).\
+   The user can change the keys in Hotkeys ([Settings](#settings), item 8).
+
+3. The keys MUST work from each tab, also from a terminal tab: the terminal gives them to the workbench ([Terminal](../conventions/design.md#terminal)).\
+   The page of a browser tab is a separate webview, which keeps its keys.
+4. The content of the new tab MUST get the keyboard focus in the event of the key, as at a press on a tab: the input of a terminal or of an editor, or else the first control of the content.\
+   Thus the keys after the key go to the new tab.\
+   From the command palette, the content gets the focus when the palette closes.
+
+`adjacentTab` in `apps/desktop/src/pages/workbench/model/tab-order.ts` has the order, and `apps/desktop/e2e/tab-switch.spec.ts` checks the keys from a terminal tab and from an editor tab.
 
 ## Command palette
 
@@ -398,6 +437,8 @@ A peer engine and a remote client never reach them.
 8. **Hotkeys** lists each command that accepts a user shortcut.\
    The search above the table filters the rows by command name or key combination.\
    The user can change or reset a hotkey in its row.\
+   The user can give a command Ctrl or Command with a letter, a digit or the comma.\
+   The key that the user gives a command takes the place of each key of the command in the table.\
    The app MUST check for conflicts with all commands, including those that the search hides.
 
 Status: the app settings are done (M7), and the workspace and the project layers (M9), in `apps/desktop/src/pages/workbench/api/settings-layers.ts`.\

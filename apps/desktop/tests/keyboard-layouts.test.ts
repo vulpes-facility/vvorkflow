@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import {
   bindings,
   chord,
+  keysOf,
   normalize,
   shortcutKey,
   systemKeys,
@@ -66,6 +67,13 @@ const us = keys({
   ',': [',', 'Comma', '<'],
   '`': ['`', 'Backquote', '~'],
   "'": ["'", 'Quote', '"'],
+  // The keys that print { and } with Shift.
+  '[': ['[', 'BracketLeft', '{'],
+  ']': [']', 'BracketRight', '}'],
+  // The keys with a name, which each layout has.
+  Tab: ['Tab', 'Tab', 'Tab'],
+  PageUp: ['PageUp', 'PageUp', 'PageUp'],
+  PageDown: ['PageDown', 'PageDown', 'PageDown'],
 })
 
 const layouts: Record<string, Layout> = {
@@ -182,14 +190,19 @@ type Modifiers = Partial<
   Record<'ctrlKey' | 'metaKey' | 'altKey' | 'shiftKey', boolean>
 >
 
-/** The keydown of a printed key with modifiers, as a plain object. */
+/**
+ * The keydown of a printed key with modifiers, as a plain object. With
+ * Command, WKWebView gives the character of the key without Shift:
+ * Command+Shift+] gives `]`.
+ */
 function keydown(
   printed: Printed,
   modifiers: Modifiers = {},
   extra: { altGraph?: boolean; isComposing?: boolean; keyCode?: number } = {},
 ) {
   return {
-    key: modifiers.shiftKey ? printed.shifted : printed.key,
+    key:
+      modifiers.shiftKey && !modifiers.metaKey ? printed.shifted : printed.key,
     code: printed.code,
     ctrlKey: false,
     metaKey: false,
@@ -213,15 +226,16 @@ function pressKey(layout: Layout, key: string, os: Platform) {
   const printed = layout[label]
   if (!printed) throw new Error('No printed key ' + label)
   return keydown(printed, {
-    metaKey: mac && parts.includes('mod'),
+    metaKey: mac && (parts.includes('mod') || parts.includes('cmd')),
     ctrlKey: parts.includes('ctrl') || (!mac && parts.includes('mod')),
     altKey: parts.includes('alt'),
     shiftKey: parts.includes('shift'),
   })
 }
 
-const tableKeys = [
-  ...Object.values(bindings).flatMap(({ key }) => (key ? [key] : [])),
+/** The keys of the table and of the system on a platform. */
+const tableKeys = (os: Platform) => [
+  ...Object.keys(bindings).flatMap((id) => keysOf(id, os)),
   ...systemKeys,
 ]
 
@@ -241,7 +255,7 @@ const windowsAltGraph = (
 describe.each(Object.entries(layouts))('the layout %s', (_, layout) => {
   it('runs each command of the window by the key that is printed on it', () => {
     for (const os of platforms)
-      for (const key of tableKeys) {
+      for (const key of tableKeys(os)) {
         const event = pressKey(layout, key, os)
         expect(chord(event, os), `${os} ${key}`).toBe(
           windowsAltGraph(event, os) ? undefined : normalize(key, os),
@@ -327,7 +341,7 @@ describe('the keys of an IME composition (Korean)', () => {
   it('run no command of the window', () => {
     for (const os of platforms)
       for (const extra of composing)
-        for (const key of tableKeys) {
+        for (const key of tableKeys(os)) {
           const event = { ...pressKey(korean, key, os), ...extra }
           expect(chord(event, os), `${os} ${key}`).toBeUndefined()
           expect(
