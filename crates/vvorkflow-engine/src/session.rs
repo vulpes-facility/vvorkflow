@@ -24,6 +24,7 @@ use std::time::{Duration, Instant};
 use portable_pty::{CommandBuilder, MasterPty, PtySize, native_pty_system};
 use vvorkflow_protocol::{EngineError, ErrorCode, TerminalPixels, TerminalProfile};
 
+use crate::RealPath;
 use crate::terminal::{COLUMNS, ROWS, Terminal};
 
 /// The most sessions of an engine.
@@ -1135,6 +1136,9 @@ impl Sessions {
                 format!("The shell does not start: {error}."),
             )
         };
+        // The folder of a session has the form of the folders of the engine,
+        // so the hooks of agents compare it with no call to the file system.
+        let folder = RealPath::resolve(folder).map_err(|error| failed(&error))?;
         let pair = native_pty_system()
             .openpty(PtySize {
                 rows,
@@ -1147,11 +1151,8 @@ impl Sessions {
         let mut command = CommandBuilder::new(program);
         command.args(&profile.arguments);
         // cmd.exe can fall back to the Windows directory for a verbatim
-        // path. Use its DOS spelling when both names address the same folder.
-        #[cfg(windows)]
-        command.cwd(dunce::simplified(folder));
-        #[cfg(not(windows))]
-        command.cwd(folder);
+        // path, so the shell gets the plain spelling of the folder.
+        command.cwd(folder.for_external());
         command.env("TERM", "xterm-256color");
         command.env("COLORTERM", "truecolor");
         command.env("TERM_PROGRAM", "vvorkflow");
@@ -1219,7 +1220,7 @@ impl Sessions {
         let session = Arc::new(Session {
             mailbox_key,
             id,
-            folder: folder.display().to_string(),
+            folder: folder.as_str().to_owned(),
             shell: name,
             workspace,
             launched: launch.as_ref().map(|launch| launch.origin.clone()),

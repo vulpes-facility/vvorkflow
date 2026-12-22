@@ -5,6 +5,7 @@ use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
+use crate::RealPath;
 use crate::file_lists::{FileList, Process};
 
 use vvorkflow_protocol::{ChangedPath, EngineError, ErrorCode, GitStatus};
@@ -70,9 +71,9 @@ fn line_path(output: &[u8]) -> PathBuf {
 
 /// The root of the worktree that holds `folder`, or None when the folder is
 /// not in a git worktree or git is missing.
-pub fn toplevel(folder: &Path) -> Option<PathBuf> {
+pub fn toplevel(folder: &Path) -> Option<RealPath> {
     let output = git(folder, &["rev-parse", "--show-toplevel"]).ok()?;
-    line_path(&output).canonicalize().ok()
+    RealPath::resolve(line_path(&output)).ok()
 }
 
 /// The git directory of a worktree: `.git` of the main worktree, or the
@@ -95,7 +96,7 @@ pub fn common_dir(git_dir: &Path, worktree: &Path) -> Result<PathBuf, EngineErro
 
 /// The worktrees of the repository of `top`, the main worktree first, each
 /// with its branch. A bare repository has no files, so it is left out.
-pub fn worktrees(top: &Path) -> Result<Vec<(PathBuf, Option<String>)>, EngineError> {
+pub fn worktrees(top: &Path) -> Result<Vec<(RealPath, Option<String>)>, EngineError> {
     let output = git(top, &["worktree", "list", "--porcelain", "-z"])?;
     let mut list = Vec::new();
     let mut path: Option<PathBuf> = None;
@@ -108,7 +109,7 @@ pub fn worktrees(top: &Path) -> Result<Vec<(PathBuf, Option<String>)>, EngineErr
             if let Some(path) = path
                 .take()
                 .filter(|_| !bare)
-                .and_then(|path| path.canonicalize().ok())
+                .and_then(|path| RealPath::resolve(path).ok())
             {
                 list.push((path, branch.take()));
             }

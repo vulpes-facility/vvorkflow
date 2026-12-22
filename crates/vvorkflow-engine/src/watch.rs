@@ -305,7 +305,7 @@ fn nested(spot: &Spot) -> BTreeSet<String> {
     crate::git::worktrees(&spot.root)
         .unwrap_or_default()
         .into_iter()
-        .filter_map(|(path, _)| relative(&path, &spot.root))
+        .filter_map(|(path, _)| relative(path.as_path(), &spot.root))
         .filter(|name| !name.is_empty())
         .collect()
 }
