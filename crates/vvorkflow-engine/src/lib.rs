@@ -1052,6 +1052,10 @@ impl Engine {
         let needle = quick_open::needle(&request.query);
         let mut lists = Vec::with_capacity(request.worktrees.len());
         for worktree in &request.worktrees {
+            // A newer text lists no more worktrees.
+            if stop.load(std::sync::atomic::Ordering::Relaxed) {
+                break;
+            }
             lists.push(self.best_files(worktree, &needle, stop)?);
         }
         if stop.load(std::sync::atomic::Ordering::Relaxed) {

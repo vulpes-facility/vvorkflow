@@ -297,6 +297,27 @@ fn quick_open_ranks_in_the_engine_and_a_listed_file_that_is_gone_gives_its_place
         stopped.unwrap_err().code,
         vvorkflow_protocol::ErrorCode::FailedPrecondition
     );
+    // A stopped list looks at no worktree: a worktree that is not open
+    // gives no refusal of its own.
+    let closed = base.path().join("closed").to_string_lossy().into_owned();
+    let request = SearchFiles {
+        worktrees: vec![worktree.clone(), closed.clone()],
+        query: "main".into(),
+    };
+    let stopped = engine.search_files(&request, &AtomicBool::new(true));
+    assert_eq!(
+        stopped.unwrap_err().code,
+        vvorkflow_protocol::ErrorCode::FailedPrecondition
+    );
+    let request = SearchFiles {
+        worktrees: vec![worktree.clone(), closed],
+        query: "main".into(),
+    };
+    let refused = engine.search_files(&request, &AtomicBool::new(false));
+    assert_eq!(
+        refused.unwrap_err().code,
+        vvorkflow_protocol::ErrorCode::PermissionDenied
+    );
     let long = SearchFiles {
         worktrees: vec![worktree],
         query: "a".repeat(1_001),
