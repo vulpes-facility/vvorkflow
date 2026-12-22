@@ -37,6 +37,14 @@ They write the count and the time of each key, and the number and the time of ea
 The page records each title of the active tab with its time, so the baseline measures the echo after the output that came before it, as the user sees it.\
 The page sees the title when the terminal has read the output up to it; the paint follows in the next frame.
 
+Each total of the baseline takes its start and its end from one clock, so that it is never below 0.\
+The clocks of two processes on Windows can differ by about 16 ms.\
+A total that ends in the page starts in the clock of the page: the harness reads `performance.now()` of the page just before it sends the key, the click or the request, so the total also has that one read.\
+The echo of S4b and S4c goes from the key to the title of the echo, the throughput of S4 from the first title of the output to its last, and each time of S5 from the action to the change in the page.\
+`startup.usable` and each other phase of S1 that the harness sees take the clock of the harness, because the process starts before its page has a clock.\
+A part that starts in one process and ends in another, such as a part of the echo path, `startup.document`, `startup.engineAnswer`, `startup.paint` and `frame.lag`, which compares the time of a frame in the generator with its arrival in the page, has `diagnostic` in the result.\
+The summary leaves out the diagnostic series; they only help to find where a total spends its time.
+
 The phases of S1, each from the start of the process:
 
 1. `startup.webviewData`: the WebView2 data folder of the profile appears, only on a new profile.
@@ -64,7 +72,7 @@ The probes send each output twice from the engine and scan each batch of the pag
 The app core and the engine note the parts of the input in the file that `VVORKFLOW_INPUT_TRACE` names, only in the runs of the baseline (`crates/vvorkflow-engine/src/input_trace.rs`).\
 Each line has the part, the time and the count of the key bytes, never the bytes.\
 The answers of the terminal to the queries of a program, such as the place of the cursor, are escape sequences, and they also go to the engine as input, so the bytes in escape sequences do not count.\
-The generator and the harness take their times from `performance.timeOrigin` of Node, which can differ between two processes by about 16 ms on Windows, so a part between them, such as `engine`, can be a few milliseconds below 0.\
+The parts come from the clocks of the page, the harness, the app core, the engine and the generator, so a part can be a few milliseconds below 0, and each part is diagnostic.\
 `blocked` is the time that the generator spent in its own writes before each read.\
 Node can write to a console synchronously, and a program that blocks in its writes reads no key until a write returns.\
 The generator of S4b waits for one turn of its event loop after each block of 64 KiB, as a TUI does, so S4b measures the terminal and not the generator.\
@@ -77,5 +85,5 @@ The same blocking program holds its keys in any terminal, such as Windows Termin
 1. `VVORKFLOW_PERF_OUT` gets `perf-windows.json`, in the form of `apps/desktop/e2e-app/perf/result.schema.json`, and `summary.md`, which the workflow puts in the summary of the run.
 2. Each series has its samples and their median, minimum, maximum, 90th percentile, mean, standard deviation and coefficient of variation.
 3. The result names the computer, the web view and its version, the commit, the build, and where the engine is.
-4. The runners of GitHub differ between runs by 10 to 30%.\
-   So the baseline is three runs of the workflow, and a comparison uses numbers of the same run.
+4. The runners of GitHub differ between runs by 10 to 30%, and the processor of the runner is not always the same model: the result and the summary name it.\
+   So the baseline is three runs of the workflow, and a comparison uses numbers of the same run, or of runs on the same processor.

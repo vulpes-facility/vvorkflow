@@ -32,6 +32,7 @@ import {
   letter,
   newTerminal,
   now,
+  pageNow,
   pause,
   run,
   scenarioRun,
@@ -88,6 +89,11 @@ interface Series {
   discarded?: number[]
   stats?: Stats
   notes?: string
+  /**
+   * A part of a total that takes its start and its end from the clocks of
+   * two processes: the result keeps it, and the summary leaves it out.
+   */
+  diagnostic?: boolean
 }
 
 const series: Series[] = []
@@ -169,7 +175,7 @@ const TREE_ITEM = '[role="treeitem"]'
 /** Opens a project of the projects root from the Welcome tab. */
 async function openProject(cdp: Cdp, name: string, row: string) {
   await usable(cdp, name)
-  const clicked = now()
+  const clicked = await pageNow(cdp)
   await click(cdp, withText(PROJECT, name))
   return (await when(cdp, withText(TREE_ITEM, row))) - clicked
 }
@@ -278,6 +284,9 @@ const PAGE_TIMES = `(() => {
   }
 })()`
 
+/** The phases of S1 from the clock of the page. */
+const PAGE_PHASES = new Set(['document', 'engineAnswer', 'paint'])
+
 // S1: from the start of the process to the first usable window, in phases.
 await scenario('S1 startup', 12, async () => {
   const runs: Record<string, Record<string, number[]>> = {}
@@ -290,7 +299,10 @@ await scenario('S1 startup', 12, async () => {
       throw error
     })
     try {
-      const ready = await usable(started.cdp, SMALL)
+      await usable(started.cdp, SMALL)
+      // The process starts before its page has a clock, so the total takes
+      // the clock of the harness at both ends.
+      const ready = now()
       watch.stop()
       const page = await started.cdp.evaluate<{
         document: number
@@ -334,7 +346,8 @@ await scenario('S1 startup', 12, async () => {
   } finally {
     stopRun([], own.base, app)
   }
-  // A warm start has no new WebView2 data, and no new engine either.
+  // A warm start has no new WebView2 data, and no new engine either. The
+  // times of the page take the clock of the page.
   for (const [variant, entry] of Object.entries(runs))
     for (const [phase, samples] of Object.entries(entry))
       if (samples.some(Number.isFinite))
@@ -344,6 +357,7 @@ await scenario('S1 startup', 12, async () => {
           variant,
           unit: 'ms',
           samples,
+          diagnostic: PAGE_PHASES.has(phase),
         })
 })
 
@@ -394,7 +408,8 @@ await scenario('S5 large folder', 25, async () => {
       const { cdp } = started
       values['explorer.open'] = await openProject(cdp, LARGE, WIDE)
       track(started, own.base)
-      let at = now()
+      // Each total starts and ends in the clock of the page.
+      let at = await pageNow(cdp)
       // The row in the tree item takes the click, as under a pointer.
       await click(cdp, `(${withText(TREE_ITEM, WIDE)}).firstElementChild`)
       const expanded = await cdp.evaluate<string | null>(
@@ -403,7 +418,7 @@ await scenario('S5 large folder', 25, async () => {
       if (expanded !== 'true') await key(cdp, 'ArrowRight', 'ArrowRight', 39)
       values['explorer.expand'] =
         (await when(cdp, withText(TREE_ITEM, 'file-90000.txt'))) - at
-      at = now()
+      at = await pageNow(cdp)
       await cdp.evaluate(SCROLL_TO_END)
       values['explorer.scrollEnd'] =
         (await when(cdp, withText(TREE_ITEM, 'file-99999.txt'))) - at
@@ -415,7 +430,7 @@ await scenario('S5 large folder', 25, async () => {
       )
       // Quick Open lists the first 20,000 paths in their order, which have
       // this file and not those of `wide`.
-      at = now()
+      at = await pageNow(cdp)
       await insert(cdp, QUICK_OPEN)
       try {
         values['quickOpen'] =
@@ -443,7 +458,8 @@ await scenario('S5 large folder', 25, async () => {
         `(() => { const field = document.querySelector('textarea[aria-label="Search text"]'); field.focus(); field.select() })()`,
       )
       await insert(cdp, NEEDLE)
-      at = now()
+      const searched = now()
+      at = await pageNow(cdp)
       await enter(cdp)
       values['search.first'] =
         (await when(
@@ -456,17 +472,17 @@ await scenario('S5 large folder', 25, async () => {
           `[...document.querySelectorAll('p[role="status"]')].some((p) => /results? in [\\d,]+ files?/.test(p.textContent))`,
         )) - at
       // The processor time of the search, after the warm-up.
-      if (rep > 0) searches.push(processes.span(at, now()))
+      if (rep > 0) searches.push(processes.span(searched, now()))
       if (rep === 0)
         notes.push(
           `search: ${await cdp.evaluate<string>(`[...document.querySelectorAll('p[role="status"]')].map((p) => p.textContent).join(' ')`)}`,
         )
 
-      at = now()
+      at = await pageNow(cdp)
       await key(cdp, 'G', 'KeyG', 71, ['ctrl', 'shift'])
       values['git.status'] = (await when(cdp, changes(1500))) - at
       touch(large)
-      at = now()
+      at = await pageNow(cdp)
       values['git.afterChange'] = (await when(cdp, changes(2500))) - at
     })
       .catch((error: unknown) =>
@@ -621,7 +637,8 @@ async function sendKeys(
       sent.push({ at, text: syllable.text, latin: syllable.latin })
     } else {
       const char = String.fromCharCode(97 + (n % 26))
-      const at = now()
+      // The echo ends in the page, so it starts in the clock of the page.
+      const at = await pageNow(cdp)
       await (direct ? direct(char) : letter(cdp, char))
       sent.push({ at, text: char })
     }
@@ -873,6 +890,7 @@ function recordKeys(
           variant,
           unit: 'ms',
           samples,
+          diagnostic: true,
         })
     }
   }
@@ -923,13 +941,13 @@ await scenario('S4 terminal output', 30, async () => {
           })
         })
         if (!flood) continue
+        // From the first title of the output to its last, both in the clock
+        // of the page.
+        const begun = firstTitle(flood.shown, /vvperf flood start=/)
         const done = firstTitle(flood.shown, /done=/)
-        if (done && flood.result.bytes)
+        if (begun && done && flood.result.bytes)
           throughput.push(
-            flood.result.bytes /
-              1024 /
-              1024 /
-              ((done.at - flood.result.start) / 1000),
+            flood.result.bytes / 1024 / 1024 / ((done.at - begun.at) / 1000),
           )
         spanList.push(processes.span(flood.result.start, done?.at ?? now()))
         runs.push(flood)
@@ -978,7 +996,15 @@ await scenario('S4c agent TUI', 12, async () => {
       spanList.push(processes.span(tui.result.start, tui.result.end ?? now()))
       runs.push(tui)
     }
-    record({ scenario: 'S4c', metric: 'frame.lag', unit: 'ms', samples: lags })
+    // The time of a frame comes from the generator, and its arrival from
+    // the page.
+    record({
+      scenario: 'S4c',
+      metric: 'frame.lag',
+      unit: 'ms',
+      samples: lags,
+      diagnostic: true,
+    })
     recordSpan('S4c', 'agent TUI', spanList, true)
     recordKeys('S4c', 'agent TUI', runs)
   })
@@ -1054,8 +1080,10 @@ const lines = [
   '| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |',
   ...series
     .filter(
-      ({ metric }) =>
-        !metric.endsWith('.max') && metric !== 'memory.workingSet',
+      ({ metric, diagnostic }) =>
+        !diagnostic &&
+        !metric.endsWith('.max') &&
+        metric !== 'memory.workingSet',
     )
     .map(({ scenario: id, metric, variant, group, unit, stats }) =>
       stats

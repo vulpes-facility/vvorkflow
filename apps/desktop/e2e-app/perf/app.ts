@@ -8,6 +8,15 @@ import { closeApp, listens, until } from '../webdriver.ts'
 import { Cdp } from './cdp.ts'
 import { PAGE_PROBE } from './probe.ts'
 
+/**
+ * The clock of the page, in ms since the epoch: the start of a total that
+ * ends in the page, so that the total has one clock. The clocks of two
+ * processes on Windows can differ by about 16 ms, which would make a short
+ * total negative.
+ */
+export const pageNow = (cdp: Cdp) =>
+  cdp.evaluate<number>('performance.timeOrigin + performance.now()')
+
 /** Milliseconds since the epoch, with a fraction. */
 export const now = () => performance.timeOrigin + performance.now()
 
@@ -283,7 +292,7 @@ export async function compose(cdp: Cdp, syllable: Syllable): Promise<number> {
     })
     await cdp.send('Input.dispatchKeyEvent', { type: 'keyUp', code })
   }
-  const committed = now()
+  const committed = await pageNow(cdp)
   await insert(cdp, syllable.text)
   return committed
 }
