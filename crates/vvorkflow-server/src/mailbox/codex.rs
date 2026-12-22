@@ -106,9 +106,15 @@ impl Mail {
         }
         state.drained = false;
         let (tx, rx) = oneshot::channel();
-        if state.unread {
+        if state.unread && member.holds.is_empty() {
             let _ = tx.send(());
         } else {
+            if state.unread {
+                // A rearm can meet a hold after the preceding drain.
+                // The last release must return this batch to the waiter.
+                state.unread = false;
+                member.signal.send_modify(|s| s.via_hook = false);
+            }
             state.waiter = Some(tx);
         }
         Answer::Turn(rx)

@@ -7,6 +7,7 @@ mod codex;
 pub(crate) mod discovery;
 pub(crate) mod handover;
 mod history;
+mod holds;
 mod ide;
 mod identity;
 mod ids;
@@ -54,6 +55,12 @@ enum Request {
         session: String,
         key: Uuid,
         report: crate::agent_tools::usage::ClaudeReport,
+    },
+    Hold {
+        agent: Agent,
+        native: Uuid,
+        key: Uuid,
+        action: holds::Action,
     },
     Reattach {
         seen: Option<Uuid>,
@@ -215,6 +222,8 @@ struct Receipt {
 // A slow listener can coalesce consecutive changes in the watch channel.
 #[derive(Clone, Default, Serialize, Deserialize)]
 struct Signal {
+    #[serde(default)]
+    held: bool,
     batch: Option<Uuid>,
     via_hook: bool,
     thread: Option<Uuid>,
@@ -227,6 +236,13 @@ struct Signal {
 impl Signal {
     fn drain(&mut self) -> Option<watch::Receiver<()>> {
         self.batch = None;
+        if self.held {
+            return None;
+        }
+        self.wait_for_owner()
+    }
+
+    fn wait_for_owner(&mut self) -> Option<watch::Receiver<()>> {
         if self.thread.is_none() || self.via_hook {
             return None;
         }
@@ -238,6 +254,8 @@ impl Signal {
 
 #[derive(Serialize, Deserialize)]
 struct Member {
+    #[serde(default)]
+    holds: HashMap<String, holds::Kind>,
     address: Uuid,
     rooms: rooms::Rooms,
     subscriptions: subscriptions::Subscriptions,
@@ -348,7 +366,7 @@ impl Member {
     }
 
     fn notify(&mut self, message: Uuid) {
-        let via_hook = self.turn.notify();
+        let via_hook = self.holds.is_empty() && self.turn.notify();
         self.signal.send_modify(|s| {
             s.batch = Some(message);
             s.via_hook = via_hook;
@@ -434,6 +452,7 @@ impl Mail {
         members.insert(
             id,
             Member {
+                holds: Default::default(),
                 address,
                 rooms: Default::default(),
                 subscriptions: Default::default(),
@@ -979,8 +998,9 @@ async fn follow<S: AsyncRead + AsyncWrite + Unpin>(
         // The notices of this run, until it ends or a continuation of the
         // session takes over. A batch gets its notice only once.
         let ended = loop {
-            let batch = rx.borrow_and_update().batch;
+            let signal = rx.borrow_and_update().clone();
             let seen = delivered.entry(run).or_insert_with(|| monitor.seen.take());
+            let batch = if signal.held { *seen } else { signal.batch };
             latest = batch;
             if batch != *seen {
                 if batch.is_some() && !write(ws, Response::Notice).await {
@@ -1024,9 +1044,15 @@ async fn stream_events<S: AsyncRead + AsyncWrite + Unpin>(
 ) -> Option<Uuid> {
     loop {
         let signal = rx.borrow_and_update().clone();
-        let wanted = signal
-            .batch
-            .filter(|_| !owner || (signal.thread.is_some() && !signal.via_hook));
+        let wanted = if signal.held {
+            // The Codex owner withdraws an outstanding notice. A listener
+            // keeps its cursor so an already seen batch stays quiet.
+            if owner { None } else { delivered }
+        } else {
+            signal
+                .batch
+                .filter(|_| !owner || (signal.thread.is_some() && !signal.via_hook))
+        };
         if wanted != delivered {
             let reply = match (owner, signal.thread, wanted) {
                 (false, _, Some(_)) => Some(Response::Notice),
@@ -1136,6 +1162,12 @@ pub(crate) async fn serve<S: AsyncRead + AsyncWrite + Unpin>(
         shared.mail.peers.discover().await;
     }
     let answer = match request {
+        Request::Hold {
+            agent,
+            native,
+            key,
+            action,
+        } => shared.mail.hold(agent, native, key, action),
         Request::Reattach {
             agent,
             native,
