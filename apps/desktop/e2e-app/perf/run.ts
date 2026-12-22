@@ -406,9 +406,6 @@ const SCROLL_TO_END = `(() => {
 
 /** The variable of the trace of the parts of a search in the engine. */
 const SEARCH_TRACE_VARIABLE = 'VVORKFLOW_SEARCH_TRACE'
-/** The parts of a search in its trace, each summed over the readers. */
-const SEARCH_PARTS = ['list', 'check', 'open', 'read_ms', 'match'] as const
-
 /**
  * The fields of the last line of the search trace `file` past its line
  * `from`, which the engine writes when a search ends, or undefined when no
@@ -523,10 +520,12 @@ await scenario('S5 large folder', 25, async () => {
       if (rep > 0) searches.push(processes.span(searched, now()))
       // The parts of the search in the engine, only from an engine that
       // writes them (`crates/vvorkflow-engine/src/search_trace.rs`).
+      // Each time of a part has a name that ends in `_ms`, as the total.
       const trace = await searchTraceLine(searchTrace, traced)
       if (trace && rep > 0)
-        for (const part of SEARCH_PARTS)
-          (parts[part] ??= []).push(trace[part] ?? NaN)
+        for (const [name, value] of Object.entries(trace))
+          if (name.endsWith('_ms') && name !== 'total_ms')
+            (parts[name.slice(0, -3)] ??= []).push(value)
       if (trace && rep === 0)
         notes.push(
           `search trace: ${trace['files']} files, ${trace['read']} read, ${trace['readers']} readers.`,
@@ -566,7 +565,7 @@ await scenario('S5 large folder', 25, async () => {
   for (const [part, samples] of Object.entries(parts))
     record({
       scenario: 'S5',
-      metric: `search.${part.replace('_ms', '')}`,
+      metric: `search.${part}`,
       unit: 'ms',
       samples,
       // The time of each reader, summed, from the clock of the engine.

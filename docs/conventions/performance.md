@@ -83,7 +83,7 @@ The same blocking program holds its keys in any terminal, such as Windows Termin
 
 The engine notes the parts of each search of S5 in the file that `VVORKFLOW_SEARCH_TRACE` names, only in the runs of the baseline (`crates/vvorkflow-engine/src/search_trace.rs`).\
 The line has the count of the listed and of the read files, the readers, and the time of each part, never a path or a text.\
-The parts are `search.list`, the list of the files before the first read, `search.check`, the check of the folders of each file for git data, `search.open`, the open of each file, `search.read`, the read and the check of its text, and `search.match`, the matcher.\
+The parts are `search.list`, the list of the files before the first read, `search.open`, the open of each file with its checks for git data, `search.read`, the read and the check of its text, and `search.match`, the matcher.\
 The readers run at the same time, and each part is the sum of their times, so a part can be longer than the search.\
 The parts come from the clock of the engine and the total from the clock of the page, so each part is diagnostic.
 
