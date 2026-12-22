@@ -10,7 +10,7 @@ class SelectTests(unittest.TestCase):
     def test_metadata_edit_and_base_change_are_distinct(self):
         event = {"action": "edited", "changes": {"title": {}}}
         self.assertEqual(ci.plan(event, True, ""), "metadata")
-        event.update(changes={"base": {}}, pull_request={"base": {"sha": "0" * 40}})
+        event.update(changes={"base": {}}, pull_request={"base": {"sha": "0" * 40, "ref": "main"}})
         self.assertEqual(ci.plan(event, True, ""), "full")
 
     @patch("ci_plan.git", return_value='{"version":"1.1.2"}')
@@ -75,12 +75,48 @@ class SelectTests(unittest.TestCase):
         api.side_effect = OSError("offline")
         self.assertFalse(ci.verified("sha", "abc", "repo"))
 
+    @patch("ci_plan.verified")
+    @patch("ci_plan.git")
+    def test_develop_never_runs_the_full_suite(self, git, verified):
+        for event, is_pr in (({"pull_request": {"base": {"sha": "base", "ref": "develop"}}}, True),
+                             ({"ref": "refs/heads/develop", "before": "base"}, False)):
+            git.side_effect = ["apps/desktop/src/page.tsx\0.github/workflows/ci.yml\0"]
+            self.assertEqual(ci.plan(event, is_pr, "tree"), "changed")
+            git.side_effect = ["crates/vvorkflow-engine/src/session.rs\0"]
+            self.assertEqual(ci.plan(event, is_pr, "tree"), "native" if is_pr else "changed")
+            git.side_effect = ["docs/architecture.md\0"]
+            self.assertEqual(ci.plan(event, is_pr, "tree"), "docs")
+        git.side_effect = None
+        self.assertEqual(ci.plan({"ref": "refs/heads/develop", "before": "0" * 40}, False, "tree"),
+                         "changed")
+        verified.assert_not_called()
+
+    @patch("ci_plan.verified")
+    @patch("ci_plan.git")
+    def test_pull_requests_into_main_always_run_the_full_suite(self, git, verified):
+        event = {"pull_request": {"base": {"sha": "main", "ref": "main"}}}
+        for paths in ("docs/architecture.md\0", "crates/vvorkflow-engine/src/session.rs\0",
+                      "apps/desktop/src/page.tsx\0"):
+            git.side_effect = [paths]
+            self.assertEqual(ci.plan(event, True, "tree"), "full")
+        verified.assert_not_called()
+        self.assertEqual(ci.plan(dict(event, action="edited", changes={"title": {}}), True, "tree"),
+                         "metadata")
+
+    @patch("ci_plan.version_only", return_value=True)
+    @patch("ci_plan.git")
+    def test_the_release_please_pull_request_keeps_its_version_mode(self, git, _version):
+        git.side_effect = ["\0".join(sorted(ci.VERSION_FILES)) + "\0"]
+        event = {"pull_request": {"base": {"sha": "main", "ref": "main"}}}
+        self.assertEqual(ci.plan(event, True, "tree"), "version")
+
     @patch.dict("os.environ", GITHUB_REPOSITORY="repo")
     @patch("ci_plan.verified", side_effect=[False, True])
     @patch("ci_plan.git")
     def test_release_can_reuse_feature_tests_through_a_develop_merge(self, git, verified):
         git.side_effect = ["app.tsx\0", "main develop", "tree", "base feature", "tree"]
-        self.assertEqual(ci.plan({"before": "main"}, False, "tree"), "verified")
+        push = {"ref": "refs/heads/main", "before": "main"}
+        self.assertEqual(ci.plan(push, False, "tree"), "verified")
         verified.assert_called_with("feature", "tree", "repo")
         git.side_effect = ["app.tsx\0", "main develop", "old"]
-        self.assertEqual(ci.plan({"before": "main"}, False, "tree"), "full")
+        self.assertEqual(ci.plan(push, False, "tree"), "full")
