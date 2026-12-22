@@ -212,8 +212,25 @@ impl Manager {
         self.primary = profile.claim()?;
         let mut previous = None;
         if self.primary.is_none() {
-            previous = timeout(DEADLINE, profile.request()).await.ok().flatten();
+            let deadline = tokio::time::Instant::now() + DEADLINE;
+            previous = tokio::time::timeout_at(deadline, profile.request())
+                .await
+                .ok()
+                .flatten();
             self.primary = profile.claim()?;
+            // The previous owner closed its file, but a child between fork
+            // and exec can briefly retain a copy. Only a positive handover
+            // reply permits waiting, within the original handshake deadline.
+            if previous.is_some() && self.primary.is_none() {
+                let until = deadline.min(tokio::time::Instant::now() + Duration::from_millis(250));
+                while self.primary.is_none() && tokio::time::Instant::now() < until {
+                    tokio::time::sleep_until(
+                        until.min(tokio::time::Instant::now() + Duration::from_millis(10)),
+                    )
+                    .await;
+                    self.primary = profile.claim()?;
+                }
+            }
         }
         if self.primary.is_none() {
             // A newer release already runs, or the owner is unavailable.
@@ -405,17 +422,32 @@ mod tests {
     // The current owner on an earlier endpoint: it holds the lock until the
     // request of the new release, releases its listener, and tells the
     // answer of the new owner.
-    fn owner(manager: &Manager, release: &str) -> tokio::task::JoinHandle<bool> {
+    fn owner(manager: &Manager, release: &str, linger: bool) -> tokio::task::JoinHandle<bool> {
         let profile = manager.profile.as_ref().unwrap();
         let lock = profile.claim().unwrap().unwrap();
         let mut listener = profile.endpoint.of_version(release).bind().unwrap();
         tokio::spawn(async move {
             let (mut ws, local) = request(&mut listener).await;
             assert!(matches!(local, Local::Handover(_)));
+            let inherited = linger.then(|| lock.try_clone().unwrap());
             drop(lock);
             send(&mut ws, &true).await.unwrap();
+            if let Some(copy) = inherited {
+                tokio::time::sleep(Duration::from_millis(40)).await;
+                drop(copy);
+            }
             read(&mut ws).await.unwrap()
         })
+    }
+
+    #[tokio::test]
+    async fn a_brief_copy_of_the_released_lock_does_not_strand_the_successor() {
+        let folder = folder();
+        let mut manager = engine(folder.path());
+        let previous = owner(&manager, "0.0.1", true);
+        manager.start_primary(&mut None).await.unwrap();
+        assert!(!manager.secondary());
+        assert!(previous.await.unwrap());
     }
 
     // The previous owner can still hold the port for a moment as it
@@ -431,7 +463,7 @@ mod tests {
             address: Some(address),
         };
         write(manager.file.as_ref().unwrap(), &preference).unwrap();
-        let previous = owner(&manager, "0.0.1");
+        let previous = owner(&manager, "0.0.1", false);
         let mut direct = None;
         assert_eq!(manager.start_primary(&mut direct).await, Ok(()));
         assert!(manager.primary.is_some() && !manager.secondary());
@@ -453,7 +485,7 @@ mod tests {
             let _taken = request(&mut stuck).await;
             std::future::pending::<()>().await;
         });
-        let previous = owner(&manager, "0.0.1");
+        let previous = owner(&manager, "0.0.1", false);
         let mut direct = None;
         assert_eq!(manager.start_primary(&mut direct).await, Ok(()));
         assert!(!manager.cold);
