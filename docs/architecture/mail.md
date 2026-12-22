@@ -119,6 +119,8 @@ See the [README](../../README.md#install-the-pager-plugin) for installation and 
    The snapshot MUST stay on the local access connection. It MUST NOT exceed 32 MiB.\
    If the export is too large, the previous owner keeps the mailboxes and resumes delivery.\
    The new owner takes the credential files, locks the pending mail markers when available and watches the original terminals.\
+   It requests only the session IDs in the snapshot from each original host, with that host's token.\
+   A second handover keeps these tokens even if the intermediate engine has no sessions and exits.\
    It opens peer links with a new engine ID and the same run IDs. A sender can retry an interrupted delivery with the same key.\
    A cold restart invalidates registrations and clears the saved mailboxes in memory.\
    A new registration for the same public address, harness and full workspace key then gets its rooms and unacknowledged letters from the history.\

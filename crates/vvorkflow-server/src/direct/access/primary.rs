@@ -490,6 +490,36 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_request_for_mail_needs_proof_before_any_freeze_or_release() {
+        let dir = folder();
+        let (mut manager, mut direct, _) = primary(dir.path()).await;
+        let mail = Arc::new(crate::mailbox::Mail::default());
+        let profile = manager.profile.clone().unwrap();
+        for host_proof in [
+            None,
+            Some(vec![0; 32]),
+            profile.proof(&profile.endpoint, "998.0.0"),
+        ] {
+            let change = Change::Handover(Handover {
+                profile: profile.key.clone(),
+                release: "999.0.0".into(),
+                first: vvorkflow_protocol::FIRST_SESSION_PROTOCOL,
+                protocol: vvorkflow_protocol::PROTOCOL_VERSION,
+                mail_handover: Some(1),
+                host_proof,
+            });
+            let (reply, rx) = oneshot::channel();
+            manager
+                .apply(Command { reply, change }, &mut direct, &mail)
+                .await;
+            assert!(rx.await.unwrap().is_err());
+            assert!(profile.active() && !manager.secondary());
+            assert!(mail.freeze().await.is_ok());
+            mail.finish_transfer(false);
+        }
+    }
+
+    #[tokio::test]
     async fn a_refused_mail_transfer_restores_the_previous_owner() {
         let dir = folder();
         let (mut manager, mut direct, _) = primary(dir.path()).await;

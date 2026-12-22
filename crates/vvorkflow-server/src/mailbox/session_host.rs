@@ -530,7 +530,15 @@ mod tests {
         scoped.monitor_key = None;
         scoped.registration.as_mut().unwrap().workspace = Some("other".into());
         assert!(first.sessions().matches(&scoped).sessions.is_empty());
+        // The middle version has no terminals. Its successor needs the
+        // original host grant even after that middle engine retires.
+        let middle = old.of_version("0.10.1");
+        let between = start(&middle, &Arc::new(Engine::new(&root).unwrap()), &settings).await;
         let primary = start(&new, &second, &settings).await;
+        timeout(Duration::from_secs(5), between)
+            .await
+            .unwrap()
+            .unwrap();
         // Knowing the profile name, process and monitor key is insufficient.
         let profile_key = discovery::resolve(old.clone(), None)
             .unwrap()
