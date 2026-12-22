@@ -11,6 +11,8 @@ APP = "apps/desktop/src-tauri/tauri.conf.json"
 MANIFEST = ".release-please-manifest.json"
 CHANGELOG = "CHANGELOG.md"
 VERSION_FILES = {APP, MANIFEST, CHANGELOG}
+# The branch of the release pull request of release-please.
+RELEASE_PLEASE = "release-please--branches--main--components--vvorkflow"
 JOBS = {"plan", "checks", "video", "app", "app-windows", "app-macos",
         "crates (macos-15)", "crates (windows-2025)", "screens"}
 
@@ -118,14 +120,29 @@ def select(paths, base, is_pr):
 
 
 def plan(event, is_pr, tree):
-    if is_pr and event["action"] == "edited" and "base" not in event.get("changes", {}):
+    if is_pr and event.get("action") == "edited" and "base" not in event.get("changes", {}):
         return "metadata"
+    target = (event["pull_request"]["base"]["ref"] if is_pr
+              else event.get("ref", "").removeprefix("refs/heads/"))
     base = event["pull_request"]["base"]["sha"] if is_pr else event["before"]
     if not base.strip("0"):
-        return "full"
+        # The first push of develop has no base to select the browser tests
+        # from, so it runs every other job of the changed mode.
+        return "native" if target == "develop" else "full"
     paths = set(git("diff", "--name-only", "--no-renames", "-z", base, "HEAD").split("\0")[:-1])
     mail_versions(paths, base)
+    if is_pr and target == "main":
+        # A release or a hotfix is the verification on all systems: it runs
+        # the full suite and never reuses another run. Only the pull request
+        # of release-please can change only the version.
+        release_please = event["pull_request"].get("head", {}).get("ref") == RELEASE_PLEASE
+        return ("version" if release_please and paths == VERSION_FILES and version_only(base)
+                else "full")
     mode = select(paths, base, is_pr)
+    if target == "develop":
+        # The integration branch never runs the full suite. The browser tests
+        # run only for the tests that the change touches.
+        return "changed" if mode == "full" else mode
     if mode != "full":
         return mode
 
