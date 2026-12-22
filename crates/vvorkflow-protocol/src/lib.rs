@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 
 /// The version of this protocol. It changes at each change that an older
 /// client or engine cannot read, also a new method.
-pub const PROTOCOL_VERSION: u32 = 14;
+pub const PROTOCOL_VERSION: u32 = 15;
 
 /// The first protocol version whose session requests, frames, and session
 /// events keep their shape in each later version, so that an app can use the
@@ -164,6 +164,25 @@ pub enum Request {
     /// Keeps the state of the tabs of a workspace. Answers [`Done`].
     #[serde(rename = "workspace.saveState")]
     SaveWorkspaceState(SaveWorkspaceState),
+    /// Answers the [`AgentLaunchPolicy`] of the engine, and sends
+    /// `agent.launchPolicyChanged` once after its next change. Since protocol
+    /// 15.
+    #[serde(rename = "agent.launchPolicy")]
+    ReadLaunchPolicy(ReadLaunchPolicy),
+    /// Replaces the [`AgentLaunchPolicy`] of the engine. Answers the policy
+    /// that the engine keeps. Since protocol 15.
+    #[serde(rename = "agent.setLaunchPolicy")]
+    SetLaunchPolicy(AgentLaunchPolicy),
+    /// Answers each [`AgentCatalog`], and sends `agent.catalogChanged` once
+    /// after its next change. Since protocol 15.
+    #[serde(rename = "agent.catalog")]
+    ReadAgentCatalog(ReadAgentCatalog),
+    /// Sends the IDE events of a workspace to this connection, in place of
+    /// those of the last watch: `ide.open`, and `session.created` to a
+    /// connection that also runs terminals. With no workspace, the
+    /// connection gets none. Answers [`Done`]. Since protocol 15.
+    #[serde(rename = "ide.watch")]
+    WatchIde(WatchIde),
     /// Stops the engine process. Answers [`Done`], then the process stops.
     /// It is valid before `hello`, and its shape never changes, so that each
     /// app can stop an engine of an older version.
@@ -224,6 +243,8 @@ pub enum Response {
     Files(FileList),
     Workspace(Workspace),
     RecentWorkspaces(Vec<RecentWorkspace>),
+    LaunchPolicy(AgentLaunchPolicy),
+    AgentCatalogs(Vec<AgentCatalog>),
     Done(Done),
 }
 
@@ -506,12 +527,22 @@ pub struct MailPeer {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
 pub struct MailRun {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub workspace: Option<String>,
     pub id: String,
     pub agent: MailAgent,
     pub remote: Option<MailPeer>,
+    /// The public mail ID of the agent that launched the terminal of this
+    /// run. Only `mail.read` of the owner has it, never a peer. Since
+    /// protocol 15.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub launched_by: Option<String>,
+    /// The terminal session of this run. Only `mail.read` of the owner has
+    /// it, never a peer. Since protocol 15.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub terminal: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -658,6 +689,27 @@ pub enum MailRecordKind {
     Join,
     Leave,
     Describe,
+    /// An agent launched a terminal. Since protocol 15.
+    Launch,
+}
+
+/// The terminal that an agent launched, in its ledger.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct MailLaunch {
+    pub profile: String,
+    /// The terminal session that the launch started.
+    pub session: String,
+    /// The absolute path of the folder of the session.
+    pub folder: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub effort: Option<String>,
+    /// The public mail ID of the agent in the new terminal, once it
+    /// registered.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub child: Option<String>,
 }
 
 /// A message, or in a room log also a join, a leave or a new description.
@@ -676,6 +728,9 @@ pub struct MailRecord {
     pub reply_to: Option<String>,
     pub body: Option<String>,
     pub description: Option<String>,
+    /// The terminal of a launch. Since protocol 15.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub launch: Option<MailLaunch>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -772,7 +827,8 @@ pub struct TerminalPixels {
 #[serde(rename_all = "camelCase")]
 pub struct SessionInfo {
     pub id: String,
-    /// The last title that the program set, or the name of the shell program.
+    /// The last title that the program set, or the name of the shell program,
+    /// or the launch profile of a session that an agent launched.
     pub title: String,
     /// The absolute path of the folder where the shell started.
     pub folder: String,
@@ -782,6 +838,36 @@ pub struct SessionInfo {
     /// protocol 5.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub workspace: Option<String>,
+    /// The launch of an agent that started the session, or none for a
+    /// terminal of the user. Since protocol 15.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub launched: Option<SessionLaunch>,
+}
+
+/// How an agent launched a terminal session (`docs/architecture/terminals.md`).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct SessionLaunch {
+    /// The ID of the launch.
+    pub id: String,
+    /// The terminal session of the agent that launched it.
+    pub parent_id: String,
+    /// The public mail ID of the agent that launched it, if it had one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parent_agent: Option<String>,
+    /// The program of the agent that launched it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parent_program: Option<MailAgent>,
+    /// The launch profile: `claude`, `codex`, `agy` or `shell`.
+    pub profile: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub effort: Option<String>,
+    /// 1: a launched session never launches another one.
+    pub depth: u8,
+    /// UTC milliseconds.
+    pub launched_ms: u64,
 }
 
 /// Opens a workspace (`docs/architecture.md`, "Workspaces").
@@ -894,6 +980,19 @@ pub enum Event {
     /// The last status line report changed. Carry no account data.
     #[serde(rename = "agent.usageChanged")]
     AgentUsageChanged(ReadAgentUsage),
+    /// An agent asks the workbench of its workspace to open a file or a diff
+    /// in a background tab. Since protocol 15.
+    #[serde(rename = "ide.open")]
+    IdeOpen(IdeOpen),
+    /// A terminal session started in a watched workspace. Since protocol 15.
+    #[serde(rename = "session.created")]
+    SessionCreated(SessionInfo),
+    /// Read the launch policy again. Since protocol 15.
+    #[serde(rename = "agent.launchPolicyChanged")]
+    LaunchPolicyChanged(LaunchPolicyChanged),
+    /// Read the agent catalog again. Since protocol 15.
+    #[serde(rename = "agent.catalogChanged")]
+    AgentCatalogChanged(AgentCatalogChanged),
     /// The connection of the app core to the engine ended.
     #[serde(rename = "connection.closed")]
     ConnectionClosed(ConnectionClosed),
@@ -931,6 +1030,157 @@ pub struct WorktreeChanged {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct ConnectionClosed {}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct LaunchPolicyChanged {}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct AgentCatalogChanged {}
+
+/// A file or a diff that an agent asks the workbench to open.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct IdeOpen {
+    /// The key of the workspace.
+    pub workspace: String,
+    /// The absolute path of an open worktree of the workspace.
+    pub worktree: String,
+    /// The path of the file, relative to the worktree, with `/` between the
+    /// names.
+    pub path: String,
+    pub kind: IdeOpenKind,
+    /// The line, from 1.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub line: Option<u32>,
+    /// The column, from 1.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub column: Option<u32>,
+    /// The program of the agent that asks.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent: Option<MailAgent>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum IdeOpenKind {
+    File,
+    Diff,
+}
+
+/// Reads the launch policy of the engine.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, JsonSchema)]
+pub struct ReadLaunchPolicy {}
+
+/// What the owner lets agents launch through `vv ide`
+/// (`docs/architecture/limits.md`). Each field has a default, so the policy
+/// of an engine without a file is off.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", default)]
+pub struct AgentLaunchPolicy {
+    pub enabled: bool,
+    /// The launched sessions that run at once: 1 to 4.
+    pub max_concurrent: u8,
+    pub profiles: LaunchProfiles,
+}
+
+impl Default for AgentLaunchPolicy {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            max_concurrent: 2,
+            profiles: LaunchProfiles::default(),
+        }
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", default)]
+pub struct LaunchProfiles {
+    pub claude: AgentLaunchProfile,
+    pub codex: AgentLaunchProfile,
+    pub agy: AgentLaunchProfile,
+    pub shell: ShellLaunchProfile,
+}
+
+/// The models and the efforts that an agent may launch with.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", default)]
+pub struct AgentLaunchProfile {
+    pub enabled: bool,
+    pub models: Vec<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub default_model: Option<String>,
+    pub efforts: Vec<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub default_effort: Option<String>,
+}
+
+/// A shell has no model and no effort.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", default, deny_unknown_fields)]
+pub struct ShellLaunchProfile {
+    pub enabled: bool,
+}
+
+/// Reads the models and the efforts that the agent programs offer.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, JsonSchema)]
+pub struct ReadAgentCatalog {
+    /// Asks the programs again before the answer.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub refresh: Option<bool>,
+}
+
+/// The models and the efforts of one agent program.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct AgentCatalog {
+    pub agent: MailAgent,
+    /// The version of the program, or none when it was not found.
+    pub cli_version: Option<String>,
+    /// UTC milliseconds of the last good read, or none.
+    pub updated_at: Option<u64>,
+    /// Where the last good read came from, or none.
+    pub source: Option<AgentCatalogSource>,
+    pub models: Vec<CatalogModel>,
+    pub efforts: Vec<String>,
+    /// The program changed since the last good read.
+    #[serde(default)]
+    pub stale: bool,
+    /// Why the last read failed. The last good read stays.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum AgentCatalogSource {
+    /// The program listed its models.
+    Cli,
+    /// The aliases that the program documents.
+    Aliases,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct CatalogModel {
+    pub id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
+    pub is_default: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub efforts: Option<Vec<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub default_effort: Option<String>,
+}
+
+/// Sends the IDE events of one workspace to this connection, or with no
+/// workspace ends the watch.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct WatchIde {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub workspace: Option<String>,
+}
 
 /// The kinds of the binary frames of the terminal output.
 pub const FRAME_OUTPUT: u8 = 0;
@@ -1436,6 +1686,11 @@ pub fn schema() -> schemars::Schema {
         list_recent_workspaces: ListRecentWorkspaces,
         recent_workspace: RecentWorkspace,
         save_workspace_state: SaveWorkspaceState,
+        read_launch_policy: ReadLaunchPolicy,
+        agent_launch_policy: AgentLaunchPolicy,
+        read_agent_catalog: ReadAgentCatalog,
+        agent_catalog: AgentCatalog,
+        watch_ide: WatchIde,
         engine_error: EngineError,
     }
     let mut schema = schemars::generate::SchemaSettings::draft2020_12()
@@ -1597,6 +1852,152 @@ mod tests {
         };
         let agent = serde_json::to_value(agent).unwrap();
         assert_eq!(agent, json!({"kind": "agent", "id": "a1"}));
+    }
+
+    // Protocol 15: the IDE actions of agents (docs/architecture/protocol.md).
+    #[test]
+    fn the_ide_requests_and_events_have_their_methods() {
+        let parse = |value: serde_json::Value| {
+            serde_json::from_value::<ClientMessage>(value)
+                .unwrap()
+                .request
+        };
+        assert!(matches!(
+            parse(json!({"id": 1, "method": "agent.launchPolicy", "params": {}})),
+            Request::ReadLaunchPolicy(ReadLaunchPolicy {})
+        ));
+        let set = parse(
+            json!({"id": 2, "method": "agent.setLaunchPolicy", "params": {
+                "enabled": true, "maxConcurrent": 3,
+                "profiles": {"claude": {"enabled": true, "models": ["opus"], "defaultModel": "opus",
+                    "efforts": ["high"], "defaultEffort": "high"}, "shell": {"enabled": true}}
+            }}),
+        );
+        let Request::SetLaunchPolicy(policy) = set else {
+            panic!("not agent.setLaunchPolicy")
+        };
+        assert!(policy.enabled && policy.max_concurrent == 3);
+        assert_eq!(policy.profiles.claude.models, ["opus"]);
+        assert!(!policy.profiles.codex.enabled && policy.profiles.shell.enabled);
+        assert!(matches!(
+            parse(json!({"id": 3, "method": "agent.catalog", "params": {"refresh": true}})),
+            Request::ReadAgentCatalog(ReadAgentCatalog {
+                refresh: Some(true)
+            })
+        ));
+        assert!(matches!(
+            parse(json!({"id": 4, "method": "ide.watch", "params": {}})),
+            Request::WatchIde(WatchIde { workspace: None })
+        ));
+        // A shell runs no model: its profile refuses one.
+        assert!(
+            serde_json::from_value::<ShellLaunchProfile>(json!({"enabled": true, "models": ["x"]}))
+                .is_err()
+        );
+        // The defaults: off, two at once, and no profile approved.
+        let empty: AgentLaunchPolicy = serde_json::from_value(json!({})).unwrap();
+        assert!(!empty.enabled && empty.max_concurrent == 2 && !empty.profiles.claude.enabled);
+        let events = [
+            (
+                Event::IdeOpen(IdeOpen {
+                    workspace: "w".into(),
+                    worktree: "/r".into(),
+                    path: "src/a.rs".into(),
+                    kind: IdeOpenKind::Diff,
+                    line: Some(3),
+                    column: None,
+                    agent: Some(MailAgent::Codex),
+                }),
+                json!({"event": "ide.open", "params": {"workspace": "w", "worktree": "/r",
+                    "path": "src/a.rs", "kind": "diff", "line": 3, "agent": "codex"}}),
+            ),
+            (
+                Event::LaunchPolicyChanged(LaunchPolicyChanged {}),
+                json!({"event": "agent.launchPolicyChanged", "params": {}}),
+            ),
+            (
+                Event::AgentCatalogChanged(AgentCatalogChanged {}),
+                json!({"event": "agent.catalogChanged", "params": {}}),
+            ),
+        ];
+        for (event, expected) in events {
+            assert_eq!(serde_json::to_value(event).unwrap(), expected);
+        }
+        let created = serde_json::to_value(Event::SessionCreated(SessionInfo {
+            id: "s".into(),
+            title: "zsh".into(),
+            folder: "/r".into(),
+            columns: 80,
+            rows: 24,
+            workspace: None,
+            launched: None,
+        }))
+        .unwrap();
+        assert_eq!(created["event"], "session.created");
+    }
+
+    // The new fields are optional, so a client of protocol 4 to 14 reads the
+    // same values as before.
+    #[test]
+    fn the_launch_fields_are_optional() {
+        let session: SessionInfo = serde_json::from_value(
+            json!({"id": "s", "title": "t", "folder": "/r", "columns": 80, "rows": 24}),
+        )
+        .unwrap();
+        assert_eq!(session.launched, None);
+        assert!(
+            serde_json::to_value(&session)
+                .unwrap()
+                .get("launched")
+                .is_none()
+        );
+        let launched = SessionInfo {
+            launched: Some(SessionLaunch {
+                id: "l".into(),
+                parent_id: "p".into(),
+                parent_agent: Some("a1".into()),
+                parent_program: Some(MailAgent::Claude),
+                profile: "codex".into(),
+                model: Some("gpt-5".into()),
+                effort: None,
+                depth: 1,
+                launched_ms: 7,
+            }),
+            ..session
+        };
+        assert_eq!(
+            serde_json::to_value(&launched).unwrap()["launched"],
+            json!({"id": "l", "parentId": "p", "parentAgent": "a1", "parentProgram": "claude",
+                "profile": "codex", "model": "gpt-5", "depth": 1, "launchedMs": 7})
+        );
+        let run = MailRun {
+            workspace: None,
+            id: "a1".into(),
+            agent: MailAgent::Claude,
+            remote: None,
+            launched_by: None,
+            terminal: None,
+        };
+        assert_eq!(
+            serde_json::to_value(&run).unwrap(),
+            json!({"id": "a1", "agent": "claude", "remote": null})
+        );
+        assert_eq!(
+            serde_json::to_value(MailRecordKind::Launch).unwrap(),
+            "launch"
+        );
+        let launch = MailLaunch {
+            profile: "claude".into(),
+            session: "s".into(),
+            folder: "/r".into(),
+            model: None,
+            effort: Some("high".into()),
+            child: None,
+        };
+        assert_eq!(
+            serde_json::to_value(launch).unwrap(),
+            json!({"profile": "claude", "session": "s", "folder": "/r", "effort": "high"})
+        );
     }
 
     /// The committed schema MUST match the types; the TypeScript client is

@@ -171,12 +171,35 @@ pub async fn serve_configured(
             .sessions()
             .on_empty(Arc::new(move || wake.notify_one()));
     }
+    let ide = Arc::new(crate::ide::Ide::default());
+    {
+        let ide = Arc::clone(&ide);
+        engine.sessions().on_created(Arc::new(move |info| {
+            ide.send(crate::ide::IdeEvent::session_created(
+                vvorkflow_engine::session_info(info),
+            ));
+        }));
+    }
+    // The private files of the agent tools are beside `listener.json`, so an
+    // isolated endpoint keeps its own copy.
+    let beside = |name: &str| settings.as_ref().map(|path| path.with_file_name(name));
     let shared = Arc::new(connection::Shared {
         endpoint: endpoint.clone(),
         profile: manager.profile.clone(),
         access,
         greeted: Default::default(),
         usage: Arc::default(),
+        launch: Arc::new(crate::agent_tools::launch::LaunchPolicy::load(beside(
+            crate::agent_tools::launch::FILE,
+        ))),
+        catalog: Arc::new(crate::agent_tools::catalog::Catalog::load(
+            beside(crate::agent_tools::catalog::FILE),
+            Some(Box::new(crate::agent_tools::discovery::Discovery::new(
+                settings.clone(),
+            ))),
+        )),
+        ide,
+        settings: settings.clone(),
         mail: Arc::new(
             mailbox::Mail::new(direct.as_ref().map(|d| d.device.clone())).with_history(endpoint),
         ),

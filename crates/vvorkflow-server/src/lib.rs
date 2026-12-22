@@ -19,6 +19,8 @@ mod endpoint;
 #[cfg(feature = "host")]
 mod host;
 #[cfg(feature = "host")]
+mod ide;
+#[cfg(feature = "host")]
 mod mailbox;
 #[cfg(feature = "host")]
 mod remote;

@@ -12,6 +12,7 @@ pub mod input_trace;
 mod locale;
 pub mod process;
 mod profiles;
+pub use profiles::agents as agent_programs;
 mod search;
 pub mod session;
 mod source_control;
@@ -349,7 +350,20 @@ impl Engine {
             | Request::ResizeSession(_)
             | Request::KillSession(_)
             | Request::ListRecentWorkspaces(_)
+            | Request::ReadLaunchPolicy(_)
+            | Request::SetLaunchPolicy(_)
+            | Request::ReadAgentCatalog(_)
             | Request::Shutdown(_) => return Ok(()),
+            // The events of a workspace carry the paths of its worktrees.
+            Request::WatchIde(watch) => {
+                return match &watch.workspace {
+                    Some(key) => self.check_remote_workspace(key),
+                    None => Err(error(
+                        ErrorCode::PermissionDenied,
+                        "A remote client names the workspace that it watches.".to_owned(),
+                    )),
+                };
+            }
         };
         let root = self.root(worktree)?;
         self.remote_project(&root.path, worktree)
@@ -521,7 +535,11 @@ impl Engine {
             | Request::DetachSession(_)
             | Request::HideSession(_)
             | Request::WriteSession(_)
-            | Request::ResizeSession(_) => {
+            | Request::ResizeSession(_)
+            | Request::ReadLaunchPolicy(_)
+            | Request::SetLaunchPolicy(_)
+            | Request::ReadAgentCatalog(_)
+            | Request::WatchIde(_) => {
                 return Err(error(
                     ErrorCode::FailedPrecondition,
                     "Only the engine process does this request.".to_owned(),
@@ -1390,6 +1408,48 @@ impl Engine {
     }
 
     /// The opened root with this path.
+    /// The open worktrees of the workspace with the key `key`: each open
+    /// folder that is one of its projects or in one, and each open worktree
+    /// of the repository of an open project. An agent of the workspace
+    /// reaches only these (`docs/architecture/limits.md`, "Agent launches").
+    pub fn workspace_worktrees(&self, key: &str) -> Result<Vec<String>, EngineError> {
+        let workspace = self.open_workspace(vvorkflow_protocol::OpenWorkspace {
+            watch: None,
+            path: key.to_owned(),
+        })?;
+        let projects: Vec<PathBuf> = workspace
+            .projects
+            .iter()
+            .filter_map(|project| Path::new(project).canonicalize().ok())
+            .collect();
+        let roots: Vec<Arc<Root>> = self
+            .roots
+            .lock()
+            .expect("the roots lock is never poisoned")
+            .values()
+            .cloned()
+            .collect();
+        let common = |root: &Root| {
+            let git_dir = root.git_dir.as_ref()?;
+            git::common_dir(git_dir, &root.path).ok()
+        };
+        let shared: Vec<PathBuf> = roots
+            .iter()
+            .filter(|root| projects.contains(&root.path))
+            .filter_map(|root| common(root))
+            .collect();
+        Ok(roots
+            .iter()
+            .filter(|root| {
+                projects
+                    .iter()
+                    .any(|project| root.path.starts_with(project))
+                    || (!shared.is_empty() && common(root).is_some_and(|c| shared.contains(&c)))
+            })
+            .map(|root| display(&root.path))
+            .collect())
+    }
+
     fn root(&self, path: &str) -> Result<Arc<Root>, EngineError> {
         let path = absolute(path)?;
         let roots = self.roots.lock().expect("the roots lock is never poisoned");
@@ -1411,6 +1471,19 @@ pub fn session_info(info: session::Info) -> SessionInfo {
         columns: info.columns,
         rows: info.rows,
         workspace: info.workspace,
+        launched: info
+            .launched
+            .map(|origin| vvorkflow_protocol::SessionLaunch {
+                id: origin.id,
+                parent_id: origin.parent,
+                parent_agent: origin.parent_agent,
+                parent_program: origin.parent_program,
+                profile: origin.profile,
+                model: origin.model,
+                effort: origin.effort,
+                depth: session::LaunchOrigin::DEPTH,
+                launched_ms: origin.launched_ms,
+            }),
     }
 }
 

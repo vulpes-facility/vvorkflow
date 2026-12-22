@@ -143,7 +143,7 @@ async fn new_arrivals_wake_a_listener_even_with_unacknowledged_mail() {
     let (writer, reader) = tokio::io::duplex(1024);
     let mut reader = WebSocketStream::from_raw_socket(reader, Role::Client, None).await;
     let mut writer = WebSocketStream::from_raw_socket(writer, Role::Server, None).await;
-    let task = tokio::spawn(async move { events(&mut writer, rx, false, &mut None).await });
+    let task = tokio::spawn(async move { events(&mut writer, rx, false).await });
     let notice = Message::text(r#""Notice""#);
     assert_eq!(
         timeout(Duration::from_secs(2), reader.next())
@@ -232,6 +232,8 @@ fn the_workbench_snapshot_has_live_state_and_each_delivery_changes_it() {
     assert!(changes.has_changed().unwrap());
     let view = mail.snapshot();
     assert_eq!(view.runs.len(), 3);
+    // A run without one verified terminal names no terminal.
+    assert!(view.runs.iter().all(|run| run.terminal.is_none()));
     assert!(!json!(view).to_string().contains("private-key"));
 }
 
@@ -371,7 +373,7 @@ async fn owner_withdraws_only_after_the_last_ack_and_rearms_for_the_next_batch()
     let (writer, reader) = tokio::io::duplex(1024);
     let mut reader = WebSocketStream::from_raw_socket(reader, Role::Client, None).await;
     let mut writer = WebSocketStream::from_raw_socket(writer, Role::Server, None).await;
-    let task = tokio::spawn(async move { events(&mut writer, rx, true, &mut None).await });
+    let task = tokio::spawn(async move { events(&mut writer, rx, true).await });
     let mut first = Some(data(&mail, a, send(id, "one-0")));
     for batch in 0..6 {
         let one = first.take().unwrap();
@@ -445,7 +447,7 @@ async fn an_owner_that_skips_a_drained_batch_releases_ack_without_a_round_trip()
     };
     let (writer, _reader) = tokio::io::duplex(1024);
     let mut writer = WebSocketStream::from_raw_socket(writer, Role::Server, None).await;
-    let task = tokio::spawn(async move { events(&mut writer, rx, true, &mut None).await });
+    let task = tokio::spawn(async move { events(&mut writer, rx, true).await });
     timeout(Duration::from_secs(2), completion.changed())
         .await
         .unwrap()

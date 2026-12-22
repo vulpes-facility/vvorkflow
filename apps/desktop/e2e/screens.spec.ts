@@ -47,6 +47,9 @@ const screens = [
   'screens-workbench--recent-workspaces',
   'screens-workbench--recent-workspaces-light',
   'screens-workbench--terminal',
+  'screens-workbench--agent-actions',
+  'screens-workbench--agent-actions-light',
+  'screens-workbench--agent-actions-reflow-320',
   'screens-workbench--terminal-light',
   'screens-workbench--long-tab-names',
   'screens-workbench--long-tab-names-light',
@@ -193,6 +196,7 @@ const viewports: Record<string, { width: number; height: number }> = {
   'screens-workbench--long-tab-names-reflow-320': { width: 320, height: 640 },
   'screens-workbench--many-tabs-reflow-320': { width: 320, height: 640 },
   'screens-workbench--notice-reflow-320': { width: 320, height: 256 },
+  'screens-workbench--agent-actions-reflow-320': { width: 320, height: 256 },
   'screens-workbench--file-notice-reflow-320': { width: 320, height: 256 },
   'screens-editor--reflow-320': { width: 320, height: 256 },
   'screens-editor--search-reflow-320': { width: 320, height: 320 },
@@ -352,6 +356,19 @@ for (const id of screens) {
     }
     if (id.startsWith('screens-workbench--many-tabs'))
       await page.locator('.cm-content').first().waitFor()
+    // An agent opens a file and starts a terminal behind the active one.
+    if (id.startsWith('screens-workbench--agent-actions')) {
+      await page.locator('.xterm-screen').locator('visible=true').waitFor()
+      await page.evaluate(() => {
+        window.agentActions!.open()
+        window.agentActions!.launch()
+      })
+      await page
+        .locator('[data-slot="status-notice"]')
+        .getByRole('button', { name: 'Show' })
+        .waitFor()
+      await page.getByRole('tab', { name: 'claude', exact: true }).waitFor()
+    }
     // A notice waits for its actions and the tabs of its workspace.
     if (id.startsWith('screens-workbench--notice')) {
       await page

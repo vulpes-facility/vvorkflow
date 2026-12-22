@@ -16,6 +16,7 @@ import {
 import {
   canTransfer,
   buildTree,
+  directoryQuery,
   entryNodeId,
   folderOf,
   joinPath,
@@ -54,6 +55,13 @@ interface ExplorerViewProps {
   onOpenInTerminal?: (folder: string) => void
   /** Takes a repository away from the workspace, from the menu of its row. */
   onRemoveRepository?: (repository: ExplorerRepository) => void
+  /**
+   * A folder of a worktree, or the worktree for an empty path, to show and
+   * focus, as a file link of a terminal asks; `at` is new for each request.
+   */
+  reveal?: { worktree: string; path: string; at: number }
+  /** Tells that the row of `reveal` took the focus. */
+  onRevealed?: () => void
 }
 
 /** The ids that open by default for a repository that appears. */
@@ -103,6 +111,8 @@ export function ExplorerView({
   onSelect,
   onOpenInTerminal,
   onRemoveRepository,
+  reveal,
+  onRevealed,
 }: ExplorerViewProps) {
   const journal = useContext(JournalContext)
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(
@@ -125,6 +135,27 @@ export function ExplorerView({
       if (added.length > 0)
         setExpanded(new Set([...expanded, ...added.flatMap(opened)]))
     }
+  }
+  // A folder to reveal opens with its repository, its worktree, and each
+  // folder above it, also when the view mounts for it.
+  const [revealed, setRevealed] = useState<number>()
+  if (reveal && reveal.at !== revealed) {
+    setRevealed(reveal.at)
+    const { worktree, path } = reveal
+    const repository = repositories.find((candidate) =>
+      candidate.worktrees.some((tree) => tree.path === worktree),
+    )
+    const names = path ? path.split('/') : []
+    setExpanded(
+      new Set([
+        ...expanded,
+        ...(repository ? [repositoryNodeId(repository)] : []),
+        worktreeNodeId(worktree),
+        ...names.map((_, index) =>
+          entryNodeId(worktree, names.slice(0, index + 1).join('/')),
+        ),
+      ]),
+    )
   }
 
   // Each read watches its worktree first, so that no change is lost.
@@ -149,23 +180,10 @@ export function ExplorerView({
   // reaches more of them after each answer. A folder that the cache already
   // has counts at once, so a deep branch that opens again takes one pass.
   const queryClient = useQueryClient()
-  const directoryKey = (folder: FolderToRead) => [
-    'explorer',
-    source.id,
-    'directory',
-    folder.worktree,
-    folder.path,
-  ]
+  const directory = (folder: FolderToRead) =>
+    directoryQuery(source, changes, folder.worktree, folder.path)
   const [wanted, setWanted] = useState<FolderToRead[]>([])
-  const folders = useQueries({
-    queries: wanted.map((folder) => ({
-      queryKey: directoryKey(folder),
-      queryFn: async () => {
-        await changes?.watch(folder.worktree)
-        return source.listDirectory(folder.worktree, folder.path)
-      },
-    })),
-  })
+  const folders = useQueries({ queries: wanted.map(directory) })
   const read = new Map<string, DirectoryItem[] | undefined>(
     wanted.map((folder, index) => [folderKey(folder), folders[index]?.data]),
   )
@@ -178,7 +196,7 @@ export function ExplorerView({
       reached.push(folder)
       return (
         read.get(folderKey(folder)) ??
-        queryClient.getQueryData<DirectoryItem[]>(directoryKey(folder))
+        queryClient.getQueryData<DirectoryItem[]>(directory(folder).queryKey)
       )
     },
     (worktree) => statuses[gitWorktrees.indexOf(worktree)]?.data,
@@ -391,6 +409,8 @@ export function ExplorerView({
           onOpenFile={onOpenFile}
           onSelect={onSelect}
           actions={actions}
+          reveal={reveal && folderNodeId(reveal.worktree, reveal.path)}
+          onRevealed={onRevealed}
         />
       </div>
       <Dialog

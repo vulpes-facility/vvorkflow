@@ -1,6 +1,176 @@
 import { z } from 'zod'
 
 export const protocol = z.object({
+  agent_catalog: z
+    .object({
+      agent: z.enum(['claude', 'codex', 'agy']),
+      cliVersion: z
+        .union([
+          z
+            .string()
+            .describe(
+              'The version of the program, or none when it was not found.',
+            ),
+          z
+            .null()
+            .describe(
+              'The version of the program, or none when it was not found.',
+            ),
+        ])
+        .describe('The version of the program, or none when it was not found.')
+        .optional(),
+      efforts: z.array(z.string()),
+      error: z
+        .union([
+          z
+            .string()
+            .describe('Why the last read failed. The last good read stays.'),
+          z
+            .null()
+            .describe('Why the last read failed. The last good read stays.'),
+        ])
+        .describe('Why the last read failed. The last good read stays.')
+        .optional(),
+      models: z.array(
+        z.object({
+          defaultEffort: z.union([z.string(), z.null()]).optional(),
+          efforts: z.union([z.array(z.string()), z.null()]).optional(),
+          id: z.string(),
+          isDefault: z.boolean(),
+          label: z.union([z.string(), z.null()]).optional(),
+        }),
+      ),
+      source: z
+        .union([
+          z.any().superRefine((x, ctx) => {
+            const schemas = [
+              z.literal('cli').describe('The program listed its models.'),
+              z
+                .literal('aliases')
+                .describe('The aliases that the program documents.'),
+            ]
+            const { errors, failed } = schemas.reduce<{
+              errors: z.core.$ZodIssue[]
+              failed: number
+            }>(
+              ({ errors, failed }, schema) =>
+                ((result) =>
+                  result.error
+                    ? {
+                        errors: [...errors, ...result.error.issues],
+                        failed: failed + 1,
+                      }
+                    : { errors, failed })(schema.safeParse(x)),
+              { errors: [], failed: 0 },
+            )
+            const passed = schemas.length - failed
+            if (passed !== 1) {
+              ctx.addIssue(
+                errors.length
+                  ? {
+                      path: [],
+                      code: 'invalid_union',
+                      errors: [errors],
+                      message:
+                        'Invalid input: Should pass single schema. Passed ' +
+                        passed,
+                    }
+                  : {
+                      path: [],
+                      code: 'custom',
+                      errors: [errors],
+                      message:
+                        'Invalid input: Should pass single schema. Passed ' +
+                        passed,
+                    },
+              )
+            }
+          }),
+          z.null(),
+        ])
+        .describe('Where the last good read came from, or none.')
+        .optional(),
+      stale: z
+        .boolean()
+        .describe('The program changed since the last good read.')
+        .default(false),
+      updatedAt: z
+        .union([
+          z
+            .number()
+            .int()
+            .gte(0)
+            .describe('UTC milliseconds of the last good read, or none.'),
+          z.null().describe('UTC milliseconds of the last good read, or none.'),
+        ])
+        .describe('UTC milliseconds of the last good read, or none.')
+        .optional(),
+    })
+    .describe('The models and the efforts of one agent program.'),
+  agent_launch_policy: z
+    .object({
+      enabled: z.boolean().default(false),
+      maxConcurrent: z
+        .number()
+        .int()
+        .gte(0)
+        .lte(255)
+        .describe('The launched sessions that run at once: 1 to 4.')
+        .default(2),
+      profiles: z
+        .object({
+          agy: z
+            .object({
+              defaultEffort: z.union([z.string(), z.null()]).optional(),
+              defaultModel: z.union([z.string(), z.null()]).optional(),
+              efforts: z.array(z.string()).default([]),
+              enabled: z.boolean().default(false),
+              models: z.array(z.string()).default([]),
+            })
+            .describe(
+              'The models and the efforts that an agent may launch with.',
+            )
+            .default({ efforts: [], enabled: false, models: [] }),
+          claude: z
+            .object({
+              defaultEffort: z.union([z.string(), z.null()]).optional(),
+              defaultModel: z.union([z.string(), z.null()]).optional(),
+              efforts: z.array(z.string()).default([]),
+              enabled: z.boolean().default(false),
+              models: z.array(z.string()).default([]),
+            })
+            .describe(
+              'The models and the efforts that an agent may launch with.',
+            )
+            .default({ efforts: [], enabled: false, models: [] }),
+          codex: z
+            .object({
+              defaultEffort: z.union([z.string(), z.null()]).optional(),
+              defaultModel: z.union([z.string(), z.null()]).optional(),
+              efforts: z.array(z.string()).default([]),
+              enabled: z.boolean().default(false),
+              models: z.array(z.string()).default([]),
+            })
+            .describe(
+              'The models and the efforts that an agent may launch with.',
+            )
+            .default({ efforts: [], enabled: false, models: [] }),
+          shell: z
+            .object({ enabled: z.boolean().default(false) })
+            .strict()
+            .describe('A shell has no model and no effort.')
+            .default({ enabled: false }),
+        })
+        .default({
+          agy: { efforts: [], enabled: false, models: [] },
+          claude: { efforts: [], enabled: false, models: [] },
+          codex: { efforts: [], enabled: false, models: [] },
+          shell: { enabled: false },
+        }),
+    })
+    .describe(
+      'What the owner lets agents launch through `vv ide`\n(`docs/architecture/limits.md`). Each field has a default, so the policy\nof an engine without a file is off.',
+    ),
   agent_program: z.object({
     command: z.string(),
     path: z.union([z.string(), z.null()]).optional(),
@@ -359,6 +529,179 @@ export const protocol = z.object({
           ),
         z
           .object({
+            event: z.literal('ide.open'),
+            params: z
+              .object({
+                agent: z
+                  .union([
+                    z.literal('claude'),
+                    z.literal('codex'),
+                    z.literal('agy'),
+                    z.literal(null),
+                  ])
+                  .describe('The program of the agent that asks.')
+                  .optional(),
+                column: z
+                  .union([
+                    z.number().int().gte(0).describe('The column, from 1.'),
+                    z.null().describe('The column, from 1.'),
+                  ])
+                  .describe('The column, from 1.')
+                  .optional(),
+                kind: z.enum(['file', 'diff']),
+                line: z
+                  .union([
+                    z.number().int().gte(0).describe('The line, from 1.'),
+                    z.null().describe('The line, from 1.'),
+                  ])
+                  .describe('The line, from 1.')
+                  .optional(),
+                path: z
+                  .string()
+                  .describe(
+                    'The path of the file, relative to the worktree, with `/` between the\nnames.',
+                  ),
+                workspace: z.string().describe('The key of the workspace.'),
+                worktree: z
+                  .string()
+                  .describe(
+                    'The absolute path of an open worktree of the workspace.',
+                  ),
+              })
+              .describe(
+                'A file or a diff that an agent asks the workbench to open.',
+              ),
+          })
+          .describe(
+            'An agent asks the workbench of its workspace to open a file or a diff\nin a background tab. Since protocol 15.',
+          ),
+        z
+          .object({
+            event: z.literal('session.created'),
+            params: z
+              .object({
+                columns: z.number().int().gte(0).lte(65535),
+                folder: z
+                  .string()
+                  .describe(
+                    'The absolute path of the folder where the shell started.',
+                  ),
+                id: z.string(),
+                launched: z
+                  .union([
+                    z
+                      .object({
+                        depth: z
+                          .number()
+                          .int()
+                          .gte(0)
+                          .lte(255)
+                          .describe(
+                            '1: a launched session never launches another one.',
+                          ),
+                        effort: z.union([z.string(), z.null()]).optional(),
+                        id: z.string().describe('The ID of the launch.'),
+                        launchedMs: z
+                          .number()
+                          .int()
+                          .gte(0)
+                          .describe('UTC milliseconds.'),
+                        model: z.union([z.string(), z.null()]).optional(),
+                        parentAgent: z
+                          .union([
+                            z
+                              .string()
+                              .describe(
+                                'The public mail ID of the agent that launched it, if it had one.',
+                              ),
+                            z
+                              .null()
+                              .describe(
+                                'The public mail ID of the agent that launched it, if it had one.',
+                              ),
+                          ])
+                          .describe(
+                            'The public mail ID of the agent that launched it, if it had one.',
+                          )
+                          .optional(),
+                        parentId: z
+                          .string()
+                          .describe(
+                            'The terminal session of the agent that launched it.',
+                          ),
+                        parentProgram: z
+                          .union([
+                            z.literal('claude'),
+                            z.literal('codex'),
+                            z.literal('agy'),
+                            z.literal(null),
+                          ])
+                          .describe(
+                            'The program of the agent that launched it.',
+                          )
+                          .optional(),
+                        profile: z
+                          .string()
+                          .describe(
+                            'The launch profile: `claude`, `codex`, `agy` or `shell`.',
+                          ),
+                      })
+                      .describe(
+                        'The launch of an agent that started the session, or none for a\nterminal of the user. Since protocol 15.',
+                      ),
+                    z
+                      .null()
+                      .describe(
+                        'The launch of an agent that started the session, or none for a\nterminal of the user. Since protocol 15.',
+                      ),
+                  ])
+                  .describe(
+                    'The launch of an agent that started the session, or none for a\nterminal of the user. Since protocol 15.',
+                  )
+                  .optional(),
+                rows: z.number().int().gte(0).lte(65535),
+                title: z
+                  .string()
+                  .describe(
+                    'The last title that the program set, or the name of the shell program,\nor the launch profile of a session that an agent launched.',
+                  ),
+                workspace: z
+                  .union([
+                    z
+                      .string()
+                      .describe(
+                        'The key of the workspace that the session belongs to, or none. Since\nprotocol 5.',
+                      ),
+                    z
+                      .null()
+                      .describe(
+                        'The key of the workspace that the session belongs to, or none. Since\nprotocol 5.',
+                      ),
+                  ])
+                  .describe(
+                    'The key of the workspace that the session belongs to, or none. Since\nprotocol 5.',
+                  )
+                  .optional(),
+              })
+              .describe('A terminal session.'),
+          })
+          .describe(
+            'A terminal session started in a watched workspace. Since protocol 15.',
+          ),
+        z
+          .object({
+            event: z.literal('agent.launchPolicyChanged'),
+            params: z.record(z.string(), z.any()),
+          })
+          .describe('Read the launch policy again. Since protocol 15.'),
+        z
+          .object({
+            event: z.literal('agent.catalogChanged'),
+            params: z.record(z.string(), z.any()),
+          })
+          .describe('Read the agent catalog again. Since protocol 15.'),
+        z
+          .object({
             event: z.literal('connection.closed'),
             params: z.record(z.string(), z.any()),
           })
@@ -648,7 +991,92 @@ export const protocol = z.object({
                 'The sender of a message, or the agent of a room change.',
               ),
             id: z.string(),
-            kind: z.enum(['message', 'join', 'leave', 'describe']),
+            kind: z.any().superRefine((x, ctx) => {
+              const schemas = [
+                z.enum(['message', 'join', 'leave', 'describe']),
+                z
+                  .literal('launch')
+                  .describe('An agent launched a terminal. Since protocol 15.'),
+              ]
+              const { errors, failed } = schemas.reduce<{
+                errors: z.core.$ZodIssue[]
+                failed: number
+              }>(
+                ({ errors, failed }, schema) =>
+                  ((result) =>
+                    result.error
+                      ? {
+                          errors: [...errors, ...result.error.issues],
+                          failed: failed + 1,
+                        }
+                      : { errors, failed })(schema.safeParse(x)),
+                { errors: [], failed: 0 },
+              )
+              const passed = schemas.length - failed
+              if (passed !== 1) {
+                ctx.addIssue(
+                  errors.length
+                    ? {
+                        path: [],
+                        code: 'invalid_union',
+                        errors: [errors],
+                        message:
+                          'Invalid input: Should pass single schema. Passed ' +
+                          passed,
+                      }
+                    : {
+                        path: [],
+                        code: 'custom',
+                        errors: [errors],
+                        message:
+                          'Invalid input: Should pass single schema. Passed ' +
+                          passed,
+                      },
+                )
+              }
+            }),
+            launch: z
+              .union([
+                z
+                  .object({
+                    child: z
+                      .union([
+                        z
+                          .string()
+                          .describe(
+                            'The public mail ID of the agent in the new terminal, once it\nregistered.',
+                          ),
+                        z
+                          .null()
+                          .describe(
+                            'The public mail ID of the agent in the new terminal, once it\nregistered.',
+                          ),
+                      ])
+                      .describe(
+                        'The public mail ID of the agent in the new terminal, once it\nregistered.',
+                      )
+                      .optional(),
+                    effort: z.union([z.string(), z.null()]).optional(),
+                    folder: z
+                      .string()
+                      .describe(
+                        'The absolute path of the folder of the session.',
+                      ),
+                    model: z.union([z.string(), z.null()]).optional(),
+                    profile: z.string(),
+                    session: z
+                      .string()
+                      .describe(
+                        'The terminal session that the launch started.',
+                      ),
+                  })
+                  .describe('The terminal of a launch. Since protocol 15.'),
+                z
+                  .null()
+                  .describe('The terminal of a launch. Since protocol 15.'),
+              ])
+              .describe('The terminal of a launch. Since protocol 15.')
+              .optional(),
             replyTo: z.union([z.string(), z.null()]).optional(),
             room: z.union([z.string(), z.null()]).optional(),
             timeMs: z.number().int().gte(0),
@@ -746,6 +1174,23 @@ export const protocol = z.object({
       z.object({
         agent: z.enum(['claude', 'codex', 'agy']),
         id: z.string(),
+        launchedBy: z
+          .union([
+            z
+              .string()
+              .describe(
+                'The public mail ID of the agent that launched the terminal of this\nrun. Only `mail.read` of the owner has it, never a peer. Since\nprotocol 15.',
+              ),
+            z
+              .null()
+              .describe(
+                'The public mail ID of the agent that launched the terminal of this\nrun. Only `mail.read` of the owner has it, never a peer. Since\nprotocol 15.',
+              ),
+          ])
+          .describe(
+            'The public mail ID of the agent that launched the terminal of this\nrun. Only `mail.read` of the owner has it, never a peer. Since\nprotocol 15.',
+          )
+          .optional(),
         remote: z
           .union([
             z.object({
@@ -756,6 +1201,23 @@ export const protocol = z.object({
             }),
             z.null(),
           ])
+          .optional(),
+        terminal: z
+          .union([
+            z
+              .string()
+              .describe(
+                'The terminal session of this run. Only `mail.read` of the owner has\nit, never a peer. Since protocol 15.',
+              ),
+            z
+              .null()
+              .describe(
+                'The terminal session of this run. Only `mail.read` of the owner has\nit, never a peer. Since protocol 15.',
+              ),
+          ])
+          .describe(
+            'The terminal session of this run. Only `mail.read` of the owner has\nit, never a peer. Since protocol 15.',
+          )
           .optional(),
         workspace: z.union([z.string(), z.null()]).optional(),
       }),
@@ -827,6 +1289,19 @@ export const protocol = z.object({
         .describe('The absolute path, which `folder.open` takes.'),
     })
     .describe('A folder directly in the projects root.'),
+  read_agent_catalog: z
+    .object({
+      refresh: z
+        .union([
+          z.boolean().describe('Asks the programs again before the answer.'),
+          z.null().describe('Asks the programs again before the answer.'),
+        ])
+        .describe('Asks the programs again before the answer.')
+        .optional(),
+    })
+    .describe(
+      'Reads the models and the efforts that the agent programs offer.',
+    ),
   read_agent_usage: z.object({ agent: z.enum(['claude', 'codex', 'agy']) }),
   read_file: z
     .object({
@@ -842,6 +1317,9 @@ export const protocol = z.object({
         ),
     })
     .describe('Reads a text file of a worktree.'),
+  read_launch_policy: z
+    .record(z.string(), z.any())
+    .describe('Reads the launch policy of the engine.'),
   read_mail: z
     .record(z.string(), z.any())
     .describe(
@@ -2097,6 +2575,135 @@ export const protocol = z.object({
           ),
         z
           .object({
+            method: z.literal('agent.launchPolicy'),
+            params: z
+              .record(z.string(), z.any())
+              .describe('Reads the launch policy of the engine.'),
+          })
+          .describe(
+            'Answers the [`AgentLaunchPolicy`] of the engine, and sends\n`agent.launchPolicyChanged` once after its next change. Since protocol\n15.',
+          ),
+        z
+          .object({
+            method: z.literal('agent.setLaunchPolicy'),
+            params: z
+              .object({
+                enabled: z.boolean().default(false),
+                maxConcurrent: z
+                  .number()
+                  .int()
+                  .gte(0)
+                  .lte(255)
+                  .describe('The launched sessions that run at once: 1 to 4.')
+                  .default(2),
+                profiles: z
+                  .object({
+                    agy: z
+                      .object({
+                        defaultEffort: z
+                          .union([z.string(), z.null()])
+                          .optional(),
+                        defaultModel: z
+                          .union([z.string(), z.null()])
+                          .optional(),
+                        efforts: z.array(z.string()).default([]),
+                        enabled: z.boolean().default(false),
+                        models: z.array(z.string()).default([]),
+                      })
+                      .describe(
+                        'The models and the efforts that an agent may launch with.',
+                      )
+                      .default({ efforts: [], enabled: false, models: [] }),
+                    claude: z
+                      .object({
+                        defaultEffort: z
+                          .union([z.string(), z.null()])
+                          .optional(),
+                        defaultModel: z
+                          .union([z.string(), z.null()])
+                          .optional(),
+                        efforts: z.array(z.string()).default([]),
+                        enabled: z.boolean().default(false),
+                        models: z.array(z.string()).default([]),
+                      })
+                      .describe(
+                        'The models and the efforts that an agent may launch with.',
+                      )
+                      .default({ efforts: [], enabled: false, models: [] }),
+                    codex: z
+                      .object({
+                        defaultEffort: z
+                          .union([z.string(), z.null()])
+                          .optional(),
+                        defaultModel: z
+                          .union([z.string(), z.null()])
+                          .optional(),
+                        efforts: z.array(z.string()).default([]),
+                        enabled: z.boolean().default(false),
+                        models: z.array(z.string()).default([]),
+                      })
+                      .describe(
+                        'The models and the efforts that an agent may launch with.',
+                      )
+                      .default({ efforts: [], enabled: false, models: [] }),
+                    shell: z
+                      .object({ enabled: z.boolean().default(false) })
+                      .strict()
+                      .describe('A shell has no model and no effort.')
+                      .default({ enabled: false }),
+                  })
+                  .default({
+                    agy: { efforts: [], enabled: false, models: [] },
+                    claude: { efforts: [], enabled: false, models: [] },
+                    codex: { efforts: [], enabled: false, models: [] },
+                    shell: { enabled: false },
+                  }),
+              })
+              .describe(
+                'What the owner lets agents launch through `vv ide`\n(`docs/architecture/limits.md`). Each field has a default, so the policy\nof an engine without a file is off.',
+              ),
+          })
+          .describe(
+            'Replaces the [`AgentLaunchPolicy`] of the engine. Answers the policy\nthat the engine keeps. Since protocol 15.',
+          ),
+        z
+          .object({
+            method: z.literal('agent.catalog'),
+            params: z
+              .object({
+                refresh: z
+                  .union([
+                    z
+                      .boolean()
+                      .describe('Asks the programs again before the answer.'),
+                    z
+                      .null()
+                      .describe('Asks the programs again before the answer.'),
+                  ])
+                  .describe('Asks the programs again before the answer.')
+                  .optional(),
+              })
+              .describe(
+                'Reads the models and the efforts that the agent programs offer.',
+              ),
+          })
+          .describe(
+            'Answers each [`AgentCatalog`], and sends `agent.catalogChanged` once\nafter its next change. Since protocol 15.',
+          ),
+        z
+          .object({
+            method: z.literal('ide.watch'),
+            params: z
+              .object({ workspace: z.union([z.string(), z.null()]).optional() })
+              .describe(
+                'Sends the IDE events of one workspace to this connection, or with no\nworkspace ends the watch.',
+              ),
+          })
+          .describe(
+            'Sends the IDE events of a workspace to this connection, in place of\nthose of the last watch: `ide.open`, and `session.created` to a\nconnection that also runs terminals. With no workspace, the\nconnection gets none. Answers [`Done`]. Since protocol 15.',
+          ),
+        z
+          .object({
             method: z.literal('shutdown'),
             params: z
               .object({ force: z.union([z.boolean(), z.null()]).optional() })
@@ -2261,11 +2868,75 @@ export const protocol = z.object({
         .string()
         .describe('The absolute path of the folder where the shell started.'),
       id: z.string(),
+      launched: z
+        .union([
+          z
+            .object({
+              depth: z
+                .number()
+                .int()
+                .gte(0)
+                .lte(255)
+                .describe('1: a launched session never launches another one.'),
+              effort: z.union([z.string(), z.null()]).optional(),
+              id: z.string().describe('The ID of the launch.'),
+              launchedMs: z.number().int().gte(0).describe('UTC milliseconds.'),
+              model: z.union([z.string(), z.null()]).optional(),
+              parentAgent: z
+                .union([
+                  z
+                    .string()
+                    .describe(
+                      'The public mail ID of the agent that launched it, if it had one.',
+                    ),
+                  z
+                    .null()
+                    .describe(
+                      'The public mail ID of the agent that launched it, if it had one.',
+                    ),
+                ])
+                .describe(
+                  'The public mail ID of the agent that launched it, if it had one.',
+                )
+                .optional(),
+              parentId: z
+                .string()
+                .describe(
+                  'The terminal session of the agent that launched it.',
+                ),
+              parentProgram: z
+                .union([
+                  z.literal('claude'),
+                  z.literal('codex'),
+                  z.literal('agy'),
+                  z.literal(null),
+                ])
+                .describe('The program of the agent that launched it.')
+                .optional(),
+              profile: z
+                .string()
+                .describe(
+                  'The launch profile: `claude`, `codex`, `agy` or `shell`.',
+                ),
+            })
+            .describe(
+              'The launch of an agent that started the session, or none for a\nterminal of the user. Since protocol 15.',
+            ),
+          z
+            .null()
+            .describe(
+              'The launch of an agent that started the session, or none for a\nterminal of the user. Since protocol 15.',
+            ),
+        ])
+        .describe(
+          'The launch of an agent that started the session, or none for a\nterminal of the user. Since protocol 15.',
+        )
+        .optional(),
       rows: z.number().int().gte(0).lte(65535),
       title: z
         .string()
         .describe(
-          'The last title that the program set, or the name of the shell program.',
+          'The last title that the program set, or the name of the shell program,\nor the launch profile of a session that an agent launched.',
         ),
       workspace: z
         .union([
@@ -2330,6 +3001,11 @@ export const protocol = z.object({
       program: z.string().describe('The absolute path of the program.'),
     })
     .describe('A shell that the engine can start in a terminal session.'),
+  watch_ide: z
+    .object({ workspace: z.union([z.string(), z.null()]).optional() })
+    .describe(
+      'Sends the IDE events of one workspace to this connection, or with no\nworkspace ends the watch.',
+    ),
   welcome: z
     .object({
       engineVersion: z

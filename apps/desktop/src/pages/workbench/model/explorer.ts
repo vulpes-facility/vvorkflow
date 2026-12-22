@@ -1,3 +1,4 @@
+import type { ChangeSource } from './changes'
 import { displayPath } from './display-path'
 import type { SearchOptions, SearchResult } from './search'
 /** The git status of a path, as the Explorer shows it. */
@@ -29,6 +30,26 @@ export interface ExplorerRepository {
 export interface DirectoryItem {
   name: string
   kind: 'file' | 'folder'
+}
+
+/**
+ * The query of the entries of a folder, which the Explorer, the Agents view,
+ * and the file links of the terminals share. It watches the worktree before
+ * the read, so that a change reads the folder again.
+ */
+export function directoryQuery(
+  source: Pick<ExplorerSource, 'id' | 'listDirectory'>,
+  changes: ChangeSource | undefined,
+  worktree: string,
+  path: string,
+) {
+  return {
+    queryKey: ['explorer', source.id, 'directory', worktree, path],
+    queryFn: async () => {
+      await changes?.watch(worktree)
+      return source.listDirectory(worktree, path)
+    },
+  }
 }
 
 /**

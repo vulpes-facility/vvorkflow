@@ -52,7 +52,8 @@ The desktop app has its design tokens, its window shell, the Welcome tab, the te
 - `apps/desktop/src/shared/api/engine.ts` - The client of the engine: each request through the Tauri IPC, with its answer parsed by the generated protocol, and the stream of the events and the frames of the terminal sessions.
 - `apps/desktop/src/shared/api/sessions.ts` - The client side of the terminal sessions: the routing of the stream to the terminals, the acknowledgments, the order of the requests, and the contract between a session and a terminal tab.
 - `apps/desktop/src/shared/api/worktrees.ts` - The watches of the worktrees on the connection of the app core, which watch each worktree before its first read and again when the engine answers after the connection ends.
-- `apps/desktop/src/shared/api/stream.ts` - The route of each message of the stream to the terminal sessions, to the watches of the worktrees, or to the recovery.
+- `apps/desktop/src/shared/api/stream.ts` - The route of each message of the stream to the terminal sessions, to the watches of the worktrees, to the IDE watch, or to the recovery.
+- `apps/desktop/src/shared/api/ide.ts` - The IDE watch of a workbench window, which watches its workspace on each connection and gives the actions of agents to the page.
 - `apps/desktop/src/shared/api/recovery.ts` - The restore of the watches, the terminals, the session list, the mail and the workspace when a probe reaches the engine after the connection ends.
 - `crates/vvorkflow-protocol/` - The protocol of the engine, as serde types, and its JSON Schema in `schema/`, the source of the TypeScript client.
 - `crates/vvorkflow-server/mail/skills/vpager/SKILL.md` - The Pager instructions in Claude Code, Codex and Antigravity.

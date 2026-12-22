@@ -47,6 +47,10 @@ interface ExplorerTreeProps {
    * on a right click, Shift+F10, or the Menu key.
    */
   actions?: RowActions
+  /** The id of a row to select and focus as soon as it shows. */
+  reveal?: string
+  /** Tells that the row of `reveal` took the focus. */
+  onRevealed?: () => void
 }
 
 /** The actions of the menu of a row of the Explorer. */
@@ -91,6 +95,8 @@ export function ExplorerTree({
   onOpenFile,
   onSelect,
   actions = {},
+  reveal,
+  onRevealed,
 }: ExplorerTreeProps) {
   /** The place of the row of the open menu, and the id of that row. */
   // The row of the menu, with its place; a repository row has no place.
@@ -148,6 +154,26 @@ export function ExplorerTree({
       return
     items.current.get(activeId)?.focus()
   }, [rows, activeId])
+
+  // A row to reveal shows after the reads of the folders above it. It
+  // becomes the selected row with the tab stop, which the list keeps
+  // rendered, and then takes the focus.
+  const [revealedRow, setRevealedRow] = useState<string>()
+  if (
+    reveal !== revealedRow &&
+    (!reveal || rows.some((row) => row.node.id === reveal))
+  ) {
+    setRevealedRow(reveal)
+    if (reveal) {
+      setFocusedId(reveal)
+      setSelectedId(reveal)
+    }
+  }
+  useEffect(() => {
+    if (!revealedRow) return
+    items.current.get(revealedRow)?.focus()
+    onRevealed?.()
+  }, [revealedRow, onRevealed])
 
   function toggle(id: string, open?: boolean) {
     const next = new Set(expanded)

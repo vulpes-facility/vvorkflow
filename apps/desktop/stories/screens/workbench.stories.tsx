@@ -1,5 +1,5 @@
 import type { Meta, StoryObj } from '@storybook/react-vite'
-import { useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { fn } from 'storybook/test'
 import { WorkbenchPage, type WorkspaceTabs } from '../../src/pages/workbench'
 import { MacTrafficLights } from '../../fixtures/mac-traffic-lights'
@@ -16,6 +16,7 @@ import {
   sampleEngines,
   sampleEngineList,
 } from '../../fixtures/engines'
+import { sampleAgentActions } from '../../fixtures/agent-actions'
 import { sampleUsage } from '../../fixtures/agent-usage'
 import { sampleMail } from '../../fixtures/mail'
 import { sampleGit } from '../../fixtures/git'
@@ -25,7 +26,9 @@ import { sampleUpdates } from '../../fixtures/updates'
 import {
   defaultTerminalProfile,
   externalTerminals,
+  fileLinkTerminal,
   lateSizeTerminal,
+  launchedTerminal,
   windowsTerminal,
   longTitleTerminal,
   openInTerminal,
@@ -925,6 +928,43 @@ export const Terminal: Story = {
   },
 }
 
+/**
+ * A terminal whose program names files of the workspace, on an engine with
+ * absolute paths: Command+click on macOS, or Ctrl+click elsewhere, opens a
+ * file at its line, shows a folder in the Explorer, and tells in the status
+ * bar why a file outside the open folders does not open.
+ */
+export const TerminalFileLinks: Story = {
+  args: { repositories: fileRepositories, onOpenSettings: undefined },
+  render: function Render(args) {
+    const windows = args.platform === 'windows'
+    const [files] = useState(() => sampleFiles())
+    const [terminal] = useState(() => fileLinkTerminal(windows))
+    const absolute = useMemo(
+      () =>
+        args.repositories?.map((repository) => ({
+          ...repository,
+          worktrees: repository.worktrees.map((worktree) => ({
+            ...worktree,
+            path: windows
+              ? worktree.path.replace('~', 'C:').replaceAll('/', '\\')
+              : worktree.path.replace('~', ''),
+          })),
+        })),
+      [args.repositories, windows],
+    )
+    return (
+      <SampleWorkbench
+        {...args}
+        repositories={absolute}
+        terminals={[terminal]}
+        files={files}
+        changes={files.changes}
+      />
+    )
+  },
+}
+
 /** A terminal on a session that changes its size late, as the engine does. */
 export const TerminalSizes: Story = {
   render: TerminalScreenReader.render,
@@ -944,6 +984,49 @@ export const TerminalWindows: Story = {
 export const TerminalTabs: Story = {
   args: { repositories, expandedPaths, terminals: twentyTerminals },
 }
+
+/**
+ * An agent in the active terminal opens a file at a line and starts another
+ * agent. Both tabs open behind the terminal, which keeps the keyboard, and
+ * the status bar tells the last action, with Show. The screen test sends the
+ * two actions as the engine would (`docs/architecture/workbench.md`, "IDE
+ * actions of agents").
+ */
+export const AgentActions: Story = {
+  args: {
+    repositories: fileRepositories,
+    expandedPaths,
+    onOpenSettings: undefined,
+  },
+  render: function Render(args) {
+    const [files] = useState(() => sampleFiles())
+    const [actions] = useState(() => sampleAgentActions())
+    const [shown, setShown] = useState(() => terminals.slice(0, 1))
+    // The engine adds a launched terminal to the session list.
+    useEffect(
+      () =>
+        actions.subscribe((event) => {
+          if (event.event === 'session.created')
+            setShown((list) => [...list, launchedTerminal])
+        }),
+      [actions],
+    )
+    return (
+      <SampleWorkbench
+        {...args}
+        files={files}
+        changes={files.changes}
+        terminals={shown}
+        agentActions={actions}
+      />
+    )
+  },
+}
+export const AgentActionsLight: Story = {
+  ...AgentActions,
+  globals: { colorScheme: 'light' },
+}
+export const AgentActionsReflow320: Story = { ...AgentActions }
 
 /** The same terminal tabs in the light theme. */
 export const TerminalLight: Story = {

@@ -1,0 +1,626 @@
+//! The `vv ide` commands of an agent (`docs/architecture/workbench.md`,
+//! "IDE actions of agents"): only on the local mail endpoint, and only in
+//! the workspace of the caller and its open worktrees. An agent lists the
+//! terminals and the agents, opens a file or a diff in a background tab, and
+//! launches a terminal as the launch policy allows. Instructions to a
+//! launched agent go only by Pager: no command types into a terminal, closes
+//! one, or changes a setting.
+use std::path::{Component, Path, PathBuf};
+use std::sync::Arc;
+
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use tokio::sync::Notify;
+use vvorkflow_engine::session::{Launch, LaunchOrigin};
+use vvorkflow_protocol::{
+    IdeOpen, IdeOpenKind, ListProfiles, ListSessions, MailAgent, MailLaunch, ReadFile, ReadStatus,
+    SessionInfo, TerminalProfile,
+};
+
+use super::spawn;
+use crate::agent_tools::launch::{Caller, LaunchRequest, admit};
+use crate::connection::Shared;
+use crate::mailbox::{IdeCaller, launch_fields};
+
+/// A command of `vv ide`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) enum IdeCommand {
+    Terminals,
+    Agents,
+    /// `path` is absolute: the CLI joins a relative path to its folder.
+    Open {
+        path: String,
+        line: Option<u32>,
+        column: Option<u32>,
+        diff: bool,
+    },
+    Launch {
+        profile: String,
+        worktree: Option<String>,
+        /// The shell profile that runs the agent, or the shell to launch.
+        shell: Option<String>,
+        model: Option<String>,
+        effort: Option<String>,
+    },
+}
+
+/// The columns and the rows of a launched terminal until a workbench shows
+/// it.
+const SIZE: (u16, u16) = (120, 30);
+
+/// The variables of the engine that a launched agent never gets: the
+/// session of an agent that started the engine, and the effort that would
+/// win over the one of the launch.
+const STRIPPED: [&str; 4] = [
+    "CLAUDECODE",
+    "CLAUDE_CODE_ENTRYPOINT",
+    "CLAUDE_CODE_EFFORT_LEVEL",
+    "CLAUDE_CODE_SSE_PORT",
+];
+
+pub(crate) async fn run(
+    shared: &Shared,
+    caller: IdeCaller,
+    command: IdeCommand,
+) -> Result<Value, String> {
+    match command {
+        IdeCommand::Terminals => terminals(shared, &caller).await,
+        IdeCommand::Agents => Ok(agents(shared, &caller)),
+        IdeCommand::Open {
+            path,
+            line,
+            column,
+            diff,
+        } => open(shared, &caller, &path, line, column, diff).await,
+        IdeCommand::Launch {
+            profile,
+            worktree,
+            shell,
+            model,
+            effort,
+        } => {
+            let request = LaunchRequest {
+                profile,
+                model,
+                effort,
+            };
+            launch(shared, &caller, request, worktree, shell).await
+        }
+    }
+}
+
+/// The sessions of the earlier engines of the user, which keep their
+/// sessions during a handover.
+async fn earlier_sessions(shared: &Shared) -> Vec<SessionInfo> {
+    if shared.profile.as_ref().is_some_and(|p| !p.active()) {
+        return Vec::new();
+    }
+    let router = crate::router::SessionRouter::new(
+        shared.endpoint.clone(),
+        crate::router::Scope {
+            profile: shared.profile.as_ref().map(|p| p.key.clone()),
+            remote: false,
+        },
+        Arc::new(Notify::new()),
+    );
+    router.list_sessions(Vec::new()).await
+}
+
+async fn terminals(shared: &Shared, caller: &IdeCaller) -> Result<Value, String> {
+    let mut sessions = earlier_sessions(shared).await;
+    sessions.extend(
+        shared
+            .engine
+            .list_sessions(ListSessions { watch_ends: None }),
+    );
+    let list: Vec<Value> = sessions
+        .into_iter()
+        .filter(|info| info.workspace.as_deref() == Some(caller.workspace.as_str()))
+        .map(|info| {
+            let launched = info.launched.as_ref();
+            json!({
+                "id": info.id,
+                "title": info.title,
+                "folder": shown(&info.folder),
+                "launchedBy": launched.and_then(|l| l.parent_agent.clone()),
+                "profile": launched.map(|l| l.profile.clone()),
+                "model": launched.and_then(|l| l.model.clone()),
+                "effort": launched.and_then(|l| l.effort.clone()),
+                "depth": launched.map_or(0, |l| l.depth),
+                "self": info.id == caller.session.id(),
+            })
+        })
+        .collect();
+    Ok(json!({ "terminals": list }))
+}
+
+fn agents(shared: &Shared, caller: &IdeCaller) -> Value {
+    let policy = shared.launch.get();
+    let mut allowed = serde_json::Map::new();
+    if policy.enabled && caller.depth() == 0 {
+        let profiles = &policy.profiles;
+        for (name, profile) in [
+            ("claude", &profiles.claude),
+            ("codex", &profiles.codex),
+            ("agy", &profiles.agy),
+        ] {
+            if profile.enabled {
+                allowed.insert(
+                    name.into(),
+                    json!({
+                        "models": profile.models,
+                        "defaultModel": profile.default_model,
+                        "efforts": profile.efforts,
+                        "defaultEffort": profile.default_effort,
+                    }),
+                );
+            }
+        }
+        if profiles.shell.enabled {
+            allowed.insert("shell".into(), json!({}));
+        }
+    }
+    json!({
+        "agents": shared.mail.workspace_agents(&caller.workspace),
+        "self": caller.address,
+        "launch": {
+            "enabled": policy.enabled && caller.depth() == 0,
+            "maxConcurrent": policy.max_concurrent,
+            "profiles": allowed,
+        },
+        "caller": launch_fields(Some(caller.session.as_ref())),
+    })
+}
+
+/// A folder as an agent reads it: on Windows, without the `\\?\` that the
+/// engine keeps.
+fn shown(folder: &str) -> String {
+    dunce::simplified(Path::new(folder)).display().to_string()
+}
+
+/// `path` without `.` and `..`, which never leave its root.
+fn normal(path: &Path) -> Option<PathBuf> {
+    let mut out = PathBuf::new();
+    for part in path.components() {
+        match part {
+            Component::CurDir => {}
+            Component::ParentDir => {
+                if !out.pop() || out.parent().is_none() {
+                    return None;
+                }
+            }
+            other => out.push(other),
+        }
+    }
+    Some(out)
+}
+
+/// The open worktree of the caller that has `path`, the longest one, and
+/// the path in it with `/` between the names.
+fn place(worktrees: &[String], path: &Path) -> Option<(String, String)> {
+    // Windows names a folder with or without `\\?\`: the engine keeps a
+    // worktree with it, and a shell has its folder without it.
+    let path = dunce::simplified(path);
+    let mut best: Option<(&String, PathBuf)> = None;
+    for worktree in worktrees {
+        let Ok(rest) = path.strip_prefix(dunce::simplified(Path::new(worktree))) else {
+            continue;
+        };
+        if best
+            .as_ref()
+            .is_none_or(|(known, _)| worktree.len() > known.len())
+        {
+            best = Some((worktree, rest.to_owned()));
+        }
+    }
+    let (worktree, rest) = best?;
+    let parts: Option<Vec<&str>> = rest.components().map(|c| c.as_os_str().to_str()).collect();
+    Some((worktree.clone(), parts?.join("/")))
+}
+
+/// Refuses a part of a path that the engine keeps for itself or for git.
+fn private_part(relative: &str) -> Option<&'static str> {
+    relative.split('/').find_map(|name| {
+        if name.eq_ignore_ascii_case(".git") {
+            Some("Git data")
+        } else if name.eq_ignore_ascii_case(".vvorkflow") {
+            Some("the private folder of vvorkflow")
+        } else {
+            None
+        }
+    })
+}
+
+async fn open(
+    shared: &Shared,
+    caller: &IdeCaller,
+    path: &str,
+    line: Option<u32>,
+    column: Option<u32>,
+    diff: bool,
+) -> Result<Value, String> {
+    let answer = |worktree: Option<&str>, relative: Option<&str>, reason: Option<String>| {
+        json!({
+            "opened": reason.is_none(),
+            "worktree": worktree.map(shown),
+            "path": relative,
+            "diff": diff,
+            "line": line,
+            "column": column,
+            "reason": reason,
+        })
+    };
+    if line == Some(0) || column == Some(0) {
+        return Ok(answer(
+            None,
+            None,
+            Some("Lines and columns count from 1.".into()),
+        ));
+    }
+    if column.is_some() && line.is_none() {
+        return Ok(answer(None, None, Some("A column needs a line.".into())));
+    }
+    let Some(absolute) = normal(Path::new(path)).filter(|p| p.is_absolute()) else {
+        return Ok(answer(
+            None,
+            None,
+            Some(format!("{path} is not an absolute path.")),
+        ));
+    };
+    let engine = Arc::clone(&shared.engine);
+    let workspace = caller.workspace.clone();
+    let checked = tokio::task::spawn_blocking(move || {
+        let worktrees = engine
+            .workspace_worktrees(&workspace)
+            .map_err(|e| (None, e.message))?;
+        let (worktree, relative) = place(&worktrees, &absolute).ok_or_else(|| {
+            let reason = format!(
+                "{} is not in an open worktree of this workspace.",
+                absolute.display()
+            );
+            (None, reason)
+        })?;
+        let refuse = |reason: String| Err((Some((worktree.clone(), relative.clone())), reason));
+        if relative.is_empty() {
+            return refuse("A worktree is a folder, not a file.".into());
+        }
+        if let Some(part) = private_part(&relative) {
+            return refuse(format!("The path reaches {part}."));
+        }
+        // The read goes through the handle of the worktree: it refuses a
+        // link out of the worktree, a folder, and a file that is not UTF-8.
+        let read = ReadFile {
+            worktree: worktree.clone(),
+            path: relative.clone(),
+        };
+        if let Err(error) = engine.read_file(read) {
+            return refuse(error.message);
+        }
+        if diff {
+            let status = ReadStatus {
+                worktree: worktree.clone(),
+            };
+            if engine.read_status(status).is_err() {
+                return refuse("A diff needs a worktree in Git.".into());
+            }
+        }
+        Ok((worktree, relative))
+    })
+    .await
+    .map_err(|error| format!("The check stopped: {error}"))?;
+    let (worktree, relative) = match checked {
+        Ok(found) => found,
+        Err((found, reason)) => {
+            let (worktree, relative) = found.unzip();
+            return Ok(answer(
+                worktree.as_deref(),
+                relative.as_deref(),
+                Some(reason),
+            ));
+        }
+    };
+    if !shared.ide.watched(&caller.workspace) {
+        let reason = "No workbench shows this workspace.".to_owned();
+        return Ok(answer(Some(&worktree), Some(&relative), Some(reason)));
+    }
+    shared.ide.send(super::IdeEvent::open(IdeOpen {
+        workspace: caller.workspace.clone(),
+        worktree: worktree.clone(),
+        path: relative.clone(),
+        kind: if diff {
+            IdeOpenKind::Diff
+        } else {
+            IdeOpenKind::File
+        },
+        line,
+        column,
+        agent: Some(caller.agent),
+    }));
+    Ok(answer(Some(&worktree), Some(&relative), None))
+}
+
+/// The name of the program and of the launch profile of `agent`.
+pub(crate) fn agent_name(agent: MailAgent) -> &'static str {
+    match agent {
+        MailAgent::Claude => "claude",
+        MailAgent::Codex => "codex",
+        MailAgent::Agy => "agy",
+    }
+}
+
+/// The agent of a launch profile.
+fn agent_of(profile: &str) -> Option<MailAgent> {
+    match profile {
+        "claude" => Some(MailAgent::Claude),
+        "codex" => Some(MailAgent::Codex),
+        "agy" => Some(MailAgent::Agy),
+        _ => None,
+    }
+}
+
+/// The program and the arguments of `agent` that the owner set for the local
+/// engine in the settings of the app, or the program that the engine finds.
+pub(crate) fn owner_command(settings: Option<&Path>, agent: &str) -> (String, spawn::Args) {
+    #[derive(Deserialize)]
+    struct Command {
+        #[serde(default)]
+        program: String,
+        #[serde(default)]
+        args: spawn::Args,
+    }
+    #[derive(Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct Settings {
+        #[serde(default)]
+        agent_commands: std::collections::BTreeMap<String, Command>,
+    }
+    let set = settings
+        .and_then(|path| std::fs::read(path).ok())
+        .and_then(|data| serde_json::from_slice::<Settings>(&data).ok())
+        .and_then(|mut settings| settings.agent_commands.remove(&format!("local:{agent}")));
+    let found = || {
+        vvorkflow_engine::agent_programs()
+            .into_iter()
+            .find(|program| program.command == agent)
+            .and_then(|program| program.path)
+            .unwrap_or_else(|| agent.to_owned())
+    };
+    match set {
+        Some(command) if !command.program.trim().is_empty() => {
+            (command.program.trim().to_owned(), command.args)
+        }
+        Some(command) => (found(), command.args),
+        None => (found(), spawn::Args::default()),
+    }
+}
+
+/// The shell profile `name`, or the default one.
+fn shell_profile(
+    profiles: Vec<TerminalProfile>,
+    name: Option<&str>,
+) -> Result<TerminalProfile, String> {
+    match name {
+        Some(name) => profiles
+            .into_iter()
+            .find(|profile| profile.name == name)
+            .ok_or_else(|| format!("The engine has no shell profile named {name:?}.")),
+        None => {
+            let first = profiles.first().cloned();
+            profiles
+                .into_iter()
+                .find(|profile| profile.default)
+                .or(first)
+                .ok_or_else(|| "The engine has no shell.".to_owned())
+        }
+    }
+}
+
+async fn launch(
+    shared: &Shared,
+    caller: &IdeCaller,
+    request: LaunchRequest,
+    worktree: Option<String>,
+    shell: Option<String>,
+) -> Result<Value, String> {
+    let policy = shared.launch.get();
+    let (model, effort) = admit(
+        &policy,
+        &request,
+        Some(Caller {
+            session: caller.session.id(),
+            depth: caller.depth(),
+        }),
+    )
+    .map_err(|error| error.message)?;
+    let engine = Arc::clone(&shared.engine);
+    let worktrees = {
+        let workspace = caller.workspace.clone();
+        tokio::task::spawn_blocking(move || engine.workspace_worktrees(&workspace))
+            .await
+            .map_err(|error| error.to_string())?
+            .map_err(|error| error.message)?
+    };
+    let folder = match worktree {
+        Some(worktree) => worktrees
+            .into_iter()
+            .find(|known| {
+                dunce::simplified(Path::new(known)) == dunce::simplified(Path::new(&worktree))
+            })
+            .ok_or_else(|| format!("{worktree} is not an open worktree of this workspace."))?,
+        None => {
+            let own = PathBuf::from(caller.session.info().folder);
+            place(&worktrees, &own)
+                .map(|(worktree, _)| worktree)
+                .or_else(|| worktrees.into_iter().next())
+                .ok_or("The workspace has no open worktree.")?
+        }
+    };
+    let shells = shared.engine.list_profiles(ListProfiles {});
+    let shell_profile = shell_profile(shells, shell.as_deref())?;
+    let mut env: Vec<(String, Option<String>)> = STRIPPED
+        .iter()
+        .map(|name| ((*name).to_owned(), None))
+        .collect();
+    let terminal = match agent_of(&request.profile) {
+        None => shell_profile,
+        Some(agent) => {
+            let (program, owner) = owner_command(shared.settings.as_deref(), &request.profile);
+            let extra = spawn::model_args(agent, &owner, model.as_deref(), effort.as_deref())?;
+            let kind = spawn::shell_of(&shell_profile.program);
+            let line = spawn::command_line(&program, &owner, &extra, kind)?;
+            let (terminal, variables) = spawn::launch_profile(&shell_profile, line);
+            env.extend(
+                variables
+                    .into_iter()
+                    .map(|(name, value)| (name, Some(value))),
+            );
+            // Codex checks this before its list of terminals.
+            if agent == MailAgent::Codex {
+                env.push(("KITTY_WINDOW_ID".into(), Some("0".into())));
+            }
+            terminal
+        }
+    };
+    // The earlier engines start no new session, so their count only falls
+    // between this read and the check under the lock of the starts.
+    let earlier = earlier_sessions(shared)
+        .await
+        .iter()
+        .filter(|info| info.launched.is_some())
+        .count();
+    let origin = LaunchOrigin {
+        id: uuid::Uuid::new_v4().to_string(),
+        parent: caller.session.id().to_owned(),
+        parent_agent: Some(caller.address.to_string()),
+        parent_program: Some(caller.agent),
+        profile: request.profile.clone(),
+        model: model.clone(),
+        effort: effort.clone(),
+        launched_ms: crate::mailbox::now_ms(),
+    };
+    let sessions = Arc::clone(shared.engine.sessions());
+    let workspace = Some(caller.workspace.clone());
+    let start = folder.clone();
+    let info = tokio::task::spawn_blocking(move || {
+        sessions.create_launched(
+            Path::new(&start),
+            SIZE.0,
+            SIZE.1,
+            &terminal,
+            workspace,
+            Some(Launch {
+                origin,
+                max_concurrent: usize::from(policy.max_concurrent),
+                earlier,
+                now: std::time::Instant::now(),
+                env,
+            }),
+        )
+    })
+    .await
+    .map_err(|error| error.to_string())?
+    .map_err(|error| error.message)?;
+    shared.mail.launched(
+        caller.address,
+        MailLaunch {
+            profile: request.profile.clone(),
+            session: info.id.clone(),
+            folder: shown(&info.folder),
+            model: model.clone(),
+            effort: effort.clone(),
+            child: None,
+        },
+    );
+    Ok(json!({
+        "launched": true,
+        "session": info.id,
+        "folder": shown(&info.folder),
+        "profile": request.profile,
+        "model": model,
+        "effort": effort,
+        "depth": LaunchOrigin::DEPTH,
+    }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_path_finds_its_longest_open_worktree_and_never_leaves_it() {
+        let root = if cfg!(windows) { r"C:\code" } else { "/code" };
+        let join = |rest: &str| Path::new(root).join(rest);
+        let worktrees = vec![root.to_owned(), join("app").display().to_string()];
+        assert_eq!(
+            place(&worktrees, &join("app/src/main.rs")),
+            Some((worktrees[1].clone(), "src/main.rs".into()))
+        );
+        assert_eq!(
+            place(&worktrees, &join("README.md")),
+            Some((worktrees[0].clone(), "README.md".into()))
+        );
+        let other = if cfg!(windows) { r"D:\x.rs" } else { "/x.rs" };
+        assert_eq!(place(&worktrees, Path::new(other)), None);
+        #[cfg(windows)]
+        {
+            // The engine keeps a worktree as `\\?\C:\...`; a shell names it
+            // `C:\...`. The answer keeps the name of the engine.
+            let verbatim = vec![r"\\?\C:\code\app".to_owned()];
+            assert_eq!(
+                place(&verbatim, Path::new(r"C:\code\app\src\main.rs")),
+                Some((verbatim[0].clone(), "src/main.rs".into()))
+            );
+            assert_eq!(
+                place(&worktrees, Path::new(r"\\?\C:\code\app\main.rs")),
+                Some((worktrees[1].clone(), "main.rs".into()))
+            );
+            // An agent reads each folder without the prefix.
+            assert_eq!(shown(&verbatim[0]), r"C:\code\app");
+        }
+        assert_eq!(shown(&worktrees[0]), worktrees[0]);
+        assert_eq!(normal(&join("app/../README.md")), Some(join("README.md")));
+        assert_eq!(normal(&Path::new(root).join("../../x")), None);
+        assert_eq!(private_part("a/.GIT/config"), Some("Git data"));
+        assert_eq!(
+            private_part(".vvorkflow/state.json"),
+            Some("the private folder of vvorkflow")
+        );
+        assert_eq!(private_part("src/git.rs"), None);
+    }
+
+    #[test]
+    fn the_owner_command_comes_from_the_settings_of_the_local_engine() {
+        let root = tempfile::tempdir().unwrap();
+        let file = root.path().join("settings.json");
+        std::fs::write(
+            &file,
+            r#"{"agentCommands":{"local:claude":{"program":"/opt/claude","args":["--a"]},
+                "remote:codex":{"program":"/r/codex","args":"--b"},
+                "local:codex":{"program":" ","args":"--c"}}}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            owner_command(Some(&file), "claude"),
+            ("/opt/claude".into(), spawn::Args::Words(vec!["--a".into()]))
+        );
+        let (program, args) = owner_command(Some(&file), "codex");
+        assert!(program.contains("codex"));
+        assert_eq!(args, spawn::Args::Line("--c".into()));
+        assert_eq!(owner_command(None, "agy").1, spawn::Args::default());
+    }
+
+    #[test]
+    fn a_shell_profile_is_the_named_one_or_the_default() {
+        let profile = |name: &str, default| TerminalProfile {
+            name: name.into(),
+            program: name.into(),
+            arguments: Vec::new(),
+            default,
+        };
+        let list = || vec![profile("bash", false), profile("zsh", true)];
+        assert_eq!(shell_profile(list(), None).unwrap().name, "zsh");
+        assert_eq!(shell_profile(list(), Some("bash")).unwrap().name, "bash");
+        assert!(shell_profile(list(), Some("fish")).is_err());
+        assert!(shell_profile(Vec::new(), None).is_err());
+    }
+}

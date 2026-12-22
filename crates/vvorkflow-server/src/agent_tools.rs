@@ -1,8 +1,12 @@
 //! The desktop reads this local inventory. It is never exposed
 //! through a remote engine request or the workspace file API.
 mod bundle;
+pub(crate) mod catalog;
 pub(crate) mod codex;
+pub(crate) mod discovery;
+pub(crate) mod launch;
 mod pager;
+mod private_file;
 pub use pager::{PagerHooks, pager_hooks};
 mod plugin;
 mod status_line;

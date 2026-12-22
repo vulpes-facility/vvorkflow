@@ -3,6 +3,300 @@
   "title": "Protocol",
   "type": "object",
   "properties": {
+    "agent_catalog": {
+      "description": "The models and the efforts of one agent program.",
+      "type": "object",
+      "properties": {
+        "agent": {
+          "type": "string",
+          "enum": [
+            "claude",
+            "codex",
+            "agy"
+          ]
+        },
+        "cliVersion": {
+          "description": "The version of the program, or none when it was not found.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "efforts": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "error": {
+          "description": "Why the last read failed. The last good read stays.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "models": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "defaultEffort": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "efforts": {
+                "type": [
+                  "array",
+                  "null"
+                ],
+                "items": {
+                  "type": "string"
+                }
+              },
+              "id": {
+                "type": "string"
+              },
+              "isDefault": {
+                "type": "boolean"
+              },
+              "label": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "id",
+              "isDefault"
+            ]
+          }
+        },
+        "source": {
+          "description": "Where the last good read came from, or none.",
+          "anyOf": [
+            {
+              "oneOf": [
+                {
+                  "description": "The program listed its models.",
+                  "type": "string",
+                  "const": "cli"
+                },
+                {
+                  "description": "The aliases that the program documents.",
+                  "type": "string",
+                  "const": "aliases"
+                }
+              ]
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "stale": {
+          "description": "The program changed since the last good read.",
+          "type": "boolean",
+          "default": false
+        },
+        "updatedAt": {
+          "description": "UTC milliseconds of the last good read, or none.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "agent",
+        "models",
+        "efforts"
+      ]
+    },
+    "agent_launch_policy": {
+      "description": "What the owner lets agents launch through `vv ide`\n(`docs/architecture/limits.md`). Each field has a default, so the policy\nof an engine without a file is off.",
+      "type": "object",
+      "properties": {
+        "enabled": {
+          "type": "boolean",
+          "default": false
+        },
+        "maxConcurrent": {
+          "description": "The launched sessions that run at once: 1 to 4.",
+          "type": "integer",
+          "format": "uint8",
+          "default": 2,
+          "maximum": 255,
+          "minimum": 0
+        },
+        "profiles": {
+          "type": "object",
+          "properties": {
+            "agy": {
+              "description": "The models and the efforts that an agent may launch with.",
+              "type": "object",
+              "properties": {
+                "defaultEffort": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "defaultModel": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "efforts": {
+                  "type": "array",
+                  "default": [],
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "enabled": {
+                  "type": "boolean",
+                  "default": false
+                },
+                "models": {
+                  "type": "array",
+                  "default": [],
+                  "items": {
+                    "type": "string"
+                  }
+                }
+              },
+              "default": {
+                "efforts": [],
+                "enabled": false,
+                "models": []
+              }
+            },
+            "claude": {
+              "description": "The models and the efforts that an agent may launch with.",
+              "type": "object",
+              "properties": {
+                "defaultEffort": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "defaultModel": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "efforts": {
+                  "type": "array",
+                  "default": [],
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "enabled": {
+                  "type": "boolean",
+                  "default": false
+                },
+                "models": {
+                  "type": "array",
+                  "default": [],
+                  "items": {
+                    "type": "string"
+                  }
+                }
+              },
+              "default": {
+                "efforts": [],
+                "enabled": false,
+                "models": []
+              }
+            },
+            "codex": {
+              "description": "The models and the efforts that an agent may launch with.",
+              "type": "object",
+              "properties": {
+                "defaultEffort": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "defaultModel": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "efforts": {
+                  "type": "array",
+                  "default": [],
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "enabled": {
+                  "type": "boolean",
+                  "default": false
+                },
+                "models": {
+                  "type": "array",
+                  "default": [],
+                  "items": {
+                    "type": "string"
+                  }
+                }
+              },
+              "default": {
+                "efforts": [],
+                "enabled": false,
+                "models": []
+              }
+            },
+            "shell": {
+              "description": "A shell has no model and no effort.",
+              "type": "object",
+              "properties": {
+                "enabled": {
+                  "type": "boolean",
+                  "default": false
+                }
+              },
+              "additionalProperties": false,
+              "default": {
+                "enabled": false
+              }
+            }
+          },
+          "default": {
+            "agy": {
+              "efforts": [],
+              "enabled": false,
+              "models": []
+            },
+            "claude": {
+              "efforts": [],
+              "enabled": false,
+              "models": []
+            },
+            "codex": {
+              "efforts": [],
+              "enabled": false,
+              "models": []
+            },
+            "shell": {
+              "enabled": false
+            }
+          }
+        }
+      }
+    },
     "agent_program": {
       "type": "object",
       "properties": {
@@ -580,6 +874,246 @@
           ]
         },
         {
+          "description": "An agent asks the workbench of its workspace to open a file or a diff\nin a background tab. Since protocol 15.",
+          "type": "object",
+          "properties": {
+            "event": {
+              "type": "string",
+              "const": "ide.open"
+            },
+            "params": {
+              "description": "A file or a diff that an agent asks the workbench to open.",
+              "type": "object",
+              "properties": {
+                "agent": {
+                  "description": "The program of the agent that asks.",
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "enum": [
+                    "claude",
+                    "codex",
+                    "agy",
+                    null
+                  ]
+                },
+                "column": {
+                  "description": "The column, from 1.",
+                  "type": [
+                    "integer",
+                    "null"
+                  ],
+                  "format": "uint32",
+                  "minimum": 0
+                },
+                "kind": {
+                  "type": "string",
+                  "enum": [
+                    "file",
+                    "diff"
+                  ]
+                },
+                "line": {
+                  "description": "The line, from 1.",
+                  "type": [
+                    "integer",
+                    "null"
+                  ],
+                  "format": "uint32",
+                  "minimum": 0
+                },
+                "path": {
+                  "description": "The path of the file, relative to the worktree, with `/` between the\nnames.",
+                  "type": "string"
+                },
+                "workspace": {
+                  "description": "The key of the workspace.",
+                  "type": "string"
+                },
+                "worktree": {
+                  "description": "The absolute path of an open worktree of the workspace.",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "workspace",
+                "worktree",
+                "path",
+                "kind"
+              ]
+            }
+          },
+          "required": [
+            "event",
+            "params"
+          ]
+        },
+        {
+          "description": "A terminal session started in a watched workspace. Since protocol 15.",
+          "type": "object",
+          "properties": {
+            "event": {
+              "type": "string",
+              "const": "session.created"
+            },
+            "params": {
+              "description": "A terminal session.",
+              "type": "object",
+              "properties": {
+                "columns": {
+                  "type": "integer",
+                  "format": "uint16",
+                  "maximum": 65535,
+                  "minimum": 0
+                },
+                "folder": {
+                  "description": "The absolute path of the folder where the shell started.",
+                  "type": "string"
+                },
+                "id": {
+                  "type": "string"
+                },
+                "launched": {
+                  "description": "The launch of an agent that started the session, or none for a\nterminal of the user. Since protocol 15.",
+                  "type": [
+                    "object",
+                    "null"
+                  ],
+                  "properties": {
+                    "depth": {
+                      "description": "1: a launched session never launches another one.",
+                      "type": "integer",
+                      "format": "uint8",
+                      "maximum": 255,
+                      "minimum": 0
+                    },
+                    "effort": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "id": {
+                      "description": "The ID of the launch.",
+                      "type": "string"
+                    },
+                    "launchedMs": {
+                      "description": "UTC milliseconds.",
+                      "type": "integer",
+                      "format": "uint64",
+                      "minimum": 0
+                    },
+                    "model": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "parentAgent": {
+                      "description": "The public mail ID of the agent that launched it, if it had one.",
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "parentId": {
+                      "description": "The terminal session of the agent that launched it.",
+                      "type": "string"
+                    },
+                    "parentProgram": {
+                      "description": "The program of the agent that launched it.",
+                      "type": [
+                        "string",
+                        "null"
+                      ],
+                      "enum": [
+                        "claude",
+                        "codex",
+                        "agy",
+                        null
+                      ]
+                    },
+                    "profile": {
+                      "description": "The launch profile: `claude`, `codex`, `agy` or `shell`.",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "parentId",
+                    "profile",
+                    "depth",
+                    "launchedMs"
+                  ]
+                },
+                "rows": {
+                  "type": "integer",
+                  "format": "uint16",
+                  "maximum": 65535,
+                  "minimum": 0
+                },
+                "title": {
+                  "description": "The last title that the program set, or the name of the shell program,\nor the launch profile of a session that an agent launched.",
+                  "type": "string"
+                },
+                "workspace": {
+                  "description": "The key of the workspace that the session belongs to, or none. Since\nprotocol 5.",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              },
+              "required": [
+                "id",
+                "title",
+                "folder",
+                "columns",
+                "rows"
+              ]
+            }
+          },
+          "required": [
+            "event",
+            "params"
+          ]
+        },
+        {
+          "description": "Read the launch policy again. Since protocol 15.",
+          "type": "object",
+          "properties": {
+            "event": {
+              "type": "string",
+              "const": "agent.launchPolicyChanged"
+            },
+            "params": {
+              "type": "object"
+            }
+          },
+          "required": [
+            "event",
+            "params"
+          ]
+        },
+        {
+          "description": "Read the agent catalog again. Since protocol 15.",
+          "type": "object",
+          "properties": {
+            "event": {
+              "type": "string",
+              "const": "agent.catalogChanged"
+            },
+            "params": {
+              "type": "object"
+            }
+          },
+          "required": [
+            "event",
+            "params"
+          ]
+        },
+        {
           "description": "The connection of the app core to the engine ended.",
           "type": "object",
           "properties": {
@@ -1113,12 +1647,65 @@
                 "type": "string"
               },
               "kind": {
-                "type": "string",
-                "enum": [
-                  "message",
-                  "join",
-                  "leave",
-                  "describe"
+                "oneOf": [
+                  {
+                    "type": "string",
+                    "enum": [
+                      "message",
+                      "join",
+                      "leave",
+                      "describe"
+                    ]
+                  },
+                  {
+                    "description": "An agent launched a terminal. Since protocol 15.",
+                    "type": "string",
+                    "const": "launch"
+                  }
+                ]
+              },
+              "launch": {
+                "description": "The terminal of a launch. Since protocol 15.",
+                "type": [
+                  "object",
+                  "null"
+                ],
+                "properties": {
+                  "child": {
+                    "description": "The public mail ID of the agent in the new terminal, once it\nregistered.",
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "effort": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "folder": {
+                    "description": "The absolute path of the folder of the session.",
+                    "type": "string"
+                  },
+                  "model": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "profile": {
+                    "type": "string"
+                  },
+                  "session": {
+                    "description": "The terminal session that the launch started.",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "profile",
+                  "session",
+                  "folder"
                 ]
               },
               "replyTo": {
@@ -1317,6 +1904,13 @@
               "id": {
                 "type": "string"
               },
+              "launchedBy": {
+                "description": "The public mail ID of the agent that launched the terminal of this\nrun. Only `mail.read` of the owner has it, never a peer. Since\nprotocol 15.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
               "remote": {
                 "type": [
                   "object",
@@ -1343,6 +1937,13 @@
                   "engine",
                   "platform",
                   "workspace"
+                ]
+              },
+              "terminal": {
+                "description": "The terminal session of this run. Only `mail.read` of the owner has\nit, never a peer. Since protocol 15.",
+                "type": [
+                  "string",
+                  "null"
                 ]
               },
               "workspace": {
@@ -1447,6 +2048,19 @@
         "git"
       ]
     },
+    "read_agent_catalog": {
+      "description": "Reads the models and the efforts that the agent programs offer.",
+      "type": "object",
+      "properties": {
+        "refresh": {
+          "description": "Asks the programs again before the answer.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        }
+      }
+    },
     "read_agent_usage": {
       "type": "object",
       "properties": {
@@ -1480,6 +2094,10 @@
         "worktree",
         "path"
       ]
+    },
+    "read_launch_policy": {
+      "description": "Reads the launch policy of the engine.",
+      "type": "object"
     },
     "read_mail": {
       "description": "Reads the live state of the mail on the engine: the runs and the rooms.\nThe messages are in the history (`mail.history`).",
@@ -3402,6 +4020,271 @@
           ]
         },
         {
+          "description": "Answers the [`AgentLaunchPolicy`] of the engine, and sends\n`agent.launchPolicyChanged` once after its next change. Since protocol\n15.",
+          "type": "object",
+          "properties": {
+            "method": {
+              "type": "string",
+              "const": "agent.launchPolicy"
+            },
+            "params": {
+              "description": "Reads the launch policy of the engine.",
+              "type": "object"
+            }
+          },
+          "required": [
+            "method",
+            "params"
+          ]
+        },
+        {
+          "description": "Replaces the [`AgentLaunchPolicy`] of the engine. Answers the policy\nthat the engine keeps. Since protocol 15.",
+          "type": "object",
+          "properties": {
+            "method": {
+              "type": "string",
+              "const": "agent.setLaunchPolicy"
+            },
+            "params": {
+              "description": "What the owner lets agents launch through `vv ide`\n(`docs/architecture/limits.md`). Each field has a default, so the policy\nof an engine without a file is off.",
+              "type": "object",
+              "properties": {
+                "enabled": {
+                  "type": "boolean",
+                  "default": false
+                },
+                "maxConcurrent": {
+                  "description": "The launched sessions that run at once: 1 to 4.",
+                  "type": "integer",
+                  "format": "uint8",
+                  "default": 2,
+                  "maximum": 255,
+                  "minimum": 0
+                },
+                "profiles": {
+                  "type": "object",
+                  "properties": {
+                    "agy": {
+                      "description": "The models and the efforts that an agent may launch with.",
+                      "type": "object",
+                      "properties": {
+                        "defaultEffort": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "defaultModel": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "efforts": {
+                          "type": "array",
+                          "default": [],
+                          "items": {
+                            "type": "string"
+                          }
+                        },
+                        "enabled": {
+                          "type": "boolean",
+                          "default": false
+                        },
+                        "models": {
+                          "type": "array",
+                          "default": [],
+                          "items": {
+                            "type": "string"
+                          }
+                        }
+                      },
+                      "default": {
+                        "efforts": [],
+                        "enabled": false,
+                        "models": []
+                      }
+                    },
+                    "claude": {
+                      "description": "The models and the efforts that an agent may launch with.",
+                      "type": "object",
+                      "properties": {
+                        "defaultEffort": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "defaultModel": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "efforts": {
+                          "type": "array",
+                          "default": [],
+                          "items": {
+                            "type": "string"
+                          }
+                        },
+                        "enabled": {
+                          "type": "boolean",
+                          "default": false
+                        },
+                        "models": {
+                          "type": "array",
+                          "default": [],
+                          "items": {
+                            "type": "string"
+                          }
+                        }
+                      },
+                      "default": {
+                        "efforts": [],
+                        "enabled": false,
+                        "models": []
+                      }
+                    },
+                    "codex": {
+                      "description": "The models and the efforts that an agent may launch with.",
+                      "type": "object",
+                      "properties": {
+                        "defaultEffort": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "defaultModel": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "efforts": {
+                          "type": "array",
+                          "default": [],
+                          "items": {
+                            "type": "string"
+                          }
+                        },
+                        "enabled": {
+                          "type": "boolean",
+                          "default": false
+                        },
+                        "models": {
+                          "type": "array",
+                          "default": [],
+                          "items": {
+                            "type": "string"
+                          }
+                        }
+                      },
+                      "default": {
+                        "efforts": [],
+                        "enabled": false,
+                        "models": []
+                      }
+                    },
+                    "shell": {
+                      "description": "A shell has no model and no effort.",
+                      "type": "object",
+                      "properties": {
+                        "enabled": {
+                          "type": "boolean",
+                          "default": false
+                        }
+                      },
+                      "additionalProperties": false,
+                      "default": {
+                        "enabled": false
+                      }
+                    }
+                  },
+                  "default": {
+                    "agy": {
+                      "efforts": [],
+                      "enabled": false,
+                      "models": []
+                    },
+                    "claude": {
+                      "efforts": [],
+                      "enabled": false,
+                      "models": []
+                    },
+                    "codex": {
+                      "efforts": [],
+                      "enabled": false,
+                      "models": []
+                    },
+                    "shell": {
+                      "enabled": false
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "required": [
+            "method",
+            "params"
+          ]
+        },
+        {
+          "description": "Answers each [`AgentCatalog`], and sends `agent.catalogChanged` once\nafter its next change. Since protocol 15.",
+          "type": "object",
+          "properties": {
+            "method": {
+              "type": "string",
+              "const": "agent.catalog"
+            },
+            "params": {
+              "description": "Reads the models and the efforts that the agent programs offer.",
+              "type": "object",
+              "properties": {
+                "refresh": {
+                  "description": "Asks the programs again before the answer.",
+                  "type": [
+                    "boolean",
+                    "null"
+                  ]
+                }
+              }
+            }
+          },
+          "required": [
+            "method",
+            "params"
+          ]
+        },
+        {
+          "description": "Sends the IDE events of a workspace to this connection, in place of\nthose of the last watch: `ide.open`, and `session.created` to a\nconnection that also runs terminals. With no workspace, the\nconnection gets none. Answers [`Done`]. Since protocol 15.",
+          "type": "object",
+          "properties": {
+            "method": {
+              "type": "string",
+              "const": "ide.watch"
+            },
+            "params": {
+              "description": "Sends the IDE events of one workspace to this connection, or with no\nworkspace ends the watch.",
+              "type": "object",
+              "properties": {
+                "workspace": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              }
+            }
+          },
+          "required": [
+            "method",
+            "params"
+          ]
+        },
+        {
           "description": "Stops the engine process. Answers [`Done`], then the process stops.\nIt is valid before `hello`, and its shape never changes, so that each\napp can stop an engine of an older version.",
           "type": "object",
           "properties": {
@@ -3665,6 +4548,79 @@
         "id": {
           "type": "string"
         },
+        "launched": {
+          "description": "The launch of an agent that started the session, or none for a\nterminal of the user. Since protocol 15.",
+          "type": [
+            "object",
+            "null"
+          ],
+          "properties": {
+            "depth": {
+              "description": "1: a launched session never launches another one.",
+              "type": "integer",
+              "format": "uint8",
+              "maximum": 255,
+              "minimum": 0
+            },
+            "effort": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "id": {
+              "description": "The ID of the launch.",
+              "type": "string"
+            },
+            "launchedMs": {
+              "description": "UTC milliseconds.",
+              "type": "integer",
+              "format": "uint64",
+              "minimum": 0
+            },
+            "model": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "parentAgent": {
+              "description": "The public mail ID of the agent that launched it, if it had one.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "parentId": {
+              "description": "The terminal session of the agent that launched it.",
+              "type": "string"
+            },
+            "parentProgram": {
+              "description": "The program of the agent that launched it.",
+              "type": [
+                "string",
+                "null"
+              ],
+              "enum": [
+                "claude",
+                "codex",
+                "agy",
+                null
+              ]
+            },
+            "profile": {
+              "description": "The launch profile: `claude`, `codex`, `agy` or `shell`.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "id",
+            "parentId",
+            "profile",
+            "depth",
+            "launchedMs"
+          ]
+        },
         "rows": {
           "type": "integer",
           "format": "uint16",
@@ -3672,7 +4628,7 @@
           "minimum": 0
         },
         "title": {
-          "description": "The last title that the program set, or the name of the shell program.",
+          "description": "The last title that the program set, or the name of the shell program,\nor the launch profile of a session that an agent launched.",
           "type": "string"
         },
         "workspace": {
@@ -3764,6 +4720,18 @@
         "arguments",
         "default"
       ]
+    },
+    "watch_ide": {
+      "description": "Sends the IDE events of one workspace to this connection, or with no\nworkspace ends the watch.",
+      "type": "object",
+      "properties": {
+        "workspace": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      }
     },
     "welcome": {
       "description": "The answer to [`Hello`] when the engine speaks the protocol of the client.",
@@ -4049,7 +5017,12 @@
     "list_recent_workspaces",
     "recent_workspace",
     "save_workspace_state",
+    "read_launch_policy",
+    "agent_launch_policy",
+    "read_agent_catalog",
+    "agent_catalog",
+    "watch_ide",
     "engine_error"
   ],
-  "x-protocol-version": 14
+  "x-protocol-version": 15
 }

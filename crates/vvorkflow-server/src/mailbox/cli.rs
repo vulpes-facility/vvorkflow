@@ -1,5 +1,6 @@
 //! The installed mail plugins use the engine binary as their CLI.
 mod hooks;
+mod ide;
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 mod parent;
 mod queue;
@@ -49,6 +50,7 @@ const RETRY: &str =
 const SESSION: &str = "Missing or ambiguous conversation. Use vv --session <claude|codex|agy> <conversation-uuid> <command>.";
 
 fn help(path: &[&str]) -> Result<(), String> {
+    let ide_help = ide::HELP;
     let (commands, notes) = match path.first().copied() {
         None => {
             println!("vv <command>
@@ -62,6 +64,8 @@ fn help(path: &[&str]) -> Result<(), String> {
 {ROOM_HELP}
 
 {EVENT_HELP}
+
+{ide_help}
 
 plugin   Bundled mail plugin
     install <claude|codex|agy>                  Install or switch to the IDE version
@@ -89,6 +93,7 @@ Use --workspace <key> or --terminal <id> to select a matching workspace or termi
 IDs are case-sensitive. Use 3-32 ASCII letters or digits with single internal hyphens.
 Any member can edit the description (up to 256 UTF-8 bytes). A join keeps the existing description.
 room messages shows only the messages that you sent and received in the room, for one day, like dm list."),
+        Some("ide") => (ide::HELP, ide::NOTES),
         Some("dm") => (DM_HELP, "Use vv agent list for recipients. dm list shows the delivery and acknowledgment for each recipient.
 History keeps your messages for one day, newest first. Pass next_cursor to --cursor for older messages.
 The default limit is 20 (1-50)."),
@@ -336,6 +341,9 @@ pub async fn cli(group: &str, args: Vec<OsString>) -> Result<(), String> {
         }
         _ => {}
     }
+    if group == "ide" {
+        return ide::run(binding, args).await;
+    }
     if group == "agent" && args.first() == Some(&"register") {
         let (workspace, terminal) = match args {
             ["register"] => (None, None),
@@ -343,7 +351,7 @@ pub async fn cli(group: &str, args: Vec<OsString>) -> Result<(), String> {
             ["register", "--terminal", id] => (None, Some(*id)),
             _ => return Err(AGENT_HELP.into()),
         };
-        let id = hooks::register(binding, None, workspace, terminal, 0, false)?;
+        let id = hooks::register(binding, None, workspace, terminal, 0, None)?;
         println!("{}", json!({"id":id}));
         return Ok(());
     }

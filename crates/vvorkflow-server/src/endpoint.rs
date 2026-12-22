@@ -447,6 +447,25 @@ pub(crate) fn owned_folder(folder: &Path) -> io::Result<PathBuf> {
     Ok(canonical)
 }
 
+/// Checks `folder` as [`owned_folder`] does, without making it, and returns
+/// its path through the canonical path of its parent, or none when it does
+/// not exist.
+#[cfg(unix)]
+pub(crate) fn existing_owned_folder(folder: &Path) -> io::Result<Option<PathBuf>> {
+    let canonical = match resolved(folder) {
+        Ok(canonical) => canonical,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(error),
+    };
+    match std::fs::symlink_metadata(&canonical) {
+        Ok(_) => {}
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(error),
+    }
+    walk(&canonical, effective_user(), Others::Read)?;
+    Ok(Some(canonical))
+}
+
 /// The path of `folder` through the canonical path of its parent. Its last
 /// part stays as it is, so that [`walk`] sees a link there.
 #[cfg(unix)]

@@ -3,6 +3,7 @@ import { useContext, useEffect, useState } from 'react'
 import { JournalContext } from '../../model/workspace-journal'
 import { CloseGuardContext } from '../../model/close-guard'
 import { shortcutOf } from '../../model/shortcuts'
+import { terminalFileLinks } from '../../model/terminal-files'
 import { languageOf } from '../../model/languages'
 import { isDocument } from '../../model/documents'
 import { DocumentFile } from '../file/document-file'
@@ -106,6 +107,7 @@ export function TerminalPanel({
       }}
       screenReaderMode={props.terminalScreenReader}
       onOpenLink={props.onOpenLink}
+      fileLinks={props.terminalFiles && terminalFileLinks(props.terminalFiles)}
     />
   ) : null
 }

@@ -15,6 +15,11 @@ import {
 import { Button } from './button'
 import { bridgeHangulComposition } from './hangul-composition'
 import { holdKeyUps, windowsKeys } from './terminal-keyboard'
+import {
+  fileUrlTarget,
+  linkFiles,
+  type FileLinkActions,
+} from './terminal-links'
 import { limitRepeat } from './terminal-repeat'
 
 /** The theme of the terminal, from the color tokens of the current scheme. */
@@ -67,10 +72,15 @@ export interface TerminalSurfaceProps {
   /** Keeps the text of the terminal for screen readers. */
   screenReaderMode?: boolean
   /**
-   * Opens a hyperlink that the program writes (OSC 8) outside the app, such
-   * as in the browser. Without it, such a link does nothing.
+   * Opens a web hyperlink that the program writes (OSC 8) outside the app,
+   * such as in the browser. Without it, such a link does nothing.
    */
   onOpenLink?: (url: string) => void
+  /**
+   * Checks and opens the files that the program names: a file hyperlink
+   * (OSC 8) or a path in its output. Without it, neither is a link.
+   */
+  fileLinks?: FileLinkActions
 }
 
 /**
@@ -87,6 +97,7 @@ export function TerminalSurface({
   onEnd,
   screenReaderMode = false,
   onOpenLink,
+  fileLinks,
 }: TerminalSurfaceProps) {
   const [problem, setProblem] = useState<string>()
   const host = useRef<HTMLDivElement>(null)
@@ -120,10 +131,16 @@ export function TerminalSurface({
   useEffect(() => {
     openLink.current = onOpenLink
   })
+  const files = useRef(fileLinks)
+  useEffect(() => {
+    files.current = fileLinks
+  })
 
   useEffect(() => {
     const element = host.current
     if (!element) return
+    const activates = (event: MouseEvent) =>
+      mac ? event.metaKey : event.ctrlKey
     // Read the font from the token: a hidden panel is detached, and a
     // detached element has no computed font.
     const fontFamily = readToken('--vv-font-mono', 'monospace')
@@ -143,13 +160,24 @@ export function TerminalSurface({
       screenReaderMode: readerMode.current,
       // A hyperlink of the program opens on Command+click on macOS, as in
       // iTerm2 and Terminal.app, and on Ctrl+click elsewhere, as in Windows
-      // Terminal and GNOME Terminal. xterm.js activates only http and https.
+      // Terminal and GNOME Terminal: a web link outside the app, and a file
+      // link in the app (docs/architecture/terminals.md, "Links").
       linkHandler: {
+        allowNonHttpProtocols: true,
         activate(event, uri) {
-          if (mac ? event.metaKey : event.ctrlKey) openLink.current?.(uri)
+          if (!activates(event)) return
+          const file = fileUrlTarget(uri)
+          if (file) files.current?.open(file, links.folder())
+          else if (/^https?:/i.test(uri)) openLink.current?.(uri)
         },
       },
     })
+    const links = linkFiles(
+      terminal,
+      session.folder ?? '',
+      () => files.current,
+      activates,
+    )
     // A session on Windows runs in ConPTY, which asks for win32 input records
     // (DECSET 9001), and its programs can ask for the Kitty keyboard protocol,
     // as in Windows Terminal 1.25. Terminal.app and GNOME Terminal have
@@ -452,6 +480,7 @@ export function TerminalSurface({
       attached.disconnect()
       user?.dispose()
       focusMode.dispose()
+      links.dispose()
       input.dispose()
       binary.dispose()
       title.dispose()

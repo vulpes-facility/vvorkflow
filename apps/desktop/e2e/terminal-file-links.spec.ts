@@ -1,0 +1,131 @@
+import { expect, test, type Page } from '@playwright/test'
+
+// The files that a program names in a terminal: a click with the modifier of
+// the system opens a file at its line, shows a folder in the Explorer, and
+// tells why a file outside the open folders does not open
+// (docs/architecture/terminals.md, "Links").
+const story = (platform: 'macos' | 'linux' | 'windows') =>
+  `/iframe.html?id=screens-workbench--terminal-file-links&viewMode=story&globals=a11y.manual:!true&args=platform:${platform}`
+
+async function openTerminal(
+  page: Page,
+  platform: 'macos' | 'linux' | 'windows',
+) {
+  // The test finds the text of a link in the DOM rows, so it turns WebGL off.
+  await page.addInitScript(() => {
+    const original = HTMLCanvasElement.prototype.getContext
+    HTMLCanvasElement.prototype.getContext = function (
+      this: HTMLCanvasElement,
+      ...args: Parameters<typeof original>
+    ) {
+      if (args[0] === 'webgl2') return null
+      return original.apply(this, args)
+    } as typeof original
+  })
+  await page.goto(story(platform))
+  await page
+    .locator('.xterm-screen')
+    .filter({ visible: true })
+    .first()
+    .waitFor()
+}
+
+/** The text of a line of the terminal, which the pointer moves over. */
+const line = (page: Page, text: string) =>
+  page.locator('.xterm-rows > div').filter({ visible: true, hasText: text })
+
+/** Moves the pointer over a line, and tells if it shows a link there. */
+async function hover(page: Page, text: string) {
+  await line(page, text).hover({ force: true, position: { x: 12, y: 6 } })
+}
+const pointer = (page: Page) =>
+  page.locator('.xterm-screen.xterm-cursor-pointer')
+
+for (const [platform, modifier] of [
+  ['macos', 'Meta'],
+  ['linux', 'Control'],
+  ['windows', 'Control'],
+] as const) {
+  const windows = platform === 'windows'
+  const sep = windows ? '\\' : '/'
+  const path = (relative: string) => relative.replaceAll('/', sep)
+
+  test(`on ${platform}, ${modifier}+click on a path of the output opens the file at its line, and a click does not`, async ({
+    page,
+  }) => {
+    await openTerminal(page, platform)
+    const reference = path(
+      'apps/desktop/src/pages/workbench/editor-area.tsx:3:5',
+    )
+    await hover(page, reference)
+    await expect(pointer(page)).toHaveCount(1)
+    await line(page, reference).click({
+      force: true,
+      position: { x: 12, y: 6 },
+    })
+    await page.waitForTimeout(100)
+    await expect(
+      page.getByRole('tab', { name: /^editor-area\.tsx/ }),
+    ).toHaveCount(0)
+
+    await line(page, reference).click({
+      force: true,
+      position: { x: 12, y: 6 },
+      modifiers: [modifier],
+    })
+    await expect(
+      page.getByRole('tab', { name: /^editor-area\.tsx/ }),
+    ).toBeVisible()
+    await expect(
+      page.locator('.cm-lineNumbers:visible .cm-activeLineGutter'),
+    ).toHaveText('3')
+  })
+
+  test(`on ${platform}, a file hyperlink opens in a tab, and a folder shows in the Explorer`, async ({
+    page,
+  }) => {
+    await openTerminal(page, platform)
+    await hover(page, 'scratch.md')
+    await expect(pointer(page)).toHaveCount(1)
+    await line(page, 'scratch.md').click({
+      force: true,
+      position: { x: 12, y: 6 },
+      modifiers: [modifier],
+    })
+    await expect(page.getByRole('tab', { name: /^scratch\.md/ })).toBeVisible()
+
+    await page.getByRole('tab', { name: windows ? /^pwsh/ : /^zsh/ }).click()
+    const folder = path('/apps/desktop/src')
+    await hover(page, folder)
+    await expect(pointer(page)).toHaveCount(1)
+    await line(page, folder).click({
+      force: true,
+      position: { x: 12, y: 6 },
+      modifiers: [modifier],
+    })
+    const row = page.getByRole('treeitem', { name: /^src\b/ })
+    await expect(row).toBeFocused()
+    await expect(row).toHaveAttribute('aria-selected', 'true')
+  })
+
+  test(`on ${platform}, a file outside the open folders tells why it does not open, and a missing file is no link`, async ({
+    page,
+  }) => {
+    await openTerminal(page, platform)
+    const missing = path('apps/desktop/src/gone.tsx:1')
+    await hover(page, 'scratch.md')
+    await expect(pointer(page)).toHaveCount(1)
+    await hover(page, missing)
+    await page.waitForTimeout(300)
+    await expect(pointer(page)).toHaveCount(0)
+
+    await line(page, 'hosts').click({
+      force: true,
+      position: { x: 12, y: 6 },
+      modifiers: [modifier],
+    })
+    await expect(page.getByRole('contentinfo')).toContainText(
+      `${windows ? 'C:\\Windows\\win.ini' : '/etc/hosts'} is not in an open folder of the workspace.`,
+    )
+  })
+}

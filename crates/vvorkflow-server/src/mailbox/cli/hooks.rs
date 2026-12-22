@@ -57,6 +57,27 @@ pub(super) async fn call(
     .await
 }
 
+/// Sends a `vv ide` command with the processes of this terminal, which the
+/// engine checks against the one terminal of the registration.
+pub(super) async fn call_ide(
+    binding: Option<(Agent, Uuid)>,
+    command: crate::ide::commands::IdeCommand,
+) -> Result<Socket, String> {
+    let (agent, native) = identity(binding)?;
+    let key = registration::key(agent, native)?;
+    request(
+        &Endpoint::of_user()?,
+        Request::Ide {
+            processes: terminal_processes(agent),
+            agent,
+            key,
+            native,
+            command,
+        },
+    )
+    .await
+}
+
 #[cfg(unix)]
 mod unix;
 #[cfg(unix)]
@@ -73,7 +94,7 @@ pub(super) fn register(
     workspace: Option<&str>,
     terminal: Option<&str>,
     parent: u32,
-    cleared: bool,
+    source: Option<&str>,
 ) -> Result<Uuid, String> {
     let (agent, native) = identity(binding)?;
     let name = match agent {
@@ -89,7 +110,8 @@ pub(super) fn register(
         workspace: workspace.map(str::to_owned),
         terminal: terminal.map(str::to_owned),
         processes: terminal_processes(agent),
-        cleared,
+        cleared: source == Some("clear"),
+        resumed: source == Some("resume"),
     };
     // Only public routing data goes through argv, including on Windows.
     let encoded = URL_SAFE_NO_PAD.encode(serde_json::to_vec(&scope).map_err(error)?);
@@ -355,7 +377,7 @@ pub(super) async fn hook(name: &str, parent: Option<&str>) -> Result<(), String>
                 None,
                 None,
                 parent,
-                input["source"] == "clear",
+                input["source"].as_str(),
             ) {
                 Ok(id) => id,
                 Err(reason)
