@@ -248,7 +248,7 @@ An ordinary question in the final text of a turn has no distinct hook in any of 
   Completion, failure or `PermissionDenied` releases it.
   Identical tool names and inputs share a permission ID when the request has no tool use ID.\
   `ElicitationResult` ends an `Elicitation` hold.
-  Delayed permission and elicitation notifications provide a second signal for the dialog.
+  A delayed notification can arrive after the dialog closes, so it MUST NOT start a hold.
 - [Codex hooks](https://developers.openai.com/codex/hooks/) report `PermissionRequest`.
   `PostToolUse` releases the matching permission. An interrupt clears the holds.\
   Before it adds a notice, the owner uses [the app server](https://developers.openai.com/codex/app-server/) to read the thread without turns.

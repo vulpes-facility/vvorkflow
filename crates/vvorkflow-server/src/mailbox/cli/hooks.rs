@@ -485,9 +485,9 @@ pub(super) async fn hook(name: &str, parent: Option<&str>) -> Result<(), String>
             if matches!(name, "Stop" | "Interrupt") {
                 // End the active wait before a release can wake it.
                 codex_turn(native, name, &input).await?;
-                prompts::update(agent, native, name, &input).await?;
+                prompts::update(agent, native, name, &input).await;
             } else {
-                prompts::update(agent, native, name, &input).await?;
+                prompts::update(agent, native, name, &input).await;
                 codex_turn(native, name, &input).await?;
             }
         }

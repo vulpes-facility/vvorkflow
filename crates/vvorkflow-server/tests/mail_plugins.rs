@@ -2821,9 +2821,11 @@ fn optional_hooks_are_silent_when_an_older_cli_rejects_the_event() {
     std::fs::set_permissions(&cli, std::fs::Permissions::from_mode(0o700)).unwrap();
     let claude: Value = serde_json::from_str(include_str!("../mail/claude.json")).unwrap();
     let agy: Value = serde_json::from_str(include_str!("../mail/hooks.json")).unwrap();
+    let codex: Value = serde_json::from_str(include_str!("../mail/codex.json")).unwrap();
     assert!(claude["hooks"].get("Notification").is_none());
     for handler in [
         &claude["hooks"]["PermissionRequest"][0]["hooks"][0],
+        &codex["hooks"]["hooks"]["PermissionRequest"][0]["hooks"][0],
         &agy["vpager"]["PostToolUse"][0]["hooks"][0],
         &agy["vpager"]["Stop"][0],
     ] {
