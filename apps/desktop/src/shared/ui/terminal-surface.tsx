@@ -6,9 +6,15 @@ import { Terminal, type ITheme } from '@xterm/xterm'
 import '@xterm/xterm/css/xterm.css'
 import { useEffect, useId, useRef, useState } from 'react'
 import type { TerminalSession, TerminalSink } from '@/shared/api'
-import { readColorToken, readPixelToken, readToken } from '@/shared/lib'
+import {
+  isWindowsPath,
+  readColorToken,
+  readPixelToken,
+  readToken,
+} from '@/shared/lib'
 import { Button } from './button'
 import { bridgeHangulComposition } from './hangul-composition'
+import { holdKeyUps, windowsKeys } from './terminal-keyboard'
 import { limitRepeat } from './terminal-repeat'
 
 /** The theme of the terminal, from the color tokens of the current scheme. */
@@ -144,6 +150,11 @@ export function TerminalSurface({
         },
       },
     })
+    // A session on Windows runs in ConPTY, which asks for win32 input records
+    // (DECSET 9001), and its programs can ask for the Kitty keyboard protocol,
+    // as in Windows Terminal 1.25. Terminal.app and GNOME Terminal have
+    // neither, so a session on macOS or Linux does not either.
+    const records = isWindowsPath(session.folder ?? '') && windowsKeys(terminal)
     terminalRef.current = terminal
     const fit = new FitAddon()
     terminal.loadAddon(fit)
@@ -170,10 +181,12 @@ export function TerminalSurface({
     scheme.observe(document.documentElement, { attributeFilter: ['class'] })
 
     endedRef.current = false
-    const send: SendInput = (data, binary) => {
+    const direct: SendInput = (data, binary) => {
       if (data && !disposed && !endedRef.current && !blocked.current)
         session.write?.(data, binary)
     }
+    const keyUps = records ? holdKeyUps(direct) : undefined
+    const send = keyUps?.send ?? direct
     let write = send
     // xterm emits onUserInput immediately before onData for keys, IME,
     // paste and mouse reports. onData alone cannot tell a pasted reply
@@ -430,6 +443,7 @@ export function TerminalSurface({
 
     return () => {
       disposed = true
+      keyUps?.dispose()
       element.removeEventListener('keydown', tabWhilePaused, true)
       bindings.abort()
       unsubscribe()

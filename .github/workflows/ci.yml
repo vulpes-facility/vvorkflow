@@ -240,10 +240,17 @@ jobs:
         shell: pwsh
         run: .github/scripts/open-webview2-port.ps1 vvorkflow-desktop.exe
 
+      # A real helper program for the check that the helpers of the Agents
+      # view show no window (apps/desktop/e2e-app/app.test.ts).
+      - name: Install the Codex CLI
+        run: npm install --global @openai/codex@0.179.0
+
       - name: Run the tests of the real app
         env:
           VVORKFLOW_APP: ${{ github.workspace }}\target\debug\vvorkflow-desktop.exe
           VVORKFLOW_LONG_VIDEO: ${{ runner.temp }}\long.webm
+          # The runner may show windows: observe the windows of the helpers.
+          VVORKFLOW_OBSERVE_WINDOWS: "1"
         run: pnpm --filter @vvorkflow/desktop test:app
 
   # The app core with WKWebView on macOS, which no WebDriver drives: the app

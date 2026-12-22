@@ -1,4 +1,4 @@
-export { displayPath } from './display-path'
+export { displayPath, isWindowsPath } from './display-path'
 export { errorText } from './error-text'
 export { cn } from './utils'
 export { detectPlatform, type Platform } from './platform'

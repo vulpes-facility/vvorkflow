@@ -1,7 +1,7 @@
 use super::{ExternalTerminal, Found};
-use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use vvorkflow_engine::process::visible;
 
 pub(super) enum Launch {
     Console(PathBuf, Vec<String>),
@@ -10,16 +10,15 @@ pub(super) enum Launch {
 
 impl Launch {
     pub(super) fn command(&self, folder: &Path) -> Command {
-        const CREATE_NEW_CONSOLE: u32 = 0x0000_0010;
         let folder = dunce::simplified(folder);
         let mut command = match self {
             Self::Console(program, args) => {
-                let mut command = Command::new(program);
-                command.args(args).creation_flags(CREATE_NEW_CONSOLE);
+                let mut command = visible(program);
+                command.args(args);
                 command
             }
             Self::Terminal(program) => {
-                let mut command = Command::new(program);
+                let mut command = visible(program);
                 // Pass the working directory through the OS. Terminal parses semicolons in arguments.
                 command.args(["-d", "."]);
                 command

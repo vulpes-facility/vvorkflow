@@ -112,7 +112,7 @@ use windows::start;
 fn start(name: &str, native: Uuid, scope: &str, parent: u32) -> Result<Uuid, String> {
     use std::process::Stdio;
 
-    let mut process = std::process::Command::new(std::env::current_exe().map_err(error)?);
+    let mut process = vvorkflow_engine::process::helper(std::env::current_exe().map_err(error)?);
     process
         .args([
             "agent",
@@ -125,11 +125,7 @@ fn start(name: &str, native: Uuid, scope: &str, parent: u32) -> Result<Uuid, Str
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::null());
-    #[cfg(unix)]
-    {
-        use std::os::unix::process::CommandExt;
-        process.process_group(0);
-    }
+    vvorkflow_engine::process::detach(&mut process);
     // The owner outlives this hook. Only its first line goes to this pipe.
     let mut child = process.spawn().map_err(error)?;
     let mut line = String::new();

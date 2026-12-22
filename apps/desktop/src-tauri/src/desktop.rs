@@ -19,7 +19,6 @@ use tauri::{Webview, Window};
 use workbenches::{Workbench, Workbenches};
 
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
 use tauri::ipc::{Channel, InvokeResponseBody};
 use tauri::{AppHandle, Manager, State};
@@ -88,7 +87,7 @@ fn engine_client(
     let program = engine_file::program()
         .map_err(|error| refused(format!("The app cannot find its own folder: {error}.")))?;
     Ok(Arc::new(EngineRouter::new(endpoint, move || {
-        let mut command = Command::new(&program);
+        let mut command = vvorkflow_engine::process::helper(&program);
         command.arg("--app-settings").arg(&settings);
         command
     })))

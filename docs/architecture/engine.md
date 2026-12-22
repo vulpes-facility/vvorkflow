@@ -41,7 +41,7 @@
    When a connection ends, its queued requests end too, and a request on a blocking thread keeps its place until it finishes.
 8. The engine stops when a client sends `shutdown`, or when no client is connected for a time ([Memory limits](limits.md#memory-limits)).
 9. The desktop app finds `vvorkflow-server` next to its own executable: the engine of its own version.\
-   It connects to the endpoint of that version, and when no engine answers, it starts one, detached, with stderr in `engine-<version>.log`.\
+   It connects to the endpoint of that version, and when no engine answers, it starts one, detached ([Child processes](#child-processes)), with stderr in `engine-<version>.log`.\
    When the engine stops before it listens, the app shows the last line of that log.\
    When the engine does not listen in 10 seconds, the app stops that process.\
    The app does not stop an engine of another version: it uses the sessions of that engine ([Engine versions](#engine-versions)).\
@@ -139,3 +139,31 @@ local workbench ─────► primary engine ◄───── paired work
 The handover and routing tests in `crates/vvorkflow-server/tests/managed_access.rs` use three release endpoints, a paired device and real shells.\
 CI checks the router with the engine of the last release whose endpoint differs from that of the commit as a real process, from its Linux package (`crates/vvorkflow-server/tests/earlier_release.rs`); on this Mac, the engine of v0.3.0 passed the same test.\
 The `app` job of CI checks it in the real apps on Linux: a terminal of the app of that release keeps its session, its tab, and its screen after the update to the app of the commit (`apps/desktop/e2e-app/app.test.ts`).
+
+## Child processes
+
+1. The app and the engine start each program through one module, `vvorkflow_engine::process` (`crates/vvorkflow-engine/src/process.rs`).\
+   A test of that module fails when other code starts a process in another way: `Command::new`, creation flags, a process group, `CreateProcess`, `ShellExecute`, or a pseudo console.\
+   The terminal sessions are the exception: each one starts its shell in a pseudo console, which has no window ([Terminals](terminals.md)).
+2. A helper program MUST NOT show a window on Windows.\
+   Helpers are git, the agent CLIs of the Agents view and of Settings, such as the usage and the Pager check, the version checks, the converter of documents for a preview, and the owner of a mail registration.\
+   A console program gets a console window of its own when its parent has no console, and the app and the engine have none.\
+   So a helper starts with a console without a window (`CREATE_NO_WINDOW`), and each program that it starts shares that console.\
+   The caller reads or discards the output of a helper as before.
+3. The engine that the app starts is detached: it is in a group of its own, and on Windows it has a console without a window.\
+   So it keeps running when the app or the terminal of the app stops, and a program that it starts without the rule shares that console and shows no window either.
+4. A command that the user starts in a terminal, such as an install of the Pager plugin, shares the console window of that terminal for its prompts, its output, and Ctrl+C.\
+   Without a console window, as in the app and the engine, it starts as a helper.
+5. The external terminal shows its window on purpose: on Windows, a console program gets a console window of its own ([Workbench](workbench.md)).\
+   An entry that the user opens with its app opens as from the file manager of the system.
+6. On Windows, the `app-windows` job of CI starts the real app and opens the Agents view, with the Codex CLI and a fake `agy` that runs Windows PowerShell in `for /f` and then a console program, as the launcher of an agent can (`apps/desktop/e2e-app/app.test.ts`).\
+   A passive observer records each window and each new console of the desktop with its program and its command line (`apps/desktop/e2e-app/window-probe.ps1`).\
+   The default terminal of the runner is Windows Terminal, which shows each new console in a window of its own.\
+   The test fails when a console window, or a window of a process under the app or its engine, shows while the Agents view reads the usage.
+7. Known limit: a program with windows (the GUI subsystem) inside the tree of a helper, such as a runner of commands of an agent, has no console to share.\
+   When it starts a console program without `CREATE_NO_WINDOW`, that program gets a new console, and the default terminal shows it, for example as a Windows Terminal window that opens and closes.\
+   No setting of the spawn of the helper stops it, which a run of CI showed for such a program (run 50924316146 of the pull request #242).\
+   Neither a hidden show state, a job with each restriction of the user interface, nor a pseudo console stopped it; a desktop or a window station of its own stopped it only with the console host as the default terminal, and Windows Terminal still showed the console on the desktop of the user.\
+   Such a window comes from the agent program itself, and the fix belongs to that program.
+
+Status: done, in `crates/vvorkflow-engine/src/process.rs`.

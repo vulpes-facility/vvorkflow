@@ -5,7 +5,7 @@ use std::process::Command;
 pub(super) struct Launch(String);
 impl Launch {
     pub(super) fn command(&self, folder: &Path) -> Command {
-        let mut command = Command::new("/usr/bin/open");
+        let mut command = vvorkflow_engine::process::visible("/usr/bin/open");
         command.arg("-b").arg(&self.0).arg(folder);
         command
     }

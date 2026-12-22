@@ -7,7 +7,6 @@ fn stage_conpty() -> std::io::Result<()> {
 
     let folder = std::path::Path::new("binaries/conpty");
     fs::create_dir_all(folder)?;
-    let mut written = false;
     for (name, bytes) in [
         ("conpty.dll", CONPTY_DLL),
         ("OpenConsole.exe", OPENCONSOLE_EXE),
@@ -17,19 +16,38 @@ fn stage_conpty() -> std::io::Result<()> {
         // tauri-build watches its resources. Leave unchanged inputs alone.
         if fs::read(&path).as_deref().ok() != Some(bytes) {
             fs::write(path, bytes)?;
-            written = true;
         }
     }
-    // A new version of the crate brings new binaries. The app takes them only
-    // with a valid Authenticode signature of Microsoft.
+    // The app takes the binaries only with a valid Authenticode signature of
+    // Microsoft. The stamp holds the digest of the binaries that passed the
+    // check, and comes only after it: a build that stops between the staging
+    // and the check leaves no stamp, so the next build checks them.
+    let stamp = folder.join("verified.sha256");
+    println!("cargo:rerun-if-changed={}", stamp.display());
+    let digest = verified_digest(&[CONPTY_DLL, OPENCONSOLE_EXE]);
+    if fs::read_to_string(&stamp).ok().as_deref() == Some(digest.as_str()) {
+        return Ok(());
+    }
+    let _ = fs::remove_file(&stamp);
     let binaries = [folder.join("conpty.dll"), folder.join("OpenConsole.exe")];
-    if written && let Err(error) = check_microsoft_signatures(&binaries) {
+    if let Err(error) = check_microsoft_signatures(&binaries) {
         for path in &binaries {
             let _ = fs::remove_file(path);
         }
         return Err(error);
     }
-    Ok(())
+    fs::write(stamp, digest)
+}
+
+/// The SHA-256 digest of the bytes of each binary, in hexadecimal, one line
+/// for each binary.
+#[cfg(windows)]
+fn verified_digest(binaries: &[&[u8]]) -> String {
+    use sha2::{Digest, Sha256};
+    binaries
+        .iter()
+        .map(|bytes| format!("{:x}\n", Sha256::digest(bytes)))
+        .collect()
 }
 
 /// Checks the Authenticode signature of each file with Windows PowerShell:

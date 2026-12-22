@@ -127,7 +127,7 @@ async fn convert(ext: &str, bytes: &[u8]) -> Result<Vec<u8>, String> {
         tauri::Url::from_directory_path(profile).map_err(|_| "Invalid temporary directory.")?;
     let input = dir.join(format!("input.{ext}"));
     fs::write(&input, bytes).await.map_err(io)?;
-    let mut command = Command::new(office);
+    let mut command = Command::from(vvorkflow_engine::process::helper(office));
     command
         .current_dir(dir)
         .arg(format!("-env:UserInstallation={url}"))
@@ -146,8 +146,6 @@ async fn convert(ext: &str, bytes: &[u8]) -> Result<Vec<u8>, String> {
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .kill_on_drop(true);
-    #[cfg(target_os = "windows")]
-    command.creation_flags(0x08000000);
     let status = timeout(Duration::from_secs(60), command.status())
         .await
         .map_err(|_| "LibreOffice did not finish within one minute.")?
