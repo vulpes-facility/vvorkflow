@@ -197,6 +197,7 @@ pub async fn serve_configured(
             None,
         )),
         ide,
+        settings: settings.clone(),
         mail: Arc::new(
             mailbox::Mail::new(direct.as_ref().map(|d| d.device.clone())).with_history(endpoint),
         ),

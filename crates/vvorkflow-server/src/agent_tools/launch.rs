@@ -97,10 +97,6 @@ pub(crate) fn check(policy: &AgentLaunchPolicy) -> Result<(), EngineError> {
 
 /// One launch that an agent asks for.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "the launch request of `vv ide` checks it")
-)]
 pub(crate) struct LaunchRequest {
     /// `claude`, `codex`, `agy` or `shell`.
     pub profile: String,
@@ -111,19 +107,11 @@ pub(crate) struct LaunchRequest {
 /// The terminal of the agent that asks: one terminal that the processes of
 /// the caller proved, and its depth, which is 1 for a launched session.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "the launch request of `vv ide` checks it")
-)]
 pub(crate) struct Caller<'a> {
     pub session: &'a str,
     pub depth: u8,
 }
 
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "the launch request of `vv ide` checks it")
-)]
 fn refused(message: impl Into<String>) -> EngineError {
     EngineError {
         code: ErrorCode::PermissionDenied,
@@ -136,10 +124,6 @@ fn refused(message: impl Into<String>) -> EngineError {
 /// verified terminal of the user (depth 0). Gives the model and the effort of
 /// the launch, with the defaults of the profile for those that the request
 /// left out. The engine checks the count and the gap after this.
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "the launch request of `vv ide` checks it")
-)]
 pub(crate) fn admit(
     policy: &AgentLaunchPolicy,
     request: &LaunchRequest,

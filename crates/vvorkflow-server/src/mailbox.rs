@@ -5,6 +5,7 @@ mod activity;
 mod cli;
 mod codex;
 mod history;
+mod ide;
 mod identity;
 mod ids;
 pub(crate) mod peers;
@@ -14,6 +15,7 @@ mod rooms;
 mod subscriptions;
 pub(crate) use activity::now_ms;
 pub use cli::{cli, status_line};
+pub(crate) use ide::{IdeCaller, launch_fields};
 pub(crate) use registration::clear_stale_credentials;
 
 use std::collections::{HashMap, VecDeque};
@@ -67,6 +69,15 @@ enum Request {
         key: Uuid,
         native: Uuid,
         command: Option<Command>,
+    },
+    /// A `vv ide` command, only on the local endpoint. A new request, so that
+    /// an earlier engine refuses it.
+    Ide {
+        processes: Vec<u32>,
+        agent: Agent,
+        key: Uuid,
+        native: Uuid,
+        command: crate::ide::commands::IdeCommand,
     },
 }
 
@@ -1048,6 +1059,29 @@ pub(crate) async fn serve<S: AsyncRead + AsyncWrite + Unpin>(
         } => Ok(shared.mail.codex(key, native, turn, event)),
         Request::Monitor(monitor) => {
             follow(&mut ws, shared, monitor).await;
+            return;
+        }
+        Request::Ide {
+            processes,
+            agent,
+            key,
+            native,
+            command,
+        } => {
+            let caller = registration::calling_terminal(shared.engine.sessions(), &processes)
+                .and_then(|terminal| {
+                    shared
+                        .mail
+                        .ide_caller(agent, key, native, terminal.as_deref())
+                });
+            let response = match caller {
+                Ok(caller) => match crate::ide::commands::run(shared, caller, command).await {
+                    Ok(value) => Response::Data(value),
+                    Err(reason) => Response::Error(reason),
+                },
+                Err(reason) => Response::Error(reason.into()),
+            };
+            write(&mut ws, response).await;
             return;
         }
         Request::Plugin {
