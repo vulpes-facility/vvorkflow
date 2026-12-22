@@ -932,14 +932,19 @@ async fn pairing_configures_one_mail_link_and_both_owners_can_stop_it() {
                 sleep(Duration::from_millis(20)).await;
             }
         }
+        // The runs of the peer come after its link shows as connected: wait
+        // for them, within the time limit of the test.
         for client in [&left.0, &right.0] {
-            assert_eq!(
+            let count = || async {
                 client.request(runs()).await.unwrap()["runs"]
                     .as_array()
                     .unwrap()
-                    .len(),
-                2
-            );
+                    .len()
+            };
+            while count().await < 2 {
+                sleep(Duration::from_millis(20)).await;
+            }
+            assert_eq!(count().await, 2);
         }
         b.update(&a, Permissions::default()).await;
         assert!(read(&b.ep).await.mail.unwrap().connected.is_empty());

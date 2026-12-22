@@ -14,7 +14,7 @@ use tokio_tungstenite::tungstenite::protocol::frame::coding::CloseCode;
 use vvorkflow_engine::Engine;
 use vvorkflow_engine::terminal::Terminal;
 use vvorkflow_protocol::{MAX_OPEN_REQUESTS, PROTOCOL_VERSION};
-use vvorkflow_server::{ClientStream, Endpoint, Limits, Remote, Token, serve};
+use vvorkflow_server::{ClientStream, Endpoint, Limits, RemoteListener, Token, serve};
 
 type Socket = WebSocketStream<ClientStream>;
 
@@ -1295,23 +1295,22 @@ async fn quick_open_lists_the_files_of_each_worktree_in_one_answer() {
 
 const TOKEN: &str = "0123456789abcdefghijklmnopqrstuvwxyz-_ABCDEF";
 
-/// A free port on 127.0.0.1 for the remote listener.
-fn free_port() -> u16 {
-    std::net::TcpListener::bind("127.0.0.1:0")
-        .unwrap()
-        .local_addr()
-        .unwrap()
-        .port()
+/// A remote listener on a free port of 127.0.0.1, and its port. The engine
+/// takes it bound, so that no other program can take the port first.
+async fn remote_listener() -> (RemoteListener, u16) {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let remote = RemoteListener::new(listener, Token::new(TOKEN).unwrap()).unwrap();
+    (remote, port)
 }
 
-fn start_remote(place: &Place, limits: Limits, port: u16) -> JoinHandle<Result<(), String>> {
+/// An engine with remote access, and the port of its remote listener.
+async fn start_remote(place: &Place, limits: Limits) -> (JoinHandle<Result<(), String>>, u16) {
     let engine = Arc::new(Engine::new(&place.root).unwrap());
     let endpoint = place.endpoint.clone();
-    let remote = Remote {
-        port,
-        token: Token::new(TOKEN).unwrap(),
-    };
-    tokio::spawn(async move { serve(&endpoint, engine, limits, Some(remote)).await })
+    let (remote, port) = remote_listener().await;
+    let server = tokio::spawn(async move { serve(&endpoint, engine, limits, Some(remote)).await });
+    (server, port)
 }
 
 type RemoteSocket = WebSocketStream<tokio::net::TcpStream>;
@@ -1363,8 +1362,7 @@ async fn request(socket: &mut RemoteSocket, id: u64, method: &str, params: Value
 #[tokio::test]
 async fn a_remote_client_needs_the_token() {
     let place = place();
-    let port = free_port();
-    let server = start_remote(&place, limits(), port);
+    let (server, port) = start_remote(&place, limits()).await;
 
     assert_eq!(connect_remote(port, None).await.err(), Some(401));
     let wrong = format!("Bearer {TOKEN}x");
@@ -1398,8 +1396,7 @@ async fn a_remote_client_reaches_only_the_projects_root() {
     let outside = place.root.parent().unwrap().join("outside");
     std::fs::create_dir(&outside).unwrap();
     std::os::unix::fs::symlink(&outside, place.root.join("link")).unwrap();
-    let port = free_port();
-    let server = start_remote(&place, limits(), port);
+    let (server, port) = start_remote(&place, limits()).await;
     let mut local = connect(&place.endpoint).await;
     hello(&mut local, PROTOCOL_VERSION).await;
     let header = format!("Bearer {TOKEN}");
@@ -1443,12 +1440,11 @@ async fn a_remote_client_reaches_only_the_projects_root() {
 #[tokio::test]
 async fn remote_access_keeps_the_engine() {
     let place = place();
-    let port = free_port();
     let limits = Limits {
         idle: Duration::from_millis(100),
         ..Limits::default()
     };
-    let server = start_remote(&place, limits, port);
+    let (server, port) = start_remote(&place, limits).await;
     tokio::time::sleep(Duration::from_millis(500)).await;
     assert!(!server.is_finished());
     let header = format!("Bearer {TOKEN}");
@@ -1523,13 +1519,7 @@ async fn idle_preference_never_stops_an_engine_that_accepts_remote_connections()
             let direct = DirectListener::new(listener, Device::generate().unwrap(), trust).unwrap();
             (None, Some(direct))
         } else {
-            (
-                Some(Remote {
-                    port: free_port(),
-                    token: Token::new(TOKEN).unwrap(),
-                }),
-                None,
-            )
+            (Some(remote_listener().await.0), None)
         };
         let engine = Arc::new(Engine::new(&place.root).unwrap());
         let endpoint = place.endpoint.clone();

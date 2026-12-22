@@ -18,8 +18,8 @@ use vvorkflow_protocol::{
 };
 use vvorkflow_server::EngineClient;
 use vvorkflow_server::{
-    Credential, Device, DirectListener, Endpoint, Limits, Remote, Token, configure_connections,
-    configure_mail, serve_with_direct,
+    Credential, Device, DirectListener, Endpoint, Limits, RemoteListener, Token,
+    configure_connections, configure_mail, serve_with_direct,
 };
 
 #[test]
@@ -277,6 +277,14 @@ async fn listening(endpoint: &Endpoint, server: &mut tokio::task::JoinHandle<Res
     }
 }
 
+/// A remote listener on a free port of 127.0.0.1, and its port. The engine
+/// takes it bound, so that no other program can take the port first.
+async fn remote_listener(token: &Token) -> (RemoteListener, u16) {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    (RemoteListener::new(listener, token.clone()).unwrap(), port)
+}
+
 /// The engine of a terminal. A terminal that restarts its engine runs it on
 /// its own runtime, so that the end of the runtime closes each connection,
 /// as the end of the engine process does.
@@ -289,7 +297,7 @@ impl Server {
     fn start(
         endpoint: &Endpoint,
         engine: &Arc<Engine>,
-        remote: Option<Remote>,
+        remote: Option<RemoteListener>,
         direct: Option<DirectListener>,
         restartable: bool,
     ) -> Self {
@@ -346,7 +354,7 @@ impl Drop for Terminal {
 }
 
 impl Terminal {
-    async fn new(workspace: &str, remote: Option<Remote>) -> Self {
+    async fn new(workspace: &str, remote: Option<RemoteListener>) -> Self {
         Self::open(workspace, remote, None, false).await
     }
 
@@ -357,7 +365,7 @@ impl Terminal {
 
     async fn open(
         workspace: &str,
-        remote: Option<Remote>,
+        remote: Option<RemoteListener>,
         direct: Option<DirectListener>,
         restartable: bool,
     ) -> Self {
@@ -857,21 +865,10 @@ async fn hooks_and_cli_exchange_mail_and_release_registrations() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn trusted_engines_exchange_mail_across_workspaces_until_removed() {
-    let port = std::net::TcpListener::bind("127.0.0.1:0")
-        .unwrap()
-        .local_addr()
-        .unwrap()
-        .port();
     let token = Token::new(&Uuid::new_v4().to_string()).unwrap();
+    let (remote, port) = remote_listener(&token).await;
     let left = Terminal::new("code", None).await;
-    let right = Terminal::new(
-        "checks",
-        Some(Remote {
-            port,
-            token: token.clone(),
-        }),
-    )
-    .await;
+    let right = Terminal::new("checks", Some(remote)).await;
     exchange(
         &left,
         &right,
@@ -2135,21 +2132,10 @@ async fn resumed_agent_keeps_pending_mail_but_never_retargets_old_replies() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn two_engines_resume_with_a_pending_batch() {
     use std::io::{BufRead, BufReader};
-    let port = std::net::TcpListener::bind("127.0.0.1:0")
-        .unwrap()
-        .local_addr()
-        .unwrap()
-        .port();
     let token = Token::new(&Uuid::new_v4().to_string()).unwrap();
+    let (remote, port) = remote_listener(&token).await;
     let left = Terminal::new("alpha", None).await;
-    let right = Terminal::new(
-        "beta",
-        Some(Remote {
-            port,
-            token: token.clone(),
-        }),
-    )
-    .await;
+    let right = Terminal::new("beta", Some(remote)).await;
     let a = Uuid::new_v4().to_string();
     let b = Uuid::new_v4().to_string();
     let send = |args: &[&str]| execute(left.agent(&a), args, None);
