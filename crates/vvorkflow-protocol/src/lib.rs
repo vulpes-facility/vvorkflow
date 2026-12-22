@@ -1599,6 +1599,136 @@ mod tests {
         assert_eq!(agent, json!({"kind": "agent", "id": "a1"}));
     }
 
+    // Protocol 15: the IDE actions of agents (docs/architecture/protocol.md).
+    #[test]
+    fn the_ide_requests_and_events_have_their_methods() {
+        let parse = |value: serde_json::Value| {
+            serde_json::from_value::<ClientMessage>(value).unwrap().request
+        };
+        assert!(matches!(
+            parse(json!({"id": 1, "method": "agent.launchPolicy", "params": {}})),
+            Request::ReadLaunchPolicy(ReadLaunchPolicy {})
+        ));
+        let set = parse(json!({"id": 2, "method": "agent.setLaunchPolicy", "params": {
+            "enabled": true, "maxConcurrent": 3,
+            "profiles": {"claude": {"enabled": true, "models": ["opus"], "defaultModel": "opus",
+                "efforts": ["high"], "defaultEffort": "high"}, "shell": {"enabled": true}}
+        }}));
+        let Request::SetLaunchPolicy(policy) = set else {
+            panic!("not agent.setLaunchPolicy")
+        };
+        assert!(policy.enabled && policy.max_concurrent == 3);
+        assert_eq!(policy.profiles.claude.models, ["opus"]);
+        assert!(!policy.profiles.codex.enabled && policy.profiles.shell.enabled);
+        assert!(matches!(
+            parse(json!({"id": 3, "method": "agent.catalog", "params": {"refresh": true}})),
+            Request::ReadAgentCatalog(ReadAgentCatalog { refresh: Some(true) })
+        ));
+        assert!(matches!(
+            parse(json!({"id": 4, "method": "ide.watch", "params": {}})),
+            Request::WatchIde(WatchIde { workspace: None })
+        ));
+        // A shell runs no model: its profile refuses one.
+        assert!(
+            serde_json::from_value::<ShellLaunchProfile>(json!({"enabled": true, "models": ["x"]}))
+                .is_err()
+        );
+        // The defaults: off, two at once, and no profile approved.
+        let empty: AgentLaunchPolicy = serde_json::from_value(json!({})).unwrap();
+        assert!(!empty.enabled && empty.max_concurrent == 2 && !empty.profiles.claude.enabled);
+        let events = [
+            (
+                Event::IdeOpen(IdeOpen {
+                    workspace: "w".into(),
+                    worktree: "/r".into(),
+                    path: "src/a.rs".into(),
+                    kind: IdeOpenKind::Diff,
+                    line: Some(3),
+                    column: None,
+                }),
+                json!({"event": "ide.open", "params": {"workspace": "w", "worktree": "/r",
+                    "path": "src/a.rs", "kind": "diff", "line": 3}}),
+            ),
+            (
+                Event::LaunchPolicyChanged(LaunchPolicyChanged {}),
+                json!({"event": "agent.launchPolicyChanged", "params": {}}),
+            ),
+            (
+                Event::AgentCatalogChanged(AgentCatalogChanged {}),
+                json!({"event": "agent.catalogChanged", "params": {}}),
+            ),
+        ];
+        for (event, expected) in events {
+            assert_eq!(serde_json::to_value(event).unwrap(), expected);
+        }
+        let created = serde_json::to_value(Event::SessionCreated(SessionInfo {
+            id: "s".into(),
+            title: "zsh".into(),
+            folder: "/r".into(),
+            columns: 80,
+            rows: 24,
+            workspace: None,
+            launched: None,
+        }))
+        .unwrap();
+        assert_eq!(created["event"], "session.created");
+    }
+
+    // The new fields are optional, so a client of protocol 4 to 14 reads the
+    // same values as before.
+    #[test]
+    fn the_launch_fields_are_optional() {
+        let session: SessionInfo = serde_json::from_value(
+            json!({"id": "s", "title": "t", "folder": "/r", "columns": 80, "rows": 24}),
+        )
+        .unwrap();
+        assert_eq!(session.launched, None);
+        assert!(serde_json::to_value(&session).unwrap().get("launched").is_none());
+        let launched = SessionInfo {
+            launched: Some(SessionLaunch {
+                id: "l".into(),
+                parent_id: "p".into(),
+                parent_agent: Some("a1".into()),
+                profile: "codex".into(),
+                model: Some("gpt-5".into()),
+                effort: None,
+                depth: 1,
+                launched_ms: 7,
+            }),
+            ..session
+        };
+        assert_eq!(
+            serde_json::to_value(&launched).unwrap()["launched"],
+            json!({"id": "l", "parentId": "p", "parentAgent": "a1", "profile": "codex",
+                "model": "gpt-5", "depth": 1, "launchedMs": 7})
+        );
+        let run = MailRun {
+            workspace: None,
+            id: "a1".into(),
+            agent: MailAgent::Claude,
+            remote: None,
+            launched_by: None,
+            terminal: None,
+        };
+        assert_eq!(
+            serde_json::to_value(&run).unwrap(),
+            json!({"id": "a1", "agent": "claude", "remote": null})
+        );
+        assert_eq!(serde_json::to_value(MailRecordKind::Launch).unwrap(), "launch");
+        let launch = MailLaunch {
+            profile: "claude".into(),
+            session: "s".into(),
+            folder: "/r".into(),
+            model: None,
+            effort: Some("high".into()),
+            child: None,
+        };
+        assert_eq!(
+            serde_json::to_value(launch).unwrap(),
+            json!({"profile": "claude", "session": "s", "folder": "/r", "effort": "high"})
+        );
+    }
+
     /// The committed schema MUST match the types; the TypeScript client is
     /// generated from it. `VVORKFLOW_UPDATE_SCHEMA=1 cargo test` writes it again.
     #[test]
