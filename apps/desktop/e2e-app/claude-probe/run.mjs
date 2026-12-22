@@ -104,7 +104,11 @@ fs.writeFileSync(
     hasCompletedOnboarding: true,
     theme: 'dark',
     numStartups: 5,
-    projects: { [work]: project, [work.replaceAll('\\', '/')]: project },
+    projects: Object.fromEntries(
+      [work, fs.realpathSync(work)]
+        .flatMap((folder) => [folder, folder.replaceAll('\\', '/')])
+        .map((folder) => [folder, project]),
+    ),
   }),
 )
 
@@ -287,7 +291,10 @@ const run = async (name, args, steps) => {
         note(
           `${name}: answered the dialog ${dialog} at ${Date.now() - started} ms`,
         )
-        setTimeout(() => term.write('\r'), 500)
+        // The trust dialog selects No first.
+        if (/trust/i.test(String(dialog)))
+          setTimeout(() => term.write('\x1b[B'), 300)
+        setTimeout(() => term.write('\r'), 700)
       }
     }
   })
