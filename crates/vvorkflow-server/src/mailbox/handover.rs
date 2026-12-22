@@ -13,6 +13,7 @@ pub(super) struct Transfer {
     pub frozen: watch::Sender<bool>,
     pub committed: watch::Sender<bool>,
     pub ended: Mutex<HashSet<Uuid>>,
+    pub waiting: Mutex<HashSet<Uuid>>,
 }
 
 // Keep the skipped fields of an inbox letter private on the normal wire.
@@ -232,6 +233,7 @@ impl Mail {
                 snapshot.resumes.keep(run, None);
                 continue;
             }
+            self.transfer.waiting.lock().unwrap().insert(id);
             watches.push((id, run.signal.subscribe()));
             self.members().insert(id, run);
         }
@@ -240,6 +242,9 @@ impl Mail {
             let weak = Arc::downgrade(self);
             let end = hosts.end.clone();
             tokio::spawn(async move {
+                let grace = tokio::time::sleep(Duration::from_secs(10));
+                tokio::pin!(grace);
+                let mut waiting = true;
                 loop {
                     // Arm every watcher before checking the terminal. A single
                     // exit can end several registrations on this shared host.
@@ -258,6 +263,15 @@ impl Mail {
                     tokio::select! {
                         ()=changed=>{},
                         result=signal.changed()=>if result.is_err(){return},
+                        ()=&mut grace,if waiting=>{
+                            waiting=false;
+                            let Some(mail)=weak.upgrade() else{return};
+                            let mut members=mail.members();
+                            if mail.transfer.waiting.lock().unwrap().remove(&id) {
+                                mail.unregister(&mut members,id);
+                                return;
+                            }
+                        }
                     }
                 }
             });
