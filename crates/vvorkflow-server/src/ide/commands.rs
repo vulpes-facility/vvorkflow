@@ -453,7 +453,7 @@ async fn launch(
         None => shell_profile,
         Some(agent) => {
             let (program, owner) = owner_command(shared.settings.as_deref(), &request.profile);
-            let extra = spawn::model_args(agent, model.as_deref(), effort.as_deref());
+            let extra = spawn::model_args(agent, &owner, model.as_deref(), effort.as_deref())?;
             let kind = spawn::shell_of(&shell_profile.program);
             let line = spawn::command_line(&program, &owner, &extra, kind)?;
             let (terminal, variables) = spawn::launch_profile(&shell_profile, line);

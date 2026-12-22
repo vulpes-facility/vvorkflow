@@ -75,13 +75,73 @@ impl Default for Args {
     }
 }
 
+/// The flags of the owner's arguments that pick the model and the effort, as
+/// written, in each form of the three programs: `--model`, `-m`, `--effort`,
+/// their `--flag=value` forms, and the Codex settings `model` and
+/// `model_reasoning_effort` after `-c` or `--config`. A line of shell text
+/// splits at spaces, and each word loses its quotes.
+fn owner_choices(owner: &Args) -> (Option<String>, Option<String>) {
+    let words: Vec<&str> = match owner {
+        Args::Line(line) => line.split_whitespace().collect(),
+        Args::Words(words) => words.iter().map(String::as_str).collect(),
+    };
+    let bare = |word: &str| word.trim_matches(['"', '\'']).to_owned();
+    let (mut model, mut effort) = (None, None);
+    for (index, word) in words.iter().enumerate() {
+        let word = bare(word);
+        let setting = match word.as_str() {
+            "-c" | "--config" => words.get(index + 1).map(|next| bare(next)),
+            _ => word
+                .strip_prefix("--config=")
+                .or_else(|| word.strip_prefix("-c").filter(|rest| !rest.is_empty()))
+                .map(|rest| rest.trim_start_matches('=').to_owned()),
+        };
+        if let Some(setting) = setting {
+            let key = bare(setting.split('=').next().unwrap_or_default().trim());
+            match key.as_str() {
+                "model" => model = model.or(Some(format!("-c {key}="))),
+                "model_reasoning_effort" => effort = effort.or(Some(format!("-c {key}="))),
+                _ => {}
+            }
+        } else if word == "--model" || word.starts_with("--model=") {
+            model = model.or(Some("--model".into()));
+        } else if word.starts_with("-m") {
+            model = model.or(Some("-m".into()));
+        } else if word == "--effort" || word.starts_with("--effort=") {
+            effort = effort.or(Some("--effort".into()));
+        }
+    }
+    (model, effort)
+}
+
 /// The arguments that pick the model and the effort of `agent`, after those
-/// of the owner, so that they win.
+/// of the owner. A program may refuse a flag twice, as Codex does, so the
+/// launch never sets what the arguments of the owner set: it refuses with
+/// the flag and the place of the owner's arguments.
 pub(crate) fn model_args(
     agent: MailAgent,
+    owner: &Args,
     model: Option<&str>,
     effort: Option<&str>,
-) -> Vec<String> {
+) -> Result<Vec<String>, String> {
+    let name = match agent {
+        MailAgent::Claude => "claude",
+        MailAgent::Codex => "codex",
+        MailAgent::Agy => "agy",
+    };
+    let (owner_model, owner_effort) = owner_choices(owner);
+    for (what, launch, flag) in [
+        ("model", model, owner_model),
+        ("effort", effort, owner_effort),
+    ] {
+        if let (Some(_), Some(flag)) = (launch, flag) {
+            return Err(format!(
+                "The arguments of {name} in Settings > Agents set the {what} with {flag}, \
+                 and this launch sets the {what} too. Launch {name} with no {what} and no \
+                 default {what} in the launch policy, or remove {flag} from Settings > Agents."
+            ));
+        }
+    }
     let mut args = Vec::new();
     match agent {
         MailAgent::Claude | MailAgent::Agy => {
@@ -101,7 +161,7 @@ pub(crate) fn model_args(
             }
         }
     }
-    args
+    Ok(args)
 }
 
 /// The one command line that runs `program` with the arguments of the owner
@@ -176,16 +236,26 @@ pub(crate) fn launch_profile(
 mod tests {
     use super::*;
 
+    fn line(text: &str) -> Args {
+        Args::Line(text.into())
+    }
+
+    fn words(list: &[&str]) -> Args {
+        Args::Words(list.iter().map(|word| (*word).to_owned()).collect())
+    }
+
     #[test]
     fn the_model_and_the_effort_follow_the_owner_in_quotes() {
-        let extra = model_args(MailAgent::Claude, Some("sonnet[1m]"), Some("high"));
-        assert_eq!(extra, ["--model", "sonnet[1m]", "--effort", "high"]);
+        let none = Args::default();
         let owner = Args::Line("--verbose".into());
+        let extra =
+            model_args(MailAgent::Claude, &owner, Some("sonnet[1m]"), Some("high")).unwrap();
+        assert_eq!(extra, ["--model", "sonnet[1m]", "--effort", "high"]);
         assert_eq!(
             command_line("claude", &owner, &extra, Shell::Posix).unwrap(),
             "claude --verbose '--model' 'sonnet[1m]' '--effort' 'high'"
         );
-        let codex = model_args(MailAgent::Codex, Some("gpt-5.5"), Some("xhigh"));
+        let codex = model_args(MailAgent::Codex, &none, Some("gpt-5.5"), Some("xhigh")).unwrap();
         assert_eq!(
             codex,
             ["-m", "gpt-5.5", "-c", "model_reasoning_effort=xhigh"]
@@ -204,13 +274,82 @@ mod tests {
             command_line(
                 r"C:\it's\agy.exe",
                 &Args::default(),
-                &model_args(MailAgent::Agy, None, Some("low")),
+                &model_args(MailAgent::Agy, &none, None, Some("low")).unwrap(),
                 Shell::Pwsh
             )
             .unwrap(),
             r"& 'C:\it''s\agy.exe' '--effort' 'low'"
         );
-        assert!(model_args(MailAgent::Agy, None, None).is_empty());
+        assert!(
+            model_args(MailAgent::Agy, &none, None, None)
+                .unwrap()
+                .is_empty()
+        );
+    }
+
+    /// The reason of a refused launch, which names the flag and the place
+    /// where the owner set it.
+    fn refused(agent: MailAgent, owner: &Args, model: bool, effort: bool) -> String {
+        let reason = model_args(
+            agent,
+            owner,
+            model.then_some("m1"),
+            effort.then_some("high"),
+        )
+        .unwrap_err();
+        assert!(reason.contains("Settings > Agents"), "{reason}");
+        reason
+    }
+
+    #[test]
+    fn a_launch_never_sets_again_what_the_arguments_of_the_owner_set() {
+        // Claude Code: `--model` and `--effort`, also with `=`, in a line or
+        // in words.
+        let claude = MailAgent::Claude;
+        let model = words(&["--model", "opus"]);
+        assert!(refused(claude, &model, true, false).contains("--model"));
+        assert_eq!(
+            model_args(claude, &model, None, Some("high")).unwrap(),
+            ["--effort", "high"]
+        );
+        assert!(refused(claude, &line("--verbose --effort=max"), false, true).contains("--effort"));
+        assert!(refused(claude, &line("'--model=sonnet[1m]'"), true, true).contains("--model"));
+        // Codex refuses a second `-m` or `--model`, and reads its settings
+        // from `-c` or `--config`.
+        let codex = MailAgent::Codex;
+        assert!(refused(codex, &line("-m gpt-5.5"), true, false).contains("-m"));
+        assert!(refused(codex, &words(&["-mgpt-5.5"]), true, false).contains("-m"));
+        assert!(refused(codex, &line("--config 'model=\"o3\"'"), true, false).contains("model"));
+        let reasoning = line("-c model_reasoning_effort=high");
+        assert!(refused(codex, &reasoning, false, true).contains("model_reasoning_effort"));
+        assert!(
+            refused(
+                codex,
+                &words(&["--config=model_reasoning_effort=low"]),
+                false,
+                true
+            )
+            .contains("model_reasoning_effort")
+        );
+        assert_eq!(
+            model_args(codex, &reasoning, Some("gpt-5.5"), None).unwrap(),
+            ["-m", "gpt-5.5"]
+        );
+        // Another setting of Codex, or a word that only starts the same, is
+        // no conflict.
+        let other = line("-c model_provider=openai --model-catalog x --effortless");
+        assert!(model_args(claude, &other, Some("m1"), Some("high")).is_ok());
+        assert!(model_args(codex, &line("-c sandbox_mode=x"), Some("m1"), Some("high")).is_ok());
+        // Antigravity: the same flags as Claude Code.
+        let agy = MailAgent::Agy;
+        assert!(refused(agy, &words(&["--model=gemini-3-pro"]), true, false).contains("--model"));
+        assert!(refused(agy, &words(&["--effort", "low"]), false, true).contains("--effort"));
+        // A launch that sets nothing keeps the arguments of the owner.
+        assert!(
+            model_args(agy, &words(&["--model", "x"]), None, None)
+                .unwrap()
+                .is_empty()
+        );
     }
 
     #[test]
