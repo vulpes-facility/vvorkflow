@@ -30,9 +30,9 @@ function usageChanged(agent: UsageAgent) {
 }
 
 export const engineUsage: UsageSource = {
-  async read(agent) {
+  async read(agent, options) {
     await openEngineStream()
-    return readAgentUsage(agent)
+    return readAgentUsage(agent, options?.refresh)
   },
   subscribe(notify) {
     usageListeners.add(notify)

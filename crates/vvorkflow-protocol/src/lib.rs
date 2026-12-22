@@ -481,6 +481,14 @@ pub struct ListAgents {}
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct ReadAgentUsage {
     pub agent: MailAgent,
+    /// Read a pull provider even when the engine has a fresh report.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub refresh: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct AgentUsageChanged {
+    pub agent: MailAgent,
 }
 
 /// Times are UTC seconds. Only the client converts them to local time.
@@ -1006,9 +1014,9 @@ pub enum Event {
     /// Invalidate the last mail snapshot. No private data on the stream.
     #[serde(rename = "mail.changed")]
     MailChanged(MailChanged),
-    /// The last status line report changed. Carry no account data.
+    /// The engine has a new or stale allowance report. Carry no account data.
     #[serde(rename = "agent.usageChanged")]
-    AgentUsageChanged(ReadAgentUsage),
+    AgentUsageChanged(AgentUsageChanged),
     /// An agent asks the workbench of its workspace to open a file or a diff
     /// in a background tab. Since protocol 15.
     #[serde(rename = "ide.open")]
@@ -1833,6 +1841,22 @@ mod tests {
 
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn only_an_explicit_usage_refresh_changes_the_request() {
+        let old = json!({"agent":"codex"});
+        let mut read: ReadAgentUsage = serde_json::from_value(old.clone()).unwrap();
+        assert!(!read.refresh);
+        assert_eq!(json!(read), old);
+        read.refresh = true;
+        assert_eq!(json!(read), json!({"agent":"codex","refresh":true}));
+        assert_eq!(
+            json!(Event::AgentUsageChanged(AgentUsageChanged {
+                agent: read.agent
+            })),
+            json!({"event":"agent.usageChanged","params":old})
+        );
+    }
 
     #[test]
     fn git_update_rejects_branch_operations() {

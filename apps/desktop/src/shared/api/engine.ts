@@ -1016,8 +1016,9 @@ export function readAgentCatalog(refresh?: boolean) {
 
 export function readAgentUsage(
   agent: z.input<typeof types.read_agent_usage>['agent'],
+  refresh = false,
 ) {
-  return request('agent.usage', { agent })
+  return request('agent.usage', refresh ? { agent, refresh } : { agent })
 }
 
 /** Lists the terminal sessions of the engine, in the order of their start. */

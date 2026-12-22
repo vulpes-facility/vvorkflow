@@ -4,12 +4,32 @@ export type AgentUsage = Awaited<ReturnType<typeof readAgentUsage>>
 export type UsageAgent = AgentUsage['agent']
 
 export interface UsageSource {
-  read: typeof readAgentUsage
+  read: (
+    agent: UsageAgent,
+    options?: { refresh?: boolean },
+  ) => Promise<AgentUsage>
   subscribe: (notify: (agent: UsageAgent) => void) => () => void
 }
 
 export function usageAgent(value: string): value is UsageAgent {
   return value === 'codex' || value === 'claude' || value === 'agy'
+}
+
+/** A manual refresh bypasses the engine cache for one read only.
+ * The query client can reuse this function on a later change event.
+ */
+export function usageReader(
+  source: UsageSource,
+  agent: UsageAgent,
+  refresh = false,
+) {
+  return async () => {
+    const force = refresh
+    refresh = false
+    const report = await source.read(agent, { refresh: force })
+    if (report.agent !== agent) throw new Error('Unexpected provider')
+    return report
+  }
 }
 
 const lifetime = 15 * 60_000

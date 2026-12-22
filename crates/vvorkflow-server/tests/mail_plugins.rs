@@ -1201,6 +1201,7 @@ async fn status_line_keeps_stdin_and_updates_only_the_authenticated_engine() {
     });
     let read = || {
         client.request(Request::ReadAgentUsage(ReadAgentUsage {
+            refresh: false,
             agent: MailAgent::Claude,
         }))
     };

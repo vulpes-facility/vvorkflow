@@ -1,5 +1,5 @@
 //! Read-only allowance snapshots for the engine account. A request can only
-//! choose a provider. Never run an agent command from a workspace setting.
+//! choose a provider and ask for a refresh. Never run an agent command from a workspace setting.
 mod claude;
 pub(crate) use claude::ClaudeReport;
 mod providers;
@@ -54,51 +54,98 @@ fn remaining(fraction: f64) -> Option<u16> {
     Some(((fraction * 10_000.0).round() as u16).max(u16::from(fraction > 0.0)))
 }
 
-#[derive(Default)]
-struct Reader(Mutex<Option<AgentUsage>>);
+type Snapshot = (u64, Option<AgentUsage>);
 
-impl Reader {
-    async fn read(&self, agent: Agent) -> AgentUsage {
-        // Share one in-flight read across windows. Each later view opening
-        // or explicit refresh can request fresh data.
-        let Ok(mut last) = self.0.try_lock() else {
-            return self
-                .0
-                .lock()
-                .await
-                .clone()
-                .unwrap_or_else(|| unavailable(agent));
+fn fresh(value: &AgentUsage, at: u64) -> bool {
+    !value.stale
+        && value
+            .updated_at
+            .is_some_and(|t| at < t.saturating_add(15 * 60))
+        && value
+            .windows
+            .iter()
+            .filter_map(|w| w.resets_at)
+            .all(|reset| at < reset)
+}
+
+fn current(value: &watch::Sender<Snapshot>, agent: Agent) -> (u64, AgentUsage) {
+    let (version, report) = value.borrow().clone();
+    (version, report.unwrap_or_else(|| unavailable(agent)))
+}
+
+#[derive(Default)]
+struct Provider {
+    value: watch::Sender<Snapshot>,
+    fetch: Mutex<()>,
+}
+
+impl Provider {
+    async fn read(
+        &self,
+        agent: Agent,
+        refresh: bool,
+        fetch: impl Future<Output = Option<AgentUsage>>,
+    ) -> (u64, AgentUsage) {
+        let cached = || {
+            let value = self.value.borrow();
+            let report = value.1.as_ref()?;
+            fresh(report, now()).then(|| (value.0, report.clone()))
         };
-        let result = timeout(Duration::from_secs(10), providers::read(agent))
-            .await
-            .ok()
-            .flatten();
-        if let Some(value) = result {
-            *last = Some(value);
-        } else if let Some(value) = last.as_mut() {
-            value.stale = true;
+        if !refresh && let Some(hit) = cached() {
+            return hit;
         }
-        last.clone().unwrap_or_else(|| unavailable(agent))
+        // Concurrent refreshes share the result of the in-flight read,
+        // including a failure. Never hold a watch borrow across an await.
+        let Ok(_fetch) = self.fetch.try_lock() else {
+            let _wait = self.fetch.lock().await;
+            return current(&self.value, agent);
+        };
+        if !refresh && let Some(hit) = cached() {
+            return hit;
+        }
+        let result = timeout(Duration::from_secs(10), fetch).await.ok().flatten();
+        self.value.send_if_modified(|(version, last)| {
+            if let Some(value) = result {
+                *last = Some(value);
+            } else if let Some(previous) = last.as_mut().filter(|v| !v.stale) {
+                previous.stale = true;
+            } else {
+                return false;
+            }
+            *version += 1;
+            true
+        });
+        current(&self.value, agent)
     }
 }
 
 #[derive(Default)]
 pub(crate) struct Usage {
-    codex: Reader,
-    agy: Reader,
-    claude: watch::Sender<Option<AgentUsage>>,
+    codex: Provider,
+    agy: Provider,
+    claude: watch::Sender<Snapshot>,
 }
 
 impl Usage {
-    pub(crate) fn updates(&self) -> watch::Receiver<Option<AgentUsage>> {
-        self.claude.subscribe()
+    pub(crate) fn updates(&self) -> UsageWatches {
+        let (reads, completed) = watch::channel([Reads::default(); 3]);
+        UsageWatches {
+            reports: [
+                self.claude.subscribe(),
+                self.codex.value.subscribe(),
+                self.agy.value.subscribe(),
+            ],
+            watching: [false; 3],
+            reads,
+            completed,
+        }
     }
 
     pub(crate) fn report(&self, report: ClaudeReport) {
         let Some(snapshot) = report.snapshot() else {
             return;
         };
-        self.claude.send_if_modified(|last| {
+        self.claude.send_if_modified(|(version, last)| {
             if last.as_ref().is_some_and(|prev| {
                 // A new session can report its cost before it has limits. Keep
                 // the last complete report, including its original timestamp.
@@ -110,20 +157,75 @@ impl Usage {
             }) {
                 return false;
             }
+            *version += 1;
             *last = Some(snapshot);
             true
         });
     }
 
-    pub(crate) async fn read(&self, agent: Agent) -> AgentUsage {
-        match agent {
-            Agent::Claude => self
-                .claude
-                .borrow()
-                .clone()
-                .unwrap_or_else(|| unavailable(agent)),
-            Agent::Codex => self.codex.read(agent).await,
-            Agent::Agy => self.agy.read(agent).await,
+    pub(crate) async fn read(&self, agent: Agent, refresh: bool) -> (u64, AgentUsage) {
+        let provider = match agent {
+            Agent::Claude => return current(&self.claude, agent),
+            Agent::Codex => &self.codex,
+            Agent::Agy => &self.agy,
+        };
+        provider.read(agent, refresh, providers::read(agent)).await
+    }
+}
+
+#[derive(Clone, Copy, Default)]
+struct Reads {
+    pending: usize,
+    seen: u64,
+}
+
+/// One cursor per agent on one connection. A provider can publish before
+/// the task that requested it returns. Compare versions only after the
+/// outstanding reads of that agent finish, including shared refreshes.
+pub(crate) struct UsageWatches {
+    reports: [watch::Receiver<Snapshot>; 3],
+    watching: [bool; 3],
+    reads: watch::Sender<[Reads; 3]>,
+    completed: watch::Receiver<[Reads; 3]>,
+}
+
+impl UsageWatches {
+    pub(crate) fn begin(&mut self, agent: Agent) -> impl FnOnce(u64) + use<> {
+        let i = match agent {
+            Agent::Claude => 0,
+            Agent::Codex => 1,
+            Agent::Agy => 2,
+        };
+        self.watching[i] = true;
+        let reads = self.reads.clone();
+        reads.send_modify(|state| state[i].pending += 1);
+        move |version| {
+            reads.send_modify(|state| {
+                state[i].seen = state[i].seen.max(version);
+                state[i].pending -= 1;
+            })
+        }
+    }
+
+    pub(crate) async fn changed(&mut self) -> Agent {
+        loop {
+            let reads = *self.completed.borrow_and_update();
+            let ready = |i: usize| self.watching[i] && reads[i].pending == 0;
+            let [claude, codex, agy] = &mut self.reports;
+            let (i, agent) = tokio::select! {
+                _ = self.completed.changed() => continue,
+                _ = claude.changed(), if ready(0) => (0, Agent::Claude),
+                _ = codex.changed(), if ready(1) => (1, Agent::Codex),
+                _ = agy.changed(), if ready(2) => (2, Agent::Agy),
+            };
+            if self.reports[i].borrow_and_update().0 > reads[i].seen {
+                // Coalesce until this client reads again, even with its view closed.
+                self.watching[i] = false;
+                return agent;
+            }
         }
     }
 }
+
+#[cfg(test)]
+mod tests;

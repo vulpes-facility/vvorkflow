@@ -168,11 +168,13 @@ The app adds no flags to the command.
 ### Account usage
 
 For a detected program, **Allowance** shows a meter with the allowance left for each period.\
-The window keeps the last report in memory when you leave **Agents**.\
+All windows on the same engine share the latest report in memory.\
+If the engine stays open, you can restart the app and use the same report.\
+The engine discards its report when it stops.\
 Each meter shows its local reset time when available.\
 Select the row of an agent to see the status, source, engine, update time and any token or cost figures.\
 The report expires at the first reset or after 15 minutes, whichever comes first.\
-Return to **Agents** to refresh expired reports, or select **Refresh** in the header of **Agents** to read all reports now.\
+Return to **Agents** to refresh expired reports, or select **Refresh** in the header of **Agents** to update the visible reports now.\
 If a read fails, **Stale as of** identifies the last available figures.\
 A custom start command disables the Codex and Antigravity checks.
 

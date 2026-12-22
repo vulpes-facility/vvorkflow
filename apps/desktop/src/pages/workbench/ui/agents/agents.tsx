@@ -8,7 +8,7 @@ import { RefreshCw } from 'lucide-react'
 import { IconButton } from '@/shared/ui'
 import type { agentHome, listAgents } from '@/shared/api'
 import { harnessKey, harnessNames as names } from '../../model/harnesses'
-import type { UsageSource } from '../../model/agent-usage'
+import { usageReader, type UsageSource } from '../../model/agent-usage'
 import type { Settings } from '../../model/settings'
 import { SideBarSection } from '../side-bar/side-bar-section'
 import { AgentAllowance } from './agent-allowance'
@@ -115,18 +115,49 @@ export function Agents({
 }
 
 /** The Refresh of the Agents view, in the header of the side bar. */
-export function AgentsRefresh({ engine }: { engine: string }) {
+export function AgentsRefresh({
+  engine,
+  usage,
+}: {
+  engine: string
+  usage?: UsageSource
+}) {
   const client = useQueryClient()
   const matches = ({ queryKey }: { queryKey: readonly unknown[] }) =>
     queryKey[1] === engine && refreshed.includes(String(queryKey[0]))
   const fetching = useIsFetching({ predicate: matches })
+  const refresh = () => {
+    // The engine reads only installed, default providers. Their rows
+    // have active queries. A folded section waits until it opens.
+    const pull = (['codex', 'agy'] as const).flatMap((agent) => {
+      const query = client
+        .getQueryCache()
+        .find({ queryKey: ['agent-usage', engine, agent], type: 'active' })
+      return query && usage ? [{ query, agent, usage }] : []
+    })
+    void client.invalidateQueries({
+      predicate: (query) =>
+        matches(query) && !pull.some((entry) => entry.query === query),
+    })
+    for (const entry of pull) {
+      // The row renders a fetch error with the previous report.
+      void client
+        .fetchQuery({
+          queryKey: entry.query.queryKey,
+          queryFn: usageReader(entry.usage, entry.agent, true),
+          staleTime: 0,
+          retry: false,
+        })
+        .catch(() => {})
+    }
+  }
   return (
     <IconButton
       icon={RefreshCw}
       className="motion-safe:disabled:[&_svg]:animate-spin"
       label="Refresh Agents"
       disabled={fetching > 0}
-      onClick={() => void client.invalidateQueries({ predicate: matches })}
+      onClick={refresh}
     />
   )
 }

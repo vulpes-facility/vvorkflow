@@ -274,14 +274,13 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
     props.workspace?.key,
   )
   const { agentUsage } = props
-  // Refresh a cached report on an engine event even when another view is open.
-  // An event never starts a first read for an agent the user has not viewed.
+  // Closed views become stale without IPC. The next open reads the engine cache.
   useEffect(
     () =>
       agentUsage?.subscribe((agent) => {
         void queryCache.invalidateQueries({
           queryKey: ['agent-usage', engine, agent],
-          refetchType: 'all',
+          refetchType: 'active',
         })
       }),
     [agentUsage, engine, queryCache],
@@ -1248,7 +1247,7 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
   )
   const sideBarActions = view === 'agents' &&
     props.listAgents &&
-    agentsReady && <AgentsRefresh engine={engine} />
+    agentsReady && <AgentsRefresh engine={engine} usage={agentUsage} />
   const sideBar = (
     <SideBar
       besideWindowButtons={windowButtons}

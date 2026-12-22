@@ -1843,3 +1843,79 @@ async fn the_launch_policy_notices_its_change_and_a_watch_gets_each_new_terminal
     send(&mut owner, stop).await;
     server.await.unwrap().unwrap();
 }
+
+#[cfg(unix)]
+#[tokio::test]
+async fn usage_refresh_notifies_another_connection_without_a_second_provider_read() {
+    use std::os::unix::fs::PermissionsExt;
+    use tokio::time::timeout;
+    let dir = tempfile::tempdir_in("/tmp").unwrap();
+    let base = dir.path().canonicalize().unwrap();
+    std::fs::create_dir(base.join("projects")).unwrap();
+    let agy = base.join("agy");
+    let script = r#"#!/bin/sh
+[ "$*" = "usage --json" ] || exit 1
+echo read >> "$HOME/calls"
+echo '{"command":{"data":{"groups":[{"name":"test","buckets":[{"window":"5h","remaining_fraction":0.5}]}]}}}'
+"#;
+    std::fs::write(&agy, script).unwrap();
+    std::fs::set_permissions(&agy, std::fs::Permissions::from_mode(0o700)).unwrap();
+    let _child = Child(
+        std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "isolated_engine_fixture"])
+            .env_clear()
+            .env("HOME", &base)
+            .env("PATH", &base)
+            .env("VVORKFLOW_TEST_ENDPOINT", &base)
+            .spawn()
+            .unwrap(),
+    );
+    let endpoint = Endpoint::in_folder(base.join("run"));
+    let mut a = connect(&endpoint).await;
+    let mut b = connect(&endpoint).await;
+    for client in [&mut a, &mut b] {
+        hello(client, PROTOCOL_VERSION).await;
+    }
+    let read = json!({"id":2,"method":"agent.usage","params":{"agent":"agy"}});
+    for client in [&mut a, &mut b] {
+        send(client, read.clone()).await;
+        let reply = receive(client).await.unwrap();
+        assert_eq!(
+            reply["result"]["windows"][0]["remainingBps"], 5000,
+            "{reply}"
+        );
+    }
+    send(
+        &mut a,
+        json!({"id":3,"method":"agent.usage","params":{"agent":"agy","refresh":true}}),
+    )
+    .await;
+    assert_eq!(receive(&mut a).await.unwrap()["id"], 3);
+    assert_eq!(
+        timeout(Duration::from_secs(3), receive(&mut b))
+            .await
+            .unwrap()
+            .unwrap(),
+        json!({"event":"agent.usageChanged","params":{"agent":"agy"}})
+    );
+    send(&mut b, read.clone()).await;
+    assert_eq!(receive(&mut b).await.unwrap()["id"], 2);
+    assert!(
+        timeout(Duration::from_millis(100), receive(&mut a))
+            .await
+            .is_err()
+    );
+    drop(a);
+    drop(b);
+    let mut reopened = connect(&endpoint).await;
+    hello(&mut reopened, PROTOCOL_VERSION).await;
+    send(&mut reopened, read).await;
+    assert_eq!(
+        receive(&mut reopened).await.unwrap()["result"]["windows"][0]["remainingBps"],
+        5000
+    );
+    assert_eq!(
+        std::fs::read_to_string(base.join("calls")).unwrap(),
+        "read\nread\n"
+    );
+}
