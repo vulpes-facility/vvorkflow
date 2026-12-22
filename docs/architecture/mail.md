@@ -22,7 +22,8 @@ See the [README](../../README.md#install-the-pager-plugin) for installation and 
    Claude Code and Antigravity skip hooks outside a workspace terminal.
    The Claude Code monitor stays silent in those terminals, even when the host supplies a conversation ID (rule 8).
    Antigravity has one command for both shells. In `sh`, the part after `#` is a comment.
-   In `cmd.exe`, the part before `&` sets a temporary variable in the hook process.
+   In `cmd.exe`, the part before `&` sets a temporary variable in the hook process, and the part after it runs `scripts\agy.cmd` of the plugin, because Antigravity runs the hooks of a plugin in the folder of the plugin ([Antigravity plugins](https://antigravity.google/docs/build-plugins), "Lifecycle hooks").
+   That part has no `"`: Antigravity, a Go program, passes the command to `cmd /c` with each `"` as `\"`, and `cmd.exe` keeps the backslash.
    Both shells run only the executable in `VVORKFLOW_CLI`.
    Codex can use a shared daemon without the workspace variables.
    The CLI skips detached hooks that identify another terminal through `TERM_PROGRAM` or `WT_SESSION`.

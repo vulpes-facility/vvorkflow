@@ -7,6 +7,7 @@ mod recovery;
 use futures_util::future::Either;
 use serde_json::{Value, json};
 use std::{
+    path::{Path, PathBuf},
     process::{Command, Stdio},
     sync::Arc,
     time::Duration,
@@ -1844,9 +1845,9 @@ fn ids(page: &Value) -> Vec<Value> {
         .collect()
 }
 
-// Antigravity passes one command to sh or cmd.exe. Keep vv off PATH to
-// verify that the workspace supplies the executable.
-fn agy_command(terminal: &Terminal, start: bool) -> Command {
+/// The command of the `SessionStart` or of the `PreToolUse` hook of
+/// Antigravity, which runs in `sh` and in `cmd.exe`.
+fn agy_line(start: bool) -> String {
     let config: Value = serde_json::from_str(include_str!("../mail/hooks.json")).unwrap();
     let hooks = &config["vpager"];
     let handler = if start {
@@ -1855,21 +1856,86 @@ fn agy_command(terminal: &Terminal, start: bool) -> Command {
         assert_eq!(hooks["PreToolUse"][0]["matcher"], "^run_command$");
         &hooks["PreToolUse"][0]["hooks"][0]
     };
-    let line = handler["command"].as_str().unwrap();
+    handler["command"].as_str().unwrap().to_owned()
+}
+
+/// The folder of the plugin with the files of its hooks, where Antigravity
+/// runs a hook of the plugin.
+fn agy_plugin(terminal: &Terminal) -> PathBuf {
+    let plugin = terminal._base.path().join("plugin");
+    std::fs::create_dir_all(plugin.join("scripts")).unwrap();
+    std::fs::write(
+        plugin.join("hooks.json"),
+        include_str!("../mail/hooks.json"),
+    )
+    .unwrap();
+    std::fs::write(
+        plugin.join("scripts").join("agy.cmd"),
+        include_str!("../mail/scripts/agy.cmd"),
+    )
+    .unwrap();
+    plugin
+}
+
+/// One argument on the command line of Windows as Go writes it
+/// (`syscall.EscapeArg`): in quotes when it has a space, with each `"` as
+/// `\"`, and with the backslashes before a `"` and before the closing quote
+/// doubled. cmd.exe keeps the backslash of each `\"`.
+#[cfg(windows)]
+fn go_escape(arg: &str) -> String {
+    let space = arg.contains([' ', '\t']);
+    if arg.is_empty() {
+        return r#""""#.into();
+    }
+    if !arg.contains(['"', '\\']) {
+        return if space {
+            format!(r#""{arg}""#)
+        } else {
+            arg.into()
+        };
+    }
+    let mut out = String::new();
+    if space {
+        out.push('"');
+    }
+    let mut slashes = 0;
+    for c in arg.chars() {
+        match c {
+            '\\' => slashes += 1,
+            '"' => {
+                out.extend(std::iter::repeat_n('\\', slashes + 1));
+                slashes = 0;
+            }
+            _ => slashes = 0,
+        }
+        out.push(c);
+    }
+    if space {
+        out.extend(std::iter::repeat_n('\\', slashes));
+        out.push('"');
+    }
+    out
+}
+
+// Antigravity runs a hook of a plugin in the folder of the plugin, with
+// `sh -c` or, as a Go program, with `cmd /c` and the command escaped by Go.
+// Keep vv off PATH to verify that the workspace supplies the executable.
+fn agy_command(terminal: &Terminal, start: bool) -> Command {
+    let line = agy_line(start);
     #[cfg(unix)]
     let mut command = terminal.command("/bin/sh");
     #[cfg(unix)]
-    command.args(["-c", line]);
+    command.args(["-c", &line]);
     #[cfg(windows)]
     let mut command = terminal.command("cmd.exe");
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
-        command
-            .args(["/D", "/S", "/C"])
-            .raw_arg(format!(r#""{line}""#));
+        command.raw_arg("/c").raw_arg(go_escape(&line));
     }
-    command.env("PATH", terminal.endpoint.folder());
+    command
+        .current_dir(agy_plugin(terminal))
+        .env("PATH", terminal.endpoint.folder());
     command
 }
 
@@ -1950,6 +2016,68 @@ async fn mail_hooks_are_silent_outside_a_workspace_even_in_the_same_folder() {
         json!({"hookEventName":"PreToolUse","conversationId":native,"toolCall":{"name":"run_command","args":{"CommandLine":"vv inbox"}}}),
     );
     assert!(unregistered.is_null());
+}
+
+// Go passes each `"` of a hook to cmd.exe as `\"`, which cmd.exe keeps, so
+// a path in quotes is never found there. The part of each command after
+// the `&` that cmd.exe runs has no quote, and the part before it has pairs.
+#[test]
+fn the_cmd_part_of_each_antigravity_hook_has_no_quote() {
+    fn commands<'a>(value: &'a Value, found: &mut Vec<&'a str>) {
+        match value {
+            Value::Object(map) => {
+                if let Some(Value::String(command)) = map.get("command") {
+                    found.push(command);
+                }
+                map.values().for_each(|value| commands(value, found));
+            }
+            Value::Array(list) => list.iter().for_each(|value| commands(value, found)),
+            _ => {}
+        }
+    }
+    let config: Value = serde_json::from_str(include_str!("../mail/hooks.json")).unwrap();
+    let mut found = Vec::new();
+    commands(&config, &mut found);
+    assert_eq!(found.len(), 2);
+    for line in found {
+        let (sh, cmd) = line.split_once('&').unwrap();
+        assert_eq!(sh.matches('"').count() % 2, 0, "{line}");
+        assert!(!cmd.contains(['"', '&']), "{line}");
+    }
+    let batch = include_str!("../mail/scripts/agy.cmd");
+    assert_eq!(batch.lines().count(), 1, "{batch}");
+    assert!(
+        batch.contains(r#""%VVORKFLOW_CLI%" agent hook agy"#),
+        "{batch}"
+    );
+}
+
+// A folder with a space, as in a name of a user on Windows, keeps the path
+// of the CLI in one piece in both shells.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn antigravity_hooks_run_a_cli_with_a_space_in_its_path() {
+    let t = Terminal::new("agy-space", None).await;
+    let program = Path::new(env!("CARGO_BIN_EXE_vvorkflow-server"));
+    let folder = t._base.path().join("with space");
+    std::fs::create_dir_all(&folder).unwrap();
+    let cli = folder.join(program.file_name().unwrap());
+    if std::fs::hard_link(program, &cli).is_err() {
+        std::fs::copy(program, &cli).unwrap();
+    }
+    let native = Uuid::new_v4();
+    let hook = |event: Value| {
+        let mut command = agy_command(&t, event["hookEventName"] == "SessionStart");
+        command.env("VVORKFLOW_CLI", &cli);
+        execute(command, &[], Some(event))
+    };
+    let start = hook(json!({"hookEventName":"SessionStart","conversationId":native}));
+    assert!(start.to_string().contains("before vv ack"), "{start}");
+    assert_eq!(
+        hook(
+            json!({"hookEventName":"PreToolUse","conversationId":native,"rootConversationId":native,"toolCall":{"name":"run_command","args":{"CommandLine":"vv inbox"}}})
+        ),
+        json!({"overwrite":{"CommandLine":format!("vv --session agy {native} inbox")}})
+    );
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
