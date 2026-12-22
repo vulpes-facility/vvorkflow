@@ -49,12 +49,17 @@ pub fn installed() -> Vec<ExternalTerminal> {
 /// no app is there to open it, or the app does not start
 /// (`failedPrecondition`).
 pub fn open(wanted: Option<&str>, folder: &Path) -> Result<(), EngineError> {
-    if !folder.is_absolute() || !folder.is_dir() {
-        return Err(EngineError {
-            code: ErrorCode::InvalidArgument,
-            message: format!("{} is not a folder.", folder.display()),
-        });
+    let not_folder = || EngineError {
+        code: ErrorCode::InvalidArgument,
+        message: format!("{} is not a folder.", folder.display()),
+    };
+    if !folder.is_absolute() {
+        return Err(not_folder());
     }
+    let folder = vvorkflow_engine::RealPath::resolve(folder)
+        .ok()
+        .filter(|real| real.as_path().is_dir())
+        .ok_or_else(not_folder)?;
     let mut apps = found();
     let at = wanted
         .and_then(|id| apps.iter().position(|found| found.terminal.id == id))
@@ -69,7 +74,12 @@ pub fn open(wanted: Option<&str>, folder: &Path) -> Result<(), EngineError> {
         code: ErrorCode::FailedPrecondition,
         message: format!("{} does not start: {error}.", app.terminal.name),
     };
-    let mut child = app.launch.command(folder).spawn().map_err(failed)?;
+    // Another app gets the folder in the form of a shell.
+    let mut child = app
+        .launch
+        .command(folder.for_external())
+        .spawn()
+        .map_err(failed)?;
     // The app runs on its own; this thread only collects its exit.
     std::thread::spawn(move || {
         let _ = child.wait();

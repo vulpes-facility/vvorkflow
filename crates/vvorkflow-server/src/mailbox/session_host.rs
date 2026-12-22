@@ -2,6 +2,7 @@
 //! Mail asks it for proofs and end events, never terminal input or output.
 use super::*;
 use std::sync::atomic::{AtomicBool, Ordering};
+use vvorkflow_engine::RealPath;
 use vvorkflow_engine::session::{Session, Sessions};
 use vvorkflow_protocol::{Event, SessionEnded, SessionInfo};
 
@@ -24,20 +25,28 @@ struct Registration {
 }
 
 impl Registration {
+    /// The real path of the working directory, resolved once for all the
+    /// sessions of a match.
+    fn cwd(&self) -> Option<RealPath> {
+        self.cwd
+            .is_absolute()
+            .then(|| RealPath::resolve(&self.cwd).ok())
+            .flatten()
+    }
+
     // A detached harness does not have a shell PID. Only the candidates
     // at its requested location can participate in workspace resolution.
-    fn includes(&self, info: &vvorkflow_engine::session::Info) -> bool {
+    fn includes(&self, cwd: &RealPath, info: &vvorkflow_engine::session::Info) -> bool {
         self.terminal.as_ref().is_none_or(|id| id == &info.id)
             && self
                 .workspace
                 .as_ref()
                 .is_none_or(|key| Some(key) == info.workspace.as_ref())
-            && self.cwd.is_absolute()
-            && registration::folder_depth(&self.cwd, &info.folder).is_some()
+            && registration::folder_depth(cwd, &info.folder).is_some()
     }
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Serialize, Deserialize, Default)]
 struct ProcessMatches {
     shells: Vec<String>,
     admitted: Vec<String>,
@@ -58,6 +67,7 @@ impl SessionHost for Sessions {
             sessions: Vec::new(),
         };
         if request.registration.is_some() || monitor.is_some() || !request.restore.is_empty() {
+            let cwd = request.registration.as_ref().and_then(Registration::cwd);
             for info in self
                 .list()
                 .into_iter()
@@ -75,7 +85,7 @@ impl SessionHost for Sessions {
                             || result.admitted.contains(&info.id)
                             || (result.shells.is_empty()
                                 && monitor.is_none()
-                                && scope.includes(&info))
+                                && cwd.as_ref().is_some_and(|cwd| scope.includes(cwd, &info)))
                     })
                 {
                     result.sessions.push(vvorkflow_engine::session_info(info));
@@ -84,6 +94,22 @@ impl SessionHost for Sessions {
         }
         result
     }
+}
+
+/// The matches of the sessions of this engine. A detached registration
+/// resolves its working directory on the file system, so its match runs off
+/// the async runtime, and a short command keeps its quick path.
+async fn local_matches(
+    sessions: &Arc<Sessions>,
+    request: &MatchProcesses,
+) -> Option<ProcessMatches> {
+    if request.registration.is_none() {
+        return Some(sessions.matches(request));
+    }
+    let (sessions, request) = (Arc::clone(sessions), request.clone());
+    tokio::task::spawn_blocking(move || sessions.matches(&request))
+        .await
+        .ok()
 }
 
 struct LocalWatch {
@@ -122,16 +148,8 @@ pub(super) async fn serve<S: AsyncRead + AsyncWrite + Unpin>(
         return;
     }
     let local = shared.engine.sessions();
-    // A detached registration can need filesystem lookups. Keep those
-    // off the async runtime and off the path of short commands.
-    let mut matches = if req.registration.is_some() {
-        let sessions = Arc::clone(local);
-        let Ok(result) = tokio::task::spawn_blocking(move || sessions.matches(&req)).await else {
-            return;
-        };
-        result
-    } else {
-        local.matches(&req)
+    let Some(mut matches) = local_matches(local, &req).await else {
+        return;
     };
     let end = Arc::new(Notify::new());
     let mut watched = Vec::new();
@@ -249,7 +267,7 @@ impl Hosts {
             }),
         };
         let local = shared.engine.sessions();
-        let here = local.matches(&request);
+        let here = local_matches(local, &request).await.unwrap_or_default();
         let engine = shared.endpoint.name();
         hosts
             .shells
@@ -408,35 +426,39 @@ mod tests {
     use vvorkflow_engine::Engine;
 
     #[test]
-    fn a_detached_registration_matches_a_noncanonical_shell_folder() {
+    fn a_detached_registration_matches_its_shell_folder_in_another_spelling() {
         let dir = tempfile::tempdir().unwrap();
         let actual = dir.path().join("project");
         std::fs::create_dir_all(actual.join("src")).unwrap();
+        // A hook names its folder through a link on Unix, and without `\\?\`
+        // on Windows.
         #[cfg(unix)]
-        let folder = {
+        let cwd = {
             let alias = dir.path().join("alias");
             std::os::unix::fs::symlink(&actual, &alias).unwrap();
-            alias
+            alias.join("src")
         };
         #[cfg(windows)]
-        let folder = actual.join("src").join("..");
+        let cwd = actual.join("src");
         let mut registration = Registration {
-            cwd: actual.join("src").canonicalize().unwrap(),
+            cwd,
             workspace: Some("alpha".into()),
             terminal: None,
         };
         let info = vvorkflow_engine::session::Info {
             id: "test".into(),
             title: String::new(),
-            folder: folder.to_string_lossy().into_owned(),
+            folder: RealPath::resolve(&actual).unwrap(),
             rows: 24,
             columns: 80,
             workspace: Some("alpha".into()),
             launched: None,
         };
-        assert!(registration.includes(&info));
-        registration.cwd = dir.path().canonicalize().unwrap();
-        assert!(!registration.includes(&info));
+        assert!(registration.includes(&registration.cwd().unwrap(), &info));
+        registration.cwd = dir.path().to_path_buf();
+        assert!(!registration.includes(&registration.cwd().unwrap(), &info));
+        registration.cwd = "relative".into();
+        assert_eq!(registration.cwd(), None);
     }
 
     // This binary is also the shell of the disposable PTY. On both systems

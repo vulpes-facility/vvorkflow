@@ -15,7 +15,6 @@ required-features = ["host"]
 ring = { version = "0.17.14", optional = true }
 uuid = { version = "1", features = ["v4", "serde"] }
 base64 = "0.23.1"
-dunce = "1.0.5"
 futures-util = { version = "0.3.34", default-features = false, features = ["sink", "std"] }
 serde = { version = "1", features = ["derive", "rc"] }
 serde_json = "1"

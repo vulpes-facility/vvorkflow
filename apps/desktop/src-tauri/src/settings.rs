@@ -148,14 +148,16 @@ impl SettingsFile {
         if current.worktree_root != settings.worktree_root
             && let Some(base) = &mut settings.worktree_root
         {
-            let path = std::fs::canonicalize(&*base).map_err(failed)?;
-            if !path.is_dir() {
+            // The engine reads this text back as a real path, with no
+            // call to the file system.
+            let path = vvorkflow_engine::RealPath::resolve(&*base).map_err(failed)?;
+            if !path.as_path().is_dir() {
                 return Err(EngineError {
                     code: ErrorCode::InvalidArgument,
                     message: "Select a folder for linked worktrees.".into(),
                 });
             }
-            *base = path.to_string_lossy().into_owned();
+            *base = path.as_str().to_owned();
         }
         if let Some(folder) = self.file.parent() {
             std::fs::create_dir_all(folder).map_err(failed)?;

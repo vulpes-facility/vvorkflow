@@ -10,7 +10,6 @@ pub(super) enum Launch {
 
 impl Launch {
     pub(super) fn command(&self, folder: &Path) -> Command {
-        let folder = dunce::simplified(folder);
         let mut command = match self {
             Self::Console(program, args) => {
                 let mut command = visible(program);
@@ -75,7 +74,12 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let folder = root.path().join("sub folder; 경로");
         std::fs::create_dir(&folder).unwrap();
-        let folder = folder.canonicalize().unwrap();
+        // `open` passes the form of a shell: cmd.exe can fall back to the
+        // Windows folder for a verbatim path.
+        let real = vvorkflow_engine::RealPath::resolve(&folder).unwrap();
+        assert!(real.as_str().starts_with(r"\\?\"));
+        let folder = real.for_external();
+        assert!(!folder.to_str().unwrap().starts_with(r"\\?\"));
         for (launch, expected) in [
             (
                 Launch::Console("bash.exe".into(), vec!["-i".into()]),
@@ -83,8 +87,8 @@ mod tests {
             ),
             (Launch::Terminal("wt.exe".into()), vec!["-d", "."]),
         ] {
-            let command = launch.command(&folder);
-            assert_eq!(command.get_current_dir(), Some(dunce::simplified(&folder)));
+            let command = launch.command(folder);
+            assert_eq!(command.get_current_dir(), Some(folder));
             assert_eq!(command.get_args().collect::<Vec<_>>(), expected);
         }
     }

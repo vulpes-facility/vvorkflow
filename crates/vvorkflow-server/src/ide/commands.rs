@@ -5,12 +5,13 @@
 //! launches a terminal as the launch policy allows. Instructions to a
 //! launched agent go only by Pager: no command types into a terminal, closes
 //! one, or changes a setting.
-use std::path::{Component, Path, PathBuf};
+use std::path::Path;
 use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use tokio::sync::Notify;
+use vvorkflow_engine::RealPath;
 use vvorkflow_engine::session::{Launch, LaunchOrigin};
 use vvorkflow_protocol::{
     IdeOpen, IdeOpenKind, ListProfiles, ListSessions, MailAgent, MailLaunch, ReadFile, ReadStatus,
@@ -113,24 +114,31 @@ async fn terminals(shared: &Shared, caller: &IdeCaller) -> Result<Value, String>
             .engine
             .list_sessions(ListSessions { watch_ends: None }),
     );
-    let list: Vec<Value> = sessions
-        .into_iter()
-        .filter(|info| info.workspace.as_deref() == Some(caller.workspace.as_str()))
-        .map(|info| {
-            let launched = info.launched.as_ref();
-            json!({
-                "id": info.id,
-                "title": info.title,
-                "folder": shown(&info.folder),
-                "launchedBy": launched.and_then(|l| l.parent_agent.clone()),
-                "profile": launched.map(|l| l.profile.clone()),
-                "model": launched.and_then(|l| l.model.clone()),
-                "effort": launched.and_then(|l| l.effort.clone()),
-                "depth": launched.map_or(0, |l| l.depth),
-                "self": info.id == caller.session.id.as_str(),
+    let workspace = caller.workspace.clone();
+    let own = caller.session.id.as_str().to_owned();
+    // `shown` resolves each folder on the file system.
+    let list = tokio::task::spawn_blocking(move || {
+        sessions
+            .into_iter()
+            .filter(|info| info.workspace.as_deref() == Some(workspace.as_str()))
+            .map(|info| {
+                let launched = info.launched.as_ref();
+                json!({
+                    "id": info.id,
+                    "title": info.title,
+                    "folder": shown(&info.folder),
+                    "launchedBy": launched.and_then(|l| l.parent_agent.clone()),
+                    "profile": launched.map(|l| l.profile.clone()),
+                    "model": launched.and_then(|l| l.model.clone()),
+                    "effort": launched.and_then(|l| l.effort.clone()),
+                    "depth": launched.map_or(0, |l| l.depth),
+                    "self": info.id == own,
+                })
             })
-        })
-        .collect();
+            .collect::<Vec<Value>>()
+    })
+    .await
+    .map_err(|error| error.to_string())?;
     Ok(json!({ "terminals": list }))
 }
 
@@ -172,49 +180,51 @@ fn agents(shared: &Shared, caller: &IdeCaller) -> Value {
     })
 }
 
-/// A folder as an agent reads it: on Windows, without the `\\?\` that the
-/// engine keeps.
+/// A folder of the protocol as an agent reads it
+/// ([`RealPath::for_external`]): on Windows, without the `\\?\` that the
+/// engine keeps. A folder that is gone keeps the text of the engine. It
+/// resolves the folder, so it runs off the async runtime.
 fn shown(folder: &str) -> String {
-    dunce::simplified(Path::new(folder)).display().to_string()
+    RealPath::resolve(folder).map_or_else(
+        |_| folder.to_owned(),
+        |real| real.for_external().display().to_string(),
+    )
 }
 
-/// `path` without `.` and `..`, which never leave its root.
-fn normal(path: &Path) -> Option<PathBuf> {
-    let mut out = PathBuf::new();
-    for part in path.components() {
-        match part {
-            Component::CurDir => {}
-            Component::ParentDir => {
-                if !out.pop() || out.parent().is_none() {
-                    return None;
-                }
-            }
-            other => out.push(other),
+/// The open worktree of the absolute path `path` of an agent, and the path
+/// in it, as [`place`] gives them. The path resolves once: a link, `..` and
+/// the case of a name lead to the file that the path names. A path that does
+/// not exist gets that answer only when the part that exists is in a
+/// worktree, so that no answer tells whether a path outside the workspace
+/// exists.
+fn locate(worktrees: &[RealPath], path: &str) -> Result<(RealPath, String), String> {
+    let outside = || format!("{path} is not in an open worktree of this workspace.");
+    let real = RealPath::resolve(path).map_err(|_| {
+        let inside = Path::new(path)
+            .parent()
+            .and_then(RealPath::resolve_nearest)
+            .is_some_and(|part| place(worktrees, &part).is_some());
+        if inside {
+            format!("{path} does not exist.")
+        } else {
+            outside()
         }
-    }
-    Some(out)
+    })?;
+    place(worktrees, &real).ok_or_else(outside)
 }
 
-/// The open worktree of the caller that has `path`, the longest one, and
+/// The open worktree of the caller that has `path`, the deepest one, and
 /// the path in it with `/` between the names.
-fn place(worktrees: &[String], path: &Path) -> Option<(String, String)> {
-    // Windows names a folder with or without `\\?\`: the engine keeps a
-    // worktree with it, and a shell has its folder without it.
-    let path = dunce::simplified(path);
-    let mut best: Option<(&String, PathBuf)> = None;
-    for worktree in worktrees {
-        let Ok(rest) = path.strip_prefix(dunce::simplified(Path::new(worktree))) else {
-            continue;
-        };
-        if best
-            .as_ref()
-            .is_none_or(|(known, _)| worktree.len() > known.len())
-        {
-            best = Some((worktree, rest.to_owned()));
-        }
-    }
-    let (worktree, rest) = best?;
-    let parts: Option<Vec<&str>> = rest.components().map(|c| c.as_os_str().to_str()).collect();
+fn place(worktrees: &[RealPath], path: &RealPath) -> Option<(RealPath, String)> {
+    let worktree = worktrees
+        .iter()
+        .filter(|worktree| path.starts_with(worktree))
+        .max_by_key(|worktree| worktree.depth())?;
+    let parts: Option<Vec<&str>> = path
+        .relative_to(worktree)?
+        .components()
+        .map(|part| part.as_os_str().to_str())
+        .collect();
     Some((worktree.clone(), parts?.join("/")))
 }
 
@@ -239,10 +249,10 @@ async fn open(
     column: Option<u32>,
     diff: bool,
 ) -> Result<Value, String> {
-    let answer = |worktree: Option<&str>, relative: Option<&str>, reason: Option<String>| {
+    let answer = |worktree: Option<&RealPath>, relative: Option<&str>, reason: Option<String>| {
         json!({
             "opened": reason.is_none(),
-            "worktree": worktree.map(shown),
+            "worktree": worktree.map(|worktree| worktree.for_external().display().to_string()),
             "path": relative,
             "diff": diff,
             "line": line,
@@ -260,26 +270,21 @@ async fn open(
     if column.is_some() && line.is_none() {
         return Ok(answer(None, None, Some("A column needs a line.".into())));
     }
-    let Some(absolute) = normal(Path::new(path)).filter(|p| p.is_absolute()) else {
+    if !Path::new(path).is_absolute() {
         return Ok(answer(
             None,
             None,
             Some(format!("{path} is not an absolute path.")),
         ));
-    };
+    }
     let engine = Arc::clone(&shared.engine);
     let workspace = caller.workspace.clone();
+    let given = path.to_owned();
     let checked = tokio::task::spawn_blocking(move || {
         let worktrees = engine
             .workspace_worktrees(&workspace)
             .map_err(|e| (None, e.message))?;
-        let (worktree, relative) = place(&worktrees, &absolute).ok_or_else(|| {
-            let reason = format!(
-                "{} is not in an open worktree of this workspace.",
-                absolute.display()
-            );
-            (None, reason)
-        })?;
+        let (worktree, relative) = locate(&worktrees, &given).map_err(|reason| (None, reason))?;
         let refuse = |reason: String| Err((Some((worktree.clone(), relative.clone())), reason));
         if relative.is_empty() {
             return refuse("A worktree is a folder, not a file.".into());
@@ -290,7 +295,7 @@ async fn open(
         // The read goes through the handle of the worktree: it refuses a
         // link out of the worktree, a folder, and a file that is not UTF-8.
         let read = ReadFile {
-            worktree: worktree.clone(),
+            worktree: worktree.as_str().to_owned(),
             path: relative.clone(),
         };
         if let Err(error) = engine.read_file(read) {
@@ -298,7 +303,7 @@ async fn open(
         }
         if diff {
             let status = ReadStatus {
-                worktree: worktree.clone(),
+                worktree: worktree.as_str().to_owned(),
             };
             if engine.read_status(status).is_err() {
                 return refuse("A diff needs a worktree in Git.".into());
@@ -312,11 +317,7 @@ async fn open(
         Ok(found) => found,
         Err((found, reason)) => {
             let (worktree, relative) = found.unzip();
-            return Ok(answer(
-                worktree.as_deref(),
-                relative.as_deref(),
-                Some(reason),
-            ));
+            return Ok(answer(worktree.as_ref(), relative.as_deref(), Some(reason)));
         }
     };
     if !shared.ide.watched(&caller.workspace) {
@@ -325,7 +326,7 @@ async fn open(
     }
     shared.ide.send(super::IdeEvent::open(IdeOpen {
         workspace: caller.workspace.clone(),
-        worktree: worktree.clone(),
+        worktree: worktree.as_str().to_owned(),
         path: relative.clone(),
         kind: if diff {
             IdeOpenKind::Diff
@@ -433,28 +434,29 @@ async fn launch(
     )
     .map_err(|error| error.message)?;
     let engine = Arc::clone(&shared.engine);
-    let worktrees = {
-        let workspace = caller.workspace.clone();
-        tokio::task::spawn_blocking(move || engine.workspace_worktrees(&workspace))
-            .await
-            .map_err(|error| error.to_string())?
-            .map_err(|error| error.message)?
-    };
-    let folder = match worktree {
-        Some(worktree) => worktrees
-            .into_iter()
-            .find(|known| {
-                dunce::simplified(Path::new(known)) == dunce::simplified(Path::new(&worktree))
-            })
-            .ok_or_else(|| format!("{worktree} is not an open worktree of this workspace."))?,
-        None => {
-            let own = PathBuf::from(&caller.session.folder);
-            place(&worktrees, &own)
+    let workspace = caller.workspace.clone();
+    let own = caller.session.folder.clone();
+    // The worktree that the agent names, and the folder of its terminal,
+    // resolve once and compare with the worktrees of the engine.
+    let folder = tokio::task::spawn_blocking(move || {
+        let worktrees = engine
+            .workspace_worktrees(&workspace)
+            .map_err(|error| error.message)?;
+        match worktree {
+            Some(worktree) => RealPath::resolve(&worktree)
+                .ok()
+                .filter(|real| worktrees.contains(real))
+                .ok_or_else(|| format!("{worktree} is not an open worktree of this workspace.")),
+            None => RealPath::resolve(&own)
+                .ok()
+                .and_then(|own| place(&worktrees, &own))
                 .map(|(worktree, _)| worktree)
                 .or_else(|| worktrees.into_iter().next())
-                .ok_or("The workspace has no open worktree.")?
+                .ok_or_else(|| "The workspace has no open worktree.".to_owned()),
         }
-    };
+    })
+    .await
+    .map_err(|error| error.to_string())??;
     let shells = shared.engine.list_profiles(ListProfiles {});
     let shell_profile = shell_profile(shells, shell.as_deref())?;
     let mut env: Vec<(String, Option<String>)> = STRIPPED
@@ -500,10 +502,9 @@ async fn launch(
     };
     let sessions = Arc::clone(shared.engine.sessions());
     let workspace = Some(caller.workspace.clone());
-    let start = folder.clone();
     let info = tokio::task::spawn_blocking(move || {
         sessions.create_launched(
-            Path::new(&start),
+            folder.as_path(),
             SIZE.0,
             SIZE.1,
             &terminal,
@@ -525,7 +526,7 @@ async fn launch(
         MailLaunch {
             profile: request.profile.clone(),
             session: info.id.clone(),
-            folder: shown(&info.folder),
+            folder: info.folder.for_external().display().to_string(),
             model: model.clone(),
             effort: effort.clone(),
             child: None,
@@ -533,8 +534,8 @@ async fn launch(
     );
     Ok(json!({
         "launched": true,
+        "folder": info.folder.for_external().display().to_string(),
         "session": info.id,
-        "folder": shown(&info.folder),
         "profile": request.profile,
         "model": model,
         "effort": effort,
@@ -547,39 +548,72 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_path_finds_its_longest_open_worktree_and_never_leaves_it() {
-        let root = if cfg!(windows) { r"C:\code" } else { "/code" };
-        let join = |rest: &str| Path::new(root).join(rest);
-        let worktrees = vec![root.to_owned(), join("app").display().to_string()];
+    fn a_path_finds_its_deepest_open_worktree_and_never_leaves_it() {
+        let base = tempfile::tempdir().unwrap();
+        let root = base.path().join("code");
+        std::fs::create_dir_all(root.join("app/src")).unwrap();
+        std::fs::create_dir_all(base.path().join("other")).unwrap();
+        for file in ["app/src/main.rs", "README.md"] {
+            std::fs::write(root.join(file), "").unwrap();
+        }
+        std::fs::write(base.path().join("other/x.rs"), "").unwrap();
+        let real = |path: &Path| RealPath::resolve(path).unwrap();
+        let worktrees = vec![real(&root), real(&root.join("app"))];
         assert_eq!(
-            place(&worktrees, &join("app/src/main.rs")),
+            place(&worktrees, &real(&root.join("app/src/main.rs"))),
             Some((worktrees[1].clone(), "src/main.rs".into()))
         );
         assert_eq!(
-            place(&worktrees, &join("README.md")),
+            place(&worktrees, &real(&root.join("app/../README.md"))),
             Some((worktrees[0].clone(), "README.md".into()))
         );
-        let other = if cfg!(windows) { r"D:\x.rs" } else { "/x.rs" };
-        assert_eq!(place(&worktrees, Path::new(other)), None);
+        assert_eq!(
+            place(&worktrees, &real(&base.path().join("other/x.rs"))),
+            None
+        );
+        // An agent reads each folder in the form of its shell.
+        let folder = worktrees[0].as_str();
+        assert_eq!(
+            shown(folder),
+            worktrees[0].for_external().display().to_string()
+        );
         #[cfg(windows)]
         {
-            // The engine keeps a worktree as `\\?\C:\...`; a shell names it
-            // `C:\...`. The answer keeps the name of the engine.
-            let verbatim = vec![r"\\?\C:\code\app".to_owned()];
+            // The engine keeps a worktree as `\\?\C:\...`; a shell names
+            // it `C:\...`: both name one folder.
+            assert!(folder.starts_with(r"\\?\"));
+            assert!(!shown(folder).starts_with(r"\\?\"));
+            let plain = worktrees[1].for_external().join("src").join("main.rs");
             assert_eq!(
-                place(&verbatim, Path::new(r"C:\code\app\src\main.rs")),
-                Some((verbatim[0].clone(), "src/main.rs".into()))
+                place(&worktrees, &real(&plain)),
+                Some((worktrees[1].clone(), "src/main.rs".into()))
             );
-            assert_eq!(
-                place(&worktrees, Path::new(r"\\?\C:\code\app\main.rs")),
-                Some((worktrees[1].clone(), "main.rs".into()))
-            );
-            // An agent reads each folder without the prefix.
-            assert_eq!(shown(&verbatim[0]), r"C:\code\app");
         }
-        assert_eq!(shown(&worktrees[0]), worktrees[0]);
-        assert_eq!(normal(&join("app/../README.md")), Some(join("README.md")));
-        assert_eq!(normal(&Path::new(root).join("../../x")), None);
+        assert_eq!(shown("/gone/folder"), "/gone/folder");
+        // A missing path tells that it is missing only in a worktree.
+        let text = |path: &Path| path.to_str().unwrap().to_owned();
+        let missing = text(&root.join("app/src/gone.rs"));
+        assert_eq!(
+            locate(&worktrees, &missing),
+            Err(format!("{missing} does not exist."))
+        );
+        for path in [
+            base.path().join("other/gone.rs"),
+            base.path().join("gone/deeper/gone.rs"),
+            base.path().join("other/x.rs"),
+        ] {
+            let path = text(&path);
+            assert_eq!(
+                locate(&worktrees, &path),
+                Err(format!(
+                    "{path} is not in an open worktree of this workspace."
+                ))
+            );
+        }
+        assert_eq!(
+            locate(&worktrees, &text(&root.join("app/src/main.rs"))),
+            Ok((worktrees[1].clone(), "src/main.rs".into()))
+        );
         assert_eq!(private_part("a/.GIT/config"), Some("Git data"));
         assert_eq!(
             private_part(".vvorkflow/state.json"),

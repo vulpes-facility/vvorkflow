@@ -262,8 +262,8 @@ struct Projects {
 
 impl Engine {
     /// Canonical root for the server's device configuration boundary.
-    pub fn canonical_projects_root(&self) -> &Path {
-        self.projects.canonical.as_path()
+    pub fn canonical_projects_root(&self) -> &RealPath {
+        &self.projects.canonical
     }
 
     /// Starts the engine on a projects root from [`projects_root`].
@@ -425,9 +425,8 @@ impl Engine {
             }
             Err(failed) => {
                 let shared = path
-                    .ancestors()
-                    .skip(1)
-                    .find_map(|folder| RealPath::resolve(folder).ok())
+                    .parent()
+                    .and_then(RealPath::resolve_nearest)
                     .is_some_and(|real| self.remote_project(&real, name).is_ok());
                 Err(if shared {
                     io_error(failed, name)
@@ -1558,7 +1557,7 @@ impl Engine {
     /// folder that is one of its projects or in one, and each open worktree
     /// of the repository of an open project. An agent of the workspace
     /// reaches only these (`docs/architecture/limits.md`, "Agent launches").
-    pub fn workspace_worktrees(&self, key: &str) -> Result<Vec<String>, EngineError> {
+    pub fn workspace_worktrees(&self, key: &str) -> Result<Vec<RealPath>, EngineError> {
         let workspace = self.open_workspace(vvorkflow_protocol::OpenWorkspace {
             watch: None,
             path: key.to_owned(),
@@ -1592,7 +1591,7 @@ impl Engine {
                     .any(|project| root.path.starts_with(project))
                     || (!shared.is_empty() && common(root).is_some_and(|c| shared.contains(&c)))
             })
-            .map(|root| root.path.as_str().to_owned())
+            .map(|root| root.path.clone())
             .collect())
     }
 
@@ -1617,7 +1616,7 @@ pub fn session_info(info: session::Info) -> SessionInfo {
     SessionInfo {
         id: info.id,
         title: info.title,
-        folder: info.folder,
+        folder: info.folder.as_str().to_owned(),
         columns: info.columns,
         rows: info.rows,
         workspace: info.workspace,

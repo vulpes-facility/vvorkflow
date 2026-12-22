@@ -117,9 +117,11 @@ impl Workbenches {
     /// would open it.
     pub fn owner_of_folder(&self, folders: &[String]) -> Option<String> {
         let path = std::path::Path::new(folders.first()?);
-        // The engine keys a workspace by the canonical path of what it opens.
-        let canonical = path.is_absolute().then(|| path.canonicalize().ok())??;
-        let key = canonical.to_str()?;
+        // The engine keys a workspace by the real path of what it opens.
+        let canonical = path
+            .is_absolute()
+            .then(|| vvorkflow_engine::RealPath::resolve(path).ok())??;
+        let key = canonical.as_str();
         self.views
             .lock()
             .unwrap()
@@ -170,7 +172,7 @@ impl Workbenches {
         // Only the engine that owns a path can resolve its aliases.
         let canonical = if engine.is_none() && matches!(request, Request::WriteWorkspace(_)) {
             let path = PathBuf::from(key);
-            tokio::task::spawn_blocking(move || path.canonicalize().ok())
+            tokio::task::spawn_blocking(move || vvorkflow_engine::RealPath::resolve(path).ok())
                 .await
                 .map_err(|error| browser_error(error.to_string()))?
         } else {
@@ -181,10 +183,7 @@ impl Workbenches {
             id != label
                 && view.current.as_deref() == engine
                 && view.workspaces.iter().any(|owner| {
-                    owner == key
-                        || canonical
-                            .as_deref()
-                            .is_some_and(|p| p == std::path::Path::new(owner))
+                    owner == key || canonical.as_ref().is_some_and(|p| p.as_str() == owner)
                 })
         }) {
             return Err(browser_error(
